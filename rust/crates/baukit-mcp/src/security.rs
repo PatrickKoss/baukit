@@ -60,6 +60,7 @@ pub async fn router(
         return Ok(Router::new());
     }
     config.validate()?;
+    register_request_families();
     let services = Arc::new(RegisteredServices::new(services)?);
     let metadata = config.metadata(services.scopes());
     let mut transport = StreamableHttpServerConfig::default();
@@ -141,12 +142,23 @@ async fn check_authority(State(state): State<Security>, request: Request, next: 
     next.run(request).await
 }
 
+const MCP_REQUESTS_TOTAL: &str = "mcp_requests_total";
+const MCP_REQUEST_DURATION_SECONDS: &str = "mcp_request_duration_seconds";
+
+/// Registers the request families so a scrape lists them before the first request.
+///
+/// The counter series carries no `status`, so it never invents a response code.
+fn register_request_families() {
+    metrics::counter!(MCP_REQUESTS_TOTAL).absolute(0);
+    let _registered = metrics::histogram!(MCP_REQUEST_DURATION_SECONDS);
+}
+
 async fn authorize(State(state): State<Security>, request: Request, next: Next) -> Response {
     let started = Instant::now();
     let response = authorize_inner(&state, request, next).await;
-    metrics::counter!("mcp_requests_total", "status" => response.status().as_u16().to_string())
+    metrics::counter!(MCP_REQUESTS_TOTAL, "status" => response.status().as_u16().to_string())
         .increment(1);
-    metrics::histogram!("mcp_request_duration_seconds").record(started.elapsed().as_secs_f64());
+    metrics::histogram!(MCP_REQUEST_DURATION_SECONDS).record(started.elapsed().as_secs_f64());
     response
 }
 

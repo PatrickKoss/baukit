@@ -21,6 +21,24 @@ There are no SQL migrations.
    quiet token renewal on mobile, the shared `apiCooldown` for profile deletion (needs the
    `OriginCooldown` export of `@baukit/api-runtime`), and the process tests `tests/worker_process.rs`
    and, without auth, `tests/api_process.rs`.
+5. `egress_requests_total` and `egress_request_duration_seconds` are in a scrape from `GuardedClient`
+   construction, and `mcp_requests_total` and `mcp_request_duration_seconds` from mounting the MCP router.
+   Remove any of the four you listed in your observability `KNOWN_GAPS_FILE`; verification fails on a fixed
+   gap that is still listed. The zero series carry only `destination` (egress) or no label (MCP).
+6. `PushError` has a new variant, `PushError::Refused { retry_after }`, for a send the egress client refused
+   because its circuit is open or its in-flight limit is full. These used to arrive as
+   `PushError::Transport` with `RetryClass::RetryAfter`, like a provider `429`. `PushError` is not
+   `#[non_exhaustive]`, so an exhaustive `match` on it stops compiling until you add an arm. Treat it as a
+   local back-off: wait `retry_after` and resend `unsent`; do not report it as provider rate limiting.
+7. `@baukit/suite-client` reports a rejected authorize URL as `suite_authorize_url_rejected` (listed in
+   `SUITE_CLIENT_ERROR_CODES`) instead of `suite_unavailable`. Add copy for it where your app maps suite
+   error codes to messages.
+8. `@baukit/api-runtime` holds a `429` with `Retry-After` for that method and path only, not the whole
+   origin, and ignores network failures while the browser is offline. Tests that expected one `429` to
+   block other routes need updating.
+9. `@baukit/sync-client`'s default retry no longer retries errors that are not a retryable
+   `SyncTransportError`. A custom transport must throw `SyncNetworkError` (or another retryable
+   `SyncTransportError`) for failures a retry can fix.
 
 ## Upgrading 0.31 to 0.32
 
@@ -63,6 +81,8 @@ apply it.
    - [http-overload-and-drain.md](http-overload-and-drain.md): overload is shed with `503` after a 1 s
      queue wait, `shutdown.drain_timeout` defaults to 35 s, and the `baukit-app` chart refuses grace
      periods that leave no drain. Delete the API and worker Deployments once before the chart upgrade.
+     With Flux, run `flux reconcile helmrelease <name> --force` afterwards. A plain resume left them
+     missing.
    - [job-deferrals-and-concurrency-keys.md](job-deferrals-and-concurrency-keys.md): leases last 60 s and
      renew, and `worker.lease_duration_seconds` is gone from the worker template.
    - [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md): a 60 s
@@ -75,6 +95,17 @@ apply it.
    `RedisTestContainer::fault`, `start_toxiproxy`) for your own outage tests. Strict products copy the
    gate result cache (`scripts/gate_results.py` and its test) and add `[quality.cache] never` to
    `baukit.toml`, as `templates/common/CHANGELOG.md` describes. `baukit doctor` requires both files.
+5. Update the web and mobile apps. Five of thirteen products missed one of these until their gate failed:
+   - Run `build:sw` in `web` and `mobile`. The `@baukit/api-runtime` worker changed, and a stale
+     service worker fails the PWA checks.
+   - Copy `deploy/media-grants/njs/media-grant.js` into your edge config again if you keep a copy.
+   - `SuiteSession` now rejects an `http` authorize URL. A QA or local build that links against a
+     loopback hub sets `authorizeUrlPolicy: { allowLoopback: true }`. Without it, the app shows
+     "Connected apps are unavailable".
+   - `@baukit/api-runtime` cools an origin down after a `503` or `429` with `Retry-After`. A test that
+     mocks one of those and then expects the next call to succeed gets `ApiUnavailableError` instead.
+     Mock the `Retry-After` your server really sends, or build the client for that test with
+     `cooldown: false`.
 
 ## Upgrading 0.30 to 0.31
 

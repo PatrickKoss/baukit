@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::{
     EgressError,
-    metrics::{Destination, record_state, record_transition},
+    metrics::{Destination, record_state, record_transition, register_request_families},
 };
 
 const MAX_BULKHEAD_KEYS: usize = 256;
@@ -55,6 +55,7 @@ impl Guard {
         policy: Option<BreakerPolicy>,
         max_in_flight: usize,
     ) -> Self {
+        register_request_families(&destination);
         let breakers = policy.map(BreakerSet::new);
         if breakers.is_some() {
             record_state(&destination, baukit_resilience::BreakerState::Closed);
@@ -142,6 +143,7 @@ impl Guard {
 /// How a status the client turned into [`EgressError::Status`] counts (D4).
 pub(crate) const fn status_outcome(class: RetryClass) -> Outcome {
     match class {
+        RetryClass::RetryAfter(delay) if delay.is_zero() => Outcome::Failure,
         RetryClass::RetryAfter(delay) => Outcome::HoldFor(delay),
         RetryClass::Unavailable => Outcome::Failure,
         RetryClass::Timeout => Outcome::Timeout,

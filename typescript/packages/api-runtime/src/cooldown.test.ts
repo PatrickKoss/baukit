@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { OriginCooldown } from './cooldown.js';
 import { ApiUnavailableError, HttpError, MockFetch, createApiFetch } from './index.js';
@@ -10,6 +10,11 @@ function failRun(cooldown: OriginCooldown, count: number): void {
     cooldown.recordNetworkFailure(ORIGIN);
   }
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('OriginCooldown', () => {
   it('doubles repeated network cooldowns up to the cap until a response arrives', () => {
@@ -57,6 +62,62 @@ describe('OriginCooldown', () => {
     expect(cooldown.blockedUntil(ORIGIN)).toBe(5_000);
   });
 
+  it('ignores network failures while the browser is offline', () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    const cooldown = new OriginCooldown({ networkFailureThreshold: 1 }, () => 0);
+
+    failRun(cooldown, 3);
+
+    expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
+  });
+
+  it('clears network cooldowns once it sees the browser back online and keeps Retry-After holds', () => {
+    const connection = { onLine: true };
+    vi.stubGlobal('navigator', connection);
+    const cooldown = new OriginCooldown({ networkFailureThreshold: 1, random: () => 0 }, () => 0);
+    const other = 'https://other.example.test';
+    failRun(cooldown, 1);
+    cooldown.coolDown(other, 5_000);
+
+    connection.onLine = false;
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(30_000);
+    connection.onLine = true;
+
+    expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
+    expect(cooldown.blockedUntil(other)).toBe(5_000);
+  });
+
+  it('keeps network cooldowns while the browser stays online', () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const cooldown = new OriginCooldown({ networkFailureThreshold: 1, random: () => 0 }, () => 0);
+    failRun(cooldown, 1);
+
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(30_000);
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(30_000);
+  });
+
+  it('holds only the route a route-scoped Retry-After answered', () => {
+    const cooldown = new OriginCooldown({}, () => 0);
+
+    cooldown.coolDown(ORIGIN, 5_000, 'POST /v1/items');
+
+    expect(cooldown.blockedUntil(ORIGIN, 'POST /v1/items')).toBe(5_000);
+    expect(cooldown.blockedUntil(ORIGIN, 'GET /v1/items')).toBeNull();
+    expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
+  });
+
+  it('drops an expired route hold when it is read', () => {
+    let nowMs = 0;
+    const cooldown = new OriginCooldown({}, () => nowMs);
+    cooldown.coolDown(ORIGIN, 5_000, 'GET /v1/items/123');
+    const deleted = vi.spyOn(Map.prototype, 'delete');
+
+    nowMs = 6_000;
+    expect(cooldown.blockedUntil(ORIGIN, 'GET /v1/items/123')).toBeNull();
+
+    expect(deleted).toHaveBeenCalledWith(`${ORIGIN} GET /v1/items/123`);
+  });
+
   it('rejects a jitter share above 100 percent', () => {
     expect(() => new OriginCooldown({ jitterPercent: 101 }, () => 0)).toThrow(/jitterPercent/);
   });
@@ -81,6 +142,22 @@ describe('shared cooldown', () => {
     expect(caught).toBeInstanceOf(ApiUnavailableError);
     expect(caught).toMatchObject({ retryAt: START + 5_000 });
     expect(second.requests).toHaveLength(0);
+  });
+
+  it('scopes a 429 Retry-After to the method and path, ignoring the query', async () => {
+    const cooldown = new OriginCooldown({}, () => START);
+    const mock = new MockFetch()
+      .enqueue(new Response(null, { status: 429, headers: { 'retry-after': '5' } }))
+      .enqueueJson({});
+    const app = createApiFetch({ ...options, fetch: mock.fetch, cooldown, now: () => START });
+
+    await expect(app('/items?page=1')).rejects.toBeInstanceOf(HttpError);
+    const sameRoute = await app('/items?page=2').catch((error: unknown) => error);
+    expect(sameRoute).toMatchObject({ retryAt: START + 5_000 });
+    expect(sameRoute).toBeInstanceOf(ApiUnavailableError);
+
+    await expect(app('/items', { method: 'POST' })).resolves.toHaveProperty('status', 200);
+    expect(mock.requests).toHaveLength(2);
   });
 
   it('keeps a cooldown per runtime by default', async () => {

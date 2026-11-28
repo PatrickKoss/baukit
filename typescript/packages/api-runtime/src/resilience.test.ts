@@ -151,7 +151,7 @@ describe('Retry-After', () => {
     expect(delays).toEqual([2_000, 10_000]);
   });
 
-  it('does not retry an unkeyed POST but still starts the cooldown', async () => {
+  it('does not retry an unkeyed POST but still starts the route cooldown', async () => {
     const clock = manualClock();
     const mock = new MockFetch().enqueue(
       new Response(null, { status: 429, headers: { 'retry-after': '5' } }),
@@ -164,7 +164,7 @@ describe('Retry-After', () => {
     });
 
     await expect(apiFetch('/write', { method: 'POST' })).rejects.toBeInstanceOf(HttpError);
-    const caught = await apiFetch('/read').catch((error: unknown) => error);
+    const caught = await apiFetch('/write', { method: 'POST' }).catch((error: unknown) => error);
     expect(caught).toBeInstanceOf(ApiUnavailableError);
     expect(caught).toMatchObject({ retryAt: START + 5_000 });
     expect(mock.requests).toHaveLength(1);

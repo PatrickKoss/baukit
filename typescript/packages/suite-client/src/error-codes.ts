@@ -41,3 +41,7 @@ export const SUITE_ERROR_CODES = [
   'validation_failed',
 ] as const;
 export type SuiteErrorCode = (typeof SUITE_ERROR_CODES)[number];
+
+/** Error codes the client raises on its own, never sent by a suite server. */
+export const SUITE_CLIENT_ERROR_CODES = ['suite_authorize_url_rejected'] as const;
+export type SuiteClientErrorCode = (typeof SUITE_CLIENT_ERROR_CODES)[number];
