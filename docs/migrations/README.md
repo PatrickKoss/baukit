@@ -35,7 +35,8 @@ There are no SQL migrations.
    error codes to messages.
 8. `@baukit/api-runtime` holds a `429` with `Retry-After` for that method and path only, not the whole
    origin, and ignores network failures while the browser is offline. Tests that expected one `429` to
-   block other routes need updating.
+   block other routes need updating. Aborting a request's signal after the headers now also closes
+   its streaming body, so an SSE reader sees an abort error instead of staying open.
 9. `@baukit/sync-client`'s default retry no longer retries errors that are not a retryable
    `SyncTransportError`. A custom transport must throw `SyncNetworkError` (or another retryable
    `SyncTransportError`) for failures a retry can fix.

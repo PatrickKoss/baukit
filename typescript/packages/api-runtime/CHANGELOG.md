@@ -4,6 +4,7 @@
 
 ## 0.33.0
 
+- With `requestTimeoutMs` set, aborting the caller's signal after the response headers now aborts the transport signal until the body is read, cancelled or errored, so an aborted SSE or streaming body closes. The per-attempt timeout still stops at the headers. Responses with a stream body are re-wrapped with the same status, headers, `url`, `redirected` and `type`. Without a stream body (React Native fetch) the abort link still ends at the headers.
 - `OriginCooldown` ignores network failures while `navigator.onLine` is `false` and drops network failure cooldowns through `reconnected()` the first time it sees the browser online again, so the first call after reconnecting is sent. It adds no event listener; call `reconnected()` from your own `online` handler to react earlier. `Retry-After` holds stay. Expired route holds are dropped when read.
 - A `429` with `Retry-After` holds only its method and path (query ignored) instead of the whole origin. `503` still holds the origin. `blockedUntil` and `coolDown` take an optional route.
 - `OriginCooldown` is exported, and `cooldown` accepts an instance. Runtimes given the same instance share one cooldown; the default stays per runtime.
