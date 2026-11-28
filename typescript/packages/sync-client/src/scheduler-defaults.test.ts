@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { SyncAuthError, SyncRateLimitError } from './error.js';
+import { SyncAuthError, SyncNetworkError, SyncRateLimitError } from './error.js';
 import {
   SyncScheduler,
   type SyncSchedulerEnvironment,
@@ -78,10 +78,10 @@ function failing(error: Error, failures = 1) {
 }
 
 describe('SyncScheduler defaults', () => {
-  it('retries a failed run with full jitter when the product sets no retry', async () => {
+  it('retries a retryable transport error with full jitter when the product sets no retry', async () => {
     const env = environment(false);
     const scheduled: SyncSchedulerRetry[] = [];
-    const run = failing(new Error('offline'), 2);
+    const run = failing(new SyncNetworkError('offline'), 2);
     const scheduler = new SyncScheduler(run, env, {
       random: () => 0.5,
       retry: { onRetryScheduled: (retry) => scheduled.push(retry) },
@@ -115,6 +115,19 @@ describe('SyncScheduler defaults', () => {
   it('does not retry a non-retryable transport error', async () => {
     const env = environment(false);
     const run = failing(new SyncAuthError('expired'));
+    await new SyncScheduler(run, env).trigger();
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(env.pending()).toEqual([]);
+  });
+
+  it.each([
+    new Error('local apply failed'),
+    new TypeError('bad state'),
+    Object.assign(new Error('identity mismatch'), { name: 'PersistenceIdentityMismatchError' }),
+  ])('does not retry a non-transport error by default: %s', async (error) => {
+    const env = environment(false);
+    const run = failing(error);
     await new SyncScheduler(run, env).trigger();
 
     expect(run).toHaveBeenCalledTimes(1);
