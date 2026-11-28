@@ -4,6 +4,10 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `egress_requests_total` and `egress_request_duration_seconds` are in a scrape from `GuardedClient` construction, with one zero series per `destination` and no `status` or `outcome`.
+
 ## [0.32.0] - 2026-11-27
 
 - Breaking: `GuardedClient::new` and `GuardedClient::with_resolver` take a destination name first. It labels the new `egress_*` metrics.

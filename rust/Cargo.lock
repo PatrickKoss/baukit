@@ -413,6 +413,7 @@ dependencies = [
  "baukit-http",
  "baukit-resilience",
  "metrics",
+ "metrics-exporter-prometheus",
  "metrics-util",
  "rcgen",
  "reqwest",

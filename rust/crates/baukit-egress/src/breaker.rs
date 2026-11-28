@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::{
     EgressError,
-    metrics::{Destination, record_state, record_transition},
+    metrics::{Destination, record_state, record_transition, register_request_families},
 };
 
 const MAX_BULKHEAD_KEYS: usize = 256;
@@ -55,6 +55,7 @@ impl Guard {
         policy: Option<BreakerPolicy>,
         max_in_flight: usize,
     ) -> Self {
+        register_request_families(&destination);
         let breakers = policy.map(BreakerSet::new);
         if breakers.is_some() {
             record_state(&destination, baukit_resilience::BreakerState::Closed);
