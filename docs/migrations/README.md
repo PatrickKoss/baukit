@@ -33,6 +33,9 @@ There are no SQL migrations.
 7. `@baukit/suite-client` reports a rejected authorize URL as `suite_authorize_url_rejected` (listed in
    `SUITE_CLIENT_ERROR_CODES`) instead of `suite_unavailable`. Add copy for it where your app maps suite
    error codes to messages.
+8. `@baukit/api-runtime` holds a `429` with `Retry-After` for that method and path only, not the whole
+   origin, and ignores network failures while the browser is offline. Tests that expected one `429` to
+   block other routes need updating.
 
 ## Upgrading 0.31 to 0.32
 

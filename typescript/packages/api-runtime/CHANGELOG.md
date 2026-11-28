@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `OriginCooldown` ignores network failures while `navigator.onLine` is `false` and drops network failure cooldowns on the `online` event, so the first call after reconnecting is sent. `Retry-After` holds stay.
+- A `429` with `Retry-After` holds only its method and path (query ignored) instead of the whole origin. `503` still holds the origin. `blockedUntil` and `coolDown` take an optional route.
 - `OriginCooldown` is exported, and `cooldown` accepts an instance. Runtimes given the same instance share one cooldown; the default stays per runtime.
 
 ## 0.32.0

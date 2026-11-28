@@ -30,6 +30,7 @@ import {
 import { attemptSignal } from './timeout.js';
 
 const UNAUTHORIZED_STATUS = 401;
+const TOO_MANY_REQUESTS_STATUS = 429;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const RETRY = Symbol('retry');
 type AttemptOutcome = Response | typeof RETRY;
@@ -154,8 +155,12 @@ function originOf(state: AttemptState): string {
   return new URL(state.request.url).origin;
 }
 
+function routeOf(state: AttemptState): string {
+  return `${state.request.method} ${new URL(state.request.url).pathname}`;
+}
+
 function throwIfCoolingDown(context: FetchContext, state: AttemptState): void {
-  const retryAt = context.cooldown?.blockedUntil(originOf(state)) ?? null;
+  const retryAt = context.cooldown?.blockedUntil(originOf(state), routeOf(state)) ?? null;
   if (retryAt !== null) {
     throw new ApiUnavailableError(context.requestId, retryAt);
   }
@@ -189,7 +194,8 @@ async function handleResponse(
 ): Promise<AttemptOutcome> {
   const retryAfterMs = retryAfterDelayMs(response, context.retry, context.now());
   if (retryAfterMs !== null) {
-    context.cooldown?.coolDown(originOf(state), retryAfterMs);
+    const route = response.status === TOO_MANY_REQUESTS_STATUS ? routeOf(state) : undefined;
+    context.cooldown?.coolDown(originOf(state), retryAfterMs, route);
   }
   if (
     state.replaySource !== undefined &&
@@ -350,7 +356,7 @@ async function backOff(
   retryAfterMs: number | null,
 ): Promise<void> {
   const delayMs = nextRetryDelayMs(state.retries, context.retry, retryAfterMs);
-  const retryAt = context.cooldown?.blockedUntil(originOf(state)) ?? null;
+  const retryAt = context.cooldown?.blockedUntil(originOf(state), routeOf(state)) ?? null;
   if (retryAt !== null && retryAt > context.now() + delayMs) {
     throw new ApiUnavailableError(context.requestId, retryAt);
   }
