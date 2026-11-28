@@ -1045,3 +1045,19 @@ case under `deploy/platform/e2e/tests`). Nothing implemented yet.
   - local Loki gateway rollout.
   - the 0.32 web, mobile and Flux upgrade steps.
   The security finding of `baukit check` now names all three accepted wrappers.
+- The api-runtime abort fix from platform-infra-98 is merged (c4f3a0cc, 37dd5292). A caller abort reaches
+  a streaming body until it is read, cancelled or errors.
+- The full gate passed on c4f3a0cc in 1842 s. Hosted CI on c4f3a0cc failed only in the two Expo
+  notifications Android jobs, because Maven Central answered with `429 Too Many Requests`.
+- The user asked for every known fix in 0.33.0. The breaking baukit-config fix layers the serialized
+  `T::default()` under the file and environment (470aea9c), and upgrade step 10 describes it. Upgrade step 11
+  describes the React Native `isOffline` hook for `OriginCooldown` (03dec558), which platform-infra-98 is
+  building. The heldengang leader-pool question is product-side, because baukit-jobs has no leader election.
+- The full gate on 03dec558 failed only in `watchdog::sigterm_removes_container_and_terminates_child`, the
+  second time in three full gates. The test passed in 2 s alone, under 48 busy loops and under four
+  parallel 3 GB fsync writers. The leaked container showed the cause: it was created 2 minutes after the
+  child started, and Postgres was ready 1 s later. Between 21:37:30 and 21:39:50, dockerd joined a new
+  container to the bridge network about every 2 s while the fixture lane started its Docker tests, so the
+  child's `create` queued behind them. The test now fails at once with the exit status when the child
+  dies, and its 600 s startup limit only guards against a hang. When the parent gives up before it knows
+  the id, it removes the child's containers by their pid label. The rust lane re-run on 03dec558 passed.

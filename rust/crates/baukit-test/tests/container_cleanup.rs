@@ -71,7 +71,9 @@ mod watchdog {
         time::{Duration, Instant},
     };
 
-    const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+    /// Guards against a hung child only. Under a full gate, Docker joins new containers to the
+    /// bridge network one at a time, so this start queued behind the fixtures' for over 120 s.
+    const STARTUP_TIMEOUT: Duration = Duration::from_secs(600);
     const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
     const POLL_INTERVAL: Duration = Duration::from_millis(100);
     const SIGTERM: i32 = 15;
@@ -79,6 +81,25 @@ mod watchdog {
     struct ChildContainer {
         child: Child,
         id: Option<String>,
+    }
+
+    /// Containers the child created before the test learned their id, found by its pid label.
+    fn containers_of(child: &Child) -> Vec<String> {
+        let output = Command::new("docker")
+            .args([
+                "ps",
+                "--all",
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                &format!("label=dev.baukit.test.pid={}", child.id()),
+            ])
+            .output()
+            .expect("list child containers");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
     }
 
     impl Drop for ChildContainer {
@@ -92,7 +113,11 @@ mod watchdog {
                 self.child.kill().expect("kill watchdog child");
             }
             self.child.wait().expect("reap watchdog child");
-            if let Some(id) = &self.id {
+            let ids = self
+                .id
+                .clone()
+                .map_or_else(|| containers_of(&self.child), |id| vec![id]);
+            for id in &ids {
                 let output = Command::new("docker")
                     .args(["rm", "--force", "--volumes", id])
                     .output()
@@ -121,6 +146,33 @@ mod watchdog {
             drop(postgres);
             Ok::<(), Box<dyn Error>>(())
         })
+    }
+
+    fn wait_for_container_id(
+        child: &mut Child,
+        receiver: &mpsc::Receiver<String>,
+    ) -> Result<String, Box<dyn Error>> {
+        let deadline = Instant::now() + STARTUP_TIMEOUT;
+        loop {
+            match receiver.recv_timeout(POLL_INTERVAL) {
+                Ok(id) => return Ok(id),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let status = child.wait()?;
+                    return Err(
+                        format!("child exited before starting a container: {status}").into(),
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if let Some(status) = child.try_wait()? {
+                return Err(format!("child exited before starting a container: {status}").into());
+            }
+            if Instant::now() >= deadline {
+                return Err(
+                    format!("child started no container within {STARTUP_TIMEOUT:?}").into(),
+                );
+            }
+        }
     }
 
     #[test]
@@ -156,7 +208,7 @@ mod watchdog {
                 }
             }
         });
-        let id = receiver.recv_timeout(STARTUP_TIMEOUT)?;
+        let id = wait_for_container_id(&mut guard.child, &receiver)?;
         assert!(id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
         guard.id = Some(id.clone());
         let status = Command::new("kill")
