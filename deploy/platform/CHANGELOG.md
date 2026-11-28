@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The local overlay rolls the Loki gateway with `maxSurge: 0` and `maxUnavailable: 1`. The chart's required gateway anti-affinity left no room for a surge pod on the single k3d node, so every gateway image bump timed out and Flux rolled it back.
 - The `postgres:14.25-alpine3.23` allowlist entry for PostHog's Postgres adds CVE-2026-11979 and CVE-2026-86138 to CVE-2026-86144 in libxml2. Alpine fixes them in libxml2 2.13.9-r5, but neither the 3.23 nor the 3.24 build of PostgreSQL 14.25 ships it yet.
 
 ## [0.32.0] - 2026-11-27
