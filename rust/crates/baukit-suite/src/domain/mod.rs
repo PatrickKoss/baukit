@@ -134,7 +134,7 @@ struct PeerFile {
     peers: Vec<PeerMetadata>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, serde::Serialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct PeerUrls {

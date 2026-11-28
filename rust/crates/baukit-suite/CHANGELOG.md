@@ -4,6 +4,8 @@
 
 ## [0.33.0] - 2026-11-28
 
+- `SuiteConfig`, `PeerUrls`, `PlatformConfig`, `StandaloneEntitlements` and `HubClientConfig` derive `Serialize` for the `baukit-config` default layer. Secret fields are `#[serde(skip_serializing)]`. A product whose `Default` sets `suite.identity_claim` keeps it when one `SUITE__*` key is set.
+
 - Breaking: metric names are fixed instead of prefixed with the app id. `{app_id}_suite_deliveries_total` is now `suite_deliveries_total`, `{app_id}_suite_events_ingested_total` is `suite_events_ingested_total` and `{app_id}_suite_emission_skipped_total` is `suite_emission_skipped_total`. `SuiteServiceConfig` and `SuiteContext` drop `metric_prefix`, and `PostgresSuiteEventOutbox::new` drops its last argument. Update queries and dashboards that used the old names. `suite_deliveries_total{outcome="deferred"}` is now registered at zero on startup.
 
 ## [0.32.0] - 2026-11-27

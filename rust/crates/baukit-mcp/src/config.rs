@@ -9,7 +9,7 @@ use url::Url;
 const DEFAULT_BODY_LIMIT: usize = 32 * 1024;
 
 /// Product configuration for one MCP resource at `/mcp`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct McpConfig {
     pub enabled: bool,
@@ -22,6 +22,7 @@ pub struct McpConfig {
     /// Token issuer checks and public discovery still use `issuer`.
     pub jwks_uri: Option<String>,
     pub introspection_client_id: Option<String>,
+    #[serde(skip_serializing)]
     pub introspection_client_secret: Option<baukit_config::Secret<String>>,
     pub allowed_hosts: Vec<String>,
     pub allowed_origins: Vec<String>,
@@ -182,6 +183,17 @@ mod tests {
             allowed_hosts: vec!["mcp.example".into()],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn serialized_defaults_round_trip_without_the_secret() {
+        let mut config = valid();
+        config.introspection_client_secret = Some(baukit_config::Secret::new("hidden".into()));
+        let value = serde_json::to_value(&config).expect("serialize");
+        assert!(value.get("introspection_client_secret").is_none());
+        let restored: McpConfig = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(restored.resource_url, config.resource_url);
+        assert_eq!(restored.requests_per_minute, config.requests_per_minute);
     }
 
     #[test]

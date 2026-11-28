@@ -3,10 +3,10 @@ use baukit_config::{Validate, ValidationErrors};
 use baukit_credential_vault::{
     CredentialSecrets, CredentialVault, CredentialVaultConfig, CredentialVaultError, VaultFuture,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct ProductConfig {
     credential_vault: CredentialVaultConfig,

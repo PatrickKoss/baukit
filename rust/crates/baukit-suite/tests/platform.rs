@@ -997,7 +997,7 @@ fn platform_settings_load_through_nested_environment() {
         run_settings_test_in_child(CHILD);
         return;
     }
-    #[derive(Default, Deserialize)]
+    #[derive(Default, Deserialize, serde::Serialize)]
     struct Product {
         platform: PlatformConfig,
     }
