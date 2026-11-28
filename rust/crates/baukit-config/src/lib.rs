@@ -1,6 +1,7 @@
 //! Layered, validated configuration conventions for Baukit services.
 //!
-//! [`ConfigLoader`] applies configuration in this order: serde-backed defaults,
+//! [`ConfigLoader`] applies configuration in this order: the product's serialized
+//! `Default` and the standard serde defaults,
 //! an optional local file, then environment variables. Environment variables use
 //! an application prefix and a double-underscore separator, such as
 //! `MYAPP__HTTP__PORT=8080`. A local `.env` file is loaded only when the loader's
@@ -24,9 +25,9 @@
 //!
 //! ```no_run
 //! use baukit_config::{BaukitConfig, ConfigLoader, Environment, Validate, ValidationErrors};
-//! use serde::Deserialize;
+//! use serde::{Deserialize, Serialize};
 //!
-//! #[derive(Debug, Default, Deserialize)]
+//! #[derive(Debug, Default, Deserialize, Serialize)]
 //! #[serde(default)]
 //! struct ProductConfig {
 //!     feature_name: Option<String>,
@@ -253,9 +254,10 @@ impl Validate for ShutdownConfig {
 ///
 /// Product fields live at the top level beside `http`, `ops`, optional `database`,
 /// `rate_limit`, `telemetry`, `shutdown`, and `startup`, while validation errors are prefixed with
-/// `product.` to distinguish their ownership. Product types should use
-/// `#[serde(default)]` when their default field values should apply to omitted
-/// configuration keys.
+/// `product.` to distinguish their ownership. Product types derive `Serialize`
+/// and use `#[serde(default)]`: [`ConfigLoader::load`] layers the serialized
+/// `T::default()` under the file and environment, so omitted keys keep the
+/// product's defaults. Mark secret fields `#[serde(skip_serializing)]`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct BaukitConfig<T: Default> {
@@ -511,19 +513,36 @@ impl ConfigLoader {
 
     /// Loads, deserializes, and validates a standard configuration plus product fields.
     ///
+    /// The serialized `T::default()` is the lowest source, below the local file
+    /// and the environment. A key left unset keeps the product's own default at
+    /// every nesting level, so `MYAPP__SUITE__ALLOW_LOOPBACK=true` does not reset
+    /// the other `suite` fields to the section type's `Default`.
+    ///
+    /// `T` and every section it embeds must serialize to a form their own
+    /// `Deserialize` accepts. `None` values are left out of that layer. Keys under
+    /// the standard sections (`http`, `ops`, ...) are dropped, so product
+    /// defaults never shadow them. Environment keys arrive lowercased, so a field
+    /// renamed to a mixed-case key takes its default and file value but cannot be
+    /// set from the environment.
+    ///
+    /// Secret fields do not implement `Serialize`. Mark them
+    /// `#[serde(skip_serializing)]`. They get no default layer and fall back to
+    /// their serde default as before.
+    ///
     /// # Errors
     ///
     /// Returns [`LoadError::Dotenv`] when a present dotenv file cannot be read or
-    /// parsed, [`LoadError::Configuration`] when the sources cannot be merged or do not
-    /// deserialize into the standard or product fields, and [`LoadError::Validation`]
-    /// when the loaded configuration fails validation.
+    /// parsed, [`LoadError::ProductDefaults`] when `T::default()` does not
+    /// serialize, [`LoadError::Configuration`] when the sources cannot be merged or
+    /// do not deserialize into the standard or product fields, and
+    /// [`LoadError::Validation`] when the loaded configuration fails validation.
     pub fn load<T>(&self) -> Result<BaukitConfig<T>, LoadError>
     where
-        T: Default + Validate + serde::de::DeserializeOwned,
+        T: Default + Validate + serde::Serialize + serde::de::DeserializeOwned,
     {
         self.load_dotenv()?;
 
-        let mut builder = Config::builder();
+        let mut builder = Config::builder().add_source(ProductDefaults::of::<T>()?);
         if let Some(path) = &self.local_file {
             builder = builder.add_source(File::from(path.clone()).required(false));
         }
@@ -656,21 +675,23 @@ fn json_to_config_value(value: serde_json::Value, origin: Option<&String>) -> Va
     Value::new(origin, kind)
 }
 
+const STANDARD_KEYS: [&str; 8] = [
+    "environment",
+    "http",
+    "ops",
+    "database",
+    "rate_limit",
+    "telemetry",
+    "shutdown",
+    "startup",
+];
+
 fn deserialize_product_config<T>(mut merged: Value) -> Result<T, config::ConfigError>
 where
     T: Default + serde::de::DeserializeOwned,
 {
     if let ValueKind::Table(table) = &mut merged.kind {
-        for standard_key in [
-            "environment",
-            "http",
-            "ops",
-            "database",
-            "rate_limit",
-            "telemetry",
-            "shutdown",
-            "startup",
-        ] {
+        for standard_key in STANDARD_KEYS {
             table.remove(standard_key);
         }
         if table.is_empty() {
@@ -703,6 +724,9 @@ pub enum LoadError {
     /// A configuration source could not be merged or deserialized.
     #[error("failed to load configuration: {0}")]
     Configuration(#[from] config::ConfigError),
+    /// The product's `Default` could not be serialized into the default layer.
+    #[error("failed to serialize the product configuration defaults: {0}")]
+    ProductDefaults(#[source] serde_json::Error),
     /// The merged configuration violated one or more invariants.
     #[error(transparent)]
     Validation(#[from] ValidationErrors),
@@ -769,6 +793,9 @@ fn extend_validation(
 
 mod database;
 mod http;
+mod product_defaults;
+
+use product_defaults::ProductDefaults;
 
 pub use database::DatabaseConfig;
 pub use http::{DEFAULT_HSTS_MAX_AGE, HttpConfig};

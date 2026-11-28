@@ -5,17 +5,22 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::*;
 
-#[derive(Debug, Default, Deserialize)]
+mod product_defaults;
+
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct ProductConfig {
     feature_limit: usize,
     labels: Vec<String>,
+    #[serde(skip_serializing)]
     json_array_secret: Option<Secret<String>>,
+    #[serde(skip_serializing)]
     leading_zero_secret: Option<Secret<String>>,
+    #[serde(skip_serializing)]
     exponent_secret: Option<Secret<String>>,
 }
 
