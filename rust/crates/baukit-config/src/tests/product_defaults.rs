@@ -34,6 +34,7 @@ struct Product {
     section: Section,
     #[serde(rename = "maxItems")]
     max_items: u32,
+    tags: Vec<String>,
     #[serde(skip_serializing)]
     token: Option<Secret<String>>,
     http: StandardShadow,
@@ -47,6 +48,7 @@ impl Default for Product {
                 ..Section::default()
             },
             max_items: 5,
+            tags: vec!["a".into(), "b".into()],
             token: None,
             http: StandardShadow { port: 1 },
         }
@@ -131,7 +133,7 @@ fn local_file_beats_product_default() {
     let file = directory.path().join("local.toml");
     std::fs::write(
         &file,
-        "maxItems = 9\n\n[section]\nclaim = \"file_sub\"\ndomain = \"\"\n",
+        "maxItems = 9\ntags = [\"c\"]\n\n[section]\nclaim = \"file_sub\"\ndomain = \"\"\n",
     )
     .expect("write local config");
 
@@ -145,6 +147,7 @@ fn local_file_beats_product_default() {
     assert_eq!(config.product.section.claim, "file_sub");
     assert_eq!(config.product.section.domain, None);
     assert_eq!(config.product.max_items, 9);
+    assert_eq!(config.product.tags, vec!["c".to_owned()]);
 }
 
 #[test]
