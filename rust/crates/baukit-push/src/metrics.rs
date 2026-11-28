@@ -29,6 +29,8 @@ pub(crate) fn record_outcomes(outcomes: &[PushOutcome]) {
     }
 }
 
+/// Counts notifications a failed request left unsent, whatever the [`crate::PushError`],
+/// including [`crate::PushError::Refused`].
 pub(crate) fn record_failed(count: usize) {
     let count = u64::try_from(count).unwrap_or(u64::MAX);
     metrics::counter!(PUSH_NOTIFICATIONS_TOTAL, "outcome" => FAILED).increment(count);

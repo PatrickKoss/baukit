@@ -210,11 +210,20 @@ impl ExpoPushSender {
                     .with_body(body),
             )
             .await
-            .map_err(|error| PushError::Transport {
-                class: error.retry_class(),
-            })?;
+            .map_err(|error| push_error(&error))?;
         serde_json::from_slice(response.body())
             .map_err(|_| PushError::InvalidResponse("invalid response".into()))
+    }
+}
+
+fn push_error(error: &baukit_egress::EgressError) -> PushError {
+    let class = error.retry_class();
+    match (error, class.retry_after()) {
+        (
+            baukit_egress::EgressError::CircuitOpen { .. } | baukit_egress::EgressError::Saturated,
+            Some(retry_after),
+        ) => PushError::Refused { retry_after },
+        _ => PushError::Transport { class },
     }
 }
 
@@ -462,6 +471,82 @@ mod guarded_transport_tests {
             .expect_err("non-success status fails the batch");
         task.abort();
         Ok(error.error)
+    }
+
+    #[test]
+    fn an_open_circuit_or_full_bulkhead_is_a_local_refusal() {
+        let open = push_error(&baukit_egress::EgressError::CircuitOpen {
+            retry_after: std::time::Duration::from_secs(3),
+        });
+        assert_eq!(
+            open,
+            PushError::Refused {
+                retry_after: std::time::Duration::from_secs(3)
+            }
+        );
+        assert!(open.is_retryable());
+        assert!(matches!(
+            push_error(&baukit_egress::EgressError::Saturated),
+            PushError::Refused { .. }
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_send_refused_by_the_open_circuit_counts_as_failed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+        let app = Router::new().route(
+            "/push/send",
+            post(|| async { (StatusCode::BAD_GATEWAY, Json(json!({}))) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}/push/send", listener.local_addr()?);
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("Expo fixture");
+        });
+        let sender = ExpoPushSender::with_options(PushOptions::new(&endpoint)?)?;
+        let message = PushMessage::new(crate::DeviceToken::new("token")?, "Reminder", "Ready");
+        let mut refused = None;
+        for _ in 0..50 {
+            let error = sender
+                .send(vec![message.clone()])
+                .await
+                .expect_err("the provider keeps failing")
+                .error;
+            if matches!(error, PushError::Refused { .. }) {
+                refused = Some(error);
+                break;
+            }
+        }
+        assert!(refused.is_some(), "the circuit never opened");
+
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        let error = sender
+            .send(vec![message])
+            .await
+            .expect_err("the circuit is still open")
+            .error;
+        task.abort();
+        assert!(matches!(error, PushError::Refused { .. }));
+        let failed = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .find(|(key, ..)| {
+                key.key().name() == crate::PUSH_NOTIFICATIONS_TOTAL
+                    && key
+                        .key()
+                        .labels()
+                        .any(|label| label.key() == "outcome" && label.value() == "failed")
+            });
+        assert_eq!(
+            failed.map(|(.., value)| value),
+            Some(DebugValue::Counter(1))
+        );
+        Ok(())
     }
 
     #[tokio::test]

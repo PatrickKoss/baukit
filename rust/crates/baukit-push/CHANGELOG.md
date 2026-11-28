@@ -4,6 +4,7 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `PushError::Refused { retry_after }` is a new variant for a send the egress client refused before it reached the provider, because its circuit is open or its in-flight limit is full. It used to arrive as `PushError::Transport` with `RetryClass::RetryAfter`, the same as a provider `429`. Exhaustive matches on `PushError` need a new arm. It counts as `outcome="failed"` in `push_notifications_total`.
 - `ExpoPushSender::send` counts each notification in `push_notifications_total` by `outcome`: `delivered`, `accepted`, `token_dead`, `rejected`, or `failed` for notifications a failed request left unsent. The name is exported as `PUSH_NOTIFICATIONS_TOTAL`, and every outcome is registered at zero when the sender is built.
 
 ## [0.32.0] - 2026-11-27

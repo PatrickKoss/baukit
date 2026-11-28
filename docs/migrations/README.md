@@ -25,6 +25,11 @@ There are no SQL migrations.
    construction, and `mcp_requests_total` and `mcp_request_duration_seconds` from mounting the MCP router.
    Remove any of the four you listed in your observability `KNOWN_GAPS_FILE`; verification fails on a fixed
    gap that is still listed. The zero series carry only `destination` (egress) or no label (MCP).
+6. `PushError` has a new variant, `PushError::Refused { retry_after }`, for a send the egress client refused
+   because its circuit is open or its in-flight limit is full. These used to arrive as
+   `PushError::Transport` with `RetryClass::RetryAfter`, like a provider `429`. `PushError` is not
+   `#[non_exhaustive]`, so an exhaustive `match` on it stops compiling until you add an arm. Treat it as a
+   local back-off: wait `retry_after` and resend `unsent`; do not report it as provider rate limiting.
 
 ## Upgrading 0.31 to 0.32
 
