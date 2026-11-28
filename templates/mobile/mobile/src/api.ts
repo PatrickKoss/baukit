@@ -1,8 +1,9 @@
 import Constants from 'expo-constants';
-import { createApiRuntime } from '@baukit/api-runtime';
+import { OriginCooldown, createApiRuntime } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { trackNetworkConnectivity } from './network-connectivity';
 
 export interface Item {
   readonly id: string;
@@ -17,8 +18,18 @@ const baseUrl =
       ? 'http://localhost:{{ context.api_host_port }}'
       : '';
 
+/** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
+export const apiCooldown = new OriginCooldown(
+  { isOffline: () => connectivity.isOffline() },
+  Date.now,
+);
+const connectivity = trackNetworkConnectivity(() => {
+  apiCooldown.reconnected();
+});
+
 const api = createApiRuntime({
   baseUrl,
+  cooldown: apiCooldown,
   environment: __DEV__ ? 'development' : 'production',
 });
 const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
