@@ -164,11 +164,18 @@ class RunRowTests(unittest.TestCase):
         runner.sharers = [[finished]]
         self.assertEqual(self.run_row(runner, row("deny")).status, "PASS")
 
-    def test_a_chain_lost_during_the_probe_is_an_error_not_a_verdict(self):
-        runner = FakeRunner(connects=[0], rules=[RULES, ""])
+    def test_a_chain_lost_in_every_probe_pod_is_an_error_not_a_verdict(self):
+        runner = FakeRunner(connects=[0], rules=[RULES, ""] * probe.CHAIN_DROP_ATTEMPTS)
         outcome = self.run_row(runner, row("deny"))
         self.assertEqual(outcome.status, "ERROR")
         self.assertIn("dropped the probe pod's firewall chain", outcome.detail)
+        self.assertEqual(len(runner.ran(" create ")), probe.CHAIN_DROP_ATTEMPTS)
+
+    def test_a_chain_lost_once_reruns_the_row_in_a_fresh_pod(self):
+        runner = FakeRunner(connects=[0, 1], rules=[RULES, "", RULES, RULES])
+        outcome = self.run_row(runner, row("deny"))
+        self.assertEqual((outcome.status, outcome.detail), ("PASS", "deny (timed out)"))
+        self.assertEqual(len(runner.ran(" create ")), 2)
 
     def test_it_waits_until_the_chain_jumps_to_the_selecting_policy(self):
         dumps = [RULES + DEFAULT_EGRESS] + [RULES + POLICY_JUMP] * 2
@@ -195,7 +202,8 @@ class RunRowTests(unittest.TestCase):
         self.assertEqual((outcome.status, outcome.detail), ("PASS", "deny (timed out)"))
 
     def test_a_default_egress_fallback_after_the_connection_is_an_error(self):
-        runner = FakeRunner(connects=[0], rules=[RULES + POLICY_JUMP, RULES + DEFAULT_EGRESS])
+        dumps = [RULES + POLICY_JUMP, RULES + DEFAULT_EGRESS] * probe.CHAIN_DROP_ATTEMPTS
+        runner = FakeRunner(connects=[0], rules=dumps)
         runner.policies = [ALLOW_X]
         outcome = self.run_row(runner, row("allow"))
         self.assertEqual(outcome.status, "ERROR")

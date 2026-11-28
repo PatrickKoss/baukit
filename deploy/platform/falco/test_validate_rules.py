@@ -322,6 +322,27 @@ class RuntimeExecTest(unittest.TestCase):
         )
         self.assertNotRegex(plugin, r"proc\.name (=|in) \(?sh")
 
+    def test_recovery_exception_names_only_the_full_recovery_job_processes(self) -> None:
+        recovery = macro_condition(self.rules, "baukit_cnpg_recovery_child")
+        exec_ = macro_condition(self.rules, "baukit_cnpg_runtime_exec")
+
+        self.assertIn("or baukit_cnpg_recovery_child", exec_)
+        self.assertIn("k8s.ns.name = postgres", recovery)
+        self.assertIn("k8s.pod.label[cnpg.io/jobRole] = full-recovery", recovery)
+        self.assertEqual(
+            set(re.findall(r"proc\.name = (\S+)", recovery)),
+            {"barman-cloud-wa", "barman-cloud-re", "pg_ctl"},
+        )
+        self.assertEqual(
+            set(re.findall(r'proc\.cmdline startswith "[^ ]+ ([^"]+)"', recovery)),
+            {
+                "/venv/bin/barman-cloud-wal-restore ",
+                "/venv/bin/barman-cloud-restore ",
+                "-D /var/lib/postgresql/data/pgdata ",
+            },
+        )
+        self.assertNotRegex(recovery, r"proc\.name (=|in) \(?sh")
+
     def test_flux_exception_names_only_git_in_kustomize_controller(self) -> None:
         child = macro_condition(self.rules, "baukit_flux_controller_child")
 
