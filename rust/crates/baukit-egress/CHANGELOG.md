@@ -7,6 +7,7 @@ All notable changes to `baukit-egress` are documented here.
 ### Fixed
 
 - `egress_requests_total` and `egress_request_duration_seconds` are in a scrape from `GuardedClient` construction, with one zero series per `destination` and no `status` or `outcome`.
+- A `Retry-After: 0` on a `429` or `5xx` counts as a breaker failure instead of a zero hold, so a destination that answers every call that way opens the circuit.
 
 ## [0.32.0] - 2026-11-27
 

@@ -143,6 +143,7 @@ impl Guard {
 /// How a status the client turned into [`EgressError::Status`] counts (D4).
 pub(crate) const fn status_outcome(class: RetryClass) -> Outcome {
     match class {
+        RetryClass::RetryAfter(delay) if delay.is_zero() => Outcome::Failure,
         RetryClass::RetryAfter(delay) => Outcome::HoldFor(delay),
         RetryClass::Unavailable => Outcome::Failure,
         RetryClass::Timeout => Outcome::Timeout,
