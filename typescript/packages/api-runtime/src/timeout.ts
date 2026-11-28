@@ -60,26 +60,29 @@ export function releaseAfterBody(response: Response, release: () => void): Respo
     return response;
   }
   const reader = body.getReader();
-  const releasing = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const chunk = await reader.read();
-        if (chunk.done) {
+  const releasing = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const chunk = await reader.read();
+          if (chunk.done) {
+            release();
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunk.value);
+        } catch (cause) {
           release();
-          controller.close();
-          return;
+          controller.error(cause);
         }
-        controller.enqueue(chunk.value);
-      } catch (cause) {
+      },
+      cancel(reason) {
         release();
-        controller.error(cause);
-      }
+        return reader.cancel(reason);
+      },
     },
-    cancel(reason) {
-      release();
-      return reader.cancel(reason);
-    },
-  });
+    { highWaterMark: 0 },
+  );
   const wrapped = new Response(releasing, {
     status: response.status,
     statusText: response.statusText,
