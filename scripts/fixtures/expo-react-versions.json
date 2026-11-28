@@ -22,6 +22,7 @@
   "authNativeModules": {
     "expo-auth-session": "~57.0.17",
     "expo-localization": "~57.0.2",
+    "expo-network": "~57.0.3",
     "expo-secure-store": "~57.0.4",
     "expo-web-browser": "~57.0.3"
   }
