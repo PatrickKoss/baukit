@@ -3,11 +3,11 @@ use crate::domain::{
     SuiteDataError,
 };
 use baukit_config::{Validate, ValidationError, ValidationErrors};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 /// Put this section in the product settings as `suite` to load `<PREFIX>__SUITE__*`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct SuiteConfig {
@@ -162,7 +162,7 @@ fn flexible_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[derive(Default, Deserialize)]
+    #[derive(Default, Deserialize, Serialize)]
     struct Product {
         suite: SuiteConfig,
     }
@@ -244,6 +244,81 @@ mod tests {
                 .expect("registry")
                 .standalone()
         );
+    }
+    #[derive(Deserialize, Serialize)]
+    #[serde(default)]
+    struct SubClaimProduct {
+        suite: SuiteConfig,
+    }
+    impl Default for SubClaimProduct {
+        fn default() -> Self {
+            let suite = SuiteConfig {
+                identity_claim: "sub".into(),
+                peers: BTreeMap::from([(
+                    "beta".into(),
+                    PeerUrls::new("https://beta.example/api/v1", "https://beta.example"),
+                )]),
+                ..SuiteConfig::default()
+            };
+            Self { suite }
+        }
+    }
+    impl Validate for SubClaimProduct {
+        fn validate(&self) -> Result<(), ValidationErrors> {
+            self.suite.validate()
+        }
+    }
+    #[test]
+    fn product_default_claim_survives_a_sibling_environment_key() {
+        const CHILD: &str = "BAUKIT_SUITE_PRODUCT_DEFAULT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let result =
+                std::process::Command::new(std::env::current_exe().expect("test executable"))
+                    .args([
+                        "--exact",
+                        "config::tests::product_default_claim_survives_a_sibling_environment_key",
+                    ])
+                    .env(CHILD, "1")
+                    .env("SUITE_DEFAULT_TEST__SUITE__ALLOW_LOOPBACK", "true")
+                    .output()
+                    .expect("child config test");
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            return;
+        }
+        let suite = baukit_config::ConfigLoader::new(
+            "suite-default-test",
+            baukit_config::Environment::Local,
+        )
+        .expect("loader")
+        .without_dotenv()
+        .without_local_file()
+        .load::<SubClaimProduct>()
+        .expect("load")
+        .product
+        .suite;
+        assert!(suite.allow_loopback);
+        assert_eq!(suite.identity_claim, "sub");
+        assert_eq!(
+            suite.peers["beta"].web_url.as_deref(),
+            Some("https://beta.example")
+        );
+        assert_eq!(suite.public_api_url, None);
+    }
+    #[test]
+    fn serialized_section_round_trips_through_its_deserializer() {
+        let mut original = SubClaimProduct::default().suite;
+        original.share_xp = false;
+        original.identity_domain = Some("shared".into());
+        let value = serde_json::to_value(&original).expect("serialize");
+        let restored: SuiteConfig = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(restored.identity_claim, "sub");
+        assert!(!restored.share_xp);
+        assert_eq!(restored.identity_domain.as_deref(), Some("shared"));
+        assert_eq!(restored.peers, original.peers);
     }
     #[test]
     fn config_load_rejects_invalid_hosted_urls_including_inactive_peers() {

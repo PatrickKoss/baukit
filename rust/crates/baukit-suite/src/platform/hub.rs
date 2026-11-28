@@ -4,7 +4,7 @@ use baukit_egress::{EgressError, EgressRequest, EgressResponse, GuardedClient};
 use baukit_resilience::{
     CacheRead, Clock, Freshness, StaleCache, StaleCacheError, StalePolicy, SystemClock,
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -29,13 +29,14 @@ const FORM: &str = "application/x-www-form-urlencoded";
 /// Service credentials for the hub's `/platform/v1` API. Embed it next to
 /// `PlatformConfig`, for example as `platform_client`. Set either `token` or
 /// `token_url` with `client_secret`, never both.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct HubClientConfig {
     /// Hub API base URL. Requests go to `<api_url>/platform/v1/...`.
     pub api_url: String,
     /// A hub-issued `sbsvc_` platform service token, sent as the bearer on
     /// every request. It is never refreshed.
+    #[serde(skip_serializing)]
     pub token: Option<Secret<String>>,
     /// The hub realm's OAuth token endpoint for client credentials.
     #[serde(deserialize_with = "crate::config::empty_string_as_none")]
@@ -43,6 +44,7 @@ pub struct HubClientConfig {
     /// Defaults to `platform-<product_id>`.
     #[serde(deserialize_with = "crate::config::empty_string_as_none")]
     pub client_id: Option<String>,
+    #[serde(skip_serializing)]
     pub client_secret: Option<Secret<String>>,
 }
 impl HubClientConfig {

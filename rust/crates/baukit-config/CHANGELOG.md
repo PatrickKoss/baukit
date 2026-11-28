@@ -6,6 +6,9 @@ All notable changes to `baukit-config` are documented here.
 
 ## [0.33.0] - 2026-11-28
 
+- Breaking: `ConfigLoader::load::<T>()` requires `T: Serialize` and layers the serialized `T::default()` under the local file and the environment. Setting one key of a nested section no longer resets the section's other fields to the section type's `Default`; they keep the product's defaults. Mark secret fields `#[serde(skip_serializing)]`. `None` values and standard-section keys are left out of the default layer.
+- New `LoadError::ProductDefaults` when `T::default()` fails to serialize.
+
 ## [0.32.0] - 2026-11-27
 
 - Breaking: `shutdown.drain_timeout` defaults to 35 seconds instead of 30, so the default 30 second request timeout plus the 3 second telemetry flush reserve fits `baukit_runtime::DrainBudget`.

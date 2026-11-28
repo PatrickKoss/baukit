@@ -36,9 +36,9 @@ Nest the config in your product settings. This snippet is a doctest in `rust/cra
 ```rust
 use baukit_config::{Validate, ValidationErrors};
 use baukit_credential_vault::CredentialVaultConfig;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct ProductConfig {
     credential_vault: CredentialVaultConfig,

@@ -5714,10 +5714,10 @@ fn move_config_and_application_into_modules(root: &Path) -> anyhow::Result<()> {
         .replace("mod compose;", "mod application;")
         .replace("pub use compose::", "pub use application::");
     let start = library
-        .find("#[derive(Clone, Debug, Default, Deserialize)]")
+        .find("#[derive(Clone, Debug, Default, Deserialize, Serialize)]")
         .expect("config start");
     let end = library
-        .find("#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]")
+        .find("#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]")
         .expect("config end");
     fs::write(
         bin.join("config.rs"),

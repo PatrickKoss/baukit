@@ -12,7 +12,7 @@ use baukit_http::HttpOptions;
 use baukit_ratelimit::{
     InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, StoreBrowserSessionRateLimiter,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 const PRODUCT: &str = "{{ context.app_name }}";
@@ -23,11 +23,12 @@ const LOCAL_WEB_PORTS: &[u16] = &[{{ context.web_origin_ports | join(", ") }}];
 const LOCAL_CREDENTIAL_KEYS: &str = "1:bG9jYWwtYnJvd3Nlci1zZXNzaW9uLWtleS1ub3Qtb2s=";
 
 /// Backend-for-frontend that keeps web refresh tokens server side (ADR 0006).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct BrowserSessionSettings {
     pub enabled: bool,
     pub client_id: String,
+    #[serde(skip_serializing)]
     pub client_secret: Option<Secret<String>>,
     /// Realm URL the backend calls when the public issuer is only reachable from browsers.
     pub internal_issuer: Option<String>,
@@ -39,6 +40,7 @@ pub struct BrowserSessionSettings {
     pub absolute_timeout_seconds: u64,
     pub insecure_local_cookie: bool,
     /// `version:base64key,...` keyring that encrypts stored refresh tokens.
+    #[serde(skip_serializing)]
     pub credential_keys: Option<Secret<String>>,
     /// Per client IP bucket. Defaults to the ADR 0006 limit; raise it only in test stacks.
     pub ip_rate_per_minute: u64,

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use baukit_config::{Secret, Validate, ValidationError, ValidationErrors};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
 /// Expo's public push send endpoint.
@@ -24,7 +24,7 @@ const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 /// Products embed it in their own product config, which puts environment
 /// overrides on the usual nested path, for example `ORDERS__PUSH__BATCH_SIZE`.
 /// `request_timeout_ms` is read in milliseconds and exposed as a [`Duration`].
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PushConfig {
     /// Full push send endpoint URL.
@@ -32,15 +32,25 @@ pub struct PushConfig {
     /// Provider access token. Debug and display formatting redact its value.
     ///
     /// Expo only requires this when the project enforces push security.
+    #[serde(skip_serializing)]
     pub access_token: Secret<String>,
     /// Number of notifications sent in one upstream request.
     pub batch_size: usize,
     /// Timeout applied independently to the ticket and receipt requests.
     #[serde(
         rename = "request_timeout_ms",
-        deserialize_with = "duration_from_millis"
+        deserialize_with = "duration_from_millis",
+        serialize_with = "duration_as_millis"
     )]
     pub request_timeout: Duration,
+}
+
+fn duration_as_millis<S: Serializer>(
+    duration: &Duration,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let millis = u64::try_from(duration.as_millis()).map_err(serde::ser::Error::custom)?;
+    serializer.serialize_u64(millis)
 }
 
 fn duration_from_millis<'de, D>(deserializer: D) -> Result<Duration, D::Error>
@@ -412,5 +422,20 @@ mod tests {
         assert_eq!(config.batch_size, 10);
         assert_eq!(config.request_timeout, Duration::from_millis(250));
         assert_eq!(config.endpoint, DEFAULT_EXPO_ENDPOINT);
+    }
+
+    #[test]
+    fn the_config_section_round_trips_without_the_token() {
+        let config = PushConfig {
+            access_token: Secret::new("hidden".to_owned()),
+            request_timeout: Duration::from_millis(1500),
+            ..PushConfig::default()
+        };
+        let value = serde_json::to_value(&config).expect("config should serialize");
+        assert!(value.get("access_token").is_none());
+        let restored: PushConfig =
+            serde_json::from_value(value).expect("config should deserialize");
+        assert_eq!(restored.request_timeout, Duration::from_millis(1500));
+        assert_eq!(restored.batch_size, config.batch_size);
     }
 }

@@ -32,6 +32,14 @@ authentication and the rate limiter around `routes(state)` from the API crate, t
 `finalize_api` adds the baukit HTTP layers last, so CORS, request IDs and
 `Cache-Control: private, no-store` cover 401 and 429 answers too.
 
+`ConfigLoader::load::<ProductConfig>()` stacks three sources: the serialized
+`ProductConfig::default()`, then `config/local.toml`, then `<PREFIX>__*` environment variables. A
+key you leave unset keeps the product's own default at every level, so
+`NOTES__SUITE__ALLOW_LOOPBACK=true` does not reset a `suite.identity_claim` your `Default` sets. The
+product config derives `Serialize` for this. Secret fields such as `Option<Secret<String>>` do not
+serialize, so mark them `#[serde(skip_serializing)]`. Environment keys arrive lowercased, so keep
+field names snake_case.
+
 `serve_listener_pair` from `baukit-runtime` runs two listeners. The API listens on 8080. The ops
 listener on 9090 serves `/healthz`, `/readyz`, `/metrics` and `/buildinfo` and has none of the
 public layers. [ADR 0011](../adr/0011-separate-api-and-ops-listeners.md) explains why.

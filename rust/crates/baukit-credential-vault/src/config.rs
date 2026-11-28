@@ -1,5 +1,5 @@
 use baukit_config::{Secret, Validate, ValidationError, ValidationErrors};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{cipher::CredentialCipher, error::CredentialVaultError};
 
@@ -15,14 +15,15 @@ use crate::{cipher::CredentialCipher, error::CredentialVaultError};
 ///
 /// The keyring is a [`Secret`], so neither `Debug` nor `Display` reveals key
 /// material and the value is zeroized on drop.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct CredentialVaultConfig {
     /// Comma-separated `version:base64key` entries, highest version writes.
     ///
     /// Leave it empty in deployments that store no third-party credentials;
     /// [`CredentialVaultConfig::is_enabled`] then reports the vault as off and
-    /// [`CredentialVaultConfig::cipher`] returns `None`.
+    /// [`CredentialVaultConfig::cipher`] returns `None`. It never serializes.
+    #[serde(skip_serializing)]
     pub keyring: Secret<String>,
 }
 

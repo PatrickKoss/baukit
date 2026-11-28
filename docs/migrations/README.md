@@ -40,6 +40,14 @@ There are no SQL migrations.
 9. `@baukit/sync-client`'s default retry no longer retries errors that are not a retryable
    `SyncTransportError`. A custom transport must throw `SyncNetworkError` (or another retryable
    `SyncTransportError`) for failures a retry can fix.
+10. `ConfigLoader::load::<T>()` requires `T: Serialize` and layers the serialized `T::default()` under
+    the file and the environment. Derive `Serialize` on your product config and on every product-owned
+    section it embeds, and mark each secret field (`Secret<String>`, `Option<Secret<String>>`)
+    `#[serde(skip_serializing)]`. The baukit sections (`SuiteConfig`, `PlatformConfig`, `McpConfig`,
+    `PushConfig`, `CredentialVaultConfig`, `HubClientConfig`) already derive it. Setting one key of a
+    section no longer resets its other fields to the section type's `Default`, so you can drop
+    environment variables such as `<PREFIX>__SUITE__IDENTITY_CLAIM` that only restated your product's
+    own default.
 
 ## Upgrading 0.31 to 0.32
 

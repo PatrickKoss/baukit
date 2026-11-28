@@ -25,7 +25,7 @@ use serde_json::Value;
 use utoipa::{OpenApi, ToSchema};
 
 /// Product-owned configuration flattened beside Baukit's standard sections.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProductConfig {
     /// Maximum number of notes held by this process.
