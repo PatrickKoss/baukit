@@ -87,6 +87,24 @@ describe('request timeout', () => {
     expect(response).toBeInstanceOf(Response);
   });
 
+  it('stops forwarding the caller abort once the body is cancelled', async () => {
+    const seen: AbortSignal[] = [];
+    const caller = new AbortController();
+    const apiFetch = createApiFetch({
+      ...baseOptions,
+      fetch: streamingFetch(seen),
+      requestTimeoutMs: 1_000,
+    });
+
+    const response = await apiFetch('/events', { signal: caller.signal });
+    const reader = response.body?.getReader();
+    await reader?.read();
+    await reader?.cancel();
+    caller.abort();
+
+    expect(seen[0]?.aborted).toBe(false);
+  });
+
   it('stops forwarding the caller abort once the body is read', async () => {
     const caller = new AbortController();
     const seen: AbortSignal[] = [];
