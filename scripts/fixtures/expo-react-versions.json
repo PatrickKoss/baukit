@@ -17,12 +17,12 @@
     "expo-router": "~57.0.31",
     "expo-sqlite": "~57.0.5",
     "jest-expo": "~57.0.6",
-    "expo-system-ui": "~57.0.4"
+    "expo-system-ui": "~57.0.4",
+    "expo-network": "~57.0.3"
   },
   "authNativeModules": {
     "expo-auth-session": "~57.0.17",
     "expo-localization": "~57.0.2",
-    "expo-network": "~57.0.3",
     "expo-secure-store": "~57.0.4",
     "expo-web-browser": "~57.0.3"
   }
