@@ -121,7 +121,7 @@ fn merge_findings(shown: &str, text: &str) -> Vec<Finding> {
             Finding::error(
                 NAME,
                 shown,
-                "`.merge(x)` in a bin crate must wrap x in `rate_limited(` or `protect_routes(`",
+                "`.merge(x)` in a bin crate must wrap x in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`",
             )
             .at_line(line_of(text, offset))
         })
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(
             messages("crates/shop-bin/src/compose.rs", &source),
             [6, 7, 8].map(|line| format!(
-                "security: crates/shop-bin/src/compose.rs:{line}: `.merge(x)` in a bin crate must wrap x in `rate_limited(` or `protect_routes(`"
+                "security: crates/shop-bin/src/compose.rs:{line}: `.merge(x)` in a bin crate must wrap x in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`"
             ))
         );
         assert!(messages("crates/shop-api/src/lib.rs", &source).is_empty());

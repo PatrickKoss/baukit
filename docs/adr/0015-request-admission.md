@@ -19,7 +19,7 @@ The generated backend wires it in `templates/backend/backend/crates/__app__-bin/
 Tenant SQL names the owner in the predicate, as in `WHERE owner_id = $1 AND id = $2`. The template's `__app__-postgres` adapter does this for every item query.
 
 ## Enforced by
-- `baukit check`, security rule in `cli/src/check/security.rs`. In a `-bin` crate, a `.merge(x)` whose argument is not wrapped in `rate_limited(` or `protect_routes(` is an error, and so is `axum::serve` without `into_make_service_with_connect_info`. Tests `bin_crate_merges_must_be_rate_limited` and `serve_without_connect_info_is_an_error`. Gate step `baukit-check`.
+- `baukit check`, security rule in `cli/src/check/security.rs`. In a `-bin` crate, a `.merge(x)` whose argument is not wrapped in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(` is an error, and so is `axum::serve` without `into_make_service_with_connect_info`. Tests `bin_crate_merges_must_be_rate_limited` and `serve_without_connect_info_is_an_error`. Gate step `baukit-check`.
 - `platform_routes_sit_inside_the_rate_limiter` in `templates/platform/backend/tests/platform_integration.rs` and `exhausting_one_client_ip_leaves_another_unthrottled` in `templates/backend/backend/tests/composed/limiter_socket.rs`, run by the fixture gates.
 - `item_routes_deny_other_tenants_and_invalid_tokens` in `templates/backend/backend/tests/conformance.rs` calls `baukit_test::assert_cross_tenant_denied` over every OpenAPI operation with a second principal.
 - `lint/ast-grep/rules/rust-sql-unscoped-by-id.yml` matches `WHERE id = $1` string literals. Its severity is `hint`, so `baukit check` prints it only with `--verbose` and does not fail. Raising it to `error` would make the owner predicate a hard check.
