@@ -2,9 +2,20 @@
 
 ## [Unreleased]
 
+## 0.33.0
+
 - `OriginCooldown` ignores network failures while `navigator.onLine` is `false` and drops network failure cooldowns through `reconnected()` the first time it sees the browser online again, so the first call after reconnecting is sent. It adds no event listener; call `reconnected()` from your own `online` handler to react earlier. `Retry-After` holds stay. Expired route holds are dropped when read.
 - A `429` with `Retry-After` holds only its method and path (query ignored) instead of the whole origin. `503` still holds the origin. `blockedUntil` and `coolDown` take an optional route.
 - `OriginCooldown` is exported, and `cooldown` accepts an instance. Runtimes given the same instance share one cooldown; the default stays per runtime.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.33.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.33.0
 
 ## 0.32.0
 

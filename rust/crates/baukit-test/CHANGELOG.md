@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - Worker conformance accepts `worker_job_runs_total{outcome="cancelled"}`.

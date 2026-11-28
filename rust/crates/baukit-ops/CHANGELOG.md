@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - `connect_with_backoff` and `connect_for_migrations` retry transient PostgreSQL connect errors within a startup budget and fail fast on auth and configuration errors. `is_transient_connect_error` exposes the classification. `StartupError` and `RetryAttempt` are re-exported from `baukit_resilience::startup`.

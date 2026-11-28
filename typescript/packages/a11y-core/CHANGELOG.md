@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.33.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.33.0 train.
+
 ## 0.32.0
 
 ### Minor Changes

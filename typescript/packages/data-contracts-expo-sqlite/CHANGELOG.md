@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.33.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.33.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.33.0
+
 ## 0.32.0
 
 ### Minor Changes

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - Breaking: `IdentityDeletionError` gains `Unavailable { retry_after }`. An open `keycloak-admin` circuit or a saturated client maps to it, and the worker defers the job with `JobError::deferred` instead of consuming an attempt.

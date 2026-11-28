@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - Breaking: `shutdown.drain_timeout` defaults to 35 seconds instead of 30, so the default 30 second request timeout plus the 3 second telemetry flush reserve fits `baukit_runtime::DrainBudget`.

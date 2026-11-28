@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - Add the `egress` feature with `egress_job_error`, which maps `EgressError::CircuitOpen` and `Saturated` to `JobError::deferred` and every other egress error to its retry class.

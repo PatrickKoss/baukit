@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ### Fixed
 
 - `mcp_requests_total` and `mcp_request_duration_seconds` are in a scrape once `router` mounts the MCP layer. The counter starts as one zero series without a `status` label.

@@ -1032,3 +1032,16 @@ case under `deploy/platform/e2e/tests`). Nothing implemented yet.
 - Merged origin/main 760aa810 (the starter threat model, which `baukit doctor` now expects). Added
   `docs/migrations/suite-fixed-metric-names.md` and the "Upgrading 0.32 to 0.33" steps. The release is
   0.33.0, because the suite rename breaks products.
+- The full gate on 6a9b5273 failed three lanes. `platform-images` failed on new libxml2 CVEs in PostHog's
+  `postgres:14.25`. No PostgreSQL 14 build ships the fixed package yet, so they are allowlisted with a date.
+  The baukit-test watchdog test and one workos Playwright sign-in also failed. The re-gate of the failed
+  lanes plus `--affected` passed, and so did the re-run of the hosted Platform e2e job.
+- 0.33.0 also carries the rollout fixes from the 0.32.0 product wave (branch `task/rollout-fixes-0.33`):
+  - egress and MCP request metrics registered at startup, and a zero `Retry-After` counted as a failure.
+  - `PushError::Refused`.
+  - suite-client `suite_authorize_url_rejected`.
+  - route-scoped `429` holds and offline handling in `OriginCooldown`.
+  - sync-client retries only transport errors.
+  - local Loki gateway rollout.
+  - the 0.32 web, mobile and Flux upgrade steps.
+  The security finding of `baukit check` now names all three accepted wrappers.

@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.33.0
+
 ### Fixed
 
 - `defaultSyncRetryDelayMs` returns `null` for errors that are not a retryable `SyncTransportError`, so the scheduler no longer retries local failures such as `PersistenceIdentityMismatchError`, `HybridLogicalClockError` or `SyncLocalApplyError`. Custom transports must throw `SyncNetworkError` or another retryable `SyncTransportError` for failures worth retrying.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.33.0 train.
 
 ## 0.32.0
 

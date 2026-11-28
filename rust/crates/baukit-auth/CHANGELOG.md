@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - Browser-session `idp_unavailable` (503) now sends `Retry-After`: the open circuit's or full bulkhead's delay, otherwise 5 s.
