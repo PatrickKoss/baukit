@@ -87,6 +87,36 @@ describe('OriginCooldown', () => {
     expect(cooldown.blockedUntil(other)).toBe(5_000);
   });
 
+  it('ignores network failures while a custom isOffline reports offline', () => {
+    vi.stubGlobal('navigator', {});
+    const cooldown = new OriginCooldown(
+      { networkFailureThreshold: 1, isOffline: () => true },
+      () => 0,
+    );
+
+    failRun(cooldown, 3);
+
+    expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
+  });
+
+  it('clears the network hold when reconnected after a custom isOffline period', () => {
+    vi.stubGlobal('navigator', {});
+    let offline = false;
+    const cooldown = new OriginCooldown(
+      { networkFailureThreshold: 1, random: () => 0, isOffline: () => offline },
+      () => 0,
+    );
+    failRun(cooldown, 1);
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(30_000);
+
+    offline = true;
+    failRun(cooldown, 3);
+    offline = false;
+    cooldown.reconnected();
+
+    expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
+  });
+
   it('keeps network cooldowns while the browser stays online', () => {
     vi.stubGlobal('navigator', { onLine: true });
     const cooldown = new OriginCooldown({ networkFailureThreshold: 1, random: () => 0 }, () => 0);

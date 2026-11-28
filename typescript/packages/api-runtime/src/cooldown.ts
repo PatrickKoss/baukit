@@ -10,6 +10,12 @@ export interface CooldownOptions {
   readonly jitterPercent?: number;
   /** Random source in `[0, 1]` for the jitter. Values outside are clamped. Defaults to `Math.random`. */
   readonly random?: () => number;
+  /**
+   * Reports whether the device is offline; failures while it returns true do not count. Defaults to
+   * `navigator.onLine === false`, which never fires on React Native, so pass a check backed by the
+   * platform's network state there and call {@link OriginCooldown.reconnected} when it comes back.
+   */
+  readonly isOffline?: () => boolean;
 }
 
 const DEFAULT_NETWORK_FAILURE_THRESHOLD = 5;
@@ -32,7 +38,7 @@ interface OnlineStatus {
 
 const runtime = globalThis as OnlineStatus;
 
-function isOffline(): boolean {
+function navigatorOffline(): boolean {
   return runtime.navigator?.onLine === false;
 }
 
@@ -59,6 +65,7 @@ export class OriginCooldown {
   readonly #jitterRatio: number;
   readonly #random: () => number;
   readonly #now: () => number;
+  readonly #isOffline: () => boolean;
   readonly #origins = new Map<string, OriginState>();
   readonly #routes = new Map<string, number>();
   #seenOffline = false;
@@ -80,6 +87,7 @@ export class OriginCooldown {
     this.#jitterRatio = jitterPercent / PERCENT;
     this.#random = options.random ?? Math.random;
     this.#now = now;
+    this.#isOffline = options.isOffline ?? navigatorOffline;
   }
 
   /** Returns the time the origin, or `route` on it, unblocks, or null when calls may proceed. */
@@ -151,7 +159,7 @@ export class OriginCooldown {
 
   /** Returns whether the browser is offline, calling `reconnected` once when it comes back. */
   #trackConnectivity(): boolean {
-    if (isOffline()) {
+    if (this.#isOffline()) {
       this.#seenOffline = true;
       return true;
     }
