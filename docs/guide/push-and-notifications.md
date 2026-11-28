@@ -139,7 +139,8 @@ covers egress.
 
 ## Configure the sender
 
-Embed `PushConfig` in your product config. Environment overrides follow the nested path,
+Embed `PushConfig` in your product config, which derives `Serialize` because
+`ConfigLoader::load` layers its `Default` under the file and environment. Environment overrides follow the nested path,
 for example `ORDERS__PUSH__BATCH_SIZE`. Fields and defaults from
 `rust/crates/baukit-push/src/config.rs`:
 
