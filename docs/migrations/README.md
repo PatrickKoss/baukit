@@ -95,7 +95,7 @@ apply it.
    `RedisTestContainer::fault`, `start_toxiproxy`) for your own outage tests. Strict products copy the
    gate result cache (`scripts/gate_results.py` and its test) and add `[quality.cache] never` to
    `baukit.toml`, as `templates/common/CHANGELOG.md` describes. `baukit doctor` requires both files.
-5. Update the web and mobile apps. Five of thirteen products missed one of these until their gate failed:
+5. Update the web and mobile apps:
    - Run `build:sw` in `web` and `mobile`. The `@baukit/api-runtime` worker changed, and a stale
      service worker fails the PWA checks.
    - Copy `deploy/media-grants/njs/media-grant.js` into your edge config again if you keep a copy.
