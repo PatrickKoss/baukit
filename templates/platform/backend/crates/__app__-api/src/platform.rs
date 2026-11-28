@@ -5,17 +5,18 @@ use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, Gu
 use baukit_suite::platform::{
     EntitlementSnapshot, EntitlementSource, EntitlementSourceError, PlatformConfig, TicketVerifier,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 const RESPONSE_LIMIT: usize = 64 * 1024;
 /// Retry hint when the hub client sheds load without naming a delay.
 const SATURATED_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PlatformHubConfig {
     pub ticket_url: Option<String>,
+    #[serde(skip_serializing)]
     pub service_token: Option<Secret<String>>,
     pub allow_local_http: bool,
 }

@@ -271,7 +271,7 @@ use snapshot_app_ports::RepositoryError;
 
 use snapshot_app_services::ItemService;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod compose;
@@ -283,7 +283,7 @@ pub use config::config_loader;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, rate_limited};
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProductConfig {
     pub worker: WorkerProductConfig,
@@ -303,12 +303,13 @@ impl Validate for ProductConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct WorkerProductConfig {
     pub concurrency: usize,
     /// Bearer token for `POST /admin/jobs/requeue` on the operations listener.
     /// The route stays off while this is unset.
+    #[serde(skip_serializing)]
     pub admin_token: Option<baukit_config::Secret<String>>,
     pub job_timeout_seconds: u64,
     pub poll_interval_milliseconds: u64,

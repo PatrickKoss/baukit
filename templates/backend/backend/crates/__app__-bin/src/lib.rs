@@ -23,7 +23,7 @@ use {{ context.app_crate }}_ports::RepositoryError;
 {% endif %}
 use {{ context.app_crate }}_services::ItemService;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod compose;
@@ -46,7 +46,7 @@ pub use browser_session::{
 {% endif %}
 const PRODUCT: &str = "{{ context.app_name }}";
 
-{% endif %}#[derive(Clone, Debug, Default, Deserialize)]
+{% endif %}#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 {% if context.auth_enabled or context.worker or context.platform %}pub struct ProductConfig {
 {% if context.auth_enabled %}    pub auth: AuthConfig,
@@ -113,7 +113,7 @@ impl Validate for ProductConfig {
 {% endif %}    }
 }
 
-{% if context.auth_enabled %}#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+{% if context.auth_enabled %}#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthProvider {
     Oidc,
@@ -121,7 +121,7 @@ pub enum AuthProvider {
     Workos,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AuthConfig {
     pub provider: AuthProvider,
@@ -135,7 +135,9 @@ pub struct AuthConfig {
     pub audience: String,
     pub identity_admin_base_url: String,
     pub identity_admin_realm: String,
+    #[serde(skip_serializing)]
     pub identity_admin_client_secret: Option<baukit_config::Secret<String>>,
+    #[serde(skip_serializing)]
     pub erasure_hash_key: Option<baukit_config::Secret<String>>,
     pub browser_session: BrowserSessionSettings,
 }
@@ -186,12 +188,13 @@ impl Validate for AuthConfig {
     }
 }
 
-{% endif %}{% if context.worker %}#[derive(Clone, Debug, Deserialize)]
+{% endif %}{% if context.worker %}#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct WorkerProductConfig {
     pub concurrency: usize,
     /// Bearer token for `POST /admin/jobs/requeue` on the operations listener.
     /// The route stays off while this is unset.
+    #[serde(skip_serializing)]
     pub admin_token: Option<baukit_config::Secret<String>>,
     pub job_timeout_seconds: u64,
     pub poll_interval_milliseconds: u64,

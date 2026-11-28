@@ -28,7 +28,7 @@ e0fec6b3c0fda6102046a5df0480307ac6d013376cd05dc6f5986255fbe9c938  backend/crates
 b9806f6344791e61aa5dc875530b87fa1084c5ec5cc8b7ad56bb43e5c8c7cc09  backend/crates/snapshot-app-bin/src/bin/worker.rs
 d60d954a3ca9d797a0003975440e0a14cbfc678fa08ba854dd9ba6a901690097  backend/crates/snapshot-app-bin/src/compose.rs
 e1fb24f67cb3c99c747b4302ef72ddbdeddc67ea295ac9754696cfbd80f4be42  backend/crates/snapshot-app-bin/src/config.rs
-5a71386b37fb7371a3bb60cff0f2e8542b621c657678c49d86cb64b54453e304  backend/crates/snapshot-app-bin/src/lib.rs
+013028e58ca164a710639e60167a57ec41c9a430997e6a72372e3a8a85e9aa70  backend/crates/snapshot-app-bin/src/lib.rs
 83352900caceb995b19f3bb0c52d4694cee4fdab21668bfe716acb6137117621  backend/crates/snapshot-app-bin/src/probe.rs
 ffed605839a40bbc850de20623f6b1d8d7f511641909b1a415ef93d4a6e54f8e  backend/crates/snapshot-app-bin/src/rate_limits.rs
 9ebfe0e767170b56017d1b15fe330ebeb699779ec87300ec5b51ea702bf28c60  backend/crates/snapshot-app-domain/Cargo.toml
