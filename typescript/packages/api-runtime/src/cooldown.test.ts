@@ -13,6 +13,7 @@ function failRun(cooldown: OriginCooldown, count: number): void {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('OriginCooldown', () => {
@@ -70,18 +71,29 @@ describe('OriginCooldown', () => {
     expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
   });
 
-  it('clears network cooldowns on the online event and keeps Retry-After holds', () => {
-    const events = new EventTarget();
-    vi.stubGlobal('addEventListener', events.addEventListener.bind(events));
+  it('clears network cooldowns once it sees the browser back online and keeps Retry-After holds', () => {
+    const connection = { onLine: true };
+    vi.stubGlobal('navigator', connection);
     const cooldown = new OriginCooldown({ networkFailureThreshold: 1, random: () => 0 }, () => 0);
     const other = 'https://other.example.test';
     failRun(cooldown, 1);
     cooldown.coolDown(other, 5_000);
 
-    events.dispatchEvent(new Event('online'));
+    connection.onLine = false;
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(30_000);
+    connection.onLine = true;
 
     expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
     expect(cooldown.blockedUntil(other)).toBe(5_000);
+  });
+
+  it('keeps network cooldowns while the browser stays online', () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const cooldown = new OriginCooldown({ networkFailureThreshold: 1, random: () => 0 }, () => 0);
+    failRun(cooldown, 1);
+
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(30_000);
+    expect(cooldown.blockedUntil(ORIGIN)).toBe(30_000);
   });
 
   it('holds only the route a route-scoped Retry-After answered', () => {
@@ -92,6 +104,18 @@ describe('OriginCooldown', () => {
     expect(cooldown.blockedUntil(ORIGIN, 'POST /v1/items')).toBe(5_000);
     expect(cooldown.blockedUntil(ORIGIN, 'GET /v1/items')).toBeNull();
     expect(cooldown.blockedUntil(ORIGIN)).toBeNull();
+  });
+
+  it('drops an expired route hold when it is read', () => {
+    let nowMs = 0;
+    const cooldown = new OriginCooldown({}, () => nowMs);
+    cooldown.coolDown(ORIGIN, 5_000, 'GET /v1/items/123');
+    const deleted = vi.spyOn(Map.prototype, 'delete');
+
+    nowMs = 6_000;
+    expect(cooldown.blockedUntil(ORIGIN, 'GET /v1/items/123')).toBeNull();
+
+    expect(deleted).toHaveBeenCalledWith(`${ORIGIN} GET /v1/items/123`);
   });
 
   it('rejects a jitter share above 100 percent', () => {

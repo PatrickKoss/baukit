@@ -26,12 +26,11 @@ interface OriginState {
   networkRetryAt: number;
 }
 
-interface OnlineEvents {
-  addEventListener?: (type: 'online', listener: () => void) => void;
+interface OnlineStatus {
   navigator?: { onLine?: boolean };
 }
 
-const runtime = globalThis as OnlineEvents;
+const runtime = globalThis as OnlineStatus;
 
 function isOffline(): boolean {
   return runtime.navigator?.onLine === false;
@@ -48,7 +47,9 @@ function assertNonNegative(value: number, name: string): void {
  *
  * A `503` with `Retry-After`, or a run of network failures, blocks the origin until `retryAt`. A
  * `429` with `Retry-After` blocks only the route it answered. Failures while the browser is offline
- * do not count, and the `online` event clears network failure cooldowns. Each run of network failures without a response in between doubles the cooldown up to
+ * do not count. The first `blockedUntil` or `recordNetworkFailure` that sees the browser online again
+after it was seen offline calls {@link OriginCooldown.reconnected}. Each run of network failures
+without a response in between doubles the cooldown up to
  * `maxCooldownMs`, minus jitter, matching the open time in `fixtures/resilience/breaker-v1.json`.
  */
 export class OriginCooldown {
@@ -60,6 +61,7 @@ export class OriginCooldown {
   readonly #now: () => number;
   readonly #origins = new Map<string, OriginState>();
   readonly #routes = new Map<string, number>();
+  #seenOffline = false;
 
   constructor(options: CooldownOptions, now: () => number) {
     this.#threshold = options.networkFailureThreshold ?? DEFAULT_NETWORK_FAILURE_THRESHOLD;
@@ -78,15 +80,13 @@ export class OriginCooldown {
     this.#jitterRatio = jitterPercent / PERCENT;
     this.#random = options.random ?? Math.random;
     this.#now = now;
-    runtime.addEventListener?.('online', () => {
-      this.reconnected();
-    });
   }
 
   /** Returns the time the origin, or `route` on it, unblocks, or null when calls may proceed. */
   blockedUntil(origin: string, route?: string): number | null {
+    this.#trackConnectivity();
     const state = this.#origins.get(origin);
-    const routeRetryAt = route === undefined ? 0 : (this.#routes.get(routeKey(origin, route)) ?? 0);
+    const routeRetryAt = route === undefined ? 0 : this.#routeRetryAt(routeKey(origin, route));
     const retryAt = Math.max(state?.retryAt ?? 0, state?.networkRetryAt ?? 0, routeRetryAt);
     return this.#now() < retryAt ? retryAt : null;
   }
@@ -99,14 +99,18 @@ export class OriginCooldown {
     const until = this.#now() + Math.min(delayMs, this.#maxCooldownMs);
     if (route !== undefined) {
       const key = routeKey(origin, route);
-      this.#routes.set(key, Math.max(this.#routes.get(key) ?? 0, until));
+      this.#routes.set(key, Math.max(this.#routeRetryAt(key), until));
       return;
     }
     const state = this.#state(origin);
     state.retryAt = Math.max(state.retryAt, until);
   }
 
-  /** Drops every network failure count and cooldown; `Retry-After` holds stay. */
+  /**
+   * Drops every network failure count and cooldown; `Retry-After` holds stay. The cooldown calls it
+   * itself once it sees the browser back online; call it from your own `online` handler to react
+   * before the next request.
+   */
   reconnected(): void {
     for (const state of this.#origins.values()) {
       state.consecutiveNetworkFailures = 0;
@@ -131,7 +135,7 @@ export class OriginCooldown {
   }
 
   recordNetworkFailure(origin: string): void {
-    if (isOffline()) {
+    if (this.#trackConnectivity()) {
       return;
     }
     const state = this.#state(origin);
@@ -143,6 +147,27 @@ export class OriginCooldown {
     state.networkOpenings += 1;
     const held = Math.min(this.#networkCooldownFor(state.networkOpenings), this.#maxCooldownMs);
     state.networkRetryAt = Math.max(state.networkRetryAt, this.#now() + held);
+  }
+
+  /** Returns whether the browser is offline, calling `reconnected` once when it comes back. */
+  #trackConnectivity(): boolean {
+    if (isOffline()) {
+      this.#seenOffline = true;
+      return true;
+    }
+    if (this.#seenOffline) {
+      this.#seenOffline = false;
+      this.reconnected();
+    }
+    return false;
+  }
+
+  #routeRetryAt(key: string): number {
+    const retryAt = this.#routes.get(key);
+    if (retryAt === undefined) return 0;
+    if (this.#now() < retryAt) return retryAt;
+    this.#routes.delete(key);
+    return 0;
   }
 
   #networkCooldownFor(opening: number): number {
