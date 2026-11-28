@@ -48,6 +48,11 @@ There are no SQL migrations.
     section no longer resets its other fields to the section type's `Default`, so you can drop
     environment variables such as `<PREFIX>__SUITE__IDENTITY_CLAIM` that only restated your product's
     own default.
+11. On React Native `navigator.onLine` is undefined, so `OriginCooldown` counted airplane-mode failures
+    and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
+    `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call
+    `apiCooldown.reconnected()` when the device comes back online. Copy the wiring from the mobile
+    template.
 
 ## Upgrading 0.31 to 0.32
 
