@@ -4,6 +4,8 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - Listeners now serve through hyper-util with a timer. New `ServerOptions` bounds every connection: a 10 s header read timeout, a 60 s idle timeout and at most 4096 open connections. Use `serve` for a single listener or `serve_listener_pair_with_options` with `ServeOptions` for the API and ops pair. `serve_listener_pair` and `serve_listener_pair_with_shutdown_order` keep their signatures.

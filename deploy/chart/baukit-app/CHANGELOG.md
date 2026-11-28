@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - The API Deployment renders no `replicas` with `canary.enabled`, as it already did with `autoscaling.enabled`. A Helm upgrade used to scale the canary target back to `api.replicas` next to Flagger's primary.

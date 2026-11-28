@@ -148,7 +148,7 @@ impl EntitlementCache for InMemoryEntitlementCache {
         Ok(())
     }
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct StandaloneEntitlements {
     pub tier: String,

@@ -27,9 +27,10 @@ import {
   throwIfAborted,
   type NormalizedRetryOptions,
 } from './retry.js';
-import { attemptSignal } from './timeout.js';
+import { attemptSignal, releaseAfterBody } from './timeout.js';
 
 const UNAUTHORIZED_STATUS = 401;
+const TOO_MANY_REQUESTS_STATUS = 429;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const RETRY = Symbol('retry');
 type AttemptOutcome = Response | typeof RETRY;
@@ -70,10 +71,19 @@ export function fetchSettings(options: ApiRuntimeOptions, baseUrl: string): Fetc
     requestIdFactory: options.requestIdFactory ?? createUuid,
     retry: normalizeRetryOptions(options.retry),
     requestTimeoutMs: normalizeRequestTimeout(options.requestTimeoutMs),
-    cooldown: options.cooldown === false ? null : new OriginCooldown(options.cooldown ?? {}, now),
+    cooldown: resolveCooldown(options.cooldown, now),
     now,
     options,
   };
+}
+
+function resolveCooldown(
+  cooldown: ApiRuntimeOptions['cooldown'],
+  now: () => number,
+): OriginCooldown | null {
+  if (cooldown === false) return null;
+  if (cooldown instanceof OriginCooldown) return cooldown;
+  return new OriginCooldown(cooldown ?? {}, now);
 }
 
 export async function runFetch(
@@ -145,8 +155,12 @@ function originOf(state: AttemptState): string {
   return new URL(state.request.url).origin;
 }
 
+function routeOf(state: AttemptState): string {
+  return `${state.request.method} ${new URL(state.request.url).pathname}`;
+}
+
 function throwIfCoolingDown(context: FetchContext, state: AttemptState): void {
-  const retryAt = context.cooldown?.blockedUntil(originOf(state)) ?? null;
+  const retryAt = context.cooldown?.blockedUntil(originOf(state), routeOf(state)) ?? null;
   if (retryAt !== null) {
     throw new ApiUnavailableError(context.requestId, retryAt);
   }
@@ -160,17 +174,20 @@ async function sendAttempt(context: FetchContext, state: AttemptState): Promise<
   state.useOriginalRequest = false;
   state.timedOut = false;
   const scope = attemptSignal(state.request.signal, context.requestTimeoutMs);
+  let response: Response;
   try {
-    const response = await context.transport(attempt, { signal: scope.signal });
+    response = await context.transport(attempt, { signal: scope.signal });
+    scope.stopTimer();
     throwIfAborted(state.request.signal, context.requestId);
-    context.cooldown?.recordResponse(originOf(state));
-    return response;
   } catch (cause) {
     state.timedOut = scope.timedOut();
-    throw cause;
-  } finally {
     scope.dispose();
+    throw cause;
   }
+  context.cooldown?.recordResponse(originOf(state));
+  return releaseAfterBody(response, () => {
+    scope.dispose();
+  });
 }
 
 async function handleResponse(
@@ -180,7 +197,8 @@ async function handleResponse(
 ): Promise<AttemptOutcome> {
   const retryAfterMs = retryAfterDelayMs(response, context.retry, context.now());
   if (retryAfterMs !== null) {
-    context.cooldown?.coolDown(originOf(state), retryAfterMs);
+    const route = response.status === TOO_MANY_REQUESTS_STATUS ? routeOf(state) : undefined;
+    context.cooldown?.coolDown(originOf(state), retryAfterMs, route);
   }
   if (
     state.replaySource !== undefined &&
@@ -191,6 +209,7 @@ async function handleResponse(
       context.retry,
     )
   ) {
+    void response.body?.cancel().catch(() => undefined);
     await backOff(context, state, retryAfterMs);
     return RETRY;
   }
@@ -341,7 +360,7 @@ async function backOff(
   retryAfterMs: number | null,
 ): Promise<void> {
   const delayMs = nextRetryDelayMs(state.retries, context.retry, retryAfterMs);
-  const retryAt = context.cooldown?.blockedUntil(originOf(state)) ?? null;
+  const retryAt = context.cooldown?.blockedUntil(originOf(state), routeOf(state)) ?? null;
   if (retryAt !== null && retryAt > context.now() + delayMs) {
     throw new ApiUnavailableError(context.requestId, retryAt);
   }

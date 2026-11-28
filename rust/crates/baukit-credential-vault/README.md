@@ -81,9 +81,9 @@ Nest `CredentialVaultConfig` in the product configuration that
 ```rust
 use baukit_config::{Validate, ValidationErrors};
 use baukit_credential_vault::CredentialVaultConfig;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct ProductConfig {
     credential_vault: CredentialVaultConfig,
@@ -95,6 +95,9 @@ impl Validate for ProductConfig {
     }
 }
 ```
+
+`ConfigLoader::load` needs `Serialize` on the product config. The keyring is
+`#[serde(skip_serializing)]`, so it never enters the default layer.
 
 The environment override then follows the standard application-prefixed form:
 

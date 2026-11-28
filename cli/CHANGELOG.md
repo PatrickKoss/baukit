@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
+- Generated product config types (`ProductConfig`, `AuthConfig`, `AuthProvider`, `BrowserSessionSettings`, `WorkerProductConfig`, `PlatformHubConfig`) derive `Serialize` for the `baukit-config` default layer. Secret fields are `#[serde(skip_serializing)]`.
 - New products get `docs/threat-model.md`, a starter threat model with data classes, trust boundaries and threat rows for the capabilities the product has. Each pre-filled row names the generated test or check that covers it, and the rows the product must fill say `TODO(owner)`. `baukit doctor` expects the file in every product and accepts a `[doctor] waive` entry for it.
+- The `security` rule's merge finding names all three wrappers it accepts: `rate_limited(`, `protect_routes(` and `baukit_ratelimit::layers(`. Before, the message named only the first two.
 
 ## [0.32.0] - 2026-11-27
 

@@ -3,6 +3,59 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.32 to 0.33
+
+There are no SQL migrations.
+
+1. Change the code and queries that the suite rename breaks. See
+   [suite-fixed-metric-names.md](suite-fixed-metric-names.md): the three suite metrics lose the app-id
+   prefix, `SuiteServiceConfig` and `SuiteContext` drop `metric_prefix`, and
+   `PostgresSuiteEventOutbox::new` drops its last argument.
+2. Add `docs/threat-model.md`. `baukit doctor` now expects it in every product. Copy the starter from a
+   `baukit new` with your product's flags and fill every `TODO(owner)` row, or add a `[doctor] waive`
+   entry that says where your threat model lives.
+3. Pick up the new alerts `BaukitPushDeliveryFailing`, `BaukitSuiteDeliveryFailing` and
+   `BaukitSuiteEmissionSkipped` with the observability rules. `baukit-push` now emits
+   `push_notifications_total{outcome}`.
+4. Copy the client and test changes that `templates/common/CHANGELOG.md` lists for your flavor: the
+   quiet token renewal on mobile, the shared `apiCooldown` for profile deletion (needs the
+   `OriginCooldown` export of `@baukit/api-runtime`), and the process tests `tests/worker_process.rs`
+   and, without auth, `tests/api_process.rs`.
+5. `egress_requests_total` and `egress_request_duration_seconds` are in a scrape from `GuardedClient`
+   construction, and `mcp_requests_total` and `mcp_request_duration_seconds` from mounting the MCP router.
+   Remove any of the four you listed in your observability `KNOWN_GAPS_FILE`; verification fails on a fixed
+   gap that is still listed. The zero series carry only `destination` (egress) or no label (MCP).
+6. `PushError` has a new variant, `PushError::Refused { retry_after }`, for a send the egress client refused
+   because its circuit is open or its in-flight limit is full. These used to arrive as
+   `PushError::Transport` with `RetryClass::RetryAfter`, like a provider `429`. `PushError` is not
+   `#[non_exhaustive]`, so an exhaustive `match` on it stops compiling until you add an arm. Treat it as a
+   local back-off: wait `retry_after` and resend `unsent`; do not report it as provider rate limiting.
+7. `@baukit/suite-client` reports a rejected authorize URL as `suite_authorize_url_rejected` (listed in
+   `SUITE_CLIENT_ERROR_CODES`) instead of `suite_unavailable`. Add copy for it where your app maps suite
+   error codes to messages.
+8. `@baukit/api-runtime` holds a `429` with `Retry-After` for that method and path only, not the whole
+   origin, and ignores network failures while the browser is offline. Tests that expected one `429` to
+   block other routes need updating. Aborting a request's signal after the headers now also closes
+   its streaming body, so an SSE reader sees an abort error instead of staying open.
+9. `@baukit/sync-client`'s default retry no longer retries errors that are not a retryable
+   `SyncTransportError`. A custom transport must throw `SyncNetworkError` (or another retryable
+   `SyncTransportError`) for failures a retry can fix.
+10. `ConfigLoader::load::<T>()` requires `T: Serialize` and layers the serialized `T::default()` under
+    the file and the environment. Derive `Serialize` on your product config and on every product-owned
+    section it embeds, and mark each secret field (`Secret<String>`, `Option<Secret<String>>`)
+    `#[serde(skip_serializing)]`. The baukit sections (`SuiteConfig`, `PlatformConfig`, `McpConfig`,
+    `PushConfig`, `CredentialVaultConfig`, `HubClientConfig`) already derive it. Setting one key of a
+    section no longer resets its other fields to the section type's `Default`, so you can drop
+    environment variables such as `<PREFIX>__SUITE__IDENTITY_CLAIM` that only restated your product's
+    own default.
+11. On React Native `navigator.onLine` is undefined, so `OriginCooldown` counted airplane-mode failures
+    and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
+    `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call
+    `apiCooldown.reconnected()` when the device comes back online. Copy `mobile/src/network-connectivity.ts`
+    and its test from the mobile template, add `"expo-network": "57.0.3"` to `mobile/package.json`, and
+    wire `apiCooldown` in `mobile/src/api.ts` the way the template does. Without auth, pass the same
+    `apiCooldown` to `createApiRuntime` as `cooldown`.
+
 ## Upgrading 0.31 to 0.32
 
 Do the steps in this order. The `baukit-jobs` changes are expand-only, so a 0.31.x binary keeps running
@@ -44,6 +97,8 @@ apply it.
    - [http-overload-and-drain.md](http-overload-and-drain.md): overload is shed with `503` after a 1 s
      queue wait, `shutdown.drain_timeout` defaults to 35 s, and the `baukit-app` chart refuses grace
      periods that leave no drain. Delete the API and worker Deployments once before the chart upgrade.
+     With Flux, run `flux reconcile helmrelease <name> --force` afterwards. A plain resume left them
+     missing.
    - [job-deferrals-and-concurrency-keys.md](job-deferrals-and-concurrency-keys.md): leases last 60 s and
      renew, and `worker.lease_duration_seconds` is gone from the worker template.
    - [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md): a 60 s
@@ -56,6 +111,17 @@ apply it.
    `RedisTestContainer::fault`, `start_toxiproxy`) for your own outage tests. Strict products copy the
    gate result cache (`scripts/gate_results.py` and its test) and add `[quality.cache] never` to
    `baukit.toml`, as `templates/common/CHANGELOG.md` describes. `baukit doctor` requires both files.
+5. Update the web and mobile apps:
+   - Run `build:sw` in `web` and `mobile`. The `@baukit/api-runtime` worker changed, and a stale
+     service worker fails the PWA checks.
+   - Copy `deploy/media-grants/njs/media-grant.js` into your edge config again if you keep a copy.
+   - `SuiteSession` now rejects an `http` authorize URL. A QA or local build that links against a
+     loopback hub sets `authorizeUrlPolicy: { allowLoopback: true }`. Without it, the app shows
+     "Connected apps are unavailable".
+   - `@baukit/api-runtime` cools an origin down after a `503` or `429` with `Retry-After`. A test that
+     mocks one of those and then expects the next call to succeed gets `ApiUnavailableError` instead.
+     Mock the `Retry-After` your server really sends, or build the client for that test with
+     `cooldown: false`.
 
 ## Upgrading 0.30 to 0.31
 

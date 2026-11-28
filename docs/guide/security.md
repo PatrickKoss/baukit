@@ -63,9 +63,10 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security --root .`, which r
   `baukit-egress`, `Debug` on secret types, `dangerouslySetInnerHTML`, double casts, lying type
   predicates, response casts and tokens in web storage.
 - `security` fails when `axum::serve` runs without `into_make_service_with_connect_info`, when a
-  bin crate merges a router without `rate_limited(` or `protect_routes(`, when `opsService.type`
-  in any YAML file is not `ClusterIP`, and when a config lists a `null` CORS origin or a plain
-  `http` one outside a file whose path contains `local`.
+  bin crate merges a router without `rate_limited(`, `protect_routes(` or
+  `baukit_ratelimit::layers(`, when `opsService.type` in any YAML file is not `ClusterIP`, and
+  when a config lists a `null` CORS origin or a plain `http` one outside a file whose path
+  contains `local`.
 
 The owner-in-WHERE rule, `rust-sql-unscoped-by-id`, has severity `hint`. `baukit check` prints it
 only with `--verbose` and never fails on it. The cross-tenant suite is the check that catches a

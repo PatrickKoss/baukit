@@ -102,7 +102,9 @@ sets and rules in separate calls, so a set that kube-router swaps in between fai
 index N in kernel doesn't exist". The probe counts such a dump as not fenced yet and reads again on the next
 poll. Only then does it connect. A destination Service
 without a ready endpoint, a failed DNS lookup or a pod that never got that far is an ERROR line, not a
-verdict. An allow row gets three attempts and a deny row gets one.
+verdict. An allow row gets three attempts and a deny row gets one. After the connect the probe reads the
+chain again. If kube-router dropped it or fell back to the default egress chain during the probe, the
+verdict is void and the row starts over in a fresh pod, once. A second drop is an ERROR line.
 
 ```bash
 python3 tests/netpol/probe.py --rows 5 12        # some rows, against the cluster in KUBECONFIG

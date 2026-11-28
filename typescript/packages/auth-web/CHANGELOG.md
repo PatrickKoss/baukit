@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.33.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.33.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.33.0
+
 ## 0.32.0
 
 - The browser-session refresh POST aborts after `REFRESH_TIMEOUT_MS` (10,000 ms), so a hanging backend cannot hold the cross-tab refresh lock.

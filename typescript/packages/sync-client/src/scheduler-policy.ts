@@ -43,8 +43,8 @@ export function fullJitterDelayMs(
 }
 
 /**
- * The default retry delay: `null` for non-retryable transport errors, the time until `retryAt`
- * for a rate limit, otherwise full jitter.
+ * The default retry delay: the time until `retryAt` for a rate limit, full jitter for a retryable
+ * transport error, and `null` for anything else, which a later attempt cannot fix.
  */
 export function defaultSyncRetryDelayMs(
   error: unknown,
@@ -58,7 +58,7 @@ export function defaultSyncRetryDelayMs(
       return Math.max(0, retryAt - now());
     }
   }
-  if (error instanceof SyncTransportError && !error.retryable) {
+  if (!(error instanceof SyncTransportError) || !error.retryable) {
     return null;
   }
   return fullJitterDelayMs(retryIndex, random);

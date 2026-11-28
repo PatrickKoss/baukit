@@ -224,6 +224,13 @@ pub enum PushError {
     /// The provider answered with a body that does not match its contract.
     #[error("push provider returned an invalid response: {0}")]
     InvalidResponse(String),
+    /// The egress client refused the call before it reached the provider: its
+    /// circuit to the provider is open or its in-flight limit is full.
+    #[error("push provider call was refused locally")]
+    Refused {
+        /// When the client accepts calls again.
+        retry_after: Duration,
+    },
 }
 
 impl PushError {
@@ -233,6 +240,7 @@ impl PushError {
         match self {
             Self::Transport { class } => class.is_retryable(),
             Self::InvalidResponse(_) => false,
+            Self::Refused { .. } => true,
         }
     }
 
@@ -242,6 +250,7 @@ impl PushError {
         match self {
             Self::Transport { class } => class.retry_after(),
             Self::InvalidResponse(_) => None,
+            Self::Refused { retry_after } => Some(*retry_after),
         }
     }
 }

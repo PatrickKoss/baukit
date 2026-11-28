@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## 0.33.0
+
+### Fixed
+
+- `checkedAuthorizeUrl` throws `SuiteAuthorizeUrlError`, a `TypeError` with code `suite_authorize_url_rejected`, so `SuiteSession` failures from a rejected authorize URL no longer read as `suite_unavailable`. The code is exported in the new `SUITE_CLIENT_ERROR_CODES`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.33.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/integrations-client@0.33.0
+  - @baukit/localization-core@0.33.0
+  - @baukit/type-guards@0.33.0
+
 ## 0.32.0
 
 ### Minor Changes

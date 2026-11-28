@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
+- The local overlay rolls the Loki gateway with `maxSurge: 0` and `maxUnavailable: 1`. The chart's required gateway anti-affinity left no room for a surge pod on the single k3d node, so every gateway image bump timed out and Flux rolled it back.
+- The `postgres:14.25-alpine3.23` allowlist entry for PostHog's Postgres adds CVE-2026-11979 and CVE-2026-86138 to CVE-2026-86144 in libxml2. Alpine fixes them in libxml2 2.13.9-r5, but neither the 3.23 nor the 3.24 build of PostgreSQL 14.25 ships it yet.
+- Falco no longer reports the restore test's full-recovery job as an exec into `postgres`. With a lost parent, the job's `barman-cloud-wal-restore`, `barman-cloud-restore` and `pg_ctl` stop looked like execs and raised a Critical alert. `baukit_cnpg_recovery_child` allows only those processes, only in pods labelled `cnpg.io/jobRole=full-recovery`.
+- The netpol probe reruns a row once in a fresh pod when kube-router drops the probe pod's firewall chain during the probe, instead of failing the suite with an ERROR line. CI runs on 214f50f8 and be941d11 failed on one such row each.
+
 ## [0.32.0] - 2026-11-27
 
 - The Loki gateway and the e2e echo image move from `nginx/nginx-unprivileged:1.31.8-alpine` to `1.31.10-alpine`, which ships libxml2 2.13.9-r3 and fixes CVE-2026-86144. `image-findings.toml` allows CVE-2026-11979, CVE-2026-86138, CVE-2026-86139, CVE-2026-86140, CVE-2026-86142 and CVE-2026-86143 (libxml2, fixed in 2.13.9-r4 and -r5) until 2027-01-22, because no nginx-unprivileged build has the fix yet. The gateway loads no XML module.

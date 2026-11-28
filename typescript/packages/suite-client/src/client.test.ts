@@ -5,6 +5,8 @@ import {
   SuiteClient,
   SuiteFlowError,
   SuiteSession,
+  SUITE_CLIENT_ERROR_CODES,
+  suiteErrorCode,
   SuiteAuthorizeMachine,
   SuiteLinkedMachine,
   ConnectedApps,
@@ -322,6 +324,21 @@ describe('OAuth session glue', () => {
       await expect(f.session.connect('beta')).rejects.toMatchObject({ code: 'suite_code_invalid' });
       expect(f.request).toHaveBeenCalledTimes(1);
     }
+  });
+  it('gives a rejected authorize URL its own error code', async () => {
+    const f = sessionFixture();
+    f.request.mockImplementation((method, path) =>
+      Promise.resolve(
+        path === '/suite/links' && method === 'POST'
+          ? { requestId: 'request', authorizeUrl: 'http://beta.example/suite/authorize' }
+          : respond(method, path),
+      ),
+    );
+    const error: unknown = await f.session.connect('beta').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(TypeError);
+    expect(suiteErrorCode(error)).toBe('suite_authorize_url_rejected');
+    expect(SUITE_CLIENT_ERROR_CODES).toContain(suiteErrorCode(error));
+    expect(f.run).not.toHaveBeenCalled();
   });
 });
 describe('authorize state', () => {

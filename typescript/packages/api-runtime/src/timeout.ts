@@ -2,6 +2,9 @@
 export interface AttemptSignal {
   readonly signal: AbortSignal;
   timedOut(): boolean;
+  /** Stops the timeout but keeps forwarding the parent's abort. */
+  stopTimer(): void;
+  /** Stops the timeout and the parent link. */
   dispose(): void;
 }
 
@@ -12,7 +15,12 @@ export interface AttemptSignal {
  */
 export function attemptSignal(parent: AbortSignal, timeoutMs: number | null): AttemptSignal {
   if (timeoutMs === null) {
-    return { signal: parent, timedOut: () => false, dispose: () => undefined };
+    return {
+      signal: parent,
+      timedOut: () => false,
+      stopTimer: () => undefined,
+      dispose: () => undefined,
+    };
   }
   const controller = new AbortController();
   let expired = false;
@@ -31,9 +39,57 @@ export function attemptSignal(parent: AbortSignal, timeoutMs: number | null): At
   return {
     signal: controller.signal,
     timedOut: () => expired,
+    stopTimer: () => {
+      globalThis.clearTimeout(timer);
+    },
     dispose: () => {
       globalThis.clearTimeout(timer);
       parent.removeEventListener('abort', onParentAbort);
     },
   };
+}
+
+/**
+ * Returns `response` with a body that calls `release` once it is read to the end, cancelled or
+ * errored. Without a stream body, `release` runs at once.
+ */
+export function releaseAfterBody(response: Response, release: () => void): Response {
+  const body = response.body;
+  if (body === null || typeof ReadableStream === 'undefined') {
+    release();
+    return response;
+  }
+  const reader = body.getReader();
+  const releasing = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const chunk = await reader.read();
+          if (chunk.done) {
+            release();
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunk.value);
+        } catch (cause) {
+          release();
+          controller.error(cause);
+        }
+      },
+      cancel(reason) {
+        release();
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const wrapped = new Response(releasing, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+  for (const key of ['url', 'redirected', 'type'] as const) {
+    Object.defineProperty(wrapped, key, { value: response[key] });
+  }
+  return wrapped;
 }

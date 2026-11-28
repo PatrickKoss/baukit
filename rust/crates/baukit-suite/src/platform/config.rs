@@ -3,7 +3,7 @@ use super::{
     StandaloneEntitlements, TicketVerifier,
 };
 use baukit_config::{Secret, Validate, ValidationError, ValidationErrors};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use url::Url;
 
@@ -11,7 +11,7 @@ const MAX_PRODUCT_ID_BYTES: usize = 64;
 
 /// Embed as `platform` in product settings to load `<PREFIX>__PLATFORM__*`.
 /// An absent issuer selects standalone mode. Partial hub settings are invalid.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PlatformConfig {
     #[serde(deserialize_with = "crate::config::empty_string_as_none")]
@@ -21,7 +21,9 @@ pub struct PlatformConfig {
     pub product_id: String,
     pub source_app: String,
     pub event_type_prefix: Option<String>,
+    #[serde(skip_serializing)]
     pub receiver_secret: Option<Secret<String>>,
+    #[serde(skip_serializing)]
     pub previous_receiver_secret: Option<Secret<String>>,
     pub standalone_default: StandaloneEntitlements,
 }
@@ -228,4 +230,36 @@ fn http_url(value: &str) -> bool {
             && url.password().is_none()
             && url.fragment().is_none()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::HubClientConfig;
+
+    #[test]
+    fn serialized_sections_round_trip_without_secrets() {
+        let platform = PlatformConfig {
+            hub_issuer: Some("https://hub.example".into()),
+            product_id: "alpha".into(),
+            receiver_secret: Some(Secret::new("hidden".into())),
+            ..PlatformConfig::default()
+        };
+        let value = serde_json::to_value(&platform).expect("serialize platform");
+        assert!(value.get("receiver_secret").is_none());
+        let restored: PlatformConfig = serde_json::from_value(value).expect("deserialize platform");
+        assert_eq!(restored.hub_issuer.as_deref(), Some("https://hub.example"));
+        assert_eq!(restored.standalone_default.tier, "free");
+
+        let hub = HubClientConfig {
+            api_url: "https://hub.example/api".into(),
+            client_secret: Some(Secret::new("hidden".into())),
+            ..HubClientConfig::default()
+        };
+        let value = serde_json::to_value(&hub).expect("serialize hub client");
+        assert!(value.get("client_secret").is_none());
+        let restored: HubClientConfig =
+            serde_json::from_value(value).expect("deserialize hub client");
+        assert_eq!(restored.api_url, "https://hub.example/api");
+    }
 }

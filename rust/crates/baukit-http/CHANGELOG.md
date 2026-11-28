@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - The lifecycle middleware sets a request deadline (start plus `request_timeout`), and `route_timeout` tightens it. `current_deadline()` reads it; `baukit-egress` caps outbound timeouts with it.

@@ -17,9 +17,9 @@ restarts is a worse loop than fixing five typos once.
 
 ```rust,no_run
 use baukit_config::{BaukitConfig, ConfigLoader, Environment, Validate, ValidationErrors};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct ProductConfig {
     catalog_url: Option<String>,
@@ -35,6 +35,14 @@ let config: BaukitConfig<ProductConfig> =
     ConfigLoader::new("myapp", Environment::Local)?.load()?;
 # Ok::<(), baukit_config::LoadError>(())
 ```
+
+`load` layers the serialized `ProductConfig::default()` under the local file and the environment, so
+a key you leave unset keeps the product's own default at every nesting level. Setting
+`MYAPP__SUITE__ALLOW_LOOPBACK=true` no longer resets the rest of `suite` to the section type's
+`Default`. The product type therefore derives `Serialize`. Secret fields do not serialize: mark
+them `#[serde(skip_serializing)]` and they fall back to their serde default. `None` values and
+keys under the standard sections are left out of the default layer. Environment keys arrive
+lowercased, so a field renamed to a mixed-case key works from defaults and the file only.
 
 Product fields flatten into the top level of the document, next to the standard `http`, `ops`,
 `database`, `rate_limit`, `telemetry`, and `shutdown` sections. `database` is `Option`, so a

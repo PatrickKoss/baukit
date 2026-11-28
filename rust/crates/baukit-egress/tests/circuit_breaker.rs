@@ -298,6 +298,24 @@ async fn retry_after_holds_the_circuit_for_that_delay() {
 }
 
 #[tokio::test]
+async fn a_zero_retry_after_counts_as_a_failure_and_opens_the_circuit() {
+    let server = ScriptedServer::start(
+        Behaviour::status("503 Service Unavailable").with_header("retry-after", "0"),
+    )
+    .await;
+    let client = client(counting_resolver(&["zero.test"]), options());
+
+    call_many(&client, &server, "zero.test", CALLS).await;
+
+    assert_eq!(server.calls(), usize::try_from(MIN_CALLS).expect("small"));
+    let error = client
+        .execute(server.request("zero.test"))
+        .await
+        .expect_err("circuit open");
+    assert_circuit_open(&error);
+}
+
+#[tokio::test]
 async fn client_errors_never_open_the_circuit() {
     let server = ScriptedServer::start(Behaviour::status("400 Bad Request")).await;
     let client = client(counting_resolver(&["strict.test"]), options());

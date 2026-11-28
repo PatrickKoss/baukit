@@ -19,6 +19,22 @@ const NO_STATUS: &str = "none";
 
 pub(crate) type Destination = Cow<'static, str>;
 
+/// Registers both request families at zero so a scrape lists them before the first call.
+///
+/// The Prometheus exporter renders a family only once it holds a series, so
+/// describing it is not enough. The series carry only `destination`, which
+/// every real series also has, and never invent a `status` or `outcome`.
+pub(crate) fn register_request_families(destination: &Destination) {
+    metrics::describe_counter!(EGRESS_REQUESTS_TOTAL, "Outbound requests");
+    metrics::describe_histogram!(
+        EGRESS_REQUEST_DURATION_SECONDS,
+        "Time to the outbound response headers in seconds"
+    );
+    metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.clone()).absolute(0);
+    let _registered =
+        metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.clone());
+}
+
 pub(crate) fn record_request(destination: &Destination, result: Result<StatusCode, &EgressError>) {
     let (status, outcome) = match result {
         Ok(status) => (status_label(Some(status)), "success"),

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.33.0
+
+### Fixed
+
+- `defaultSyncRetryDelayMs` returns `null` for errors that are not a retryable `SyncTransportError`, so the scheduler no longer retries local failures such as `PersistenceIdentityMismatchError`, `HybridLogicalClockError` or `SyncLocalApplyError`. Custom transports must throw `SyncNetworkError` or another retryable `SyncTransportError` for failures worth retrying.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.33.0 train.
+
 ## 0.32.0
 
 - Breaking: the scheduler retries failed runs by default, up to 5 times, honouring `SyncRateLimitError.retryAt`, skipping a non-retryable `SyncTransportError`, and otherwise using full jitter from 1 s up to 60 s. The policy is exported as `defaultSyncRetryDelayMs`. Pass `retry: false` for the old behaviour.

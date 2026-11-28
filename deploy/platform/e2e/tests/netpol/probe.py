@@ -37,6 +37,7 @@ SENTINEL_NAME = "kubernetes.default.svc.cluster.local"
 WORKERS = 16
 CONNECT_TIMEOUT_SECONDS = 3
 ALLOW_ATTEMPTS = 3
+CHAIN_DROP_ATTEMPTS = 2
 ATTEMPT_GAP_SECONDS = 2
 START_TIMEOUT_SECONDS = 180
 FENCE_TIMEOUT_SECONDS = 120
@@ -53,6 +54,10 @@ Runner = Callable[..., object]
 
 class ProbeError(Exception):
     pass
+
+
+class ChainDropped(ProbeError):
+    """The verdict came from an unfenced pod, so the row starts over with a fresh probe pod."""
 
 
 @dataclass(frozen=True)
@@ -350,7 +355,7 @@ class Probe:
             return
         chains = pod_chains(rules, namespace, self.name, self.address) or {}
         dump = " | ".join(line for lines in chains.values() for line in lines)
-        raise ProbeError(
+        raise ChainDropped(
             "kube-router dropped the probe pod's firewall chain during the probe: "
             f"{dump[:DUMP_CHARS] or 'no chain'}"
         )
@@ -397,6 +402,16 @@ class Probe:
 
 
 def run_row(cluster: Cluster, row: Row, prefix: str = POD_PREFIX) -> Outcome:
+    dropped = ChainDropped("no attempt ran")
+    for _ in range(CHAIN_DROP_ATTEMPTS):
+        try:
+            return probe_row(cluster, row, prefix)
+        except ChainDropped as error:
+            dropped = error
+    return Outcome(row, "ERROR", f"{dropped} ({CHAIN_DROP_ATTEMPTS} probe pods)")
+
+
+def probe_row(cluster: Cluster, row: Row, prefix: str) -> Outcome:
     probe = Probe(cluster, row, prefix)
     try:
         _, node_ip = probe.start()
@@ -404,6 +419,8 @@ def run_row(cluster: Cluster, row: Row, prefix: str = POD_PREFIX) -> Outcome:
         probe.resolve(address)
         verdict, reason, attempts = probe.connect(address)
         probe.check_still_fenced()
+    except ChainDropped:
+        raise
     except ProbeError as error:
         return Outcome(row, "ERROR", str(error))
     finally:

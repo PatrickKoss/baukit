@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
 ## [0.32.0] - 2026-11-27
 
 - The HTTP duration histogram gains a 30 s bucket, so requests near the default request timeout are visible. `egress_request_duration_seconds` uses the same buckets.

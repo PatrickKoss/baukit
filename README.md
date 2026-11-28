@@ -26,7 +26,7 @@ Baukit is that work, extracted from real products, with the tests attached.
 You need Docker, because `make test` runs the Docker-backed integration tests. Scaffold a product:
 
 ```bash
-cargo install --git https://github.com/PatrickKoss/baukit --tag v0.32.0 --locked baukit-cli
+cargo install --git https://github.com/PatrickKoss/baukit --tag v0.33.0 --locked baukit-cli
 baukit new orders --backend --web
 cd orders && make check
 ```

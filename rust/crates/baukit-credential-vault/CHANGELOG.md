@@ -4,6 +4,10 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-28
+
+- `CredentialVaultConfig` derives `Serialize` for the `baukit-config` default layer. The keyring is `#[serde(skip_serializing)]`.
+
 ## [0.32.0] - 2026-11-27
 
 ## [0.31.0] - 2026-11-26
