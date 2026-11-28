@@ -81,6 +81,8 @@ apply it.
    - [http-overload-and-drain.md](http-overload-and-drain.md): overload is shed with `503` after a 1 s
      queue wait, `shutdown.drain_timeout` defaults to 35 s, and the `baukit-app` chart refuses grace
      periods that leave no drain. Delete the API and worker Deployments once before the chart upgrade.
+     With Flux, run `flux reconcile helmrelease <name> --force` afterwards. A plain resume left them
+     missing.
    - [job-deferrals-and-concurrency-keys.md](job-deferrals-and-concurrency-keys.md): leases last 60 s and
      renew, and `worker.lease_duration_seconds` is gone from the worker template.
    - [startup-budget-and-postgres-timeouts.md](startup-budget-and-postgres-timeouts.md): a 60 s
@@ -93,6 +95,17 @@ apply it.
    `RedisTestContainer::fault`, `start_toxiproxy`) for your own outage tests. Strict products copy the
    gate result cache (`scripts/gate_results.py` and its test) and add `[quality.cache] never` to
    `baukit.toml`, as `templates/common/CHANGELOG.md` describes. `baukit doctor` requires both files.
+5. Update the web and mobile apps. Five of thirteen products missed one of these until their gate failed:
+   - Run `build:sw` in `web` and `mobile`. The `@baukit/api-runtime` worker changed, and a stale
+     service worker fails the PWA checks.
+   - Copy `deploy/media-grants/njs/media-grant.js` into your edge config again if you keep a copy.
+   - `SuiteSession` now rejects an `http` authorize URL. A QA or local build that links against a
+     loopback hub sets `authorizeUrlPolicy: { allowLoopback: true }`. Without it, the app shows
+     "Connected apps are unavailable".
+   - `@baukit/api-runtime` cools an origin down after a `503` or `429` with `Retry-After`. A test that
+     mocks one of those and then expects the next call to succeed gets `ApiUnavailableError` instead.
+     Mock the `Retry-After` your server really sends, or build the client for that test with
+     `cooldown: false`.
 
 ## Upgrading 0.30 to 0.31
 
