@@ -49,6 +49,65 @@ afterEach(() => {
 });
 
 describe('request timeout', () => {
+  function streamingFetch(seen: AbortSignal[]): FetchImplementation {
+    return (_input, init) => {
+      const signal = init?.signal;
+      if (signal) seen.push(signal);
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: 1\n\n'));
+          signal?.addEventListener('abort', () => {
+            controller.error(new DOMException('aborted', 'AbortError'));
+          });
+        },
+      });
+      return Promise.resolve(
+        new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+      );
+    };
+  }
+
+  it('forwards a caller abort to the transport while the body streams', async () => {
+    const seen: AbortSignal[] = [];
+    const caller = new AbortController();
+    const apiFetch = createApiFetch({
+      ...baseOptions,
+      fetch: streamingFetch(seen),
+      requestTimeoutMs: 1_000,
+    });
+
+    const response = await apiFetch('/events', { signal: caller.signal });
+    const reader = response.body?.getReader();
+    await reader?.read();
+    caller.abort();
+
+    expect(seen[0]?.aborted).toBe(true);
+    await expect(reader?.read()).rejects.toThrow('aborted');
+    expect(response.status).toBe(200);
+    expect(response).toBeInstanceOf(Response);
+  });
+
+  it('stops forwarding the caller abort once the body is read', async () => {
+    const caller = new AbortController();
+    const seen: AbortSignal[] = [];
+    const mock = new MockFetch().enqueueJson({ ok: true });
+    const apiFetch = createApiFetch({
+      ...baseOptions,
+      fetch: (input, init) => {
+        if (init?.signal) seen.push(init.signal);
+        return mock.fetch(input, init);
+      },
+      requestTimeoutMs: 1_000,
+    });
+
+    const response = await apiFetch('/items', { signal: caller.signal });
+    await expect(response.json()).resolves.toEqual({ ok: true });
+    caller.abort();
+
+    expect(response.bodyUsed).toBe(true);
+    expect(seen[0]?.aborted).toBe(false);
+  });
+
   it('fails a hanging attempt after requestTimeoutMs as a non-aborted network error', async () => {
     vi.useFakeTimers();
     const apiFetch = createApiFetch({
