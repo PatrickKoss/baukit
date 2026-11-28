@@ -916,6 +916,32 @@ async fn scope_denials_record_the_http_status_before_dispatch() -> Result<(), Bo
     Ok(())
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn mounting_registers_the_request_families_before_any_request() -> Result<(), Box<dyn Error>>
+{
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    let issuer = MockOidcServer::start().await?;
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let _app = app(config(&issuer)).await?;
+
+    let measurements = snapshotter.snapshot().into_vec();
+    let requests = measurements
+        .iter()
+        .find(|(key, _, _, _)| key.key().name() == "mcp_requests_total")
+        .expect("mcp_requests_total is registered");
+    assert_eq!(requests.0.key().labels().count(), 0);
+    assert_eq!(requests.3, DebugValue::Counter(0));
+    assert!(
+        measurements
+            .iter()
+            .any(|(key, _, _, _)| key.key().name() == "mcp_request_duration_seconds")
+    );
+    Ok(())
+}
+
 #[path = "http/cancellation.rs"]
 mod cancellation;
 #[path = "http/capabilities.rs"]

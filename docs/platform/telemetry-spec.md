@@ -90,6 +90,9 @@ Domain metrics are product-owned, use the product name as prefix (for example `f
 
 These metrics cover authorization and execution on `/mcp`. Status uses exact
 numeric HTTP codes. Token values, subjects, and tool arguments are never labels.
+Mounting the MCP router registers `mcp_requests_total` as one zero series without
+`status` and an empty `mcp_request_duration_seconds`, so both are in a scrape
+before the first request.
 MCP quota decisions use `http_rate_limit_decisions_total` with scope `mcp` and
 outcomes `allowed` or `limited`.
 

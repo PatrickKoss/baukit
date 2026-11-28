@@ -22,8 +22,9 @@ There are no SQL migrations.
    `OriginCooldown` export of `@baukit/api-runtime`), and the process tests `tests/worker_process.rs`
    and, without auth, `tests/api_process.rs`.
 5. `egress_requests_total` and `egress_request_duration_seconds` are in a scrape from `GuardedClient`
-   construction. Remove either one you listed in your observability `KNOWN_GAPS_FILE`; verification fails
-   on a fixed gap that is still listed. The zero series carry only `destination`.
+   construction, and `mcp_requests_total` and `mcp_request_duration_seconds` from mounting the MCP router.
+   Remove any of the four you listed in your observability `KNOWN_GAPS_FILE`; verification fails on a fixed
+   gap that is still listed. The zero series carry only `destination` (egress) or no label (MCP).
 
 ## Upgrading 0.31 to 0.32
 
