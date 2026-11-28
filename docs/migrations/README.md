@@ -30,6 +30,9 @@ There are no SQL migrations.
    `PushError::Transport` with `RetryClass::RetryAfter`, like a provider `429`. `PushError` is not
    `#[non_exhaustive]`, so an exhaustive `match` on it stops compiling until you add an arm. Treat it as a
    local back-off: wait `retry_after` and resend `unsent`; do not report it as provider rate limiting.
+7. `@baukit/suite-client` reports a rejected authorize URL as `suite_authorize_url_rejected` (listed in
+   `SUITE_CLIENT_ERROR_CODES`) instead of `suite_unavailable`. Add copy for it where your app maps suite
+   error codes to messages.
 
 ## Upgrading 0.31 to 0.32
 

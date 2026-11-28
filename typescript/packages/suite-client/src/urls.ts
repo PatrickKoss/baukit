@@ -1,4 +1,5 @@
 import { createReturnUrlValidator } from '@baukit/integrations-client';
+import type { SuiteClientErrorCode } from './error-codes.js';
 
 export interface SuiteReturnPolicy {
   readonly platform: 'web' | 'native';
@@ -122,10 +123,20 @@ export interface SuiteAuthorizeUrlPolicy {
   readonly allowLoopback?: boolean;
 }
 
+/** The server-supplied authorize URL failed {@link checkedAuthorizeUrl}. */
+export class SuiteAuthorizeUrlError extends TypeError {
+  public readonly code: SuiteClientErrorCode = 'suite_authorize_url_rejected';
+
+  public constructor() {
+    super('Invalid suite authorize URL.');
+    this.name = 'SuiteAuthorizeUrlError';
+  }
+}
+
 /** Check a server-supplied authorize URL before a popup or native session opens it. */
 export function checkedAuthorizeUrl(value: string, policy: SuiteAuthorizeUrlPolicy = {}): string {
   const invalid = (): never => {
-    throw new TypeError('Invalid suite authorize URL.');
+    throw new SuiteAuthorizeUrlError();
   };
   const url = hasInvalidUrlCharacters(value) ? undefined : parsedUrl(value);
   if (url === undefined) return invalid();
