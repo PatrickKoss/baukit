@@ -378,7 +378,6 @@ dependencies = [
 name = "baukit-data-subject"
 version = "0.33.0"
 dependencies = [
- "async-trait",
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
@@ -548,7 +547,6 @@ dependencies = [
 name = "baukit-mcp"
 version = "0.33.0"
 dependencies = [
- "async-trait",
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
@@ -775,7 +773,6 @@ dependencies = [
 name = "baukit-test"
 version = "0.33.0"
 dependencies = [
- "async-trait",
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
