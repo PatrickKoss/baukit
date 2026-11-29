@@ -56,6 +56,15 @@ There are no SQL migrations.
     wire `apiCooldown` in `mobile/src/api.ts` the way the template does. Without auth, pass the same
     `apiCooldown` to `createApiRuntime` as `cooldown`.
 
+Go straight to 0.33.1. It fixes two bugs and needs a code change only in the second case:
+
+- `@baukit/api-runtime` 0.33.0 threw a network error for every `204`, `205` and `304` response in the
+  browser, for example a `DELETE` that answers `204`.
+- A handler that stopped its own worker lost the attempt, so a job that kept killing the worker never
+  reached `max_attempts`. If a handler stops the worker itself, by triggering shutdown and then
+  returning a retryable error, return `JobError::retryable(..).stopping_worker()` instead. The runner
+  records the attempt, then drains and returns `Ok(())` from `run`.
+
 ## Upgrading 0.31 to 0.32
 
 Do the steps in this order. The `baukit-jobs` changes are expand-only, so a 0.31.x binary keeps running
