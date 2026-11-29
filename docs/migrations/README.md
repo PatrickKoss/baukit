@@ -59,10 +59,16 @@ There are no SQL migrations.
     wire `apiCooldown` in `mobile/src/api.ts` the way the template does. Without auth, pass the same
     `apiCooldown` to `createApiRuntime` as `cooldown`.
 
-Go straight to 0.33.1. It fixes two bugs and needs a code change only in the second case:
+Go straight to 0.33.1. It fixes these bugs and needs a code change only in the last case:
 
 - `@baukit/api-runtime` 0.33.0 threw a network error for every `204`, `205` and `304` response in the
   browser, for example a `DELETE` that answers `204`.
+- `@baukit/api-runtime` 0.33.0 broke every JSON response in Expo SDK 57 apps. `expo/fetch` answers with a
+  stream body, and React Native's `Response` polyfill turned the re-wrapped body into the text
+  `[object ReadableStream]`. jest cannot show this, because Node's `Response` reads streams, so run the
+  Android e2e after the upgrade.
+- `RateLimitScopeConfig` and `RateLimitFailMode` derive `Serialize`. Drop any `serialize_with` you wrote
+  for them for step 10.
 - A handler that stopped its own worker lost the attempt, so a job that kept killing the worker never
   reached `max_attempts`. If a handler stops the worker itself, by triggering shutdown and then
   returning a retryable error, return `JobError::retryable(..).stopping_worker()` instead. The runner
