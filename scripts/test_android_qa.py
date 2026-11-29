@@ -84,6 +84,7 @@ class AndroidQaTests(unittest.TestCase):
             "android-broker.sh",
             "services.sh",
             "android-adb.py",
+            "maestro-tags.py",
             "maestro-waits.py",
             "run-maestro.sh",
         ):
