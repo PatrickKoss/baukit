@@ -1,6 +1,6 @@
 use super::*;
 use baukit_mcp::{
-    CancellationToken, SuiteLinksTool, SuiteOwnerFuture, SuiteOwnerResolver, tool_schema,
+    CancellationToken, SuiteLinksTool, SuiteOwnerResolver, suite_links_definition, tool_schema,
 };
 use baukit_suite::{
     domain::{DeliveryHealth, EncryptedPayload, LinkRole, LinkStatus, RewardMode, SuiteLink},
@@ -16,16 +16,14 @@ struct Owners {
 }
 
 impl SuiteOwnerResolver for Owners {
-    fn resolve<'a>(&'a self, principal: &'a Principal) -> SuiteOwnerFuture<'a> {
-        Box::pin(async move {
-            self.principals
-                .lock()
-                .expect("principals")
-                .push(principal.clone());
-            Ok(self.mappings.iter().find_map(|(subject, owner)| {
-                (subject == principal.verified_identity().subject()).then_some(*owner)
-            }))
-        })
+    async fn resolve(&self, principal: &Principal) -> Result<Option<Uuid>, ToolError> {
+        self.principals
+            .lock()
+            .expect("principals")
+            .push(principal.clone());
+        Ok(self.mappings.iter().find_map(|(subject, owner)| {
+            (subject == principal.verified_identity().subject()).then_some(*owner)
+        }))
     }
 }
 
@@ -148,7 +146,7 @@ async fn suite_tool_rejects_unmapped_uuid_subjects_without_reading_links()
     assert_eq!(body["result"]["isError"], true);
     let expected = json!({"code":"unauthenticated","message":"Product account identity required"});
     assert_eq!(body["result"]["structuredContent"], expected);
-    jsonschema::validator_for(&SuiteLinksTool::definition().output_schema.ok_or("schema")?)?
+    jsonschema::validator_for(&suite_links_definition().output_schema.ok_or("schema")?)?
         .validate(&expected)
         .map_err(|error| error.to_string())?;
     assert!(links.owners.lock().expect("owners").is_empty());
@@ -282,24 +280,20 @@ async fn suite_tool_uses_api_token_grants_and_resolves_the_product_owner()
 struct UnavailableOwners;
 
 impl SuiteOwnerResolver for UnavailableOwners {
-    fn resolve<'a>(&'a self, _principal: &'a Principal) -> SuiteOwnerFuture<'a> {
-        Box::pin(async {
-            Err(ToolError::new(
-                "service_unavailable",
-                "Account lookup unavailable",
-            ))
-        })
+    async fn resolve(&self, _principal: &Principal) -> Result<Option<Uuid>, ToolError> {
+        Err(ToolError::new(
+            "service_unavailable",
+            "Account lookup unavailable",
+        ))
     }
 }
 
 struct PendingOwners(tokio::sync::Notify);
 
 impl SuiteOwnerResolver for PendingOwners {
-    fn resolve<'a>(&'a self, _principal: &'a Principal) -> SuiteOwnerFuture<'a> {
-        Box::pin(async {
-            self.0.notify_one();
-            std::future::pending().await
-        })
+    async fn resolve(&self, _principal: &Principal) -> Result<Option<Uuid>, ToolError> {
+        self.0.notify_one();
+        std::future::pending().await
     }
 }
 
@@ -354,7 +348,7 @@ fn assert_single_link_output(output: &Value, id: Uuid) -> Result<(), Box<dyn Err
     }],"nextCursor":null});
     assert_eq!(output, &expected);
     jsonschema::validator_for(
-        SuiteLinksTool::definition()
+        suite_links_definition()
             .output_schema
             .as_ref()
             .ok_or("schema")?,
@@ -511,7 +505,7 @@ async fn suite_tool_pages_without_duplicates_and_rejects_account_arguments()
     Ok(())
 }
 
-async fn assert_tool_call_rejections(tool: &SuiteLinksTool, principal: &Principal) {
+async fn assert_tool_call_rejections(tool: &impl ToolService, principal: &Principal) {
     for args in [
         json!({"owner":Uuid::nil()}),
         json!({"after":"invalid"}),

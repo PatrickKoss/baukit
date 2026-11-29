@@ -28,7 +28,7 @@ b690320bc3ad082896efdf9134de3409bc799d50d6cfc80b68f48b03709322fc  README.md
 53f8f71be86ba889d20948e76564095f8e00cfed0dfc87629a9a9547b29a07b2  backend/crates/snapshot-app-bin/src/browser_session.rs
 b5e0921491c6dd914320a0107b561f4a8f9d96f97c7137609177d1c92da3415c  backend/crates/snapshot-app-bin/src/compose.rs
 20d3ce7e315f6f67e53e421fffaae567d2c464841dcd5d0fc0f3c52a9dcda11e  backend/crates/snapshot-app-bin/src/config.rs
-6184d3613a31465a820b23d0e9a2ee8a4806548a7fb4e29d6c326d3ae151417f  backend/crates/snapshot-app-bin/src/identity.rs
+00487e4f1acf804f4e9da76d3654e93bcf6ff17152af8a4fd3f65e561ae25279  backend/crates/snapshot-app-bin/src/identity.rs
 066749d5495711ad61ade2dd91dd9ace607abb9f6195daa808a8e2ffd6747bee  backend/crates/snapshot-app-bin/src/lib.rs
 83352900caceb995b19f3bb0c52d4694cee4fdab21668bfe716acb6137117621  backend/crates/snapshot-app-bin/src/probe.rs
 bb5d07f202ecb2db2e3bffb35d6d659c595e30372f45365346ce6209e3570cd1  backend/crates/snapshot-app-bin/src/rate_limits.rs
@@ -37,7 +37,7 @@ bb5d07f202ecb2db2e3bffb35d6d659c595e30372f45365346ce6209e3570cd1  backend/crates
 06cf9a91054ccabb601d80ff9148e676b6eb6ffd83cf00bf58c8d71052a38f87  backend/crates/snapshot-app-domain/src/limits.rs
 7e4ae4979fdf97ff271884f2d6c0791ce123d5af6b07a60259162f48858cd219  backend/crates/snapshot-app-mcp/Cargo.toml
 2bf8af467fa98720c88e239bff3217f632790c5df55f0ceb1da883192f42dfc9  backend/crates/snapshot-app-mcp/src/bin/mcp-tools.rs
-ec582c026e116e8b1908819ddebcfca0704b99c274edfbeab2be9dcecae952fe  backend/crates/snapshot-app-mcp/src/lib.rs
+24396e930e1185c7de9cbc3c5b4f248fae131639a621ffc7b9d9b264f2e12ad1  backend/crates/snapshot-app-mcp/src/lib.rs
 e16b5d7c4e71f1e33e69122893c6f59a141834642f628b46f39347a015c4576a  backend/crates/snapshot-app-ports/Cargo.toml
 62b4004c73a11e90847a04059ef7c73034ef8b55e016ce51f7b7ac65af7d34c9  backend/crates/snapshot-app-ports/src/lib.rs
 908f6da90dcae8ba68c64efb4fe079482c708acdc9ed844577a6f3d66dd1f376  backend/crates/snapshot-app-postgres/Cargo.toml

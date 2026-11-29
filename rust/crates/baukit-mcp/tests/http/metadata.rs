@@ -12,13 +12,13 @@ impl baukit_mcp::ResourceService for OverlappingCatalog {
     fn templates(&self) -> Vec<baukit_mcp::ScopedResourceTemplate> {
         self.0.templates()
     }
-    fn read<'a>(
-        &'a self,
-        principal: &'a Principal,
-        uri: &'a str,
+    async fn read(
+        &self,
+        principal: &Principal,
+        uri: &str,
         cancellation: baukit_mcp::CancellationToken,
-    ) -> baukit_mcp::ResourceFuture<'a> {
-        self.0.read(principal, uri, cancellation)
+    ) -> Result<Vec<baukit_mcp::ResourceContents>, baukit_mcp::CapabilityError> {
+        self.0.read(principal, uri, cancellation).await
     }
 }
 
@@ -157,14 +157,16 @@ impl ToolService for AnnotatedTools {
         vec![read, write, replay, reflection]
     }
 
-    fn call<'a>(
-        &'a self,
-        principal: &'a Principal,
-        name: &'a str,
+    async fn call(
+        &self,
+        principal: &Principal,
+        name: &str,
         arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        IdentityTool.call(principal, name, arguments, _cancellation)
+    ) -> Result<Value, ToolError> {
+        IdentityTool
+            .call(principal, name, arguments, _cancellation)
+            .await
     }
 }
 

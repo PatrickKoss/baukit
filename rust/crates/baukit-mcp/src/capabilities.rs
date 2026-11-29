@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, future::Future, pin::Pin, sync::Arc};
+use std::{collections::BTreeSet, future::Future, sync::Arc};
 
 use rmcp::ErrorData;
 use serde_json::{Value, json};
@@ -31,31 +31,100 @@ pub struct ScopedPrompt {
     pub required_scopes: Vec<String>,
 }
 
-pub type ResourceFuture<'a> = CapabilityFuture<'a, Vec<ResourceContents>>;
-pub type PromptFuture<'a> = CapabilityFuture<'a, PromptResult>;
-pub type CapabilityFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, CapabilityError>> + Send + 'a>>;
-
 /// Resource definitions are fixed at registration. Product reads enforce ownership.
 pub trait ResourceService: Send + Sync + 'static {
     fn list(&self) -> Vec<ScopedResource>;
     fn templates(&self) -> Vec<ScopedResourceTemplate>;
-    fn read<'a>(
-        &'a self,
-        principal: &'a Principal,
-        uri: &'a str,
+    fn read(
+        &self,
+        principal: &Principal,
+        uri: &str,
         cancellation: CancellationToken,
-    ) -> ResourceFuture<'a>;
+    ) -> impl Future<Output = Result<Vec<ResourceContents>, CapabilityError>> + Send;
 }
 
 pub trait PromptService: Send + Sync + 'static {
     fn list(&self) -> Vec<ScopedPrompt>;
-    fn get<'a>(
-        &'a self,
-        principal: &'a Principal,
-        name: &'a str,
+    fn get(
+        &self,
+        principal: &Principal,
+        name: &str,
         arguments: Value,
-    ) -> PromptFuture<'a>;
+    ) -> impl Future<Output = Result<PromptResult, CapabilityError>> + Send;
+}
+
+impl<T: ResourceService> ResourceService for Arc<T> {
+    fn list(&self) -> Vec<ScopedResource> {
+        T::list(self)
+    }
+
+    fn templates(&self) -> Vec<ScopedResourceTemplate> {
+        T::templates(self)
+    }
+
+    fn read(
+        &self,
+        principal: &Principal,
+        uri: &str,
+        cancellation: CancellationToken,
+    ) -> impl Future<Output = Result<Vec<ResourceContents>, CapabilityError>> + Send {
+        T::read(self, principal, uri, cancellation)
+    }
+}
+
+impl<T: PromptService> PromptService for Arc<T> {
+    fn list(&self) -> Vec<ScopedPrompt> {
+        T::list(self)
+    }
+
+    fn get(
+        &self,
+        principal: &Principal,
+        name: &str,
+        arguments: Value,
+    ) -> impl Future<Output = Result<PromptResult, CapabilityError>> + Send {
+        T::get(self, principal, name, arguments)
+    }
+}
+
+/// The resource type of [`McpServices`] before `with_resources`. It has no values.
+pub enum NoResources {}
+
+impl ResourceService for NoResources {
+    fn list(&self) -> Vec<ScopedResource> {
+        match *self {}
+    }
+
+    fn templates(&self) -> Vec<ScopedResourceTemplate> {
+        match *self {}
+    }
+
+    async fn read(
+        &self,
+        _principal: &Principal,
+        _uri: &str,
+        _cancellation: CancellationToken,
+    ) -> Result<Vec<ResourceContents>, CapabilityError> {
+        match *self {}
+    }
+}
+
+/// The prompt type of [`McpServices`] before `with_prompts`. It has no values.
+pub enum NoPrompts {}
+
+impl PromptService for NoPrompts {
+    fn list(&self) -> Vec<ScopedPrompt> {
+        match *self {}
+    }
+
+    async fn get(
+        &self,
+        _principal: &Principal,
+        _name: &str,
+        _arguments: Value,
+    ) -> Result<PromptResult, CapabilityError> {
+        match *self {}
+    }
 }
 
 /// Client-safe protocol errors. Messages and optional data must be redacted by the product.
@@ -83,17 +152,17 @@ impl From<CapabilityError> for ErrorData {
 }
 
 /// Registers tools and optional resource and prompt services for the router.
-pub struct McpServices {
-    pub(crate) tools: Arc<dyn ToolService>,
+pub struct McpServices<T, R = NoResources, P = NoPrompts> {
+    pub(crate) tools: T,
     pub(crate) server_info: crate::Implementation,
     pub(crate) instructions: Option<String>,
     pub(crate) success_text_prefix: Option<String>,
-    pub(crate) resources: Option<Arc<dyn ResourceService>>,
-    pub(crate) prompts: Option<Arc<dyn PromptService>>,
+    pub(crate) resources: Option<R>,
+    pub(crate) prompts: Option<P>,
 }
 
-impl McpServices {
-    pub fn new(tools: Arc<dyn ToolService>) -> Self {
+impl<T> McpServices<T> {
+    pub fn new(tools: T) -> Self {
         Self {
             tools,
             server_info: crate::Implementation::new("baukit-mcp", env!("CARGO_PKG_VERSION")),
@@ -103,7 +172,9 @@ impl McpServices {
             prompts: None,
         }
     }
+}
 
+impl<T, R, P> McpServices<T, R, P> {
     /// Sets the product name, version and optional display metadata in initialize.
     #[must_use]
     pub fn with_server_info(mut self, server_info: crate::Implementation) -> Self {
@@ -127,15 +198,39 @@ impl McpServices {
     }
 
     #[must_use]
-    pub fn with_resources(mut self, resources: Arc<dyn ResourceService>) -> Self {
-        self.resources = Some(resources);
-        self
+    pub fn with_resources<N: ResourceService>(self, resources: N) -> McpServices<T, N, P> {
+        McpServices {
+            tools: self.tools,
+            server_info: self.server_info,
+            instructions: self.instructions,
+            success_text_prefix: self.success_text_prefix,
+            resources: Some(resources),
+            prompts: self.prompts,
+        }
     }
 
     #[must_use]
-    pub fn with_prompts(mut self, prompts: Arc<dyn PromptService>) -> Self {
-        self.prompts = Some(prompts);
-        self
+    pub fn with_prompts<N: PromptService>(self, prompts: N) -> McpServices<T, R, N> {
+        McpServices {
+            tools: self.tools,
+            server_info: self.server_info,
+            instructions: self.instructions,
+            success_text_prefix: self.success_text_prefix,
+            resources: self.resources,
+            prompts: Some(prompts),
+        }
+    }
+
+    #[cfg(feature = "suite")]
+    pub(crate) fn map_tools<N>(self, tools: impl FnOnce(T) -> N) -> McpServices<N, R, P> {
+        McpServices {
+            tools: tools(self.tools),
+            server_info: self.server_info,
+            instructions: self.instructions,
+            success_text_prefix: self.success_text_prefix,
+            resources: self.resources,
+            prompts: self.prompts,
+        }
     }
 }
 
@@ -307,7 +402,9 @@ pub fn capability_schema(
 /// # Errors
 ///
 /// [`McpConfigError::Invalid`] under the rules of [`capability_schema`].
-pub fn service_schema(services: &McpServices) -> Result<Value, McpConfigError> {
+pub fn service_schema<T: ToolService, R: ResourceService, P: PromptService>(
+    services: &McpServices<T, R, P>,
+) -> Result<Value, McpConfigError> {
     let resources = &services.resources;
     let prompts = &services.prompts;
     capability_schema(

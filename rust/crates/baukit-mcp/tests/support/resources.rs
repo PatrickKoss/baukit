@@ -1,6 +1,6 @@
 use baukit_mcp::{
-    CapabilityError, Principal, Resource, ResourceContents, ResourceFuture, ResourceService,
-    ResourceTemplate, ScopedResource, ScopedResourceTemplate,
+    CapabilityError, Principal, Resource, ResourceContents, ResourceService, ResourceTemplate,
+    ScopedResource, ScopedResourceTemplate,
 };
 use serde_json::json;
 use std::sync::Mutex;
@@ -39,36 +39,34 @@ impl ResourceService for Catalog {
             },
         ]
     }
-    fn read<'a>(
-        &'a self,
-        principal: &'a Principal,
-        uri: &'a str,
+    async fn read(
+        &self,
+        principal: &Principal,
+        uri: &str,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ResourceFuture<'a> {
-        Box::pin(async move {
-            self.0
-                .lock()
-                .expect("reads")
-                .push((principal.subject().into(), uri.into()));
-            if uri.ends_with("/missing") {
-                return Err(CapabilityError::InvalidParams {
-                    message: "Item not found".into(),
-                    data: Some(json!({"code":"not_found"})),
-                });
-            }
-            if uri.ends_with("/unavailable") {
-                return Err(CapabilityError::Internal {
-                    message: "Items unavailable".into(),
-                    data: None,
-                });
-            }
-            Ok(vec![
-                ResourceContents::text(
-                    json!({"subject":principal.subject(),"uri":uri}).to_string(),
-                    uri,
-                )
-                .with_mime_type("application/json"),
-            ])
-        })
+    ) -> Result<Vec<ResourceContents>, CapabilityError> {
+        self.0
+            .lock()
+            .expect("reads")
+            .push((principal.subject().into(), uri.into()));
+        if uri.ends_with("/missing") {
+            return Err(CapabilityError::InvalidParams {
+                message: "Item not found".into(),
+                data: Some(json!({"code":"not_found"})),
+            });
+        }
+        if uri.ends_with("/unavailable") {
+            return Err(CapabilityError::Internal {
+                message: "Items unavailable".into(),
+                data: None,
+            });
+        }
+        Ok(vec![
+            ResourceContents::text(
+                json!({"subject":principal.subject(),"uri":uri}).to_string(),
+                uri,
+            )
+            .with_mime_type("application/json"),
+        ])
     }
 }

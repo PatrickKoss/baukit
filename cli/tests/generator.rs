@@ -5235,10 +5235,14 @@ fn remote_mcp_generation_matches_the_golden_tree() -> anyhow::Result<()> {
     assert!(api.contains("mcp_policy("));
     assert!(api.contains("let mcp_services = snapshot_app_mcp::services(item_reads);"));
     let tools = fs::read_to_string(root.join("backend/crates/snapshot-app-mcp/src/lib.rs"))?;
-    assert!(tools.contains("pub fn authentication_policy() -> Arc<dyn AuthenticationPolicy>"));
-    assert!(tools.contains("Arc::new(JwtOnlyPolicy)"));
-    assert!(tools.contains("pub fn services(items: Arc<dyn ItemReadService>) -> McpServices"));
-    assert!(tools.contains("McpServices::new(Arc::new(ItemTools::new(items)))"));
+    assert!(
+        tools.contains("pub fn authentication_policy() -> JwtOnlyPolicy {\n    JwtOnlyPolicy\n}")
+    );
+    assert!(
+        tools
+            .contains("pub fn services(items: Arc<dyn ItemReadService>) -> McpServices<ItemTools>")
+    );
+    assert!(tools.contains("McpServices::new(ItemTools::new(items))"));
     assert_eq!(manifest.openapi.consumers(), ["generated/openapi.d.ts"]);
     doctor(&root)?;
     Ok(())
