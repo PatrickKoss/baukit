@@ -19,6 +19,7 @@ use crate::{
 
 mod lifecycle;
 mod reliability;
+mod stop_worker;
 
 #[test]
 fn retry_delay_is_full_jitter_under_an_exponential_bound() {

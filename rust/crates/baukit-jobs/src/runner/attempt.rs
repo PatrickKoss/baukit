@@ -21,7 +21,8 @@ pub(super) struct AttemptContext {
     pub(super) store: Arc<dyn JobStore>,
     pub(super) handler: Arc<dyn JobHandler>,
     pub(super) config: WorkerConfig,
-    /// Cancelled when drain begins; parent of every attempt's cancellation.
+    /// Cancelled when drain begins, by shutdown or by a handler error that
+    /// stops the worker; parent of every attempt's cancellation.
     pub(super) drain: CancellationToken,
     /// Cancelled when the drain budget is spent; attempts still running release.
     pub(super) release_now: CancellationToken,
@@ -57,11 +58,16 @@ pub(super) async fn process_claimed_job(
     let started = Instant::now();
     let cancellation = JobCancellation::new(attempt_lease(context.as_ref(), &job), &context.drain);
     let result = run_attempt(&context, &job, &cancellation).await;
+    let stops_worker =
+        matches!(&result, AttemptResult::Handled(Err(error)) if error.stops_worker());
     let settled = if cancellation.was_completed_in_transaction() {
         Ok(SUCCESS)
     } else {
         settle_attempt(&context, &job, result).await
     };
+    if stops_worker {
+        context.drain.cancel();
+    }
     match settled {
         Ok(outcome) => {
             metrics::record(
@@ -143,7 +149,7 @@ async fn settle_attempt(
             if let Some(delay) = error.deferral() {
                 return defer(context, job, delay).await;
             }
-            if error.is_retryable() && context.drain.is_cancelled() {
+            if error.is_retryable() && !error.stops_worker() && context.drain.is_cancelled() {
                 return release_for_shutdown(context, job).await;
             }
             record_failure(context, job, &error).await

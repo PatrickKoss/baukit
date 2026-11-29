@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+- `JobError::stopping_worker()` marks a handler error that should stop the worker, and `JobError::stops_worker()` reads the mark. The runner records the attempt as it would without the mark (a retryable error consumes an attempt and backs off, a permanent error fails the job, a deferral defers it), and only after that store call returns does it start the same drain a shutdown starts. It then returns `Ok(())` from `run`. It also stops when recording the outcome fails. Before, a handler that had to stop the worker returned a retryable error after triggering shutdown, the drain released the attempt without counting it, and a job that always poisoned the worker never reached `max_attempts`. Errors without the mark are released during a drain as before.
+
 ## [0.33.0] - 2026-11-28
 
 ## [0.32.0] - 2026-11-27

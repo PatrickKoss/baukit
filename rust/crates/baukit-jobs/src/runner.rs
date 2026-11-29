@@ -293,7 +293,9 @@ impl WorkerRunner {
     /// [`WorkerConfig::release_reserve`] before the [`ShutdownToken`] deadline,
     /// then drops the handlers still running and releases their jobs to pending
     /// without consuming an attempt. A retryable failure returned during drain
-    /// is released the same way.
+    /// is released the same way. A handler error built with
+    /// [`JobError::stopping_worker`] starts the same drain once its attempt
+    /// is recorded, and `run` then returns `Ok(())`.
     ///
     /// # Errors
     ///
@@ -313,7 +315,7 @@ impl WorkerRunner {
         let mut backoff = StoreBackoff::new(self.config.poll_interval, self.jitter.clone());
         let mut idle = IdleBackoff::new(self.config.poll_interval, self.config.idle_poll_max);
         let mut next_sample = Instant::now();
-        while !shutdown.is_cancelled() {
+        while !stopping(&shutdown, &context) {
             drain_finished(&mut running)?;
             let step = match self.sample_queue_when_due(&mut next_sample).await {
                 Ok(()) => {
@@ -371,7 +373,7 @@ impl WorkerRunner {
         shutdown: &ShutdownToken,
     ) -> Result<bool, ClaimError> {
         let mut claimed_any = false;
-        while running.len() < self.config.concurrency && !shutdown.is_cancelled() {
+        while running.len() < self.config.concurrency && !stopping(shutdown, context) {
             let mut claim = self.spawn_claim();
             let claimed = tokio::select! {
                 biased;
@@ -389,7 +391,7 @@ impl WorkerRunner {
             let Some(job) = claimed else {
                 return Ok(claimed_any);
             };
-            if shutdown.is_cancelled() {
+            if stopping(shutdown, context) {
                 release_claimed(context, &job).await;
                 return Ok(claimed_any);
             }
@@ -521,6 +523,11 @@ async fn wait_for_attempt_or_delay(
         }
     }
     Ok(())
+}
+
+/// Whether process shutdown began or a handler asked the worker to stop.
+fn stopping(shutdown: &ShutdownToken, context: &AttemptContext) -> bool {
+    shutdown.is_cancelled() || context.drain.is_cancelled()
 }
 
 fn drain_finished(running: &mut JoinSet<Result<(), RunnerError>>) -> Result<(), RunnerError> {
