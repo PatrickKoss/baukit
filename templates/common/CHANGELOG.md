@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 {% if context.mobile %}- `mobile/scripts/qa/run-maestro.sh` applies `--include-tags` and `--exclude-tags` from `qa_maestro_args`, and the `includeTags` and `excludeTags` of a `--config` file, when it runs flows one at a time, on a single device or for the flows a `qa_maestro_flows` hook gives each device. Maestro 2.8.0 ignores both options when `maestro test` gets one flow file, so on a host that booted one emulator a flow tagged `animation` still ran under `--exclude-tags=animation` and failed. The new `mobile/scripts/qa/maestro-tags.py` reads each flow's `tags:` from its first YAML document, as a block list or a flow sequence. When no flow is left the run fails with exit 1 before Maestro starts, as Maestro does. A `qa_maestro_flows` device whose flows all drop out runs nothing, and the run fails only when no device has a flow left. The single-device loop also runs every flow after one fails, like the sharded run, and exits with the first failing status; a stalled flow still stops the run. Copy both files from the template.
 {% endif %}## [0.34.0] - 2026-11-29
 

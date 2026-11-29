@@ -4,6 +4,8 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Breaking: `PushSender`, `PushReceiptSource`, `DeviceRegistry`, `DeliveryClaimStore` and `PendingReceiptStore` are `Send + Sync + 'static` and return `impl Future + Send`. `PushFuture`, `PushReceiptFuture` and `PushStoreFuture` are removed, and none of the traits is dyn compatible. See `docs/migrations/generic-ports.md`.

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.34.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.34.1 train.
+- Updated dependencies
+  - @baukit/localization-core@0.34.1
+
 ## 0.34.0
 
 ### Minor Changes

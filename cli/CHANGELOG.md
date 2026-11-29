@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Breaking: `baukit check lints` requires 14 more clippy lints at `warn` in `[workspace.lints.clippy]`: `redundant_clone`, `implicit_clone`, `assigning_clones`, `cloned_instead_of_copied`, `str_to_string`, `clone_on_ref_ptr`, `unnecessary_to_owned`, `needless_pass_by_ref_mut`, `large_types_passed_by_value`, `trivially_copy_pass_by_ref`, `ref_option`, `unnecessary_box_returns`, `rc_buffer` and `rc_mutex`. The backend template sets all of them.

@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Breaking: `DatabaseConfig` gains `listen_url: Option<Secret<String>>`, a direct PostgreSQL URL for `LISTEN` when `url` goes through a transaction-mode pooler. `DatabaseConfig::listener_config()` returns the settings for that one-connection pool and falls back to `url`. Struct literals need `listen_url` or `..DatabaseConfig::default()`.
