@@ -27,7 +27,7 @@ import {
   throwIfAborted,
   type NormalizedRetryOptions,
 } from './retry.js';
-import { attemptSignal, releaseAfterBody } from './timeout.js';
+import { attemptSignal } from './timeout.js';
 
 const UNAUTHORIZED_STATUS = 401;
 const TOO_MANY_REQUESTS_STATUS = 429;
@@ -174,20 +174,17 @@ async function sendAttempt(context: FetchContext, state: AttemptState): Promise<
   state.useOriginalRequest = false;
   state.timedOut = false;
   const scope = attemptSignal(state.request.signal, context.requestTimeoutMs);
-  let response: Response;
   try {
-    response = await context.transport(attempt, { signal: scope.signal });
-    scope.stopTimer();
+    const response = await context.transport(attempt, { signal: scope.signal });
     throwIfAborted(state.request.signal, context.requestId);
+    context.cooldown?.recordResponse(originOf(state));
+    return response;
   } catch (cause) {
     state.timedOut = scope.timedOut();
-    scope.dispose();
     throw cause;
-  }
-  context.cooldown?.recordResponse(originOf(state));
-  return releaseAfterBody(response, () => {
+  } finally {
     scope.dispose();
-  });
+  }
 }
 
 async function handleResponse(
