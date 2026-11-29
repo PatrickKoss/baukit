@@ -52,11 +52,14 @@ case "$android_wifi" in
   false | False | 0) android_wifi=0 ;;
   *) echo "qa: quality.android_wifi must be true or false" >&2; exit 2 ;;
 esac
-serials=()
-for ((index = 0; index < emulator_count; index++)); do
-  serials+=("emulator-$((emulator_port + 2 * index))")
-done
-serial="${serials[0]}"
+set_serials() {
+  serials=()
+  for ((index = 0; index < emulator_count; index++)); do
+    serials+=("emulator-$((emulator_port + 2 * index))")
+  done
+  serial="${serials[0]}"
+}
+set_serials
 
 adb="$sdk_root/platform-tools/adb"
 adb_bounded() {
@@ -520,6 +523,23 @@ boot_emulators() {
   done
 }
 
+# Extra emulators start only on a quiet host; declared Maestro shards need every device they name.
+admit_extra_emulators() {
+  local reasons
+  ((emulator_count > 1)) || return 0
+  if [[ -n "${qa_maestro_shards[*]:-}" ]]; then
+    echo "qa: starting $emulator_count emulators because qa_maestro_shards needs one per shard"
+    return 0
+  fi
+  if reasons="$(python3 "$root/mobile/scripts/qa/android-adb.py" --spare-capacity)"; then
+    echo "qa: host has spare capacity; starting $emulator_count emulators"
+    return 0
+  fi
+  echo "qa: host has no spare capacity ($reasons); starting 1 emulator instead of $emulator_count"
+  emulator_count=1
+  set_serials
+}
+
 acquire_devices() {
   if broker_enabled; then
     lease_devices
@@ -527,6 +547,7 @@ acquire_devices() {
   fi
   reject_foreign_emulators
   python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-load || exit 1
+  admit_extra_emulators
   boot_emulators
 }
 
@@ -547,6 +568,7 @@ case "$action" in
     if broker_enabled; then
       mapfile -t serials <"$state_dir/android-serial"
     else
+      [[ ! -s "$state_dir/android-serial" ]] || mapfile -t serials < <(grep -v '^$' "$state_dir/android-serial")
       require_booted_emulators
     fi
     prepare_android
