@@ -86,6 +86,7 @@ pub mod key_set_cache;
 mod oidc_http;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
+mod provider_verifier;
 mod providers;
 mod secret;
 mod startup;
@@ -108,6 +109,7 @@ pub use key_set_cache::{KeyLookupError, KeySet, KeySetCache, KeySource};
 pub use postgres::{
     PostgresApiTokenStore, erase_owner_api_tokens, insert_api_token, purge_inactive_api_tokens,
 };
+pub use provider_verifier::ProviderVerifier;
 pub use providers::{
     ClerkMcpVerifier, ClerkOAuthVerifier, ClerkVerifier, ProviderVerifierError, WorkOsVerifier,
 };
