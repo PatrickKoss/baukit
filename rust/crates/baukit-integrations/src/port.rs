@@ -238,9 +238,8 @@ pub trait IntegrationConnector: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ConnectorPage<Self::Record>, ConnectorError>> + Send + 'a;
 }
 
-/// The future returned by [`DynIntegrationConnector::fetch_page`].
-pub type DynConnectorFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<ConnectorPage<T>, ConnectorError>> + Send + 'a>>;
+/// Result of one [`IntegrationConnector::fetch_page`] call.
+pub type ConnectorPageResult<T> = Result<ConnectorPage<T>, ConnectorError>;
 
 /// Object-safe form of [`IntegrationConnector`] for a registry that mixes
 /// connector types. Every [`IntegrationConnector`] implements it.
@@ -270,7 +269,7 @@ pub trait DynIntegrationConnector: Send + Sync + 'static {
         &'a self,
         job: &'a ClaimedConnectorJob,
         credentials: Option<&'a [u8]>,
-    ) -> DynConnectorFuture<'a, Self::Record>;
+    ) -> Pin<Box<dyn Future<Output = ConnectorPageResult<Self::Record>> + Send + 'a>>;
 }
 
 impl<C: IntegrationConnector> DynIntegrationConnector for C {
@@ -296,7 +295,7 @@ impl<C: IntegrationConnector> DynIntegrationConnector for C {
         &'a self,
         job: &'a ClaimedConnectorJob,
         credentials: Option<&'a [u8]>,
-    ) -> DynConnectorFuture<'a, Self::Record> {
+    ) -> Pin<Box<dyn Future<Output = ConnectorPageResult<Self::Record>> + Send + 'a>> {
         Box::pin(IntegrationConnector::fetch_page(self, job, credentials))
     }
 }

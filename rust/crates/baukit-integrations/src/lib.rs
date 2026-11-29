@@ -67,7 +67,7 @@ pub use credential_probe::{
 };
 pub use health::{ConnectionHealth, ConnectionStatus};
 pub use port::{
-    ClaimedConnectorJob, ConnectorError, ConnectorPage, DynConnectorFuture,
+    ClaimedConnectorJob, ConnectorError, ConnectorPage, ConnectorPageResult,
     DynIntegrationConnector, IntegrationConnector, VerifiedWebhook, WebhookIngestResult,
     WebhookVerificationError,
 };
