@@ -25,8 +25,9 @@ trait with a scripted fake, was the piece a second product would retype. It coul
   `baukit-http`, serde, serde_json, thiserror, jiff and uuid. There is no SQLx and no HTTP client.
 - It re-exports `baukit_http::RetryClass`, so one retry vocabulary spans HTTP, the connector port
   and the job runner's requeue decision.
-- The trait returns boxed futures and stays object safe, so a registry can hold
-  `Arc<dyn IntegrationConnector<Record = _>>`. It does not use `async-trait`.
+- The trait returns `impl Future + Send`. A registry that mixes connector types holds
+  `Arc<dyn DynIntegrationConnector<Record = _>>`, which every connector implements through a
+  blanket impl. It does not use `async-trait`.
 - The `CredentialProbe` port checks one provider credential before a connection is stored or
   resumed. It returns an `ExternalAccountId`, which has no `Display` and a redacted `Debug`.
   Adapters stop reading at `MAX_CREDENTIAL_PROBE_RESPONSE_BYTES` (64 KiB) and map failures to
@@ -42,8 +43,8 @@ trait with a scripted fake, was the piece a second product would retype. It coul
 - Products keep per-provider persistence, token exchange and refresh, provider-specific request
   and error types, dedupe heuristics and the normalized record type.
 
-The connector registry uses `dyn` dispatch. The static dispatch review of Rust ports has not run
-yet, so this choice may change.
+Single-connector code uses static dispatch. Only a mixed registry pays for `dyn` dispatch, through
+`DynIntegrationConnector`.
 
 ## Enforced by
 

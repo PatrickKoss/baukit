@@ -107,7 +107,7 @@ On the client, `@baukit/integrations-client` drives the redirect. `OAuthSessionC
 
 `IntegrationConnector` has an associated `Record` type, which is your normalized record. Implement `provider_id`, `verify_webhook` and `fetch_page`. `fetch_page` takes the claimed job and the decrypted credentials, and returns a `ConnectorPage<Record>` with the batch and an optional cursor. Override `requires_credentials` to return `false` for a provider that needs no token.
 
-The trait returns boxed futures, so a registry can hold `Arc<dyn IntegrationConnector<Record = MyRecord>>` keyed by provider id.
+Implement `fetch_page` with `async fn`. A registry keyed by provider id that mixes connector types holds `Arc<dyn DynIntegrationConnector<Record = MyRecord>>`, which every connector implements.
 
 Translate every provider failure into a `ConnectorError` with a `RetryClass`. Use `baukit_http::classify_http_status` for responses and `classify_transport_error` for transport errors. This is a doctest in `rust/crates/baukit-integrations/README.md`:
 

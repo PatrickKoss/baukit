@@ -61,14 +61,15 @@ mod port;
 
 pub use baukit_http::RetryClass;
 pub use credential_probe::{
-    CredentialProbe, CredentialProbeError, CredentialProbeFuture, CredentialProbeResult,
-    CredentialProbeSuccess, ExternalAccountId, InvalidExternalAccountId,
-    MAX_CREDENTIAL_PROBE_RESPONSE_BYTES, MAX_EXTERNAL_ACCOUNT_ID_BYTES,
+    CredentialProbe, CredentialProbeError, CredentialProbeResult, CredentialProbeSuccess,
+    ExternalAccountId, InvalidExternalAccountId, MAX_CREDENTIAL_PROBE_RESPONSE_BYTES,
+    MAX_EXTERNAL_ACCOUNT_ID_BYTES,
 };
 pub use health::{ConnectionHealth, ConnectionStatus};
 pub use port::{
-    ClaimedConnectorJob, ConnectorError, ConnectorFuture, ConnectorPage, IntegrationConnector,
-    VerifiedWebhook, WebhookIngestResult, WebhookVerificationError,
+    ClaimedConnectorJob, ConnectorError, ConnectorPage, DynConnectorFuture,
+    DynIntegrationConnector, IntegrationConnector, VerifiedWebhook, WebhookIngestResult,
+    WebhookVerificationError,
 };
 
 // Compiles the README's examples so they cannot drift from the API.

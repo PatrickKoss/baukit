@@ -12,9 +12,10 @@ wired into `baukit_config::BaukitConfig`.
 ```rust
 # use std::collections::BTreeMap;
 # use baukit_integrations::{
-#     ClaimedConnectorJob, ConnectorFuture, VerifiedWebhook, WebhookVerificationError,
+#     ClaimedConnectorJob, ConnectorError, ConnectorPage, VerifiedWebhook,
+#     WebhookVerificationError,
 # };
-pub trait IntegrationConnector: Send + Sync {
+pub trait IntegrationConnector: Send + Sync + 'static {
     type Record;
 
     fn provider_id(&self) -> &str;
@@ -31,7 +32,7 @@ pub trait IntegrationConnector: Send + Sync {
         &'a self,
         job: &'a ClaimedConnectorJob,
         credentials: Option<&'a [u8]>,
-    ) -> ConnectorFuture<'a, Self::Record>;
+    ) -> impl Future<Output = Result<ConnectorPage<Self::Record>, ConnectorError>> + Send + 'a;
 }
 ```
 
@@ -39,9 +40,10 @@ pub trait IntegrationConnector: Send + Sync {
 the point: `ConnectorPage<T>` carries the batch and the cursor, and you keep
 your own shape.
 
-Boxed futures rather than `async fn` keep the trait object safe, so a registry
-can hold `Arc<dyn IntegrationConnector<Record = MyRecord>>` keyed by
-`provider_id`. This matches `CredentialVault` and `PushSender`.
+Implement `fetch_page` with `async fn`. Code that runs one connector takes it
+as a generic. A registry that mixes connector types keyed by `provider_id` holds
+`Arc<dyn DynIntegrationConnector<Record = MyRecord>>`; every connector
+implements `DynIntegrationConnector` through a blanket impl.
 
 ## One retry vocabulary
 
@@ -152,17 +154,15 @@ Credential checks are not import jobs. Implement `CredentialProbe` on the
 product adapter that calls the provider account endpoint:
 
 ```rust
-use baukit_integrations::{CredentialProbe, CredentialProbeFuture};
+use baukit_integrations::{CredentialProbe, CredentialProbeResult};
 
 struct ProductCredentialProbe;
 
 impl CredentialProbe for ProductCredentialProbe {
-    fn probe<'a>(&'a self, credential: &'a [u8]) -> CredentialProbeFuture<'a> {
-        Box::pin(async move {
-            // Build provider headers, call the product endpoint, enforce the
-            // response limit, parse the provider body, and return Baukit types.
-            todo!()
-        })
+    async fn probe<'a>(&'a self, credential: &'a [u8]) -> CredentialProbeResult {
+        // Build provider headers, call the product endpoint, enforce the
+        // response limit, parse the provider body, and return Baukit types.
+        todo!()
     }
 }
 ```

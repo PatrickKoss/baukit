@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::*;
 
-fn service() -> OAuthStateService {
+fn service() -> OAuthStateService<InMemoryOAuthStateStore> {
     OAuthStateService::new(Arc::new(InMemoryOAuthStateStore::default()))
 }
 
