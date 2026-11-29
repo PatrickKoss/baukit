@@ -165,6 +165,20 @@ Edit it there, not here.
 - Domain logic stays free of frameworks. I/O sits behind a port with an adapter, and services orchestrate.
 - TypeScript parses untrusted data with guards (`@baukit/type-guards`), never `as unknown as T`.
 
+### Ownership and dispatch
+
+- Signatures borrow unless the function stores or consumes the value: `&str`, `&[T]`, `&Path`, not
+  `String`, `Vec<T>`, `PathBuf`. Return `Cow<'_, str>` when only some paths allocate.
+- A parameter that takes any implementation is `impl Trait` or a generic `T: Trait`, never `&dyn Trait`.
+- Services are generic over their ports, with bounds on the impl blocks. A type alias names each assembled
+  service, and a trait with associated types bundles many ports (`SuitePorts` in baukit-suite).
+- Port methods return `impl Future<Output = T> + Send`. No `#[async_trait]`, no `Pin<Box<dyn Future>>`.
+- A runtime choice between known implementations is an enum that implements the port by matching
+  (`ProviderVerifier`, `SharedRateLimitStore`, `SelectedPolicy`, `EitherHandler`), not `Arc<dyn Port>`.
+- Type erasure is only for heterogeneous collections: a private object-safe `Dyn*` trait with a blanket impl,
+  stored as `Box<dyn Dyn*>` (`DynReadinessCheck` in baukit-ops). Boxed futures live only there.
+- Write `x.clone()` or `Arc::clone(&x)`, never `Clone::clone(&x)`. No `Rc<RefCell<_>>`: give the value one owner.
+
 ### Security
 
 - SQL on tenant data puts the owner in the WHERE: `WHERE owner_id = $1 AND id = $2`. Loading by id and
