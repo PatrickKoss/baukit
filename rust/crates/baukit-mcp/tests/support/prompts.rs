@@ -1,6 +1,6 @@
 use baukit_mcp::{
-    CapabilityError, Principal, Prompt, PromptArgument, PromptFuture, PromptMessage, PromptResult,
-    PromptService, Role, ScopedPrompt,
+    CapabilityError, Principal, Prompt, PromptArgument, PromptMessage, PromptResult, PromptService,
+    Role, ScopedPrompt,
 };
 use serde_json::Value;
 use std::sync::Mutex;
@@ -37,32 +37,30 @@ impl PromptService for Recommendations {
             },
         ]
     }
-    fn get<'a>(
-        &'a self,
-        principal: &'a Principal,
-        _name: &'a str,
+    async fn get(
+        &self,
+        principal: &Principal,
+        _name: &str,
         arguments: Value,
-    ) -> PromptFuture<'a> {
-        Box::pin(async move {
-            self.0
-                .lock()
-                .expect("prompts")
-                .push((principal.subject().into(), arguments.clone()));
-            if arguments["language"] == "unavailable" {
-                return Err(CapabilityError::Internal {
-                    message: "Recommendations unavailable".into(),
-                    data: None,
-                });
-            }
-            Ok(PromptResult::new(vec![PromptMessage::new_text(
-                Role::User,
-                format!(
-                    "Recommend practice for {} in {}",
-                    principal.subject(),
-                    arguments["language"]
-                ),
-            )])
-            .with_description("Practice recommendation"))
-        })
+    ) -> Result<PromptResult, CapabilityError> {
+        self.0
+            .lock()
+            .expect("prompts")
+            .push((principal.subject().into(), arguments.clone()));
+        if arguments["language"] == "unavailable" {
+            return Err(CapabilityError::Internal {
+                message: "Recommendations unavailable".into(),
+                data: None,
+            });
+        }
+        Ok(PromptResult::new(vec![PromptMessage::new_text(
+            Role::User,
+            format!(
+                "Recommend practice for {} in {}",
+                principal.subject(),
+                arguments["language"]
+            ),
+        )])
+        .with_description("Practice recommendation"))
     }
 }

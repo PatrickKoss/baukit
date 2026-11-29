@@ -18,25 +18,25 @@ use serde_json::{Value, json};
 
 use crate::{
     AuthenticationPolicy, McpConfig, McpConfigError, McpServices, PolicyDenial, Principal,
-    VerifiedPrincipal,
-    server::{ProductServer, RegisteredServices, permitted_scopes, valid_scope},
+    PromptService, ResourceService, ToolService, VerifiedPrincipal,
+    server::{Catalog, ProductServer, RegisteredServices, permitted_scopes, valid_scope},
 };
 
 const MAX_BEARER_TOKEN_BYTES: usize = 16 * 1024;
 const IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 5;
 const INVALID_BEARER_BUCKET: &str = "invalid-bearer";
 
-struct Security<V, S> {
+struct Security<V, S, A> {
     config: McpConfig,
     verifier: Arc<V>,
-    services: Arc<RegisteredServices>,
+    services: Arc<Catalog>,
     store: Arc<S>,
     quota: Quota,
     metadata_url: String,
-    policy: Arc<dyn AuthenticationPolicy>,
+    policy: Arc<A>,
 }
 
-impl<V, S> Clone for Security<V, S> {
+impl<V, S, A> Clone for Security<V, S, A> {
     fn clone(&self) -> Self {
         Self {
             config: self.config.clone(),
@@ -62,20 +62,28 @@ impl<V, S> Clone for Security<V, S> {
 ///
 /// The errors of [`McpConfig::validate`], [`McpConfigError::Invalid`] for duplicate or invalid
 /// service definitions, and [`McpConfigError::Quota`] for an invalid rate-limit quota.
-pub async fn router<V: IdentityVerifier, S: RateLimitStore>(
+pub async fn router<V, S, A, T, R, P>(
     config: McpConfig,
     verifier: V,
-    services: McpServices,
+    services: McpServices<T, R, P>,
     store: S,
-    policy: Arc<dyn AuthenticationPolicy>,
-) -> Result<Router, McpConfigError> {
+    policy: A,
+) -> Result<Router, McpConfigError>
+where
+    V: IdentityVerifier,
+    S: RateLimitStore,
+    A: AuthenticationPolicy,
+    T: ToolService,
+    R: ResourceService,
+    P: PromptService,
+{
     if !config.enabled {
         return Ok(Router::new());
     }
     config.validate()?;
     register_request_families();
     let services = Arc::new(RegisteredServices::new(services)?);
-    let metadata = config.metadata(services.scopes());
+    let metadata = config.metadata(services.catalog.scopes());
     let mut transport = StreamableHttpServerConfig::default();
     transport.legacy_session_mode = false;
     transport.json_response = true;
@@ -93,15 +101,15 @@ pub async fn router<V: IdentityVerifier, S: RateLimitStore>(
         metadata_url: config.metadata_url()?,
         config,
         verifier: Arc::new(verifier),
-        services,
+        services: Arc::clone(&services.catalog),
         store: Arc::new(store),
-        policy,
+        policy: Arc::new(policy),
     };
     let mcp = Router::new()
         .route_service("/mcp", service)
         .layer(middleware::from_fn_with_state(
             security.clone(),
-            authorize::<V, S>,
+            authorize::<V, S, A>,
         ));
     let discovery = Router::new()
         .route(
@@ -117,7 +125,7 @@ pub async fn router<V: IdentityVerifier, S: RateLimitStore>(
         )
         .layer(middleware::from_fn_with_state(
             security,
-            check_authority::<V, S>,
+            check_authority::<V, S, A>,
         ));
     Ok(mcp.merge(discovery))
 }
@@ -154,8 +162,8 @@ fn allowed(headers: &HeaderMap, config: &McpConfig) -> bool {
         })
 }
 
-async fn check_authority<V: IdentityVerifier, S: RateLimitStore>(
-    State(state): State<Security<V, S>>,
+async fn check_authority<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    State(state): State<Security<V, S, A>>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -176,8 +184,8 @@ fn register_request_families() {
     let _registered = metrics::histogram!(MCP_REQUEST_DURATION_SECONDS);
 }
 
-async fn authorize<V: IdentityVerifier, S: RateLimitStore>(
-    State(state): State<Security<V, S>>,
+async fn authorize<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    State(state): State<Security<V, S, A>>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -189,8 +197,8 @@ async fn authorize<V: IdentityVerifier, S: RateLimitStore>(
     response
 }
 
-async fn authorize_inner<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+async fn authorize_inner<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -206,8 +214,8 @@ async fn authorize_inner<V: IdentityVerifier, S: RateLimitStore>(
     }
 }
 
-async fn admit<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+async fn admit<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     request: Request,
 ) -> Result<Request, Box<Response>> {
     if !allowed(request.headers(), &state.config) {
@@ -250,7 +258,9 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     .then_some(token)
 }
 
-fn invalid_token<V: IdentityVerifier, S: RateLimitStore>(state: &Security<V, S>) -> Response {
+fn invalid_token<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
+) -> Response {
     challenge(
         state,
         StatusCode::UNAUTHORIZED,
@@ -259,8 +269,8 @@ fn invalid_token<V: IdentityVerifier, S: RateLimitStore>(state: &Security<V, S>)
     )
 }
 
-async fn verify<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+async fn verify<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     token: &str,
 ) -> Result<VerifiedPrincipal, Box<Response>> {
     match state.verifier.verify(token).await {
@@ -300,8 +310,8 @@ fn quota_key(parts: &[&str]) -> String {
 ///
 /// Returns 429 once that bucket is spent and 401 otherwise, including when the
 /// store is unavailable, so the denial never weakens.
-async fn reject_token<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+async fn reject_token<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     presented: bool,
 ) -> Box<Response> {
     if !presented {
@@ -326,8 +336,8 @@ fn rate_limited(retry_after: std::time::Duration) -> Response {
     response
 }
 
-async fn consume_quota<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+async fn consume_quota<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     principal: &VerifiedPrincipal,
 ) -> Result<(), Box<Response>> {
     let key = quota_key(&[
@@ -348,8 +358,8 @@ async fn consume_quota<V: IdentityVerifier, S: RateLimitStore>(
     Err(Box::new(rate_limited(decision.retry_after)))
 }
 
-async fn apply_policy<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+async fn apply_policy<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     verified: &VerifiedPrincipal,
     token: &str,
 ) -> Result<Principal, Box<Response>> {
@@ -370,8 +380,8 @@ async fn apply_policy<V: IdentityVerifier, S: RateLimitStore>(
 }
 
 /// Buffers a POST body to reject batches, answer cancellation notifications, and check tool scopes.
-async fn screen_post_body<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+async fn screen_post_body<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     request: Request,
     principal: &Principal,
 ) -> Result<Request, Box<Response>> {
@@ -421,8 +431,8 @@ fn is_cancel_notification(message: &Value) -> bool {
         && message.get("method").and_then(Value::as_str) == Some("notifications/cancelled")
 }
 
-fn policy_denial<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+fn policy_denial<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     denial: PolicyDenial,
 ) -> Response {
     match denial {
@@ -459,8 +469,8 @@ fn policy_denial<V: IdentityVerifier, S: RateLimitStore>(
     }
 }
 
-fn challenge<V: IdentityVerifier, S: RateLimitStore>(
-    state: &Security<V, S>,
+fn challenge<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
     status: StatusCode,
     code: &str,
     scopes: &[String],

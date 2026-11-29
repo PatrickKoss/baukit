@@ -2,22 +2,19 @@
 
 use std::sync::Arc;
 
-use baukit_mcp::{
-    AuthenticationPolicy, JwtOnlyPolicy, McpServices, Principal, ScopedTool, ToolError, ToolFuture,
-    ToolService,
-};
+use baukit_mcp::{JwtOnlyPolicy, McpServices, Principal, ScopedTool, ToolError, ToolService};
 use serde_json::{Value, json};
 
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::PortFuture;
 use {{ context.app_crate }}_services::{ItemService, ServiceError};
 
-pub fn authentication_policy() -> Arc<dyn AuthenticationPolicy> {
-    Arc::new(JwtOnlyPolicy)
+pub fn authentication_policy() -> JwtOnlyPolicy {
+    JwtOnlyPolicy
 }
 
-pub fn services(items: Arc<dyn ItemReadService>) -> McpServices {
-    McpServices::new(Arc::new(ItemTools::new(items)))
+pub fn services(items: Arc<dyn ItemReadService>) -> McpServices<ItemTools> {
+    McpServices::new(ItemTools::new(items))
         .with_server_info(baukit_mcp::Implementation::new(
             "{{ context.app_name }}",
             env!("CARGO_PKG_VERSION"),
@@ -71,36 +68,34 @@ impl ToolService for ItemTools {
         Self::definitions()
     }
 
-    fn call<'a>(
-        &'a self,
-        principal: &'a Principal,
-        name: &'a str,
+    async fn call(
+        &self,
+        principal: &Principal,
+        name: &str,
         arguments: Value,
         cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        Box::pin(async move {
-            if name != "list_items"
-                || !arguments
-                    .as_object()
-                    .is_some_and(|arguments| arguments.is_empty())
-            {
-                return Err(ToolError::new(
-                    "invalid_arguments",
-                    "list_items accepts an empty object",
-                ));
-            }
-            if cancellation.is_cancelled() {
-                return Err(ToolError::new("cancelled", "Request cancelled"));
-            }
-            let items = cancellation
-                .run_until_cancelled(self.service.list(principal.subject()))
-                .await
-                .ok_or_else(|| ToolError::new("cancelled", "Request cancelled"))?
-                .map_err(|_| ToolError::new("service_unavailable", "Items are unavailable"))?;
-            Ok(
-                json!({"items": items.into_iter().take(MAX_ITEMS).map(|item| json!({"id": item.id, "name": item.name})).collect::<Vec<_>>()}),
-            )
-        })
+    ) -> Result<Value, ToolError> {
+        if name != "list_items"
+            || !arguments
+                .as_object()
+                .is_some_and(|arguments| arguments.is_empty())
+        {
+            return Err(ToolError::new(
+                "invalid_arguments",
+                "list_items accepts an empty object",
+            ));
+        }
+        if cancellation.is_cancelled() {
+            return Err(ToolError::new("cancelled", "Request cancelled"));
+        }
+        let items = cancellation
+            .run_until_cancelled(self.service.list(principal.subject()))
+            .await
+            .ok_or_else(|| ToolError::new("cancelled", "Request cancelled"))?
+            .map_err(|_| ToolError::new("service_unavailable", "Items are unavailable"))?;
+        Ok(
+            json!({"items": items.into_iter().take(MAX_ITEMS).map(|item| json!({"id": item.id, "name": item.name})).collect::<Vec<_>>()}),
+        )
     }
 }
 

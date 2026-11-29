@@ -26,8 +26,8 @@ protected resource metadata routes. Its arguments are:
 - `config` is a `McpConfig`, loaded from `[mcp]`.
 - `verifier` is any `IdentityVerifier` that checks the bearer token and its binding to this
   resource.
-- `services` is a `McpServices` built from an `Arc<dyn ToolService>`. `with_resources` and
-  `with_prompts` add the optional services.
+- `services` is a `McpServices<T>` built from any `ToolService`, `Arc<T>` included.
+  `with_resources` and `with_prompts` add the optional services and change its type parameters.
 - `store` is the rate-limit store for the per-principal quota.
 - `policy` is an `AuthenticationPolicy` that turns the verified principal into the effective one,
   or denies it.
@@ -267,8 +267,8 @@ let services = baukit_mcp::McpServices::new(product_tools)
     .with_suite_links(suite_link_service, suite_owner_resolver);
 ```
 
-Pass an `Arc<SuiteLinkService>`, or an `Arc<dyn SuiteLinksRead>` adapter, and an
-`Arc<dyn SuiteOwnerResolver>`. The resolver maps `principal.verified_identity()` to an admitted
+Pass an `Arc<SuiteLinkService>`, or an `Arc<dyn SuiteLinksRead>` adapter, and a
+`SuiteOwnerResolver`, by value or as `Arc<T>`. The resolver maps `principal.verified_identity()` to an admitted
 product account and returns `None` for an identity without one. The tool never treats a
 UUID-shaped IdP subject as an account ID and never reads an owner from tool arguments. An unmapped
 identity gets an `isError` result with the code `unauthenticated` before any link is read.
@@ -294,7 +294,7 @@ UUID and returns at most 100 links per page:
 `sends` and `receives` are event scopes from this product's side. `status` is `active`,
 `needs_attention` or `revoked`. Results hold no tokens, secrets or remote subjects. Each page loads
 the owner's full link list through the existing suite read, so paging bounds the response but not
-the query, and there is no snapshot across concurrent changes. Add `SuiteLinksTool::definition()`
+the query, and there is no snapshot across concurrent changes. Add `baukit_mcp::suite_links_definition()`
 to the definitions that `mcp-tools` and `tool_drift` use, then re-export `backend/mcp-tools.json`.
 The [suite guide](suite-and-platform.md) explains links.
 

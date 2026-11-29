@@ -17,16 +17,14 @@ impl ToolService for TextErrorTool {
         }]
     }
 
-    fn call<'a>(
-        &'a self,
-        _principal: &'a Principal,
-        _name: &'a str,
+    async fn call(
+        &self,
+        _principal: &Principal,
+        _name: &str,
         _arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        Box::pin(async {
-            Err(ToolError::new("unavailable", json!({"code":"unavailable","message":"Draft unavailable","requestId":"request-42","retryAfterSeconds":5}).to_string()).text_only())
-        })
+    ) -> Result<Value, ToolError> {
+        Err(ToolError::new("unavailable", json!({"code":"unavailable","message":"Draft unavailable","requestId":"request-42","retryAfterSeconds":5}).to_string()).text_only())
     }
 }
 

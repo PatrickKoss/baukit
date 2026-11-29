@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, future::Future, pin::Pin, time::Duration};
+use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
 pub use baukit_auth::Principal as VerifiedPrincipal;
 
@@ -83,18 +83,25 @@ pub enum PolicyDenial {
     RateLimited(Duration),
 }
 
-pub type PolicyFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Principal, PolicyDenial>> + Send + 'a>>;
-
 /// Runs for every authenticated HTTP request, after bearer-token verification.
 /// Account lookups and erasure fences belong here, before tool discovery or execution.
 /// The verifier must check API-token revocation and expiry on every request.
 pub trait AuthenticationPolicy: Send + Sync + 'static {
-    fn authenticate<'a>(
-        &'a self,
-        principal: &'a VerifiedPrincipal,
-        token: &'a str,
-    ) -> PolicyFuture<'a>;
+    fn authenticate(
+        &self,
+        principal: &VerifiedPrincipal,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, PolicyDenial>> + Send;
+}
+
+impl<T: AuthenticationPolicy> AuthenticationPolicy for Arc<T> {
+    fn authenticate(
+        &self,
+        principal: &VerifiedPrincipal,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, PolicyDenial>> + Send {
+        T::authenticate(self, principal, token)
+    }
 }
 
 /// Uses the request's verified identity and scopes without additional live checks.
@@ -107,11 +114,51 @@ pub trait AuthenticationPolicy: Send + Sync + 'static {
 pub struct JwtOnlyPolicy;
 
 impl AuthenticationPolicy for JwtOnlyPolicy {
-    fn authenticate<'a>(
-        &'a self,
-        principal: &'a VerifiedPrincipal,
-        _token: &'a str,
-    ) -> PolicyFuture<'a> {
-        Box::pin(async { Ok(principal.clone().into()) })
+    async fn authenticate(
+        &self,
+        principal: &VerifiedPrincipal,
+        _token: &str,
+    ) -> Result<Principal, PolicyDenial> {
+        Ok(principal.clone().into())
+    }
+}
+
+/// A product policy, or Keycloak introspection when the deployment configures it.
+pub enum SelectedPolicy<P = JwtOnlyPolicy> {
+    Product(P),
+    KeycloakIntrospection(Box<crate::KeycloakIntrospectionPolicy>),
+}
+
+impl<P> From<crate::KeycloakIntrospectionPolicy> for SelectedPolicy<P> {
+    fn from(policy: crate::KeycloakIntrospectionPolicy) -> Self {
+        Self::KeycloakIntrospection(Box::new(policy))
+    }
+}
+
+impl<P: AuthenticationPolicy> AuthenticationPolicy for SelectedPolicy<P> {
+    async fn authenticate(
+        &self,
+        principal: &VerifiedPrincipal,
+        token: &str,
+    ) -> Result<Principal, PolicyDenial> {
+        match self {
+            Self::Product(policy) => policy.authenticate(principal, token).await,
+            Self::KeycloakIntrospection(policy) => policy.authenticate(principal, token).await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn selected_product_policy_delegates_to_the_product() {
+        let verified = VerifiedPrincipal::new("alice");
+        let policy: SelectedPolicy = SelectedPolicy::Product(JwtOnlyPolicy);
+
+        let principal = policy.authenticate(&verified, "token").await;
+
+        assert_eq!(principal, Ok(verified.into()));
     }
 }
