@@ -652,7 +652,7 @@ Use `DataSubjectEndpoint::BaseUrl(base_url)` for a listening service.
 `DataSubjectConformanceError` names the failed requirement without exposing
 lookup values, credentials, responses or adapter error messages.
 
-The adapter uses `#[async_trait::async_trait]`. Its `mint_token` method accepts
+Implement the adapter with plain `async fn` methods. Its `mint_token` method accepts
 `DataSubjectTestClient` and requested scopes. Supply a primary allowed OAuth
 client, another allowed client, a disallowed client and an API token. Its
 `seed_subject` method accepts the operation kind, `DataSubjectTestSubject` and

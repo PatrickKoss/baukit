@@ -61,34 +61,33 @@ pub enum DataSubjectTestSubject {
 /// Use a fresh fixture for each check. Tokens and lookup values must stay out of
 /// diagnostics. Lookup values should be distinctive and absent from export content
 /// so the check can detect accidental disclosure in every response body.
-#[async_trait::async_trait]
 pub trait DataSubjectConformanceAdapter: Send {
     /// Adapter failure type. Its contents are never included in check errors.
     type Error: std::error::Error + Send + Sync + 'static;
 
     /// Mints verified OAuth tokens with exactly these scopes, or API tokens
     /// carrying at least these grants.
-    async fn mint_token(
+    fn mint_token(
         &mut self,
         client: DataSubjectTestClient,
         scopes: &[&str],
-    ) -> Result<String, Self::Error>;
+    ) -> impl Future<Output = Result<String, Self::Error>> + Send;
 
     /// Seeds fresh, independent identifiers accepted by discovery's types and limits.
     ///
     /// `reference` is the opaque reference the check will submit. Return `None`
     /// only for unsupported restrictions. Matched export fixtures must have parts.
     /// Calls for separate kinds must not reuse subjects erased by earlier calls.
-    async fn seed_subject(
+    fn seed_subject(
         &mut self,
         kind: OperationKind,
         case: DataSubjectTestSubject,
         reference: &str,
-    ) -> Result<Option<Vec<Identifier>>, Self::Error>;
+    ) -> impl Future<Output = Result<Option<Vec<Identifier>>, Self::Error>> + Send;
 
     /// Runs pending work to completion before returning, without polling sleeps
     /// in the check. Include all required identity or external-work test workers.
-    async fn run_pending_work(&mut self) -> Result<(), Self::Error>;
+    fn run_pending_work(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 /// Failed contract requirement. No variant retains response bodies or credentials.

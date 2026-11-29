@@ -21,7 +21,6 @@ data-subject = ["dep:baukit-data-subject"]
 sqlx-postgres = ["dep:sqlx", "dep:jiff-sqlx"]
 
 [dependencies]
-async-trait = "0.1.92"
 axum.workspace = true
 base64.workspace = true
 baukit-suite = { workspace = true, optional = true }

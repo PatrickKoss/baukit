@@ -135,8 +135,8 @@ Follow the items resource. Each step names the template file to copy from.
    ```
 
    Loading by id and comparing the owner in Rust is a finding.
-5. Service. Add the use case to `notes-services` as a struct generic over the port, like
-   `ItemService<R>` holding `Arc<R>`.
+5. Service. Add the use case to `notes-services` as a struct generic over its port, like
+   `ItemService<R>` holding `Arc<R>` with `R: ItemRepository`.
 6. Handler. Add the handler and DTOs to `notes-api/src/lib.rs` and register the route inside
    `routes`. Take `principal: Principal` for the owner and return `ApiError` for failures.
    Annotate it with `utoipa::path` and add it to `openapi_document`.

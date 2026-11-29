@@ -296,7 +296,7 @@ labels.
    `SuiteStoreError::Timeout` if another suite transaction holds it. That error
    leaves the transaction usable. The product can roll back an atomic write or
    commit a best-effort write and recover the event through replay.
-7. Register `SuiteJobHandler::new(Arc<dyn SuiteDeliveryRunner>)` with the jobs
+7. Register `SuiteJobHandler::new(Arc<D>)`, for any `D: SuiteDeliveryRunner`, with the jobs
    runner. Configure the queue, concurrency and backoff above. Supervise
    `run_hourly_cleanup(service, watch::Receiver<bool>)` alongside it. Cleanup
    runs on UTC hour boundaries. It logs storage errors, increments

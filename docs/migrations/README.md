@@ -16,6 +16,39 @@ There are no SQL migrations.
    PostgreSQL read-write service (CNPG `<cluster>-rw`, not the `Pooler`) and build the pool with
    `baukit_ops::connect_pool_lazy(&database.listener_config())`. Through PgBouncer the listener connects
    and then hears nothing, so jobs wait for the idle poll.
+3. Change the code that the generic ports break. Every baukit port returns `impl Future + Send`,
+   `#[async_trait]` and the `*Future` aliases are gone, and services take their ports as type
+   parameters instead of `Arc<dyn Port>`. See [generic-ports.md](generic-ports.md) for the work order
+   and the old and new signatures crate by crate.
+4. Port the generated backend to the same shape. `PortFuture` is gone and the template ports return
+   `impl Future + Send`. `ItemService<R>` and `UserService<R>` are generic over their repository, and
+   `ApiState<P>` and the handlers are generic over the `ApiPorts` bundle in `<app>-api`. The
+   composition root `<app>-bin/src/compose.rs` names the production types in `ProductPorts`. Runtime
+   choices are enums: `IdentityDeleter` over the Keycloak, Clerk and WorkOS deleters in auth flavors,
+   and `ItemStore` over Postgres and the in-memory store without auth. MCP flavors call the free
+   functions `tool_definitions()` and `tools_schema()`. Drop `async-trait` from the backend manifests.
+   `templates/common/CHANGELOG.md` lists the files to copy for your flavor.
+5. `baukit check` is stricter, so run it before you gate the upgrade:
+   - `lints` requires 14 more clippy lints in `[workspace.lints.clippy]`: `redundant_clone`,
+     `implicit_clone`, `assigning_clones`, `cloned_instead_of_copied`, `str_to_string`,
+     `clone_on_ref_ptr`, `unnecessary_to_owned`, `needless_pass_by_ref_mut`,
+     `large_types_passed_by_value`, `trivially_copy_pass_by_ref`, `ref_option`,
+     `unnecessary_box_returns`, `rc_buffer` and `rc_mutex`, each at `warn`. Copy them from the
+     backend template's `Cargo.toml` and fix what clippy reports. Most hits are `.clone()` on an `Arc`,
+     which becomes `Arc::clone(&x)`.
+   - `patterns` fails on `Clone::clone(&x)`, `Rc<RefCell<_>>` and `Box::leak` in production code
+     (`rust-clone-call`, `rust-rc-refcell`, `rust-box-leak`). `rust-dyn-port`, `rust-async-trait` and
+     `rust-boxed-future` are errors too, so an `Arc<dyn Port>`, an `#[async_trait]` or a
+     `Pin<Box<dyn Future>>` outside a `Dyn*` bridge trait fails the check. Test code is exempt.
+   - `template-files` fails when a tracked file carries a template version pin, such as
+     `cached_baukit_checkout v0.33.0` in `scripts/quality-gate.sh`, that differs from
+     `template_version` in `baukit.toml`. Update the pin; `--update` does not silence it.
+   - In strict products, `baukit doctor` requires `scripts/gate_admission.py` and
+     `scripts/gate_admission.test.py`, and rejects an invalid `[quality.admission]` section in
+     `baukit.toml`.
+6. TypeScript tests that stub `fetch` with one `Response` through `mockResolvedValue` fail on the retry
+   under 0.33 and later, because the first attempt already read that body. Return a new response per
+   call: `mockImplementation(() => new Response(...))`.
 
 ## Upgrading 0.32 to 0.33
 
@@ -78,7 +111,8 @@ There are no SQL migrations.
     wire `apiCooldown` in `mobile/src/api.ts` the way the template does. Without auth, pass the same
     `apiCooldown` to `createApiRuntime` as `cooldown`.
 
-Go straight to 0.33.1. It fixes these bugs and needs a code change only in the last case:
+There is no 0.33.1. Go straight to 0.34.0, which fixes these 0.33.0 bugs. Only the last one needs a
+code change:
 
 - `@baukit/api-runtime` 0.33.0 threw a network error for every `204`, `205` and `304` response in the
   browser, for example a `DELETE` that answers `204`.

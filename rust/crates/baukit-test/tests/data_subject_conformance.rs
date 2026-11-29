@@ -45,7 +45,6 @@ impl Adapter {
     }
 }
 
-#[async_trait::async_trait]
 impl DataSubjectConformanceAdapter for Adapter {
     type Error = Infallible;
 

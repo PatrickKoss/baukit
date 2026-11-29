@@ -693,7 +693,6 @@ impl std::io::Write for Logs {
     }
 }
 
-#[async_trait::async_trait]
 impl<X: DataSubjectExportProduct> baukit_test::DataSubjectConformanceAdapter for Fixture<X> {
     type Error = std::io::Error;
 
