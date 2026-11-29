@@ -310,6 +310,7 @@ step_cli_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
 }
 step_baukit_check() {
+  ast-grep test -c lint/ast-grep/sgconfig.yml
   cargo run --manifest-path cli/Cargo.toml --bin baukit -- check --root .
 }
 

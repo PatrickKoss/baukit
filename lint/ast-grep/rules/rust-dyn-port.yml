@@ -1,0 +1,79 @@
+id: rust-dyn-port
+language: rust
+severity: hint
+message: Trait object port in a field, parameter, return type or type alias. Make the consumer generic over the port, or use an enum that implements it.
+note: |
+  Arc<dyn Port>, Box<dyn Port> and &dyn Port hide which adapter runs, force boxed futures on async
+  methods and cost a vtable call. Take `P: Port` as a type parameter. When the adapter is chosen at
+  runtime, write an enum with one variant per adapter and implement the port on the enum.
+  Not flagged: error types (any trait named *Error, such as `dyn Error` or `dyn StdError`), `dyn Any`, the `Fn`, `FnMut` and `FnOnce` closures,
+  `dyn Future` (see rust-boxed-future), and trait objects that are direct elements of a Vec, VecDeque,
+  slice, array or map, because a heterogeneous registry such as a list of JobHandlers needs them.
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/tests.rs"
+utils:
+  port-object:
+    any:
+      - kind: dynamic_type
+        not:
+          matches: dyn-allowed
+      - any:
+          - kind: bounded_type
+          - kind: tuple_type
+        has:
+          stopBy:
+            not:
+              any:
+                - kind: bounded_type
+                - kind: tuple_type
+          kind: dynamic_type
+          not:
+            matches: dyn-allowed
+  dyn-allowed:
+    regex: '^dyn\s+(for\s*<[^>]*>\s*)?(\w+::)*(\w*Error|Any|Fn|FnMut|FnOnce|Future)\b'
+  collection-element:
+    any:
+      - inside:
+          kind: array_type
+      - inside:
+          kind: type_arguments
+          inside:
+            kind: generic_type
+            regex: '^((std|alloc)::collections::|std::vec::|alloc::vec::|indexmap::|dashmap::)?(Vec|VecDeque|HashMap|BTreeMap|IndexMap|DashMap|SmallVec)\s*<'
+rule:
+  any:
+    - kind: generic_type
+      regex: '^((std|alloc)::(sync|boxed|rc)::)?(Arc|Box|Rc)\s*<\s*dyn\b'
+      has:
+        kind: type_arguments
+        has:
+          matches: port-object
+    - kind: reference_type
+      has:
+        matches: port-object
+  not:
+    any:
+      - matches: collection-element
+      - inside:
+          stopBy: end
+          kind: block
+      - inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'
+  inside:
+    stopBy: end
+    any:
+      - kind: field_declaration
+      - kind: parameter
+      - kind: type_item
+      - kind: function_item
+      - kind: function_signature_item

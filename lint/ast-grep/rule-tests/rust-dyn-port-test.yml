@@ -1,0 +1,38 @@
+id: rust-dyn-port
+valid:
+  - |
+    struct Service<S: Store> { store: S }
+  - |
+    fn run<S: Store>(store: &S) {}
+  - |
+    struct Runner { handlers: Vec<Arc<dyn JobHandler>> }
+  - |
+    struct Registry { by_name: HashMap<String, Box<dyn Tool>>, slots: &'static [&'static dyn Check] }
+  - |
+    fn handle(err: Box<dyn std::error::Error + Send + Sync>, any: Arc<dyn Any + Send + Sync>) -> &dyn Error { todo!() }
+  - |
+    fn source(&self) -> Option<&(dyn StdError + 'static)> { None }
+  - |
+    fn downcast(value: &dyn Any, hook: Box<dyn Fn(u8) -> u8 + Send>, once: Box<dyn FnOnce()>) {}
+  - |
+    fn spawn(f: Pin<Box<dyn Future<Output = ()> + Send>>) {}
+  - |
+    fn f() { let store: Arc<dyn Store> = Arc::new(Pg); }
+  - |
+    #[cfg(test)]
+    mod tests { struct Fake { store: Arc<dyn Store> } }
+invalid:
+  - |
+    struct Service { store: Arc<dyn Store> }
+  - |
+    struct Service { store: Option<std::sync::Arc<dyn Store + Send + Sync + 'static>> }
+  - |
+    fn new(store: Box<dyn Store>) -> Self { todo!() }
+  - |
+    fn audit(sink: &dyn AuditSink, log: &(dyn Log + Send + Sync)) {}
+  - |
+    fn build() -> Arc<dyn Store> { todo!() }
+  - |
+    trait Factory { fn make(&self) -> Box<dyn Store>; }
+  - |
+    pub type SharedStore = Arc<dyn Store>;

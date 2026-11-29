@@ -1,0 +1,32 @@
+id: rust-boxed-future
+snapshots:
+  "fn load(&self) -> BoxFuture<'_, u8> { todo!() }\n":
+    labels:
+    - source: BoxFuture<'_, u8>
+      style: primary
+      start: 18
+      end: 35
+  "impl Store for Pg { fn load(&self) -> std::pin::Pin<Box<dyn Future<Output = u8> + Send + '_>> { todo!() } }\n":
+    labels:
+    - source: std::pin::Pin<Box<dyn Future<Output = u8> + Send + '_>>
+      style: primary
+      start: 38
+      end: 93
+  "impl<S> Service<Request> for Timeout<S> { type Other = Pin<Box<dyn Future<Output = Response> + Send>>; }\n":
+    labels:
+    - source: Pin<Box<dyn Future<Output = Response> + Send>>
+      style: primary
+      start: 55
+      end: 101
+  "pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;\n":
+    labels:
+    - source: Pin<Box<dyn Future<Output = T> + Send + 'a>>
+      style: primary
+      start: 30
+      end: 74
+  "trait Store { fn load(&self) -> Pin<Box<dyn std::future::Future<Output = u8> + Send + '_>>; }\n":
+    labels:
+    - source: Pin<Box<dyn std::future::Future<Output = u8> + Send + '_>>
+      style: primary
+      start: 32
+      end: 90

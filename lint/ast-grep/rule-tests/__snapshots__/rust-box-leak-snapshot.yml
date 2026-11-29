@@ -1,0 +1,14 @@
+id: rust-box-leak
+snapshots:
+  "fn f() -> &'static mut u8 { std::boxed::Box::leak(Box::new(1)) }\n":
+    labels:
+    - source: std::boxed::Box::leak(Box::new(1))
+      style: primary
+      start: 28
+      end: 62
+  "fn f(s: String) -> &'static str { Box::leak(s.into_boxed_str()) }\n":
+    labels:
+    - source: Box::leak(s.into_boxed_str())
+      style: primary
+      start: 34
+      end: 63

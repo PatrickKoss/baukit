@@ -1,0 +1,14 @@
+id: rust-rc-refcell
+snapshots:
+  "fn f() { let seen: std::rc::Rc<std::cell::RefCell<u8>> = todo!(); }\n":
+    labels:
+    - source: std::rc::Rc<std::cell::RefCell<u8>>
+      style: primary
+      start: 19
+      end: 54
+  "struct State { shared: Rc<RefCell<Vec<u8>>> }\n":
+    labels:
+    - source: Rc<RefCell<Vec<u8>>>
+      style: primary
+      start: 23
+      end: 43
