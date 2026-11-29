@@ -2,7 +2,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     future::Future,
-    pin::Pin,
     sync::Arc,
 };
 
@@ -36,9 +35,6 @@ const MAX_POLICY_DETAIL_NAME_LENGTH: usize = 64;
 const BASE62_LEN: u8 = 62;
 const BASE62: &[u8; BASE62_LEN as usize] =
     b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-/// Boxed future returned by [`ApiTokenStore`] operations.
-pub type ApiTokenStoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// One stored personal access token, without any secret material.
 ///
@@ -316,12 +312,12 @@ impl ApiTokenStoreError {
 /// and retention rules stay with the product. An adapter must never persist
 /// the plaintext secret, must look tokens up by hash only, and must store a
 /// record's grants in the same write as its digest.
-pub trait ApiTokenStore: Send + Sync {
+pub trait ApiTokenStore: Send + Sync + 'static {
     /// Persists one newly issued token and returns its stored form.
     fn create(
         &self,
         record: ApiTokenRecord,
-    ) -> ApiTokenStoreFuture<'_, Result<ApiToken, ApiTokenStoreError>>;
+    ) -> impl Future<Output = Result<ApiToken, ApiTokenStoreError>> + Send;
 
     /// Returns the token whose stored hash equals `secret_hash`, if any.
     ///
@@ -329,10 +325,10 @@ pub trait ApiTokenStore: Send + Sync {
     /// whether they authenticate, so an adapter never encodes that policy. The
     /// stored hash comes back with the token so the service can confirm the
     /// match in constant time rather than trusting the index lookup.
-    fn find_by_hash<'a>(
-        &'a self,
-        secret_hash: &'a [u8],
-    ) -> ApiTokenStoreFuture<'a, Result<Option<StoredApiToken>, ApiTokenStoreError>>;
+    fn find_by_hash(
+        &self,
+        secret_hash: &[u8],
+    ) -> impl Future<Output = Result<Option<StoredApiToken>, ApiTokenStoreError>> + Send;
 
     /// Records that a token authenticated a request at `used_at`.
     ///
@@ -342,7 +338,7 @@ pub trait ApiTokenStore: Send + Sync {
         &self,
         token_id: Uuid,
         used_at: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<(), ApiTokenStoreError>>;
+    ) -> impl Future<Output = Result<(), ApiTokenStoreError>> + Send;
 
     /// Revokes one token owned by `owner_id`.
     ///
@@ -353,13 +349,13 @@ pub trait ApiTokenStore: Send + Sync {
         owner_id: Uuid,
         token_id: Uuid,
         revoked_at: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<bool, ApiTokenStoreError>>;
+    ) -> impl Future<Output = Result<bool, ApiTokenStoreError>> + Send;
 
     /// Lists the tokens belonging to one owner, newest first.
     fn list_for_owner(
         &self,
         owner_id: Uuid,
-    ) -> ApiTokenStoreFuture<'_, Result<Vec<ApiToken>, ApiTokenStoreError>>;
+    ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send;
 }
 
 /// Failure raised while issuing, listing, revoking, or verifying a token.
@@ -457,13 +453,21 @@ fn is_valid_detail_name(value: &str) -> bool {
 ///
 /// The service is the second inbound credential kind next to OIDC JWTs. It
 /// holds no session state, so a clone is cheap and safe to put in Axum state.
-#[derive(Clone)]
-pub struct ApiTokenService {
-    store: Arc<dyn ApiTokenStore>,
+pub struct ApiTokenService<S> {
+    store: Arc<S>,
     format: ApiTokenFormat,
 }
 
-impl fmt::Debug for ApiTokenService {
+impl<S> Clone for ApiTokenService<S> {
+    fn clone(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            format: self.format.clone(),
+        }
+    }
+}
+
+impl<S> fmt::Debug for ApiTokenService<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ApiTokenService")
@@ -472,16 +476,16 @@ impl fmt::Debug for ApiTokenService {
     }
 }
 
-impl ApiTokenService {
+impl<S: ApiTokenStore> ApiTokenService<S> {
     /// Creates a service issuing tokens with the default marker.
     #[must_use]
-    pub fn new(store: Arc<dyn ApiTokenStore>) -> Self {
+    pub fn new(store: Arc<S>) -> Self {
         Self::with_format(store, ApiTokenFormat::default())
     }
 
     /// Creates a service issuing tokens with a product-specific marker.
     #[must_use]
-    pub fn with_format(store: Arc<dyn ApiTokenStore>, format: ApiTokenFormat) -> Self {
+    pub fn with_format(store: Arc<S>, format: ApiTokenFormat) -> Self {
         Self { store, format }
     }
 
@@ -693,16 +697,24 @@ impl ApiTokenService {
 ///
 /// The produced [`Principal`] carries the token owner as its subject, no
 /// issuer, and the verified token metadata returned by the store.
-#[derive(Clone)]
-pub struct ApiTokenVerifier {
-    tokens: ApiTokenService,
-    fallback: Arc<dyn IdentityVerifier>,
+pub struct ApiTokenVerifier<S, F> {
+    tokens: ApiTokenService<S>,
+    fallback: F,
 }
 
-impl ApiTokenVerifier {
+impl<S, F: Clone> Clone for ApiTokenVerifier<S, F> {
+    fn clone(&self) -> Self {
+        Self {
+            tokens: self.tokens.clone(),
+            fallback: self.fallback.clone(),
+        }
+    }
+}
+
+impl<S: ApiTokenStore, F: IdentityVerifier> ApiTokenVerifier<S, F> {
     /// Chains the token service in front of an existing identity verifier.
     #[must_use]
-    pub fn new(tokens: ApiTokenService, fallback: Arc<dyn IdentityVerifier>) -> Self {
+    pub const fn new(tokens: ApiTokenService<S>, fallback: F) -> Self {
         Self { tokens, fallback }
     }
 
@@ -729,7 +741,7 @@ impl ApiTokenVerifier {
     }
 }
 
-impl fmt::Debug for ApiTokenVerifier {
+impl<S, F> fmt::Debug for ApiTokenVerifier<S, F> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ApiTokenVerifier")
@@ -738,12 +750,12 @@ impl fmt::Debug for ApiTokenVerifier {
     }
 }
 
-impl IdentityVerifier for ApiTokenVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(self.verify_bearer(token))
+impl<S: ApiTokenStore, F: IdentityVerifier> IdentityVerifier for ApiTokenVerifier<S, F> {
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        self.verify_bearer(token)
     }
 }
 
@@ -768,9 +780,9 @@ mod tests {
         fn create(
             &self,
             record: ApiTokenRecord,
-        ) -> ApiTokenStoreFuture<'_, Result<ApiToken, ApiTokenStoreError>> {
+        ) -> impl Future<Output = Result<ApiToken, ApiTokenStoreError>> + Send {
             if let Some(error) = self.failure.lock().expect("failure lock").clone() {
-                return Box::pin(std::future::ready(Err(error)));
+                return std::future::ready(Err(error));
             }
             let token = ApiToken {
                 id: record.id,
@@ -791,15 +803,16 @@ mod tests {
                 .lock()
                 .expect("token lock")
                 .insert(token.id, token.clone());
-            Box::pin(std::future::ready(Ok(token)))
+            std::future::ready(Ok(token))
         }
 
-        fn find_by_hash<'a>(
-            &'a self,
-            secret_hash: &'a [u8],
-        ) -> ApiTokenStoreFuture<'a, Result<Option<StoredApiToken>, ApiTokenStoreError>> {
+        fn find_by_hash(
+            &self,
+            secret_hash: &[u8],
+        ) -> impl Future<Output = Result<Option<StoredApiToken>, ApiTokenStoreError>> + Send
+        {
             if let Some(error) = self.failure.lock().expect("failure lock").clone() {
-                return Box::pin(std::future::ready(Err(error)));
+                return std::future::ready(Err(error));
             }
             let found = self
                 .hashes
@@ -811,14 +824,14 @@ mod tests {
                     token,
                     secret_hash: secret_hash.to_vec(),
                 });
-            Box::pin(std::future::ready(Ok(found)))
+            std::future::ready(Ok(found))
         }
 
         fn touch_last_used(
             &self,
             token_id: Uuid,
             used_at: Timestamp,
-        ) -> ApiTokenStoreFuture<'_, Result<(), ApiTokenStoreError>> {
+        ) -> impl Future<Output = Result<(), ApiTokenStoreError>> + Send {
             if let Some(error) = self
                 .touch_failure
                 .lock()
@@ -826,7 +839,7 @@ mod tests {
                 .clone()
                 .or_else(|| self.failure.lock().expect("failure lock").clone())
             {
-                return Box::pin(std::future::ready(Err(error)));
+                return std::future::ready(Err(error));
             }
             self.touched
                 .lock()
@@ -835,7 +848,7 @@ mod tests {
             if let Some(token) = self.tokens.lock().expect("token lock").get_mut(&token_id) {
                 token.last_used_at = Some(used_at);
             }
-            Box::pin(std::future::ready(Ok(())))
+            std::future::ready(Ok(()))
         }
 
         fn revoke(
@@ -843,9 +856,9 @@ mod tests {
             owner_id: Uuid,
             token_id: Uuid,
             revoked_at: Timestamp,
-        ) -> ApiTokenStoreFuture<'_, Result<bool, ApiTokenStoreError>> {
+        ) -> impl Future<Output = Result<bool, ApiTokenStoreError>> + Send {
             if let Some(error) = self.failure.lock().expect("failure lock").clone() {
-                return Box::pin(std::future::ready(Err(error)));
+                return std::future::ready(Err(error));
             }
             let mut tokens = self.tokens.lock().expect("token lock");
             let revoked = tokens
@@ -855,15 +868,15 @@ mod tests {
                     token.revoked_at = Some(revoked_at);
                     true
                 });
-            Box::pin(std::future::ready(Ok(revoked)))
+            std::future::ready(Ok(revoked))
         }
 
         fn list_for_owner(
             &self,
             owner_id: Uuid,
-        ) -> ApiTokenStoreFuture<'_, Result<Vec<ApiToken>, ApiTokenStoreError>> {
+        ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send {
             if let Some(error) = self.failure.lock().expect("failure lock").clone() {
-                return Box::pin(std::future::ready(Err(error)));
+                return std::future::ready(Err(error));
             }
             let mut owned: Vec<ApiToken> = self
                 .tokens
@@ -874,7 +887,7 @@ mod tests {
                 .cloned()
                 .collect();
             owned.sort_by_key(|token| std::cmp::Reverse(token.created_at));
-            Box::pin(std::future::ready(Ok(owned)))
+            std::future::ready(Ok(owned))
         }
     }
 
@@ -884,7 +897,7 @@ mod tests {
             .expect("valid test instant")
     }
 
-    fn service() -> (Arc<MemoryStore>, ApiTokenService) {
+    fn service() -> (Arc<MemoryStore>, ApiTokenService<MemoryStore>) {
         let store = Arc::new(MemoryStore::default());
         let service = ApiTokenService::new(Arc::<MemoryStore>::clone(&store));
         (store, service)
@@ -1448,19 +1461,19 @@ mod tests {
         struct WrongHashStore;
 
         impl ApiTokenStore for WrongHashStore {
-            fn create(
+            async fn create(
                 &self,
                 _record: ApiTokenRecord,
-            ) -> ApiTokenStoreFuture<'_, Result<ApiToken, ApiTokenStoreError>> {
+            ) -> Result<ApiToken, ApiTokenStoreError> {
                 unreachable!("not used")
             }
 
-            fn find_by_hash<'a>(
-                &'a self,
-                _secret_hash: &'a [u8],
-            ) -> ApiTokenStoreFuture<'a, Result<Option<StoredApiToken>, ApiTokenStoreError>>
+            fn find_by_hash(
+                &self,
+                _secret_hash: &[u8],
+            ) -> impl Future<Output = Result<Option<StoredApiToken>, ApiTokenStoreError>> + Send
             {
-                Box::pin(std::future::ready(Ok(Some(StoredApiToken {
+                std::future::ready(Ok(Some(StoredApiToken {
                     token: ApiToken {
                         id: Uuid::now_v7(),
                         owner_id: Uuid::now_v7(),
@@ -1473,30 +1486,30 @@ mod tests {
                         revoked_at: None,
                     },
                     secret_hash: vec![0_u8; 32],
-                }))))
+                })))
             }
 
-            fn touch_last_used(
+            async fn touch_last_used(
                 &self,
                 _token_id: Uuid,
                 _used_at: Timestamp,
-            ) -> ApiTokenStoreFuture<'_, Result<(), ApiTokenStoreError>> {
+            ) -> Result<(), ApiTokenStoreError> {
                 unreachable!("not used")
             }
 
-            fn revoke(
+            async fn revoke(
                 &self,
                 _owner_id: Uuid,
                 _token_id: Uuid,
                 _revoked_at: Timestamp,
-            ) -> ApiTokenStoreFuture<'_, Result<bool, ApiTokenStoreError>> {
+            ) -> Result<bool, ApiTokenStoreError> {
                 unreachable!("not used")
             }
 
-            fn list_for_owner(
+            async fn list_for_owner(
                 &self,
                 _owner_id: Uuid,
-            ) -> ApiTokenStoreFuture<'_, Result<Vec<ApiToken>, ApiTokenStoreError>> {
+            ) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
                 unreachable!("not used")
             }
         }
@@ -1517,13 +1530,12 @@ mod tests {
     }
 
     impl IdentityVerifier for RecordingFallback {
-        fn verify<'a>(
-            &'a self,
-            token: &'a str,
-        ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>>
-        {
+        fn verify(
+            &self,
+            token: &str,
+        ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
             self.seen.lock().expect("seen lock").push(token.to_owned());
-            Box::pin(std::future::ready(Ok(Principal::new("oidc-subject"))))
+            std::future::ready(Ok(Principal::new("oidc-subject")))
         }
     }
 

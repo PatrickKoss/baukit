@@ -31,15 +31,14 @@ use zeroize::Zeroizing;
 use super::{
     AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BROWSER_SESSION_HEADER, BrowserSessionConfig,
     BrowserSessionConfigError, BrowserSessionRateLimit, BrowserSessionRateLimiter,
-    BrowserSessionRateLimits, BrowserSessionState, RateLimitFuture, RateLimitOutcome,
-    RateLimitSubject,
+    BrowserSessionRateLimits, BrowserSessionState, RateLimitOutcome, RateLimitSubject,
     config::{is_same_site, parse_origin},
     cookie::CookieSettings,
     crypto::{self, GRACE_ACCESS_TOKEN_FIELD, REFRESH_TOKEN_FIELD, SessionCredential},
-    idp::{IdTokenVerifier, IdentityProvider, IdpError, IdpFuture, TokenSet},
+    idp::{IdTokenVerifier, IdentityProvider, IdpError, TokenSet},
     router,
     service::Clock,
-    store::{SessionRow, SessionStore, SessionTransaction, StoreFuture},
+    store::{SessionRow, SessionStore, SessionTransaction},
 };
 
 type TestError = Box<dyn Error + Send + Sync>;
@@ -70,15 +69,15 @@ struct MemoryTransaction {
 }
 
 impl SessionStore for MemoryStore {
-    fn begin(&self) -> StoreFuture<'_, Box<dyn SessionTransaction>> {
-        Box::pin(async move {
-            let guard = Arc::clone(&self.rows).lock_owned().await;
-            let working = guard.clone();
-            Ok(Box::new(MemoryTransaction {
-                guard,
-                working,
-                failing_commits: Arc::clone(&self.failing_commits),
-            }) as Box<dyn SessionTransaction>)
+    type Transaction = MemoryTransaction;
+
+    async fn begin(&self) -> Result<MemoryTransaction, sqlx::Error> {
+        let guard = Arc::clone(&self.rows).lock_owned().await;
+        let working = guard.clone();
+        Ok(MemoryTransaction {
+            guard,
+            working,
+            failing_commits: Arc::clone(&self.failing_commits),
         })
     }
 }
@@ -90,60 +89,73 @@ fn clear_grace(row: &mut SessionRow) {
 }
 
 impl SessionTransaction for MemoryTransaction {
-    fn lock<'a>(&'a mut self, id: Uuid) -> StoreFuture<'a, Option<SessionRow>> {
-        Box::pin(std::future::ready(Ok(self.working.get(&id).cloned())))
+    fn lock(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
+        std::future::ready(Ok(self.working.get(&id).cloned()))
     }
 
-    fn insert<'a>(&'a mut self, row: &'a SessionRow) -> StoreFuture<'a, ()> {
+    fn insert(&mut self, row: &SessionRow) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         self.working.insert(row.id, row.clone());
-        Box::pin(std::future::ready(Ok(())))
+        std::future::ready(Ok(()))
     }
 
-    fn mark_rotated<'a>(
-        &'a mut self,
+    fn mark_rotated(
+        &mut self,
         id: Uuid,
         successor: Uuid,
         now: Timestamp,
-    ) -> StoreFuture<'a, ()> {
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         if let Some(row) = self.working.get_mut(&id) {
             row.rotated_to = Some(successor);
             row.last_used_at = now;
             clear_grace(row);
         }
-        Box::pin(std::future::ready(Ok(())))
+        std::future::ready(Ok(()))
     }
 
-    fn revoke_family<'a>(&'a mut self, family_id: Uuid, now: Timestamp) -> StoreFuture<'a, ()> {
+    fn revoke_family(
+        &mut self,
+        family_id: Uuid,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         for row in self.working.values_mut() {
             if row.family_id == family_id && row.revoked_at.is_none() {
                 row.revoked_at = Some(now);
                 clear_grace(row);
             }
         }
-        Box::pin(std::future::ready(Ok(())))
+        std::future::ready(Ok(()))
     }
 
-    fn delete_family<'a>(&'a mut self, family_id: Uuid) -> StoreFuture<'a, ()> {
+    fn delete_family(
+        &mut self,
+        family_id: Uuid,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         self.working.retain(|_, row| row.family_id != family_id);
-        Box::pin(std::future::ready(Ok(())))
+        std::future::ready(Ok(()))
     }
 
-    fn family_head<'a>(&'a mut self, family_id: Uuid) -> StoreFuture<'a, Option<SessionRow>> {
+    fn family_head(
+        &mut self,
+        family_id: Uuid,
+    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send {
         let head = self
             .working
             .values()
             .filter(|row| row.family_id == family_id && row.rotated_to.is_none())
             .max_by_key(|row| row.created_at)
             .cloned();
-        Box::pin(std::future::ready(Ok(head)))
+        std::future::ready(Ok(head))
     }
 
-    fn commit(mut self: Box<Self>) -> StoreFuture<'static, ()> {
+    fn commit(mut self) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         if take_one(&self.failing_commits) {
-            return Box::pin(std::future::ready(Err(sqlx::Error::PoolTimedOut)));
+            return std::future::ready(Err(sqlx::Error::PoolTimedOut));
         }
         *self.guard = std::mem::take(&mut self.working);
-        Box::pin(std::future::ready(Ok(())))
+        std::future::ready(Ok(()))
     }
 }
 
@@ -185,57 +197,53 @@ impl FakeIdp {
 }
 
 impl IdentityProvider for FakeIdp {
-    fn exchange<'a>(
-        &'a self,
-        code: &'a str,
-        _code_verifier: &'a str,
-        _redirect_uri: &'a str,
-    ) -> IdpFuture<'a, TokenSet> {
+    fn exchange(
+        &self,
+        code: &str,
+        _code_verifier: &str,
+        _redirect_uri: &str,
+    ) -> impl Future<Output = Result<TokenSet, IdpError>> + Send {
         let result = if code == "good-code" {
             Ok(self.tokens(0))
         } else {
             Err(IdpError::InvalidGrant)
         };
-        Box::pin(std::future::ready(result))
+        std::future::ready(result)
     }
 
-    fn refresh<'a>(&'a self, refresh_token: &'a str) -> IdpFuture<'a, TokenSet> {
-        Box::pin(async move {
-            if let Some(delay) = self.refresh_delay {
-                tokio::time::sleep(delay).await;
-            }
-            if self.unavailable {
-                return Err(IdpError::Unavailable(EgressError::Timeout));
-            }
-            if self
-                .revoked()
-                .iter()
-                .any(|revoked| revoked == refresh_token)
-            {
-                return Err(IdpError::InvalidGrant);
-            }
-            let serial = self.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
-            Ok(self.tokens(serial))
-        })
+    async fn refresh(&self, refresh_token: &str) -> Result<TokenSet, IdpError> {
+        if let Some(delay) = self.refresh_delay {
+            tokio::time::sleep(delay).await;
+        }
+        if self.unavailable {
+            return Err(IdpError::Unavailable(EgressError::Timeout));
+        }
+        if self
+            .revoked()
+            .iter()
+            .any(|revoked| revoked == refresh_token)
+        {
+            return Err(IdpError::InvalidGrant);
+        }
+        let serial = self.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(self.tokens(serial))
     }
 
-    fn revoke<'a>(&'a self, refresh_token: &'a str) -> IdpFuture<'a, ()> {
+    fn revoke(&self, refresh_token: &str) -> impl Future<Output = Result<(), IdpError>> + Send {
         if let Ok(mut revoked) = self.revoked.lock() {
             revoked.push(refresh_token.to_owned());
         }
-        Box::pin(std::future::ready(Ok(())))
+        std::future::ready(Ok(()))
     }
 
-    fn subject<'a>(&'a self, id_token: &'a str) -> IdpFuture<'a, String> {
-        Box::pin(async move {
-            if let Some(verifier) = &self.id_tokens {
-                return verifier.subject(id_token).await;
-            }
-            id_token
-                .strip_prefix("id:")
-                .map(str::to_owned)
-                .ok_or(IdpError::InvalidResponse("bad id token"))
-        })
+    async fn subject(&self, id_token: &str) -> Result<String, IdpError> {
+        if let Some(verifier) = &self.id_tokens {
+            return verifier.subject(id_token).await;
+        }
+        id_token
+            .strip_prefix("id:")
+            .map(str::to_owned)
+            .ok_or(IdpError::InvalidResponse("bad id token"))
     }
 
     fn end_session_url(&self, id_token: Option<&str>) -> Option<String> {
@@ -295,11 +303,11 @@ impl RecordingLimiter {
 }
 
 impl BrowserSessionRateLimiter for RecordingLimiter {
-    fn check<'a>(
-        &'a self,
+    fn check(
+        &self,
         limit: BrowserSessionRateLimit,
-        _subject: RateLimitSubject<'a>,
-    ) -> RateLimitFuture<'a> {
+        _subject: RateLimitSubject<'_>,
+    ) -> impl Future<Output = RateLimitOutcome> + Send {
         if let Ok(mut calls) = self.calls.lock() {
             calls.push(limit);
         }
@@ -314,7 +322,7 @@ impl BrowserSessionRateLimiter for RecordingLimiter {
         } else {
             RateLimitOutcome::Allowed
         };
-        Box::pin(std::future::ready(outcome))
+        std::future::ready(outcome)
     }
 }
 
@@ -396,10 +404,10 @@ fn harness_with(
     let state = BrowserSessionState::from_parts(
         config,
         &http_options(origins)?,
-        Arc::clone(&store) as Arc<dyn SessionStore>,
-        Arc::clone(&idp) as Arc<dyn IdentityProvider>,
-        Arc::clone(&clock) as Arc<dyn Clock>,
-        Arc::clone(&limiter) as Arc<dyn BrowserSessionRateLimiter>,
+        Arc::clone(&store),
+        Arc::clone(&idp),
+        Arc::clone(&clock),
+        Arc::clone(&limiter),
     )?;
     Ok(Harness {
         app: router(state),

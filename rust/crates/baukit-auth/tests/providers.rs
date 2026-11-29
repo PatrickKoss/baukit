@@ -1,6 +1,7 @@
 #![cfg(test)]
 use baukit_auth::{
-    CLERK_SIGN_IN_TIME_CLAIM, ClerkVerifier, IdentityVerifier, VerificationError, WorkOsVerifier,
+    CLERK_SIGN_IN_TIME_CLAIM, ClerkVerifier, DynIdentityVerifier, IdentityVerifier,
+    VerificationError, WorkOsVerifier,
 };
 use baukit_test::MockOidcServer;
 use std::{error::Error, time::Duration};
@@ -16,13 +17,13 @@ async fn provider_sessions_map_issuer_and_organization() -> Result<(), Box<dyn E
     let base = server.claims("user_123", "api", Duration::from_secs(300))?;
     for (verifier, claims) in [
         (
-            &clerk as &dyn IdentityVerifier,
+            &clerk as &dyn DynIdentityVerifier,
             base.clone()
                 .claim("azp", "https://app.example")
                 .claim("o", serde_json::json!({"id":"org_123"})),
         ),
         (
-            &workos as &dyn IdentityVerifier,
+            &workos as &dyn DynIdentityVerifier,
             base.clone()
                 .claim("client_id", "client_app")
                 .claim("org_id", "org_123"),
@@ -87,7 +88,7 @@ async fn provider_verifiers_preserve_the_exact_issuer_text() -> Result<(), Box<d
         "https://identity.example/",
         "https://identity.example/tenant/",
     ] {
-        let verifiers: [Box<dyn IdentityVerifier>; 4] = [
+        let verifiers: [Box<dyn DynIdentityVerifier>; 4] = [
             Box::new(baukit_auth::OidcVerifier::from_jwks_uri(
                 baukit_auth::OidcConfig::new(issuer, "api")?,
                 server.jwks_url(),

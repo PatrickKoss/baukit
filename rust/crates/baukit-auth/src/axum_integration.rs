@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{FromRef, FromRequestParts, Request, State},
+    extract::{FromRequestParts, Request, State},
     http::{header, request::Parts},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -10,15 +10,22 @@ use axum::{
 use crate::{IdentityVerifier, Principal, VerificationError};
 
 /// Cloneable Axum state holding a provider-neutral identity verifier.
-#[derive(Clone)]
-pub struct AuthState {
-    verifier: Arc<dyn IdentityVerifier>,
+pub struct AuthState<V> {
+    verifier: Arc<V>,
 }
 
-impl AuthState {
+impl<V> Clone for AuthState<V> {
+    fn clone(&self) -> Self {
+        Self {
+            verifier: Arc::clone(&self.verifier),
+        }
+    }
+}
+
+impl<V: IdentityVerifier> AuthState<V> {
     /// Creates extractor state from any identity-verifier adapter.
     #[must_use]
-    pub fn new(verifier: impl IdentityVerifier + 'static) -> Self {
+    pub fn new(verifier: V) -> Self {
         Self {
             verifier: Arc::new(verifier),
         }
@@ -26,12 +33,38 @@ impl AuthState {
 
     /// Creates extractor state from an already shared verifier adapter.
     #[must_use]
-    pub fn from_shared(verifier: Arc<dyn IdentityVerifier>) -> Self {
+    pub const fn from_shared(verifier: Arc<V>) -> Self {
         Self { verifier }
+    }
+
+    /// Returns the verifier.
+    #[must_use]
+    pub fn verifier(&self) -> &V {
+        &self.verifier
     }
 }
 
-impl std::fmt::Debug for AuthState {
+/// Router state that carries an [`AuthState`], read by the [`Principal`] extractor.
+///
+/// [`AuthState`] implements it for routers whose whole state is the auth
+/// state. A product state implements it by returning its `AuthState` field.
+pub trait HasAuthState: Send + Sync {
+    /// The verifier inside the auth state.
+    type Verifier: IdentityVerifier;
+
+    /// Returns the auth state.
+    fn auth_state(&self) -> &AuthState<Self::Verifier>;
+}
+
+impl<V: IdentityVerifier> HasAuthState for AuthState<V> {
+    type Verifier = V;
+
+    fn auth_state(&self) -> &Self {
+        self
+    }
+}
+
+impl<V> std::fmt::Debug for AuthState<V> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("AuthState").finish_non_exhaustive()
     }
@@ -44,8 +77,8 @@ impl std::fmt::Debug for AuthState {
 /// invalid, or expired credential is rejected before inner middleware runs.
 /// Place this middleware outside middleware that reads `Principal` from request
 /// extensions.
-pub async fn establish_principal(
-    State(auth): State<AuthState>,
+pub async fn establish_principal<V: IdentityVerifier>(
+    State(auth): State<AuthState<V>>,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -144,11 +177,7 @@ fn invalid_token_response(challenge: &'static str) -> Response {
     response
 }
 
-impl<S> FromRequestParts<S> for Principal
-where
-    S: Send + Sync,
-    AuthState: FromRef<S>,
-{
+impl<S: HasAuthState> FromRequestParts<S> for Principal {
     type Rejection = AuthRejection;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
@@ -156,7 +185,8 @@ where
             return Ok(principal.clone());
         }
         let token = bearer_token(&parts.headers).ok_or(AuthRejection::Unauthenticated)?;
-        let principal = AuthState::from_ref(state)
+        let principal = state
+            .auth_state()
             .verifier
             .verify(token)
             .await
@@ -199,7 +229,6 @@ impl From<VerificationError> for AuthRejection {
 mod tests {
     use std::{
         future::ready,
-        pin::Pin,
         sync::{Arc, Mutex},
     };
 
@@ -233,19 +262,18 @@ mod tests {
     }
 
     impl IdentityVerifier for AcceptFixture {
-        fn verify<'a>(
-            &'a self,
-            token: &'a str,
-        ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>>
-        {
+        fn verify(
+            &self,
+            token: &str,
+        ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Box::pin(ready(match token {
+            ready(match token {
                 "valid" => Ok(Principal::new("fixture")),
                 "expired" => Err(VerificationError::Expired),
                 "unavailable" => Err(VerificationError::Unavailable),
                 "misconfigured" => Err(VerificationError::DiscoveryIssuerMismatch),
                 _ => Err(VerificationError::MalformedToken),
-            }))
+            })
         }
     }
 
