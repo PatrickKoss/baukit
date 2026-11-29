@@ -345,8 +345,8 @@ fn equal_keys_in_sibling_sections_are_not_duplicates() {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 struct CamelSection {
-    #[serde(rename = "apiKey")]
-    api_key: String,
+    #[serde(rename = "regionId")]
+    region_id: String,
     #[serde(rename = "baseUrl")]
     base_url: Option<String>,
 }
@@ -354,7 +354,7 @@ struct CamelSection {
 impl Default for CamelSection {
     fn default() -> Self {
         Self {
-            api_key: "default-key".into(),
+            region_id: "default-region".into(),
             base_url: None,
         }
     }
@@ -380,7 +380,7 @@ fn environment_sets_mixed_case_keys_known_from_the_defaults() {
     run_env_helper(
         "product_defaults::mixed_case_environment_helper",
         &[
-            ("PRODUCT_DEFAULTS_CAMEL__REMOTEAPI__APIKEY", "env-key"),
+            ("PRODUCT_DEFAULTS_CAMEL__REMOTEAPI__REGIONID", "env-region"),
             (
                 "PRODUCT_DEFAULTS_CAMEL__REMOTEAPI__BASEURL",
                 "https://env.test",
@@ -400,7 +400,7 @@ fn mixed_case_environment_helper() {
         .load::<CamelProduct>()
         .expect("env config");
 
-    assert_eq!(config.product.remote_api.api_key, "env-key");
+    assert_eq!(config.product.remote_api.region_id, "env-region");
     assert_eq!(
         config.product.remote_api.base_url.as_deref(),
         Some("https://env.test")
@@ -413,9 +413,9 @@ fn keys_that_differ_only_by_case_are_a_load_error() {
     #[derive(Debug, Default, Deserialize, Serialize)]
     #[serde(default)]
     struct Ambiguous {
-        #[serde(rename = "apiKey")]
-        api_key: String,
-        apikey: String,
+        #[serde(rename = "regionId")]
+        region_id: String,
+        regionid: String,
     }
 
     impl Validate for Ambiguous {
@@ -432,6 +432,6 @@ fn keys_that_differ_only_by_case_are_a_load_error() {
         matches!(error, crate::LoadError::ProductDefaults(_)),
         "{error}"
     );
-    assert!(error.to_string().contains("`apiKey`"), "{error}");
-    assert!(error.to_string().contains("`apikey`"), "{error}");
+    assert!(error.to_string().contains("`regionId`"), "{error}");
+    assert!(error.to_string().contains("`regionid`"), "{error}");
 }

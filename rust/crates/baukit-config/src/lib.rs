@@ -531,7 +531,7 @@ impl ConfigLoader {
     /// the standard sections (`http`, `ops`, ...) are dropped, so product
     /// defaults never shadow them. Environment keys arrive lowercased and are
     /// matched back to mixed-case keys of the default layer, so
-    /// `MYAPP__CLIENT__APIKEY` sets a `client` field renamed to `apiKey`. A key
+    /// `MYAPP__CLIENT__REGIONID` sets a `client` field renamed to `regionId`. A key
     /// the default layer never writes (`skip_serializing` or a skipped
     /// `skip_serializing_if`) keeps the lowercased spelling and cannot be set from
     /// the environment under a mixed-case rename. Two keys that differ only by case fail with
