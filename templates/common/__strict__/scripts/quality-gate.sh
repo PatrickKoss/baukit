@@ -357,6 +357,14 @@ print_fuzz_log() {
   rmdir "$fuzz_state/print.lock"
 }
 
+# Prints a target's seconds and, under the gate, appends `fuzz:<target> <seconds>` to timings.txt.
+report_fuzz_seconds() {
+  echo "quality gate: fuzz $1 took $2 s"
+  if [ -n "${BAUKIT_GATE_LOG_DIR:-}" ]; then
+    echo "fuzz:$1 $2" >>"$BAUKIT_GATE_LOG_DIR/timings.txt"
+  fi
+}
+
 # Worker $1 of $fuzz_jobs runs every target whose position modulo $fuzz_jobs is $1.
 fuzz_worker() {
   position=0
@@ -364,10 +372,13 @@ fuzz_worker() {
     position=$((position + 1))
     [ $((position % fuzz_jobs)) -eq "$1" ] || continue
     status=0
+    started=$(date +%s)
     if [ "$fuzz_jobs" -eq 1 ]; then
       fuzz_target "$name" || status=$?
+      report_fuzz_seconds "$name" $(($(date +%s) - started))
     else
       fuzz_target "$name" >"$fuzz_state/$name.log" 2>&1 || status=$?
+      report_fuzz_seconds "$name" $(($(date +%s) - started)) >>"$fuzz_state/$name.log"
       print_fuzz_log "$name"
     fi
     [ "$status" -ne 0 ] || : >"$fuzz_state/$name.passed"

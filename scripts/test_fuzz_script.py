@@ -38,7 +38,14 @@ case " $FUZZ_FAIL " in *" $name "*) exit 1 ;; esac
 exit 0
 """
 TEMPLATE_GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
-TEMPLATE_FUZZ_FUNCTIONS = ("fuzz_target", "print_fuzz_log", "fuzz_worker", "step_fuzz")
+TEMPLATE_FUZZ_FUNCTIONS = (
+    "fuzz_target",
+    "print_fuzz_log",
+    "report_fuzz_seconds",
+    "fuzz_worker",
+    "step_fuzz",
+)
+TIMING_LINE = re.compile(r"^fuzz:(\w+) (\d+)$")
 
 
 def template_function(name):
@@ -57,6 +64,12 @@ def install_fakes(root, cargo):
 
 
 class ParallelFuzzCase(unittest.TestCase):
+    def assert_timings_per_target(self, log_dir):
+        lines = (log_dir / "timings.txt").read_text().splitlines()
+        matches = [TIMING_LINE.match(line) for line in lines]
+        self.assertTrue(all(matches), lines)
+        self.assertEqual(sorted(match.group(1) for match in matches), ["alpha", "beta"])
+
     def assert_target_args(self, args_dir, name):
         args = (args_dir / name).read_text().split()
         corpora = args[args.index(name) + 1 : args.index("--")]
@@ -81,7 +94,7 @@ class ParallelFuzzCase(unittest.TestCase):
 
 
 class ParallelFuzzScriptTests(ParallelFuzzCase):
-    def run_all(self, jobs, partners="", fail=""):
+    def run_all(self, jobs, partners="", fail="", log_dir=None):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -89,6 +102,8 @@ class ParallelFuzzScriptTests(ParallelFuzzCase):
         (root / "rust/fuzz").mkdir(parents=True)
         (root / "scripts/fuzz.sh").write_text((ROOT / "scripts/fuzz.sh").read_text())
         env, args_dir = self.fake_env(root, jobs, partners, fail)
+        if log_dir is not None:
+            env["BAUKIT_GATE_LOG_DIR"] = str(log_dir)
         result = run_process(
             ["sh", str(root / "scripts/fuzz.sh"), "all", "7"],
             capture_output=True,
@@ -123,6 +138,15 @@ class ParallelFuzzScriptTests(ParallelFuzzCase):
         for name in ("alpha", "beta"):
             self.assert_target_args(args_dir, name)
 
+    def test_each_target_logs_its_seconds_into_the_gate_timings(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as log_dir:
+                result, _ = self.run_all(jobs, log_dir=Path(log_dir))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertRegex(result.stdout, r"fuzz\.sh: alpha took \d+ s")
+                self.assertRegex(result.stdout, r"fuzz\.sh: beta took \d+ s")
+                self.assert_timings_per_target(Path(log_dir))
+
     def test_jobs_must_be_a_positive_integer(self):
         for jobs in ("0", "two"):
             result, _ = self.run_all(jobs)
@@ -131,7 +155,7 @@ class ParallelFuzzScriptTests(ParallelFuzzCase):
 
 
 class TemplateParallelFuzzTests(ParallelFuzzCase):
-    def run_step(self, jobs, partners="", fail=""):
+    def run_step(self, jobs, partners="", fail="", log_dir=None):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -139,6 +163,8 @@ class TemplateParallelFuzzTests(ParallelFuzzCase):
         (root / "backend/Cargo.lock").write_text("")
         env, args_dir = self.fake_env(root, jobs, partners, fail)
         env["BAUKIT_FUZZ_SECONDS"] = "7"
+        if log_dir is not None:
+            env["BAUKIT_GATE_LOG_DIR"] = str(log_dir)
         script = "set -eu\nworkers=1\n" + "".join(map(template_function, TEMPLATE_FUZZ_FUNCTIONS))
         result = run_process(
             ["sh", "-c", script + "step_fuzz"],
@@ -162,6 +188,14 @@ class TemplateParallelFuzzTests(ParallelFuzzCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("fuzz crashes in: alpha (", result.stderr)
         self.assertTrue((args_dir / "beta").exists())
+
+    def test_each_target_logs_its_seconds_into_the_gate_timings(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as log_dir:
+                result, _ = self.run_step(jobs, log_dir=Path(log_dir))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertRegex(result.stdout, r"quality gate: fuzz alpha took \d+ s")
+                self.assert_timings_per_target(Path(log_dir))
 
     def test_one_job_keeps_running_after_a_crash(self):
         result, args_dir = self.run_step(1, fail="alpha")
