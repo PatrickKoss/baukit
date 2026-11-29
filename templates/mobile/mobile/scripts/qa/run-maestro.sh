@@ -53,6 +53,7 @@ declared_wait_margin_seconds=60
 detach_grace_seconds="${BAUKIT_QA_DETACH_GRACE_SECONDS:-30}"
 foreign_unready_status=3
 stalled_status=124
+no_tagged_flow_status=1
 [[ "$detach_grace_seconds" =~ ^[0-9]+$ ]] || {
   echo "qa: BAUKIT_QA_DETACH_GRACE_SECONDS must be a non-negative integer" >&2
   exit 2
@@ -337,9 +338,28 @@ run_declared_shards() {
   return "$status"
 }
 
+# Maestro 2.8.0 ignores --include-tags and --exclude-tags for a single flow file.
+select_tagged_flows() {
+  python3 "$mobile_dir/scripts/qa/maestro-tags.py" "$@" -- "${qa_maestro_args[@]}"
+}
+
+hooked_flows() {
+  local index
+  for index in "${!devices[@]}"; do qa_maestro_flows "$index" "$(count "${devices[@]}")"; done
+}
+
 run_device_flows() {
-  local index="$1" flow device_flows debug_dir="$2/shard-$1" maestro_log window
+  local index="$1" flow device_flows debug_dir="$2/shard-$1" maestro_log window selected status=0
   mapfile -t device_flows < <(qa_maestro_flows "$index" "$(count "${devices[@]}")")
+  if [[ -n "${device_flows[*]:-}" ]]; then
+    selected="$(select_tagged_flows "${device_flows[@]}")" || status=$?
+    if ((status == no_tagged_flow_status)); then
+      echo "qa: so ${devices[index]} runs no flow" >&2
+      return 0
+    fi
+    ((status == 0)) || fail_device "${devices[index]}" "$status"
+    mapfile -t device_flows <<<"$selected"
+  fi
   qa_maestro_env "$index"
   mkdir -p "$debug_dir"
   maestro_log="$debug_dir/maestro-output.log"
@@ -357,7 +377,9 @@ run_device_flows() {
 }
 
 run_hooked_flows() {
-  local index pid status=0 pids=()
+  local index pid status=0 pids=() all_flows
+  mapfile -t all_flows < <(hooked_flows)
+  select_tagged_flows "${all_flows[@]}" > /dev/null || return
   for index in "${!devices[@]}"; do
     run_device_flows "$index" "$debug_dir" &
     pids+=("$!")
@@ -400,10 +422,9 @@ shards="$(count "${devices[@]}")"
 if ((shards > flow_count)); then
   shards=$flow_count
 fi
-# Maestro 2.8.0 ignores --include-tags and --exclude-tags for a single flow file, and a sharded
-# run keeps running its other flows after one fails but stops on a stall.
+# A sharded run keeps running its other flows after one fails but stops on a stall.
 if ((shards < 2)); then
-  selected="$(python3 "$mobile_dir/scripts/qa/maestro-tags.py" "${flows[@]}" -- "${qa_maestro_args[@]}")" || exit
+  selected="$(select_tagged_flows "${flows[@]}")" || exit
   mapfile -t flows <<<"$selected"
   run_status=0
   for flow in "${flows[@]}"; do

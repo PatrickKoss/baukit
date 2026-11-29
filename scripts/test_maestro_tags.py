@@ -9,7 +9,7 @@ def tagged(tags):
     return f"appId: test\n{tags}\n---\n- launchApp\n"
 
 
-class SingleDeviceTagTests(unittest.TestCase):
+class MaestroTagTests(unittest.TestCase):
     setUp = qa.AndroidQaTests.setUp
     executable = qa.AndroidQaTests.executable
     owned = qa.AndroidQaTests.owned
@@ -118,6 +118,42 @@ class SingleDeviceTagTests(unittest.TestCase):
                 "maestro .maestro/c-third.yaml",
             ],
         )
+
+    def run_hooked(self, maestro_args, flows):
+        self.owned()
+        (self.state / "android-serial").write_text("emulator-5556\nemulator-5558\n")
+        self.flow_tree({f".maestro/{name}": body for name, body in flows.items()})
+        (self.scripts / "local.sh").write_text(
+            f"qa_maestro_args=({maestro_args})\n"
+            "qa_maestro_flows() {\n"
+            "  if (($1 == 0)); then printf '%s\\n' .maestro/a-preview.yaml .maestro/b-smoke.yaml\n"
+            "  else echo .maestro/c-preview.yaml; fi\n"
+            "}\n"
+        )
+        self.executable(self.tools / "maestro", 'echo "maestro ${*: -1}" >> "$EVENTS"\n')
+        return self.run_script("run-maestro.sh", "android")
+
+    def test_hooked_flows_apply_the_tags_and_a_shard_may_end_up_empty(self):
+        result = self.run_hooked(
+            "--exclude-tags=animation",
+            {
+                "a-preview.yaml": tagged("tags: [animation]"),
+                "b-smoke.yaml": UNTAGGED,
+                "c-preview.yaml": tagged("tags:\n  - animation"),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.maestro_runs(), ["maestro .maestro/b-smoke.yaml"])
+        self.assertIn("qa: so emulator-5558 runs no flow", result.stderr)
+
+    def test_hooked_flows_fail_when_no_shard_has_a_flow_left(self):
+        result = self.run_hooked(
+            "--include-tags smoke",
+            {name: UNTAGGED for name in ("a-preview.yaml", "b-smoke.yaml", "c-preview.yaml")},
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("qa: Include / Exclude tags did not match any of the 3 flows", result.stderr)
+        self.assertEqual(self.maestro_runs(), [])
 
 
 if __name__ == "__main__":
