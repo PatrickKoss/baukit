@@ -52,6 +52,7 @@ stall_seconds="${BAUKIT_QA_MAESTRO_STALL_SECONDS:-300}"
 declared_wait_margin_seconds=60
 detach_grace_seconds="${BAUKIT_QA_DETACH_GRACE_SECONDS:-30}"
 foreign_unready_status=3
+stalled_status=124
 [[ "$detach_grace_seconds" =~ ^[0-9]+$ ]] || {
   echo "qa: BAUKIT_QA_DETACH_GRACE_SECONDS must be a non-negative integer" >&2
   exit 2
@@ -232,7 +233,7 @@ run_maestro_once() {
     if [[ -n "$deadline_seconds" ]] && ((SECONDS - started > deadline_seconds)); then
       echo "qa: $label exceeded $deadline_seconds s; stopped it and kept $debug_dir" >&2
       stop_maestro "$pid"
-      return 124
+      return "$stalled_status"
     fi
     now="$(progress)"
     if [[ "$now" != "$last" ]]; then
@@ -241,7 +242,7 @@ run_maestro_once() {
     elif ((SECONDS - since > window)); then
       echo "qa: $label made no progress for $window s; stopped it and kept $debug_dir" >&2
       stop_maestro "$pid"
-      return 124
+      return "$stalled_status"
     fi
     sleep "${BAUKIT_QA_POLL_SECONDS:-5}"
   done
@@ -399,19 +400,27 @@ shards="$(count "${devices[@]}")"
 if ((shards > flow_count)); then
   shards=$flow_count
 fi
+# Maestro 2.8.0 ignores --include-tags and --exclude-tags for a single flow file, and a sharded
+# run keeps running its other flows after one fails but stops on a stall.
 if ((shards < 2)); then
+  selected="$(python3 "$mobile_dir/scripts/qa/maestro-tags.py" "${flows[@]}" -- "${qa_maestro_args[@]}")" || exit
+  mapfile -t flows <<<"$selected"
+  run_status=0
   for flow in "${flows[@]}"; do
     window="$(stall_window "${flow#.maestro/}" "$flow")" || exit
     prepare_flow_device "${devices[0]}" "${flow#.maestro/}" || exit 1
     maestro_target "${devices[0]}"
+    flow_status=0
     run_maestro "${flow#.maestro/}" "" "$window" "${devices[0]}" "${target[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
       --debug-output "$debug_dir" \
       "${qa_maestro_args[@]}" \
-      "$flow"
+      "$flow" || flow_status=$?
+    ((flow_status != stalled_status)) || exit "$flow_status"
+    ((run_status != 0)) || run_status=$flow_status
   done
-  exit 0
+  exit "$run_status"
 fi
 
 devices=("${devices[@]:0:shards}")
