@@ -83,7 +83,7 @@ port implementations and catalog constants:
 # use async_trait::async_trait;
 # use axum::Router;
 # use baukit_credential_vault::CredentialVaultConfig;
-# use baukit_erasure::{ErasureFuture, ProductErasure};
+# use baukit_erasure::ProductErasure;
 # use baukit_jobs::PostgresJobStore;
 # use baukit_ratelimit::RateLimitStore;
 # use baukit_suite::{
@@ -164,12 +164,12 @@ port implementations and catalog constants:
 # }
 # struct PostgresProfileErasure;
 # impl ProductErasure for PostgresProfileErasure {
-#     fn erase<'a>(
-#         &'a self,
-#         _connection: &'a mut PgConnection,
-#         _subject: &'a str,
-#     ) -> ErasureFuture<'a, Result<(), sqlx::Error>> {
-#         Box::pin(async { Ok(()) })
+#     async fn erase(
+#         &self,
+#         _connection: &mut PgConnection,
+#         _subject: &str,
+#     ) -> Result<(), sqlx::Error> {
+#         Ok(())
 #     }
 # }
 # fn example(

@@ -1,6 +1,6 @@
 use super::*;
 use baukit_erasure::{
-    ErasureError, ErasureFuture, ErasureOutcome, ErasureService, ErasureState, IdentityRetention,
+    ErasureError, ErasureOutcome, ErasureService, ErasureState, IdentityRetention,
     PostgresErasureStore, ProductErasure,
 };
 use jiff::SignedDuration;
@@ -49,18 +49,12 @@ impl SuiteErasureOwnerLookup for SubjectOwners {
 struct SubjectDeletion;
 
 impl ProductErasure for SubjectDeletion {
-    fn erase<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), sqlx::Error>> {
-        Box::pin(async move {
-            sqlx::query("DELETE FROM users WHERE subject = $1")
-                .bind(subject)
-                .execute(connection)
-                .await?;
-            Ok(())
-        })
+    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM users WHERE subject = $1")
+            .bind(subject)
+            .execute(connection)
+            .await?;
+        Ok(())
     }
 }
 
@@ -83,7 +77,7 @@ impl SuiteErasureNotifier for RecordingNotifier {
 struct Fixture {
     db: common::TestDatabase,
     peer: ScriptedWebhookReceiver,
-    service: ErasureService,
+    service: ErasureService<baukit_erasure::NoAccountDeleter>,
     adapter: Arc<PostgresSuiteErasure>,
     links: SuiteLinkService,
     notifier: RecordingNotifier,
@@ -125,7 +119,7 @@ impl Fixture {
                 db.pool.clone(),
                 baukit_config::Secret::new("suite-erasure-key-material-32-bytes".into()),
             )?,
-            IdentityRetention::Retain,
+            IdentityRetention::<baukit_erasure::NoAccountDeleter>::Retain,
         )?;
         Ok(Self {
             db,

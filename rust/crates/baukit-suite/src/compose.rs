@@ -5,7 +5,7 @@
 //! # use async_trait::async_trait;
 //! # use axum::Router;
 //! # use baukit_credential_vault::CredentialCipher;
-//! # use baukit_erasure::{ErasureFuture, ProductErasure};
+//! # use baukit_erasure::ProductErasure;
 //! # use baukit_jobs::JobStore;
 //! # use baukit_ratelimit::RateLimitStore;
 //! # use baukit_suite::adapters::postgres::{PostgresSuiteEventOutbox, SuiteErasureOwnerLookup};
@@ -47,7 +47,7 @@
 //! # }
 //! # struct PostgresProfileErasure;
 //! # impl ProductErasure for PostgresProfileErasure {
-//! #     fn erase<'a>(&'a self, _: &'a mut PgConnection, _: &'a str) -> ErasureFuture<'a, Result<(), sqlx::Error>> { todo!() }
+//! #     async fn erase(&self, _: &mut PgConnection, _: &str) -> Result<(), sqlx::Error> { Ok(()) }
 //! # }
 //! # struct PostgresRepository;
 //! # impl PostgresRepository { fn new(_: PgPool, _: Arc<PostgresSuiteEventOutbox>) -> Self { Self } }
@@ -184,7 +184,7 @@ pub struct PostgresSuiteBuilder {
     applier: Option<Arc<dyn SuiteEventApplier>>,
     erasure: Option<(
         Arc<dyn SuiteErasureOwnerLookup>,
-        Arc<dyn baukit_erasure::ProductErasure>,
+        Arc<dyn baukit_erasure::DynProductErasure>,
     )>,
     peer: Option<Arc<dyn SuitePeerClient>>,
     share_xp: Option<bool>,
@@ -283,7 +283,7 @@ impl PostgresSuiteBuilder {
     pub fn erasure_lookup(
         mut self,
         owners: Arc<dyn SuiteErasureOwnerLookup>,
-        product: Arc<dyn baukit_erasure::ProductErasure>,
+        product: Arc<dyn baukit_erasure::DynProductErasure>,
     ) -> Self {
         self.erasure = Some((owners, product));
         self
