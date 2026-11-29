@@ -11,7 +11,7 @@ use std::{
 
 use baukit_mcp::{
     KeycloakIntrospectionConfig, KeycloakIntrospectionPolicy, McpConfig, McpServices, Principal,
-    ScopedTool, ToolFuture, ToolService,
+    ScopedTool, ToolError, ToolService,
 };
 use baukit_ratelimit::InMemoryRateLimitStore;
 use reqwest::Client;
@@ -44,16 +44,14 @@ impl ToolService for Subject {
             annotations: Default::default(),
         }]
     }
-    fn call<'a>(
-        &'a self,
-        principal: &'a Principal,
-        _name: &'a str,
+    async fn call(
+        &self,
+        principal: &Principal,
+        _name: &str,
         _arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        Box::pin(async move {
-            Ok(json!({"subject":principal.subject(), "client":principal.client_id()}))
-        })
+    ) -> Result<Value, ToolError> {
+        Ok(json!({"subject":principal.subject(), "client":principal.client_id()}))
     }
 }
 

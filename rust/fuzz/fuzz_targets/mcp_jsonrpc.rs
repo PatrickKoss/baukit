@@ -11,7 +11,7 @@ use std::{
 use axum::{Router, body::Body};
 use baukit_auth::{OidcConfig, OidcVerifier};
 use baukit_mcp::{
-    JwtOnlyPolicy, McpConfig, McpServices, Principal, ScopedTool, ToolFuture, ToolService, router,
+    JwtOnlyPolicy, McpConfig, McpServices, Principal, ScopedTool, ToolError, ToolService, router,
 };
 use baukit_ratelimit::InMemoryRateLimitStore;
 use baukit_test::MockOidcServer;
@@ -64,18 +64,18 @@ impl ToolService for ProbeTool {
         }]
     }
 
-    fn call<'a>(
-        &'a self,
-        _principal: &'a Principal,
-        _name: &'a str,
+    async fn call(
+        &self,
+        _principal: &Principal,
+        _name: &str,
         _arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
+    ) -> Result<Value, ToolError> {
         assert!(
             !TOOL_FORBIDDEN.load(Ordering::SeqCst),
             "a request without host, origin or scope rights reached a tool"
         );
-        Box::pin(async { Ok(json!({})) })
+        Ok(json!({}))
     }
 }
 

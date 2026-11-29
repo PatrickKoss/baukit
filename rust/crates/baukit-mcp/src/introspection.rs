@@ -12,9 +12,7 @@ use serde::Deserialize;
 use tokio::{sync::Mutex, time::Instant};
 use url::Url;
 
-use crate::{
-    AuthenticationPolicy, McpConfigError, PolicyDenial, PolicyFuture, Principal, VerifiedPrincipal,
-};
+use crate::{AuthenticationPolicy, McpConfigError, PolicyDenial, Principal, VerifiedPrincipal};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(5);
@@ -253,16 +251,14 @@ impl KeycloakIntrospectionPolicy {
 }
 
 impl AuthenticationPolicy for KeycloakIntrospectionPolicy {
-    fn authenticate<'a>(
-        &'a self,
-        principal: &'a VerifiedPrincipal,
-        token: &'a str,
-    ) -> PolicyFuture<'a> {
-        Box::pin(async move {
-            tokio::time::timeout(self.config.timeout, self.evaluate(principal, token))
-                .await
-                .unwrap_or(Err(PolicyDenial::Unavailable))
-        })
+    async fn authenticate(
+        &self,
+        principal: &VerifiedPrincipal,
+        token: &str,
+    ) -> Result<Principal, PolicyDenial> {
+        tokio::time::timeout(self.config.timeout, self.evaluate(principal, token))
+            .await
+            .unwrap_or(Err(PolicyDenial::Unavailable))
     }
 }
 
