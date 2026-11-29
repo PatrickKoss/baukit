@@ -809,7 +809,7 @@ pub use redis_namespace::validate_redis_key_namespace;
 mod duration_seconds {
     use std::time::Duration;
 
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer, ser::Error as _};
 
     pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Duration, D::Error>
     where
@@ -822,6 +822,11 @@ mod duration_seconds {
     where
         S: Serializer,
     {
+        if duration.subsec_nanos() != 0 {
+            return Err(S::Error::custom(format!(
+                "{duration:?} has a fraction of a second, but this field reads whole seconds"
+            )));
+        }
         serializer.serialize_u64(duration.as_secs())
     }
 }

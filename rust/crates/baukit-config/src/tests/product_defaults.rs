@@ -228,3 +228,39 @@ fn rate_limit_sections_helper() {
     assert_eq!(invitations.period, std::time::Duration::from_secs(3600));
     assert_eq!(config.product.fail_mode, crate::RateLimitFailMode::Closed);
 }
+
+#[test]
+fn a_sub_second_period_default_is_a_load_error_not_a_zero() {
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(default)]
+    struct HalfSecond {
+        limit: crate::RateLimitScopeConfig,
+    }
+
+    impl Default for HalfSecond {
+        fn default() -> Self {
+            Self {
+                limit: crate::RateLimitScopeConfig {
+                    period: std::time::Duration::from_millis(500),
+                    ..crate::RateLimitScopeConfig::default()
+                },
+            }
+        }
+    }
+
+    impl Validate for HalfSecond {
+        fn validate(&self) -> Result<(), ValidationErrors> {
+            Ok(())
+        }
+    }
+
+    let error = loader("product_defaults_half_second")
+        .load::<HalfSecond>()
+        .expect_err("a period the field cannot read back");
+
+    assert!(
+        matches!(error, crate::LoadError::ProductDefaults(_)),
+        "{error}"
+    );
+    assert!(error.to_string().contains("whole seconds"), "{error}");
+}

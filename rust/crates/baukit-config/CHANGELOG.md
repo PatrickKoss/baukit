@@ -4,7 +4,7 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
-- `RateLimitScopeConfig` and `RateLimitFailMode` derive `Serialize`, so product config sections that embed them work with `load::<T>()` without a custom `serialize_with`. `period` serializes as whole seconds, the unit it is read in.
+- `RateLimitScopeConfig` and `RateLimitFailMode` derive `Serialize`, so product config sections that embed them work with `load::<T>()` without a custom `serialize_with`. `period` serializes as whole seconds, the unit it is read in, and a default with a fraction of a second fails `load` with `LoadError::ProductDefaults` instead of becoming 0.
 
 ## [0.33.0] - 2026-11-28
 
