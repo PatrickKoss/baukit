@@ -35,7 +35,7 @@ async fn overlapping_resource_grants_and_effective_policy_scopes_cannot_be_bypas
         calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let services = McpServices::new(Arc::new(IdentityTool))
-        .with_resources(catalog.clone())
+        .with_resources(Arc::<OverlappingCatalog>::clone(&catalog))
         .with_prompts(Arc::new(support::Recommendations::default()));
     let app = router(
         config.clone(),

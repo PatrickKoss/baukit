@@ -40,7 +40,7 @@ async fn bad_bearers_are_verified_at_most_once_per_ip_allowance() -> Result<(), 
     let calls = Arc::new(AtomicUsize::new(0));
     let verifier = CountingVerifier {
         inner: OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
-        calls: calls.clone(),
+        calls: Arc::clone(&calls),
     };
     let quota = Quota {
         requests: ALLOWANCE,

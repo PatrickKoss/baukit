@@ -75,7 +75,7 @@ fn represented_round_trip(key: &str, encoded: Value) -> Value {
     }
 }
 
-fn state_and_value<T>(field: &Option<Option<T>>) -> (&'static str, Option<Value>)
+fn state_and_value<T>(field: Option<&Option<T>>) -> (&'static str, Option<Value>)
 where
     T: Serialize,
 {
@@ -100,7 +100,7 @@ fn optional_wire_values_round_trip_through_double_option() {
             "language" => {
                 let payload: LanguagePayload =
                     serde_json::from_value(input).expect("language fixture should deserialize");
-                let (state, value) = state_and_value(&payload.language);
+                let (state, value) = state_and_value(payload.language.as_ref());
                 (
                     state,
                     value,
@@ -110,7 +110,7 @@ fn optional_wire_values_round_trip_through_double_option() {
             "theme_mode" => {
                 let payload: ThemeModePayload =
                     serde_json::from_value(input).expect("theme fixture should deserialize");
-                let (state, value) = state_and_value(&payload.theme_mode);
+                let (state, value) = state_and_value(payload.theme_mode.as_ref());
                 (
                     state,
                     value,
@@ -120,7 +120,7 @@ fn optional_wire_values_round_trip_through_double_option() {
             "game_layer_enabled" => {
                 let payload: GameLayerPayload =
                     serde_json::from_value(input).expect("game-layer fixture should deserialize");
-                let (state, value) = state_and_value(&payload.game_layer_enabled);
+                let (state, value) = state_and_value(payload.game_layer_enabled.as_ref());
                 (
                     state,
                     value,
@@ -130,7 +130,7 @@ fn optional_wire_values_round_trip_through_double_option() {
             "custom_color" => {
                 let payload: CustomColorPayload =
                     serde_json::from_value(input).expect("custom-color fixture should deserialize");
-                let (state, value) = state_and_value(&payload.custom_color);
+                let (state, value) = state_and_value(payload.custom_color.as_ref());
                 (
                     state,
                     value,

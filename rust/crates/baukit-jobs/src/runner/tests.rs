@@ -81,8 +81,8 @@ async fn shutdown_stops_claiming_and_drains_the_join_set() {
     let handler = Arc::new(BlockingHandler::default());
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
     let runner = WorkerRunner::new(
-        store.clone(),
-        handler.clone(),
+        Arc::<FakeStore>::clone(&store),
+        Arc::<BlockingHandler>::clone(&handler),
         WorkerConfig {
             concurrency: 2,
             poll_interval: Duration::from_millis(5),
@@ -115,8 +115,8 @@ async fn each_claim_uses_a_fresh_time_for_jobs_enqueued_during_the_poll_loop() {
     let handler = Arc::new(BlockingHandler::default());
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
     let runner = WorkerRunner::new(
-        store.clone(),
-        handler.clone(),
+        Arc::<FakeStore>::clone(&store),
+        Arc::<BlockingHandler>::clone(&handler),
         WorkerConfig {
             concurrency: 2,
             poll_interval: Duration::from_secs(60),
@@ -152,8 +152,12 @@ async fn every_claim_passes_the_handler_job_types() {
             ..fake_job(99)
         });
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(RetryAfterHandler), test_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(RetryAfterHandler),
+        test_config(),
+    )
+    .expect("valid runner");
     let task = tokio::spawn(runner.run(shutdown.clone()));
     tokio::time::timeout(Duration::from_secs(1), store.transition.notified())
         .await
@@ -176,7 +180,7 @@ async fn timeout_records_a_retry_and_runner_poll_honors_cancellation() {
     let timeout_store = Arc::new(FakeStore::with_jobs(1));
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
     let runner = WorkerRunner::new(
-        timeout_store.clone(),
+        Arc::<FakeStore>::clone(&timeout_store),
         Arc::new(PendingHandler),
         WorkerConfig {
             job_timeout: Duration::from_millis(10),
@@ -197,7 +201,7 @@ async fn timeout_records_a_retry_and_runner_poll_honors_cancellation() {
     cancel_store.cancel_requested.store(true, Ordering::SeqCst);
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
     let runner = WorkerRunner::new(
-        cancel_store.clone(),
+        Arc::<FakeStore>::clone(&cancel_store),
         Arc::new(PendingHandler),
         WorkerConfig {
             job_timeout: Duration::from_secs(1),
@@ -238,7 +242,7 @@ async fn provider_retry_delay_is_capped_at_retry_max() {
 async fn recorded_retry_delay(config: WorkerConfig) -> Option<SignedDuration> {
     let store = Arc::new(FakeStore::with_jobs(0));
     process_claimed_job(
-        attempt_context(store.clone(), Arc::new(RetryAfterHandler), config),
+        attempt_context(Arc::clone(&store), Arc::new(RetryAfterHandler), config),
         fake_job(0),
     )
     .await
@@ -254,7 +258,7 @@ async fn handler_owned_transactional_completion_is_not_completed_twice() {
     let store = Arc::new(FakeStore::with_jobs(0));
     process_claimed_job(
         attempt_context(
-            store.clone(),
+            Arc::clone(&store),
             Arc::new(TransactionalCompletionHandler),
             test_config(),
         ),
@@ -272,7 +276,11 @@ async fn a_pending_cancellation_query_does_not_stop_the_handler() {
     store.block_cancellation_poll.store(true, Ordering::SeqCst);
     let handler = Arc::new(BlockingHandler::default());
     let task = tokio::spawn(process_claimed_job(
-        attempt_context(store.clone(), handler.clone(), test_config()),
+        attempt_context(
+            Arc::clone(&store),
+            Arc::<BlockingHandler>::clone(&handler),
+            test_config(),
+        ),
         fake_job(0),
     ));
     tokio::time::timeout(
@@ -299,8 +307,8 @@ async fn a_pending_cancellation_query_does_not_stop_the_timeout() {
     let handler = Arc::new(BlockingHandler::default());
     let task = tokio::spawn(process_claimed_job(
         attempt_context(
-            store.clone(),
-            handler.clone(),
+            Arc::clone(&store),
+            Arc::<BlockingHandler>::clone(&handler),
             WorkerConfig {
                 job_timeout: Duration::from_millis(20),
                 ..test_config()

@@ -13,7 +13,7 @@ fn apply_outcome(state: &TargetState, operation: &mut Operation) {
     match &operation.outcome {
         DataSubjectOutcome::Completed { categories } => {
             resource.status = OperationStatus::Completed;
-            resource.categories = categories.clone();
+            resource.categories.clone_from(categories);
         }
         DataSubjectOutcome::NotFound => resource.status = OperationStatus::NotFound,
         DataSubjectOutcome::Restricted {
@@ -21,8 +21,8 @@ fn apply_outcome(state: &TargetState, operation: &mut Operation) {
             restrictions,
         } => {
             resource.status = OperationStatus::Restricted;
-            resource.categories = categories.clone();
-            resource.restrictions = restrictions.clone();
+            resource.categories.clone_from(categories);
+            resource.restrictions.clone_from(restrictions);
         }
         DataSubjectOutcome::Failed { code } => {
             resource.status = OperationStatus::Failed;

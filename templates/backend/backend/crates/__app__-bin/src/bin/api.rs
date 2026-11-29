@@ -126,7 +126,7 @@ impl Backend {
             erasure_service.store().clone(),
         )));
         let verifier = auth_verifier(&config.product.auth, config.startup.budget).await?;
-        let auth = AuthState::from_shared(verifier{% if context.mcp %}.clone(){% endif %});
+        let auth = AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %});
         let api_state = ApiState {
             items: item_service.clone(),
             users,

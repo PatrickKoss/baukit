@@ -81,8 +81,8 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
 {% if context.auth_enabled %}    config.http.cors_allowed_origins = vec![WEB_ORIGIN.to_owned()];
 {% endif %}{% if context.platform %}    config.product.platform.hub_issuer = Some(HUB.to_owned());
     config.product.platform.jwks_url = Some(format!("{HUB}/keys"));
-    config.product.platform.product_id = "composed_fixture".to_owned();
-    config.product.platform.source_app = "identity_hub".to_owned();
+    "composed_fixture".clone_into(&mut config.product.platform.product_id);
+    "identity_hub".clone_into(&mut config.product.platform.source_app);
     config.product.platform.receiver_secret =
         Some(Secret::new("composed-receiver-secret".to_owned()));
     config.product.platform_hub.ticket_url = Some(format!("{HUB}/tickets"));
@@ -110,11 +110,11 @@ pub async fn compose_with(
 ) -> Result<Composed, Box<dyn Error>> {
     let mut config = config(quota);
     config.product.auth.issuer = issuer.issuer().to_owned();
-    config.product.auth.audience = AUDIENCE.to_owned();
+    AUDIENCE.clone_into(&mut config.product.auth.audience);
 {% if context.auth_oidc %}    config.product.auth.browser_session.enabled = true;
 {% endif %}{% if context.mcp and context.auth_oidc %}    config.product.mcp.enabled = true;
     config.product.mcp.issuer = issuer.issuer().to_owned();
-    config.product.mcp.resource_url = "http://localhost/mcp".to_owned();
+    "http://localhost/mcp".clone_into(&mut config.product.mcp.resource_url);
     config.product.mcp.allowed_hosts = vec!["localhost".to_owned()];
 {% endif %}    let pool = sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?;
     let erasure = match erasure {
@@ -128,10 +128,10 @@ pub async fn compose_with(
         api_state: ApiState {
             items,
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
-            auth: AuthState::from_shared(verifier.clone()),
+            auth: AuthState::from_shared(Arc::clone(&verifier)),
             erasure,
         },
-        auth: AuthState::from_shared(verifier{% if context.mcp %}.clone(){% endif %}),
+        auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %}),
 {% if context.mcp %}        verifier,
 {% endif %}        rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
     };

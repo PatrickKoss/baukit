@@ -171,10 +171,18 @@ pub struct TelemetryResourceConfig {
 impl Validate for TelemetryResourceConfig {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut errors = Vec::new();
-        validate_optional_text(&self.service_name, "service_name", &mut errors);
-        validate_optional_text(&self.service_version, "service_version", &mut errors);
-        validate_optional_text(&self.service_commit, "service_commit", &mut errors);
-        validate_optional_text(&self.product, "product", &mut errors);
+        validate_optional_text(self.service_name.as_deref(), "service_name", &mut errors);
+        validate_optional_text(
+            self.service_version.as_deref(),
+            "service_version",
+            &mut errors,
+        );
+        validate_optional_text(
+            self.service_commit.as_deref(),
+            "service_commit",
+            &mut errors,
+        );
+        validate_optional_text(self.product.as_deref(), "product", &mut errors);
         validation_result(errors)
     }
 }
@@ -207,7 +215,7 @@ impl Default for TelemetryConfig {
 impl Validate for TelemetryConfig {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut errors = Vec::new();
-        validate_optional_text(&self.otlp_endpoint, "otlp_endpoint", &mut errors);
+        validate_optional_text(self.otlp_endpoint.as_deref(), "otlp_endpoint", &mut errors);
         if !self.trace_sampling_ratio.is_finite()
             || !(0.0..=1.0).contains(&self.trace_sampling_ratio)
         {
@@ -782,8 +790,8 @@ where
     }
 }
 
-fn validate_optional_text(value: &Option<String>, path: &str, errors: &mut Vec<ValidationError>) {
-    if value.as_ref().is_some_and(|value| value.trim().is_empty()) {
+fn validate_optional_text(value: Option<&str>, path: &str, errors: &mut Vec<ValidationError>) {
+    if value.is_some_and(|value| value.trim().is_empty()) {
         errors.push(ValidationError::new(path, "must not be empty when set"));
     }
 }

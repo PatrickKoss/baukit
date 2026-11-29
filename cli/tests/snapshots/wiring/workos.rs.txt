@@ -125,7 +125,7 @@ impl Backend {
             erasure_service.store().clone(),
         )));
         let verifier = auth_verifier(&config.product.auth, config.startup.budget).await?;
-        let auth = AuthState::from_shared(verifier.clone());
+        let auth = AuthState::from_shared(Arc::clone(&verifier));
         let api_state = ApiState {
             items: item_service.clone(),
             users,
@@ -382,7 +382,7 @@ async fn mcp_caller_verifier(
         )
         .await;
     }
-    Ok(deps.verifier.clone())
+    Ok(Arc::clone(&deps.verifier))
 }
 ===== src/rate_limits.rs =====
 use std::{error::Error, time::Duration};
@@ -1294,7 +1294,7 @@ pub fn identity_erasure(
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
-        deleter.clone(),
+        Arc::clone(&deleter),
     );
     let service = baukit_erasure::ErasureService::new(
         store,

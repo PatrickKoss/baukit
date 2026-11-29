@@ -169,7 +169,7 @@ async fn mcp_caller_verifier(
         )
         .await;
     }
-    Ok(deps.verifier.clone())
+    Ok(Arc::clone(&deps.verifier))
 }
 {% endif %}{% else %}
 /// Builds the public API with every layer the binary serves.

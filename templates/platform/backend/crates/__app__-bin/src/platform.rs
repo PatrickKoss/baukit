@@ -45,9 +45,10 @@ pub fn compose_with(
 ) -> Result<PlatformServices, Box<dyn std::error::Error>> {
     let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
     let inbox = Arc::new(PostgresPlatformInbox::new(pool));
-    let entitlements = config
-        .platform
-        .entitlements(cache.clone(), source.clone())?;
+    let entitlements = config.platform.entitlements(
+        Arc::<PostgresEntitlementCache>::clone(&cache),
+        source.clone(),
+    )?;
     let handler: Arc<dyn PlatformEventHandler> = Arc::new(ProductPlatformHandler(events));
     let handler = if let Some(source) = source {
         Arc::new(EntitlementEventHandler::new(

@@ -165,7 +165,7 @@ async fn batching_preserves_request_order_and_maps_receipts_to_their_tickets()
         Router::new()
             .route("/push/send", post(tickets_for_every_token))
             .route("/push/getReceipts", post(recorded_receipts))
-            .with_state(recorded.clone()),
+            .with_state(Arc::clone(&recorded)),
     )
     .await;
 
@@ -254,7 +254,7 @@ async fn receipt_requests_are_skipped_when_every_ticket_failed()
         Router::new()
             .route("/push/send", post(send))
             .route("/push/getReceipts", post(receipts))
-            .with_state(receipt_calls.clone()),
+            .with_state(Arc::clone(&receipt_calls)),
     )
     .await;
 
@@ -296,7 +296,7 @@ async fn receipt_requests_include_only_successful_ticket_ids()
         Router::new()
             .route("/push/send", post(send))
             .route("/push/getReceipts", post(receipts))
-            .with_state(receipt_requests.clone()),
+            .with_state(Arc::clone(&receipt_requests)),
     )
     .await;
 
@@ -432,7 +432,7 @@ async fn deferred_receipts_split_at_expos_request_limit() -> Result<(), Box<dyn 
     let server = start(
         Router::new()
             .route("/push/getReceipts", post(recorded_receipts))
-            .with_state(recorded.clone()),
+            .with_state(Arc::clone(&recorded)),
     )
     .await;
     let mut tickets = (0..MAX_RECEIPT_BATCH_SIZE)

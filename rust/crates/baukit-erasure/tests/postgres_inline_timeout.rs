@@ -118,7 +118,7 @@ async fn inline_provider_call_holds_no_connection_and_keeps_workers_off_the_job(
     let service = ErasureService::new(
         store.clone(),
         IdentityRetention::Delete {
-            deleter: deleter.clone(),
+            deleter: Arc::<ProbingDeleter>::clone(&deleter),
             provider_id: "test".into(),
             inline_timeout: Duration::from_secs(5),
             max_attempts: 2,

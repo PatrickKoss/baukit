@@ -259,7 +259,7 @@ impl Fixture {
             erasure.clone(),
         );
         if exports {
-            config = config.with_export(product.clone());
+            config = config.with_export(Arc::<Product>::clone(&product));
         }
         config.max_attempts = 2;
         configure(&mut config);
@@ -406,7 +406,7 @@ impl Fixture {
         self.run_handler_until(
             Arc::new(DataSubjectHandler::new(
                 self.store.clone(),
-                self.product.clone(),
+                Arc::<Product>::clone(&self.product),
             )),
             || async {
                 let pending: i64 = sqlx::query_scalar(
@@ -424,7 +424,7 @@ impl Fixture {
         self.run_handler_until(
             Arc::new(DataSubjectHandler::new(
                 self.store.clone(),
-                self.product.clone(),
+                Arc::<Product>::clone(&self.product),
             )),
             || async {
                 let status: String =
@@ -449,7 +449,7 @@ impl Fixture {
     }
 
     pub async fn run_local_erasure(&self, id: Uuid) -> Result<(), Box<dyn Error>> {
-        self.run_handler_until(Arc::new(DataSubjectHandler::new(self.store.clone(), self.product.clone())), || async {
+        self.run_handler_until(Arc::new(DataSubjectHandler::new(self.store.clone(), Arc::<Product>::clone(&self.product))), || async {
             let remaining: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM job_outbox WHERE job_type = $1 AND idempotency_key = $2)")
                 .bind(ERASURE_JOB_TYPE).bind(id.to_string()).fetch_one(&self.pool).await?;
             Ok(!remaining)
@@ -461,7 +461,7 @@ impl Fixture {
             Arc::new(baukit_erasure::IdentityDeletionHandler::new(
                 self.erasure.store().clone(),
                 "fixture".into(),
-                self.deleter.clone(),
+                Arc::<FakeIdentityAccountDeleter>::clone(&self.deleter),
             )),
             || async {
                 let remaining: bool = sqlx::query_scalar(
@@ -596,7 +596,7 @@ fn identity_retention(
 ) -> IdentityRetention {
     if delete_identity {
         IdentityRetention::Delete {
-            deleter: deleter.clone(),
+            deleter: Arc::<FakeIdentityAccountDeleter>::clone(deleter),
             provider_id: "fixture".into(),
             inline_timeout: Duration::from_secs(1),
             max_attempts: 2,
@@ -629,12 +629,9 @@ async fn fixture_router(
     let session_routes = Router::new()
         .route("/session", get(session))
         .with_state(erasure.clone());
-    let router = authenticated_routes(store.clone(), product.clone())
+    let router = authenticated_routes(store.clone(), Arc::<Product>::clone(product))
         .merge(session_routes)
-        .layer(middleware::from_fn_with_state(
-            auth.clone(),
-            establish_principal,
-        ))
+        .layer(middleware::from_fn_with_state(auth, establish_principal))
         .merge(discovery_routes(store.clone()));
     let router = baukit_http::layers(router, baukit_http::HttpOptions::default());
     Ok((router, api_token))
@@ -739,7 +736,7 @@ impl baukit_test::DataSubjectConformanceAdapter for Fixture {
 
     async fn run_pending_work(&mut self) -> Result<(), Self::Error> {
         self.run_handler_until(
-            Arc::new(DataSubjectHandler::new(self.store.clone(), self.product.clone())),
+            Arc::new(DataSubjectHandler::new(self.store.clone(), Arc::<Product>::clone(&self.product))),
             || async {
                 let pending: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM data_subject_operations WHERE status = 'pending')")
                     .fetch_one(&self.pool).await?;

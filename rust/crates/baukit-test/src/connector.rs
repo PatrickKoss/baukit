@@ -115,7 +115,7 @@ pub type FakeConnectorResponse = Result<ConnectorPage<Value>, ConnectorError>;
 #[derive(Clone)]
 pub struct FakeConnector {
     provider_id: Arc<str>,
-    secret: Arc<Vec<u8>>,
+    secret: Arc<[u8]>,
     scenario: FakeConnectorScenario,
     calls: Arc<AtomicUsize>,
     scripted: Arc<Mutex<VecDeque<FakeConnectorResponse>>>,
@@ -126,7 +126,7 @@ impl FakeConnector {
     pub fn new(provider_id: impl Into<String>, scenario: FakeConnectorScenario) -> Self {
         Self {
             provider_id: Arc::from(provider_id.into()),
-            secret: Arc::new(Vec::new()),
+            secret: Arc::from([]),
             scenario,
             calls: Arc::new(AtomicUsize::new(0)),
             scripted: Arc::new(Mutex::new(VecDeque::new())),
@@ -145,14 +145,14 @@ impl FakeConnector {
         secret: impl Into<Vec<u8>>,
     ) -> Self {
         Self {
-            secret: Arc::new(secret.into()),
+            secret: Arc::from(secret.into()),
             ..Self::new(provider_id, scenario)
         }
     }
 
     /// Returns the signature a valid delivery of `body` carries.
     pub fn sign(&self, body: &[u8]) -> String {
-        let mut material = self.secret.as_ref().clone();
+        let mut material = self.secret.to_vec();
         material.extend_from_slice(body);
         let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in material {

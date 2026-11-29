@@ -236,7 +236,7 @@ async fn concurrent_accepted_posts(
             &["concurrent-key-001"],
             &request_body(&[" ERASE@EXAMPLE.INVALID "]),
         )?;
-        let barrier = barrier.clone();
+        let barrier = Arc::clone(&barrier);
         tasks.push(tokio::spawn(async move {
             barrier.wait().await;
             let response = router.oneshot(request).await?;
@@ -664,7 +664,7 @@ async fn delete_retention_queues_existing_identity_worker_and_keeps_sessions_fen
         Arc::new(baukit_erasure::IdentityDeletionHandler::new(
             f.erasure.store().clone(),
             "fixture".into(),
-            f.deleter.clone(),
+            Arc::<baukit_test::FakeIdentityAccountDeleter>::clone(&f.deleter),
         )),
         || async {
             let state: String =

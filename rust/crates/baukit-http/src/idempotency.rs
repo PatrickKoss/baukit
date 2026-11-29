@@ -264,7 +264,7 @@ impl IdempotencyError {
         }
     }
 
-    const fn message(&self) -> &'static str {
+    const fn message(self) -> &'static str {
         match self {
             Self::Required => "Idempotency-Key is required",
             Self::Invalid(_) => "Idempotency-Key is not a valid key for this route",
@@ -273,7 +273,7 @@ impl IdempotencyError {
         }
     }
 
-    fn details(&self) -> BTreeMap<String, Value> {
+    fn details(self) -> BTreeMap<String, Value> {
         match self {
             Self::Invalid(reason) => {
                 BTreeMap::from([(REASON_DETAIL.to_owned(), Value::from(reason.reason()))])

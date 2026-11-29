@@ -290,7 +290,7 @@ async fn retained_identity_concurrent_same_key_returns_the_same_completed_receip
     let mut tasks = Vec::new();
     for _ in 0..8 {
         let service = service.clone();
-        let barrier = barrier.clone();
+        let barrier = Arc::clone(&barrier);
         tasks.push(tokio::spawn(async move {
             barrier.wait().await;
             service
@@ -384,7 +384,7 @@ async fn concurrent_same_key_only_erases_once() -> Result<(), Box<dyn Error>> {
     let mut tasks = Vec::new();
     for _ in 0..8 {
         let service = service.clone();
-        let barrier = barrier.clone();
+        let barrier = Arc::clone(&barrier);
         tasks.push(tokio::spawn(async move {
             barrier.wait().await;
             service
@@ -468,7 +468,7 @@ async fn worker_retries_completes_and_removes_subject_payload() -> Result<(), Bo
     );
     run_until(
         store.clone(),
-        fake.clone(),
+        Arc::clone(&fake),
         "alice",
         pending.operation_id,
         ErasureState::Completed,
@@ -500,7 +500,7 @@ async fn permanent_and_exhausted_failures_remain_rerunnable() -> Result<(), Box<
             .await?;
         run_until(
             store.clone(),
-            fake.clone(),
+            Arc::clone(&fake),
             "alice",
             pending.operation_id,
             ErasureState::Failed,
@@ -529,7 +529,7 @@ async fn permanent_and_exhausted_failures_remain_rerunnable() -> Result<(), Box<
         sqlx::query("UPDATE job_outbox SET status = 'pending', attempts = 0, failure_reason = NULL, run_after = now()").execute(&pool).await?;
         run_until(
             store,
-            restored_fake.clone(),
+            Arc::clone(&restored_fake),
             "alice",
             pending.operation_id,
             ErasureState::Completed,
@@ -593,7 +593,7 @@ async fn inline_completion_database_failure_returns_durable_acceptance()
         .await?;
     run_until(
         store,
-        fake.clone(),
+        Arc::clone(&fake),
         "alice",
         pending.operation_id,
         ErasureState::Completed,
@@ -883,7 +883,7 @@ async fn worker_fails_the_operation_of_a_legacy_invalid_subject() -> Result<(), 
         .await?;
     run_until(
         store,
-        fake.clone(),
+        Arc::clone(&fake),
         "alice",
         pending.operation_id,
         ErasureState::Failed,
@@ -911,7 +911,7 @@ async fn worker_dead_letters_a_payload_without_operation_id() -> Result<(), Box<
         Arc::new(IdentityDeletionHandler::new(
             store,
             "test".into(),
-            fake.clone(),
+            Arc::<FakeIdentityAccountDeleter>::clone(&fake),
         )),
         WorkerConfig {
             poll_interval: Duration::from_millis(10),

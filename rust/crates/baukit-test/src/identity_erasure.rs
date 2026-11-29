@@ -173,7 +173,10 @@ pub async fn check_identity_erasure_conformance<A: IdentityErasureAdapter>(
     )?;
     let fake = Arc::new(FakeIdentityAccountDeleter::default());
     fake.push_outcome(Err(IdentityDeletionError::Retryable));
-    adapter.seed(subject, fake.clone()).await.map_err(failed)?;
+    adapter
+        .seed(subject, Arc::clone(&fake))
+        .await
+        .map_err(failed)?;
     let seeded = adapter.snapshot(subject).await.map_err(failed)?;
     require(
         seeded.product_rows > 0 && !seeded.fenced,
@@ -238,17 +241,14 @@ async fn check_pending_phase<A: IdentityErasureAdapter>(
 }
 
 async fn check_completion_phase<A: IdentityErasureAdapter>(
-    adapter: &mut A,
+    adapter: &A,
     routes: &IdentityErasureRoutes,
     subject: &str,
     fake: &FakeIdentityAccountDeleter,
     key: &str,
     operation: Uuid,
 ) -> Result<(), IdentityErasureConformanceError> {
-    let client = Client {
-        adapter: &*adapter,
-        routes,
-    };
+    let client = Client { adapter, routes };
     adapter.run_worker().await.map_err(failed)?;
     let completed = client.status(subject, operation).await?;
     require(

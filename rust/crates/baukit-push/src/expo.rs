@@ -594,9 +594,9 @@ mod guarded_transport_tests {
             .route(
                 "/push/send",
                 post({
-                    let sends = sends.clone();
+                    let sends = Arc::clone(&sends);
                     move |Json(messages): Json<Vec<Value>>| {
-                        let sends = sends.clone();
+                        let sends = Arc::clone(&sends);
                         async move {
                             assert_eq!(messages.len(), 1, "configured batch size");
                             let id = sends.fetch_add(1, Ordering::SeqCst);
@@ -608,11 +608,11 @@ mod guarded_transport_tests {
             .route(
                 "/push/getReceipts",
                 post({
-                    let ready = ready.clone();
-                    let receipt_requests = receipt_requests.clone();
+                    let ready = Arc::clone(&ready);
+                    let receipt_requests = Arc::clone(&receipt_requests);
                     move |Json(request): Json<Value>| {
-                        let ready = ready.clone();
-                        let receipt_requests = receipt_requests.clone();
+                        let ready = Arc::clone(&ready);
+                        let receipt_requests = Arc::clone(&receipt_requests);
                         async move {
                             receipt_requests.fetch_add(1, Ordering::SeqCst);
                             if !ready.load(Ordering::SeqCst) {

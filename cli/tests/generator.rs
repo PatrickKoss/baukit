@@ -2941,7 +2941,7 @@ fn generated_agent_guidance_links_agents_md_to_claude_md() -> anyhow::Result<()>
         "<!-- baukit:agent-rules:start -->\n{rules}<!-- baukit:agent-rules:end -->\n"
     )));
     let report = baukit_cli::check::run_check(&baukit_cli::check::CheckRequest {
-        root: root.clone(),
+        root,
         rules: vec!["agent-docs".to_owned()],
         options: baukit_cli::check::CheckOptions::default(),
     })?;

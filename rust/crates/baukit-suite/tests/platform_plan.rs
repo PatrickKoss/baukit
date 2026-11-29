@@ -255,7 +255,7 @@ async fn require_feature_separates_identity_lock_and_outage() {
 #[tokio::test]
 async fn hub_refresh_passes_the_billing_claim_through_and_caches_the_grant() {
     let tickets = Arc::new(ScriptedTickets::default());
-    let plan = hub_plan(tickets.clone());
+    let plan = hub_plan(Arc::clone(&tickets));
     tickets.answer(Ok(sign(&claims(
         &["eigenruhe.custom_programs"],
         4,
@@ -283,7 +283,7 @@ async fn hub_refresh_passes_the_billing_claim_through_and_caches_the_grant() {
 #[tokio::test]
 async fn hub_refresh_without_a_claim_or_entitlement() {
     let tickets = Arc::new(ScriptedTickets::default());
-    let plan = hub_plan(tickets.clone());
+    let plan = hub_plan(Arc::clone(&tickets));
     tickets.answer(Ok(sign(&claims(&[], 2, None))));
     assert_eq!(plan.refresh(SUBJECT).await.expect("free").billing, None);
     tickets.answer(Err(EntitlementSourceError::NoEntitlements));
@@ -295,7 +295,7 @@ async fn hub_refresh_without_a_claim_or_entitlement() {
 #[tokio::test]
 async fn a_refresh_that_says_free_replaces_the_cached_paid_plan() {
     let tickets = Arc::new(ScriptedTickets::default());
-    let plan = hub_plan(tickets.clone());
+    let plan = hub_plan(Arc::clone(&tickets));
     tickets.answer(Ok(sign(&claims(&["eigenruhe.custom_programs"], 4, None))));
     plan.refresh(SUBJECT).await.expect("paid");
     tickets.answer(Err(EntitlementSourceError::NoEntitlements));
@@ -314,7 +314,7 @@ async fn a_refresh_that_says_free_replaces_the_cached_paid_plan() {
 #[tokio::test]
 async fn hub_refresh_rejects_bad_tickets_as_unavailable() {
     let tickets = Arc::new(ScriptedTickets::default());
-    let plan = hub_plan(tickets.clone());
+    let plan = hub_plan(Arc::clone(&tickets));
     let mut other = claims(&["eigenruhe.studio"], 1, None);
     other["sub"] = json!("suite-test|mallory");
     for answer in [
@@ -392,7 +392,7 @@ async fn call(
 #[tokio::test]
 async fn router_serves_the_plan_and_wallet() {
     let plan: Arc<dyn AccountPlan> = Arc::new(standalone(&["eigenruhe.nachtruhe"]));
-    let (status, _, body) = call(plan.clone(), "/me/entitlement", Some(SUBJECT)).await;
+    let (status, _, body) = call(Arc::clone(&plan), "/me/entitlement", Some(SUBJECT)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["mode"], "standalone");
     assert_eq!(body["features"], json!(["eigenruhe.nachtruhe"]));
@@ -407,20 +407,20 @@ async fn router_serves_the_plan_and_wallet() {
 #[tokio::test]
 async fn hub_entitlement_route_serves_fresh_billing_on_every_read() {
     let tickets = Arc::new(ScriptedTickets::default());
-    let plan: Arc<dyn AccountPlan> = Arc::new(hub_plan(tickets.clone()));
+    let plan: Arc<dyn AccountPlan> = Arc::new(hub_plan(Arc::clone(&tickets)));
     tickets.answer(Ok(sign(&claims(
         &[],
         1,
         Some(json!({"channel":"web","manageUrl":PLANS_URL})),
     ))));
-    let (status, _, body) = call(plan.clone(), "/me/entitlement", Some(SUBJECT)).await;
+    let (status, _, body) = call(Arc::clone(&plan), "/me/entitlement", Some(SUBJECT)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body["billing"],
         json!({"channel":"web","manageUrl":PLANS_URL})
     );
     tickets.answer(Ok(sign(&claims(&[], 2, Some(json!({"channel":"family"}))))));
-    let (_, _, body) = call(plan.clone(), "/me/entitlement", Some(SUBJECT)).await;
+    let (_, _, body) = call(Arc::clone(&plan), "/me/entitlement", Some(SUBJECT)).await;
     assert_eq!(body["billing"], json!({"channel":"family"}));
     assert_eq!(body["revision"], 2);
     assert_eq!(tickets.calls.load(Ordering::SeqCst), 2);
@@ -434,7 +434,7 @@ async fn hub_entitlement_route_serves_fresh_billing_on_every_read() {
 async fn router_uses_one_set_of_error_codes() {
     let plan: Arc<dyn AccountPlan> = Arc::new(standalone(&[]));
     for path in ["/me/entitlement", "/me/credits"] {
-        let (status, retry, body) = call(plan.clone(), path, None).await;
+        let (status, retry, body) = call(Arc::clone(&plan), path, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(retry, None);
         assert_eq!(body["error"]["code"], "suite_identity_missing");
@@ -444,7 +444,7 @@ async fn router_uses_one_set_of_error_codes() {
         ("/me/entitlement", "entitlements_unavailable"),
         ("/me/credits", "credits_unavailable"),
     ] {
-        let (status, retry, body) = call(hub.clone(), path, Some(SUBJECT)).await;
+        let (status, retry, body) = call(Arc::clone(&hub), path, Some(SUBJECT)).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(retry.as_deref(), Some("5"));
         assert_eq!(body["error"]["code"], code);

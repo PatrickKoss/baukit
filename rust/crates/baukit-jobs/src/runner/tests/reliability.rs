@@ -102,8 +102,12 @@ fn store_queries(store: &FakeStore) -> usize {
 async fn an_idle_runner_issues_less_than_one_query_per_second_after_thirty_seconds() {
     let store = Arc::new(FakeStore::with_jobs(0));
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(PendingHandler), idle_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(PendingHandler),
+        idle_config(),
+    )
+    .expect("valid runner");
     let task = tokio::spawn(runner.run(shutdown.clone()));
     tokio::time::sleep(Duration::from_secs(30)).await;
     let before = store_queries(&store);
@@ -120,9 +124,13 @@ async fn a_wakeup_claims_without_waiting_for_the_idle_delay() {
     let handler = Arc::new(BlockingHandler::default());
     let wakeup = JobWakeup::new();
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
-    let runner = WorkerRunner::new(store.clone(), handler.clone(), idle_config())
-        .expect("valid runner")
-        .with_wakeup(wakeup.clone());
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::<BlockingHandler>::clone(&handler),
+        idle_config(),
+    )
+    .expect("valid runner")
+    .with_wakeup(wakeup.clone());
     let task = tokio::spawn(runner.run(shutdown.clone()));
     tokio::time::sleep(Duration::from_secs(30)).await;
     lock(&store.jobs).push_back(fake_job(1));
@@ -145,7 +153,7 @@ async fn max_per_key_reaches_every_claim() {
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
     let limit = NonZeroU32::new(2);
     let runner = WorkerRunner::new(
-        store.clone(),
+        Arc::<FakeStore>::clone(&store),
         Arc::new(PendingHandler),
         WorkerConfig {
             max_per_key: limit,
@@ -201,7 +209,7 @@ async fn a_terminally_failed_recurring_slot_enqueues_the_next_slot() {
     });
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
     let runner = WorkerRunner::new(
-        store.clone(),
+        Arc::<FakeStore>::clone(&store),
         Arc::new(FailingRecurringHandler),
         test_config(),
     )

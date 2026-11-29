@@ -435,7 +435,7 @@ impl ServerHandler for ProductServer {
         let mut config = ServerConfig::new(capabilities)
             .with_server_info(self.0.server_info.clone())
             .with_protocol_version(ProtocolVersion::V_2026_07_28);
-        config.instructions = self.0.instructions.clone();
+        config.instructions.clone_from(&self.0.instructions);
         config
     }
 

@@ -334,7 +334,8 @@ async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<
         ),
         (Arc::new(NarrowApiTokenScopes), true),
     ] {
-        let app = api_token_tools_app(&config, verifier.clone(), policy).await?;
+        let app =
+            api_token_tools_app(&config, Arc::<ApiTokenVerifier>::clone(&verifier), policy).await?;
         assert_api_token_policy(&app, &issued.secret, &owner, narrowed).await?;
     }
 
@@ -364,7 +365,7 @@ async fn api_tokens_are_rechecked_for_revocation_and_expiry_on_every_request()
     let config = config(&issuer);
     for revoked in [true, false] {
         let store = Arc::new(InMemoryApiTokenStore::new());
-        let tokens = ApiTokenService::new(store.clone());
+        let tokens = ApiTokenService::new(Arc::<InMemoryApiTokenStore>::clone(&store));
         let issued = tokens
             .issue(
                 API_TOKEN_OWNER.parse()?,
@@ -854,8 +855,8 @@ async fn scope_denials_record_the_http_status_before_dispatch() -> Result<(), Bo
     let catalog = Arc::new(support::Catalog::default());
     let prompts = Arc::new(support::Recommendations::default());
     let services = McpServices::new(Arc::new(IdentityTool))
-        .with_resources(catalog.clone())
-        .with_prompts(prompts.clone());
+        .with_resources(Arc::<support::Catalog>::clone(&catalog))
+        .with_prompts(Arc::<support::Recommendations>::clone(&prompts));
     let app = router(
         config.clone(),
         verifier(&config).await?,

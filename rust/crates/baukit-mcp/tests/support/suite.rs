@@ -117,8 +117,8 @@ async fn suite_tool_rejects_unmapped_uuid_subjects_without_reading_links()
     let subject = Uuid::from_u128(101);
     let links = reader(vec![test_link(subject, Uuid::from_u128(1))]);
     let owners = owners(&[]);
-    let services =
-        McpServices::new(Arc::new(IdentityTool)).with_suite_links(links.clone(), owners.clone());
+    let services = McpServices::new(Arc::new(IdentityTool))
+        .with_suite_links(Arc::<Links>::clone(&links), Arc::<Owners>::clone(&owners));
     let app = router(
         config.clone(),
         verifier(&config).await?,
@@ -155,7 +155,7 @@ async fn suite_tool_rejects_unmapped_uuid_subjects_without_reading_links()
     assert!(links.owners.lock().expect("owners").is_empty());
     assert_eq!(owners.principals.lock().expect("principals").len(), 1);
 
-    let tool = SuiteLinksTool::new(links.clone(), owners);
+    let tool = SuiteLinksTool::new(Arc::<Links>::clone(&links), owners);
     let rewritten = Principal::new("unmapped-subject").with_subject(subject.to_string());
     let error = tool
         .call(
@@ -230,7 +230,8 @@ async fn suite_tool_uses_api_token_grants_and_resolves_the_product_owner()
             tokens.clone(),
             verifier(&config).await?,
         )),
-        McpServices::new(Arc::new(IdentityTool)).with_suite_links(links.clone(), owners.clone()),
+        McpServices::new(Arc::new(IdentityTool))
+            .with_suite_links(Arc::<Links>::clone(&links), Arc::<Owners>::clone(&owners)),
         Arc::new(InMemoryRateLimitStore::default()),
         Arc::new(JwtOnlyPolicy),
     )
@@ -308,7 +309,7 @@ async fn suite_tool_preserves_safe_resolver_errors_and_cancels_pending_lookups()
 -> Result<(), Box<dyn Error>> {
     let links = reader(Vec::new());
     let principal = Principal::new("idp-subject");
-    let tool = SuiteLinksTool::new(links.clone(), Arc::new(UnavailableOwners));
+    let tool = SuiteLinksTool::new(Arc::<Links>::clone(&links), Arc::new(UnavailableOwners));
     let error = tool
         .call(
             &principal,
@@ -322,7 +323,10 @@ async fn suite_tool_preserves_safe_resolver_errors_and_cancels_pending_lookups()
     assert_eq!(error.message, "Account lookup unavailable");
 
     let owners = Arc::new(PendingOwners(Default::default()));
-    let tool = SuiteLinksTool::new(links.clone(), owners.clone());
+    let tool = SuiteLinksTool::new(
+        Arc::<Links>::clone(&links),
+        Arc::<PendingOwners>::clone(&owners),
+    );
     let cancellation = CancellationToken::new();
     let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(
@@ -406,8 +410,8 @@ async fn suite_tool_enforces_mcp_scope_and_uses_only_the_verified_owner()
     let subject = Uuid::from_u128(101).to_string();
     let other_subject = Uuid::from_u128(102).to_string();
     let owners = owners(&[(&subject, owner), (&other_subject, other)]);
-    let services =
-        McpServices::new(Arc::new(IdentityTool)).with_suite_links(links.clone(), owners.clone());
+    let services = McpServices::new(Arc::new(IdentityTool))
+        .with_suite_links(Arc::<Links>::clone(&links), Arc::<Owners>::clone(&owners));
     let schema = baukit_mcp::service_schema(&services)?;
     assert_eq!(
         schema["tools"]["scopes"]["list_suite_links"],
@@ -466,7 +470,7 @@ async fn suite_tool_pages_without_duplicates_and_rejects_account_arguments()
             .collect(),
     );
     let owners = owners(&[("idp-subject", owner)]);
-    let tool = SuiteLinksTool::new(source.clone(), owners.clone());
+    let tool = SuiteLinksTool::new(Arc::<Links>::clone(&source), Arc::<Owners>::clone(&owners));
     let principal = Principal::new("idp-subject");
     let page = tool
         .call(
@@ -573,7 +577,7 @@ async fn suite_tool_redacts_service_errors_and_rejects_foreign_owner_rows() {
             leak: true,
         },
     ] {
-        let error = SuiteLinksTool::new(Arc::new(source), owners.clone())
+        let error = SuiteLinksTool::new(Arc::new(source), Arc::<Owners>::clone(&owners))
             .call(
                 &principal,
                 "list_suite_links",

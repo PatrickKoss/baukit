@@ -103,14 +103,16 @@ async fn tool_and_resource_calls_observe_client_cancellation_and_disconnect()
                 started,
                 observed: Default::default(),
             });
-            let app = router(
-                config.clone(),
-                verifier(&config).await?,
-                McpServices::new(service.clone()).with_resources(service.clone()),
-                Arc::new(InMemoryRateLimitStore::default()),
-                Arc::new(JwtOnlyPolicy),
-            )
-            .await?;
+            let app =
+                router(
+                    config.clone(),
+                    verifier(&config).await?,
+                    McpServices::new(Arc::<CancellableService>::clone(&service))
+                        .with_resources(Arc::<CancellableService>::clone(&service)),
+                    Arc::new(InMemoryRateLimitStore::default()),
+                    Arc::new(JwtOnlyPolicy),
+                )
+                .await?;
             let message = cancellable_message(resource);
             let worker_app = app.clone();
             let worker_token = token.clone();

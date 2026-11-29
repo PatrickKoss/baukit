@@ -68,10 +68,10 @@ pub async fn router(
     transport.json_response = true;
     transport.stateless_protocol_metadata_required = false;
     transport.max_request_body_bytes = config.max_request_body_bytes;
-    transport.allowed_hosts = config.allowed_hosts.clone();
-    let server_services = services.clone();
+    transport.allowed_hosts.clone_from(&config.allowed_hosts);
+    let server_services = Arc::clone(&services);
     let service = StreamableHttpService::new(
-        move || Ok(ProductServer(server_services.clone())),
+        move || Ok(ProductServer(Arc::clone(&server_services))),
         Arc::new(NeverSessionManager::default()),
         transport,
     );

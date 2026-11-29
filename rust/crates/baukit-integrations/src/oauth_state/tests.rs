@@ -126,7 +126,7 @@ async fn another_browser_is_rejected_and_burns_the_state() {
 #[tokio::test]
 async fn purge_drops_expired_pending_and_used_records() {
     let store = Arc::new(InMemoryOAuthStateStore::default());
-    let service = OAuthStateService::new(store.clone());
+    let service = OAuthStateService::new(Arc::<InMemoryOAuthStateStore>::clone(&store));
     let now = Timestamp::now();
     let used = service.start_at(input(Pkce::S256), now).await.expect("a");
     service

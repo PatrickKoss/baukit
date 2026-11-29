@@ -44,7 +44,7 @@ use {{ context.app_crate }}_services::UserService;
         .filter("off")
         .init()?;
     let repository = Arc::new(InMemoryItemRepository::new());
-    let items = ItemService::new(repository.clone());
+    let items = ItemService::new(Arc::<InMemoryItemRepository>::clone(&repository));
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
     let issuer = baukit_test::MockOidcServer::start().await?;
@@ -278,7 +278,7 @@ async fn composed_router(
 
     let mut config = baukit_config::BaukitConfig::<ProductConfig>::default();
     config.product.auth.issuer = issuer.issuer().to_owned();
-    config.product.auth.audience = AUDIENCE.to_owned();
+    AUDIENCE.clone_into(&mut config.product.auth.audience);
     config.http.cors_allowed_origins = vec!["http://localhost:5173".to_owned()];
     let verifier: Arc<dyn baukit_auth::IdentityVerifier> =
         Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
@@ -289,10 +289,10 @@ async fn composed_router(
         api_state: ApiState {
             items,
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
-            auth: AuthState::from_shared(verifier.clone()),
+            auth: AuthState::from_shared(Arc::clone(&verifier)),
             erasure,
         },
-        auth: AuthState::from_shared(verifier{% if context.mcp %}.clone(){% endif %}),
+        auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %}),
 {% if context.mcp %}        verifier,
 {% endif %}        rate_limit_store: Some(baukit_ratelimit::SharedRateLimitStore::new(
             baukit_ratelimit::InMemoryRateLimitStore::default(),

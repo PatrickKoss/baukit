@@ -267,7 +267,7 @@ async fn receiver_statuses_rotation_window_body_limit_and_unknown_type() {
         Secret::new("current".into()),
         Some(Secret::new("previous".into())),
         Arc::new(InMemoryPlatformInbox::default()),
-        handler.clone(),
+        Arc::<Handler>::clone(&handler),
     )
     .expect("receiver")
     .with_clock(Arc::new(Clock));
@@ -478,10 +478,17 @@ fn config_rejects_partial_settings_and_redacts_secrets() {
     let config: PlatformConfig = serde_json::from_value(json!({"hub_issuer":"https://hub.example", "jwks_url":"https://hub.example/jwks", "product_id":"alpha", "source_app":fixture_source(), "receiver_secret":"private", "previous_receiver_secret":"old"})).expect("config");
     config.validate().expect("valid");
     let cache = Arc::new(InMemoryEntitlementCache::default());
-    assert!(config.entitlements(cache.clone(), None).is_err());
     assert!(
         config
-            .entitlements(cache.clone(), Some(Arc::new(Absent)))
+            .entitlements(Arc::<InMemoryEntitlementCache>::clone(&cache), None)
+            .is_err()
+    );
+    assert!(
+        config
+            .entitlements(
+                Arc::<InMemoryEntitlementCache>::clone(&cache),
+                Some(Arc::new(Absent))
+            )
             .is_ok()
     );
     assert!(PlatformConfig::default().entitlements(cache, None).is_ok());
@@ -542,7 +549,7 @@ fn clocked_verifier(
         fixture.issuer.clone(),
         audience.into(),
         source,
-        clock.clone(),
+        Arc::<ManualClock>::clone(&clock),
     )
     .expect("verifier");
     (verifier, clock)
@@ -558,7 +565,8 @@ async fn jwks_cache_bounds_unknown_key_refresh_rotation_and_cooldown() {
     let fixture: TicketFixture = serde_json::from_str(TICKETS).expect("fixture");
     let vector = &fixture.vectors[0];
     let source = keys(&fixture);
-    let (verifier, clock) = clocked_verifier(&fixture, &vector.audience, source.clone());
+    let (verifier, clock) =
+        clocked_verifier(&fixture, &vector.audience, Arc::<Keys>::clone(&source));
     verifier
         .verify_at(&vector.ticket, vector.now)
         .await
@@ -595,7 +603,8 @@ async fn known_ticket_keys_verify_while_the_key_endpoint_is_down_within_the_stal
     let fixture: TicketFixture = serde_json::from_str(TICKETS).expect("fixture");
     let vector = &fixture.vectors[0];
     let source = keys(&fixture);
-    let (verifier, clock) = clocked_verifier(&fixture, &vector.audience, source.clone());
+    let (verifier, clock) =
+        clocked_verifier(&fixture, &vector.audience, Arc::<Keys>::clone(&source));
     verifier
         .verify_at(&vector.ticket, vector.now)
         .await
@@ -655,7 +664,11 @@ async fn concurrent_ticket_verifications_do_not_wait_for_a_hanging_refresh() {
         keys: fixture.jwks.clone(),
         calls: AtomicUsize::new(0),
     });
-    let (verifier, clock) = clocked_verifier(&fixture, &vector.audience, source.clone());
+    let (verifier, clock) = clocked_verifier(
+        &fixture,
+        &vector.audience,
+        Arc::<HangingKeys>::clone(&source),
+    );
     verifier
         .verify_at(&vector.ticket, vector.now)
         .await
@@ -732,9 +745,9 @@ async fn entitlement_events_pull_and_cache_but_do_not_accept_stale_or_misbound_s
         snapshot.product_id = product.into();
         let handler = EntitlementEventHandler::new(
             "hebkit".into(),
-            cache.clone(),
+            Arc::<InMemoryEntitlementCache>::clone(&cache),
             Arc::new(Pull { snapshot }),
-            next.clone(),
+            Arc::<Handler>::clone(&next),
         );
         let result = InMemoryPlatformInbox::default()
             .receive(&event(), [0; 32], &handler)
@@ -759,7 +772,7 @@ async fn entitlement_events_pull_and_cache_but_do_not_accept_stale_or_misbound_s
         Arc::new(Pull {
             snapshot: snapshot(7, 100),
         }),
-        next.clone(),
+        Arc::<Handler>::clone(&next),
     );
     InMemoryPlatformInbox::default()
         .receive(&account, [0; 32], &handler)
@@ -1040,10 +1053,10 @@ impl PlatformEventHandler for BlockingHandler {
 async fn cancellation_conformance(inbox: Arc<dyn PlatformInbox>) {
     let entered = Arc::new(tokio::sync::Notify::new());
     let blocking = Arc::new(BlockingHandler {
-        entered: entered.clone(),
+        entered: Arc::clone(&entered),
     });
     let running = {
-        let inbox = inbox.clone();
+        let inbox = Arc::clone(&inbox);
         tokio::spawn(async move { inbox.receive(&event(), [7; 32], blocking.as_ref()).await })
     };
     entered.notified().await;
@@ -1114,9 +1127,9 @@ async fn hub_reads_pull_on_first_use_and_expiry_with_single_flight() {
     let clock = Arc::new(ManualClock::new());
     let reads = Entitlements::hub_with_clock(
         "hebkit".into(),
-        cache.clone(),
-        source.clone(),
-        clock.clone(),
+        Arc::<InMemoryEntitlementCache>::clone(&cache),
+        Arc::<CountingPull>::clone(&source),
+        Arc::<ManualClock>::clone(&clock),
     );
     let mut tasks = Vec::new();
     for _ in 0..20 {
@@ -1184,7 +1197,12 @@ async fn hub_outages_serve_the_last_snapshot_until_grace_then_fail_with_retry_af
         })),
     });
     let clock = Arc::new(ManualClock::new());
-    let reads = Entitlements::hub_with_clock("hebkit".into(), cache, source.clone(), clock.clone());
+    let reads = Entitlements::hub_with_clock(
+        "hebkit".into(),
+        cache,
+        Arc::<CountingPull>::clone(&source),
+        Arc::<ManualClock>::clone(&clock),
+    );
     assert_eq!(
         reads.read(subject, 0).await.map(|read| read.stale),
         Ok(false)
@@ -1257,7 +1275,11 @@ async fn hub_free_fallback_maps_only_absent_and_inactive_and_keeps_revision_curs
                 status, code,
             ))),
         });
-        let reads = Entitlements::hub("hebkit".into(), cache.clone(), source.clone());
+        let reads = Entitlements::hub(
+            "hebkit".into(),
+            Arc::<InMemoryEntitlementCache>::clone(&cache),
+            Arc::<CountingPull>::clone(&source),
+        );
         assert!(
             reads
                 .has_tier("suite|person-123", "free", 0)
@@ -1413,9 +1435,12 @@ async fn cached_ticket_verification_does_not_wait_for_unknown_key_refresh() {
         entered: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
-    let verifier =
-        TicketVerifier::with_source(fixture.issuer, first.audience.clone(), source.clone())
-            .expect("verifier");
+    let verifier = TicketVerifier::with_source(
+        fixture.issuer,
+        first.audience.clone(),
+        Arc::<SlowKeys>::clone(&source),
+    )
+    .expect("verifier");
     verifier
         .verify_at(&first.ticket, first.now)
         .await
@@ -1573,12 +1598,12 @@ async fn postgres_prepares_without_a_connection_erases_transactionally_and_purge
     });
     let handler = EntitlementEventHandler::new(
         "hebkit".into(),
-        cache.clone(),
-        source.clone(),
+        Arc::<PostgresEntitlementCache>::clone(&cache),
+        Arc::<BlockingSource>::clone(&source),
         Arc::new(Handler::default()),
     );
     let receiving = {
-        let inbox = inbox.clone();
+        let inbox = Arc::clone(&inbox);
         tokio::spawn(async move { inbox.receive(&event(), [4; 32], &handler).await })
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), source.entered.notified()).await?;
@@ -1618,8 +1643,8 @@ async fn source_failure_is_retryable_and_duplicate_receipts_need_no_pull() {
     });
     let handler = EntitlementEventHandler::new(
         "hebkit".into(),
-        cache.clone(),
-        source.clone(),
+        Arc::<InMemoryEntitlementCache>::clone(&cache),
+        Arc::<CountingPull>::clone(&source),
         Arc::new(Handler::default()),
     );
     let inbox = InMemoryPlatformInbox::default();
@@ -1701,7 +1726,7 @@ async fn receiver_clock_controls_prepared_free_snapshot_deadline() {
     let cache = Arc::new(InMemoryEntitlementCache::default());
     let handler = EntitlementEventHandler::new(
         "hebkit".into(),
-        cache.clone(),
+        Arc::<InMemoryEntitlementCache>::clone(&cache),
         Arc::new(NoGrant),
         Arc::new(Handler::default()),
     );

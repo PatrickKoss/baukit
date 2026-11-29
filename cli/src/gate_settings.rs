@@ -607,7 +607,7 @@ mod tests {
                 (range.block_first, range.block_last)
             );
         }
-        let mut unique = blocks.clone();
+        let mut unique = blocks;
         unique.sort_unstable();
         unique.dedup();
         assert!(unique.len() > 1);

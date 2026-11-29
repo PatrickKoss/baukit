@@ -1126,7 +1126,7 @@ pub fn identity_erasure(
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
-        deleter.clone(),
+        Arc::clone(&deleter),
     );
     let service = baukit_erasure::ErasureService::new(
         store,
