@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ApiUnavailableError,
@@ -87,73 +87,57 @@ describe('request timeout', () => {
     expect(response).toBeInstanceOf(Response);
   });
 
-  it('stops forwarding the caller abort once the body is cancelled', async () => {
+  it("returns the transport's own Response", async () => {
+    const transportResponse = new Response('{"id":1}', {
+      headers: { 'content-type': 'application/json' },
+    });
+    const apiFetch = createApiFetch({
+      ...baseOptions,
+      fetch: () => Promise.resolve(transportResponse),
+      requestTimeoutMs: 1_000,
+      retry: false,
+    });
+
+    const response = await apiFetch('/items/1');
+
+    expect(response).toBe(transportResponse);
+    await expect(response.json()).resolves.toEqual({ id: 1 });
+  });
+
+  it('stops the timeout once the headers arrive', async () => {
+    vi.useFakeTimers();
     const seen: AbortSignal[] = [];
-    const caller = new AbortController();
     const apiFetch = createApiFetch({
       ...baseOptions,
       fetch: streamingFetch(seen),
       requestTimeoutMs: 1_000,
     });
 
-    const response = await apiFetch('/events', { signal: caller.signal });
-    const reader = response.body?.getReader();
-    await reader?.read();
-    await reader?.cancel();
-    caller.abort();
+    await apiFetch('/events');
+    await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(seen[0]?.aborted).toBe(false);
-  });
-
-  it('stops forwarding the caller abort once the body is read', async () => {
-    const caller = new AbortController();
-    const seen: AbortSignal[] = [];
-    const mock = new MockFetch().enqueueJson({ ok: true });
-    const apiFetch = createApiFetch({
-      ...baseOptions,
-      fetch: (input, init) => {
-        if (init?.signal) seen.push(init.signal);
-        return mock.fetch(input, init);
-      },
-      requestTimeoutMs: 1_000,
-    });
-
-    const response = await apiFetch('/items', { signal: caller.signal });
-    await expect(response.json()).resolves.toEqual({ ok: true });
-    caller.abort();
-
-    expect(response.bodyUsed).toBe(true);
     expect(seen[0]?.aborted).toBe(false);
   });
 
   it.each([204, 205, 304])(
-    'returns a %i response unwrapped even when the transport gives it an empty body stream',
+    'returns a %i response as is even when the transport gives it an empty body stream',
     async (status) => {
-      const seen: AbortSignal[] = [];
-      const caller = new AbortController();
       const transportResponse = new Response(new ReadableStream<Uint8Array>());
       Object.defineProperty(transportResponse, 'status', { value: status });
       const apiFetch = createApiFetch({
         ...baseOptions,
-        fetch: (_input, init) => {
-          if (init?.signal) seen.push(init.signal);
-          return Promise.resolve(transportResponse);
-        },
+        fetch: () => Promise.resolve(transportResponse),
         requestTimeoutMs: 1_000,
         retry: false,
       });
 
-      const response = await apiFetch('/items/1', { method: 'DELETE', signal: caller.signal });
-      caller.abort();
+      const response = await apiFetch('/items/1', { method: 'DELETE' });
 
       expect(response).toBe(transportResponse);
-      expect(seen[0]?.aborted).toBe(false);
     },
   );
 
-  it('returns the transport response unwrapped when the global Response cannot hold a stream body', async () => {
-    const seen: AbortSignal[] = [];
-    const caller = new AbortController();
+  it('returns the transport response as is when the global Response cannot hold a stream body', async () => {
     const transportResponse = new Response(
       new ReadableStream<Uint8Array>({
         start(controller) {
@@ -169,23 +153,63 @@ describe('request timeout', () => {
     try {
       const apiFetch = createApiFetch({
         ...baseOptions,
-        fetch: (_input, init) => {
-          if (init?.signal) seen.push(init.signal);
-          return Promise.resolve(transportResponse);
-        },
+        fetch: () => Promise.resolve(transportResponse),
         requestTimeoutMs: 1_000,
         retry: false,
       });
 
-      const response = await apiFetch('/items/1', { signal: caller.signal });
-      caller.abort();
+      const response = await apiFetch('/items/1');
 
       expect(response).toBe(transportResponse);
-      expect(seen[0]?.aborted).toBe(false);
       await expect(response.json()).resolves.toEqual({ id: 1 });
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe('without AbortSignal.any', () => {
+    let anyDescriptor: PropertyDescriptor | undefined;
+
+    beforeEach(() => {
+      anyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+      Reflect.deleteProperty(AbortSignal, 'any');
+    });
+
+    afterEach(() => {
+      if (anyDescriptor) Object.defineProperty(AbortSignal, 'any', anyDescriptor);
+    });
+
+    it('forwards a caller abort before the headers', async () => {
+      const caller = new AbortController();
+      const apiFetch = createApiFetch({
+        ...baseOptions,
+        fetch: hangingFetch(),
+        requestTimeoutMs: 1_000,
+        retry: false,
+      });
+
+      const pending = apiFetch('/hang', { signal: caller.signal }).catch((error: unknown) => error);
+      caller.abort();
+
+      expect('any' in AbortSignal).toBe(false);
+      await expect(pending).resolves.toMatchObject({ aborted: true });
+    });
+
+    it('disposes the caller link at the headers', async () => {
+      const seen: AbortSignal[] = [];
+      const caller = new AbortController();
+      const apiFetch = createApiFetch({
+        ...baseOptions,
+        fetch: streamingFetch(seen),
+        requestTimeoutMs: 1_000,
+      });
+
+      await apiFetch('/events', { signal: caller.signal });
+      caller.abort();
+
+      expect('any' in AbortSignal).toBe(false);
+      expect(seen[0]?.aborted).toBe(false);
+    });
   });
 
   it('fails a hanging attempt after requestTimeoutMs as a non-aborted network error', async () => {
