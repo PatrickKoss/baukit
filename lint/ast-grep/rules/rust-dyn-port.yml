@@ -1,6 +1,6 @@
 id: rust-dyn-port
 language: rust
-severity: hint
+severity: error
 message: Trait object port in a field, parameter, return type or type alias. Make the consumer generic over the port, or use an enum that implements it.
 note: |
   Arc<dyn Port>, Box<dyn Port> and &dyn Port hide which adapter runs, force boxed futures on async
