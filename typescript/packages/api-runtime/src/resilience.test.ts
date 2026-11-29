@@ -126,6 +126,31 @@ describe('request timeout', () => {
     expect(seen[0]?.aborted).toBe(false);
   });
 
+  it.each([204, 205, 304])(
+    'returns a %i response unwrapped even when the transport gives it an empty body stream',
+    async (status) => {
+      const seen: AbortSignal[] = [];
+      const caller = new AbortController();
+      const transportResponse = new Response(new ReadableStream<Uint8Array>());
+      Object.defineProperty(transportResponse, 'status', { value: status });
+      const apiFetch = createApiFetch({
+        ...baseOptions,
+        fetch: (_input, init) => {
+          if (init?.signal) seen.push(init.signal);
+          return Promise.resolve(transportResponse);
+        },
+        requestTimeoutMs: 1_000,
+        retry: false,
+      });
+
+      const response = await apiFetch('/items/1', { method: 'DELETE', signal: caller.signal });
+      caller.abort();
+
+      expect(response).toBe(transportResponse);
+      expect(seen[0]?.aborted).toBe(false);
+    },
+  );
+
   it('fails a hanging attempt after requestTimeoutMs as a non-aborted network error', async () => {
     vi.useFakeTimers();
     const apiFetch = createApiFetch({

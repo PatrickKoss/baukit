@@ -49,13 +49,19 @@ export function attemptSignal(parent: AbortSignal, timeoutMs: number | null): At
   };
 }
 
+const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
+
 /**
  * Returns `response` with a body that calls `release` once it is read to the end, cancelled or
- * errored. Without a stream body, `release` runs at once.
+ * errored. Without a stream body, or for a status that cannot carry one, `release` runs at once.
  */
 export function releaseAfterBody(response: Response, release: () => void): Response {
   const body = response.body;
-  if (body === null || typeof ReadableStream === 'undefined') {
+  if (
+    body === null ||
+    typeof ReadableStream === 'undefined' ||
+    NULL_BODY_STATUSES.has(response.status)
+  ) {
     release();
     return response;
   }

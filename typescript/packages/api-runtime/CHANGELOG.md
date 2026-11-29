@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- With `requestTimeoutMs` set, a `204`, `205` or `304` response is returned as is instead of re-wrapped. Browsers give these an empty body stream, and the `Response` constructor throws for a null-body status with a body, so 0.33.0 failed every such call (a `DELETE` answering `204`) with a network error.
+
 ## 0.33.0
 
 - `CooldownOptions` takes an optional `isOffline`, which defaults to the `navigator.onLine === false` check. On React Native `navigator.onLine` is undefined, so pass a check backed by the device network state and call `reconnected()` when it comes back. Without it, airplane-mode failures count toward the threshold and the hold refuses the first call after reconnecting.
