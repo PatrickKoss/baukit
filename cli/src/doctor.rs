@@ -64,7 +64,7 @@ struct Findings {
     failures: Vec<String>,
 }
 
-fn doctor_with_host(root: &Path, host: &dyn DoctorHost) -> Result<Vec<String>> {
+fn doctor_with_host(root: &Path, host: &impl DoctorHost) -> Result<Vec<String>> {
     let manifest = read_manifest(root)?;
     doctor_layout::validate_paths(root, &manifest)?;
     let mut findings = Findings::default();
@@ -269,7 +269,7 @@ fn validate_versions(manifest: &Manifest, successes: &mut Vec<String>, failures:
 fn validate_backend(
     root: &Path,
     manifest: &Manifest,
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> Result<()> {
@@ -298,7 +298,7 @@ fn validate_backend(
 fn validate_cargo_workspaces(
     root: &Path,
     manifest: &Manifest,
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> Result<()> {
@@ -413,7 +413,7 @@ fn validate_pwa(
 fn validate_baukit_dependency(
     root: &Path,
     manifest: &Manifest,
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> Result<Option<bool>> {
@@ -445,7 +445,7 @@ fn validate_baukit_dependency(
 
 fn validate_docker(
     root: &Path,
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     ssh_agent_ready: Option<bool>,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
