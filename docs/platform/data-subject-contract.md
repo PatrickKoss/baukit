@@ -534,7 +534,9 @@ such as `CacheControl`, `InvalidBody`, `Receipt`, `ReceiptFields`, `ExportPart`
 and `IdentifierLeak`. They never contain response bodies, tokens, lookup values
 or adapter errors.
 
-Implement `DataSubjectConformanceAdapter` with `#[async_trait::async_trait]`:
+Implement `DataSubjectConformanceAdapter` with `#[async_trait::async_trait]`. It is a test-only
+trait, so it keeps the attribute that the production ports dropped in 0.34, and the ast-grep
+rules do not flag it in test code:
 
 - `type Error: std::error::Error + Send + Sync + 'static` identifies setup failures.
 - `mint_token(client: DataSubjectTestClient, scopes: &[&str]) -> Result<String, Self::Error>`
