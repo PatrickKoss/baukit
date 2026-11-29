@@ -1,6 +1,5 @@
 #![cfg(test)]
 #![cfg(feature = "platform")]
-use async_trait::async_trait;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
 use axum::{
     Extension,
@@ -128,7 +127,6 @@ fn claims(features: &[&str], revision: u64, billing: Option<Value>) -> Value {
 }
 
 struct StaticKeys;
-#[async_trait]
 impl TicketJwksSource for StaticKeys {
     async fn fetch(&self) -> Result<TicketJwks, TicketError> {
         let fixture: Fixture = serde_json::from_str(TICKETS).expect("fixture");
@@ -146,7 +144,6 @@ impl ScriptedTickets {
         *self.next.lock().expect("next") = Some(answer);
     }
 }
-#[async_trait]
 impl TicketSource for ScriptedTickets {
     async fn ticket(&self, _: &str) -> Result<String, EntitlementSourceError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -159,7 +156,6 @@ impl TicketSource for ScriptedTickets {
 }
 
 struct FailingCredits;
-#[async_trait]
 impl Credits for FailingCredits {
     async fn reserve(&self, _: &str, _: u64, _: &str) -> Result<CreditHold, CreditsError> {
         Err(CreditsError::Unavailable)
@@ -175,7 +171,13 @@ impl Credits for FailingCredits {
     }
 }
 
-fn hub_plan(tickets: Arc<ScriptedTickets>) -> HubAccountPlan {
+type HubPlan = HubAccountPlan<
+    InMemoryEntitlementCache,
+    VerifiedTicketSource<ScriptedTickets, StaticKeys>,
+    FailingCredits,
+>;
+
+fn hub_plan(tickets: Arc<ScriptedTickets>) -> HubPlan {
     let fixture: Fixture = serde_json::from_str(TICKETS).expect("fixture");
     let verifier =
         TicketVerifier::with_source(fixture.issuer, PRODUCT.into(), Arc::new(StaticKeys))
@@ -366,7 +368,7 @@ fn hub_plan_needs_an_http_plans_url_and_a_product() {
 }
 
 async fn call(
-    plan: Arc<dyn AccountPlan>,
+    plan: Arc<impl AccountPlan>,
     path: &str,
     subject: Option<&str>,
 ) -> (StatusCode, Option<String>, Value) {
@@ -391,7 +393,7 @@ async fn call(
 
 #[tokio::test]
 async fn router_serves_the_plan_and_wallet() {
-    let plan: Arc<dyn AccountPlan> = Arc::new(standalone(&["eigenruhe.nachtruhe"]));
+    let plan = Arc::new(standalone(&["eigenruhe.nachtruhe"]));
     let (status, _, body) = call(Arc::clone(&plan), "/me/entitlement", Some(SUBJECT)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["mode"], "standalone");
@@ -407,7 +409,7 @@ async fn router_serves_the_plan_and_wallet() {
 #[tokio::test]
 async fn hub_entitlement_route_serves_fresh_billing_on_every_read() {
     let tickets = Arc::new(ScriptedTickets::default());
-    let plan: Arc<dyn AccountPlan> = Arc::new(hub_plan(Arc::clone(&tickets)));
+    let plan = Arc::new(hub_plan(Arc::clone(&tickets)));
     tickets.answer(Ok(sign(&claims(
         &[],
         1,
@@ -432,14 +434,14 @@ async fn hub_entitlement_route_serves_fresh_billing_on_every_read() {
 
 #[tokio::test]
 async fn router_uses_one_set_of_error_codes() {
-    let plan: Arc<dyn AccountPlan> = Arc::new(standalone(&[]));
+    let plan = Arc::new(standalone(&[]));
     for path in ["/me/entitlement", "/me/credits"] {
         let (status, retry, body) = call(Arc::clone(&plan), path, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(retry, None);
         assert_eq!(body["error"]["code"], "suite_identity_missing");
     }
-    let hub: Arc<dyn AccountPlan> = Arc::new(hub_plan(Arc::default()));
+    let hub = Arc::new(hub_plan(Arc::default()));
     for (path, code) in [
         ("/me/entitlement", "entitlements_unavailable"),
         ("/me/credits", "credits_unavailable"),

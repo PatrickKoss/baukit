@@ -182,17 +182,19 @@ impl MockHub {
     fn clocked_client(
         &self,
         product_id: &str,
-    ) -> Result<(Arc<HubClient>, Arc<ManualClock>), Box<dyn std::error::Error>> {
+    ) -> Result<(Arc<ClockedHub>, Arc<ManualClock>), Box<dyn std::error::Error>> {
         let clock = Arc::new(ManualClock::new());
         let client = HubClient::with_clock(
             &self.config(),
             product_id,
             guarded()?,
-            Arc::<ManualClock>::clone(&clock),
+            Arc::new(Arc::<ManualClock>::clone(&clock)),
         )?;
         Ok((Arc::new(client), clock))
     }
 }
+
+type ClockedHub = HubClient<Arc<ManualClock>>;
 
 fn guarded() -> Result<GuardedClient, Box<dyn std::error::Error>> {
     Ok(GuardedClient::new(

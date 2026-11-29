@@ -1,5 +1,4 @@
 #![cfg(test)]
-use async_trait::async_trait;
 use axum::{
     Router,
     body::Body,
@@ -27,10 +26,63 @@ use baukit_suite::domain::*;
 use baukit_suite::ports::*;
 use baukit_suite::services::*;
 
-type SuiteContext = baukit_suite::services::SuiteContext<TestLimiter>;
-type SuiteLinkService = baukit_suite::services::SuiteLinkService<TestLimiter>;
-type SuiteIngestService = baukit_suite::services::SuiteIngestService<TestLimiter>;
-type SuiteModule = baukit_suite::services::SuiteModule<TestLimiter>;
+struct TestPorts;
+impl SuitePorts for TestPorts {
+    type Store = PostgresSuiteLinkStore;
+    type Outbox = PostgresSuiteEventOutbox<Identities>;
+    type Peer = TestPeer;
+    type Limiter = TestLimiter;
+    type Replay = History;
+    type Identities = Identities;
+}
+type SuiteContext = baukit_suite::services::SuiteContext<TestPorts>;
+type SuiteLinkService = baukit_suite::services::SuiteLinkService<TestPorts>;
+type SuiteDeliveryService = baukit_suite::services::SuiteDeliveryService<TestPorts>;
+type SuiteIngestService<A = NoSuiteApplier> =
+    baukit_suite::services::SuiteIngestService<TestPorts, A>;
+type SuiteModule<A = NoSuiteApplier> = baukit_suite::services::SuiteModule<TestPorts, A>;
+
+/// The default HTTP peer, or a test double a test swaps in.
+enum TestPeer {
+    Http(Box<ReqwestSuitePeerClient>),
+    InProcess(Arc<baukit_test::suite::InProcessSuitePeer>),
+    Scripted(Arc<ScriptedExchangePeer>),
+}
+impl SuitePeerClient for TestPeer {
+    async fn exchange(
+        &self,
+        peer: &ActivePeer,
+        request: &ExchangeRequest,
+    ) -> Result<ExchangeResponse, SuitePeerError> {
+        match self {
+            Self::Http(client) => client.exchange(peer, request).await,
+            Self::InProcess(client) => client.exchange(peer, request).await,
+            Self::Scripted(client) => client.exchange(peer, request).await,
+        }
+    }
+    async fn revoke(
+        &self,
+        peer: &ActivePeer,
+        call: SuiteSignedCall<'_>,
+    ) -> Result<SuitePeerResponse, SuitePeerError> {
+        match self {
+            Self::Http(client) => client.revoke(peer, call).await,
+            Self::InProcess(client) => client.revoke(peer, call).await,
+            Self::Scripted(client) => client.revoke(peer, call).await,
+        }
+    }
+    async fn deliver(
+        &self,
+        peer: &ActivePeer,
+        call: SuiteSignedCall<'_>,
+    ) -> Result<SuitePeerResponse, SuitePeerError> {
+        match self {
+            Self::Http(client) => client.deliver(peer, call).await,
+            Self::InProcess(client) => client.deliver(peer, call).await,
+            Self::Scripted(client) => client.deliver(peer, call).await,
+        }
+    }
+}
 
 /// The default in-memory store, or a fixed window a test swaps in and inspects.
 #[derive(Clone)]
@@ -72,7 +124,6 @@ struct Applier {
     calls: Mutex<Vec<(Uuid, RewardMode, bool)>>,
     invalid: bool,
 }
-#[async_trait]
 impl SuiteEventApplier for Applier {
     async fn apply(
         &self,
@@ -933,7 +984,7 @@ async fn exchange_client_length_is_bounded_before_peer_lookup() -> TestResult {
 
 async fn assert_enqueue_rolls_back_and_dedupes(
     c: &SuiteContext,
-    outbox: &PostgresSuiteEventOutbox,
+    outbox: &PostgresSuiteEventOutbox<Identities>,
     owner: Uuid,
     event: &SuiteEvent,
     pool: &PgPool,
@@ -1696,7 +1747,10 @@ async fn unavailable_appliers_and_corrupt_storage_fail_with_retryable_or_interna
         Arc::new(SuiteModule {
             links: SuiteLinkService::new(Arc::clone(&context)),
             delivery: SuiteDeliveryService::new(Arc::clone(&context)),
-            ingest: SuiteIngestService::with_optional_applier(Arc::clone(&context), None),
+            ingest: SuiteIngestService::<NoSuiteApplier>::with_optional_applier(
+                Arc::clone(&context),
+                None,
+            ),
         }),
     );
     let response = unavailable.oneshot(request()).await?;
@@ -1883,7 +1937,6 @@ async fn disabled_jobs_fail_permanently_and_revoked_failures_leave_link_health_u
 const PEERS: &str = include_str!("../../../../fixtures/suite-events/v1/peers.json");
 const CATALOG: &str = include_str!("../../../../fixtures/suite-events/v1/catalog.json");
 struct Identities(PgPool);
-#[async_trait]
 impl SuiteIdentitySource for Identities {
     async fn identity(&self, owner: Uuid) -> Result<SuiteIdentity, SuiteStoreError> {
         let name: String = sqlx::query_scalar("SELECT display_name FROM users WHERE id=$1")
@@ -1916,7 +1969,6 @@ impl SuiteIdentitySource for Identities {
 struct History {
     reads: std::sync::atomic::AtomicUsize,
 }
-#[async_trait]
 impl SuiteReplaySource for History {
     async fn replay_since(
         &self,
@@ -1956,7 +2008,9 @@ fn make_context(pool: &PgPool, registry: Arc<PeerRegistry>) -> Arc<SuiteContext>
                 Arc::<Identities>::clone(&identities),
                 true,
             )),
-            peer: Arc::new(ReqwestSuitePeerClient::new(true).expect("client")),
+            peer: Arc::new(TestPeer::Http(Box::new(
+                ReqwestSuitePeerClient::new(true).expect("client"),
+            ))),
             limiter: TestLimiter::Memory(Arc::new(InMemoryRateLimitStore::default())),
             replay: Arc::new(History::default()),
             identities,
@@ -1972,7 +2026,7 @@ fn make_outbox(
     pool: PgPool,
     context: &Arc<SuiteContext>,
     share_xp: bool,
-) -> PostgresSuiteEventOutbox {
+) -> PostgresSuiteEventOutbox<Identities> {
     PostgresSuiteEventOutbox::new(
         pool,
         Arc::clone(&context.registry),
@@ -1981,11 +2035,11 @@ fn make_outbox(
         share_xp,
     )
 }
-fn module(
+fn module<A: SuiteEventApplier>(
     _pool: &PgPool,
     context: Arc<SuiteContext>,
-    applier: Arc<dyn SuiteEventApplier>,
-) -> Arc<dyn SuiteApi> {
+    applier: Arc<A>,
+) -> Arc<SuiteModule<A>> {
     Arc::new(SuiteModule {
         links: SuiteLinkService::new(Arc::clone(&context)),
         delivery: SuiteDeliveryService::new(Arc::clone(&context)),
@@ -2088,7 +2142,7 @@ mod common {
     }
     const TEST_PUBLIC_REQUESTS_PER_MINUTE: u64 = 10_000;
 
-    pub fn limited(state: baukit_suite::adapters::http::SuiteHttpState) -> Router {
+    pub fn limited<A: SuiteApi>(state: baukit_suite::adapters::http::SuiteHttpState<A>) -> Router {
         baukit_suite::adapters::public_limit::limited_router(
             state,
             Arc::new(InMemoryRateLimitStore::default()),
@@ -2117,7 +2171,7 @@ mod common {
             ))));
         next.run(request).await
     }
-    pub fn app_with_suite(_pool: &PgPool, api: Arc<dyn SuiteApi>) -> Router {
+    pub fn app_with_suite<A: SuiteApi>(_pool: &PgPool, api: Arc<A>) -> Router {
         Router::new()
             .nest(
                 "/api/v1",
@@ -2335,7 +2389,6 @@ async fn initial_replay_reads_product_history_and_standalone_rejects_writes() ->
     Ok(())
 }
 
-#[async_trait]
 impl SuiteErasureOwnerLookup for Identities {
     async fn owner(&self, subject: &str) -> Result<Option<Uuid>, sqlx::Error> {
         let Ok(owner) = Uuid::parse_str(subject) else {
@@ -2560,7 +2613,7 @@ async fn check_suite_erasure(
             }),
         ));
         let notifier = SuiteErasureNotificationService::new(
-            Arc::<PostgresSuiteErasure>::clone(&adapter),
+            Arc::clone(&adapter),
             Arc::new(SuiteDeliveryService::new(Arc::clone(&context))),
         );
         let service = baukit_erasure::ErasureService::new(
@@ -2601,7 +2654,7 @@ async fn link_in_process(
     b: &Router,
     a_owner: Uuid,
     b_owner: Uuid,
-    a_api: &Arc<dyn SuiteApi>,
+    a_api: &Arc<impl SuiteApi>,
 ) -> Result<SuiteLink, Box<dyn Error>> {
     let start = call(
         a,
@@ -2692,8 +2745,8 @@ async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() 
     let to_b = Arc::new(InProcessSuitePeer::new());
     let mut a_context = (*make_context(&db.pool, registry("alpha", "beta", 12340, 12341))).clone();
     let mut b_context = (*make_context(&db.pool, registry("beta", "alpha", 12341, 12340))).clone();
-    a_context.peer = Arc::<InProcessSuitePeer>::clone(&to_b);
-    b_context.peer = Arc::<InProcessSuitePeer>::clone(&to_a);
+    a_context.peer = Arc::new(TestPeer::InProcess(Arc::clone(&to_b)));
+    b_context.peer = Arc::new(TestPeer::InProcess(Arc::clone(&to_a)));
     let a_context = Arc::new(a_context);
     let b_context = Arc::new(b_context);
     let b_applier = Arc::new(Applier::default());
@@ -3164,7 +3217,6 @@ struct ScriptedExchangePeer {
     pool: PgPool,
     transport: ReqwestSuitePeerClient,
 }
-#[async_trait]
 impl SuitePeerClient for ScriptedExchangePeer {
     async fn exchange(
         &self,
@@ -3381,7 +3433,7 @@ async fn completion_retries_identical_sealed_credentials_outside_the_transaction
         exchanges: Mutex::new(Vec::new()),
         barrier: Mutex::new(None),
     });
-    context.peer = Arc::<ScriptedExchangePeer>::clone(&scripted);
+    context.peer = Arc::new(TestPeer::Scripted(Arc::clone(&scripted)));
     let service = SuiteLinkService::new(Arc::new(context));
     let owner = user(&db.pool, "timeout-owner").await?;
     let principal = SuiteUser {
@@ -3435,7 +3487,6 @@ async fn completion_retries_identical_sealed_credentials_outside_the_transaction
 struct ReplayGrantApplier {
     ledger_only: bool,
 }
-#[async_trait]
 impl SuiteEventApplier for ReplayGrantApplier {
     async fn apply(
         &self,
@@ -3920,7 +3971,6 @@ async fn two_cleanups_delivery_failure_and_erasure_do_not_invert_link_and_job_lo
 }
 
 struct OwnerRowApplier;
-#[async_trait]
 impl SuiteEventApplier for OwnerRowApplier {
     async fn lock_owner(
         &self,
@@ -4000,7 +4050,6 @@ async fn ingest_locks_the_product_owner_before_the_link_and_applies_in_that_tran
 }
 
 struct TypedPayloadApplier;
-#[async_trait]
 impl SuiteEventApplier for TypedPayloadApplier {
     async fn apply(
         &self,
@@ -4075,7 +4124,6 @@ async fn typed_payload_rejection_returns_422_and_rolls_back_all_writes() -> Test
 }
 
 struct QuotaApplier(u64);
-#[async_trait]
 impl SuiteEventApplier for QuotaApplier {
     async fn apply(
         &self,
@@ -4515,7 +4563,7 @@ async fn read_only_link_service_port_keeps_owner_isolation() -> TestResult {
     let service = SuiteLinkService::new(context);
     let (owned, _) = exchange_link(&service, owner, None, None).await?;
     let (foreign, _) = exchange_link(&service, other, None, None).await?;
-    let reader: &dyn SuiteLinksRead = &service;
+    let reader: &SuiteLinkService = &service;
     for (owner, id) in [(owner, owned.id), (other, foreign.id)] {
         let links = reader.list(owner).await?;
         assert_eq!(links.len(), 1);

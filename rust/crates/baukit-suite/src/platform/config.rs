@@ -103,14 +103,14 @@ impl PlatformConfig {
     /// # Errors
     ///
     /// `ValidationErrors` when the config is invalid, or when hub mode has no `source`.
-    pub fn entitlements(
+    pub fn entitlements<C: super::EntitlementCache, S: super::EntitlementSource>(
         &self,
-        cache: Arc<dyn super::EntitlementCache>,
-        source: Option<Arc<dyn super::EntitlementSource>>,
-    ) -> Result<super::Entitlements, ValidationErrors> {
+        cache: Arc<C>,
+        source: Option<Arc<S>>,
+    ) -> Result<super::Entitlements<C, S>, ValidationErrors> {
         self.validate()?;
         Ok(if self.standalone() {
-            super::Entitlements::standalone(
+            super::Entitlements::standalone_with(
                 self.product_id.clone(),
                 self.standalone_default.clone(),
             )
@@ -136,10 +136,10 @@ impl PlatformConfig {
     pub fn credits(
         &self,
         hub: Option<Arc<super::HubClient>>,
-    ) -> Result<Arc<dyn super::Credits>, ValidationErrors> {
+    ) -> Result<super::PlatformCredits, ValidationErrors> {
         self.validate()?;
         if self.standalone() {
-            return Ok(Arc::new(super::ZeroCostCredits::new(
+            return Ok(super::PlatformCredits::Zero(super::ZeroCostCredits::new(
                 self.product_id.clone(),
             )));
         }
@@ -155,17 +155,17 @@ impl PlatformConfig {
                 "must use platform.product_id",
             )]));
         }
-        Ok(Arc::new(super::HubCredits::new(hub)))
+        Ok(super::PlatformCredits::Hub(super::HubCredits::new(hub)))
     }
     /// # Errors
     ///
     /// `ValidationErrors` when the config is invalid or a receiver secret is set but the source app,
     /// event type prefix or a secret is empty or malformed.
-    pub fn receiver(
+    pub fn receiver<I: PlatformInbox, H: PlatformEventHandler>(
         &self,
-        inbox: Arc<dyn PlatformInbox>,
-        handler: Arc<dyn PlatformEventHandler>,
-    ) -> Result<Option<PlatformReceiver>, ValidationErrors> {
+        inbox: Arc<I>,
+        handler: Arc<H>,
+    ) -> Result<Option<PlatformReceiver<I, H>>, ValidationErrors> {
         self.validate()?;
         self.receiver_secret
             .clone()

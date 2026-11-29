@@ -1,5 +1,4 @@
 use super::*;
-use async_trait::async_trait;
 use std::collections::BTreeMap;
 use tokio::sync::Mutex;
 
@@ -9,13 +8,12 @@ use tokio::sync::Mutex;
 pub struct InMemoryPlatformInbox {
     receipts: Mutex<BTreeMap<String, [u8; 32]>>,
 }
-#[async_trait]
 impl PlatformInbox for InMemoryPlatformInbox {
-    async fn receive(
+    async fn receive<H: PlatformEventHandler>(
         &self,
         event: &PlatformEvent,
         body_hash: [u8; 32],
-        handler: &dyn PlatformEventHandler,
+        handler: &H,
     ) -> Result<ReceiptOutcome, PlatformError> {
         {
             let receipts = self.receipts.lock().await;
@@ -33,7 +31,6 @@ impl PlatformInbox for InMemoryPlatformInbox {
         } else {
             None
         };
-        let handler = prepared.as_deref().unwrap_or(handler);
         let mut receipts = self.receipts.lock().await;
         if let Some(previous) = receipts.get(&event.envelope().event_id) {
             return if *previous == body_hash {
@@ -43,7 +40,13 @@ impl PlatformInbox for InMemoryPlatformInbox {
             };
         }
         if known {
-            handler.handle(event, &mut EventContext::detached()).await?;
+            handle_prepared(
+                handler,
+                prepared.as_ref(),
+                event,
+                &mut EventContext::detached(),
+            )
+            .await?;
         }
         receipts.insert(event.envelope().event_id.clone(), body_hash);
         Ok(ReceiptOutcome::Applied)

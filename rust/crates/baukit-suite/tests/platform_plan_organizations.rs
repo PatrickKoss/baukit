@@ -1,6 +1,5 @@
 #![cfg(test)]
 #![cfg(feature = "platform")]
-use async_trait::async_trait;
 use axum::{
     Extension,
     body::{Body, to_bytes},
@@ -77,7 +76,6 @@ impl ScriptedGrants {
         );
     }
 }
-#[async_trait]
 impl OrganizationDirectory for ScriptedGrants {
     async fn summary(&self, id: Uuid) -> Result<OrganizationSummary, OrganizationError> {
         self.summary_calls.fetch_add(1, Ordering::SeqCst);
@@ -89,7 +87,6 @@ impl OrganizationDirectory for ScriptedGrants {
             .unwrap_or(Err(OrganizationError::NotFound))
     }
 }
-#[async_trait]
 impl OrganizationGrants for ScriptedGrants {
     async fn subject_organizations(
         &self,
@@ -119,7 +116,6 @@ struct ShiftedCache {
     inner: InMemoryEntitlementCache,
     offset: AtomicI64,
 }
-#[async_trait]
 impl EntitlementCache for ShiftedCache {
     async fn get(
         &self,
@@ -151,21 +147,18 @@ impl EntitlementCache for ShiftedCache {
 }
 
 struct NoTickets;
-#[async_trait]
 impl TicketSource for NoTickets {
     async fn ticket(&self, _: &str) -> Result<String, EntitlementSourceError> {
         Err(EntitlementSourceError::Unavailable)
     }
 }
 struct NoKeys;
-#[async_trait]
 impl TicketJwksSource for NoKeys {
     async fn fetch(&self) -> Result<TicketJwks, TicketError> {
         Err(TicketError::KeysUnavailable)
     }
 }
 struct NoCredits;
-#[async_trait]
 impl Credits for NoCredits {
     async fn reserve(&self, _: &str, _: u64, _: &str) -> Result<CreditHold, CreditsError> {
         Err(CreditsError::Unavailable)
@@ -181,7 +174,14 @@ impl Credits for NoCredits {
     }
 }
 
-fn hub(grants: Arc<ScriptedGrants>, cache: Arc<ShiftedCache>) -> HubAccountPlan {
+type HubPlan = HubAccountPlan<
+    ShiftedCache,
+    VerifiedTicketSource<NoTickets, NoKeys>,
+    NoCredits,
+    ScriptedGrants,
+>;
+
+fn hub(grants: Arc<ScriptedGrants>, cache: Arc<ShiftedCache>) -> HubPlan {
     let verifier = TicketVerifier::with_source(
         "https://accounts.example.test".into(),
         PRODUCT.into(),
@@ -200,7 +200,7 @@ fn hub(grants: Arc<ScriptedGrants>, cache: Arc<ShiftedCache>) -> HubAccountPlan 
 }
 
 /// Alice holds seats in a business studio and a starter agency.
-fn alice_in_two_organizations() -> (Arc<ScriptedGrants>, Arc<ShiftedCache>, HubAccountPlan) {
+fn alice_in_two_organizations() -> (Arc<ScriptedGrants>, Arc<ShiftedCache>, HubPlan) {
     let grants = Arc::new(ScriptedGrants::default());
     grants.organization(STUDIO, "business", &[PRIVACY, AUTOMATION], 3);
     grants.organization(AGENCY, "starter", &[PRIVACY], 1);
@@ -267,7 +267,7 @@ async fn tokens_and_workers_check_the_organization_without_a_suite_subject() {
         "an owned token needs no membership"
     );
 
-    let plan: Arc<dyn AccountPlan> = Arc::new(plan);
+    let plan = Arc::new(plan);
     let token = Extension(PlanOrganization(STUDIO));
     let (status, _, body) = gate(Arc::clone(&plan), vec![], Some(token)).await;
     assert_eq!(
@@ -360,7 +360,7 @@ async fn a_non_member_cannot_tell_whether_the_organization_exists() {
         .await,
         Err(PlanError::SuiteIdentityMissing)
     );
-    let plan: Arc<dyn AccountPlan> = Arc::new(plan);
+    let plan = Arc::new(plan);
     let mut bodies = Vec::new();
     for organization in [STRANGERS, UNKNOWN] {
         let (status, _, body) = call(
@@ -400,7 +400,7 @@ async fn membership_is_cached_and_an_unreachable_hub_answers_503() {
     );
     grants.membership_down.store(false, Ordering::SeqCst);
     grants.fail(STUDIO, OrganizationError::Unavailable);
-    let plan: Arc<dyn AccountPlan> = Arc::new(plan);
+    let plan = Arc::new(plan);
     let (status, retry, body) = call(plan, vec![(ORGANIZATION_HEADER, STUDIO.to_string())]).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(retry.as_deref(), Some("5"));
@@ -422,7 +422,7 @@ async fn a_repeated_membership_cursor_is_unavailable() {
 #[tokio::test]
 async fn the_entitlement_route_serves_a_members_organization_plan() {
     let (_, _, plan) = alice_in_two_organizations();
-    let plan: Arc<dyn AccountPlan> = Arc::new(plan);
+    let plan = Arc::new(plan);
     let (status, _, body) = call(
         Arc::clone(&plan),
         vec![(ORGANIZATION_HEADER, AGENCY.to_string())],
@@ -511,7 +511,6 @@ async fn an_account_named_like_an_organization_key_gets_no_organization_grant() 
 }
 
 struct AliceInStudio;
-#[async_trait]
 impl OrganizationMembership for AliceInStudio {
     async fn role(
         &self,
@@ -551,15 +550,15 @@ fn openapi_documents_the_organization_header_and_codes() {
 }
 
 async fn call(
-    plan: Arc<dyn AccountPlan>,
+    plan: Arc<impl AccountPlan>,
     headers: Vec<(&str, String)>,
 ) -> (StatusCode, Option<String>, Value) {
     let router = account_plan_router(plan).layer(Extension(PlanSubject(Some(ALICE.into()))));
     send(router, "/me/entitlement", headers).await
 }
 
-async fn gate(
-    plan: Arc<dyn AccountPlan>,
+async fn gate<P: AccountPlan>(
+    plan: Arc<P>,
     headers: Vec<(&str, String)>,
     token: Option<Extension<PlanOrganization>>,
 ) -> (StatusCode, Option<String>, Value) {
@@ -567,7 +566,7 @@ async fn gate(
         .route(
             "/gate",
             axum::routing::get(
-                |axum::extract::State(plan): axum::extract::State<Arc<dyn AccountPlan>>,
+                |axum::extract::State(plan): axum::extract::State<Arc<P>>,
                  subject: FeatureSubject| async move {
                     require_feature(plan.as_ref(), subject, PRIVACY)
                         .await

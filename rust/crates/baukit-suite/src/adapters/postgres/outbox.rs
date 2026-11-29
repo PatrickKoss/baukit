@@ -4,7 +4,6 @@ use std::sync::Arc;
 use crate::domain::*;
 use crate::metric_names::SUITE_EMISSION_SKIPPED_TOTAL;
 use crate::ports::*;
-use async_trait::async_trait;
 use baukit_jobs::{NewJob, PostgresJobStore};
 use jiff::{SignedDuration, Timestamp, civil::Date};
 use sqlx::{PgConnection, PgPool};
@@ -78,20 +77,30 @@ fn record_emission_skip(event_type: &str, error: &SuiteStoreError, kind: Emissio
     }
 }
 
-#[derive(Clone)]
-pub struct PostgresSuiteEventOutbox {
+pub struct PostgresSuiteEventOutbox<I> {
     catalog: Arc<PayloadCatalog>,
-    identities: Arc<dyn SuiteIdentitySource>,
+    identities: Arc<I>,
     jobs: PostgresJobStore,
     registry: Arc<PeerRegistry>,
     share_xp: bool,
 }
-impl PostgresSuiteEventOutbox {
+impl<I> Clone for PostgresSuiteEventOutbox<I> {
+    fn clone(&self) -> Self {
+        Self {
+            catalog: Arc::clone(&self.catalog),
+            identities: Arc::clone(&self.identities),
+            jobs: self.jobs.clone(),
+            registry: Arc::clone(&self.registry),
+            share_xp: self.share_xp,
+        }
+    }
+}
+impl<I: SuiteIdentitySource> PostgresSuiteEventOutbox<I> {
     pub fn new(
         pool: PgPool,
         registry: Arc<PeerRegistry>,
         catalog: Arc<PayloadCatalog>,
-        identities: Arc<dyn SuiteIdentitySource>,
+        identities: Arc<I>,
         share_xp: bool,
     ) -> Self {
         metrics::describe_counter!(
@@ -235,8 +244,7 @@ fn delivery_job(peer_app: &str, payload: serde_json::Value, idempotency_key: Str
         .idempotency_key(idempotency_key)
         .concurrency_key(suite_delivery_concurrency_key(peer_app))
 }
-#[async_trait]
-impl SuiteEventOutbox for PostgresSuiteEventOutbox {
+impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
     async fn lock_owner_in_transaction(
         &self,
         tx: &mut PgConnection,

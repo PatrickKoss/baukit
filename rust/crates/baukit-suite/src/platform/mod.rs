@@ -38,8 +38,6 @@ pub use postgres::{PLATFORM_MIGRATION_SQL, PostgresEntitlementCache, PostgresPla
 pub use receiver::*;
 pub use tickets::*;
 
-use async_trait::async_trait;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlatformError {
     #[error("platform_unavailable")]
@@ -80,34 +78,87 @@ impl<'a> EventContext<'a> {
     }
 }
 
-#[async_trait]
-pub trait PlatformEventHandler: Send + Sync {
+pub trait PlatformEventHandler: Send + Sync + 'static {
+    /// The handler `prepare` returns. Handlers that never prepare use [`Unprepared`].
+    type Prepared: PlatformEventHandler;
     /// Perform network work before claiming the receipt or opening a transaction.
     /// When present, the returned handler applies the prepared result instead.
-    async fn prepare(
+    fn prepare(
         &self,
         _event: &PlatformEvent,
-    ) -> Result<Option<std::sync::Arc<dyn PlatformEventHandler>>, PlatformError> {
-        Ok(None)
+    ) -> impl Future<Output = Result<Option<Self::Prepared>, PlatformError>> + Send {
+        async move { Ok(None) }
     }
     /// Prepare using the receiver's request time. Custom handlers that do not
     /// need a clock can keep implementing `prepare` alone.
     /// Overrides must also override `prepare` and delegate to `prepare_at`,
     /// so inboxes calling `prepare` directly use the same preparation.
-    async fn prepare_at(
+    fn prepare_at(
         &self,
         event: &PlatformEvent,
         _now: jiff::Timestamp,
-    ) -> Result<Option<std::sync::Arc<dyn PlatformEventHandler>>, PlatformError> {
-        self.prepare(event).await
+    ) -> impl Future<Output = Result<Option<Self::Prepared>, PlatformError>> + Send {
+        async move { self.prepare(event).await }
     }
     /// Return `Unavailable` for a retry, or `Invalid` for permanent rejection.
     /// Use `context.postgres()` for writes that must commit with the receipt.
+    fn handle(
+        &self,
+        event: &PlatformEvent,
+        context: &mut EventContext<'_>,
+    ) -> impl Future<Output = Result<(), PlatformError>> + Send;
+}
+
+/// The prepared handler type of a handler without preparation.
+pub enum Unprepared {}
+impl PlatformEventHandler for Unprepared {
+    type Prepared = Self;
+    async fn handle(
+        &self,
+        _: &PlatformEvent,
+        _: &mut EventContext<'_>,
+    ) -> Result<(), PlatformError> {
+        match *self {}
+    }
+}
+
+/// The prepared handler of a decorator: its own, or the one its next handler prepared.
+pub enum ChainedPrepared<A, B> {
+    Own(A),
+    Next(B),
+}
+impl<A: PlatformEventHandler, B: PlatformEventHandler> PlatformEventHandler
+    for ChainedPrepared<A, B>
+{
+    type Prepared = Unprepared;
     async fn handle(
         &self,
         event: &PlatformEvent,
         context: &mut EventContext<'_>,
-    ) -> Result<(), PlatformError>;
+    ) -> Result<(), PlatformError> {
+        match self {
+            Self::Own(handler) => handler.handle(event, context).await,
+            Self::Next(handler) => handler.handle(event, context).await,
+        }
+    }
+}
+
+/// Applies `prepared` when the handler prepared one, otherwise `handler` itself.
+/// A custom [`PlatformInbox`] calls it inside its receipt write.
+///
+/// # Errors
+///
+/// The errors of the handler that runs.
+pub async fn handle_prepared<H: PlatformEventHandler>(
+    handler: &H,
+    prepared: Option<&H::Prepared>,
+    event: &PlatformEvent,
+    context: &mut EventContext<'_>,
+) -> Result<(), PlatformError> {
+    match prepared {
+        Some(prepared) => prepared.handle(event, context).await,
+        None => handler.handle(event, context).await,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,16 +167,15 @@ pub enum ReceiptOutcome {
     Duplicate,
 }
 
-#[async_trait]
-pub trait PlatformInbox: Send + Sync {
+pub trait PlatformInbox: Send + Sync + 'static {
     /// Serialize concurrent receipt of an event ID, reject a changed body and
     /// call `handler.prepare` before opening the receipt transaction, and record
     /// completion only after the selected handler succeeds. Unknown types are
     /// recorded without calling the handler. Cancellation must release the claim.
-    async fn receive(
+    fn receive<H: PlatformEventHandler>(
         &self,
         event: &PlatformEvent,
         body_hash: [u8; 32],
-        handler: &dyn PlatformEventHandler,
-    ) -> Result<ReceiptOutcome, PlatformError>;
+        handler: &H,
+    ) -> impl Future<Output = Result<ReceiptOutcome, PlatformError>> + Send;
 }

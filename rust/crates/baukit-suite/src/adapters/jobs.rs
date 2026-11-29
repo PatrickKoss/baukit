@@ -8,15 +8,15 @@ use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 use jiff::Timestamp;
 
 use std::sync::Arc;
-pub struct SuiteJobHandler {
-    service: Arc<dyn SuiteDeliveryRunner>,
+pub struct SuiteJobHandler<D> {
+    service: Arc<D>,
 }
-impl SuiteJobHandler {
-    pub fn new(service: Arc<dyn SuiteDeliveryRunner>) -> Self {
+impl<D: SuiteDeliveryRunner> SuiteJobHandler<D> {
+    pub fn new(service: Arc<D>) -> Self {
         Self { service }
     }
 }
-impl JobHandler for SuiteJobHandler {
+impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
     fn job_types(&self) -> &'static [&'static str] {
         &SUITE_JOB_TYPES
     }
@@ -118,15 +118,15 @@ fn service_job_error(error: &SuiteServiceError) -> JobError {
 ///
 /// `Store(InvalidData)` when the hourly interval or the next slot cannot be computed. Cleanup
 /// failures do not end the loop.
-pub async fn run_hourly_cleanup(
-    service: Arc<dyn SuiteDeliveryRunner>,
+pub async fn run_hourly_cleanup<D: SuiteDeliveryRunner>(
+    service: Arc<D>,
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), SuiteServiceError> {
     run_hourly_cleanup_with_clock(service, shutdown, jiff::Timestamp::now).await
 }
 
-async fn run_hourly_cleanup_with_clock(
-    service: Arc<dyn SuiteDeliveryRunner>,
+async fn run_hourly_cleanup_with_clock<D: SuiteDeliveryRunner>(
+    service: Arc<D>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
     now: impl Fn() -> jiff::Timestamp,
 ) -> Result<(), SuiteServiceError> {
@@ -223,7 +223,6 @@ mod tests {
         }
     }
     struct CleanupRunner(std::sync::atomic::AtomicUsize);
-    #[async_trait::async_trait]
     impl SuiteDeliveryRunner for CleanupRunner {
         async fn deliver(
             &self,

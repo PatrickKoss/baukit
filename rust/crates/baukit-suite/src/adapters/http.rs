@@ -284,8 +284,8 @@ fn signed(headers: &HeaderMap) -> Result<SignedHeaders, HttpError> {
     ),
     tag = "suite",
 )]
-async fn peers(
-    State(state): State<SuiteHttpState>,
+async fn peers<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
 ) -> Result<Json<Vec<PeerResponse>>, HttpError> {
     Ok(Json(
@@ -330,8 +330,8 @@ async fn peers(
     ),
     tag = "suite",
 )]
-async fn start(
-    State(state): State<SuiteHttpState>,
+async fn start<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiJson(r): ApiJson<StartRequest>,
 ) -> Result<(StatusCode, Json<StartResponse>), HttpError> {
@@ -380,8 +380,8 @@ async fn start(
     ),
     tag = "suite",
 )]
-async fn complete(
-    State(state): State<SuiteHttpState>,
+async fn complete<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
     ApiJson(r): ApiJson<CompleteRequest>,
@@ -413,8 +413,8 @@ async fn complete(
     ),
     tag = "suite",
 )]
-async fn list(
-    State(state): State<SuiteHttpState>,
+async fn list<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
 ) -> Result<Json<Vec<SuiteLinkResponse>>, HttpError> {
     Ok(Json(
@@ -446,8 +446,8 @@ async fn list(
     ),
     tag = "suite",
 )]
-async fn get(
-    State(state): State<SuiteHttpState>,
+async fn get<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<SuiteLinkResponse>, HttpError> {
@@ -473,8 +473,8 @@ async fn get(
     ),
     tag = "suite",
 )]
-async fn reenable(
-    State(state): State<SuiteHttpState>,
+async fn reenable<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<SuiteLinkResponse>, HttpError> {
@@ -509,8 +509,8 @@ async fn reenable(
     ),
     tag = "suite",
 )]
-async fn update(
-    State(state): State<SuiteHttpState>,
+async fn update<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
     ApiJson(r): ApiJson<PatchRequest>,
@@ -545,8 +545,8 @@ async fn update(
     ),
     tag = "suite",
 )]
-async fn disconnect(
-    State(state): State<SuiteHttpState>,
+async fn disconnect<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, HttpError> {
@@ -577,8 +577,8 @@ async fn disconnect(
     ),
     tag = "suite",
 )]
-async fn test(
-    State(state): State<SuiteHttpState>,
+async fn test<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, HttpError> {
@@ -613,8 +613,8 @@ async fn test(
     ),
     tag = "suite",
 )]
-async fn replay(
-    State(state): State<SuiteHttpState>,
+async fn replay<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
     ApiJson(r): ApiJson<ReplayRequest>,
@@ -644,8 +644,8 @@ async fn replay(
     ),
     tag = "suite",
 )]
-async fn deliveries(
-    State(state): State<SuiteHttpState>,
+async fn deliveries<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<Vec<DeliveryResponse>>, HttpError> {
@@ -686,8 +686,8 @@ async fn deliveries(
     ),
     tag = "suite",
 )]
-async fn preview(
-    State(state): State<SuiteHttpState>,
+async fn preview<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     Query(q): Query<PreviewQuery>,
 ) -> Result<Json<PreviewResponse>, HttpError> {
@@ -725,8 +725,8 @@ async fn preview(
     ),
     tag = "suite",
 )]
-async fn authorize(
-    State(state): State<SuiteHttpState>,
+async fn authorize<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiJson(r): ApiJson<AuthorizeRequest>,
 ) -> Result<Json<RedirectResponse>, HttpError> {
@@ -768,8 +768,8 @@ async fn authorize(
     ),
     tag = "suite",
 )]
-async fn deny(
-    State(state): State<SuiteHttpState>,
+async fn deny<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Authenticated(context): Authenticated,
     ApiJson(r): ApiJson<DenyRequest>,
 ) -> Result<Json<RedirectResponse>, HttpError> {
@@ -807,8 +807,8 @@ async fn deny(
     ),
     tag = "suite",
 )]
-async fn exchange(
-    State(state): State<SuiteHttpState>,
+async fn exchange<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     ApiJson(r): ApiJson<ExchangeRequestDto>,
 ) -> Result<(StatusCode, Json<ExchangeResponseDto>), HttpError> {
     let r = api(&state)?
@@ -856,8 +856,8 @@ async fn exchange(
     ),
     tag = "suite",
 )]
-async fn callback(
-    State(state): State<SuiteHttpState>,
+async fn callback<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     Query(q): Query<LinkCallbackQuery>,
 ) -> Result<Response, HttpError> {
     let now = Timestamp::now();
@@ -903,8 +903,8 @@ async fn callback(
     ),
     tag = "suite",
 )]
-async fn revoke(
-    State(state): State<SuiteHttpState>,
+async fn revoke<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     ApiPath(id): ApiPath<Uuid>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
@@ -945,8 +945,8 @@ async fn revoke(
     ),
     tag = "suite",
 )]
-async fn inbound(
-    State(state): State<SuiteHttpState>,
+async fn inbound<A: SuiteApi>(
+    State(state): State<SuiteHttpState<A>>,
     ApiPath(id): ApiPath<Uuid>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
@@ -981,42 +981,42 @@ async fn inbound(
 
 /// Unauthenticated callback, exchange and peer revoke routes. Only
 /// [`super::public_limit::limited_router`] mounts them, behind the per-IP bucket.
-pub(super) fn public_router(state: SuiteHttpState) -> axum::Router {
+pub(super) fn public_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Router {
     use axum::routing::{get as route_get, post};
     axum::Router::new()
-        .route("/suite/links/callback", route_get(callback))
-        .route("/suite/links/exchange", post(exchange))
-        .route("/suite/links/{id}/revoke", post(revoke))
+        .route("/suite/links/callback", route_get(callback::<A>))
+        .route("/suite/links/exchange", post(exchange::<A>))
+        .route("/suite/links/{id}/revoke", post(revoke::<A>))
         .layer(DefaultBodyLimit::max(SUITE_MAX_BODY_BYTES))
         .with_state(state)
 }
 
 /// Signed inbound events, limited per link and source by the ingest service.
-pub fn inbound_router(state: SuiteHttpState) -> axum::Router {
+pub fn inbound_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Router {
     axum::Router::new()
-        .route("/suite/inbound/{id}", axum::routing::post(inbound))
+        .route("/suite/inbound/{id}", axum::routing::post(inbound::<A>))
         .layer(DefaultBodyLimit::max(SUITE_MAX_BODY_BYTES))
         .with_state(state)
 }
 
 /// Routes that require a `SuiteUser` extension.
-pub fn user_router(state: SuiteHttpState) -> axum::Router {
+pub fn user_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Router {
     use axum::routing::{get as route_get, post};
+    let link = route_get(get::<A>)
+        .patch(update::<A>)
+        .delete(disconnect::<A>);
     axum::Router::new()
-        .route("/suite/peers", route_get(peers))
-        .route("/suite/links", route_get(list).post(start))
-        .route("/suite/links/requests/{id}/complete", post(complete))
-        .route(
-            "/suite/links/{id}",
-            route_get(get).patch(update).delete(disconnect),
-        )
-        .route("/suite/links/{id}/test", post(test))
-        .route("/suite/links/{id}/reenable", post(reenable))
-        .route("/suite/links/{id}/replay", post(replay))
-        .route("/suite/links/{id}/deliveries", route_get(deliveries))
-        .route("/suite/authorizations/preview", route_get(preview))
-        .route("/suite/authorizations", post(authorize))
-        .route("/suite/authorizations/deny", post(deny))
+        .route("/suite/peers", route_get(peers::<A>))
+        .route("/suite/links", route_get(list::<A>).post(start::<A>))
+        .route("/suite/links/requests/{id}/complete", post(complete::<A>))
+        .route("/suite/links/{id}", link)
+        .route("/suite/links/{id}/test", post(test::<A>))
+        .route("/suite/links/{id}/reenable", post(reenable::<A>))
+        .route("/suite/links/{id}/replay", post(replay::<A>))
+        .route("/suite/links/{id}/deliveries", route_get(deliveries::<A>))
+        .route("/suite/authorizations/preview", route_get(preview::<A>))
+        .route("/suite/authorizations", post(authorize::<A>))
+        .route("/suite/authorizations/deny", post(deny::<A>))
         .layer(DefaultBodyLimit::max(SUITE_MAX_BODY_BYTES))
         .with_state(state)
 }

@@ -1,6 +1,5 @@
 use crate::domain::*;
 use crate::ports::*;
-use async_trait::async_trait;
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
 use baukit_egress::{
     AddressPolicy, EgressClientError, EgressError, EgressOptions, EgressRequest, GuardedClient,
@@ -82,7 +81,6 @@ impl ReqwestSuitePeerClient {
         }
     }
 }
-#[async_trait]
 impl SuitePeerClient for ReqwestSuitePeerClient {
     async fn exchange(
         &self,

@@ -46,7 +46,6 @@ struct Links {
     leak: bool,
 }
 
-#[async_trait::async_trait]
 impl SuiteLinksRead for Links {
     async fn list(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteServiceError> {
         self.owners.lock().expect("owners").push(owner);
