@@ -103,15 +103,6 @@ record() {
   fi
 }
 
-# A directory is the only lock POSIX sh can take atomically; it keeps whole logs apart.
-print_log() {
-  until mkdir "$state/print.lock" 2>/dev/null; do
-    sleep 1
-  done
-  cat "$state/$1.log"
-  rmdir "$state/print.lock"
-}
-
 # Worker $1 of $jobs runs every target whose position modulo $jobs is $1.
 run_worker() {
   position=0
@@ -126,18 +117,28 @@ run_worker() {
     else
       fuzz_target "$name" >"$state/$name.log" 2>&1 || status=$?
       report_seconds "$name" $(($(date +%s) - started)) >>"$state/$name.log"
-      print_log "$name"
     fi
     record "$name" "$status"
   done
 }
 
+# The verdict comes from the .passed markers, so a worker's own exit status is not needed.
+pids=''
 worker=0
 while [ "$worker" -lt "$jobs" ]; do
   run_worker "$worker" &
+  pids="$pids $!"
   worker=$((worker + 1))
 done
-wait
+for pid in $pids; do
+  wait "$pid" || true
+done
+
+if [ "$jobs" -gt 1 ]; then
+  for name in $targets; do
+    [ ! -e "$state/$name.log" ] || cat "$state/$name.log"
+  done
+fi
 
 failed=''
 for name in $targets; do

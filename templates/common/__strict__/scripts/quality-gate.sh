@@ -380,15 +380,6 @@ fuzz_target() {
     -artifact_prefix="artifacts/$target/"
 }
 
-# A directory is the only lock POSIX sh can take atomically; it keeps whole logs apart.
-print_fuzz_log() {
-  until mkdir "$fuzz_state/print.lock" 2>/dev/null; do
-    sleep 1
-  done
-  cat "$fuzz_state/$1.log"
-  rmdir "$fuzz_state/print.lock"
-}
-
 # Prints a target's seconds and, under the gate, appends `fuzz:<target> <seconds>` to timings.txt.
 report_fuzz_seconds() {
   echo "quality gate: fuzz $1 took $2 s"
@@ -411,7 +402,6 @@ fuzz_worker() {
     else
       fuzz_target "$name" >"$fuzz_state/$name.log" 2>&1 || status=$?
       report_fuzz_seconds "$name" $(($(date +%s) - started)) >>"$fuzz_state/$name.log"
-      print_fuzz_log "$name"
     fi
     [ "$status" -ne 0 ] || : >"$fuzz_state/$name.passed"
   done
@@ -440,12 +430,22 @@ step_fuzz() {
     cargo +nightly fuzz build --target "$host"
     fuzz_targets=$(cargo +nightly fuzz list)
     check_fuzz_budgets
+    # The verdict comes from the .passed markers, so a worker's own exit status is not needed.
+    fuzz_pids=''
     worker=0
     while [ "$worker" -lt "$fuzz_jobs" ]; do
       fuzz_worker "$worker" &
+      fuzz_pids="$fuzz_pids $!"
       worker=$((worker + 1))
     done
-    wait
+    for pid in $fuzz_pids; do
+      wait "$pid" || true
+    done
+    if [ "$fuzz_jobs" -gt 1 ]; then
+      for name in $fuzz_targets; do
+        [ ! -e "$fuzz_state/$name.log" ] || cat "$fuzz_state/$name.log"
+      done
+    fi
     failed=''
     for name in $fuzz_targets; do
       [ -e "$fuzz_state/$name.passed" ] || failed="$failed $name"

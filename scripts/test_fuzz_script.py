@@ -43,7 +43,6 @@ TEMPLATE_FUZZ_FUNCTIONS = (
     "check_fuzz_budgets",
     "fuzz_budget",
     "fuzz_target",
-    "print_fuzz_log",
     "report_fuzz_seconds",
     "fuzz_worker",
     "step_fuzz",
