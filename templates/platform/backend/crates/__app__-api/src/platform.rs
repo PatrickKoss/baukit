@@ -1,4 +1,3 @@
-use async_trait::async_trait;
 use axum::http::{HeaderMap, HeaderValue, header};
 use baukit_config::{Secret, ValidationError, ValidationErrors};
 use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient};
@@ -110,7 +109,6 @@ struct TicketResponse {
     ticket: String,
 }
 
-#[async_trait]
 impl EntitlementSource for HubTicketSource {
     async fn pull(
         &self,

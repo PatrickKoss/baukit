@@ -143,6 +143,53 @@ impl<A: PlatformEventHandler, B: PlatformEventHandler> PlatformEventHandler
     }
 }
 
+/// One of two handlers, picked at startup, such as an entitlement handler in hub
+/// mode and the product handler alone in standalone mode.
+pub enum EitherHandler<A, B> {
+    Left(A),
+    Right(B),
+}
+impl<A: PlatformEventHandler, B: PlatformEventHandler> PlatformEventHandler
+    for EitherHandler<A, B>
+{
+    type Prepared = ChainedPrepared<A::Prepared, B::Prepared>;
+    async fn prepare(
+        &self,
+        event: &PlatformEvent,
+    ) -> Result<Option<Self::Prepared>, PlatformError> {
+        Ok(match self {
+            Self::Left(handler) => handler.prepare(event).await?.map(ChainedPrepared::Own),
+            Self::Right(handler) => handler.prepare(event).await?.map(ChainedPrepared::Next),
+        })
+    }
+    async fn prepare_at(
+        &self,
+        event: &PlatformEvent,
+        now: jiff::Timestamp,
+    ) -> Result<Option<Self::Prepared>, PlatformError> {
+        Ok(match self {
+            Self::Left(handler) => handler
+                .prepare_at(event, now)
+                .await?
+                .map(ChainedPrepared::Own),
+            Self::Right(handler) => handler
+                .prepare_at(event, now)
+                .await?
+                .map(ChainedPrepared::Next),
+        })
+    }
+    async fn handle(
+        &self,
+        event: &PlatformEvent,
+        context: &mut EventContext<'_>,
+    ) -> Result<(), PlatformError> {
+        match self {
+            Self::Left(handler) => handler.handle(event, context).await,
+            Self::Right(handler) => handler.handle(event, context).await,
+        }
+    }
+}
+
 /// Applies `prepared` when the handler prepared one, otherwise `handler` itself.
 /// A custom [`PlatformInbox`] calls it inside its receipt write.
 ///

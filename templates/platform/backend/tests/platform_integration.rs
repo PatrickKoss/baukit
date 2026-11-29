@@ -319,7 +319,7 @@ async fn standalone_is_free_and_partial_hub_settings_fail() -> Result<(), Box<dy
     let config = ProductConfig::default();
     let entitlements = config.platform.entitlements(
         Arc::new(baukit_suite::platform::InMemoryEntitlementCache::default()),
-        None,
+        None::<Arc<baukit_suite::platform::NoEntitlementBackend>>,
     )?;
     assert!(entitlements.has_tier(SUBJECT, "free", 0).await?);
     assert!(!entitlements.has_entitlement(SUBJECT, "export", 0).await?);

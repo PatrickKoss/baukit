@@ -267,7 +267,7 @@ let services = baukit_mcp::McpServices::new(product_tools)
     .with_suite_links(suite_link_service, suite_owner_resolver);
 ```
 
-Pass an `Arc<SuiteLinkService>`, or an `Arc<dyn SuiteLinksRead>` adapter, and a
+Pass an `Arc<SuiteLinkService>`, or an `Arc` of any `SuiteLinksRead` adapter, and a
 `SuiteOwnerResolver`, by value or as `Arc<T>`. The resolver maps `principal.verified_identity()` to an admitted
 product account and returns `None` for an identity without one. The tool never treats a
 UUID-shaped IdP subject as an account ID and never reads an owner from tool arguments. An unmapped

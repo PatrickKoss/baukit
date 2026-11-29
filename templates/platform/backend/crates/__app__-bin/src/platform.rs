@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use baukit_suite::platform::{
-    EntitlementEventHandler, EntitlementSource, Entitlements, PlatformEventHandler,
+    EitherHandler, EntitlementEventHandler, EntitlementSource, Entitlements,
     PostgresEntitlementCache, PostgresPlatformInbox,
 };
 use {{ context.app_crate }}_api::HubTicketSource;
@@ -16,16 +16,18 @@ use crate::ProductConfig;
 const RECEIPT_RETENTION_DAYS: i64 = 30;
 const PURGE_BATCH: u32 = 1000;
 {% endif %}
-pub struct PlatformServices {
+pub type ProductEntitlements<S = HubTicketSource> = Entitlements<PostgresEntitlementCache, S>;
+
+pub struct PlatformServices<S = HubTicketSource> {
     pub router: Router,
-    pub entitlements: Entitlements,
+    pub entitlements: ProductEntitlements<S>,
 }
 
 pub fn compose(
     pool: PgPool,
     config: &ProductConfig,
 ) -> Result<PlatformServices, Box<dyn std::error::Error>> {
-    let source: Option<Arc<dyn EntitlementSource>> = if config.platform.standalone() {
+    let source = if config.platform.standalone() {
         None
     } else {
         Some(Arc::new(HubTicketSource::new(
@@ -37,29 +39,28 @@ pub fn compose(
 }
 
 /// Products supply their event port and may replace the ticket source with a refreshing credential adapter.
-pub fn compose_with(
+pub fn compose_with<S: EntitlementSource>(
     pool: PgPool,
     config: &ProductConfig,
-    source: Option<Arc<dyn EntitlementSource>>,
+    source: Option<Arc<S>>,
     events: Arc<dyn PlatformEvents>,
-) -> Result<PlatformServices, Box<dyn std::error::Error>> {
+) -> Result<PlatformServices<S>, Box<dyn std::error::Error>> {
     let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
     let inbox = Arc::new(PostgresPlatformInbox::new(pool));
     let entitlements = config.platform.entitlements(
         Arc::<PostgresEntitlementCache>::clone(&cache),
         source.clone(),
     )?;
-    let handler: Arc<dyn PlatformEventHandler> = Arc::new(ProductPlatformHandler(events));
-    let handler = if let Some(source) = source {
-        Arc::new(EntitlementEventHandler::new(
+    let product = ProductPlatformHandler(events);
+    let handler = Arc::new(match source {
+        Some(source) => EitherHandler::Left(EntitlementEventHandler::new(
             config.platform.product_id.clone(),
             cache,
             source,
-            handler,
-        )) as Arc<dyn PlatformEventHandler>
-    } else {
-        handler
-    };
+            Arc::new(product),
+        )),
+        None => EitherHandler::Right(product),
+    });
     let router = match config.platform.receiver(inbox, handler)? {
         Some(receiver) => baukit_suite::platform::router(receiver),
         None => Router::new(),
