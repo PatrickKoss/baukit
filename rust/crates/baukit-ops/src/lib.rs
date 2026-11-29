@@ -138,16 +138,13 @@ pub trait ReadinessCheck: Send + Sync + 'static {
     fn check(&self) -> impl Future<Output = Result<(), ReadinessError>> + Send;
 }
 
-/// Object-safe form of [`ReadinessCheck`], so one registry holds checks of
-/// different types.
+/// Object-safe form of a registered [`ReadinessCheck`], so one registry holds
+/// checks of different types.
 trait DynReadinessCheck: Send + Sync + 'static {
+    fn name(&self) -> &str;
+    fn timeout(&self) -> Duration;
+    fn gating(&self) -> bool;
     fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), ReadinessError>> + Send + '_>>;
-}
-
-impl<C: ReadinessCheck> DynReadinessCheck for C {
-    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), ReadinessError>> + Send + '_>> {
-        Box::pin(ReadinessCheck::check(self))
-    }
 }
 
 /// A public-safe readiness failure.
@@ -191,14 +188,30 @@ where
     }
 }
 
-struct RegisteredCheck<C: ?Sized> {
+struct RegisteredCheck<C> {
     name: String,
     timeout: Duration,
     gating: bool,
     check: C,
 }
 
-type SharedCheck = Arc<RegisteredCheck<dyn DynReadinessCheck>>;
+impl<C: ReadinessCheck> DynReadinessCheck for RegisteredCheck<C> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    fn gating(&self) -> bool {
+        self.gating
+    }
+
+    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), ReadinessError>> + Send + '_>> {
+        Box::pin(self.check.check())
+    }
+}
 
 /// A cloneable, thread-safe registry of named readiness checks.
 ///
@@ -206,7 +219,7 @@ type SharedCheck = Arc<RegisteredCheck<dyn DynReadinessCheck>>;
 /// handle after the Axum router has been built.
 #[derive(Clone, Default)]
 pub struct ReadinessRegistry {
-    checks: Arc<RwLock<Vec<SharedCheck>>>,
+    checks: Arc<RwLock<Vec<Arc<dyn DynReadinessCheck>>>>,
 }
 
 impl ReadinessRegistry {
@@ -394,7 +407,7 @@ impl ReadinessRegistry {
             .checks
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if checks.iter().any(|registered| registered.name == name) {
+        if checks.iter().any(|registered| registered.name() == name) {
             return Err(RegistrationError::DuplicateName(name));
         }
         checks.push(Arc::new(RegisteredCheck {
@@ -406,7 +419,7 @@ impl ReadinessRegistry {
         Ok(())
     }
 
-    fn snapshot(&self) -> Vec<SharedCheck> {
+    fn snapshot(&self) -> Vec<Arc<dyn DynReadinessCheck>> {
         self.checks
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -667,8 +680,8 @@ async fn readyz(State(state): State<OpsState>) -> impl IntoResponse {
     let mut tasks = JoinSet::new();
     let mut task_metadata = HashMap::new();
     for (index, registered) in checks.into_iter().enumerate() {
-        let name = registered.name.clone();
-        let gating = registered.gating;
+        let name = registered.name().to_owned();
+        let gating = registered.gating();
         let task = tasks.spawn(run_check(index, registered));
         task_metadata.insert(task.id(), (index, name, gating));
     }
@@ -730,9 +743,12 @@ async fn readyz(State(state): State<OpsState>) -> impl IntoResponse {
     (status, Json(response))
 }
 
-async fn run_check(index: usize, registered: SharedCheck) -> (usize, bool, CheckResult) {
+async fn run_check<R: DynReadinessCheck + ?Sized>(
+    index: usize,
+    registered: Arc<R>,
+) -> (usize, bool, CheckResult) {
     let started = Instant::now();
-    let outcome = tokio::time::timeout(registered.timeout, registered.check.check()).await;
+    let outcome = tokio::time::timeout(registered.timeout(), registered.check()).await;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let (status, error) = match outcome {
         Ok(Ok(())) => (CheckStatus::Pass, None),
@@ -741,16 +757,16 @@ async fn run_check(index: usize, registered: SharedCheck) -> (usize, bool, Check
             CheckStatus::TimedOut,
             Some(format!(
                 "timed out after {} ms",
-                registered.timeout.as_millis()
+                registered.timeout().as_millis()
             )),
         ),
     };
 
     (
         index,
-        registered.gating,
+        registered.gating(),
         CheckResult {
-            name: registered.name.clone(),
+            name: registered.name().to_owned(),
             status,
             duration_ms,
             error,
