@@ -1,4 +1,4 @@
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 use baukit_telemetry::tracing;
 
 use {{ context.app_crate }}_domain::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob};
@@ -19,7 +19,7 @@ pub mod retention {
     use std::{num::NonZeroU32, time::Duration};
 
     use baukit_jobs::{
-        ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobFuture,
+        ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError,
         JobHandler, PostgresJobStore, RecurringJob,
     };
 {% if context.platform %}    use baukit_suite::platform::PostgresPlatformInbox;
@@ -164,20 +164,18 @@ pub mod retention {
             &[ITEM_CREATED_JOB_TYPE, PURGE_JOB_TYPE]
         }
 
-        fn handle<'a>(
-            &'a self,
-            job: &'a ClaimedJob,
+        async fn handle(
+            &self,
+            job: &ClaimedJob,
             cancellation: JobCancellation,
-        ) -> JobFuture<'a, Result<(), JobError>> {
+        ) -> Result<(), JobError> {
             if job.job_type == ITEM_CREATED_JOB_TYPE {
-                return DemoJobHandler.handle(job, cancellation);
+                return DemoJobHandler.handle(job, cancellation).await;
             }
-            Box::pin(async move {
-                if job.job_type != PURGE_JOB_TYPE {
-                    return Err(JobError::permanent("unsupported platform job type"));
-                }
-                self.purge(job, cancellation).await
-            })
+            if job.job_type != PURGE_JOB_TYPE {
+                return Err(JobError::permanent("unsupported platform job type"));
+            }
+            self.purge(job, cancellation).await
         }
     }
 }
@@ -187,26 +185,24 @@ impl JobHandler for DemoJobHandler {
         JOB_TYPES
     }
 
-    fn handle<'a>(
-        &'a self,
-        job: &'a ClaimedJob,
+    async fn handle(
+        &self,
+        job: &ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
-        Box::pin(async move {
-            if job.job_type != ITEM_CREATED_JOB_TYPE {
-                return Err(JobError::permanent("unsupported demo job type"));
-            }
-            if cancellation.is_cancelled() {
-                return Err(JobError::retryable("demo job was cancelled"));
-            }
-            let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-                .map_err(|_| JobError::permanent("invalid item-created payload"))?;
-            tracing::info!(
-                message = "demo item-created job handled",
-                job_id = %job.id,
-                item_id = %payload.item_id,
-            );
-            Ok(())
-        })
+    ) -> Result<(), JobError> {
+        if job.job_type != ITEM_CREATED_JOB_TYPE {
+            return Err(JobError::permanent("unsupported demo job type"));
+        }
+        if cancellation.is_cancelled() {
+            return Err(JobError::retryable("demo job was cancelled"));
+        }
+        let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
+            .map_err(|_| JobError::permanent("invalid item-created payload"))?;
+        tracing::info!(
+            message = "demo item-created job handled",
+            job_id = %job.id,
+            item_id = %payload.item_id,
+        );
+        Ok(())
     }
 }

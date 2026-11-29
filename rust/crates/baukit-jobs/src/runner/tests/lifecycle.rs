@@ -15,7 +15,7 @@ impl JobHandler for SucceedingHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Ok(())))
     }
 }
@@ -32,7 +32,7 @@ impl JobHandler for CooperativeHandler {
         &'a self,
         _job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             cancellation.cancelled().await;
             Err(JobError::retryable("stopped by shutdown"))
@@ -51,7 +51,7 @@ impl JobHandler for DeferringHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Err(JobError::deferred(
             "circuit open",
             Duration::from_secs(30),

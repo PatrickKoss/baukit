@@ -13,7 +13,7 @@ use baukit_erasure::{
     ErasureService, ErasureState, IdentityDeletionError, IdentityRetention, PostgresErasureStore,
 };
 {% endif %}use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler, JobStore as _, NewJob,
+    ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, NewJob,
     PostgresJobStore, WorkerConfig, WorkerRunner,
 };
 use baukit_ops::TrafficGate;
@@ -232,20 +232,18 @@ impl JobHandler for BlockingHandler {
         &[BLOCKING_JOB_TYPE]
     }
 
-    fn handle<'a>(
-        &'a self,
-        _job: &'a ClaimedJob,
+    async fn handle(
+        &self,
+        _job: &ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
-        Box::pin(async move {
-            self.attempts.fetch_add(1, Ordering::SeqCst);
-            let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
-            self.max_running.fetch_max(running, Ordering::SeqCst);
-            self.started.notify_one();
-            self.release.notified().await;
-            self.running.fetch_sub(1, Ordering::SeqCst);
-            Ok(())
-        })
+    ) -> Result<(), JobError> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_running.fetch_max(running, Ordering::SeqCst);
+        self.started.notify_one();
+        self.release.notified().await;
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -391,7 +389,7 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
     Ok(())
 }
 
-fn demo_runner(pool: &sqlx::PgPool) -> Result<WorkerRunner, Box<dyn Error>> {
+fn demo_runner(pool: &sqlx::PgPool) -> Result<WorkerRunner<DemoJobHandler>, Box<dyn Error>> {
     Ok(WorkerRunner::new(
         Arc::new(PostgresJobStore::new(pool.clone())),
         Arc::new(DemoJobHandler::new()),
@@ -410,7 +408,7 @@ fn demo_runner(pool: &sqlx::PgPool) -> Result<WorkerRunner, Box<dyn Error>> {
 }
 
 async fn run_until_succeeded(
-    runner: WorkerRunner,
+    runner: WorkerRunner<DemoJobHandler>,
     pool: &sqlx::PgPool,
     job_id: uuid::Uuid,
 ) -> Result<(), Box<dyn Error>> {

@@ -98,7 +98,7 @@ async fn connect_pool(
 struct Backend {
     api: ApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
-{% if context.auth_enabled %}    erasure_runner: WorkerRunner,
+{% if context.auth_enabled %}    erasure_runner: WorkerRunner<baukit_erasure::IdentityDeletionHandler>,
 {% endif %}}
 
 impl Backend {

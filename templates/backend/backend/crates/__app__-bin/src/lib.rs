@@ -6,7 +6,7 @@ use std::{
 
 use axum::Router;
 use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, ValidationError{% endif %}, ValidationErrors};
-{% if context.worker %}use baukit_jobs::{WorkerConfig, WorkerRunner};
+{% if context.worker %}use baukit_jobs::{JobHandler, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
@@ -413,8 +413,8 @@ impl UserRepository for InMemoryUserRepository {
     Ok((router, readiness))
 }{% if context.worker %}
 
-pub fn worker_operations_router(
-    runner: WorkerRunner,
+pub fn worker_operations_router<H: JobHandler>(
+    runner: WorkerRunner<H>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     traffic_gate: TrafficGate,

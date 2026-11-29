@@ -19,7 +19,7 @@ impl JobHandler for PoisoningHandler {
         &'a self,
         _job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             if self.started.fetch_add(1, Ordering::SeqCst) > 0 {
                 self.second_started.notify_one();
@@ -43,7 +43,7 @@ impl JobHandler for CooperativeHandler {
         &'a self,
         _job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             cancellation.cancelled().await;
             Err(JobError::retryable("stopped by shutdown"))
@@ -60,11 +60,11 @@ impl JitterSource for FullJitter {
     }
 }
 
-fn runner(
+fn runner<H: JobHandler>(
     store: &Arc<FakeStore>,
-    handler: Arc<dyn JobHandler>,
+    handler: Arc<H>,
     concurrency: usize,
-) -> WorkerRunner {
+) -> WorkerRunner<H, FakeStore> {
     WorkerRunner::new(
         Arc::<FakeStore>::clone(store),
         handler,

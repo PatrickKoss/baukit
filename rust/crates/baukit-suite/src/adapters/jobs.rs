@@ -4,7 +4,7 @@ use crate::{
     ports::*,
     services::{SuiteDeliveryRunner, SuiteServiceError},
 };
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 use jiff::Timestamp;
 
 use std::sync::Arc;
@@ -24,7 +24,7 @@ impl JobHandler for SuiteJobHandler {
         &'a self,
         job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             let result = async {
                 let action = match job.job_type.as_str() {

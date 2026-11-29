@@ -10,7 +10,7 @@ use std::{
 };
 
 use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler, JobLease, JobStore as _, NewJob,
+    ClaimedJob, JobCancellation, JobError, JobHandler, JobLease, JobStore as _, NewJob,
     PostgresJobStore, StoreError, WorkerConfig, WorkerRunner,
 };
 use baukit_runtime::ShutdownToken;
@@ -468,7 +468,7 @@ impl JobHandler for RecordingHandler {
         &'a self,
         job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             if !self.job_types.contains(&job.job_type.as_str()) {
                 return Err(JobError::permanent("claimed an undeclared job type"));
@@ -498,7 +498,7 @@ impl JobHandler for BlockingHandler {
         &'a self,
         _job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             cancellation.cancelled().await;
             Err(JobError::retryable("cancelled"))
@@ -506,14 +506,14 @@ impl JobHandler for BlockingHandler {
     }
 }
 
-fn runner(
+fn runner<H: JobHandler>(
     store: &Arc<PostgresJobStore>,
-    handler: Arc<dyn JobHandler>,
+    handler: Arc<H>,
     worker_id: &str,
     queue: &'static str,
-) -> Result<WorkerRunner, baukit_jobs::RunnerError> {
+) -> Result<WorkerRunner<H>, baukit_jobs::RunnerError> {
     WorkerRunner::new(
-        Arc::clone(store) as Arc<dyn baukit_jobs::JobStore>,
+        Arc::clone(store),
         handler,
         WorkerConfig {
             worker_id: worker_id.to_owned(),

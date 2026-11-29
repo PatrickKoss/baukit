@@ -476,12 +476,13 @@ impl Fixture {
         .await
     }
 
-    pub async fn run_handler_until<F, Fut>(
+    pub async fn run_handler_until<H, F, Fut>(
         &self,
-        handler: Arc<dyn JobHandler>,
+        handler: Arc<H>,
         mut done: F,
     ) -> Result<(), Box<dyn Error>>
     where
+        H: JobHandler,
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<bool, sqlx::Error>>,
     {

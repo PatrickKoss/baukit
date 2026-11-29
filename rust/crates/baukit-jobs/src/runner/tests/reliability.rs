@@ -189,7 +189,7 @@ impl JobHandler for FailingRecurringHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Err(JobError::retryable("purge failed"))))
     }
 }
