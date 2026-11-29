@@ -136,6 +136,7 @@ Each key lookup counts once: `fresh` and `stale` were served from the cache, `fe
 | Metric | Type | Labels |
 |---|---|---|
 | `push_notifications_total` | counter | `outcome` (`delivered`, `accepted`, `token_dead`, `rejected`, `failed`) |
+| `push_receipts_total` | counter | `outcome` (`delivered`, `token_dead`, `rejected`) |
 
 `ExpoPushSender::send` adds one sample per notification per call. `accepted` is with the provider and waiting for its receipt, `token_dead` is a `DeviceNotRegistered` rejection, `rejected` is any other provider refusal, and `failed` counts the notifications left unsent by a failed provider request. Receipts settled later by `poll_pending_receipts` are not counted. Tokens, owners and device ids are never labels.
 

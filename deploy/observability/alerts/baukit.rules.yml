@@ -349,6 +349,28 @@ groups:
           summary: Push notifications fail
           description: 'More than 10% of push notifications from {{ $labels.service }} in {{ $labels.namespace }} were rejected by the provider or never sent for fifteen minutes.'
           runbook_url: RUNBOOK_BASE_URL/push-delivery-failing
+      - alert: BaukitPushReceiptsFailing
+        expr: |
+          (
+            sum by (product, service, environment, namespace) (
+              rate(push_receipts_total{service!="", outcome="rejected"}[15m])
+            )
+            /
+            sum by (product, service, environment, namespace) (
+              rate(push_receipts_total{service!=""}[15m])
+            )
+          ) > 0.1
+          and on (product, service, environment, namespace)
+          sum by (product, service, environment, namespace) (
+            rate(push_receipts_total{service!=""}[15m])
+          ) > 0.01
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Push receipts report rejections
+          description: 'More than 10% of the push receipts {{ $labels.service }} in {{ $labels.namespace }} settled were rejections for fifteen minutes.'
+          runbook_url: RUNBOOK_BASE_URL/push-receipts-failing
 
       - alert: BaukitSuiteDeliveryFailing
         expr: |

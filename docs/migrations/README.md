@@ -3,6 +3,14 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.33 to 0.34
+
+There are no SQL migrations.
+
+1. Pick up the new alert `BaukitPushReceiptsFailing` with the observability rules. `baukit-push` now
+   emits `push_receipts_total{outcome}` (`delivered`, `token_dead`, `rejected`) for the tickets
+   `poll_pending_receipts` settles. Nothing changes in product code.
+
 ## Upgrading 0.32 to 0.33
 
 There are no SQL migrations.
