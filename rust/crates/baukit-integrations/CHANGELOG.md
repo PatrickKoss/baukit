@@ -4,6 +4,8 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - Breaking: `IntegrationConnector::fetch_page`, `CredentialProbe::probe` and the `OAuthStateStore` methods return `impl Future + Send`. `ConnectorFuture`, `CredentialProbeFuture` and `OAuthStateFuture` are removed. A registry that mixes connector types holds the new `Arc<dyn DynIntegrationConnector<Record = R>>`, which every connector implements. `OAuthStateService<S>::new` takes `Arc<S>`. New alias `ConnectorPageResult<T>`. See `docs/migrations/generic-ports.md`.
 
 ## [0.33.0] - 2026-11-28

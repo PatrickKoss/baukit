@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - Breaking: every suite and platform port drops `#[async_trait]` and returns `impl Future + Send`, and the crate no longer depends on `async-trait`. The services take a `SuitePorts` bundle (`PostgresSuitePorts` in `compose`), `PostgresSuite` and its builder are generic with typestate setters, and new aliases name the results (`PostgresSuiteModule`, `PostgresSuiteDelivery`, `SuiteWorker`). `PlatformEventHandler` gains `type Prepared`, `PlatformConfig::credits` returns the `PlatformCredits` enum, and `EitherHandler` picks between two handlers at runtime. `PlatformReceiver`, `Entitlements`, `HubAccountPlan`, `TicketVerifier`, `HubClient` and the other platform types take their ports and clocks as type parameters. See `docs/migrations/generic-ports.md`.
 
 ## [0.33.0] - 2026-11-28

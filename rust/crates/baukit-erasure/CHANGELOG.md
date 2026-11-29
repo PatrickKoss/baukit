@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - Breaking: `IdentityAccountDeleter` and `ProductErasure` return `impl Future + Send`, and `ErasureFuture` is removed. `IdentityRetention<D>`, `ErasureService<D>` and `IdentityDeletionHandler<D>` take the deleter as a type parameter, and `ErasureService::erase` takes `&P` for any `P: ProductErasure + ?Sized`. New `DynIdentityAccountDeleter` and `DynProductErasure` bridges for a choice made at runtime, and the uninhabited `NoAccountDeleter` for retain mode. See `docs/migrations/generic-ports.md`.
 
 ## [0.33.0] - 2026-11-28

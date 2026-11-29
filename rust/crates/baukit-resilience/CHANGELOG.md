@@ -4,6 +4,8 @@ All notable changes to `baukit-resilience` are documented here.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - Breaking: `CircuitBreaker<C = SystemClock, J = SplitMixJitter>`, `BreakerSet<K, C, J>` and `StaleCache<T, C = SystemClock>` take the clock and jitter as type parameters. `with_parts` and `with_clock` take them by value instead of `Arc<dyn Clock>` and `Box<dyn JitterSource>`. `Backoff::next_delay` takes `&mut J` for any `J: JitterSource + ?Sized`. See `docs/migrations/generic-ports.md`.
 - `Clock` is implemented for `Arc<C>`, and `JitterSource` for `Box<J>` and `&mut J`.
 

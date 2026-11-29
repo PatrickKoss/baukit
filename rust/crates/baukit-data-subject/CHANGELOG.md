@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - Breaking: `DataSubjectProduct` and `DataSubjectExportProduct` return `impl Future + Send`, and `DataSubjectFuture` is removed. `DataSubjectConfig<D, X = NoExport>`, `PostgresDataSubjectStore<D, X>` and `DataSubjectHandler<P, D, X>` are generic, `with_export` returns a config of the new export type, and `authenticated_routes` and `DataSubjectHandler::new` take `Arc<P>` instead of `Arc<dyn DataSubjectProduct>`. New uninhabited `NoExport`. See `docs/migrations/generic-ports.md`.
 
 ## [0.33.0] - 2026-11-28

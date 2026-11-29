@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - Breaking: `baukit check lints` requires 14 more clippy lints at `warn` in `[workspace.lints.clippy]`: `redundant_clone`, `implicit_clone`, `assigning_clones`, `cloned_instead_of_copied`, `str_to_string`, `clone_on_ref_ptr`, `unnecessary_to_owned`, `needless_pass_by_ref_mut`, `large_types_passed_by_value`, `trivially_copy_pass_by_ref`, `ref_option`, `unnecessary_box_returns`, `rc_buffer` and `rc_mutex`. The backend template sets all of them.
 - Breaking: `baukit check patterns` fails on `Clone::clone(&x)` (`rust-clone-call`), `Rc<RefCell<_>>` (`rust-rc-refcell`) and `Box::leak` (`rust-box-leak`) in production code. It also fails on `rust-dyn-port`, `rust-async-trait` and `rust-boxed-future`, which reject `Arc<dyn Port>`, `#[async_trait]` and boxed futures outside `Dyn*` bridge traits. `rust-dyn-port` skips method signatures in trait impls, because a foreign trait fixes those.
 - `baukit doctor` checks `[quality.admission]` in `baukit.toml`: an unknown key, a negative number, a `band` of 1 or more or a `poll_seconds` of 0 fails. Strict products must carry `scripts/gate_admission.py` and `scripts/gate_admission.test.py`.

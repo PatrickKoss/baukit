@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - `overlays/hetzner` wraps cert-manager, cnpg, falco, flagger, kured, kyverno, observability-stack, postgres-cluster, tailscale-operator and traefik with the node-cidr component, so a Hetzner cluster keeps API server egress instead of the fail-closed `192.0.2.0/32` placeholder. Its `reconciliation.yaml` adds the `hcloud` base and points the restore test at `hcloud-volumes-delete`. `lint/test_network_policy_node_cidr.py` now requires a hetzner wrapper next to the local one for every base with the placeholder (#32).
 - e2e `api-disruption` lowers `kill_shed_budget` from 20 to 12. Three recorded pod kills shed 0 requests, and at the fastest recorded loader rate (6.3 a second) the 2.5 s endpoint window costs about 8.
 

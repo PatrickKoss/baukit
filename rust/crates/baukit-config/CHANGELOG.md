@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 - Breaking: `DatabaseConfig` gains `listen_url: Option<Secret<String>>`, a direct PostgreSQL URL for `LISTEN` when `url` goes through a transaction-mode pooler. `DatabaseConfig::listener_config()` returns the settings for that one-connection pool and falls back to `url`. Struct literals need `listen_url` or `..DatabaseConfig::default()`.
 - Environment keys reach product fields with a mixed-case serde rename. config-rs lowercases environment keys, so `MYAPP__CLIENT__APIKEY` used to miss a field renamed to `apiKey`. `load` now maps each lowercased key back to the spelling in the default layer. A field the default layer never writes (`skip_serializing`) still cannot be set this way. Breaking: two product keys that differ only by case fail with `LoadError::ProductDefaults`.
 - Breaking: `load::<T>()` fails with `LoadError::ProductDefaults` when `T::default()` serializes the same key twice, which a derived `Serialize` does when a `#[serde(flatten)]` section repeats a field of its parent. The error names the key path, such as `auth.claim`. Before, the last key won and a flattened baukit default could replace the product's default without a word.

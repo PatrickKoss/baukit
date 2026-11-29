@@ -7,7 +7,7 @@ operation store and a durable worker.
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.33", default-features = false }
+baukit-data-subject = { version = "0.34", default-features = false }
 serde_json = "1"
 ```
 
