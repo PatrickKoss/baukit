@@ -64,14 +64,14 @@ count drops, lower the max (see "Lowering the budget").
   SCREAMING_CASE constants may be interpolated.
 - `rust-sql-unscoped-by-id` (hint): `WHERE id = $1` alone. Add the owner: `WHERE owner_id = $1 AND id = $2`,
   and add a test where a second principal gets 404.
-- `rust-dyn-port` (hint): `Arc<dyn Port>`, `Box<dyn Port>` or `&dyn Port` in a field, parameter, return type
+- `rust-dyn-port`: `Arc<dyn Port>`, `Box<dyn Port>` or `&dyn Port` in a field, parameter, return type
   or alias. Make the consumer generic over `P: Port`. If config picks the adapter at runtime, write an enum
   that implements the port by matching (`ProviderVerifier` in baukit-auth, `SharedRateLimitStore` in
   baukit-ratelimit, `SelectedPolicy` in baukit-mcp, `EitherHandler` in baukit-suite).
-- `rust-async-trait` (hint): `#[async_trait]`. Declare the trait method as
+- `rust-async-trait`: `#[async_trait]`. Declare the trait method as
   `fn op(&self) -> impl Future<Output = T> + Send`; implementations may write `async fn`.
-- `rust-boxed-future` (hint): `Pin<Box<dyn Future>>` or `BoxFuture` outside a `Dyn*` trait. Return
-  `impl Future`. A heterogeneous collection gets a private object-safe `Dyn*` trait with a blanket impl,
+- `rust-boxed-future`: `Pin<Box<dyn Future>>` or `BoxFuture` outside a `Dyn*` trait. Return
+  `impl Future`. A heterogeneous collection gets an object-safe `Dyn*` trait with a blanket impl,
   the only place a boxed future belongs (`DynReadinessCheck` in baukit-ops).
 - `rust-clone-call`: `Clone::clone(&x)`. Write `x.clone()`, or `Arc::clone(&x)` for an `Arc`.
 - `rust-rc-refcell`: `Rc<RefCell<_>>`. Give the value one owner and pass `&mut`, or send a message.

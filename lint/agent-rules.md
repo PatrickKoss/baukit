@@ -34,8 +34,8 @@ Edit it there, not here.
 - Port methods return `impl Future<Output = T> + Send`. No `#[async_trait]`, no `Pin<Box<dyn Future>>`.
 - A runtime choice between known implementations is an enum that implements the port by matching
   (`ProviderVerifier`, `SharedRateLimitStore`, `SelectedPolicy`, `EitherHandler`), not `Arc<dyn Port>`.
-- Type erasure is only for heterogeneous collections: a private object-safe `Dyn*` trait with a blanket impl,
-  stored as `Box<dyn Dyn*>` (`DynReadinessCheck` in baukit-ops). Boxed futures live only there.
+- Type erasure is only for heterogeneous collections: an object-safe `Dyn*` trait with a blanket impl,
+  stored as `Box<dyn Dyn*>` or `Arc<dyn Dyn*>` (`DynReadinessCheck` in baukit-ops). Boxed futures live only there.
 - Write `x.clone()` or `Arc::clone(&x)`, never `Clone::clone(&x)`. No `Rc<RefCell<_>>`: give the value one owner.
 
 ### Security
