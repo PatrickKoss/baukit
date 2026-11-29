@@ -4,6 +4,7 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `load::<T>()` fails with `LoadError::ProductDefaults` when `T::default()` serializes the same key twice, which a derived `Serialize` does when a `#[serde(flatten)]` section repeats a field of its parent. The error names the key path, such as `auth.claim`. Before, the last key won and a flattened baukit default could replace the product's default without a word.
 - `RateLimitScopeConfig` and `RateLimitFailMode` derive `Serialize`, so product config sections that embed them work with `load::<T>()` without a custom `serialize_with`. `period` serializes as whole seconds, the unit it is read in, and a default with a fraction of a second fails `load` with `LoadError::ProductDefaults` instead of becoming 0.
 
 ## [0.33.0] - 2026-11-28

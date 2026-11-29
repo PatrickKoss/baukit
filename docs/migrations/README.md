@@ -48,9 +48,10 @@ There are no SQL migrations.
     section no longer resets its other fields to the section type's `Default`, so you can drop
     environment variables such as `<PREFIX>__SUITE__IDENTITY_CLAIM` that only restated your product's
     own default. Check sections that `#[serde(flatten)]` a baukit section and also declare one of its
-    fields. A derived `Serialize` then writes that key twice, and the default layer keeps whichever comes
-    last. If the flattened baukit default comes last, it replaces your product's default without an
-    error. Drop the duplicate field, or write `Serialize` by hand so your value wins.
+    fields. A derived `Serialize` then writes that key twice, and in 0.33 the default layer keeps
+    whichever comes last, so a flattened baukit default can replace your product's default without an
+    error. From 0.34 `load` fails with `LoadError::ProductDefaults` and names the key path instead.
+    Drop the duplicate field, or write `Serialize` by hand so each key appears once.
 11. On React Native `navigator.onLine` is undefined, so `OriginCooldown` counted airplane-mode failures
     and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
     `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call

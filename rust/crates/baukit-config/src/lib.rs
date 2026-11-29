@@ -533,7 +533,7 @@ impl ConfigLoader {
     ///
     /// Returns [`LoadError::Dotenv`] when a present dotenv file cannot be read or
     /// parsed, [`LoadError::ProductDefaults`] when `T::default()` does not
-    /// serialize, [`LoadError::Configuration`] when the sources cannot be merged or
+    /// serialize or writes the same key twice, [`LoadError::Configuration`] when the sources cannot be merged or
     /// do not deserialize into the standard or product fields, and
     /// [`LoadError::Validation`] when the loaded configuration fails validation.
     pub fn load<T>(&self) -> Result<BaukitConfig<T>, LoadError>
