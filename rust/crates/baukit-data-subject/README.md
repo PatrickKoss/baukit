@@ -79,7 +79,7 @@ use sqlx::PgPool;
 
 fn mount(
     pool: PgPool,
-    auth: AuthState,
+    auth: AuthState<baukit_auth::OidcVerifier>,
     product: Arc<dyn DataSubjectProduct>,
     signer: ReceiptSigner,
     hash_key: Secret<String>,
