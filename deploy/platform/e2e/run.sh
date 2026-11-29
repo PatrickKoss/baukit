@@ -44,7 +44,7 @@ node_registration_attempts=60
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
 node_registration_poll_seconds=${BAUKIT_E2E_NODE_POLL_SECONDS:-2}
 failed_poll_limit=3
-heavy_slot_poll_seconds=${BAUKIT_HEAVY_SLOT_POLL_SECONDS:-30}
+gate_locks=$repo_root/templates/common/__strict__/scripts/gate_locks.py
 cluster_lock=${BAUKIT_E2E_CLUSTER_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/platform-e2e.lock}
 artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/platform-e2e}
 state_parent=${BAUKIT_E2E_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/baukit-platform-e2e}
@@ -130,13 +130,12 @@ take_cluster_lock() {
   flock "$fd"
 }
 
-# Other projects on this host hold at most two heavy runs, one per slot directory.
-wait_for_heavy_slot() {
+# Re-runs the command under a docker-heavy lease from gate_locks.py, unless the caller (the
+# gate's platform-e2e step) already holds a docker-heavy slot.
+hold_heavy_slot() {
   [[ -n $heavy_slot_dir ]] || return 0
-  while [[ -e $heavy_slot_dir/slot-1 && -e $heavy_slot_dir/slot-2 ]]; do
-    printf 'Waiting for a free heavy-run slot: %s/slot-1 and slot-2 both exist\n' "$heavy_slot_dir"
-    sleep "$heavy_slot_poll_seconds"
-  done
+  PYTHONPATH="$repo_root/scripts" python3 "$gate_locks" holds docker-heavy && return 0
+  PYTHONPATH="$repo_root/scripts" exec python3 "$gate_locks" lease docker-heavy -- "$@"
 }
 
 state_dir=
@@ -494,8 +493,8 @@ main() {
   parse_args "$@"
   require_tools
   validate_without
+  hold_heavy_slot "$e2e_dir/run.sh" "$@"
   take_cluster_lock
-  wait_for_heavy_slot
   rm -rf -- "$artifacts_dir"
   mkdir -p "$artifacts_dir"
   mkdir -p -- "$state_parent"

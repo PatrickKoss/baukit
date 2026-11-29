@@ -14,6 +14,8 @@ SCRIPTS = (
     TEMPLATES / "__strict__/scripts/gate.test.py",
     TEMPLATES / "__strict__/scripts/gate_disk.py",
     TEMPLATES / "__strict__/scripts/gate_disk.test.py",
+    TEMPLATES / "__strict__/scripts/gate_host.py",
+    TEMPLATES / "__strict__/scripts/gate_host.test.py",
     TEMPLATES / "__strict__/scripts/gate_locks.py",
     TEMPLATES / "__strict__/scripts/gate_locks.test.py",
     TEMPLATES / "__strict__/scripts/gate_results.py",
@@ -57,6 +59,20 @@ class GateTemplateTests(unittest.TestCase):
                 shutil.copy(source, directory)
             result = run_process(
                 [sys.executable, str(Path(directory) / "gate_locks.test.py")],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK", result.stderr)
+
+    def test_template_gate_host_suite_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for source in SCRIPTS:
+                shutil.copy(source, directory)
+            result = run_process(
+                [sys.executable, str(Path(directory) / "gate_host.test.py")],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -167,6 +183,28 @@ class BaukitCacheInputTests(unittest.TestCase):
         self.assertNotIn("rust-tests", steps)
         self.assertNotIn("platform-e2e", steps)
         self.assertIn("rust-fmt", steps)
+
+
+class BaukitCountedResourceTests(unittest.TestCase):
+    def test_heavy_steps_lease_their_counted_resource(self):
+        gate = load_module("gate")
+        locks = load_module("gate_locks")
+        settings = gate.load_settings(REPOSITORY / "scripts/ci-gate.toml")
+        rules = locks.counted_map(settings, {})
+        expected = {
+            "native-android": "emulator-browser",
+            "expo-sqlite": "emulator-browser",
+            "expo-notifications": "emulator-browser",
+            "ts-browser": "emulator-browser",
+            "platform-e2e": "docker-heavy",
+        }
+        for step, resource in expected.items():
+            with self.subTest(step=step):
+                self.assertEqual(
+                    [rule.name for rule in locks.counted_for({step}, rules)], [resource]
+                )
+        exclusive = locks.resource_map(settings)
+        self.assertEqual(locks.resources_for({"platform-e2e", "ts-browser"}, exclusive), [])
 
 
 if __name__ == "__main__":

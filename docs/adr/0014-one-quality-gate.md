@@ -20,9 +20,9 @@ tests, so the integration tests ran nowhere.
 - `scripts/ci-gate.toml` maps paths to lanes under `[quality.affected]`. A change to a `shared` path
   selects everything. It sets `gate_budget_minutes` to 30 for a full run and 15 for an affected
   run, and the runner warns when a run goes over. It also sets disk floors.
-- `platform-e2e` is its own lane, selected only by deploy paths. `deploy/platform/e2e/run.sh` takes
-  a lock under `$XDG_CACHE_HOME/baukit`, and with `BAUKIT_HEAVY_SLOT_DIR` set it waits for a free
-  heavy-run slot.
+- `platform-e2e` is its own lane, selected only by deploy paths. With `BAUKIT_HEAVY_SLOT_DIR` set,
+  `deploy/platform/e2e/run.sh` leases a `docker-heavy` slot unless the gate step already holds
+  one, then takes a lock under `$XDG_CACHE_HOME/baukit`.
 - Products choose `--quality standard` (the default) or `--quality strict`. Strict adds
   `scripts/quality-gate.sh` and a blocking CI job. See the
   [quality gates guide](../guide/quality-gates.md).
