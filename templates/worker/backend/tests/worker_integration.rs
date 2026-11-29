@@ -407,8 +407,8 @@ fn demo_runner(pool: &sqlx::PgPool) -> Result<WorkerRunner<DemoJobHandler>, Box<
     )?)
 }
 
-async fn run_until_succeeded(
-    runner: WorkerRunner<DemoJobHandler>,
+async fn run_until_succeeded<H: JobHandler>(
+    runner: WorkerRunner<H>,
     pool: &sqlx::PgPool,
     job_id: uuid::Uuid,
 ) -> Result<(), Box<dyn Error>> {
