@@ -65,6 +65,8 @@ backing:
       # migrate and seed processes use it instead of the URL from
       # config.existingSecretRefs and lose egress to the pooler: transaction
       # pooling drops their statement_timeout and query_timeout cuts long jobs.
+      # Without it the worker's LISTEN for enqueue wakeups goes through the pooler,
+      # never hears a NOTIFY, and the worker falls back to idle polling.
       directUrlSecretRef:
         name: ""
         key: uri

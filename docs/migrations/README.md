@@ -3,6 +3,20 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.33 to 0.34
+
+There are no SQL migrations.
+
+1. Pick up the new alert `BaukitPushReceiptsFailing` with the observability rules. `baukit-push` now
+   emits `push_receipts_total{outcome}` (`delivered`, `token_dead`, `rejected`) for the tickets
+   `poll_pending_receipts` settles. Nothing changes in product code.
+2. `DatabaseConfig` has a new `listen_url` field. Add `listen_url: None` to struct literals that do not
+   end in `..DatabaseConfig::default()`. A worker behind a transaction-mode pooler that calls
+   `spawn_enqueue_listener` must give it a direct pool: set `<PREFIX>__DATABASE__LISTEN_URL` to the
+   PostgreSQL read-write service (CNPG `<cluster>-rw`, not the `Pooler`) and build the pool with
+   `baukit_ops::connect_pool_lazy(&database.listener_config())`. Through PgBouncer the listener connects
+   and then hears nothing, so jobs wait for the idle poll.
+
 ## Upgrading 0.32 to 0.33
 
 There are no SQL migrations.
@@ -48,9 +62,14 @@ There are no SQL migrations.
     section no longer resets its other fields to the section type's `Default`, so you can drop
     environment variables such as `<PREFIX>__SUITE__IDENTITY_CLAIM` that only restated your product's
     own default. Check sections that `#[serde(flatten)]` a baukit section and also declare one of its
-    fields. A derived `Serialize` then writes that key twice, and the default layer keeps whichever comes
-    last. If the flattened baukit default comes last, it replaces your product's default without an
-    error. Drop the duplicate field, or write `Serialize` by hand so your value wins.
+    fields. A derived `Serialize` then writes that key twice, and in 0.33 the default layer keeps
+    whichever comes last, so a flattened baukit default can replace your product's default without an
+    error. From 0.34 `load` fails with `LoadError::ProductDefaults` and names the key path instead.
+    Drop the duplicate field, or write `Serialize` by hand so each key appears once.
+    From 0.34 the environment also reaches fields with a mixed-case rename such as `apiKey`
+    (`<PREFIX>__CLIENT__APIKEY`), because `load` matches the lowercased key to the default layer.
+    A `skip_serializing` field is not in that layer, so give it a lowercase name if it must come from
+    the environment. Two keys that differ only by case now fail `load`.
 11. On React Native `navigator.onLine` is undefined, so `OriginCooldown` counted airplane-mode failures
     and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
     `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call
