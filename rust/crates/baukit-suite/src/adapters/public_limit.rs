@@ -1,6 +1,5 @@
 use std::{
     net::{IpAddr, SocketAddr},
-    sync::Arc,
     time::Duration,
 };
 
@@ -82,21 +81,21 @@ impl SuitePublicRateLimit {
 struct MissingPeerAddress;
 
 #[derive(Clone)]
-struct LimitState {
-    store: Arc<dyn RateLimitStore>,
+struct LimitState<L> {
+    store: L,
     limit: SuitePublicRateLimit,
 }
 
 /// Suite router with the IP limit applied to the unauthenticated link routes.
-pub fn limited_router(
+pub fn limited_router<L: RateLimitStore + Clone>(
     state: SuiteHttpState,
-    store: Arc<dyn RateLimitStore>,
+    store: L,
     limit: SuitePublicRateLimit,
 ) -> Router {
     public_router(state.clone())
         .layer(middleware::from_fn_with_state(
             LimitState { store, limit },
-            limit_public_request,
+            limit_public_request::<L>,
         ))
         .merge(inbound_router(state.clone()))
         .merge(user_router(state))
@@ -115,8 +114,8 @@ fn peer_address(request: &Request) -> Option<SocketAddr> {
         })
 }
 
-async fn limit_public_request(
-    State(state): State<LimitState>,
+async fn limit_public_request<L: RateLimitStore>(
+    State(state): State<LimitState<L>>,
     request: Request,
     next: Next,
 ) -> Response {

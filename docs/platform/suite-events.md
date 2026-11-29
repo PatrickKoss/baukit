@@ -159,7 +159,7 @@ Envelope validation retains the `event_*` codes from `baukit-events`.
 An absent applier returns 503 with `Retry-After: 300` before persisting activity.
 Other users' links and requests return 404 `not_found`.
 
-Supply one `Arc<dyn baukit_ratelimit::RateLimitStore>` to the context. Redis
+Supply one `baukit_ratelimit::RateLimitStore` to the context. Redis
 shares budgets across processes. Unknown sources fail before a database read
 or limiter key. Known-source misses consume `suite:inbound:unknown:{source}`,
 20 per 60 seconds. Known links consume `suite:inbound:{link_id}`, 120 per 60

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use baukit_auth::{KeyLookupError, KeySetCache, KeySource, KeySourceFuture};
+use baukit_auth::{KeyLookupError, KeySetCache, KeySource};
 use baukit_egress::{EgressRequest, GuardedClient};
 use baukit_resilience::{Clock, StalePolicy, SystemClock};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -351,14 +351,12 @@ impl KeySource for TicketKeySource {
     type Set = BTreeMap<String, TicketJwk>;
     type Error = TicketError;
 
-    fn fetch(&self) -> KeySourceFuture<'_, Self::Set, TicketError> {
-        Box::pin(async move {
-            self.0
-                .fetch()
-                .await?
-                .by_kid()
-                .map_err(|_| TicketError::KeysUnavailable)
-        })
+    async fn fetch(&self) -> Result<Self::Set, TicketError> {
+        self.0
+            .fetch()
+            .await?
+            .by_kid()
+            .map_err(|_| TicketError::KeysUnavailable)
     }
 }
 
@@ -369,7 +367,7 @@ impl KeySource for TicketKeySource {
 pub struct TicketVerifier {
     issuer: String,
     product_id: String,
-    keys: KeySetCache<TicketKeySource>,
+    keys: KeySetCache<TicketKeySource, Arc<dyn Clock>>,
 }
 impl TicketVerifier {
     /// # Errors

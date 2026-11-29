@@ -7,11 +7,11 @@ use url::Url;
 use super::*;
 use crate::adapters::postgres::SuiteTransaction;
 
-pub struct SuiteLinkService {
-    pub(super) context: Arc<SuiteContext>,
+pub struct SuiteLinkService<L = SharedRateLimitStore> {
+    pub(super) context: Arc<SuiteContext<L>>,
 }
-impl SuiteLinkService {
-    pub fn new(context: Arc<SuiteContext>) -> Self {
+impl<L: RateLimitStore> SuiteLinkService<L> {
+    pub fn new(context: Arc<SuiteContext<L>>) -> Self {
         Self { context }
     }
     /// # Errors

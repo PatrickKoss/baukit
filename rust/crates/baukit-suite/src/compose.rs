@@ -7,7 +7,7 @@
 //! # use baukit_credential_vault::CredentialCipher;
 //! # use baukit_erasure::{ErasureFuture, ProductErasure};
 //! # use baukit_jobs::JobStore;
-//! # use baukit_ratelimit::RateLimitStore;
+//! # use baukit_ratelimit::SharedRateLimitStore;
 //! # use baukit_suite::adapters::postgres::{PostgresSuiteEventOutbox, SuiteErasureOwnerLookup};
 //! # use baukit_suite::compose::{PostgresSuite, SuiteSettings};
 //! # use baukit_suite::config::SuiteConfig;
@@ -53,7 +53,7 @@
 //! # impl PostgresRepository { fn new(_: PgPool, _: Arc<PostgresSuiteEventOutbox>) -> Self { Self } }
 //! # fn wire<J: JobStore + 'static>(
 //! #     APP_ID: &str, PEERS_JSON: &str, CATALOG_JSON: &str, config: Config,
-//! #     cipher: Option<CredentialCipher>, pool: PgPool, limiter: Arc<dyn RateLimitStore>, job_store: J,
+//! #     cipher: Option<CredentialCipher>, pool: PgPool, limiter: SharedRateLimitStore, job_store: J,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
 //! let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, cipher)?;
 //! let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
@@ -77,7 +77,7 @@ use std::sync::Arc;
 
 use baukit_config::ValidationErrors;
 use baukit_credential_vault::CredentialCipher;
-use baukit_ratelimit::RateLimitStore;
+use baukit_ratelimit::{RateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
 use crate::{
@@ -161,24 +161,24 @@ pub enum SuiteComposeError {
 }
 
 /// Fully wired suite services backed by PostgreSQL.
-pub struct PostgresSuite {
-    pub context: Arc<SuiteContext>,
+pub struct PostgresSuite<L = SharedRateLimitStore> {
+    pub context: Arc<SuiteContext<L>>,
     pub outbox: Arc<PostgresSuiteEventOutbox>,
     pub store: Arc<PostgresSuiteLinkStore>,
-    pub delivery: Arc<SuiteDeliveryService>,
+    pub delivery: Arc<SuiteDeliveryService<L>>,
     /// Present when the builder received [`PostgresSuiteBuilder::erasure_lookup`].
     pub erasure: Option<Arc<PostgresSuiteErasure>>,
     applier: Option<Arc<dyn SuiteEventApplier>>,
-    limiter: Arc<dyn RateLimitStore>,
+    limiter: L,
     #[cfg(feature = "http")]
     public_limit: crate::adapters::public_limit::SuitePublicRateLimit,
 }
 
 #[must_use = "call build() to wire the suite"]
-pub struct PostgresSuiteBuilder {
+pub struct PostgresSuiteBuilder<L = SharedRateLimitStore> {
     pool: PgPool,
     settings: SuiteSettings,
-    limiter: Arc<dyn RateLimitStore>,
+    limiter: L,
     identity: Option<Arc<dyn SuiteIdentitySource>>,
     replay: Option<Arc<dyn SuiteReplaySource>>,
     applier: Option<Arc<dyn SuiteEventApplier>>,
@@ -192,13 +192,9 @@ pub struct PostgresSuiteBuilder {
     public_limit: Option<crate::adapters::public_limit::SuitePublicRateLimit>,
 }
 
-impl PostgresSuite {
+impl<L: RateLimitStore + Clone> PostgresSuite<L> {
     /// `limiter` backs the service quotas and the public route IP limit.
-    pub fn builder(
-        pool: PgPool,
-        settings: SuiteSettings,
-        limiter: Arc<dyn RateLimitStore>,
-    ) -> PostgresSuiteBuilder {
+    pub fn builder(pool: PgPool, settings: SuiteSettings, limiter: L) -> PostgresSuiteBuilder<L> {
         PostgresSuiteBuilder {
             pool,
             settings,
@@ -215,7 +211,7 @@ impl PostgresSuite {
     }
 
     /// Protocol module with the builder's applier. Without one, inbound events are rejected.
-    pub fn module(&self) -> SuiteModule {
+    pub fn module(&self) -> SuiteModule<L> {
         self.module_with_ingest(SuiteIngestService::with_optional_applier(
             Arc::clone(&self.context),
             self.applier.clone(),
@@ -223,7 +219,7 @@ impl PostgresSuite {
     }
 
     /// Protocol module for an applier that needs the outbox, such as a repository-backed one.
-    pub fn module_with(&self, applier: Arc<dyn SuiteEventApplier>) -> SuiteModule {
+    pub fn module_with(&self, applier: Arc<dyn SuiteEventApplier>) -> SuiteModule<L> {
         self.module_with_ingest(SuiteIngestService::new(Arc::clone(&self.context), applier))
     }
 
@@ -245,15 +241,15 @@ impl PostgresSuite {
     ) -> Arc<SuiteErasureNotificationService> {
         Arc::new(SuiteErasureNotificationService::new(
             links,
-            Arc::<SuiteDeliveryService>::clone(&self.delivery),
+            Arc::<SuiteDeliveryService<L>>::clone(&self.delivery),
         ))
     }
 
-    pub fn limiter(&self) -> Arc<dyn RateLimitStore> {
-        Arc::clone(&self.limiter)
+    pub const fn limiter(&self) -> &L {
+        &self.limiter
     }
 
-    fn module_with_ingest(&self, ingest: SuiteIngestService) -> SuiteModule {
+    fn module_with_ingest(&self, ingest: SuiteIngestService<L>) -> SuiteModule<L> {
         SuiteModule {
             links: SuiteLinkService::new(Arc::clone(&self.context)),
             delivery: SuiteDeliveryService::new(Arc::clone(&self.context)),
@@ -262,7 +258,7 @@ impl PostgresSuite {
     }
 }
 
-impl PostgresSuiteBuilder {
+impl<L: RateLimitStore + Clone> PostgresSuiteBuilder<L> {
     pub fn identity(mut self, identity: Arc<dyn SuiteIdentitySource>) -> Self {
         self.identity = Some(identity);
         self
@@ -317,7 +313,7 @@ impl PostgresSuiteBuilder {
     /// `Missing` without an identity or replay source, `Config` when the suite config, peer registry
     /// or cipher requirement fails validation, `Data` for an invalid registry, `Peer` when the default
     /// peer client cannot be built, and `Quota` when the default public limit is invalid.
-    pub fn build(self) -> Result<PostgresSuite, SuiteComposeError> {
+    pub fn build(self) -> Result<PostgresSuite<L>, SuiteComposeError> {
         let Self {
             pool,
             settings,
@@ -363,7 +359,7 @@ impl PostgresSuiteBuilder {
                 store: Arc::<PostgresSuiteLinkStore>::clone(&store),
                 outbox: Arc::<PostgresSuiteEventOutbox>::clone(&outbox),
                 peer,
-                limiter: Arc::clone(&limiter),
+                limiter: limiter.clone(),
                 replay,
                 identities: identity,
             },
@@ -394,13 +390,13 @@ impl PostgresSuiteBuilder {
 }
 
 #[cfg(feature = "http")]
-impl PostgresSuite {
+impl<L: RateLimitStore + Clone> PostgresSuite<L> {
     /// All suite routes; callback, exchange and peer revoke carry the per-IP limit.
     /// Nest it under the product API prefix behind the middleware that inserts `SuiteUser`.
     pub fn router(&self, api: Arc<dyn crate::services::SuiteApi>) -> axum::Router {
         crate::adapters::public_limit::limited_router(
             crate::adapters::http::SuiteHttpState { api },
-            Arc::clone(&self.limiter),
+            self.limiter.clone(),
             self.public_limit.clone(),
         )
     }
@@ -412,7 +408,7 @@ pub type SuiteWorker<J = baukit_jobs::PostgresJobStore> =
     baukit_jobs::WorkerRunner<crate::adapters::jobs::SuiteJobHandler, J>;
 
 #[cfg(feature = "jobs")]
-impl PostgresSuite {
+impl<L: RateLimitStore + Clone> PostgresSuite<L> {
     /// Delivery worker on `SUITE_QUEUE` with four slots, 30 s to 6 h retry
     /// backoff and one running delivery per peer app.
     ///
@@ -425,7 +421,7 @@ impl PostgresSuite {
     ) -> Result<SuiteWorker<J>, baukit_jobs::RunnerError> {
         self.worker_with(
             store,
-            Arc::<SuiteDeliveryService>::clone(&self.delivery),
+            Arc::<SuiteDeliveryService<L>>::clone(&self.delivery),
             default_worker_config(),
         )
     }

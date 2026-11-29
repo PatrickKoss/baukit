@@ -113,19 +113,19 @@ pub struct IngestResult {
     pub outcome: IngestOutcome,
 }
 
-pub struct SuiteIngestService {
-    context: Arc<SuiteContext>,
+pub struct SuiteIngestService<L = SharedRateLimitStore> {
+    context: Arc<SuiteContext<L>>,
     applier: Option<Arc<dyn SuiteEventApplier>>,
 }
-impl SuiteIngestService {
-    pub fn new(context: Arc<SuiteContext>, applier: Arc<dyn SuiteEventApplier>) -> Self {
+impl<L: RateLimitStore> SuiteIngestService<L> {
+    pub fn new(context: Arc<SuiteContext<L>>, applier: Arc<dyn SuiteEventApplier>) -> Self {
         Self {
             context,
             applier: Some(applier),
         }
     }
     pub fn with_optional_applier(
-        context: Arc<SuiteContext>,
+        context: Arc<SuiteContext<L>>,
         applier: Option<Arc<dyn SuiteEventApplier>>,
     ) -> Self {
         Self { context, applier }
