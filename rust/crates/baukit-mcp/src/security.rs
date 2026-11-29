@@ -26,15 +26,28 @@ const MAX_BEARER_TOKEN_BYTES: usize = 16 * 1024;
 const IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 5;
 const INVALID_BEARER_BUCKET: &str = "invalid-bearer";
 
-#[derive(Clone)]
-struct Security {
+struct Security<V, S> {
     config: McpConfig,
-    verifier: Arc<dyn IdentityVerifier>,
+    verifier: Arc<V>,
     services: Arc<RegisteredServices>,
-    store: Arc<dyn RateLimitStore>,
+    store: Arc<S>,
     quota: Quota,
     metadata_url: String,
     policy: Arc<dyn AuthenticationPolicy>,
+}
+
+impl<V, S> Clone for Security<V, S> {
+    fn clone(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            verifier: Arc::clone(&self.verifier),
+            services: Arc::clone(&self.services),
+            store: Arc::clone(&self.store),
+            quota: self.quota,
+            metadata_url: self.metadata_url.clone(),
+            policy: Arc::clone(&self.policy),
+        }
+    }
 }
 
 /// Mounts `/mcp` and both RFC 9728 discovery paths using the supplied verifier.
@@ -49,11 +62,11 @@ struct Security {
 ///
 /// The errors of [`McpConfig::validate`], [`McpConfigError::Invalid`] for duplicate or invalid
 /// service definitions, and [`McpConfigError::Quota`] for an invalid rate-limit quota.
-pub async fn router(
+pub async fn router<V: IdentityVerifier, S: RateLimitStore>(
     config: McpConfig,
-    verifier: Arc<dyn IdentityVerifier>,
+    verifier: V,
     services: McpServices,
-    store: Arc<dyn RateLimitStore>,
+    store: S,
     policy: Arc<dyn AuthenticationPolicy>,
 ) -> Result<Router, McpConfigError> {
     if !config.enabled {
@@ -79,14 +92,17 @@ pub async fn router(
         quota: config.quota()?,
         metadata_url: config.metadata_url()?,
         config,
-        verifier,
+        verifier: Arc::new(verifier),
         services,
-        store,
+        store: Arc::new(store),
         policy,
     };
     let mcp = Router::new()
         .route_service("/mcp", service)
-        .layer(middleware::from_fn_with_state(security.clone(), authorize));
+        .layer(middleware::from_fn_with_state(
+            security.clone(),
+            authorize::<V, S>,
+        ));
     let discovery = Router::new()
         .route(
             "/.well-known/oauth-protected-resource",
@@ -99,7 +115,10 @@ pub async fn router(
             "/.well-known/oauth-protected-resource/mcp",
             get(move || async move { Json(metadata) }),
         )
-        .layer(middleware::from_fn_with_state(security, check_authority));
+        .layer(middleware::from_fn_with_state(
+            security,
+            check_authority::<V, S>,
+        ));
     Ok(mcp.merge(discovery))
 }
 
@@ -135,7 +154,11 @@ fn allowed(headers: &HeaderMap, config: &McpConfig) -> bool {
         })
 }
 
-async fn check_authority(State(state): State<Security>, request: Request, next: Next) -> Response {
+async fn check_authority<V: IdentityVerifier, S: RateLimitStore>(
+    State(state): State<Security<V, S>>,
+    request: Request,
+    next: Next,
+) -> Response {
     if !allowed(request.headers(), &state.config) {
         return error(StatusCode::FORBIDDEN, "invalid_host_or_origin");
     }
@@ -153,7 +176,11 @@ fn register_request_families() {
     let _registered = metrics::histogram!(MCP_REQUEST_DURATION_SECONDS);
 }
 
-async fn authorize(State(state): State<Security>, request: Request, next: Next) -> Response {
+async fn authorize<V: IdentityVerifier, S: RateLimitStore>(
+    State(state): State<Security<V, S>>,
+    request: Request,
+    next: Next,
+) -> Response {
     let started = Instant::now();
     let response = authorize_inner(&state, request, next).await;
     metrics::counter!(MCP_REQUESTS_TOTAL, "status" => response.status().as_u16().to_string())
@@ -162,7 +189,11 @@ async fn authorize(State(state): State<Security>, request: Request, next: Next) 
     response
 }
 
-async fn authorize_inner(state: &Security, request: Request, next: Next) -> Response {
+async fn authorize_inner<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
+    request: Request,
+    next: Next,
+) -> Response {
     match admit(state, request).await {
         Ok(request) => {
             let mut response = next.run(request).await;
@@ -175,7 +206,10 @@ async fn authorize_inner(state: &Security, request: Request, next: Next) -> Resp
     }
 }
 
-async fn admit(state: &Security, request: Request) -> Result<Request, Box<Response>> {
+async fn admit<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
+    request: Request,
+) -> Result<Request, Box<Response>> {
     if !allowed(request.headers(), &state.config) {
         return Err(Box::new(error(
             StatusCode::FORBIDDEN,
@@ -216,7 +250,7 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     .then_some(token)
 }
 
-fn invalid_token(state: &Security) -> Response {
+fn invalid_token<V: IdentityVerifier, S: RateLimitStore>(state: &Security<V, S>) -> Response {
     challenge(
         state,
         StatusCode::UNAUTHORIZED,
@@ -225,7 +259,10 @@ fn invalid_token(state: &Security) -> Response {
     )
 }
 
-async fn verify(state: &Security, token: &str) -> Result<VerifiedPrincipal, Box<Response>> {
+async fn verify<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
+    token: &str,
+) -> Result<VerifiedPrincipal, Box<Response>> {
     match state.verifier.verify(token).await {
         Ok(principal) => Ok(principal),
         Err(cause) if cause.is_unavailable() => {
@@ -263,7 +300,10 @@ fn quota_key(parts: &[&str]) -> String {
 ///
 /// Returns 429 once that bucket is spent and 401 otherwise, including when the
 /// store is unavailable, so the denial never weakens.
-async fn reject_token(state: &Security, presented: bool) -> Box<Response> {
+async fn reject_token<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
+    presented: bool,
+) -> Box<Response> {
     if !presented {
         return Box::new(invalid_token(state));
     }
@@ -286,8 +326,8 @@ fn rate_limited(retry_after: std::time::Duration) -> Response {
     response
 }
 
-async fn consume_quota(
-    state: &Security,
+async fn consume_quota<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
     principal: &VerifiedPrincipal,
 ) -> Result<(), Box<Response>> {
     let key = quota_key(&[
@@ -308,8 +348,8 @@ async fn consume_quota(
     Err(Box::new(rate_limited(decision.retry_after)))
 }
 
-async fn apply_policy(
-    state: &Security,
+async fn apply_policy<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
     verified: &VerifiedPrincipal,
     token: &str,
 ) -> Result<Principal, Box<Response>> {
@@ -330,8 +370,8 @@ async fn apply_policy(
 }
 
 /// Buffers a POST body to reject batches, answer cancellation notifications, and check tool scopes.
-async fn screen_post_body(
-    state: &Security,
+async fn screen_post_body<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
     request: Request,
     principal: &Principal,
 ) -> Result<Request, Box<Response>> {
@@ -381,7 +421,10 @@ fn is_cancel_notification(message: &Value) -> bool {
         && message.get("method").and_then(Value::as_str) == Some("notifications/cancelled")
 }
 
-fn policy_denial(state: &Security, denial: PolicyDenial) -> Response {
+fn policy_denial<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
+    denial: PolicyDenial,
+) -> Response {
     match denial {
         PolicyDenial::Inactive => challenge(
             state,
@@ -416,7 +459,12 @@ fn policy_denial(state: &Security, denial: PolicyDenial) -> Response {
     }
 }
 
-fn challenge(state: &Security, status: StatusCode, code: &str, scopes: &[String]) -> Response {
+fn challenge<V: IdentityVerifier, S: RateLimitStore>(
+    state: &Security<V, S>,
+    status: StatusCode,
+    code: &str,
+    scopes: &[String],
+) -> Response {
     let value = format!(
         "Bearer resource_metadata=\"{}\", error=\"{code}\", scope=\"{}\"",
         state.metadata_url,

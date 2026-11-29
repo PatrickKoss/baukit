@@ -24,7 +24,7 @@ through adding a tool, returning tool errors and adding resources and prompts. I
 protected resource metadata routes. Its arguments are:
 
 - `config` is a `McpConfig`, loaded from `[mcp]`.
-- `verifier` is an `Arc<dyn IdentityVerifier>` that checks the bearer token and its binding to this
+- `verifier` is any `IdentityVerifier` that checks the bearer token and its binding to this
   resource.
 - `services` is a `McpServices` built from an `Arc<dyn ToolService>`. `with_resources` and
   `with_prompts` add the optional services.
