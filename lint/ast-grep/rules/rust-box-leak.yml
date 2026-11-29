@@ -1,6 +1,6 @@
 id: rust-box-leak
 language: rust
-severity: hint
+severity: error
 message: Box::leak in production code. Own the value, share it with Arc, or use a const or LazyLock static.
 note: Box::leak never frees its allocation. Called per request or per reload, it is a memory leak that grows until the process dies.
 ignores:

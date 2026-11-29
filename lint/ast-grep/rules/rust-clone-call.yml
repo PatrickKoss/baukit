@@ -1,6 +1,6 @@
 id: rust-clone-call
 language: rust
-severity: hint
+severity: error
 message: Clone::clone(&x) in production code. Write x.clone(), or Arc::clone(&x) when x is an Arc.
 note: The fully qualified form hides which type is cloned. For an Arc, Arc::clone(&x) states that only the reference count changes; for other types x.clone() reads plainly.
 ignores:
