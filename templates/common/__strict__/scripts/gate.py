@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gate_disk import disk_error
+from gate_host import HostSampler
 from gate_locks import (
     POOL_POLL_SECONDS,
     CorePool,
@@ -59,6 +60,7 @@ CORES_PER_EMULATOR = 2
 EMULATOR_STEPS = frozenset({"android-e2e"})
 DEFAULT_WAITS_FOR = {"android-e2e": ("backend", "fuzz", "images")}
 FAILURE_TAIL_LINES = 40
+HOST_LOG = "host.log"
 NOT_RUN = "not run"
 FAST_LANE = "fast"
 FAST_LANE_FAILED = f"{NOT_RUN} (fast lane failed)"
@@ -113,6 +115,7 @@ class HostSharing:
     locks: ResourceLocks | None = None
     resources: list[ResourceRule] = field(default_factory=list)
     waits: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    sampler: HostSampler | None = None
 
 
 @dataclass
@@ -634,6 +637,7 @@ class Runner:
         self.locks = sharing.locks
         self.resources = sharing.resources
         self.waits = sharing.waits
+        self.sampler = sharing.sampler
         self.fast_done = threading.Event()
         self.fast_passed = True
         if FAST_LANE not in {item.step.lane for item in planned}:
@@ -885,6 +889,7 @@ class Runner:
             flush=True,
         )
         started = time.monotonic()
+        started_at = time.time()
         try:
             with log.open("a") as output:
                 output.write(f"\n==> {step.name} ({cores} cores)\n")
@@ -910,12 +915,18 @@ class Runner:
             return True
         print(
             f"gate: [{lane}] {step.name} failed with exit {result.returncode} "
-            f"in {seconds} s; log {log}",
+            f"in {seconds} s; log {log}{self.host_detail(step, started_at)}",
             flush=True,
         )
         tail = log.read_text(errors="replace").splitlines()[-FAILURE_TAIL_LINES:]
         print("\n".join(f"  {line}" for line in tail), flush=True)
         return False
+
+    def host_detail(self, step: Step, started_at: float) -> str:
+        if self.sampler is None or is_light(step, self.light):
+            return ""
+        worst = self.sampler.worst_since(started_at)
+        return f"; worst host sample {worst.describe()}" if worst else ""
 
     def run(self) -> list[str]:
         self.timings_file.write_text("")
@@ -940,6 +951,16 @@ class Runner:
             for lane, seconds in self.lane_seconds.items():
                 output.write(f"lane:{lane} {seconds}\n")
         return failures
+
+
+def run_sampled(runner: Runner) -> list[str]:
+    if runner.sampler is None:
+        return runner.run()
+    runner.sampler.start()
+    try:
+        return runner.run()
+    finally:
+        runner.sampler.stop()
 
 
 def print_plan(
@@ -1161,12 +1182,17 @@ def wait_lines(waits: dict[str, tuple[str, ...]]) -> list[str]:
 
 
 def host_sharing(
-    planned: list[PlannedStep], settings: dict, environment: dict[str, str], extras: list[str]
+    planned: list[PlannedStep],
+    settings: dict,
+    environment: dict[str, str],
+    extras: list[str],
+    log_directory: Path,
 ) -> HostSharing:
     sharing = HostSharing(
         ResourceLocks.from_environment(environment),
         resource_map(settings),
         step_waits([item.step for item in planned], waits_for_settings(settings)),
+        HostSampler.from_environment(environment, log_directory / HOST_LOG),
     )
     extras.extend(lock_lines(planned, sharing))
     extras.extend(wait_lines(sharing.waits))
@@ -1286,7 +1312,7 @@ def run_command(arguments: argparse.Namespace) -> int:
     cached, running = result_cache(arguments, planned, settings, environment, extras)
     budget = worker_budget(running, light, settings, environment, extras)
     extras.extend(cache_environment(environment))
-    sharing = host_sharing(running, settings, environment, extras)
+    sharing = host_sharing(running, settings, environment, extras, Path(arguments.log_dir))
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
     if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
         return stop
@@ -1300,7 +1326,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         light=light,
         sharing=sharing,
     )
-    failures = runner.run()
+    failures = run_sampled(runner)
     wall = round(time.monotonic() - started)
     with runner.timings_file.open("a") as output:
         output.write(f"total {wall}\n")
@@ -1313,7 +1339,10 @@ def run_command(arguments: argparse.Namespace) -> int:
         BudgetLimit(budget_minutes(settings, mode), mode),
     )
     print("\n".join(report))
-    print(f"gate: timings in {runner.timings_file}; lane logs in {log_directory}")
+    print(
+        f"gate: timings in {runner.timings_file}; lane logs in {log_directory}; "
+        f"host samples in {log_directory / HOST_LOG}"
+    )
     print_cache_notes(cached)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))

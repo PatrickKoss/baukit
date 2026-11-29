@@ -52,7 +52,7 @@ Before declaring any task done, run the same checks CI runs, locally.
 and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
-without running it. Timings and lane logs land in `.ci-gate/`.
+without running it. Timings, lane logs and host pressure samples (`host.log`) land in `.ci-gate/`.
 
 On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked

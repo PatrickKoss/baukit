@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-## [0.33.0] - 2026-11-28
+{% if context.quality_strict %}- `scripts/gate.py` samples the host every 15 s while the gate runs and appends each sample to `.quality-gate/host.log`: the 1-minute load against the usable cores, the runnable count from `/proc/loadavg`, `MemAvailable`, PSI `some avg10` for cpu, memory and io where `/proc/pressure` exists, and the five processes that used the most CPU since the last sample. When a heavy step fails, its summary line ends with the worst sample taken while it ran, so a Maestro or Playwright failure shows whether the host was starved. Copy `scripts/gate.py`, `scripts/gate.test.py`, `scripts/gate_host.py`, `scripts/gate_host.test.py`, `scripts/gate_results.py` and `scripts/quality-gate.sh` from the template, and add `python3 scripts/gate_host.test.py` to `step_scripts_tests` in a forked `scripts/quality-gate.sh`. `gate.py` now needs `scripts/gate_host.py` next to it, and `baukit doctor` requires both files.
+{% endif %}## [0.33.0] - 2026-11-28
 
 - `docs/threat-model.md` is a starter threat model for this product. Fill every `TODO(owner)` row before the first release. `baukit doctor` now expects the file; a product that keeps its threat model elsewhere adds a `[doctor] waive` entry with the reason.
 {% if context.mobile and context.auth_enabled %}- The mobile app shows a token renewal error only when the renewal is terminal or the current token has expired. A transient failure while the token is still valid no longer flashes an error. Copy `shouldReportRenewalError` from `mobile/src/auth-feedback.ts` and its call in `useTokenRenewal` in `mobile/src/auth.ts`.
