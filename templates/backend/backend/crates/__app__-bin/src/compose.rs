@@ -15,7 +15,8 @@ use {{ context.app_crate }}_api::{ApiPorts, ApiState};
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::{finalize_with_options, http_options};
 {% endif %}
 {% if context.auth_enabled or context.platform %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::{PostgresProfileErasure, PostgresUserRepository};
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% endif %}use {{ context.app_crate }}_services::ItemService;
 
 {% if context.auth_enabled %}use crate::IdentityDeleter;
