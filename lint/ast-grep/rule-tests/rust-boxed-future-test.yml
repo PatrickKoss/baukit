@@ -1,0 +1,26 @@
+id: rust-boxed-future
+valid:
+  - |
+    trait JobHandler { fn handle(&self, job: Job) -> impl Future<Output = Result<(), Error>> + Send; }
+  - |
+    trait DynJobHandler { fn handle(&self, job: Job) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + '_>>; }
+  - |
+    impl<T: JobHandler> DynJobHandler for T {
+        fn handle(&self, job: Job) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + '_>> { Box::pin(JobHandler::handle(self, job)) }
+    }
+  - |
+    impl<S> Service<Request> for Timeout<S> { type Future = Pin<Box<dyn Future<Output = Response> + Send>>; }
+  - |
+    #[cfg(test)]
+    mod tests { type Fut = Pin<Box<dyn Future<Output = ()>>>; }
+invalid:
+  - |
+    pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+  - |
+    trait Store { fn load(&self) -> Pin<Box<dyn std::future::Future<Output = u8> + Send + '_>>; }
+  - |
+    impl Store for Pg { fn load(&self) -> std::pin::Pin<Box<dyn Future<Output = u8> + Send + '_>> { todo!() } }
+  - |
+    fn load(&self) -> BoxFuture<'_, u8> { todo!() }
+  - |
+    impl<S> Service<Request> for Timeout<S> { type Other = Pin<Box<dyn Future<Output = Response> + Send>>; }

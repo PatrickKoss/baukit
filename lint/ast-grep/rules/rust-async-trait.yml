@@ -1,0 +1,24 @@
+id: rust-async-trait
+language: rust
+severity: hint
+message: "#[async_trait] boxes every call's future. Declare the method as fn op(&self, ..) -> impl Future<Output = T> + Send."
+note: async_trait rewrites each async method to return Pin<Box<dyn Future>>, which allocates per call and hides the future type. Return-position impl Future in traits is stable; add + Send so callers can spawn the future.
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/tests.rs"
+rule:
+  kind: attribute_item
+  regex: '^#\[\s*(async_trait::)?async_trait\b'
+  not:
+    any:
+    - inside:
+        stopBy: end
+        kind: mod_item
+        follows:
+          kind: attribute_item
+          regex: 'cfg\(test\)'

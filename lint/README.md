@@ -15,6 +15,12 @@ injection. baukit ships the same rules to every product.
 | `rust-sql-assert-safe` | error | `AssertSqlSafe(...)` outside tests |
 | `rust-sql-format-const` | error | `format!` with a captured `{IDENT}` and an uppercase `SELECT`, `FROM` or `WHERE` |
 | `rust-sql-unscoped-by-id` | hint | SQL literal whose only predicate is `WHERE id = $1` |
+| `rust-async-trait` | hint | `#[async_trait]` outside tests; declare `fn op(&self) -> impl Future<Output = T> + Send` |
+| `rust-dyn-port` | hint | `Arc<dyn T>`, `Box<dyn T>`, `&dyn T` in fields, parameters, return types and type aliases; not `*Error`, `Any`, `Fn*`, `Future`, or direct elements of a `Vec`, slice or map |
+| `rust-boxed-future` | hint | `Pin<Box<dyn Future>>` or `BoxFuture` outside a trait named `Dyn*`, its impls, and an impl's `type Future` |
+| `rust-rc-refcell` | hint | `Rc<RefCell<_>>` outside tests |
+| `rust-box-leak` | hint | `Box::leak` outside tests |
+| `rust-clone-call` | hint | `Clone::clone(x)` outside tests |
 | `ts-double-cast` | error | `as unknown as T` outside tests |
 | `ts-token-web-storage` | error | token-like keys or values in `localStorage`/`sessionStorage`, token puts into IndexedDB |
 | `ts-dangerous-html` | error | `dangerouslySetInnerHTML`, `innerHTML =`/`outerHTML =` with non-constant values |

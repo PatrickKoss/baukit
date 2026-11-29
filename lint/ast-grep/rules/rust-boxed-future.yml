@@ -1,0 +1,58 @@
+id: rust-boxed-future
+language: rust
+severity: hint
+message: Boxed future outside a Dyn* wrapper trait. Return impl Future<Output = T> + Send from the trait method instead.
+note: |
+  Pin<Box<dyn Future>> (and futures' BoxFuture) allocates per call and erases the future type.
+  A registry of heterogeneous handlers, such as a Vec of job handlers, still needs an object-safe
+  trait. ast-grep sees one file at a time, so it cannot prove a trait is only used as a Vec or map
+  element. The wrapper is recognized by name instead: a boxed future is allowed inside a trait whose
+  name starts with Dyn (for example DynJobHandler) and inside impl blocks of such a trait. The
+  public port stays generic (trait JobHandler with impl Future), and a blanket
+  impl<T: JobHandler> DynJobHandler for T does the boxing. A boxed future is also allowed as the
+  associated type Future of a trait impl (tower Service and similar), where the trait fixes the
+  name and the type cannot be impl Future.
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/tests.rs"
+rule:
+  any:
+    - kind: generic_type
+      regex: '^((std|core)::pin::)?Pin\s*<\s*((std|alloc)::boxed::)?Box\s*<\s*dyn\s+(\w+::)*Future\b'
+    - kind: generic_type
+      regex: '^(futures(_util)?::(future::)?)?(BoxFuture|LocalBoxFuture)\s*<'
+  not:
+    any:
+      - inside:
+          stopBy: end
+          kind: trait_item
+          has:
+            field: name
+            regex: '^Dyn[A-Z]'
+      - inside:
+          stopBy: end
+          kind: impl_item
+          has:
+            field: trait
+            regex: '^((\w+::)*)Dyn[A-Z]'
+      - inside:
+          kind: type_item
+          regex: '^type\s+Future\b'
+          inside:
+            kind: declaration_list
+            inside:
+              kind: impl_item
+              has:
+                field: trait
+                regex: '.'
+      - inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'

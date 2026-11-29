@@ -1,0 +1,14 @@
+id: rust-box-leak
+valid:
+  - |
+    static NAME: LazyLock<String> = LazyLock::new(|| load());
+  - |
+    fn f() { let b = Box::new(1); }
+  - |
+    #[cfg(test)]
+    mod tests { fn f() -> &'static str { Box::leak(s.into_boxed_str()) } }
+invalid:
+  - |
+    fn f(s: String) -> &'static str { Box::leak(s.into_boxed_str()) }
+  - |
+    fn f() -> &'static mut u8 { std::boxed::Box::leak(Box::new(1)) }

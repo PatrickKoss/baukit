@@ -1,0 +1,26 @@
+id: rust-clone-call
+language: rust
+severity: hint
+message: Clone::clone(&x) in production code. Write x.clone(), or Arc::clone(&x) when x is an Arc.
+note: The fully qualified form hides which type is cloned. For an Arc, Arc::clone(&x) states that only the reference count changes; for other types x.clone() reads plainly.
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/tests.rs"
+rule:
+  any:
+    - pattern: Clone::clone($X)
+    - pattern: std::clone::Clone::clone($X)
+    - pattern: core::clone::Clone::clone($X)
+  not:
+    any:
+    - inside:
+        stopBy: end
+        kind: mod_item
+        follows:
+          kind: attribute_item
+          regex: 'cfg\(test\)'

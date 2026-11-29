@@ -1,0 +1,24 @@
+id: rust-rc-refcell
+language: rust
+severity: hint
+message: Rc<RefCell<_>> in production code. Give the value one owner and pass &mut, or use a message or an owned state struct.
+note: Shared mutable ownership moves borrow checks to runtime, where a second borrow_mut panics, and Rc makes the value !Send so it cannot cross an await in a multi-threaded runtime.
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/tests.rs"
+rule:
+  kind: generic_type
+  regex: '^((std|alloc)::rc::)?Rc\s*<\s*((std|core)::cell::)?RefCell\s*<'
+  not:
+    any:
+    - inside:
+        stopBy: end
+        kind: mod_item
+        follows:
+          kind: attribute_item
+          regex: 'cfg\(test\)'

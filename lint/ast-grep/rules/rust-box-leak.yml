@@ -1,0 +1,26 @@
+id: rust-box-leak
+language: rust
+severity: hint
+message: Box::leak in production code. Own the value, share it with Arc, or use a const or LazyLock static.
+note: Box::leak never frees its allocation. Called per request or per reload, it is a memory leak that grows until the process dies.
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/tests.rs"
+rule:
+  any:
+    - pattern: Box::leak($$$)
+    - pattern: std::boxed::Box::leak($$$)
+    - pattern: alloc::boxed::Box::leak($$$)
+  not:
+    any:
+    - inside:
+        stopBy: end
+        kind: mod_item
+        follows:
+          kind: attribute_item
+          regex: 'cfg\(test\)'

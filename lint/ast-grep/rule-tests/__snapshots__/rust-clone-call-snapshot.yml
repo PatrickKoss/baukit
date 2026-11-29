@@ -1,0 +1,14 @@
+id: rust-clone-call
+snapshots:
+  "fn f(x: &Arc<Pool>) -> Arc<Pool> { std::clone::Clone::clone(&x) }\n":
+    labels:
+    - source: std::clone::Clone::clone(&x)
+      style: primary
+      start: 35
+      end: 63
+  "fn f(x: &String) -> String { Clone::clone(x) }\n":
+    labels:
+    - source: Clone::clone(x)
+      style: primary
+      start: 29
+      end: 44
