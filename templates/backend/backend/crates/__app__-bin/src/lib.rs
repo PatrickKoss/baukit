@@ -454,9 +454,9 @@ const REQUEUE_BURST: u64 = 0;
 /// # Errors
 ///
 /// Returns an error when the requeue quota is invalid.
-pub fn mount_requeue_route(
+pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
     operations: Router,
-    requeue: std::sync::Arc<dyn baukit_ops::jobs_admin::FailedJobRequeue>,
+    requeue: std::sync::Arc<R>,
     job_types: &'static [&'static str],
     admin_token: Option<&baukit_config::Secret<String>>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {

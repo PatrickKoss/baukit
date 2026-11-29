@@ -127,10 +127,6 @@ const MAX_ERROR_LENGTH: usize = 256;
 const PROMETHEUS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 const RUST_VERSION: &str = env!("BAUKIT_RUST_VERSION");
 
-/// The boxed future returned by a [`ReadinessCheck`].
-pub type ReadinessFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<(), ReadinessError>> + Send + 'a>>;
-
 /// An asynchronous dependency check used by the readiness endpoint.
 ///
 /// Implementations should make a lightweight call that establishes whether the
@@ -139,7 +135,19 @@ pub type ReadinessFuture<'a> =
 /// payloads.
 pub trait ReadinessCheck: Send + Sync + 'static {
     /// Checks whether the dependency is ready for use.
-    fn check(&self) -> ReadinessFuture<'_>;
+    fn check(&self) -> impl Future<Output = Result<(), ReadinessError>> + Send;
+}
+
+/// Object-safe form of [`ReadinessCheck`], so one registry holds checks of
+/// different types.
+trait DynReadinessCheck: Send + Sync + 'static {
+    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), ReadinessError>> + Send + '_>>;
+}
+
+impl<C: ReadinessCheck> DynReadinessCheck for C {
+    fn check(&self) -> Pin<Box<dyn Future<Output = Result<(), ReadinessError>> + Send + '_>> {
+        Box::pin(ReadinessCheck::check(self))
+    }
 }
 
 /// A public-safe readiness failure.
@@ -178,18 +186,19 @@ where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<(), ReadinessError>> + Send + 'static,
 {
-    fn check(&self) -> ReadinessFuture<'_> {
-        Box::pin((self.0)())
+    fn check(&self) -> impl Future<Output = Result<(), ReadinessError>> + Send {
+        (self.0)()
     }
 }
 
-#[derive(Clone)]
-struct RegisteredCheck {
+struct RegisteredCheck<C: ?Sized> {
     name: String,
     timeout: Duration,
-    check: Arc<dyn ReadinessCheck>,
     gating: bool,
+    check: C,
 }
+
+type SharedCheck = Arc<RegisteredCheck<dyn DynReadinessCheck>>;
 
 /// A cloneable, thread-safe registry of named readiness checks.
 ///
@@ -197,7 +206,7 @@ struct RegisteredCheck {
 /// handle after the Axum router has been built.
 #[derive(Clone, Default)]
 pub struct ReadinessRegistry {
-    checks: Arc<RwLock<Vec<RegisteredCheck>>>,
+    checks: Arc<RwLock<Vec<SharedCheck>>>,
 }
 
 impl ReadinessRegistry {
@@ -225,7 +234,7 @@ impl ReadinessRegistry {
     where
         C: ReadinessCheck,
     {
-        self.register_arc(&name.into(), timeout, Arc::new(check), true)
+        self.register_check(&name.into(), timeout, check, true)
     }
 
     /// Registers `check` with [`DEFAULT_READINESS_TIMEOUT`].
@@ -296,7 +305,7 @@ impl ReadinessRegistry {
     where
         C: ReadinessCheck,
     {
-        self.register_arc(&name.into(), timeout, Arc::new(check), false)
+        self.register_check(&name.into(), timeout, check, false)
     }
 
     /// Registers a non-gating diagnostic `check` with [`DEFAULT_READINESS_TIMEOUT`].
@@ -363,11 +372,11 @@ impl ReadinessRegistry {
         self.len() == 0
     }
 
-    fn register_arc(
+    fn register_check<C: ReadinessCheck>(
         &self,
         name: &str,
         timeout: Duration,
-        check: Arc<dyn ReadinessCheck>,
+        check: C,
         gating: bool,
     ) -> Result<(), RegistrationError> {
         let name = name.trim().to_owned();
@@ -388,16 +397,16 @@ impl ReadinessRegistry {
         if checks.iter().any(|registered| registered.name == name) {
             return Err(RegistrationError::DuplicateName(name));
         }
-        checks.push(RegisteredCheck {
+        checks.push(Arc::new(RegisteredCheck {
             name,
             timeout,
-            check,
             gating,
-        });
+            check,
+        }));
         Ok(())
     }
 
-    fn snapshot(&self) -> Vec<RegisteredCheck> {
+    fn snapshot(&self) -> Vec<SharedCheck> {
         self.checks
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -721,7 +730,7 @@ async fn readyz(State(state): State<OpsState>) -> impl IntoResponse {
     (status, Json(response))
 }
 
-async fn run_check(index: usize, registered: RegisteredCheck) -> (usize, bool, CheckResult) {
+async fn run_check(index: usize, registered: SharedCheck) -> (usize, bool, CheckResult) {
     let started = Instant::now();
     let outcome = tokio::time::timeout(registered.timeout, registered.check.check()).await;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -741,7 +750,7 @@ async fn run_check(index: usize, registered: RegisteredCheck) -> (usize, bool, C
         index,
         registered.gating,
         CheckResult {
-            name: registered.name,
+            name: registered.name.clone(),
             status,
             duration_ms,
             error,

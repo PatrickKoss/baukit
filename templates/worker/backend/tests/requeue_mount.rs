@@ -11,7 +11,8 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use baukit_config::Secret;
-use baukit_ops::jobs_admin::{FailedJobRequeue, REQUEUE_PATH, RequeueFuture};
+use baukit_jobs::StoreError;
+use baukit_ops::jobs_admin::{FailedJobRequeue, REQUEUE_PATH};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -24,8 +25,12 @@ const CLIENT_PORT: u16 = 40_000;
 struct NoRequeue;
 
 impl FailedJobRequeue for NoRequeue {
-    fn requeue_failed<'a>(&'a self, _job_type: &'a str, _ids: &'a [Uuid]) -> RequeueFuture<'a> {
-        Box::pin(async { Ok(Vec::new()) })
+    async fn requeue_failed<'a>(
+        &'a self,
+        _job_type: &'a str,
+        _ids: &'a [Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        Ok(Vec::new())
     }
 }
 
