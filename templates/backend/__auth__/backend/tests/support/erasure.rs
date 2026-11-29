@@ -8,8 +8,10 @@ use sqlx::PgPool;
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
+pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure>;
+
 pub struct ErasureFixture {
-    pub erasure: ErasureApi,
+    pub erasure: FixtureErasureApi,
     _container: PostgresTestContainer,
 }
 
@@ -33,8 +35,7 @@ pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
             service: ErasureService::new(
                 store,
                 IdentityRetention::Delete {
-                    deleter: Arc::new(FakeIdentityAccountDeleter::default())
-                        as Arc<dyn baukit_erasure::DynIdentityAccountDeleter>,
+                    deleter: Arc::new(FakeIdentityAccountDeleter::default()),
                     provider_id: "keycloak".into(),
                     inline_timeout: Duration::from_secs(1),
                     max_attempts: 3,

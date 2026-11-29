@@ -17,7 +17,7 @@ use baukit_auth::{AuthState, HasAuthState, Principal, ProviderVerifier};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 {% endif %}use baukit_config::{Environment, HttpConfig};
 {% if context.auth_enabled %}use baukit_erasure::{
-    DynIdentityAccountDeleter, DynProductErasure, ErasureError, ErasureOutcome, ErasureService,
+    ErasureError, ErasureOutcome, ErasureService, IdentityAccountDeleter, ProductErasure,
     WriteFence, reject_fenced_subject, with_write_fence,
 };
 {% endif %}
@@ -32,29 +32,58 @@ use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 use {{ context.app_crate }}_domain::{DomainError, Item, limits::LimitError};
+use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
-use {{ context.app_crate }}_services::ItemService;
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+{% endif %}use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::ServiceError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
 {% if not context.auth_enabled %}/// Owner of every item while the product has no authentication; enabling auth scopes items to the principal.
 pub const LOCAL_OWNER: &str = "local";
 
-{% endif %}#[derive(Clone)]
-pub struct ApiState {
-    pub items: ItemService,
-{% if context.auth_enabled %}    pub users: UserService,
-    pub auth: AuthState<ProviderVerifier>,
-    pub erasure: ErasureApi,
+{% endif %}/// The adapters the API runs on. The composition root implements it on a marker type and
+/// names the state with a type alias, so handlers take one type parameter.
+pub trait ApiPorts: Send + Sync + 'static {
+    type Items: ItemRepository;
+{% if context.auth_enabled %}    type Users: UserRepository;
+    type IdentityDeleter: IdentityAccountDeleter + Clone;
+    type ProductErasure: ProductErasure;
 {% endif %}}
 
-{% if context.auth_enabled %}#[derive(Clone)]
-pub struct ErasureApi {
-    pub service: ErasureService<Arc<dyn DynIdentityAccountDeleter>>,
-    pub product: Arc<dyn DynProductErasure>,
+pub struct ApiState<P: ApiPorts> {
+    pub items: ItemService<P::Items>,
+{% if context.auth_enabled %}    pub users: UserService<P::Users>,
+    pub auth: AuthState<ProviderVerifier>,
+    pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure>,
+{% endif %}}
+
+impl<P: ApiPorts> Clone for ApiState<P> {
+    fn clone(&self) -> Self {
+        Self {
+            items: self.items.clone(),
+{% if context.auth_enabled %}            users: self.users.clone(),
+            auth: self.auth.clone(),
+            erasure: self.erasure.clone(),
+{% endif %}        }
+    }
 }
 
-impl HasAuthState for ApiState {
+{% if context.auth_enabled %}pub struct ErasureApi<D, E> {
+    pub service: ErasureService<D>,
+    pub product: Arc<E>,
+}
+
+impl<D: Clone, E> Clone for ErasureApi<D, E> {
+    fn clone(&self) -> Self {
+        Self {
+            service: self.service.clone(),
+            product: Arc::clone(&self.product),
+        }
+    }
+}
+
+impl<P: ApiPorts> HasAuthState for ApiState<P> {
     type Verifier = ProviderVerifier;
 
     fn auth_state(&self) -> &AuthState<ProviderVerifier> {
@@ -62,27 +91,30 @@ impl HasAuthState for ApiState {
     }
 }
 
-{% endif %}pub fn router(
-    state: ApiState,
+{% endif %}pub fn router<P: ApiPorts>(
+    state: ApiState<P>,
     config: &HttpConfig,
     environment: Environment,
 ) -> Result<Router, HttpOptionsError> {
     finalize_api(routes(state), config, environment)
 }
 
-pub fn routes(state: ApiState) -> Router {
+pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
     let protected = Router::new()
-        .route("/items", get(list_items).post(create_item))
+        .route("/items", get(list_items::<P>).post(create_item::<P>))
         .route(
             "/items/{id}",
-            get(get_item).put(update_item).delete(delete_item),
+            get(get_item::<P>)
+                .put(update_item::<P>)
+                .delete(delete_item::<P>),
         );
-{% if context.auth_enabled %}    let protected = protected
-        .route("/me", get(current_user))
-        .route_layer(middleware::from_fn_with_state(state.clone(), erasure_fence));
+{% if context.auth_enabled %}    let fence = middleware::from_fn_with_state(state.clone(), erasure_fence::<P>);
+    let protected = protected
+        .route("/me", get(current_user::<P>))
+        .route_layer(fence);
     let reconciliation = Router::new()
-        .route("/me", delete(erase_current_user))
-        .route("/me/erasures/{operationId}", get(erasure_status));
+        .route("/me", delete(erase_current_user::<P>))
+        .route("/me/erasures/{operationId}", get(erasure_status::<P>));
     protected.merge(reconciliation).with_state(state)
 {% else %}    protected.with_state(state)
 {% endif %}}
@@ -172,8 +204,8 @@ impl From<ErasureOutcome> for ErasureDto {
     }
 }
 
-pub async fn erasure_fence(
-    State(state): State<ApiState>,
+pub async fn erasure_fence<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     principal: Principal,
     request: Request,
     next: Next,
@@ -199,8 +231,8 @@ pub async fn erasure_fence(
         (status = 409, description = "erasure_idempotency_conflict", body = ErrorEnvelope)
     )
 )]
-async fn erase_current_user(
-    State(state): State<ApiState>,
+async fn erase_current_user<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     principal: Principal,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -248,8 +280,8 @@ async fn erase_current_user(
         (status = 404, description = "erasure_operation_not_found", body = ErrorEnvelope)
     )
 )]
-async fn erasure_status(
-    State(state): State<ApiState>,
+async fn erasure_status<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     principal: Principal,
     ApiPath(operation): ApiPath<Uuid>,
 ) -> Result<Response, ApiError> {
@@ -287,8 +319,8 @@ pub struct CurrentUserDto {
     ),
     tag = "auth"
 )]
-async fn current_user(
-    State(state): State<ApiState>,
+async fn current_user<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     principal: Principal,
 ) -> Result<Json<CurrentUserDto>, ApiError> {
     let user = state
@@ -312,11 +344,13 @@ async fn current_user(
     ),
     tag = "items"
 )]
-{% if context.auth_enabled %}async fn list_items(
-    State(state): State<ApiState>,
+{% if context.auth_enabled %}async fn list_items<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     principal: Principal,
 ) -> Result<Json<Vec<ItemDto>>, ApiError> {
-{% else %}async fn list_items(State(state): State<ApiState>) -> Result<Json<Vec<ItemDto>>, ApiError> {
+{% else %}async fn list_items<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+) -> Result<Json<Vec<ItemDto>>, ApiError> {
 {% endif %}    let items = state
         .items
         .list({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %})
@@ -340,8 +374,8 @@ async fn current_user(
     ),
     tag = "items"
 )]
-async fn get_item(
-    State(state): State<ApiState>,
+async fn get_item<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
 {% endif %}) -> Result<Json<ItemDto>, ApiError> {
@@ -367,8 +401,8 @@ async fn get_item(
     ),
     tag = "items"
 )]
-async fn create_item(
-    State(state): State<ApiState>,
+async fn create_item<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
 {% if context.auth_enabled %}    principal: Principal,
 {% endif %}    ApiJson(request): ApiJson<SaveItemRequest>,
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
@@ -394,8 +428,8 @@ async fn create_item(
     ),
     tag = "items"
 )]
-async fn update_item(
-    State(state): State<ApiState>,
+async fn update_item<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
 {% endif %}    ApiJson(request): ApiJson<SaveItemRequest>,
@@ -421,8 +455,8 @@ async fn update_item(
     ),
     tag = "items"
 )]
-async fn delete_item(
-    State(state): State<ApiState>,
+async fn delete_item<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
 {% endif %}) -> Result<StatusCode, ApiError> {

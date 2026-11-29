@@ -309,6 +309,8 @@ fn startup_rejects_unsupported_introspection_and_unbound_clerk_oauth() -> Result
 
 {% endif %}#[path = "support/erasure.rs"]
 mod erasure;
+#[path = "support/ports.rs"]
+mod ports;
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL for product erasure fences"]
@@ -341,7 +343,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
         ))?;
         let verifier = auth_verifier(&config.product.auth, STARTUP_BUDGET).await?;
         let app = router(
-            ApiState {
+            ApiState::<ports::InMemoryPorts> {
                 items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
                 users: users.clone(),
                 auth: AuthState::from_shared(verifier),

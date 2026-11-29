@@ -18,7 +18,8 @@ use baukit_test::{PostgresMigrationOwner, PostgresTestContainer, PostgresTestOpt
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
-use {{ context.app_crate }}_bin::operations_router;
+{% if not context.auth_enabled %}use {{ context.app_crate }}_api::{ApiPorts, ApiState, routes};
+{% endif %}use {{ context.app_crate }}_bin::operations_router;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_services::ItemService;
 
@@ -30,7 +31,14 @@ const RECOVERY_BUDGET: Duration = Duration::from_secs(30);
 const LATE_START_DELAY: Duration = Duration::from_secs(5);
 const STARTUP_BUDGET: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(250);
+{% if not context.auth_enabled %}
+/// The Postgres item repository the outage test serves the API from.
+enum PostgresPorts {}
 
+impl ApiPorts for PostgresPorts {
+    type Items = PostgresItemRepository;
+}
+{% endif %}
 async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     Ok(PostgresTestOptions::new()
@@ -127,7 +135,7 @@ async fn a_postgres_outage_fails_readiness_and_recovers_without_a_restart()
         started.elapsed() <= ACQUIRE_TIMEOUT + ANSWER_SLACK,
         "the request must fail within the pool queue timeout"
     );
-{% if not context.auth_enabled %}    let api = {{ context.app_crate }}_api::routes({{ context.app_crate }}_api::ApiState {
+{% if not context.auth_enabled %}    let api = routes(ApiState::<PostgresPorts> {
         items: service.clone(),
     });
     let response = api

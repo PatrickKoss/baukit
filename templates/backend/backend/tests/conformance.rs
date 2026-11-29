@@ -2,6 +2,8 @@
 mod erasure;
 {% endif %}#[path = "support/owner_scoping.rs"]
 mod owner_scoping;
+#[path = "support/ports.rs"]
+mod ports;
 
 use std::{error::Error, sync::Arc{% if context.auth_enabled %}, time::Duration{% endif %}};
 
@@ -17,6 +19,8 @@ use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info
 use baukit_telemetry::TelemetryBuilder;
 use serde_json::Value;
 use tower::ServiceExt as _;
+
+use ports::InMemoryPorts;
 
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
@@ -50,7 +54,7 @@ use {{ context.app_crate }}_services::UserService;
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
 {% endif %}    let api = router(
-        ApiState {
+        ApiState::<InMemoryPorts> {
             items: items.clone(),
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
@@ -105,7 +109,7 @@ use {{ context.app_crate }}_services::UserService;
         ..HttpConfig::default()
     };
     let app = router(
-        ApiState {
+        ApiState::<InMemoryPorts> {
             items: ItemService::new(repository),
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
@@ -270,7 +274,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
 /// The router the binary serves, so the probes cover every layer in front of the handlers.
 async fn composed_router(
     issuer: &baukit_test::MockOidcServer,
-    erasure: {{ context.app_crate }}_api::ErasureApi,
+    erasure: erasure::FixtureErasureApi,
 ) -> Result<axum::Router, Box<dyn Error>> {
     use {{ context.app_crate }}_bin::ApiDependencies;
     use {{ context.app_crate }}_bin::ProductConfig;
@@ -287,7 +291,7 @@ async fn composed_router(
     let deps = ApiDependencies {
         pool: sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?,
         item_service: items.clone(),
-        api_state: ApiState {
+        api_state: ApiState::<InMemoryPorts> {
             items,
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::from_shared(Arc::clone(&verifier)),

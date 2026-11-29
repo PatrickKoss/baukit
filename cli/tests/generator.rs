@@ -5238,10 +5238,9 @@ fn remote_mcp_generation_matches_the_golden_tree() -> anyhow::Result<()> {
     assert!(
         tools.contains("pub fn authentication_policy() -> JwtOnlyPolicy {\n    JwtOnlyPolicy\n}")
     );
-    assert!(
-        tools
-            .contains("pub fn services(items: Arc<dyn ItemReadService>) -> McpServices<ItemTools>")
-    );
+    assert!(tools.contains(
+        "pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>>"
+    ));
     assert!(tools.contains("McpServices::new(ItemTools::new(items))"));
     assert_eq!(manifest.openapi.consumers(), ["generated/openapi.d.ts"]);
     doctor(&root)?;

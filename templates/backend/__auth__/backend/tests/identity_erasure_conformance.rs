@@ -8,8 +8,8 @@ use axum::{
 use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
 use baukit_config::{Environment, HttpConfig, Secret};
 use baukit_erasure::{
-    DynIdentityAccountDeleter, ErasureService, ErasureState, IdentityDeletionHandler,
-    IdentityRetention, PostgresErasureStore,
+    ErasureService, ErasureState, IdentityDeletionHandler, IdentityRetention, NoAccountDeleter,
+    PostgresErasureStore,
 };
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
@@ -21,6 +21,7 @@ use sqlx::PgPool;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_api::router;
@@ -35,6 +36,26 @@ use {{ context.app_crate }}_services::ServiceError;
 use {{ context.app_crate }}_services::UserService;
 
 const AUDIENCE: &str = "{{ context.app_name }}-backend";
+
+/// Postgres repositories with a fake identity deleter.
+enum DeletingPorts {}
+
+impl ApiPorts for DeletingPorts {
+    type Items = PostgresItemRepository;
+    type Users = PostgresUserRepository;
+    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
+    type ProductErasure = PostgresProfileErasure;
+}
+
+/// Postgres repositories in identity retain mode.
+enum RetainingPorts {}
+
+impl ApiPorts for RetainingPorts {
+    type Items = PostgresItemRepository;
+    type Users = PostgresUserRepository;
+    type IdentityDeleter = NoAccountDeleter;
+    type ProductErasure = PostgresProfileErasure;
+}
 type TestError = Box<dyn Error + Send + Sync>;
 
 async fn adapter_result<T>(
@@ -122,8 +143,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
             let service = ErasureService::new(
                 self.store.clone(),
                 IdentityRetention::Delete {
-                    deleter: Arc::<FakeIdentityAccountDeleter>::clone(&fake)
-                        as Arc<dyn DynIdentityAccountDeleter>,
+                    deleter: Arc::<FakeIdentityAccountDeleter>::clone(&fake),
                     provider_id: "keycloak".into(),
                     inline_timeout: Duration::from_secs(1),
                     max_attempts: 3,
@@ -135,7 +155,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
                 fake,
             ));
             let app = router(
-                ApiState {
+                ApiState::<DeletingPorts> {
                     items: ItemService::new(Arc::new(PostgresItemRepository::new(
                         self.pool.clone(),
                     ))),
@@ -421,12 +441,10 @@ async fn retaining_adapter()
     )?;
     let issuer = MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
-    let service = ErasureService::new(
-        store.clone(),
-        IdentityRetention::<Arc<dyn DynIdentityAccountDeleter>>::Retain,
-    )?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let app = router(
-        ApiState {
+        ApiState::<RetainingPorts> {
             items: ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone()))),
             users: UserService::new(Arc::new(PostgresUserRepository::new(
                 pool.clone(),
