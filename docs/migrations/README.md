@@ -52,6 +52,10 @@ There are no SQL migrations.
     whichever comes last, so a flattened baukit default can replace your product's default without an
     error. From 0.34 `load` fails with `LoadError::ProductDefaults` and names the key path instead.
     Drop the duplicate field, or write `Serialize` by hand so each key appears once.
+    From 0.34 the environment also reaches fields with a mixed-case rename such as `apiKey`
+    (`<PREFIX>__CLIENT__APIKEY`), because `load` matches the lowercased key to the default layer.
+    A `skip_serializing` field is not in that layer, so give it a lowercase name if it must come from
+    the environment. Two keys that differ only by case now fail `load`.
 11. On React Native `navigator.onLine` is undefined, so `OriginCooldown` counted airplane-mode failures
     and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
     `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call

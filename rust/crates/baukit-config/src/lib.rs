@@ -47,7 +47,7 @@
 #![deny(missing_docs)]
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     net::{IpAddr, Ipv4Addr},
     path::PathBuf,
@@ -521,9 +521,13 @@ impl ConfigLoader {
     /// `T` and every section it embeds must serialize to a form their own
     /// `Deserialize` accepts. `None` values are left out of that layer. Keys under
     /// the standard sections (`http`, `ops`, ...) are dropped, so product
-    /// defaults never shadow them. Environment keys arrive lowercased, so a field
-    /// renamed to a mixed-case key takes its default and file value but cannot be
-    /// set from the environment.
+    /// defaults never shadow them. Environment keys arrive lowercased and are
+    /// matched back to mixed-case keys of the default layer, so
+    /// `MYAPP__CLIENT__APIKEY` sets a `client` field renamed to `apiKey`. A key
+    /// the default layer never writes (`skip_serializing` or a skipped
+    /// `skip_serializing_if`) keeps the lowercased spelling and cannot be set from
+    /// the environment under a mixed-case rename. Two keys that differ only by case fail with
+    /// [`LoadError::ProductDefaults`].
     ///
     /// Secret fields do not implement `Serialize`. Mark them
     /// `#[serde(skip_serializing)]`. They get no default layer and fall back to
@@ -542,7 +546,9 @@ impl ConfigLoader {
     {
         self.load_dotenv()?;
 
-        let mut builder = Config::builder().add_source(ProductDefaults::of::<T>()?);
+        let defaults = ProductDefaults::of::<T>()?;
+        let mixed_case_keys = defaults.mixed_case_keys().clone();
+        let mut builder = Config::builder().add_source(defaults);
         if let Some(path) = &self.local_file {
             builder = builder.add_source(File::from(path.clone()).required(false));
         }
@@ -555,6 +561,7 @@ impl ConfigLoader {
                 // `config` still converts strings when deserializing typed fields.
                 .try_parsing(false),
             self.environment_collections.clone(),
+            mixed_case_keys,
         ));
         // The bootstrap environment is authoritative because it controls whether
         // reading a dotenv file is safe.
@@ -605,11 +612,20 @@ impl ConfigLoader {
 struct CollectionEnvironment {
     inner: config::Environment,
     keys: BTreeSet<String>,
+    mixed_case_keys: BTreeMap<String, String>,
 }
 
 impl CollectionEnvironment {
-    fn new(inner: config::Environment, keys: BTreeSet<String>) -> Self {
-        Self { inner, keys }
+    fn new(
+        inner: config::Environment,
+        keys: BTreeSet<String>,
+        mixed_case_keys: BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            inner,
+            keys,
+            mixed_case_keys,
+        }
     }
 }
 
@@ -619,11 +635,13 @@ impl Source for CollectionEnvironment {
     }
 
     fn collect(&self) -> Result<ConfigMap<String, Value>, config::ConfigError> {
-        let mut values = self.inner.collect()?;
-        for (key, value) in &mut values {
-            if self.keys.contains(key) {
-                parse_json_array(value);
+        let mut values = ConfigMap::new();
+        for (key, mut value) in self.inner.collect()? {
+            if self.keys.contains(&key) {
+                parse_json_array(&mut value);
             }
+            let key = self.mixed_case_keys.get(&key).cloned().unwrap_or(key);
+            values.insert(key, value);
         }
         Ok(values)
     }

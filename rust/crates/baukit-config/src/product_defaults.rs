@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use config::{Map as ConfigMap, Source, Value};
 use serde::{
@@ -12,7 +12,10 @@ const ORIGIN: &str = "product defaults";
 
 /// The serialized `T::default()`, added below the file and environment sources.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ProductDefaults(ConfigMap<String, Value>);
+pub(crate) struct ProductDefaults {
+    values: ConfigMap<String, Value>,
+    mixed_case_keys: BTreeMap<String, String>,
+}
 
 impl ProductDefaults {
     pub(crate) fn of<T: Default + Serialize>() -> Result<Self, LoadError> {
@@ -23,17 +26,57 @@ impl ProductDefaults {
         for key in STANDARD_KEYS {
             table.remove(key);
         }
+        let mut mixed_case_keys = BTreeMap::new();
+        collect_mixed_case_keys(&table, "", &mut mixed_case_keys)?;
         let origin = Some(ORIGIN.to_owned());
-        Ok(Self(
-            table
-                .into_iter()
-                .filter_map(|(key, value)| {
-                    without_nulls(value)
-                        .map(|value| (key, json_to_config_value(value, origin.as_ref())))
-                })
-                .collect(),
-        ))
+        let values = table
+            .into_iter()
+            .filter_map(|(key, value)| {
+                without_nulls(value)
+                    .map(|value| (key, json_to_config_value(value, origin.as_ref())))
+            })
+            .collect();
+        Ok(Self {
+            values,
+            mixed_case_keys,
+        })
     }
+
+    /// Maps lowercased dotted key paths to their serialized spelling where the
+    /// two differ, so environment keys can reach mixed-case renamed fields.
+    pub(crate) fn mixed_case_keys(&self) -> &BTreeMap<String, String> {
+        &self.mixed_case_keys
+    }
+}
+
+/// Records every key path whose lowercase form differs from its spelling, and
+/// fails when two paths lower to the same environment key.
+fn collect_mixed_case_keys(
+    table: &serde_json::Map<String, serde_json::Value>,
+    parent: &str,
+    keys: &mut BTreeMap<String, String>,
+) -> Result<(), LoadError> {
+    let mut seen = BTreeMap::new();
+    for (key, value) in table {
+        let path = if parent.is_empty() {
+            key.clone()
+        } else {
+            format!("{parent}.{key}")
+        };
+        let lowered = path.to_lowercase();
+        if let Some(other) = seen.insert(lowered.clone(), path.clone()) {
+            return Err(LoadError::ProductDefaults(de::Error::custom(format!(
+                "`{other}` and `{path}` differ only by case, so one environment key cannot tell them apart"
+            ))));
+        }
+        if lowered != path {
+            keys.insert(lowered, path.clone());
+        }
+        if let serde_json::Value::Object(members) = value {
+            collect_mixed_case_keys(members, &path, keys)?;
+        }
+    }
+    Ok(())
 }
 
 impl Source for ProductDefaults {
@@ -42,7 +85,7 @@ impl Source for ProductDefaults {
     }
 
     fn collect(&self) -> Result<ConfigMap<String, Value>, config::ConfigError> {
-        Ok(self.0.clone())
+        Ok(self.values.clone())
     }
 }
 
