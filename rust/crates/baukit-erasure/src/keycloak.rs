@@ -2,7 +2,7 @@ use crate::egress::{
     MissingUserDialect, bearer, deletion_outcome, endpoint_client, is_loopback, status, success,
     user_url,
 };
-use crate::{ErasureFuture, IdentityAccountDeleter, IdentityDeletionError};
+use crate::{IdentityAccountDeleter, IdentityDeletionError};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use baukit_config::Secret;
 use baukit_egress::{EgressRequest, GuardedClient};
@@ -128,11 +128,8 @@ impl KeycloakAccountDeleter {
     }
 }
 impl IdentityAccountDeleter for KeycloakAccountDeleter {
-    fn delete_account<'a>(
-        &'a self,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), IdentityDeletionError>> {
-        Box::pin(async move {
+    async fn delete_account(&self, subject: &str) -> Result<(), IdentityDeletionError> {
+        {
             let url = user_url(
                 &self.base,
                 &["admin", "realms", &self.config.realm, "users"],
@@ -146,11 +143,11 @@ impl IdentityAccountDeleter for KeycloakAccountDeleter {
                 return Err(IdentityDeletionError::Retryable);
             }
             deletion_outcome(MissingUserDialect::Keycloak, &response)
-        })
+        }
     }
 
-    fn probe(&self) -> ErasureFuture<'_, Result<(), IdentityDeletionError>> {
-        Box::pin(async move {
+    async fn probe(&self) -> Result<(), IdentityDeletionError> {
+        {
             let discovery = self.url(&[
                 "realms",
                 &self.config.realm,
@@ -159,7 +156,7 @@ impl IdentityAccountDeleter for KeycloakAccountDeleter {
             ])?;
             success(&self.client, EgressRequest::new(Method::GET, discovery)).await?;
             self.token().await.map(|_| ())
-        })
+        }
     }
 }
 

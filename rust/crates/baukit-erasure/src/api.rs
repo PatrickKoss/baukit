@@ -1,4 +1,4 @@
-use crate::{ErasureFuture, IdentityAccountDeleter, IdentityDeletionError};
+use crate::{IdentityAccountDeleter, IdentityDeletionError};
 use baukit_config::Secret;
 use baukit_egress::{EgressRequest, GuardedClient};
 use url::Url;
@@ -97,14 +97,11 @@ impl ClerkAccountDeleter {
 }
 
 impl IdentityAccountDeleter for ClerkAccountDeleter {
-    fn delete_account<'a>(
-        &'a self,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), IdentityDeletionError>> {
-        Box::pin(self.0.delete(subject))
+    async fn delete_account(&self, subject: &str) -> Result<(), IdentityDeletionError> {
+        self.0.delete(subject).await
     }
-    fn probe(&self) -> ErasureFuture<'_, Result<(), IdentityDeletionError>> {
-        Box::pin(self.0.probe())
+    async fn probe(&self) -> Result<(), IdentityDeletionError> {
+        self.0.probe().await
     }
 }
 
@@ -131,13 +128,10 @@ impl WorkOsAccountDeleter {
 }
 
 impl IdentityAccountDeleter for WorkOsAccountDeleter {
-    fn delete_account<'a>(
-        &'a self,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), IdentityDeletionError>> {
-        Box::pin(self.0.delete(subject))
+    async fn delete_account(&self, subject: &str) -> Result<(), IdentityDeletionError> {
+        self.0.delete(subject).await
     }
-    fn probe(&self) -> ErasureFuture<'_, Result<(), IdentityDeletionError>> {
-        Box::pin(self.0.probe())
+    async fn probe(&self) -> Result<(), IdentityDeletionError> {
+        self.0.probe().await
     }
 }

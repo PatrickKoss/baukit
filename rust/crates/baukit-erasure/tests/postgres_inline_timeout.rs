@@ -6,8 +6,7 @@ mod postgres_fixture;
 
 use baukit_config::Secret;
 use baukit_erasure::{
-    ErasureFuture, ErasureService, ErasureState, IdentityDeletionError, IdentityRetention,
-    PostgresErasureStore,
+    ErasureService, ErasureState, IdentityDeletionError, IdentityRetention, PostgresErasureStore,
 };
 use baukit_jobs::{JobStore, PostgresJobStore};
 use postgres_fixture::{Product, count, database, fixture};
@@ -21,11 +20,8 @@ use tracing::instrument::WithSubscriber as _;
 
 struct BlockedDeleter;
 impl baukit_erasure::IdentityAccountDeleter for BlockedDeleter {
-    fn delete_account<'a>(
-        &'a self,
-        _subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), IdentityDeletionError>> {
-        Box::pin(std::future::pending())
+    async fn delete_account(&self, _subject: &str) -> Result<(), IdentityDeletionError> {
+        std::future::pending().await
     }
 }
 
@@ -71,30 +67,25 @@ struct ProbingDeleter {
     observed: Mutex<Option<(bool, bool)>>,
 }
 impl baukit_erasure::IdentityAccountDeleter for ProbingDeleter {
-    fn delete_account<'a>(
-        &'a self,
-        _subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), IdentityDeletionError>> {
-        Box::pin(async move {
-            let query = tokio::time::timeout(
-                CONCURRENT_QUERY_BUDGET,
-                sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&self.pool),
+    async fn delete_account(&self, _subject: &str) -> Result<(), IdentityDeletionError> {
+        let query = tokio::time::timeout(
+            CONCURRENT_QUERY_BUDGET,
+            sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&self.pool),
+        )
+        .await;
+        let connection_free = matches!(query, Ok(Ok(1)));
+        let claimed = PostgresJobStore::new(self.pool.clone())
+            .claim(
+                "competing-worker",
+                &[baukit_erasure::IDENTITY_DELETE_JOB_TYPE],
+                jiff::Timestamp::now(),
+                Duration::from_secs(5),
             )
-            .await;
-            let connection_free = matches!(query, Ok(Ok(1)));
-            let claimed = PostgresJobStore::new(self.pool.clone())
-                .claim(
-                    "competing-worker",
-                    &[baukit_erasure::IDENTITY_DELETE_JOB_TYPE],
-                    jiff::Timestamp::now(),
-                    Duration::from_secs(5),
-                )
-                .await
-                .map_err(|_| IdentityDeletionError::Retryable)?;
-            *self.observed.lock().expect("observation lock") =
-                Some((connection_free, claimed.is_some()));
-            Ok(())
-        })
+            .await
+            .map_err(|_| IdentityDeletionError::Retryable)?;
+        *self.observed.lock().expect("observation lock") =
+            Some((connection_free, claimed.is_some()));
+        Ok(())
     }
 }
 

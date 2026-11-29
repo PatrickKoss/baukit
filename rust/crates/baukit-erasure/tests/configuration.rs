@@ -1,6 +1,8 @@
 #![cfg(test)]
 use baukit_config::Secret;
-use baukit_erasure::{ErasureError, ErasureService, IdentityRetention, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
+};
 use baukit_test::FakeIdentityAccountDeleter;
 use std::{error::Error, sync::Arc, time::Duration};
 
@@ -11,7 +13,9 @@ async fn only_delete_mode_requires_provider_configuration() -> Result<(), Box<dy
         pool,
         Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
     )?;
-    assert!(ErasureService::new(store.clone(), IdentityRetention::Retain).is_ok());
+    assert!(
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain).is_ok()
+    );
     for (provider_id, inline_timeout, max_attempts) in [
         ("", Duration::from_secs(1), 2),
         (" \t", Duration::from_secs(1), 2),
@@ -54,7 +58,7 @@ async fn preflight_validates_key_before_subject_without_database_access()
         pool,
         Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
     )?;
-    let service = ErasureService::new(store, IdentityRetention::Retain)?;
+    let service = ErasureService::new(store, IdentityRetention::<NoAccountDeleter>::Retain)?;
     for subject in ["alice", ""] {
         for key in [
             "short".to_owned(),

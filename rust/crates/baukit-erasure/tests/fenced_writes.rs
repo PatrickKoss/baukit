@@ -3,7 +3,7 @@
 mod postgres_database;
 
 use baukit_erasure::{
-    ErasureError, ErasureFuture, ErasureService, IdentityRetention, PostgresErasureStore,
+    ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
     ProductErasure, WriteFence, begin_fenced_write,
     internals::REJECTED_SESSION_SQL,
     kernel::{FenceRow, fence_rejects},
@@ -25,18 +25,12 @@ const LOCK_WAIT: Duration = Duration::from_millis(300);
 
 struct NotesProduct;
 impl ProductErasure for NotesProduct {
-    fn erase<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), sqlx::Error>> {
-        Box::pin(async move {
-            sqlx::query("DELETE FROM notes WHERE subject = $1")
-                .bind(subject)
-                .execute(connection)
-                .await?;
-            Ok(())
-        })
+    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM notes WHERE subject = $1")
+            .bind(subject)
+            .execute(connection)
+            .await?;
+        Ok(())
     }
 }
 
@@ -73,7 +67,8 @@ async fn write_admitted_before_an_erase_that_commits_first_is_rejected()
 -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = postgres_database::database().await?;
     sqlx::raw_sql(NOTES_TABLE).execute(&pool).await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let login = earlier_login();
     reject_fenced_subject(&store, "alice", login).await?;
     service
@@ -92,7 +87,8 @@ async fn write_admitted_before_an_erase_that_commits_first_is_rejected()
 async fn a_scoped_write_is_fenced_and_an_unscoped_one_is_not() -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = postgres_database::database().await?;
     sqlx::raw_sql(NOTES_TABLE).execute(&pool).await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let login = earlier_login();
     service
         .erase("alice", login, "scoped-write-fence-01", &NotesProduct)
@@ -122,7 +118,8 @@ async fn sign_in_with_the_erased_session_does_not_recreate_the_identity()
     sqlx::raw_sql("CREATE TABLE user_identities (subject TEXT PRIMARY KEY)")
         .execute(&pool)
         .await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let login = earlier_login();
     let resolve = |authenticated_at| {
         let (store, pool) = (store.clone(), pool.clone());
@@ -163,7 +160,8 @@ async fn sign_in_with_the_erased_session_does_not_recreate_the_identity()
 async fn erase_waits_for_a_guarded_write_and_then_deletes_its_rows() -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = postgres_database::database().await?;
     sqlx::raw_sql(NOTES_TABLE).execute(&pool).await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let login = earlier_login();
     let mut write = store.begin_guarded_write("alice", login).await?;
     sqlx::query("INSERT INTO notes (subject) VALUES ('alice')")
@@ -376,7 +374,7 @@ impl Model {
 struct Harness {
     pool: PgPool,
     store: PostgresErasureStore,
-    service: ErasureService,
+    service: ErasureService<NoAccountDeleter>,
     epoch: Timestamp,
 }
 
@@ -553,7 +551,7 @@ fn erasure_service_matches_the_model() -> Result<(), Box<dyn Error>> {
     let (container, pool, store) = runtime.block_on(postgres_database::database())?;
     runtime.block_on(sqlx::raw_sql(NOTES_TABLE).execute(&pool))?;
     let harness = Harness {
-        service: ErasureService::new(store.clone(), IdentityRetention::Retain)?,
+        service: ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?,
         pool,
         store,
         epoch: Timestamp::now(),

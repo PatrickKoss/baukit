@@ -1,7 +1,5 @@
 use crate::kernel::{ReplayDecision, replay_decision};
-use crate::{
-    ErasureFuture, IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError,
-};
+use crate::{IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError};
 use aws_lc_rs::hmac;
 use axum::{
     http::StatusCode,
@@ -15,7 +13,7 @@ use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 /// Time past the inline timeout before a worker may claim the identity job.
@@ -148,13 +146,44 @@ impl IntoResponse for ErasureError {
 ///
 /// Delete every owned database resource, API token, and owned job here. Do not
 /// contact external systems or commit the provided connection.
-pub trait ProductErasure: Send + Sync {
+pub trait ProductErasure: Send + Sync + 'static {
     /// Deletes the resource graph for one authenticated subject.
     fn erase<'a>(
         &'a self,
         connection: &'a mut PgConnection,
         subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), sqlx::Error>>;
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a;
+}
+
+/// Object-safe form of [`ProductErasure`] for a holder that stores
+/// `Arc<dyn DynProductErasure>`. Every product erasure implements it.
+pub trait DynProductErasure: Send + Sync + 'static {
+    /// Boxed [`ProductErasure::erase`].
+    fn erase_boxed<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+}
+
+impl<T: ProductErasure> DynProductErasure for T {
+    fn erase_boxed<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>> {
+        Box::pin(self.erase(connection, subject))
+    }
+}
+
+impl ProductErasure for dyn DynProductErasure {
+    fn erase<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        subject: &'a str,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a {
+        self.erase_boxed(connection, subject)
+    }
 }
 /// PostgreSQL receipt and fence store. Products apply the reference migration.
 #[derive(Clone)]
@@ -438,12 +467,14 @@ pub async fn reject_fenced_subject(
     }
 }
 /// Whether product erasure also deletes the identity provider account.
+///
+/// `D` is the [`IdentityAccountDeleter`]; Retain mode names [`crate::NoAccountDeleter`].
 #[derive(Clone)]
-pub enum IdentityRetention {
+pub enum IdentityRetention<D> {
     /// Deletes the provider account through a durable job and bounded inline attempt.
     Delete {
         /// Provider-neutral account deletion implementation.
-        deleter: Arc<dyn IdentityAccountDeleter>,
+        deleter: D,
         /// Provider id matching the registered worker handler.
         provider_id: String,
         /// Whole-provider-call budget, including token acquisition.
@@ -458,11 +489,11 @@ pub enum IdentityRetention {
 }
 /// Coordinates product erasure and the chosen identity retention mode.
 #[derive(Clone)]
-pub struct ErasureService {
+pub struct ErasureService<D> {
     store: PostgresErasureStore,
-    identity_retention: IdentityRetention,
+    identity_retention: IdentityRetention<D>,
 }
-impl ErasureService {
+impl<D: IdentityAccountDeleter> ErasureService<D> {
     /// Builds a service with an explicit identity retention mode.
     /// Delete mode requires a nonempty provider id, nonzero timeout and attempts.
     ///
@@ -472,7 +503,7 @@ impl ErasureService {
     /// timeout, or zero max attempts.
     pub fn new(
         store: PostgresErasureStore,
-        identity_retention: IdentityRetention,
+        identity_retention: IdentityRetention<D>,
     ) -> Result<Self, ErasureError> {
         if let IdentityRetention::Delete {
             provider_id,
@@ -599,12 +630,12 @@ impl ErasureService {
     /// The errors of [`Self::preflight`], [`ErasureError::Database`] when product deletion or the
     /// commit fails, and [`ErasureError::Jobs`] when queueing identity deletion fails. A failed
     /// inline provider call is logged and returns the pending outcome.
-    pub async fn erase(
+    pub async fn erase<P: ProductErasure + ?Sized>(
         &self,
         subject: &str,
         authenticated_at: Option<Timestamp>,
         key: &str,
-        product: &dyn ProductErasure,
+        product: &P,
     ) -> Result<ErasureOutcome, ErasureError> {
         validate_request(subject, key)?;
         let key_hashes = self.store.hashes(KEY_DOMAIN, key);
@@ -663,13 +694,7 @@ impl ErasureService {
             .job;
         transaction.commit().await?;
         match self
-            .inline(
-                subject,
-                job.id,
-                outcome.clone(),
-                deleter.as_ref(),
-                *inline_timeout,
-            )
+            .inline(subject, job.id, outcome.clone(), deleter, *inline_timeout)
             .await
         {
             Ok(outcome) => Ok(outcome),
@@ -690,7 +715,7 @@ impl ErasureService {
         subject: &str,
         job_id: Uuid,
         outcome: ErasureOutcome,
-        deleter: &dyn IdentityAccountDeleter,
+        deleter: &D,
         inline_timeout: Duration,
     ) -> Result<ErasureOutcome, ErasureError> {
         let error_class =
