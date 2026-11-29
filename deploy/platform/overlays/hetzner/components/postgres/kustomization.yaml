@@ -1,0 +1,21 @@
+# hcloud-volumes keeps its volumes (Retain), so the monthly restore test uses the Delete class.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../postgres-cluster
+  - ../../cluster-network
+components:
+  - ../../../../components/network-policy/node-cidr
+patches:
+  - target:
+      group: batch
+      version: v1
+      kind: CronJob
+      name: postgres-restore-test
+    patch: |-
+      - op: test
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/1/name
+        value: RESTORE_STORAGE_CLASS
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/1/value
+        value: hcloud-volumes-delete

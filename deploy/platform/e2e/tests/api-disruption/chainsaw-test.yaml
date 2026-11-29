@@ -78,9 +78,10 @@ spec:
               set -eu
               load_seconds=45
               min_ok=100
-              # About 2.5 s of the killed replica's half of the traffic at eight requests a second:
-              # the EndpointSlice update plus Traefik's provider throttle.
-              kill_shed_budget=20
+              # About 2.5 s of the killed replica's half of the traffic: the EndpointSlice update plus
+              # Traefik's provider throttle. The fastest recorded loader ran 6.3 requests a second
+              # (567 in 90 s), so 2.5 s of half is 8 requests; 12 adds half again. Every recorded kill shed 0.
+              kill_shed_budget=12
               selector=baukit.dev/workload=echo-api
               bash ./edge-load.sh start kill echo-disruption.localhost "$load_seconds"
               sleep 5
