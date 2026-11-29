@@ -1,15 +1,17 @@
 #!/bin/sh
 # Usage: sh scripts/fuzz.sh [target|all] [seconds]
-# Runs each cargo-fuzz target in rust/fuzz for a fixed time and fails on any crash.
+# Runs each cargo-fuzz target in rust/fuzz and fails on any crash.
+# A target runs for its `<target> <seconds>` line in rust/fuzz/budgets.txt, else DEFAULT_SECONDS.
+# An explicit seconds argument applies to every target instead.
 # BAUKIT_FUZZ_JOBS (default BAUKIT_GATE_WORKERS, else 1) targets run at once, each on one core.
 # BAUKIT_FUZZ_CORPUS_DIR keeps the inputs a run discovers there (one subdirectory per target)
 # instead of a throwaway directory, so a scheduled run can cache and grow its corpus.
 # Each target's seconds go to stdout and, under the gate, to $BAUKIT_GATE_LOG_DIR/timings.txt as `fuzz:<target> <seconds>`.
 set -eu
 
-DEFAULT_SECONDS=60
+DEFAULT_SECONDS=30
 target=${1:-all}
-seconds=${2:-$DEFAULT_SECONDS}
+override=${2:-}
 jobs=${BAUKIT_FUZZ_JOBS:-${BAUKIT_GATE_WORKERS:-1}}
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -24,7 +26,7 @@ require_positive_integer() {
   esac
 }
 
-require_positive_integer seconds "$seconds"
+[ -z "$override" ] || require_positive_integer seconds "$override"
 require_positive_integer BAUKIT_FUZZ_JOBS "$jobs"
 
 cd "$fuzz_dir"
@@ -32,8 +34,36 @@ cd "$fuzz_dir"
 # cargo-fuzz defaults --target to the triple it was built for; prebuilt binaries are musl.
 host=$(rustc +nightly -vV | sed -n 's/^host: //p')
 
+budgets="$fuzz_dir/budgets.txt"
+known=$(cargo +nightly fuzz list)
+
+# Fails on a budget line whose target does not exist or whose seconds are not a positive integer.
+check_budgets() {
+  [ -f "$budgets" ] || return 0
+  sed 's/#.*//' "$budgets" | while read -r name value extra; do
+    [ -n "$name" ] || continue
+    if ! printf '%s\n' "$known" | grep -qx -- "$name"; then
+      echo "fuzz.sh: rust/fuzz/budgets.txt names unknown target '$name'" >&2
+      exit 2
+    fi
+    require_positive_integer "budget of $name" "$value${extra:+ $extra}"
+  done
+}
+
+budget_for() {
+  if [ -n "$override" ]; then
+    echo "$override"
+    return
+  fi
+  value=''
+  [ ! -f "$budgets" ] || value=$(sed 's/#.*//' "$budgets" | awk -v t="$1" '$1 == t { print $2 }')
+  echo "${value:-$DEFAULT_SECONDS}"
+}
+
+check_budgets
+
 if [ "$target" = all ]; then
-  targets=$(cargo +nightly fuzz list)
+  targets=$known
 else
   targets=$target
 fi
@@ -51,6 +81,7 @@ fi
 
 fuzz_target() {
   mkdir -p "corpus/$1" "artifacts/$1" "$scratch/$1" || return
+  seconds=$(budget_for "$1")
   echo "fuzz.sh: $1 for ${seconds}s"
   cargo +nightly fuzz run --target "$host" "$1" "$scratch/$1" "corpus/$1" -- \
     -max_total_time="$seconds" \

@@ -10,7 +10,7 @@ with `TLA2TOOLS_JAR`.
 | `make kani-full` | `kani-full` | The same for every crate at once. Runs nightly. |
 | `make verus` | `verus` | The Verus proofs in `rust/verus` (V-01 to V-03, below), the proptests that compare each twin with production, and the Kani harnesses that prove the HLC and bucket twins equal to production. |
 | `make models` | `models` | `models/check.sh`: each `models/<Name>/<Name>.cfg` passes TLC (deadlock checking off), and each `<Name>*_current.cfg`, which reproduces a bug in today's code, reports a violation. |
-| `make fuzz` | `fuzz` | No fuzz target crashes within 60 s. |
+| `make fuzz` | `fuzz` | No fuzz target crashes within its `rust/fuzz/budgets.txt` seconds, else 30 s. |
 | `make fuzz-long` | `fuzz-nightly` | The same for `FUZZ_SECONDS` per target (default 1800), growing the corpus. |
 | `make migrations-check` | `migrations` | New migrations pass squawk, cross-crate order matches `rust/migrations.toml`, every new file reruns cleanly, and the previous release's store tests pass on HEAD's schema. |
 | `make workflows-audit` | `workflows` | actionlint and zizmor (auditor persona) report nothing of low severity or above, and every OIDC job is gated and publish-only. |

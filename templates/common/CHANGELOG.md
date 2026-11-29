@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict and context.backend %}- The `fuzz` step of `scripts/quality-gate.sh` runs each target for 30 s instead of 60 s, or for the seconds its line in `backend/fuzz/budgets.txt` gives. Each line is `<target> <seconds>`, and `#` starts a comment. List a target there once its coverage stops growing well before 30 s; in other products a `quiet_time` decoder plateaued at once, `terrain_decode` after 5 to 22 s and `csv` after 24 s. `BAUKIT_FUZZ_SECONDS` still sets every target. The step exits 2 when a line names a target `cargo fuzz list` does not know or gives a seconds value that is not a positive integer. Copy `check_fuzz_budgets`, `fuzz_budget`, `fuzz_target` and `step_fuzz` from the template, and add `backend/fuzz/budgets.txt`.
+{% endif %}
 ## [0.33.0] - 2026-11-28
 
 - `docs/threat-model.md` is a starter threat model for this product. Fill every `TODO(owner)` row before the first release. `baukit doctor` now expects the file; a product that keeps its threat model elsewhere adds a `[doctor] waive` entry with the reason.

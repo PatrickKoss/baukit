@@ -338,9 +338,39 @@ step_rust_doctests() {
   cargo test --manifest-path backend/Cargo.toml --workspace --doc
 }
 
-# Runs one cargo-fuzz target in backend/fuzz for BAUKIT_FUZZ_SECONDS; new inputs go to scratch.
+# Fails on a backend/fuzz/budgets.txt line whose target does not exist or whose seconds are not a positive integer.
+check_fuzz_budgets() {
+  [ -f budgets.txt ] || return 0
+  sed 's/#.*//' budgets.txt | while read -r name value extra; do
+    [ -n "$name" ] || continue
+    if ! printf '%s\n' "$fuzz_targets" | grep -qx -- "$name"; then
+      echo "quality gate: backend/fuzz/budgets.txt names unknown target '$name'" >&2
+      exit 2
+    fi
+    case $value in
+      '' | *[!0-9]* | 0) ;;
+      *) [ -n "$extra" ] || continue ;;
+    esac
+    echo "quality gate: backend/fuzz/budgets.txt gives $name '$value $extra', not a positive integer" >&2
+    exit 2
+  done
+}
+
+# BAUKIT_FUZZ_SECONDS for every target, else the target's budgets.txt line, else 30.
+fuzz_budget() {
+  if [ -n "${BAUKIT_FUZZ_SECONDS:-}" ]; then
+    echo "$BAUKIT_FUZZ_SECONDS"
+    return
+  fi
+  budget=''
+  [ ! -f budgets.txt ] || budget=$(sed 's/#.*//' budgets.txt | awk -v t="$1" '$1 == t { print $2 }')
+  echo "${budget:-30}"
+}
+
+# Runs one cargo-fuzz target in backend/fuzz for its budget; new inputs go to scratch.
 fuzz_target() {
   target=$1
+  fuzz_seconds=$(fuzz_budget "$target")
   mkdir -p "corpus/$target" "artifacts/$target" "$fuzz_scratch/$target" || return
   echo "quality gate: fuzz $target for ${fuzz_seconds}s"
   cargo +nightly fuzz run --target "$host" "$target" "$fuzz_scratch/$target" "corpus/$target" -- \
@@ -387,7 +417,6 @@ fuzz_worker() {
 
 # Runs every target in backend/fuzz, BAUKIT_FUZZ_JOBS (default $workers) at once, and fails on any crash.
 step_fuzz() {
-  fuzz_seconds=${BAUKIT_FUZZ_SECONDS:-60}
   fuzz_jobs=${BAUKIT_FUZZ_JOBS:-$workers}
   case $fuzz_jobs in
     '' | *[!0-9]* | 0)
@@ -408,6 +437,7 @@ step_fuzz() {
     host=$(rustc +nightly -vV | sed -n 's/^host: //p')
     cargo +nightly fuzz build --target "$host"
     fuzz_targets=$(cargo +nightly fuzz list)
+    check_fuzz_budgets
     worker=0
     while [ "$worker" -lt "$fuzz_jobs" ]; do
       fuzz_worker "$worker" &

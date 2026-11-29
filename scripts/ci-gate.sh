@@ -174,7 +174,7 @@ step_rust_msrv() {
 step_fuzz() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
   cargo clippy --manifest-path rust/fuzz/Cargo.toml --all-targets -- -D warnings
-  sh scripts/fuzz.sh all "${BAUKIT_FUZZ_SECONDS:-60}"
+  sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
 # kani-full and fuzz-nightly are not in --list-steps: the nightly workflow calls them with

@@ -1,0 +1,3 @@
+# Seconds per fuzz target in the quality gate: `<target> <seconds>`, one per line.
+# Targets not listed run 30 s. BAUKIT_FUZZ_SECONDS applies to every target instead.
+# List a target here once its coverage stops growing well before 30 s.

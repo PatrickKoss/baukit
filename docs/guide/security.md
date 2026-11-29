@@ -50,7 +50,8 @@ The [`baukit-test` README](../../rust/crates/baukit-test/README.md) documents bo
 `backend/fuzz/fuzz_targets/item_body.rs` feeds bytes to `SaveItemRequest` and asserts that an
 accepted item name is non-empty and trimmed. `backend/fuzz` is its own workspace, because
 cargo-fuzz needs nightly. The strict profile's `scripts/quality-gate.sh` runs every target for
-`BAUKIT_FUZZ_SECONDS` (default 60). The standard profile's CI does not run the fuzz targets, so
+30 seconds, or for its `<target> <seconds>` line in `backend/fuzz/budgets.txt`.
+`BAUKIT_FUZZ_SECONDS` sets every target instead. The standard profile's CI does not run the fuzz targets, so
 run them yourself with `cargo +nightly fuzz run --fuzz-dir backend/fuzz item_body`.
 
 ### `baukit check` rules
@@ -168,7 +169,7 @@ harness, twin and model with its bounds. A proof covers only what its harness or
 `event_envelope`, `expo_responses`, `http_headers`, `identity_deletion_payload`, `idp_delete_url`,
 `jwks_parse`, `jwt_verify`, `mcp_jsonrpc`, `media_grant_verify`, `oauth_state_parse`,
 `receipt_verify`, `session_cookie`, `suite_event_decode`, `suite_return_url`, `suite_ticket`,
-`sync_hlc`, `webhook_verify` and `xff_resolve`. The `fuzz` step runs each for 60 seconds, and a
+`sync_hlc`, `webhook_verify` and `xff_resolve`. The `fuzz` step runs each for its seconds in `rust/fuzz/budgets.txt`, else 30, and a
 nightly run uses 1800 seconds. A clean run means no crash was found in that time. It does not
 mean none exists.
 

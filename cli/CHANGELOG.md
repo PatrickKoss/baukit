@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `scripts/fuzz.sh` reads per-target seconds from `rust/fuzz/budgets.txt` (`<target> <seconds>` lines). The PR and full gate run `media_grant_verify`, `sync_hlc`, `webhook_verify`, `idp_delete_url`, `jwt_verify`, `session_cookie` and `oauth_state_parse` for 20 s and every other target for 30 s, down from a flat 60 s. Their coverage stopped growing between 4.9 s and 35 s of a 61 s run. A seconds argument or `BAUKIT_FUZZ_SECONDS` still applies to every target, so the nightly 1800 s run is unchanged. A budget line for a target that does not exist fails the run with exit 2.
+- Strict products get `backend/fuzz/budgets.txt`. The template's `fuzz` step runs a target for its line there, else 30 s, unless `BAUKIT_FUZZ_SECONDS` is set.
+
 ## [0.33.0] - 2026-11-28
 
 - Generated product config types (`ProductConfig`, `AuthConfig`, `AuthProvider`, `BrowserSessionSettings`, `WorkerProductConfig`, `PlatformHubConfig`) derive `Serialize` for the `baukit-config` default layer. Secret fields are `#[serde(skip_serializing)]`.
