@@ -25,10 +25,13 @@ such a policy is composed through a component that adds `node-cidr`. Tools come 
 private directory under `BAUKIT_E2E_STATE_DIR` (default `~/.local/state/baukit-platform-e2e`); the
 default kubeconfig is never touched.
 
-Before it creates the cluster the runner takes `flock` on
-`${XDG_CACHE_HOME:-~/.cache}/baukit/platform-e2e.lock` (override with `BAUKIT_E2E_CLUSTER_LOCK`).
-When `BAUKIT_HEAVY_SLOT_DIR` is set, it then waits, polling every 30 seconds, while both `slot-1` and
-`slot-2` exist in that directory. Without it there is no slot wait. After k3d creates the cluster it
+When `BAUKIT_HEAVY_SLOT_DIR` is set, the runner first leases one `docker-heavy` slot there through
+`templates/common/__strict__/scripts/gate_locks.py lease`: it waits for a free
+`docker-heavy.slot-<n>.lock` (2 by default, `BAUKIT_GATE_RESOURCE_CAPACITY` changes it) and runs under
+it. It skips the lease when `BAUKIT_HEAVY_SLOT_HELD` names a `docker-heavy` slot, which the gate's
+`platform-e2e` step sets for the slot it leased. Without the directory there is no slot wait. Before it
+creates the cluster the runner takes `flock` on `${XDG_CACHE_HOME:-~/.cache}/baukit/platform-e2e.lock`
+(override with `BAUKIT_E2E_CLUSTER_LOCK`). After k3d creates the cluster it
 waits up to 2 minutes for a node to register and prints the server's last 30 log lines if none does.
 The cluster runs on k3s's embedded etcd (`--cluster-init`). The default SQLite datastore through kine
 exits fatally on a failed commit when a starved host cancels its request, which restarted servers

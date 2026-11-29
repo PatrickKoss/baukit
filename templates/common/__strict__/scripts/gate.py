@@ -29,12 +29,19 @@ from pathlib import Path
 from gate_disk import disk_error
 from gate_host import HostSampler
 from gate_locks import (
+    CAPACITY_ENV,
     POOL_POLL_SECONDS,
     CorePool,
+    CountedRule,
     Need,
     ResourceLocks,
     ResourceRule,
+    SlotLeases,
+    counted_for,
+    counted_map,
     describe_waits,
+    held_environment,
+    parse_capacities,
     resource_map,
     resources_for,
     unknown_resource_members,
@@ -116,6 +123,8 @@ class HostSharing:
     resources: list[ResourceRule] = field(default_factory=list)
     waits: dict[str, tuple[str, ...]] = field(default_factory=dict)
     sampler: HostSampler | None = None
+    leases: SlotLeases | None = None
+    counted: list[CountedRule] = field(default_factory=list)
 
 
 @dataclass
@@ -614,6 +623,14 @@ def waits_for_error(steps: list[Step], settings: dict) -> str | None:
     return None
 
 
+def capacity_error(environment: dict[str, str]) -> str | None:
+    try:
+        parse_capacities(environment.get(CAPACITY_ENV, ""))
+    except ValueError as error:
+        return f"gate: {error}"
+    return None
+
+
 def budget_minutes(settings: dict, mode: str) -> int:
     configured = settings.get("quality", {}).get("gate_budget_minutes", {})
     return int(configured.get(mode, DEFAULT_BUDGET_MINUTES[mode]))
@@ -638,6 +655,8 @@ class Runner:
         self.resources = sharing.resources
         self.waits = sharing.waits
         self.sampler = sharing.sampler
+        self.leases = sharing.leases
+        self.counted = sharing.counted
         self.fast_done = threading.Event()
         self.fast_passed = True
         if FAST_LANE not in {item.step.lane for item in planned}:
@@ -869,17 +888,29 @@ class Runner:
             f"{self.budget.available()} of {self.budget.cores} {kind} free"
         )
 
+    def step_counted(self, step: Step) -> list[CountedRule]:
+        if self.leases is None or is_light(step, self.light):
+            return []
+        return counted_for({step.name, step.lane}, self.counted)
+
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
+        counted = self.step_counted(step)
+        if self.leases is None or not counted:
+            return self.run_locked_step(lane, step, log, [])
+        with self.leases.hold(counted) as leases:
+            return self.run_locked_step(lane, step, log, leases)
+
+    def run_locked_step(self, lane: str, step: Step, log: Path, leases: list) -> bool:
         resources = self.step_resources(step)
         if self.locks is None or not resources:
-            return self.run_held_step(lane, step, log, [])
+            return self.run_held_step(lane, step, log, leases)
         with self.locks.hold(resources) as waits:
-            return self.run_held_step(lane, step, log, waits)
+            return self.run_held_step(lane, step, log, [*leases, *waits])
 
     def run_held_step(self, lane: str, step: Step, log: Path, waits: list) -> bool:
         asked = time.monotonic()
         cores, drawn = self.cores_for(step)
-        environment = dict(self.environment)
+        environment = held_environment(self.environment, waits)
         worker_environment(environment, cores, self.worker_caps)
         print(
             f"gate: [{lane}] {step.name} started with {cores} "
@@ -1177,6 +1208,23 @@ def lock_lines(planned: list[PlannedStep], sharing: HostSharing) -> list[str]:
     return lines
 
 
+def lease_lines(
+    planned: list[PlannedStep], sharing: HostSharing, light: frozenset[str]
+) -> list[str]:
+    if sharing.leases is None:
+        return []
+    lines = [f"leases: {sharing.leases.directory}"]
+    for item in planned:
+        if is_light(item.step, light):
+            continue
+        for rule in counted_for({item.step.name, item.step.lane}, sharing.counted):
+            held = " (held by the caller)" if rule.name in sharing.leases.held else ""
+            lines.append(
+                f"leases: {item.step.name} takes one {rule.name} slot of {rule.capacity}{held}"
+            )
+    return lines
+
+
 def wait_lines(waits: dict[str, tuple[str, ...]]) -> list[str]:
     return [f"waits: {name} starts after {', '.join(waited)}" for name, waited in waits.items()]
 
@@ -1193,8 +1241,11 @@ def host_sharing(
         resource_map(settings),
         step_waits([item.step for item in planned], waits_for_settings(settings)),
         HostSampler.from_environment(environment, log_directory / HOST_LOG),
+        SlotLeases.from_environment(environment),
+        counted_map(settings, environment),
     )
     extras.extend(lock_lines(planned, sharing))
+    extras.extend(lease_lines(planned, sharing, light_settings(settings)))
     extras.extend(wait_lines(sharing.waits))
     return sharing
 
@@ -1282,6 +1333,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or worker_caps_error(settings)
         or min_cores_error(settings, steps)
         or cache_settings_error(settings, [step.name for step in steps])
+        or capacity_error(dict(os.environ))
     )
     if name_error:
         print(name_error, file=sys.stderr)

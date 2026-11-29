@@ -1,3 +1,4 @@
+import fcntl
 import importlib.util
 import json
 import os
@@ -192,43 +193,60 @@ class RunnerArgumentTests(unittest.TestCase):
 
 
 class HeavySlotTests(unittest.TestCase):
-    def start_wait(self, slot_dir):
+    LEASE = (
+        'source "$RUN_SH" && hold_heavy_slot sh -c "echo held=\\$BAUKIT_HEAVY_SLOT_HELD"; '
+        "echo returned"
+    )
+
+    def start_hold(self, slot_dir, **extra):
         environment = {
             **os.environ,
             "BAUKIT_HEAVY_SLOT_DIR": slot_dir,
-            "BAUKIT_HEAVY_SLOT_POLL_SECONDS": "0.1",
+            "BAUKIT_GATE_RESOURCE_CAPACITY": "docker-heavy=1",
             "RUN_SH": str(E2E / "run.sh"),
+            **extra,
         }
         return process_runner.start_process(
-            ["bash", "-c", 'source "$RUN_SH" && wait_for_heavy_slot && echo proceeded'],
+            ["bash", "-c", self.LEASE],
             stdout=process_runner.subprocess.PIPE,
             text=True,
             env=environment,
         )
 
-    def test_blocks_while_both_slots_exist_and_proceeds_when_one_frees(self):
+    def test_waits_for_a_docker_heavy_slot_and_runs_the_command_under_it(self):
         with tempfile.TemporaryDirectory() as slot_dir:
-            for slot in ("slot-1", "slot-2"):
-                Path(slot_dir, slot).mkdir()
-            process = self.start_wait(slot_dir)
+            slot = Path(slot_dir, "docker-heavy.slot-1.lock")
+            descriptor = os.open(slot, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            process = self.start_hold(slot_dir)
             time.sleep(1)
-            self.assertIsNone(process.poll(), "the wait returned while both slots were taken")
-            Path(slot_dir, "slot-2").rmdir()
-            output, _ = process.communicate(timeout=10)
+            self.assertIsNone(process.poll(), "the lease returned while the only slot was held")
+            os.close(descriptor)
+            output, _ = process.communicate(timeout=20)
         self.assertEqual(process.returncode, 0)
-        self.assertIn("Waiting for a free heavy-run slot", output)
-        self.assertTrue(output.endswith("proceeded\n"))
+        self.assertIn("Waiting for a free docker-heavy slot", output)
+        self.assertTrue(output.endswith(f"held={slot}\n"), output)
+
+    def test_a_slot_held_by_the_gate_step_is_not_leased_again(self):
+        with tempfile.TemporaryDirectory() as slot_dir:
+            slot = Path(slot_dir, "docker-heavy.slot-1.lock")
+            descriptor = os.open(slot, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            process = self.start_hold(slot_dir, BAUKIT_HEAVY_SLOT_HELD=str(slot))
+            output, _ = process.communicate(timeout=20)
+            os.close(descriptor)
+        self.assertEqual(output, "returned\n")
 
     def test_no_slot_wait_without_a_slot_dir(self):
         environment = {k: v for k, v in os.environ.items() if k != "BAUKIT_HEAVY_SLOT_DIR"}
         environment["RUN_SH"] = str(E2E / "run.sh")
         result = process_runner.run_process(
-            ["bash", "-c", 'source "$RUN_SH" && wait_for_heavy_slot && echo proceeded'],
+            ["bash", "-c", self.LEASE],
             capture_output=True,
             text=True,
             env=environment,
         )
-        self.assertEqual(result.stdout, "proceeded\n")
+        self.assertEqual(result.stdout, "returned\n")
 
     def test_lock_defaults_to_the_user_cache(self):
         environment = {k: v for k, v in os.environ.items() if k != "BAUKIT_E2E_CLUSTER_LOCK"}
@@ -241,11 +259,15 @@ class HeavySlotTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout, "/xdg/baukit/platform-e2e.lock")
 
-    def test_proceeds_at_once_with_one_slot_free(self):
+    def test_proceeds_at_once_with_one_of_two_slots_free(self):
         with tempfile.TemporaryDirectory() as slot_dir:
-            Path(slot_dir, "slot-1").mkdir()
-            output, _ = self.start_wait(slot_dir).communicate(timeout=10)
-        self.assertEqual(output, "proceeded\n")
+            first = Path(slot_dir, "docker-heavy.slot-1.lock")
+            descriptor = os.open(first, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            process = self.start_hold(slot_dir, BAUKIT_GATE_RESOURCE_CAPACITY="docker-heavy=2")
+            output, _ = process.communicate(timeout=20)
+            os.close(descriptor)
+        self.assertEqual(output, f"held={Path(slot_dir, 'docker-heavy.slot-2.lock')}\n")
 
 
 class DatastoreTests(unittest.TestCase):

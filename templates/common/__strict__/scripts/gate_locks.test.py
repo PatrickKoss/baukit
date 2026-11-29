@@ -675,6 +675,209 @@ class CorePoolTests(unittest.TestCase):
             self.assertNotIn(directory, child.stdout)
 
 
+LEASE_WORKER = textwrap.dedent("""
+    import sys, time
+    sys.path.insert(0, sys.argv[1])
+    import gate_locks
+    from pathlib import Path
+    leases = gate_locks.SlotLeases(Path(sys.argv[2]))
+    rule = gate_locks.CountedRule("docker-heavy", frozenset(), int(sys.argv[3]))
+    events = sys.argv[4]
+    for _ in range(4):
+        with leases.hold([rule]):
+            with open(events, "a") as out:
+                out.write("+1\\n")
+            time.sleep(0.05)
+            with open(events, "a") as out:
+                out.write("-1\\n")
+""")
+
+CRASHED_HOLDER = textwrap.dedent("""
+    import os, sys
+    sys.path.insert(0, sys.argv[1])
+    import gate_locks
+    from pathlib import Path
+    leases = gate_locks.SlotLeases(Path(sys.argv[2]))
+    rule = gate_locks.CountedRule("emulator-browser", frozenset(), 1)
+    with leases.hold([rule]):
+        os.kill(os.getpid(), 9)
+""")
+
+
+def rule(name="docker-heavy", capacity=2, members=()):
+    return locks.CountedRule(name, frozenset(members), capacity)
+
+
+class CountedResourceTests(unittest.TestCase):
+    def test_defaults_map_browser_emulator_and_docker_steps(self):
+        rules = locks.counted_map({}, {})
+        self.assertEqual(
+            [item.name for item in locks.counted_for({"playwright", "web"}, rules)],
+            ["emulator-browser"],
+        )
+        for step in ("android-e2e", "webkit-repeats"):
+            self.assertEqual(
+                [item.name for item in locks.counted_for({step}, rules)], ["emulator-browser"]
+            )
+        for step in ("rust-tests", "full-stack-e2e"):
+            self.assertEqual(
+                [item.name for item in locks.counted_for({step}, rules)], ["docker-heavy"]
+            )
+        self.assertEqual(locks.counted_for({"web-unit", "web"}, rules), [])
+        self.assertEqual({item.capacity for item in rules}, {2})
+
+    def test_quality_resources_extend_the_counted_mapping(self):
+        settings = {"quality": {"resources": {"docker-heavy": ["platform-e2e"], "gpu": ["x"]}}}
+        rules = locks.counted_map(settings, {})
+        self.assertEqual(
+            [item.name for item in locks.counted_for({"platform-e2e"}, rules)], ["docker-heavy"]
+        )
+        self.assertEqual(locks.counted_for({"x"}, rules), [])
+        exclusive = locks.resource_map(settings)
+        self.assertEqual(locks.resources_for({"platform-e2e"}, exclusive), [])
+        self.assertEqual(locks.resources_for({"x"}, exclusive), excl("gpu"))
+
+    def test_capacity_comes_from_the_environment(self):
+        rules = locks.counted_map({}, {locks.CAPACITY_ENV: "docker-heavy=1, emulator-browser=3"})
+        self.assertEqual(
+            {item.name: item.capacity for item in rules}, {"docker-heavy": 1, "emulator-browser": 3}
+        )
+        for text in ("docker-heavy=0", "gpu=1", "docker-heavy"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                locks.counted_map({}, {locks.CAPACITY_ENV: text})
+
+    def test_held_slots_name_their_resource(self):
+        held = locks.held_resources(
+            "/slots/docker-heavy.slot-1.lock,emulator-browser /slots/slot-2"
+        )
+        self.assertEqual(held, frozenset({"docker-heavy", "emulator-browser", "slot-2"}))
+
+    def test_capacity_holds_across_processes(self):
+        capacity = 2
+        with tempfile.TemporaryDirectory() as directory:
+            events = Path(directory) / "events"
+            workers = [
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        LEASE_WORKER,
+                        str(SCRIPTS),
+                        str(Path(directory) / "slots"),
+                        str(capacity),
+                        str(events),
+                    ]
+                )
+                for _ in range(4)
+            ]
+            for worker in workers:
+                self.assertEqual(worker.wait(60), 0)
+            running = peak = 0
+            for line in events.read_text().split():
+                running += int(line)
+                peak = max(peak, running)
+                self.assertLessEqual(running, capacity)
+            self.assertEqual(running, 0)
+            self.assertEqual(peak, capacity)
+            self.assertEqual(
+                sorted(path.name for path in (Path(directory) / "slots").iterdir()),
+                ["docker-heavy.slot-1.lock", "docker-heavy.slot-2.lock"],
+            )
+
+    def test_a_crashed_holder_frees_its_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crashed = subprocess.run(
+                [sys.executable, "-c", CRASHED_HOLDER, str(SCRIPTS), directory], check=False
+            )
+            self.assertEqual(crashed.returncode, -9)
+            leases = locks.SlotLeases(Path(directory))
+            self.assertEqual(leases.free(rule("emulator-browser", 1)), 1)
+            with leases.hold([rule("emulator-browser", 1)]) as taken:
+                self.assertEqual(taken[0].slot.name, "emulator-browser.slot-1.lock")
+
+    def test_a_full_resource_blocks_until_a_slot_frees(self):
+        with tempfile.TemporaryDirectory() as directory:
+            leases = locks.SlotLeases(Path(directory))
+            outcome = []
+            with leases.hold([rule(capacity=1)]):
+                waiter = threading.Thread(
+                    target=lambda: outcome.extend(self.lease_once(leases)), daemon=True
+                )
+                waiter.start()
+                time.sleep(1)
+                self.assertTrue(waiter.is_alive())
+            finish(waiter, 10)
+            self.assertFalse(waiter.is_alive())
+            self.assertEqual(outcome[0].resource, "docker-heavy")
+            self.assertGreaterEqual(outcome[0].seconds, 1)
+
+    @staticmethod
+    def lease_once(leases):
+        with leases.hold([rule(capacity=1)]) as taken:
+            return taken
+
+    def test_a_slot_the_caller_holds_is_not_leased_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outer = locks.SlotLeases(Path(directory))
+            with outer.hold([rule(capacity=1)]) as taken:
+                environment = locks.held_environment({}, taken)
+                inner = locks.SlotLeases.from_environment(
+                    {locks.HEAVY_SLOT_DIR_ENV: directory, **environment}
+                )
+                with inner.hold([rule(capacity=1)]) as again:
+                    self.assertIsNone(again[0].slot)
+                self.assertEqual(
+                    environment[locks.HEAVY_SLOT_HELD_ENV],
+                    str(Path(directory) / "docker-heavy.slot-1.lock"),
+                )
+
+    def test_without_a_slot_dir_there_are_no_leases(self):
+        self.assertIsNone(locks.SlotLeases.from_environment({}))
+
+    def lease_cli(self, directory, *command, held=""):
+        environment = {
+            "PATH": os.environ["PATH"],
+            "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+            locks.HEAVY_SLOT_DIR_ENV: directory,
+            locks.CAPACITY_ENV: "docker-heavy=1",
+            locks.HEAVY_SLOT_HELD_ENV: held,
+        }
+        return subprocess.Popen(
+            [
+                sys.executable,
+                str(SCRIPTS / "gate_locks.py"),
+                "lease",
+                "docker-heavy",
+                "--",
+                *command,
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+            env=environment,
+        )
+
+    def test_the_lease_command_waits_for_a_slot_and_names_it_to_the_child(self):
+        report = 'echo "held=$BAUKIT_HEAVY_SLOT_HELD"'
+        with tempfile.TemporaryDirectory() as directory:
+            leases = locks.SlotLeases(Path(directory))
+            with leases.hold([rule(capacity=1)]):
+                process = self.lease_cli(directory, "sh", "-c", report)
+                time.sleep(1)
+                self.assertIsNone(process.poll())
+            output, _ = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 0)
+        self.assertIn("Waiting for a free docker-heavy slot", output)
+        self.assertTrue(output.endswith(f"held={directory}/docker-heavy.slot-1.lock\n"))
+
+    def test_the_lease_command_skips_a_held_resource_and_keeps_the_exit_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            leases = locks.SlotLeases(Path(directory))
+            with leases.hold([rule(capacity=1)]) as taken:
+                process = self.lease_cli(directory, "sh", "-c", "exit 7", held=str(taken[0].slot))
+                process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 7)
+
+
 FAKE_STEPS = [
     "lint fast - always -",
     "unit web - selected -",
@@ -752,6 +955,109 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
         self.assertIn(
             "waited 0 s for android.lock, waited 0 s for docker-network.lock", result.stdout
         )
+
+    def slot_files(self, *, steps, failing=(), extra_env=None, settings_text=""):
+        with tempfile.TemporaryDirectory() as slots:
+            result, trace = self.run_gate(
+                list(failing),
+                steps=steps,
+                settings_text=settings_text,
+                extra_env={"BAUKIT_HEAVY_SLOT_DIR": slots, **(extra_env or {})},
+            )
+            return result, trace, sorted(path.name for path in Path(slots).iterdir())
+
+    def test_a_heavy_step_leases_its_counted_resource_while_it_runs(self):
+        body_steps = ["playwright web - selected -", "rust-tests backend - selected -"]
+        result, _, files = self.slot_files(steps=body_steps)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(files, ["docker-heavy.slot-1.lock", "emulator-browser.slot-1.lock"])
+        self.assertIn("leases: playwright takes one emulator-browser slot of 2", result.stdout)
+        self.assertIn("waited 0 s for emulator-browser.slot-1.lock", result.stdout)
+
+    def test_a_held_slot_is_not_leased_again(self):
+        result, _, files = self.slot_files(
+            steps=["rust-tests backend - selected -"],
+            extra_env={
+                "BAUKIT_GATE_RESOURCE_CAPACITY": "docker-heavy=1",
+                "BAUKIT_HEAVY_SLOT_HELD": "/elsewhere/docker-heavy.slot-1.lock",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(files, [])
+        self.assertIn(
+            "rust-tests takes one docker-heavy slot of 1 (held by the caller)", result.stdout
+        )
+
+    def test_a_bad_capacity_fails_before_running(self):
+        result, trace, _ = self.slot_files(
+            steps=["rust-tests backend - selected -"],
+            extra_env={"BAUKIT_GATE_RESOURCE_CAPACITY": "docker-heavy=0"},
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("BAUKIT_GATE_RESOURCE_CAPACITY needs name=N", result.stderr)
+        self.assertEqual(trace, [])
+
+    def test_an_affected_plan_takes_no_lease_for_steps_it_does_not_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory) / "repo"
+            (repository / "web").mkdir(parents=True)
+            (repository / "web/app.ts").write_text("one\n")
+            git = ["git", "-C", str(repository), "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-qm", "base"], check=True)
+            (repository / "web/app.ts").write_text("two\n")
+            slots = Path(directory) / "slots"
+            trace = Path(directory) / "trace"
+            script = Path(directory) / "steps.sh"
+            script.write_text(
+                textwrap.dedent(f"""\
+                if [ "$1" = --list-steps ]; then
+                  printf '%s\\n' 'playwright web - selected -' 'rust-tests backend - selected -'
+                  exit 0
+                fi
+                echo "$2 $BAUKIT_HEAVY_SLOT_HELD" >> "{trace}"
+            """)
+            )
+            settings = Path(directory) / "settings.toml"
+            settings.write_text(
+                '[quality.affected]\n"web/**" = ["web"]\n"backend/**" = ["backend"]\n'
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS / "gate.py"),
+                    "run",
+                    "--script",
+                    f"sh {script}",
+                    "--settings",
+                    str(settings),
+                    "--log-dir",
+                    str(Path(directory) / "logs"),
+                    "--affected",
+                    "HEAD",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=repository,
+                env={
+                    "PATH": os.environ["PATH"],
+                    "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+                    "BAUKIT_GATE_CORES": "4",
+                    "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                    "BAUKIT_GATE_CACHE": "off",
+                    "BAUKIT_HEAVY_SLOT_DIR": str(slots),
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(
+                trace.read_text(), f"playwright {slots}/emulator-browser.slot-1.lock\n"
+            )
+            self.assertEqual(
+                sorted(path.name for path in slots.iterdir()), ["emulator-browser.slot-1.lock"]
+            )
+            self.assertNotIn("rust-tests takes", result.stdout)
 
     def test_heavy_steps_do_not_start_after_a_fast_lane_failure(self):
         text = '[quality.shared_resources]\ndocker-network = ["playwright"]\n'

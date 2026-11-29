@@ -185,5 +185,27 @@ class BaukitCacheInputTests(unittest.TestCase):
         self.assertIn("rust-fmt", steps)
 
 
+class BaukitCountedResourceTests(unittest.TestCase):
+    def test_heavy_steps_lease_their_counted_resource(self):
+        gate = load_module("gate")
+        locks = load_module("gate_locks")
+        settings = gate.load_settings(REPOSITORY / "scripts/ci-gate.toml")
+        rules = locks.counted_map(settings, {})
+        expected = {
+            "native-android": "emulator-browser",
+            "expo-sqlite": "emulator-browser",
+            "expo-notifications": "emulator-browser",
+            "ts-browser": "emulator-browser",
+            "platform-e2e": "docker-heavy",
+        }
+        for step, resource in expected.items():
+            with self.subTest(step=step):
+                self.assertEqual(
+                    [rule.name for rule in locks.counted_for({step}, rules)], [resource]
+                )
+        exclusive = locks.resource_map(settings)
+        self.assertEqual(locks.resources_for({"platform-e2e", "ts-browser"}, exclusive), [])
+
+
 if __name__ == "__main__":
     unittest.main()
