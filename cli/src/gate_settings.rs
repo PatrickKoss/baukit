@@ -532,6 +532,7 @@ pub fn validate(
         gate.map_or(&known, |gate| &gate.steps),
         failures,
     );
+    admission::validate_admission(&quality.admission, failures);
     deploy_values::validate_deploy_glob(quality, capabilities, gate, failures);
     validate_resources("resources", &quality.resources, &lanes_and_steps, failures);
     validate_resources(
@@ -555,9 +556,11 @@ pub fn validate(
     }
 }
 
+mod admission;
 mod cache;
 mod deploy_values;
 
+pub use admission::AdmissionSettings;
 pub use cache::CacheSettings;
 
 #[cfg(test)]

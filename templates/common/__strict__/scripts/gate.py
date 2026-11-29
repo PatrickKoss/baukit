@@ -26,6 +26,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from gate_admission import Admission, admission_error, admission_limits
 from gate_disk import disk_error
 from gate_host import HostSampler
 from gate_locks import (
@@ -125,6 +126,7 @@ class HostSharing:
     sampler: HostSampler | None = None
     leases: SlotLeases | None = None
     counted: list[CountedRule] = field(default_factory=list)
+    admission: Admission | None = None
 
 
 @dataclass
@@ -479,6 +481,18 @@ def budget_report(
     return lines
 
 
+def queue_report(queued: dict[str, int]) -> list[str]:
+    """List the seconds each step waited for admission, leases, locks and cores."""
+    waits = {name: seconds for name, seconds in queued.items() if seconds > 0}
+    if not waits:
+        return []
+    width = max(len(name) for name in waits)
+    lines = [f"gate: queue time before steps ran, {sum(waits.values())} s in all"]
+    for name, seconds in sorted(waits.items(), key=lambda item: (-item[1], item[0])):
+        lines.append(f"  {name.ljust(width)}  {seconds:>6} s queued")
+    return lines
+
+
 def protected_spec_violations(spec_directory: Path) -> list[str]:
     violations = []
     for spec in sorted(spec_directory.glob("qa-*.spec.ts")):
@@ -657,6 +671,9 @@ class Runner:
         self.sampler = sharing.sampler
         self.leases = sharing.leases
         self.counted = sharing.counted
+        self.admission = sharing.admission
+        self.queued: dict[str, int] = {}
+        self.asked: dict[str, float] = {}
         self.fast_done = threading.Event()
         self.fast_passed = True
         if FAST_LANE not in {item.step.lane for item in planned}:
@@ -893,7 +910,28 @@ class Runner:
             return []
         return counted_for({step.name, step.lane}, self.counted)
 
+    def admit(self, lane: str, step: Step) -> None:
+        if self.admission is None or is_light(step, self.light):
+            return
+
+        def announce(reasons: list[str]) -> None:
+            print(
+                f"gate: [{lane}] {step.name} waits for the host: {', '.join(reasons)}", flush=True
+            )
+
+        admitted = self.admission.admit(announce)
+        if admitted.forced:
+            print(
+                f"gate: [{lane}] {step.name} starts after the {admitted.waited:.0f} s maximum "
+                f"admission wait although the host is over its limits: {admitted.forced}",
+                flush=True,
+            )
+        elif admitted.waited >= 1:
+            print(f"gate: [{lane}] {step.name} admitted after {admitted.waited:.0f} s", flush=True)
+
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
+        self.asked[step.name] = time.monotonic()
+        self.admit(lane, step)
         counted = self.step_counted(step)
         if self.leases is None or not counted:
             return self.run_locked_step(lane, step, log, [])
@@ -921,6 +959,8 @@ class Runner:
         )
         started = time.monotonic()
         started_at = time.time()
+        with self.lock:
+            self.queued[step.name] = round(started - self.asked.get(step.name, started))
         try:
             with log.open("a") as output:
                 output.write(f"\n==> {step.name} ({cores} cores)\n")
@@ -1225,6 +1265,19 @@ def lease_lines(
     return lines
 
 
+def admission_lines(admission: Admission | None) -> list[str]:
+    if admission is None:
+        return ["admission: off"]
+    limits = admission.limits
+    return [
+        f"admission: heavy steps start below {limits.max_load_per_core:g} load and "
+        f"{limits.max_runnable_per_core:g} runnable per core, above "
+        f"{limits.min_mem_available_percent:g}% MemAvailable and below "
+        f"{limits.max_psi_some_avg10:g} PSI, each tightened by a band of {limits.band:g}; "
+        f"{limits.settle_seconds:g} s settle, at most {limits.max_wait_seconds:g} s wait"
+    ]
+
+
 def wait_lines(waits: dict[str, tuple[str, ...]]) -> list[str]:
     return [f"waits: {name} starts after {', '.join(waited)}" for name, waited in waits.items()]
 
@@ -1243,7 +1296,9 @@ def host_sharing(
         HostSampler.from_environment(environment, log_directory / HOST_LOG),
         SlotLeases.from_environment(environment),
         counted_map(settings, environment),
+        Admission.from_environment(environment, admission_limits(settings), log_directory),
     )
+    extras.extend(admission_lines(sharing.admission))
     extras.extend(lock_lines(planned, sharing))
     extras.extend(lease_lines(planned, sharing, light_settings(settings)))
     extras.extend(wait_lines(sharing.waits))
@@ -1332,6 +1387,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
         or min_cores_error(settings, steps)
+        or admission_error(settings)
         or cache_settings_error(settings, [step.name for step in steps])
         or capacity_error(dict(os.environ))
     )
@@ -1390,7 +1446,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         wall,
         BudgetLimit(budget_minutes(settings, mode), mode),
     )
-    print("\n".join(report))
+    print("\n".join([*report, *queue_report(runner.queued)]))
     print(
         f"gate: timings in {runner.timings_file}; lane logs in {log_directory}; "
         f"host samples in {log_directory / HOST_LOG}"

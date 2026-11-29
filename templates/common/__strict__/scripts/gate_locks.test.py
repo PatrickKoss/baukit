@@ -837,6 +837,7 @@ class CountedResourceTests(unittest.TestCase):
     def lease_cli(self, directory, *command, held=""):
         environment = {
             "PATH": os.environ["PATH"],
+            "BAUKIT_GATE_ADMISSION": "off",
             "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
             locks.HEAVY_SLOT_DIR_ENV: directory,
             locks.CAPACITY_ENV: "docker-heavy=1",
@@ -914,6 +915,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
         (root / "locks").mkdir()
         environment = {
             "PATH": os.environ["PATH"],
+            "BAUKIT_GATE_ADMISSION": "off",
             "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
             "BAUKIT_GATE_CORES": "4",
             "BAUKIT_GATE_DISK_FLOOR_GB": "0",
@@ -1043,6 +1045,7 @@ except BlockingIOError: print(1)' "{root}/locks/docker-network.lock")" >> "{trac
                 cwd=repository,
                 env={
                     "PATH": os.environ["PATH"],
+                    "BAUKIT_GATE_ADMISSION": "off",
                     "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
                     "BAUKIT_GATE_CORES": "4",
                     "BAUKIT_GATE_DISK_FLOOR_GB": "0",

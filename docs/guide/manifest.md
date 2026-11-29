@@ -180,6 +180,29 @@ generated product describes when it skips a step.
 `secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend. Doctor
 rejects a name the product's gate does not list. A cached pass older than `max_age_days` runs again.
 
+### `[quality.admission]`
+
+Settings for `scripts/gate_admission.py`. Before a heavy step of the strict gate leases a counted
+resource or draws cores, it waits until the host is inside these limits, tightened by `band`.
+`docs/quality-gate.md` in a generated product explains the settle window and how the defaults were
+measured.
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `enabled` | boolean | `true` |
+| `max_load_per_core` | number | `1.5` |
+| `max_runnable_per_core` | number | `2.0` |
+| `min_mem_available_percent` | number | `15` |
+| `max_psi_some_avg10` | number | `40` |
+| `band` | number below 1 | `0.2` |
+| `settle_seconds` | number | `30` |
+| `jitter_seconds` | number | `10` |
+| `poll_seconds` | number above 0 | `5` |
+| `max_wait_seconds` | number | `600` |
+
+Doctor and the gate reject an unknown key and a negative number. After `max_wait_seconds` the step
+starts anyway.
+
 ## `[gate]`
 
 ### `[gate.worker-caps]`
