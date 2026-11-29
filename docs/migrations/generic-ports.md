@@ -381,8 +381,9 @@ The other platform types follow the same pattern, with defaults for the producti
 `async fn` and drop `Box::pin`. `InMemoryApiTokenStore::with_service()` returns
 `(Arc<Self>, ApiTokenService<Self>)`.
 
-`DataSubjectConformanceAdapter` keeps `#[async_trait::async_trait]`. It is a test-only trait that the
-ast-grep rules exempt, so leave the attribute on your adapter impl.
+`DataSubjectConformanceAdapter` drops `#[async_trait]` as well. Delete the attribute from your adapter
+impl and keep its `async fn` methods. The trait now returns `impl Future + Send`, and nothing else
+changes.
 
 ## Generated code
 

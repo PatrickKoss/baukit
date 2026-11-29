@@ -5,6 +5,7 @@ All notable changes to `baukit-test` are documented here.
 ## [Unreleased]
 
 - Breaking: `IdentityErasureAdapter` methods return `impl Future + Send` instead of `ErasureFuture`, and `InMemoryApiTokenStore::with_service()` returns `ApiTokenService<Self>`. See `docs/migrations/generic-ports.md`.
+- Breaking: `DataSubjectConformanceAdapter` drops `#[async_trait]`. Its methods return `impl Future + Send`; remove the attribute from adapter impls. The crate no longer depends on `async-trait`.
 
 ## [0.33.0] - 2026-11-28
 
