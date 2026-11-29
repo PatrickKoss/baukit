@@ -607,8 +607,8 @@ PL6; FX3, FX4; REL1-REL3.
 - D3 numbers are guesses until FX4 runs against a real product. Revisit after the first load smoke.
 - Whether `LISTEN/NOTIFY` (WK9) survives the PgBouncer transaction mode in PL4. If not, the worker keeps a
   direct connection for the listener only.
-- Whether Tokio runtime metrics (IN7) need `tokio_unstable` at the pinned tokio. If they do, drop them
-  rather than add a cfg flag to every product.
+- Answered 2026-11-29: the Tokio runtime metrics (IN7) do not need `tokio_unstable` at the pinned
+  tokio 1.54.1, so they stay. See the log entry of that date.
 
 ## Log
 
@@ -1061,3 +1061,14 @@ case under `deploy/platform/e2e/tests`). Nothing implemented yet.
   child's `create` queued behind them. The test now fails at once with the exit status when the child
   dies, and its 600 s startup limit only guards against a hang. When the parent gives up before it knows
   the id, it removes the child's containers by their pid label. The rust lane re-run on 03dec558 passed.
+
+### 2026-11-29
+
+- IN7 open question: the `tokio_runtime_*` gauges need no `tokio_unstable` at tokio 1.54.1, the version
+  in `rust/Cargo.lock`. `baukit-telemetry/src/process.rs` reads `num_workers`, `num_alive_tasks`,
+  `global_queue_depth` and `worker_total_busy_duration`. In tokio's `src/runtime/metrics/runtime.rs` the
+  first three sit outside every cfg macro, and `worker_total_busy_duration` sits in `cfg_64bit_metrics!`,
+  which needs `target_has_atomic = "64"`, not `tokio_unstable`. `process.rs` already gates the busy gauge
+  on that atomic cfg. `cfg_unstable_metrics!` starts after them. `records_stable_tokio_runtime_metrics`
+  passes with no `RUSTFLAGS` and no cfg in any `.cargo/config.toml`. The gauges stay.
+
