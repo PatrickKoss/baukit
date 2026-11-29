@@ -40,7 +40,7 @@ sign in again later and get a fresh, empty profile.
 Pick `IdentityRetention::Delete` when the account belongs to this product alone. It takes
 four values:
 
-- `deleter`, an `Arc<dyn IdentityAccountDeleter>`
+- `deleter`, any `IdentityAccountDeleter` (an `Arc` of one, or `Arc<dyn DynIdentityAccountDeleter>` for a provider picked at runtime)
 - `provider_id`, matching the registered `IdentityDeletionHandler`
 - `inline_timeout`, the budget for one inline provider call after commit
 - `max_attempts`, for the durable worker
