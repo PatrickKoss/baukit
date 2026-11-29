@@ -198,6 +198,8 @@ step_scripts_tests() {
   python3 scripts/check-markdown-links.test.py
   python3 scripts/gate.test.py
   python3 scripts/gate_disk.test.py
+  python3 scripts/gate_admission.test.py
+  python3 scripts/gate_host.test.py
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
 {% if context.web %}  python3 scripts/with-loopback-network.test.py
@@ -338,9 +340,39 @@ step_rust_doctests() {
   cargo test --manifest-path backend/Cargo.toml --workspace --doc
 }
 
-# Runs one cargo-fuzz target in backend/fuzz for BAUKIT_FUZZ_SECONDS; new inputs go to scratch.
+# Fails on a backend/fuzz/budgets.txt line whose target does not exist or whose seconds are not a positive integer.
+check_fuzz_budgets() {
+  [ -f budgets.txt ] || return 0
+  sed 's/#.*//' budgets.txt | while read -r name value extra; do
+    [ -n "$name" ] || continue
+    if ! printf '%s\n' "$fuzz_targets" | grep -qx -- "$name"; then
+      echo "quality gate: backend/fuzz/budgets.txt names unknown target '$name'" >&2
+      exit 2
+    fi
+    case $value in
+      '' | *[!0-9]* | 0) ;;
+      *) [ -n "$extra" ] || continue ;;
+    esac
+    echo "quality gate: backend/fuzz/budgets.txt gives $name '$value $extra', not a positive integer" >&2
+    exit 2
+  done
+}
+
+# BAUKIT_FUZZ_SECONDS for every target, else the target's budgets.txt line, else 30.
+fuzz_budget() {
+  if [ -n "${BAUKIT_FUZZ_SECONDS:-}" ]; then
+    echo "$BAUKIT_FUZZ_SECONDS"
+    return
+  fi
+  budget=''
+  [ ! -f budgets.txt ] || budget=$(sed 's/#.*//' budgets.txt | awk -v t="$1" '$1 == t { print $2 }')
+  echo "${budget:-30}"
+}
+
+# Runs one cargo-fuzz target in backend/fuzz for its budget; new inputs go to scratch.
 fuzz_target() {
   target=$1
+  fuzz_seconds=$(fuzz_budget "$target")
   mkdir -p "corpus/$target" "artifacts/$target" "$fuzz_scratch/$target" || return
   echo "quality gate: fuzz $target for ${fuzz_seconds}s"
   cargo +nightly fuzz run --target "$host" "$target" "$fuzz_scratch/$target" "corpus/$target" -- \
@@ -348,13 +380,12 @@ fuzz_target() {
     -artifact_prefix="artifacts/$target/"
 }
 
-# A directory is the only lock POSIX sh can take atomically; it keeps whole logs apart.
-print_fuzz_log() {
-  until mkdir "$fuzz_state/print.lock" 2>/dev/null; do
-    sleep 1
-  done
-  cat "$fuzz_state/$1.log"
-  rmdir "$fuzz_state/print.lock"
+# Prints a target's seconds and, under the gate, appends `fuzz:<target> <seconds>` to timings.txt.
+report_fuzz_seconds() {
+  echo "quality gate: fuzz $1 took $2 s"
+  if [ -n "${BAUKIT_GATE_LOG_DIR:-}" ]; then
+    echo "fuzz:$1 $2" >>"$BAUKIT_GATE_LOG_DIR/timings.txt"
+  fi
 }
 
 # Worker $1 of $fuzz_jobs runs every target whose position modulo $fuzz_jobs is $1.
@@ -364,11 +395,13 @@ fuzz_worker() {
     position=$((position + 1))
     [ $((position % fuzz_jobs)) -eq "$1" ] || continue
     status=0
+    started=$(date +%s)
     if [ "$fuzz_jobs" -eq 1 ]; then
       fuzz_target "$name" || status=$?
+      report_fuzz_seconds "$name" $(($(date +%s) - started))
     else
       fuzz_target "$name" >"$fuzz_state/$name.log" 2>&1 || status=$?
-      print_fuzz_log "$name"
+      report_fuzz_seconds "$name" $(($(date +%s) - started)) >>"$fuzz_state/$name.log"
     fi
     [ "$status" -ne 0 ] || : >"$fuzz_state/$name.passed"
   done
@@ -376,7 +409,6 @@ fuzz_worker() {
 
 # Runs every target in backend/fuzz, BAUKIT_FUZZ_JOBS (default $workers) at once, and fails on any crash.
 step_fuzz() {
-  fuzz_seconds=${BAUKIT_FUZZ_SECONDS:-60}
   fuzz_jobs=${BAUKIT_FUZZ_JOBS:-$workers}
   case $fuzz_jobs in
     '' | *[!0-9]* | 0)
@@ -397,12 +429,23 @@ step_fuzz() {
     host=$(rustc +nightly -vV | sed -n 's/^host: //p')
     cargo +nightly fuzz build --target "$host"
     fuzz_targets=$(cargo +nightly fuzz list)
+    check_fuzz_budgets
+    # The verdict comes from the .passed markers, so a worker's own exit status is not needed.
+    fuzz_pids=''
     worker=0
     while [ "$worker" -lt "$fuzz_jobs" ]; do
       fuzz_worker "$worker" &
+      fuzz_pids="$fuzz_pids $!"
       worker=$((worker + 1))
     done
-    wait
+    for pid in $fuzz_pids; do
+      wait "$pid" || true
+    done
+    if [ "$fuzz_jobs" -gt 1 ]; then
+      for name in $fuzz_targets; do
+        [ ! -e "$fuzz_state/$name.log" ] || cat "$fuzz_state/$name.log"
+      done
+    fi
     failed=''
     for name in $fuzz_targets; do
       [ -e "$fuzz_state/$name.passed" ] || failed="$failed $name"

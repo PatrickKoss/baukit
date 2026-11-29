@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     POSTGRES_BROWSER_SESSION_RECORD_IDS_MIGRATION_SQL, POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL,
     crypto::{self, ID_TOKEN_FIELD, REFRESH_TOKEN_FIELD, aad_scope},
-    store::{PostgresSessionStore, SessionRow, SessionStore as _},
+    store::{PostgresSessionStore, SessionRow, SessionStore as _, SessionTransaction as _},
 };
 
 type TestError = Box<dyn Error + Send + Sync>;

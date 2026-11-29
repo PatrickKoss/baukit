@@ -2,8 +2,8 @@
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use baukit_jobs::{
-    ClaimedJob, FailureDisposition, JobCancellation, JobError, JobFuture, JobHandler, JobLease,
-    JobStore as _, NewJob, PostgresJobStore, QueueDepth, ReleaseReason, WorkerConfig, WorkerRunner,
+    ClaimedJob, FailureDisposition, JobCancellation, JobError, JobHandler, JobLease, JobStore as _,
+    NewJob, PostgresJobStore, QueueDepth, ReleaseReason, WorkerConfig, WorkerRunner,
 };
 use baukit_runtime::ShutdownToken;
 use jiff::{SignedDuration, Timestamp};
@@ -483,7 +483,7 @@ impl JobHandler for DeferringHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Err(JobError::deferred(
             "circuit open",
             Duration::ZERO,
@@ -503,7 +503,7 @@ impl JobHandler for LongHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async {
             tokio::time::sleep(Duration::from_secs(120)).await;
             Ok(())
@@ -522,7 +522,7 @@ impl JobHandler for SleepingHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             tokio::time::sleep(self.0).await;
             Ok(())
@@ -541,7 +541,7 @@ impl JobHandler for QuickHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Ok(())))
     }
 }

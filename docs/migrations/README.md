@@ -3,6 +3,53 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.33 to 0.34
+
+There are no SQL migrations.
+
+1. Pick up the new alert `BaukitPushReceiptsFailing` with the observability rules. `baukit-push` now
+   emits `push_receipts_total{outcome}` (`delivered`, `token_dead`, `rejected`) for the tickets
+   `poll_pending_receipts` settles. Nothing changes in product code.
+2. `DatabaseConfig` has a new `listen_url` field. Add `listen_url: None` to struct literals that do not
+   end in `..DatabaseConfig::default()`. A worker behind a transaction-mode pooler that calls
+   `spawn_enqueue_listener` must give it a direct pool: set `<PREFIX>__DATABASE__LISTEN_URL` to the
+   PostgreSQL read-write service (CNPG `<cluster>-rw`, not the `Pooler`) and build the pool with
+   `baukit_ops::connect_pool_lazy(&database.listener_config())`. Through PgBouncer the listener connects
+   and then hears nothing, so jobs wait for the idle poll.
+3. Change the code that the generic ports break. Every baukit port returns `impl Future + Send`,
+   `#[async_trait]` and the `*Future` aliases are gone, and services take their ports as type
+   parameters instead of `Arc<dyn Port>`. See [generic-ports.md](generic-ports.md) for the work order
+   and the old and new signatures crate by crate.
+4. Port the generated backend to the same shape. `PortFuture` is gone and the template ports return
+   `impl Future + Send`. `ItemService<R>` and `UserService<R>` are generic over their repository, and
+   `ApiState<P>` and the handlers are generic over the `ApiPorts` bundle in `<app>-api`. The
+   composition root `<app>-bin/src/compose.rs` names the production types in `ProductPorts`. Runtime
+   choices are enums: `IdentityDeleter` over the Keycloak, Clerk and WorkOS deleters in auth flavors,
+   and `ItemStore` over Postgres and the in-memory store without auth. MCP flavors call the free
+   functions `tool_definitions()` and `tools_schema()`. Drop `async-trait` from the backend manifests.
+   `templates/common/CHANGELOG.md` lists the files to copy for your flavor.
+5. `baukit check` is stricter, so run it before you gate the upgrade:
+   - `lints` requires 14 more clippy lints in `[workspace.lints.clippy]`: `redundant_clone`,
+     `implicit_clone`, `assigning_clones`, `cloned_instead_of_copied`, `str_to_string`,
+     `clone_on_ref_ptr`, `unnecessary_to_owned`, `needless_pass_by_ref_mut`,
+     `large_types_passed_by_value`, `trivially_copy_pass_by_ref`, `ref_option`,
+     `unnecessary_box_returns`, `rc_buffer` and `rc_mutex`, each at `warn`. Copy them from the
+     backend template's `Cargo.toml` and fix what clippy reports. Most hits are `.clone()` on an `Arc`,
+     which becomes `Arc::clone(&x)`.
+   - `patterns` fails on `Clone::clone(&x)`, `Rc<RefCell<_>>` and `Box::leak` in production code
+     (`rust-clone-call`, `rust-rc-refcell`, `rust-box-leak`). `rust-dyn-port`, `rust-async-trait` and
+     `rust-boxed-future` are errors too, so an `Arc<dyn Port>`, an `#[async_trait]` or a
+     `Pin<Box<dyn Future>>` outside a `Dyn*` bridge trait fails the check. Test code is exempt.
+   - `template-files` fails when a tracked file carries a template version pin, such as
+     `cached_baukit_checkout v0.33.0` in `scripts/quality-gate.sh`, that differs from
+     `template_version` in `baukit.toml`. Update the pin; `--update` does not silence it.
+   - In strict products, `baukit doctor` requires `scripts/gate_admission.py` and
+     `scripts/gate_admission.test.py`, and rejects an invalid `[quality.admission]` section in
+     `baukit.toml`.
+6. TypeScript tests that stub `fetch` with one `Response` through `mockResolvedValue` fail on the retry
+   under 0.33 and later, because the first attempt already read that body. Return a new response per
+   call: `mockImplementation(() => new Response(...))`.
+
 ## Upgrading 0.32 to 0.33
 
 There are no SQL migrations.
@@ -47,7 +94,15 @@ There are no SQL migrations.
     `PushConfig`, `CredentialVaultConfig`, `HubClientConfig`) already derive it. Setting one key of a
     section no longer resets its other fields to the section type's `Default`, so you can drop
     environment variables such as `<PREFIX>__SUITE__IDENTITY_CLAIM` that only restated your product's
-    own default.
+    own default. Check sections that `#[serde(flatten)]` a baukit section and also declare one of its
+    fields. A derived `Serialize` then writes that key twice, and in 0.33 the default layer keeps
+    whichever comes last, so a flattened baukit default can replace your product's default without an
+    error. From 0.34 `load` fails with `LoadError::ProductDefaults` and names the key path instead.
+    Drop the duplicate field, or write `Serialize` by hand so each key appears once.
+    From 0.34 the environment also reaches fields with a mixed-case rename such as `apiKey`
+    (`<PREFIX>__CLIENT__APIKEY`), because `load` matches the lowercased key to the default layer.
+    A `skip_serializing` field is not in that layer, so give it a lowercase name if it must come from
+    the environment. Two keys that differ only by case now fail `load`.
 11. On React Native `navigator.onLine` is undefined, so `OriginCooldown` counted airplane-mode failures
     and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
     `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call
@@ -55,6 +110,22 @@ There are no SQL migrations.
     and its test from the mobile template, add `"expo-network": "57.0.3"` to `mobile/package.json`, and
     wire `apiCooldown` in `mobile/src/api.ts` the way the template does. Without auth, pass the same
     `apiCooldown` to `createApiRuntime` as `cooldown`.
+
+There is no 0.33.1. Go straight to 0.34.0, which fixes these 0.33.0 bugs. Only the last one needs a
+code change:
+
+- `@baukit/api-runtime` 0.33.0 threw a network error for every `204`, `205` and `304` response in the
+  browser, for example a `DELETE` that answers `204`.
+- `@baukit/api-runtime` 0.33.0 broke every JSON response in Expo SDK 57 apps. `expo/fetch` answers with a
+  stream body, and React Native's `Response` polyfill turned the re-wrapped body into the text
+  `[object ReadableStream]`. jest cannot show this, because Node's `Response` reads streams, so run the
+  Android e2e after the upgrade.
+- `RateLimitScopeConfig` and `RateLimitFailMode` derive `Serialize`. Drop any `serialize_with` you wrote
+  for them for step 10.
+- A handler that stopped its own worker lost the attempt, so a job that kept killing the worker never
+  reached `max_attempts`. If a handler stops the worker itself, by triggering shutdown and then
+  returning a retryable error, return `JobError::retryable(..).stopping_worker()` instead. The runner
+  records the attempt, then drains and returns `Ok(())` from `run`.
 
 ## Upgrading 0.31 to 0.32
 

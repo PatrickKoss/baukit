@@ -1,7 +1,6 @@
 use std::{
     future::Future,
     num::NonZeroU32,
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -21,8 +20,8 @@ use uuid::Uuid;
 use baukit_resilience::JitterSource;
 
 use crate::{
-    ClaimedJob, JobError, JobLease, JobStore, JobWakeup, RecurringJob, ReleaseReason, RunnerError,
-    StoreError, metrics,
+    ClaimedJob, JobError, JobLease, JobStore, JobWakeup, PostgresJobStore, RecurringJob,
+    ReleaseReason, RunnerError, StoreError, metrics,
 };
 
 mod attempt;
@@ -33,9 +32,6 @@ use attempt::{AttemptContext, process_claimed_job};
 pub use backoff::StoreHealth;
 use backoff::{IdleBackoff, SharedJitter, StoreBackoff};
 use config::validate_config;
-
-/// A boxed future returned by [`JobHandler`].
-pub type JobFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Product-owned dispatch and processing for static job types.
 pub trait JobHandler: Send + Sync + 'static {
@@ -54,7 +50,7 @@ pub trait JobHandler: Send + Sync + 'static {
         &'a self,
         job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>>;
+    ) -> impl Future<Output = Result<(), JobError>> + Send;
 }
 
 /// Cooperative cancellation signal scoped to one job attempt.
@@ -172,11 +168,13 @@ impl Default for WorkerConfig {
     }
 }
 
-/// Concurrent durable worker loop.
-#[derive(Clone)]
-pub struct WorkerRunner {
-    store: Arc<dyn JobStore>,
-    handler: Arc<dyn JobHandler>,
+/// Concurrent durable worker loop over one store and one handler.
+///
+/// A handler that serves several job types dispatches on
+/// [`ClaimedJob::job_type`] itself, for example with an enum.
+pub struct WorkerRunner<H, S = PostgresJobStore> {
+    store: Arc<S>,
+    handler: Arc<H>,
     config: WorkerConfig,
     health: StoreHealth,
     jitter: SharedJitter,
@@ -184,12 +182,26 @@ pub struct WorkerRunner {
     wakeup: Option<JobWakeup>,
 }
 
+impl<H, S> Clone for WorkerRunner<H, S> {
+    fn clone(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            handler: Arc::clone(&self.handler),
+            config: self.config.clone(),
+            health: self.health.clone(),
+            jitter: self.jitter.clone(),
+            recurring: self.recurring.clone(),
+            wakeup: self.wakeup.clone(),
+        }
+    }
+}
+
 enum ClaimError {
     Store(StoreError),
     Fatal(RunnerError),
 }
 
-impl WorkerRunner {
+impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
     /// Validates configuration, registers zero-valued worker metrics, and creates a runner.
     ///
     /// # Errors
@@ -197,11 +209,7 @@ impl WorkerRunner {
     /// [`RunnerError::InvalidConfig`] for an empty worker id or queue, zero concurrency or
     /// duration, `retry_initial` above `retry_max`, a lease shorter than one second, or empty
     /// or duplicate job types.
-    pub fn new(
-        store: Arc<dyn JobStore>,
-        handler: Arc<dyn JobHandler>,
-        config: WorkerConfig,
-    ) -> Result<Self, RunnerError> {
+    pub fn new(store: Arc<S>, handler: Arc<H>, config: WorkerConfig) -> Result<Self, RunnerError> {
         validate_config(&config, handler.job_types())?;
         metrics::initialize(handler.job_types(), config.queue);
         Ok(Self {
@@ -293,7 +301,9 @@ impl WorkerRunner {
     /// [`WorkerConfig::release_reserve`] before the [`ShutdownToken`] deadline,
     /// then drops the handlers still running and releases their jobs to pending
     /// without consuming an attempt. A retryable failure returned during drain
-    /// is released the same way.
+    /// is released the same way. A handler error built with
+    /// [`JobError::stopping_worker`] starts the same drain once its attempt
+    /// is recorded, and `run` then returns `Ok(())`.
     ///
     /// # Errors
     ///
@@ -313,7 +323,7 @@ impl WorkerRunner {
         let mut backoff = StoreBackoff::new(self.config.poll_interval, self.jitter.clone());
         let mut idle = IdleBackoff::new(self.config.poll_interval, self.config.idle_poll_max);
         let mut next_sample = Instant::now();
-        while !shutdown.is_cancelled() {
+        while !stopping(&shutdown, &context) {
             drain_finished(&mut running)?;
             let step = match self.sample_queue_when_due(&mut next_sample).await {
                 Ok(()) => {
@@ -367,11 +377,11 @@ impl WorkerRunner {
     async fn claim_available(
         &self,
         running: &mut JoinSet<Result<(), RunnerError>>,
-        context: &Arc<AttemptContext>,
+        context: &Arc<AttemptContext<H, S>>,
         shutdown: &ShutdownToken,
     ) -> Result<bool, ClaimError> {
         let mut claimed_any = false;
-        while running.len() < self.config.concurrency && !shutdown.is_cancelled() {
+        while running.len() < self.config.concurrency && !stopping(shutdown, context) {
             let mut claim = self.spawn_claim();
             let claimed = tokio::select! {
                 biased;
@@ -389,7 +399,7 @@ impl WorkerRunner {
             let Some(job) = claimed else {
                 return Ok(claimed_any);
             };
-            if shutdown.is_cancelled() {
+            if stopping(shutdown, context) {
                 release_claimed(context, &job).await;
                 return Ok(claimed_any);
             }
@@ -460,8 +470,8 @@ fn claim_result(
 }
 
 /// A claim that commits after shutdown began goes straight back to pending.
-async fn release_late_claim(
-    context: &AttemptContext,
+async fn release_late_claim<H, S: JobStore>(
+    context: &AttemptContext<H, S>,
     claim: JoinHandle<Result<Option<ClaimedJob>, StoreError>>,
     release_at: Instant,
 ) {
@@ -479,7 +489,7 @@ async fn release_late_claim(
     }
 }
 
-async fn release_claimed(context: &AttemptContext, job: &ClaimedJob) {
+async fn release_claimed<H, S: JobStore>(context: &AttemptContext<H, S>, job: &ClaimedJob) {
     let now = Timestamp::now();
     match context
         .store
@@ -523,6 +533,11 @@ async fn wait_for_attempt_or_delay(
     Ok(())
 }
 
+/// Whether process shutdown began or a handler asked the worker to stop.
+fn stopping<H, S>(shutdown: &ShutdownToken, context: &AttemptContext<H, S>) -> bool {
+    shutdown.is_cancelled() || context.drain.is_cancelled()
+}
+
 fn drain_finished(running: &mut JoinSet<Result<(), RunnerError>>) -> Result<(), RunnerError> {
     while let Some(result) = running.try_join_next() {
         result??;
@@ -538,9 +553,9 @@ fn release_deadline(shutdown: &ShutdownToken, config: &WorkerConfig) -> Instant 
         .unwrap_or_else(Instant::now)
 }
 
-async fn drain_attempts(
+async fn drain_attempts<H, S>(
     mut running: JoinSet<Result<(), RunnerError>>,
-    context: &AttemptContext,
+    context: &AttemptContext<H, S>,
     shutdown: &ShutdownToken,
 ) -> Result<(), RunnerError> {
     context.drain.cancel();

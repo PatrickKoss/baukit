@@ -23,8 +23,11 @@ use tokio::net::TcpListener;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
-{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
-{% endif %}use {{ context.app_crate }}_bin::ProductConfig;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::IdentityDeletionHandler;
+{% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
+use {{ context.app_crate }}_bin::ItemStore;
+{% endif %}use {{ context.app_crate }}_bin::ProductApiDependencies;
+use {{ context.app_crate }}_bin::ProductConfig;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::auth_verifier;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::config_loader;
@@ -32,8 +35,7 @@ use {{ context.app_crate }}_bin::config_loader;
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
 {% endif %}use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
-{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_ports::ItemRepository;
-{% endif %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% endif %}use {{ context.app_crate }}_services::ItemService;
@@ -96,9 +98,9 @@ async fn connect_pool(
 }
 
 struct Backend {
-    api: ApiDependencies,
+    api: ProductApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
-{% if context.auth_enabled %}    erasure_runner: WorkerRunner,
+{% if context.auth_enabled %}    erasure_runner: WorkerRunner<IdentityDeletionHandler>,
 {% endif %}}
 
 impl Backend {
@@ -126,7 +128,7 @@ impl Backend {
             erasure_service.store().clone(),
         )));
         let verifier = auth_verifier(&config.product.auth, config.startup.budget).await?;
-        let auth = AuthState::from_shared(verifier{% if context.mcp %}.clone(){% endif %});
+        let auth = AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %});
         let api_state = ApiState {
             items: item_service.clone(),
             users,
@@ -164,22 +166,21 @@ impl Backend {
         })
     }
 {% else %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (repository, pool_metrics): (Arc<dyn ItemRepository>, Option<PoolMetricsSampler>) =
-            match connect_pool(config).await? {
-                Some((pool, pool_metrics)) => (
-                    Arc::new(PostgresItemRepository::new(pool)),
-                    Some(pool_metrics),
-                ),
-                None => {
-                    tracing::warn!(
-                        message = "database is not configured; using the in-memory item adapter"
-                    );
-                    (Arc::new(InMemoryItemRepository::new()), None)
-                }
-            };
+        let (repository, pool_metrics) = match connect_pool(config).await? {
+            Some((pool, pool_metrics)) => (
+                ItemStore::Postgres(PostgresItemRepository::new(pool)),
+                Some(pool_metrics),
+            ),
+            None => {
+                tracing::warn!(
+                    message = "database is not configured; using the in-memory item adapter"
+                );
+                (ItemStore::InMemory(InMemoryItemRepository::new()), None)
+            }
+        };
         Ok(Self {
             api: ApiDependencies {
-                item_service: ItemService::new(repository),
+                item_service: ItemService::new(Arc::new(repository)),
                 rate_limit_store: None,
             },
             pool_metrics,

@@ -101,7 +101,7 @@ impl RecurringJob {
     /// errors of [`JobStore::enqueue`].
     pub async fn enqueue_initial(
         &self,
-        store: &dyn JobStore,
+        store: &impl JobStore,
         now: Timestamp,
     ) -> Result<EnqueueOutcome, StoreError> {
         let current = self.interval.slot_at(now).map_err(invalid_slot)?;

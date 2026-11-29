@@ -159,7 +159,7 @@ Envelope validation retains the `event_*` codes from `baukit-events`.
 An absent applier returns 503 with `Retry-After: 300` before persisting activity.
 Other users' links and requests return 404 `not_found`.
 
-Supply one `Arc<dyn baukit_ratelimit::RateLimitStore>` to the context. Redis
+Supply one `baukit_ratelimit::RateLimitStore` to the context. Redis
 shares budgets across processes. Unknown sources fail before a database read
 or limiter key. Known-source misses consume `suite:inbound:unknown:{source}`,
 20 per 60 seconds. Known links consume `suite:inbound:{link_id}`, 120 per 60
@@ -233,7 +233,7 @@ labels.
    ALTER TABLE suite_links ADD CONSTRAINT suite_links_owner_fk FOREIGN KEY (user_id) REFERENCES owners(id) ON DELETE CASCADE;
    ```
 
-4. Implement these product ports with `async_trait`:
+4. Implement these product ports with plain `async fn` in the impl (no `async_trait`):
 
    ```rust,ignore
    async fn SuiteEventApplier::apply(
@@ -296,7 +296,7 @@ labels.
    `SuiteStoreError::Timeout` if another suite transaction holds it. That error
    leaves the transaction usable. The product can roll back an atomic write or
    commit a best-effort write and recover the event through replay.
-7. Register `SuiteJobHandler::new(Arc<dyn SuiteDeliveryRunner>)` with the jobs
+7. Register `SuiteJobHandler::new(Arc<D>)`, for any `D: SuiteDeliveryRunner`, with the jobs
    runner. Configure the queue, concurrency and backoff above. Supervise
    `run_hourly_cleanup(service, watch::Receiver<bool>)` alongside it. Cleanup
    runs on UTC hour boundaries. It logs storage errors, increments

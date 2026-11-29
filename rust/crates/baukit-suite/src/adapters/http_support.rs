@@ -1,8 +1,9 @@
 use crate::error_codes::SuiteErrorCode;
+pub(super) use crate::services::SuiteApi;
 use crate::{
     domain::LinkProtocolError,
     ports::SuiteStoreError,
-    services::{SuiteApi, SuiteServiceError, SuiteUser},
+    services::{SuiteServiceError, SuiteUser},
 };
 use axum::{
     extract::FromRequestParts,
@@ -12,9 +13,15 @@ use axum::{
 use baukit_http::ApiError;
 use std::sync::Arc;
 
-#[derive(Clone)]
-pub struct SuiteHttpState {
-    pub api: Arc<dyn SuiteApi>,
+pub struct SuiteHttpState<A> {
+    pub api: Arc<A>,
+}
+impl<A> Clone for SuiteHttpState<A> {
+    fn clone(&self) -> Self {
+        Self {
+            api: Arc::clone(&self.api),
+        }
+    }
 }
 
 pub(super) struct Authenticated(pub SuiteUser);
@@ -127,7 +134,7 @@ pub(super) struct SuiteErrorBody {
     details: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
-pub(super) fn api(state: &SuiteHttpState) -> Result<&dyn SuiteApi, HttpError> {
+pub(super) fn api<A: SuiteApi>(state: &SuiteHttpState<A>) -> Result<&A, HttpError> {
     Ok(state.api.as_ref())
 }
 

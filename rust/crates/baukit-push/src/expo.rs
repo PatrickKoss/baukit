@@ -7,9 +7,9 @@ use baukit_egress::{AddressPolicy, AllowedEndpoint, EgressOptions, GuardedClient
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DeviceToken, MAX_RECEIPT_BATCH_SIZE, PushDeliveryStatus, PushError, PushFuture, PushMessage,
-    PushOptions, PushOptionsError, PushOutcome, PushReceipt, PushReceiptFuture, PushReceiptSource,
-    PushRejection, PushSendError, PushSender, PushTicketId,
+    DeviceToken, MAX_RECEIPT_BATCH_SIZE, PushDeliveryStatus, PushError, PushMessage, PushOptions,
+    PushOptionsError, PushOutcome, PushReceipt, PushReceiptSource, PushRejection, PushSendError,
+    PushSender, PushTicketId,
 };
 
 const OK_STATUS: &str = "ok";
@@ -327,39 +327,40 @@ fn rejection(details: Option<&ExpoErrorDetails>) -> Option<PushRejection> {
 }
 
 impl PushSender for ExpoPushSender {
-    fn send<'a>(&'a self, batch: Vec<PushMessage>) -> PushFuture<'a> {
-        Box::pin(async move {
-            let batch_size = self.options.batch_size();
-            let mut outcomes = Vec::with_capacity(batch.len());
-            for (index, chunk) in batch.chunks(batch_size).enumerate() {
-                match self.send_chunk(chunk).await {
-                    Ok(chunk_outcomes) => {
-                        crate::metrics::record_outcomes(&chunk_outcomes);
-                        outcomes.extend(chunk_outcomes);
-                    }
-                    Err(error) => {
-                        let unsent: Vec<_> = batch
-                            .iter()
-                            .skip(index.saturating_mul(batch_size))
-                            .cloned()
-                            .collect();
-                        crate::metrics::record_failed(unsent.len());
-                        return Err(PushSendError {
-                            error,
-                            outcomes,
-                            unsent,
-                        });
-                    }
+    async fn send(&self, batch: Vec<PushMessage>) -> Result<Vec<PushOutcome>, PushSendError> {
+        let batch_size = self.options.batch_size();
+        let mut outcomes = Vec::with_capacity(batch.len());
+        for (index, chunk) in batch.chunks(batch_size).enumerate() {
+            match self.send_chunk(chunk).await {
+                Ok(chunk_outcomes) => {
+                    crate::metrics::record_outcomes(&chunk_outcomes);
+                    outcomes.extend(chunk_outcomes);
+                }
+                Err(error) => {
+                    let unsent: Vec<_> = batch
+                        .iter()
+                        .skip(index.saturating_mul(batch_size))
+                        .cloned()
+                        .collect();
+                    crate::metrics::record_failed(unsent.len());
+                    return Err(PushSendError {
+                        error,
+                        outcomes,
+                        unsent,
+                    });
                 }
             }
-            Ok(outcomes)
-        })
+        }
+        Ok(outcomes)
     }
 }
 
 impl PushReceiptSource for ExpoPushSender {
-    fn receipts<'a>(&'a self, tickets: Vec<PushTicketId>) -> PushReceiptFuture<'a> {
-        Box::pin(async move { self.fetch_receipts(&tickets).await })
+    async fn receipts(
+        &self,
+        tickets: Vec<PushTicketId>,
+    ) -> Result<HashMap<PushTicketId, PushReceipt>, PushError> {
+        self.fetch_receipts(&tickets).await
     }
 }
 
@@ -594,9 +595,9 @@ mod guarded_transport_tests {
             .route(
                 "/push/send",
                 post({
-                    let sends = sends.clone();
+                    let sends = Arc::clone(&sends);
                     move |Json(messages): Json<Vec<Value>>| {
-                        let sends = sends.clone();
+                        let sends = Arc::clone(&sends);
                         async move {
                             assert_eq!(messages.len(), 1, "configured batch size");
                             let id = sends.fetch_add(1, Ordering::SeqCst);
@@ -608,11 +609,11 @@ mod guarded_transport_tests {
             .route(
                 "/push/getReceipts",
                 post({
-                    let ready = ready.clone();
-                    let receipt_requests = receipt_requests.clone();
+                    let ready = Arc::clone(&ready);
+                    let receipt_requests = Arc::clone(&receipt_requests);
                     move |Json(request): Json<Value>| {
-                        let ready = ready.clone();
-                        let receipt_requests = receipt_requests.clone();
+                        let ready = Arc::clone(&ready);
+                        let receipt_requests = Arc::clone(&receipt_requests);
                         async move {
                             receipt_requests.fetch_add(1, Ordering::SeqCst);
                             if !ready.load(Ordering::SeqCst) {

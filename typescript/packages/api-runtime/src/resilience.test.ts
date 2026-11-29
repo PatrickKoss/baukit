@@ -126,6 +126,68 @@ describe('request timeout', () => {
     expect(seen[0]?.aborted).toBe(false);
   });
 
+  it.each([204, 205, 304])(
+    'returns a %i response unwrapped even when the transport gives it an empty body stream',
+    async (status) => {
+      const seen: AbortSignal[] = [];
+      const caller = new AbortController();
+      const transportResponse = new Response(new ReadableStream<Uint8Array>());
+      Object.defineProperty(transportResponse, 'status', { value: status });
+      const apiFetch = createApiFetch({
+        ...baseOptions,
+        fetch: (_input, init) => {
+          if (init?.signal) seen.push(init.signal);
+          return Promise.resolve(transportResponse);
+        },
+        requestTimeoutMs: 1_000,
+        retry: false,
+      });
+
+      const response = await apiFetch('/items/1', { method: 'DELETE', signal: caller.signal });
+      caller.abort();
+
+      expect(response).toBe(transportResponse);
+      expect(seen[0]?.aborted).toBe(false);
+    },
+  );
+
+  it('returns the transport response unwrapped when the global Response cannot hold a stream body', async () => {
+    const seen: AbortSignal[] = [];
+    const caller = new AbortController();
+    const transportResponse = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"id":1}'));
+          controller.close();
+        },
+      }),
+    );
+    class StreamlessResponse {
+      readonly body = undefined;
+    }
+    vi.stubGlobal('Response', StreamlessResponse);
+    try {
+      const apiFetch = createApiFetch({
+        ...baseOptions,
+        fetch: (_input, init) => {
+          if (init?.signal) seen.push(init.signal);
+          return Promise.resolve(transportResponse);
+        },
+        requestTimeoutMs: 1_000,
+        retry: false,
+      });
+
+      const response = await apiFetch('/items/1', { signal: caller.signal });
+      caller.abort();
+
+      expect(response).toBe(transportResponse);
+      expect(seen[0]?.aborted).toBe(false);
+      await expect(response.json()).resolves.toEqual({ id: 1 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('fails a hanging attempt after requestTimeoutMs as a non-aborted network error', async () => {
     vi.useFakeTimers();
     const apiFetch = createApiFetch({

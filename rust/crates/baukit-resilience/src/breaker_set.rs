@@ -20,35 +20,35 @@ struct Tracked {
 
 const GENERATION_SPACING_BITS: u32 = 32;
 
-struct Entries<K> {
+struct Entries<K, J> {
     breakers: HashMap<K, Tracked>,
     next_epoch: u64,
-    jitter: Box<dyn JitterSource>,
+    jitter: J,
 }
 
 /// Breakers keyed by destination. Clones share state.
 ///
 /// When a new key arrives at capacity, the longest-idle closed breaker is
 /// evicted. If none is closed, the longest-idle breaker of any state goes.
-pub struct BreakerSet<K> {
+pub struct BreakerSet<K, C = SystemClock, J = SplitMixJitter> {
     policy: BreakerPolicy,
     max_keys: usize,
-    clock: Arc<dyn Clock>,
-    entries: Arc<Mutex<Entries<K>>>,
+    clock: C,
+    entries: Arc<Mutex<Entries<K, J>>>,
 }
 
-impl<K> Clone for BreakerSet<K> {
+impl<K, C: Clone, J> Clone for BreakerSet<K, C, J> {
     fn clone(&self) -> Self {
         Self {
             policy: self.policy,
             max_keys: self.max_keys,
-            clock: Arc::clone(&self.clock),
+            clock: self.clock.clone(),
             entries: Arc::clone(&self.entries),
         }
     }
 }
 
-impl<K> std::fmt::Debug for BreakerSet<K> {
+impl<K, C, J> std::fmt::Debug for BreakerSet<K, C, J> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BreakerSet")
@@ -62,20 +62,14 @@ impl<K: Hash + Eq + Clone> BreakerSet<K> {
     /// A set on the system clock with entropy-seeded jitter and [`DEFAULT_MAX_KEYS`].
     #[must_use]
     pub fn new(policy: BreakerPolicy) -> Self {
-        Self::with_parts(
-            policy,
-            Arc::new(SystemClock),
-            Box::new(SplitMixJitter::from_entropy()),
-        )
+        Self::with_parts(policy, SystemClock, SplitMixJitter::from_entropy())
     }
+}
 
+impl<K: Hash + Eq + Clone, C: Clock, J: JitterSource> BreakerSet<K, C, J> {
     /// A set on the given clock and jitter source.
     #[must_use]
-    pub fn with_parts(
-        policy: BreakerPolicy,
-        clock: Arc<dyn Clock>,
-        jitter: Box<dyn JitterSource>,
-    ) -> Self {
+    pub fn with_parts(policy: BreakerPolicy, clock: C, jitter: J) -> Self {
         Self {
             policy,
             max_keys: DEFAULT_MAX_KEYS,
@@ -176,7 +170,7 @@ impl<K: Hash + Eq + Clone> BreakerSet<K> {
         self.len() == 0
     }
 
-    fn lock(&self) -> MutexGuard<'_, Entries<K>> {
+    fn lock(&self) -> MutexGuard<'_, Entries<K, J>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.34.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.34.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.34.0
+
 ## 0.33.0
 
 - `isTerminalRefreshError(cause)` is exported. It is true for a refresh the provider rejected for good, the case where `scheduleTokenRenewal` stops.

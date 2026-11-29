@@ -1,6 +1,5 @@
 use std::{
     future::Future,
-    pin::Pin,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -52,28 +51,28 @@ impl BudgetWindow {
 }
 
 /// Port used by callers that consume amount-based budgets.
-pub trait AmountBudget: Send + Sync {
+pub trait AmountBudget: Send + Sync + 'static {
     /// Checks and conditionally consumes `amount` for an opaque subject.
-    fn consume<'a>(
-        &'a self,
-        subject: &'a str,
+    fn consume(
+        &self,
+        subject: &str,
         amount: u64,
-    ) -> Pin<Box<dyn Future<Output = AmountBudgetDecision> + Send + 'a>>;
+    ) -> impl Future<Output = AmountBudgetDecision> + Send;
 
     /// Releases `amount` previously consumed for an opaque subject in `window`.
     ///
     /// `window` is the one returned by the matching [`AmountBudget::consume`].
     /// Releasing into a window that has already ended changes nothing.
-    fn release<'a>(
-        &'a self,
-        subject: &'a str,
+    fn release(
+        &self,
+        subject: &str,
         amount: u64,
         window: BudgetWindow,
-    ) -> Pin<Box<dyn Future<Output = AmountBudgetDecision> + Send + 'a>>;
+    ) -> impl Future<Output = AmountBudgetDecision> + Send;
 }
 
 /// Clock used to select a fixed window.
-pub trait BudgetClock: Send + Sync {
+pub trait BudgetClock: Send + Sync + 'static {
     /// Returns the current UTC instant.
     fn now(&self) -> SystemTime;
 }
@@ -281,108 +280,100 @@ where
     S: AmountBudgetStore,
     C: BudgetClock,
 {
-    fn consume<'a>(
-        &'a self,
-        subject: &'a str,
-        amount: u64,
-    ) -> Pin<Box<dyn Future<Output = AmountBudgetDecision> + Send + 'a>> {
-        Box::pin(async move {
-            let now = self.clock.now();
-            let Some(window) = self.options.window.at(now) else {
-                tracing::warn!(
-                    namespace = self.options.namespace(),
-                    "amount-budget clock is outside the supported range"
+    async fn consume(&self, subject: &str, amount: u64) -> AmountBudgetDecision {
+        let now = self.clock.now();
+        let Some(window) = self.options.window.at(now) else {
+            tracing::warn!(
+                namespace = self.options.namespace(),
+                "amount-budget clock is outside the supported range"
+            );
+            return self.after_error(now, None);
+        };
+        match self
+            .store
+            .check_and_consume_amount(
+                &self.key(subject, window),
+                amount,
+                self.options.limit,
+                now,
+                window.reset_at,
+            )
+            .await
+        {
+            Ok(decision) => {
+                record(
+                    self.options.namespace(),
+                    if decision.allowed {
+                        "allowed"
+                    } else {
+                        "denied"
+                    },
                 );
-                return self.after_error(now, None);
-            };
-            match self
-                .store
-                .check_and_consume_amount(
-                    &self.key(subject, window),
-                    amount,
-                    self.options.limit,
-                    now,
-                    window.reset_at,
-                )
-                .await
-            {
-                Ok(decision) => {
-                    record(
-                        self.options.namespace(),
-                        if decision.allowed {
-                            "allowed"
-                        } else {
-                            "denied"
-                        },
-                    );
-                    AmountBudgetDecision {
-                        allowed: decision.allowed,
-                        remaining: decision.remaining,
-                        reset_at: window.reset_at,
-                        window: Some(window),
-                    }
-                }
-                Err(error) => {
-                    record(self.options.namespace(), "error");
-                    tracing::warn!(
-                        namespace = self.options.namespace(),
-                        error = %error,
-                        "amount-budget store decision failed"
-                    );
-                    self.after_error(window.reset_at, Some(window))
-                }
-            }
-        })
-    }
-
-    fn release<'a>(
-        &'a self,
-        subject: &'a str,
-        amount: u64,
-        window: BudgetWindow,
-    ) -> Pin<Box<dyn Future<Output = AmountBudgetDecision> + Send + 'a>> {
-        Box::pin(async move {
-            let now = self.clock.now();
-            if window.reset_at <= now {
-                record(self.options.namespace(), "released");
-                return AmountBudgetDecision {
-                    allowed: true,
-                    remaining: self.options.limit,
+                AmountBudgetDecision {
+                    allowed: decision.allowed,
+                    remaining: decision.remaining,
                     reset_at: window.reset_at,
                     window: Some(window),
-                };
-            }
-            match self
-                .store
-                .release_amount(
-                    &self.key(subject, window),
-                    amount,
-                    self.options.limit,
-                    now,
-                    window.reset_at,
-                )
-                .await
-            {
-                Ok(decision) => {
-                    record(self.options.namespace(), "released");
-                    AmountBudgetDecision {
-                        allowed: decision.allowed,
-                        remaining: decision.remaining,
-                        reset_at: window.reset_at,
-                        window: Some(window),
-                    }
-                }
-                Err(error) => {
-                    record(self.options.namespace(), "error");
-                    tracing::warn!(
-                        namespace = self.options.namespace(),
-                        error = %error,
-                        "amount-budget store release failed"
-                    );
-                    self.after_error(window.reset_at, Some(window))
                 }
             }
-        })
+            Err(error) => {
+                record(self.options.namespace(), "error");
+                tracing::warn!(
+                    namespace = self.options.namespace(),
+                    error = %error,
+                    "amount-budget store decision failed"
+                );
+                self.after_error(window.reset_at, Some(window))
+            }
+        }
+    }
+
+    async fn release(
+        &self,
+        subject: &str,
+        amount: u64,
+        window: BudgetWindow,
+    ) -> AmountBudgetDecision {
+        let now = self.clock.now();
+        if window.reset_at <= now {
+            record(self.options.namespace(), "released");
+            return AmountBudgetDecision {
+                allowed: true,
+                remaining: self.options.limit,
+                reset_at: window.reset_at,
+                window: Some(window),
+            };
+        }
+        match self
+            .store
+            .release_amount(
+                &self.key(subject, window),
+                amount,
+                self.options.limit,
+                now,
+                window.reset_at,
+            )
+            .await
+        {
+            Ok(decision) => {
+                record(self.options.namespace(), "released");
+                AmountBudgetDecision {
+                    allowed: decision.allowed,
+                    remaining: decision.remaining,
+                    reset_at: window.reset_at,
+                    window: Some(window),
+                }
+            }
+            Err(error) => {
+                record(self.options.namespace(), "error");
+                tracing::warn!(
+                    namespace = self.options.namespace(),
+                    error = %error,
+                    "amount-budget store release failed"
+                );
+                self.after_error(window.reset_at, Some(window))
+            }
+        }
     }
 }
 
@@ -739,38 +730,26 @@ mod tests {
     struct FailingStore;
 
     impl AmountBudgetStore for FailingStore {
-        fn check_and_consume_amount<'a>(
-            &'a self,
-            _key: &'a str,
+        async fn check_and_consume_amount(
+            &self,
+            _key: &str,
             _amount: u64,
             _limit: u64,
             _now: SystemTime,
             _reset_at: SystemTime,
-        ) -> Pin<
-            Box<
-                dyn Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>>
-                    + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async { Err(RateLimitStoreError::unavailable("fixture unavailable")) })
+        ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+            Err(RateLimitStoreError::unavailable("fixture unavailable"))
         }
 
-        fn release_amount<'a>(
-            &'a self,
-            _key: &'a str,
+        async fn release_amount(
+            &self,
+            _key: &str,
             _amount: u64,
             _limit: u64,
             _now: SystemTime,
             _reset_at: SystemTime,
-        ) -> Pin<
-            Box<
-                dyn Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>>
-                    + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async { Err(RateLimitStoreError::unavailable("fixture unavailable")) })
+        ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+            Err(RateLimitStoreError::unavailable("fixture unavailable"))
         }
     }
 }

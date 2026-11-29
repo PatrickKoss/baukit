@@ -378,6 +378,26 @@ class RuntimeExecTest(unittest.TestCase):
         self.assertNotIn(" or ", check)
         self.assertIn("and not baukit_kyverno_legacy_check", condition)
 
+    def test_kyverno_chart_test_exception_names_only_the_rendered_test_commands(self) -> None:
+        check = macro_condition(self.rules, "baukit_kyverno_chart_test")
+        rule = self.rules.split("- rule: Baukit exec into protected platform namespace", 1)[1]
+        condition = rule.split("  output:", 1)[0]
+        commands = self.rules.split("- list: baukit_kyverno_chart_test_commands", 1)[1]
+        commands = commands.split("\n\n", 1)[0]
+        items = re.findall(r"^    - '\"(.+)\"'$", commands, re.MULTILINE)
+
+        self.assertIn("k8s.ns.name = kyverno", check)
+        self.assertIn("container.image.repository = ghcr.io/kyverno/readiness-checker", check)
+        self.assertIn("container.name = test", check)
+        self.assertIn("proc.cmdline in (baukit_kyverno_chart_test_commands)", check)
+        self.assertNotIn("startswith", check)
+        self.assertNotIn(" or ", check)
+        self.assertEqual(len(items), 5, commands)
+        for item in items:
+            self.assertTrue(item.startswith("readiness-check check-http "), item)
+            self.assertIn("--namespace=kyverno ", item)
+        self.assertIn("and not baukit_kyverno_chart_test", condition)
+
 
 if __name__ == "__main__":
     unittest.main()

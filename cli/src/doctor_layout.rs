@@ -728,7 +728,7 @@ struct KeycloakFiles {
 pub(super) fn validate_keycloak_realm_tools(
     root: &Path,
     manifest: &Manifest,
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> Result<()> {
@@ -876,7 +876,7 @@ fn validate_keycloak_tool_tests(
 
 fn run_keycloak_tools(
     root: &Path,
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     keycloak: &KeycloakFiles,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,

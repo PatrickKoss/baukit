@@ -124,10 +124,10 @@ impl From<PlanError> for ApiError {
 
 /// `GET /me/entitlement` and `GET /me/credits`. Nest it under the product's
 /// API prefix behind the authentication layer that inserts `PlanSubject`.
-pub fn account_plan_router(plan: Arc<dyn AccountPlan>) -> Router {
+pub fn account_plan_router<P: AccountPlan>(plan: Arc<P>) -> Router {
     Router::new()
-        .route("/me/entitlement", get(entitlement))
-        .route("/me/credits", get(credits))
+        .route("/me/entitlement", get(entitlement::<P>))
+        .route("/me/credits", get(credits::<P>))
         .with_state(plan)
 }
 
@@ -169,15 +169,15 @@ fn subject(extension: Option<Extension<PlanSubject>>) -> Result<String, PlanErro
     ),
     tag = "plan"
 )]
-async fn entitlement(
-    State(plan): State<Arc<dyn AccountPlan>>,
+async fn entitlement<P: AccountPlan>(
+    State(plan): State<Arc<P>>,
     subject: FeatureSubject,
 ) -> Result<Json<AccountEntitlement>, ApiError> {
     Ok(Json(read_entitlement(plan.as_ref(), subject).await?))
 }
 
 async fn read_entitlement(
-    plan: &dyn AccountPlan,
+    plan: &impl AccountPlan,
     subject: FeatureSubject,
 ) -> Result<AccountEntitlement, PlanError> {
     let (organization_id, suite_subject) = match subject {
@@ -218,8 +218,8 @@ async fn read_entitlement(
     ),
     tag = "plan"
 )]
-async fn credits(
-    State(plan): State<Arc<dyn AccountPlan>>,
+async fn credits<P: AccountPlan>(
+    State(plan): State<Arc<P>>,
     extension: Option<Extension<PlanSubject>>,
 ) -> Result<Json<CreditBalance>, ApiError> {
     let subject = subject(extension)?;

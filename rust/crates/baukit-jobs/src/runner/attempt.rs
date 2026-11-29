@@ -17,11 +17,12 @@ use super::{JobCancellation, JobHandler, SharedJitter, WorkerConfig};
 const HEARTBEATS_PER_LEASE: u32 = 3;
 
 /// Shared state every attempt of one runner needs.
-pub(super) struct AttemptContext {
-    pub(super) store: Arc<dyn JobStore>,
-    pub(super) handler: Arc<dyn JobHandler>,
+pub(super) struct AttemptContext<H, S> {
+    pub(super) store: Arc<S>,
+    pub(super) handler: Arc<H>,
     pub(super) config: WorkerConfig,
-    /// Cancelled when drain begins; parent of every attempt's cancellation.
+    /// Cancelled when drain begins, by shutdown or by a handler error that
+    /// stops the worker; parent of every attempt's cancellation.
     pub(super) drain: CancellationToken,
     /// Cancelled when the drain budget is spent; attempts still running release.
     pub(super) release_now: CancellationToken,
@@ -50,18 +51,23 @@ impl From<StoreError> for Unsettled {
     }
 }
 
-pub(super) async fn process_claimed_job(
-    context: Arc<AttemptContext>,
+pub(super) async fn process_claimed_job<H: JobHandler, S: JobStore>(
+    context: Arc<AttemptContext<H, S>>,
     job: ClaimedJob,
 ) -> Result<(), RunnerError> {
     let started = Instant::now();
     let cancellation = JobCancellation::new(attempt_lease(context.as_ref(), &job), &context.drain);
     let result = run_attempt(&context, &job, &cancellation).await;
+    let stops_worker =
+        matches!(&result, AttemptResult::Handled(Err(error)) if error.stops_worker());
     let settled = if cancellation.was_completed_in_transaction() {
         Ok(SUCCESS)
     } else {
         settle_attempt(&context, &job, result).await
     };
+    if stops_worker {
+        context.drain.cancel();
+    }
     match settled {
         Ok(outcome) => {
             metrics::record(
@@ -85,8 +91,8 @@ pub(super) async fn process_claimed_job(
     }
 }
 
-async fn run_attempt(
-    context: &AttemptContext,
+async fn run_attempt<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     cancellation: &JobCancellation,
 ) -> AttemptResult {
@@ -112,8 +118,8 @@ async fn run_attempt(
     result
 }
 
-async fn settle_attempt(
-    context: &AttemptContext,
+async fn settle_attempt<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     result: AttemptResult,
 ) -> Result<&'static str, Unsettled> {
@@ -143,7 +149,7 @@ async fn settle_attempt(
             if let Some(delay) = error.deferral() {
                 return defer(context, job, delay).await;
             }
-            if error.is_retryable() && context.drain.is_cancelled() {
+            if error.is_retryable() && !error.stops_worker() && context.drain.is_cancelled() {
                 return release_for_shutdown(context, job).await;
             }
             record_failure(context, job, &error).await
@@ -151,8 +157,8 @@ async fn settle_attempt(
     }
 }
 
-async fn release_for_shutdown(
-    context: &AttemptContext,
+async fn release_for_shutdown<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
     job: &ClaimedJob,
 ) -> Result<&'static str, Unsettled> {
     let now = Timestamp::now();
@@ -168,8 +174,8 @@ async fn release_for_shutdown(
     disposition_outcome(context, job, released, now).await
 }
 
-async fn defer(
-    context: &AttemptContext,
+async fn defer<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     delay: Duration,
 ) -> Result<&'static str, Unsettled> {
@@ -188,8 +194,8 @@ async fn defer(
     disposition_outcome(context, job, released, now).await
 }
 
-async fn record_failure(
-    context: &AttemptContext,
+async fn record_failure<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     error: &JobError,
 ) -> Result<&'static str, Unsettled> {
@@ -216,8 +222,8 @@ async fn record_failure(
     disposition_outcome(context, job, disposition, now).await
 }
 
-async fn disposition_outcome(
-    context: &AttemptContext,
+async fn disposition_outcome<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     disposition: Option<FailureDisposition>,
     now: Timestamp,
@@ -234,8 +240,8 @@ async fn disposition_outcome(
 
 /// A transition that matched no lease is a cancellation only when one was
 /// requested; otherwise another worker owns the job.
-async fn cancel_after_lost_transition(
-    context: &AttemptContext,
+async fn cancel_after_lost_transition<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     now: Timestamp,
 ) -> Result<&'static str, Unsettled> {
@@ -249,7 +255,7 @@ async fn cancel_after_lost_transition(
     }
 }
 
-async fn wait_for_cancellation(store: &dyn JobStore, job_id: Uuid, poll_interval: Duration) {
+async fn wait_for_cancellation(store: &impl JobStore, job_id: Uuid, poll_interval: Duration) {
     let mut interval = tokio::time::interval(poll_interval);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
     interval.tick().await;
@@ -263,7 +269,7 @@ async fn wait_for_cancellation(store: &dyn JobStore, job_id: Uuid, poll_interval
     }
 }
 
-async fn renew_lease_until_lost(store: &dyn JobStore, lease: &JobLease, lease_duration: Duration) {
+async fn renew_lease_until_lost(store: &impl JobStore, lease: &JobLease, lease_duration: Duration) {
     let job_id = lease.job_id;
     let mut interval = tokio::time::interval(lease_duration / HEARTBEATS_PER_LEASE);
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -281,13 +287,19 @@ async fn renew_lease_until_lost(store: &dyn JobStore, lease: &JobLease, lease_du
     }
 }
 
-fn attempt_lease(context: &AttemptContext, job: &ClaimedJob) -> JobLease {
+fn attempt_lease<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
+    job: &ClaimedJob,
+) -> JobLease {
     JobLease::of(job, context.config.worker_id.as_str())
 }
 
 /// Keeps a recurring chain alive when one slot fails for good. The slot's
 /// idempotency key makes a concurrent enqueue of the same slot harmless.
-async fn schedule_next_slot(context: &AttemptContext, job: &ClaimedJob) {
+async fn schedule_next_slot<H: JobHandler, S: JobStore>(
+    context: &AttemptContext<H, S>,
+    job: &ClaimedJob,
+) {
     let Some(recurring) = context
         .recurring
         .iter()

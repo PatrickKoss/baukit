@@ -6,7 +6,8 @@ use std::{
 
 use axum::Router;
 use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, ValidationError{% endif %}, ValidationErrors};
-{% if context.worker %}use baukit_jobs::{WorkerConfig, WorkerRunner};
+{% if context.auth_enabled %}use baukit_erasure::IdentityAccountDeleter;
+{% endif %}{% if context.worker %}use baukit_jobs::{JobHandler, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
@@ -17,7 +18,6 @@ use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, Val
 use {{ context.app_crate }}_domain::Item;
 {% else %}use {{ context.app_crate }}_domain::Item;
 {% endif %}use {{ context.app_crate }}_ports::ItemRepository;
-use {{ context.app_crate }}_ports::PortFuture;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}
@@ -31,7 +31,11 @@ mod config;
 {% if context.platform %}pub mod platform;
 {% endif %}mod probe;
 mod rate_limits;
-pub use compose::{ApiDependencies, ComposedApi, compose_api};
+pub use compose::{
+    ApiDependencies, ComposedApi, ProductApiDependencies, ProductApiState, ProductPorts,
+    compose_api,
+};
+
 pub use config::config_loader;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};
@@ -292,72 +296,54 @@ impl InMemoryItemRepository {
 }
 
 impl ItemRepository for InMemoryItemRepository {
-    fn list<'a>(&'a self, owner_id: &'a str) -> PortFuture<'a, Result<Vec<Item>, RepositoryError>> {
-        Box::pin(async move {
-            Ok(self
-                .read()
-                .values()
-                .filter(|item| item.owner_id == owner_id)
-                .cloned()
-                .collect())
-        })
+    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+        Ok(self
+            .read()
+            .values()
+            .filter(|item| item.owner_id == owner_id)
+            .cloned()
+            .collect())
     }
 
-    fn get<'a>(
-        &'a self,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> PortFuture<'a, Result<Option<Item>, RepositoryError>> {
-        Box::pin(async move {
-            Ok(self
-                .read()
-                .get(&id)
-                .filter(|item| item.owner_id == owner_id)
-                .cloned())
-        })
+    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+        Ok(self
+            .read()
+            .get(&id)
+            .filter(|item| item.owner_id == owner_id)
+            .cloned())
     }
 
-    fn create(&self, item: Item) -> PortFuture<'_, Result<Item, RepositoryError>> {
-        Box::pin(async move {
-            let mut items = self.write();
-            if items.contains_key(&item.id) {
-                return Err(RepositoryError::Conflict);
+    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
+        let mut items = self.write();
+        if items.contains_key(&item.id) {
+            return Err(RepositoryError::Conflict);
+        }
+        items.insert(item.id, item.clone());
+        Ok(item)
+    }
+
+    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
+        let mut items = self.write();
+        match items.get_mut(&item.id) {
+            Some(stored) if stored.owner_id == item.owner_id => {
+                stored.clone_from(&item);
+                Ok(Some(item))
             }
-            items.insert(item.id, item.clone());
-            Ok(item)
-        })
+            _ => Ok(None),
+        }
     }
 
-    fn update(&self, item: Item) -> PortFuture<'_, Result<Option<Item>, RepositoryError>> {
-        Box::pin(async move {
-            let mut items = self.write();
-            match items.get_mut(&item.id) {
-                Some(stored) if stored.owner_id == item.owner_id => {
-                    stored.clone_from(&item);
-                    Ok(Some(item))
-                }
-                _ => Ok(None),
-            }
-        })
+    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
+        let mut items = self.write();
+        if items.get(&id).is_some_and(|item| item.owner_id == owner_id) {
+            items.remove(&id);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
-    fn delete<'a>(
-        &'a self,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> PortFuture<'a, Result<bool, RepositoryError>> {
-        Box::pin(async move {
-            let mut items = self.write();
-            if items.get(&id).is_some_and(|item| item.owner_id == owner_id) {
-                items.remove(&id);
-                return Ok(true);
-            }
-            Ok(false)
-        })
-    }
-
-    fn ready(&self) -> PortFuture<'_, Result<(), RepositoryError>> {
-        Box::pin(async { Ok(()) })
+    async fn ready(&self) -> Result<(), RepositoryError> {
+        Ok(())
     }
 }
 
@@ -374,24 +360,74 @@ impl InMemoryUserRepository {
 }
 
 impl UserRepository for InMemoryUserRepository {
-    fn resolve_subject(
+    async fn resolve_subject(
         &self,
         subject: String,
         _authenticated_at: Option<jiff::Timestamp>,
-    ) -> PortFuture<'_, Result<InternalUser, RepositoryError>> {
-        Box::pin(async move {
-            let mut users = self
-                .users
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let id = *users.entry(subject.clone()).or_insert_with(Uuid::now_v7);
-            Ok(InternalUser { id, subject })
-        })
+    ) -> Result<InternalUser, RepositoryError> {
+        let mut users = self
+            .users
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let id = *users.entry(subject.clone()).or_insert_with(Uuid::now_v7);
+        Ok(InternalUser { id, subject })
     }
 }
 
-{% endif %}pub fn operations_router(
-    service: ItemService,
+{% endif %}{% if not context.auth_enabled and not context.platform %}/// The item adapter the binary picks at startup: Postgres when a database is configured,
+/// otherwise the in-memory adapter.
+#[derive(Clone)]
+pub enum ItemStore {
+    Postgres({{ context.app_crate }}_postgres::PostgresItemRepository),
+    InMemory(InMemoryItemRepository),
+}
+
+impl ItemRepository for ItemStore {
+    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+        match self {
+            Self::Postgres(repository) => repository.list(owner_id).await,
+            Self::InMemory(repository) => repository.list(owner_id).await,
+        }
+    }
+
+    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+        match self {
+            Self::Postgres(repository) => repository.get(owner_id, id).await,
+            Self::InMemory(repository) => repository.get(owner_id, id).await,
+        }
+    }
+
+    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
+        match self {
+            Self::Postgres(repository) => repository.create(item).await,
+            Self::InMemory(repository) => repository.create(item).await,
+        }
+    }
+
+    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
+        match self {
+            Self::Postgres(repository) => repository.update(item).await,
+            Self::InMemory(repository) => repository.update(item).await,
+        }
+    }
+
+    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
+        match self {
+            Self::Postgres(repository) => repository.delete(owner_id, id).await,
+            Self::InMemory(repository) => repository.delete(owner_id, id).await,
+        }
+    }
+
+    async fn ready(&self) -> Result<(), RepositoryError> {
+        match self {
+            Self::Postgres(repository) => repository.ready().await,
+            Self::InMemory(repository) => repository.ready().await,
+        }
+    }
+}
+
+{% endif %}pub fn operations_router<R: ItemRepository>(
+    service: ItemService<R>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     traffic_gate: TrafficGate,
@@ -413,8 +449,8 @@ impl UserRepository for InMemoryUserRepository {
     Ok((router, readiness))
 }{% if context.worker %}
 
-pub fn worker_operations_router(
-    runner: WorkerRunner,
+pub fn worker_operations_router<H: JobHandler>(
+    runner: WorkerRunner<H>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     traffic_gate: TrafficGate,
@@ -454,9 +490,9 @@ const REQUEUE_BURST: u64 = 0;
 /// # Errors
 ///
 /// Returns an error when the requeue quota is invalid.
-pub fn mount_requeue_route(
+pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
     operations: Router,
-    requeue: std::sync::Arc<dyn baukit_ops::jobs_admin::FailedJobRequeue>,
+    requeue: std::sync::Arc<R>,
     job_types: &'static [&'static str],
     admin_token: Option<&baukit_config::Secret<String>>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {
@@ -488,11 +524,52 @@ fn requeue_limits() -> Result<RateLimits, baukit_ratelimit::QuotaError> {
     })
 }{% endif %}{% if context.auth_enabled %}
 
+/// The identity provider's account deleter, picked from `auth.provider` at startup.
+pub enum IdentityDeleter {
+    Keycloak(baukit_erasure::KeycloakAccountDeleter),
+    Clerk(baukit_erasure::ClerkAccountDeleter),
+    WorkOs(baukit_erasure::WorkOsAccountDeleter),
+}
+
+impl IdentityDeleter {
+    fn provider_id(&self) -> &'static str {
+        match self {
+            Self::Keycloak(_) => "keycloak",
+            Self::Clerk(_) => "clerk",
+            Self::WorkOs(_) => "workos",
+        }
+    }
+}
+
+impl IdentityAccountDeleter for IdentityDeleter {
+    async fn delete_account(
+        &self,
+        subject: &str,
+    ) -> Result<(), baukit_erasure::IdentityDeletionError> {
+        match self {
+            Self::Keycloak(deleter) => deleter.delete_account(subject).await,
+            Self::Clerk(deleter) => deleter.delete_account(subject).await,
+            Self::WorkOs(deleter) => deleter.delete_account(subject).await,
+        }
+    }
+
+    async fn probe(&self) -> Result<(), baukit_erasure::IdentityDeletionError> {
+        match self {
+            Self::Keycloak(deleter) => deleter.probe().await,
+            Self::Clerk(deleter) => deleter.probe().await,
+            Self::WorkOs(deleter) => deleter.probe().await,
+        }
+    }
+}
+
+pub type IdentityErasureService = baukit_erasure::ErasureService<Arc<IdentityDeleter>>;
+pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
+
 /// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
 /// Local stacks skip it because they run with placeholder provider secrets.
 pub fn register_identity_provider_readiness(
     readiness: &ReadinessRegistry,
-    service: baukit_erasure::ErasureService,
+    service: IdentityErasureService,
 ) -> Result<(), RegistrationError> {
     readiness.register_fn_default("identity_provider", move || {
         let service = service.clone();
@@ -509,13 +586,7 @@ pub fn identity_erasure(
     pool: sqlx::PgPool,
     auth: &AuthConfig,
     environment: baukit_config::Environment,
-) -> Result<
-    (
-        baukit_erasure::ErasureService,
-        baukit_erasure::IdentityDeletionHandler,
-    ),
-    Box<dyn std::error::Error>,
-> {
+) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
     let local = environment == baukit_config::Environment::Local;
     let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
         value
@@ -540,32 +611,25 @@ pub fn identity_erasure(
             allow_local_http: local,
         })
     };
-    let (provider, deleter): (&str, Arc<dyn baukit_erasure::IdentityAccountDeleter>) =
-        match auth.provider {
-            AuthProvider::Oidc => (
-                "keycloak",
-                Arc::new(baukit_erasure::KeycloakAccountDeleter::new(
-                    baukit_erasure::KeycloakDeletionConfig {
-                        base_url: auth.identity_admin_base_url.clone(),
-                        realm: auth.identity_admin_realm.clone(),
-                        client_id: auth.audience.clone(),
-                        client_secret: secret(
-                            &auth.identity_admin_client_secret,
-                            "local-backend-secret",
-                        )?,
-                        allow_local_http: local,
-                    },
-                )?),
-            ),
-            AuthProvider::Clerk => (
-                "clerk",
-                Arc::new(baukit_erasure::ClerkAccountDeleter::new(api_config()?)?),
-            ),
-            AuthProvider::Workos => (
-                "workos",
-                Arc::new(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?),
-            ),
-        };
+    let deleter = match auth.provider {
+        AuthProvider::Oidc => IdentityDeleter::Keycloak(
+            baukit_erasure::KeycloakAccountDeleter::new(baukit_erasure::KeycloakDeletionConfig {
+                base_url: auth.identity_admin_base_url.clone(),
+                realm: auth.identity_admin_realm.clone(),
+                client_id: auth.audience.clone(),
+                client_secret: secret(&auth.identity_admin_client_secret, "local-backend-secret")?,
+                allow_local_http: local,
+            })?,
+        ),
+        AuthProvider::Clerk => {
+            IdentityDeleter::Clerk(baukit_erasure::ClerkAccountDeleter::new(api_config()?)?)
+        }
+        AuthProvider::Workos => {
+            IdentityDeleter::WorkOs(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?)
+        }
+    };
+    let provider = deleter.provider_id();
+    let deleter = Arc::new(deleter);
     let store = baukit_erasure::PostgresErasureStore::new(
         pool,
         secret(
@@ -576,7 +640,7 @@ pub fn identity_erasure(
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
-        deleter.clone(),
+        Arc::clone(&deleter),
     );
     let service = baukit_erasure::ErasureService::new(
         store,

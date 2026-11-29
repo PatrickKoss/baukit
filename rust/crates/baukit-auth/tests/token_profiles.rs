@@ -1,7 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use baukit_auth::{
-    ClerkMcpVerifier, ClerkVerifier, IdentityVerifier, OidcConfig, OidcVerifier, VerificationError,
-    WorkOsVerifier,
+    ClerkMcpVerifier, ClerkVerifier, DynIdentityVerifier, IdentityVerifier, OidcConfig,
+    OidcVerifier, VerificationError, WorkOsVerifier,
 };
 use baukit_test::{JwtClaims, MockOidcServer, hs256_token, unsigned_token};
 use std::{
@@ -17,7 +17,7 @@ type Attack = (&'static str, String, Discriminant<VerificationError>);
 
 struct Profile {
     name: &'static str,
-    verifier: Box<dyn IdentityVerifier>,
+    verifier: Box<dyn DynIdentityVerifier>,
     valid: JwtClaims,
     binding_claim: &'static str,
     foreign_binding: &'static str,

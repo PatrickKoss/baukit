@@ -2,7 +2,6 @@ use std::{
     error::Error,
     future::Future,
     net::SocketAddr,
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -24,10 +23,10 @@ struct CountingVerifier {
 }
 
 impl IdentityVerifier for CountingVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
         self.calls.fetch_add(1, Ordering::SeqCst);
         IdentityVerifier::verify(&self.inner, token)
     }
@@ -40,7 +39,7 @@ async fn bad_bearers_are_verified_at_most_once_per_ip_allowance() -> Result<(), 
     let calls = Arc::new(AtomicUsize::new(0));
     let verifier = CountingVerifier {
         inner: OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
-        calls: calls.clone(),
+        calls: Arc::clone(&calls),
     };
     let quota = Quota {
         requests: ALLOWANCE,

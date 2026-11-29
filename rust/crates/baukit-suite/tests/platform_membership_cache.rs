@@ -1,6 +1,5 @@
 #![cfg(test)]
 #![cfg(feature = "platform")]
-use async_trait::async_trait;
 use baukit_suite::platform::*;
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -24,13 +23,11 @@ impl PlatformClock for TestClock {
 
 /// The hub's answer for Alice in the studio; `None` means not a member.
 struct Directory(Mutex<Option<OrganizationRole>>);
-#[async_trait]
 impl OrganizationDirectory for Directory {
     async fn summary(&self, _: Uuid) -> Result<OrganizationSummary, OrganizationError> {
         Err(OrganizationError::NotFound)
     }
 }
-#[async_trait]
 impl OrganizationGrants for Directory {
     async fn subject_organizations(
         &self,
@@ -52,21 +49,18 @@ impl OrganizationGrants for Directory {
 }
 
 struct NoTickets;
-#[async_trait]
 impl TicketSource for NoTickets {
     async fn ticket(&self, _: &str) -> Result<String, EntitlementSourceError> {
         Err(EntitlementSourceError::Unavailable)
     }
 }
 struct NoKeys;
-#[async_trait]
 impl TicketJwksSource for NoKeys {
     async fn fetch(&self) -> Result<TicketJwks, TicketError> {
         Err(TicketError::KeysUnavailable)
     }
 }
 struct NoCredits;
-#[async_trait]
 impl Credits for NoCredits {
     async fn reserve(&self, _: &str, _: u64, _: &str) -> Result<CreditHold, CreditsError> {
         Err(CreditsError::Unavailable)
@@ -88,13 +82,11 @@ struct GatedHub {
     started: tokio::sync::Notify,
     gate: tokio::sync::Notify,
 }
-#[async_trait]
 impl OrganizationDirectory for GatedHub {
     async fn summary(&self, _: Uuid) -> Result<OrganizationSummary, OrganizationError> {
         Err(OrganizationError::NotFound)
     }
 }
-#[async_trait]
 impl OrganizationGrants for GatedHub {
     async fn subject_organizations(
         &self,
@@ -113,11 +105,11 @@ impl OrganizationGrants for GatedHub {
     }
 }
 
-fn plan(directory: Arc<Directory>, clock: Arc<TestClock>) -> HubAccountPlan {
+fn plan(directory: Arc<Directory>, clock: Arc<TestClock>) -> impl AccountPlan {
     plan_with(directory, clock)
 }
 
-fn plan_with(directory: Arc<dyn OrganizationGrants>, clock: Arc<TestClock>) -> HubAccountPlan {
+fn plan_with(directory: Arc<impl OrganizationGrants>, clock: Arc<TestClock>) -> impl AccountPlan {
     let verifier = TicketVerifier::with_source(
         "https://accounts.example.test".into(),
         PRODUCT.into(),
@@ -176,7 +168,7 @@ struct Model {
 async fn run(steps: Vec<Step>) -> Result<(), TestCaseError> {
     let directory = Arc::new(Directory(Mutex::new(None)));
     let clock = Arc::new(TestClock(AtomicI64::new(START)));
-    let plan = plan(directory.clone(), clock.clone());
+    let plan = plan(Arc::clone(&directory), Arc::clone(&clock));
     let mut model = Model::default();
     for step in steps {
         let now = clock.0.load(Ordering::SeqCst);
@@ -246,7 +238,7 @@ proptest! {
 async fn a_removal_event_ends_access_on_this_replica() {
     let directory = Arc::new(Directory(Mutex::new(Some(OrganizationRole::Admin))));
     let clock = Arc::new(TestClock(AtomicI64::new(START)));
-    let plan: Arc<dyn AccountPlan> = Arc::new(plan(directory.clone(), clock));
+    let plan = Arc::new(plan(Arc::clone(&directory), clock));
     assert_eq!(
         require_role(
             plan.as_ref(),
@@ -260,7 +252,7 @@ async fn a_removal_event_ends_access_on_this_replica() {
     *directory.0.lock().expect("role") = None;
     assert!(plan.is_member(STUDIO, ALICE).await.expect("cached"));
 
-    let handler = MembershipEvictionHandler::new(plan.clone(), Arc::new(Ignore));
+    let handler = MembershipEvictionHandler::new(Arc::clone(&plan), Arc::new(Ignore));
     let event = membership_removed();
     handler
         .handle(&event, &mut EventContext::detached())
@@ -276,13 +268,13 @@ async fn a_read_in_flight_during_removal_does_not_restore_the_member() {
         gate: tokio::sync::Notify::new(),
     });
     let clock = Arc::new(TestClock(AtomicI64::new(START)));
-    let plan: Arc<dyn AccountPlan> = Arc::new(plan_with(hub.clone(), clock));
+    let plan = Arc::new(plan_with(Arc::<GatedHub>::clone(&hub), clock));
     let reader = tokio::spawn({
-        let plan = plan.clone();
+        let plan = Arc::clone(&plan);
         async move { plan.is_member(STUDIO, ALICE).await }
     });
     hub.started.notified().await;
-    MembershipEvictionHandler::new(plan.clone(), Arc::new(Ignore))
+    MembershipEvictionHandler::new(Arc::clone(&plan), Arc::new(Ignore))
         .handle(&membership_removed(), &mut EventContext::detached())
         .await
         .expect("handled");
@@ -290,7 +282,7 @@ async fn a_read_in_flight_during_removal_does_not_restore_the_member() {
     assert!(!reader.await.expect("reader").expect("membership"));
 
     let again = tokio::spawn({
-        let plan = plan.clone();
+        let plan = Arc::clone(&plan);
         async move { plan.is_member(STUDIO, ALICE).await }
     });
     hub.started.notified().await;
@@ -302,7 +294,7 @@ async fn a_read_in_flight_during_removal_does_not_restore_the_member() {
 async fn membership_expires_without_an_event() {
     let directory = Arc::new(Directory(Mutex::new(Some(OrganizationRole::Member))));
     let clock = Arc::new(TestClock(AtomicI64::new(START)));
-    let plan = plan(directory.clone(), clock.clone());
+    let plan = plan(Arc::clone(&directory), Arc::clone(&clock));
     assert!(plan.is_member(STUDIO, ALICE).await.expect("membership"));
     *directory.0.lock().expect("role") = None;
     clock
@@ -333,8 +325,8 @@ async fn billing_cannot_act_as_a_member() {
 }
 
 struct Ignore;
-#[async_trait]
 impl PlatformEventHandler for Ignore {
+    type Prepared = baukit_suite::platform::Unprepared;
     async fn handle(
         &self,
         _: &PlatformEvent,

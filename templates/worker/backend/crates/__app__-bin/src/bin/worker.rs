@@ -18,6 +18,9 @@ use {{ context.app_crate }}_bin::worker_operations_router;
 {% if context.platform or context.auth_enabled %}use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
 {% else %}use {{ context.app_crate }}_worker::DemoJobHandler;
 {% endif %}
+{% if context.platform or context.auth_enabled %}type AppWorkerRunner = WorkerRunner<RetentionJobHandler>;
+{% else %}type AppWorkerRunner = WorkerRunner<DemoJobHandler>;
+{% endif %}
 const PRODUCT: &str = "{{ context.app_name }}";
 const POOL_METRICS_INTERVAL: Duration = Duration::from_secs(15);
 
@@ -113,7 +116,7 @@ fn init_telemetry(
 {% if context.platform or context.auth_enabled %}async {% endif %}fn build_runner(
     config: &BaukitConfig<ProductConfig>,
     pool: &PgPool,
-) -> Result<(WorkerRunner, &'static [&'static str]), Box<dyn Error>> {
+) -> Result<(AppWorkerRunner, &'static [&'static str]), Box<dyn Error>> {
 {% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
     handler.enqueue_initial(jiff::Timestamp::now()).await?;
     let recurring = handler.recurring();
@@ -136,7 +139,7 @@ fn job_store(pool: &PgPool) -> PostgresJobStore {
 
 async fn supervise(
     shutdown: &ShutdownToken,
-    runner: WorkerRunner,
+    runner: AppWorkerRunner,
     listener: TcpListener,
     operations: axum::Router,
 ) -> Result<std::io::Result<()>, Box<dyn Error>> {

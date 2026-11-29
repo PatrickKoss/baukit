@@ -8,8 +8,10 @@ use sqlx::PgPool;
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
+pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure>;
+
 pub struct ErasureFixture {
-    pub erasure: ErasureApi,
+    pub erasure: FixtureErasureApi,
     _container: PostgresTestContainer,
 }
 

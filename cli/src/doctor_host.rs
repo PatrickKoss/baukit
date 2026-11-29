@@ -77,7 +77,7 @@ pub(crate) fn is_socket(_path: &Path) -> bool {
 }
 
 pub(crate) fn diagnose_ssh_agent(
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> bool {
@@ -137,7 +137,7 @@ pub(crate) fn diagnose_ssh_agent(
 }
 
 pub(crate) fn probe_git_dependency(
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     git: &str,
     tag: &str,
     successes: &mut Vec<String>,
@@ -166,7 +166,7 @@ pub(crate) fn has_docker_build_targets(root: &Path) -> bool {
 }
 
 pub(crate) fn diagnose_docker(
-    host: &dyn DoctorHost,
+    host: &impl DoctorHost,
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> bool {

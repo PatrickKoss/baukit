@@ -69,11 +69,11 @@ fn fill_responses(responses: &mut BTreeMap<String, RefOr<Response>>) {
         if let RefOr::T(response) = response
             && response.description.is_empty()
         {
-            response.description = StatusCode::from_bytes(status.as_bytes())
+            StatusCode::from_bytes(status.as_bytes())
                 .ok()
                 .and_then(|status| status.canonical_reason())
                 .unwrap_or("Response")
-                .to_owned();
+                .clone_into(&mut response.description);
         }
     }
 }

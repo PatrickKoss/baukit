@@ -1,11 +1,11 @@
 use crate::{AuthConfig, AuthProvider};
-use baukit_auth::{ClerkVerifier, IdentityVerifier, OidcConfig, OidcVerifier, WorkOsVerifier};
+use baukit_auth::{ClerkVerifier, OidcConfig, OidcVerifier, ProviderVerifier, WorkOsVerifier};
 use std::{error::Error, sync::Arc, time::Duration};
 
 pub async fn auth_verifier(
     config: &AuthConfig,
     startup_budget: Duration,
-) -> Result<Arc<dyn IdentityVerifier>, Box<dyn Error>> {
+) -> Result<Arc<ProviderVerifier>, Box<dyn Error>> {
     match config.provider {
         AuthProvider::Oidc => {
             let mut oidc = OidcConfig::new(&config.issuer, &config.audience)?
@@ -17,7 +17,7 @@ pub async fn auth_verifier(
             if let Some(uri) = &config.jwks_uri {
                 oidc = oidc.with_jwks_uri(uri)?;
             }
-            Ok(Arc::new(OidcVerifier::discover(oidc).await?))
+            Ok(Arc::new(OidcVerifier::discover(oidc).await?.into()))
         }
         AuthProvider::Clerk => {
             let verifier = match &config.jwks_uri {
@@ -29,16 +29,16 @@ pub async fn auth_verifier(
                 None => ClerkVerifier::new(&config.issuer, config.authorized_parties.clone())?,
             };
             if config.allow_missing_azp {
-                return Ok(Arc::new(verifier.allow_missing_authorized_party()));
+                return Ok(Arc::new(verifier.allow_missing_authorized_party().into()));
             }
-            Ok(Arc::new(verifier))
+            Ok(Arc::new(verifier.into()))
         }
         AuthProvider::Workos => {
             let verifier = match &config.jwks_uri {
                 Some(uri) => WorkOsVerifier::from_jwks_uri(&config.issuer, &config.client_id, uri)?,
                 None => WorkOsVerifier::with_issuer(&config.issuer, &config.client_id)?,
             };
-            Ok(Arc::new(verifier))
+            Ok(Arc::new(verifier.into()))
         }
     }
 }
@@ -47,29 +47,32 @@ pub async fn mcp_verifier(
     auth: &AuthConfig,
     config: &baukit_mcp::McpConfig,
     startup_budget: Duration,
-) -> Result<Arc<dyn IdentityVerifier>, Box<dyn Error>> {
+) -> Result<Arc<ProviderVerifier>, Box<dyn Error>> {
     if auth.provider == AuthProvider::Clerk {
         let client_id = config
             .oauth_client_id
             .as_deref()
             .filter(|id| !id.is_empty());
         let jwks = config.jwks_uri.as_deref();
-        let verifier: Arc<dyn IdentityVerifier> = match (client_id, jwks) {
-            (Some(id), Some(uri)) => Arc::new(baukit_auth::ClerkOAuthVerifier::from_jwks_uri(
-                &config.issuer,
-                id,
-                uri,
-            )?),
-            (Some(id), None) => Arc::new(baukit_auth::ClerkOAuthVerifier::new(&config.issuer, id)?),
-            (None, Some(uri)) => Arc::new(baukit_auth::ClerkMcpVerifier::from_jwks_uri(
-                &config.issuer,
-                config.required_scopes.clone(),
-                uri,
-            )?),
-            (None, None) => Arc::new(baukit_auth::ClerkMcpVerifier::new(
-                &config.issuer,
-                config.required_scopes.clone(),
-            )?),
+        let verifier: Arc<ProviderVerifier> = match (client_id, jwks) {
+            (Some(id), Some(uri)) => Arc::new(
+                baukit_auth::ClerkOAuthVerifier::from_jwks_uri(&config.issuer, id, uri)?.into(),
+            ),
+            (Some(id), None) => {
+                Arc::new(baukit_auth::ClerkOAuthVerifier::new(&config.issuer, id)?.into())
+            }
+            (None, Some(uri)) => Arc::new(
+                baukit_auth::ClerkMcpVerifier::from_jwks_uri(
+                    &config.issuer,
+                    config.required_scopes.clone(),
+                    uri,
+                )?
+                .into(),
+            ),
+            (None, None) => Arc::new(
+                baukit_auth::ClerkMcpVerifier::new(&config.issuer, config.required_scopes.clone())?
+                    .into(),
+            ),
         };
         return Ok(verifier);
     }
@@ -98,22 +101,25 @@ pub async fn mcp_verifier(
     if let Some(uri) = jwks {
         oidc = oidc.with_jwks_uri(uri)?;
     }
-    Ok(Arc::new(OidcVerifier::discover(oidc).await?))
+    Ok(Arc::new(OidcVerifier::discover(oidc).await?.into()))
 }
 
 pub fn mcp_policy(
     auth: &AuthConfig,
     config: &baukit_mcp::McpConfig,
-) -> Result<Arc<dyn baukit_mcp::AuthenticationPolicy>, Box<dyn Error>> {
+) -> Result<baukit_mcp::SelectedPolicy<impl baukit_mcp::AuthenticationPolicy>, Box<dyn Error>> {
     match (
         &config.introspection_client_id,
         &config.introspection_client_secret,
     ) {
-        (None, None) => Ok({{ context.app_crate }}_mcp::authentication_policy()),
+        (None, None) => Ok(baukit_mcp::SelectedPolicy::Product(
+            {{ context.app_crate }}_mcp::authentication_policy(),
+        )),
         (Some(id), Some(secret)) if auth.provider == AuthProvider::Oidc => {
-            Ok(Arc::new(baukit_mcp::KeycloakIntrospectionPolicy::new(
+            Ok(baukit_mcp::KeycloakIntrospectionPolicy::new(
                 baukit_mcp::KeycloakIntrospectionConfig::new(&config.issuer, id, secret.clone()),
-            )?))
+            )?
+            .into())
         }
         _ => Err(
             "MCP introspection requires an OIDC Keycloak issuer and both client credentials".into(),

@@ -1,6 +1,7 @@
 import re
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
 from process_runner import run_process
@@ -38,7 +39,25 @@ case " $FUZZ_FAIL " in *" $name "*) exit 1 ;; esac
 exit 0
 """
 TEMPLATE_GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
-TEMPLATE_FUZZ_FUNCTIONS = ("fuzz_target", "print_fuzz_log", "fuzz_worker", "step_fuzz")
+TEMPLATE_FUZZ_FUNCTIONS = (
+    "check_fuzz_budgets",
+    "fuzz_budget",
+    "fuzz_target",
+    "report_fuzz_seconds",
+    "fuzz_worker",
+    "step_fuzz",
+)
+TIMING_LINE = re.compile(r"^fuzz:(\w+) (\d+)$")
+
+
+@dataclass(frozen=True)
+class Budget:
+    seconds: object = "7"
+    table: str | None = None
+
+
+SCRIPT_BUDGET = Budget(("7",))
+STEP_BUDGET = Budget()
 
 
 def template_function(name):
@@ -57,6 +76,12 @@ def install_fakes(root, cargo):
 
 
 class ParallelFuzzCase(unittest.TestCase):
+    def assert_timings_per_target(self, log_dir):
+        lines = (log_dir / "timings.txt").read_text().splitlines()
+        matches = [TIMING_LINE.match(line) for line in lines]
+        self.assertTrue(all(matches), lines)
+        self.assertEqual(sorted(match.group(1) for match in matches), ["alpha", "beta"])
+
     def assert_target_args(self, args_dir, name):
         args = (args_dir / name).read_text().split()
         corpora = args[args.index(name) + 1 : args.index("--")]
@@ -81,16 +106,20 @@ class ParallelFuzzCase(unittest.TestCase):
 
 
 class ParallelFuzzScriptTests(ParallelFuzzCase):
-    def run_all(self, jobs, partners="", fail=""):
+    def run_all(self, jobs, partners="", fail="", log_dir=None, budget=SCRIPT_BUDGET):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / "scripts").mkdir()
         (root / "rust/fuzz").mkdir(parents=True)
+        if budget.table is not None:
+            (root / "rust/fuzz/budgets.txt").write_text(budget.table)
         (root / "scripts/fuzz.sh").write_text((ROOT / "scripts/fuzz.sh").read_text())
         env, args_dir = self.fake_env(root, jobs, partners, fail)
+        if log_dir is not None:
+            env["BAUKIT_GATE_LOG_DIR"] = str(log_dir)
         result = run_process(
-            ["sh", str(root / "scripts/fuzz.sh"), "all", "7"],
+            ["sh", str(root / "scripts/fuzz.sh"), "all", *budget.seconds],
             capture_output=True,
             text=True,
             check=False,
@@ -123,6 +152,40 @@ class ParallelFuzzScriptTests(ParallelFuzzCase):
         for name in ("alpha", "beta"):
             self.assert_target_args(args_dir, name)
 
+    def test_each_target_logs_its_seconds_into_the_gate_timings(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as log_dir:
+                result, _ = self.run_all(jobs, log_dir=Path(log_dir))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertRegex(result.stdout, r"fuzz\.sh: alpha took \d+ s")
+                self.assertRegex(result.stdout, r"fuzz\.sh: beta took \d+ s")
+                self.assert_timings_per_target(Path(log_dir))
+
+    def test_a_budget_entry_applies_and_other_targets_get_the_default(self):
+        result, args_dir = self.run_all(1, budget=Budget((), "# comment\nalpha 20  # plateau\n"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("-max_total_time=20", self.assert_target_args(args_dir, "alpha"))
+        self.assertIn("-max_total_time=30", self.assert_target_args(args_dir, "beta"))
+
+    def test_an_explicit_seconds_argument_overrides_every_budget(self):
+        result, args_dir = self.run_all(1, budget=Budget(("1800",), "alpha 20\n"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("alpha", "beta"):
+            self.assertIn("-max_total_time=1800", self.assert_target_args(args_dir, name))
+
+    def test_a_budget_for_an_unknown_target_fails_before_fuzzing(self):
+        result, args_dir = self.run_all(1, budget=Budget(("1800",), "alpha 20\ngone 20\n"))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("budgets.txt names unknown target 'gone'", result.stderr)
+        self.assertFalse((args_dir / "alpha").exists())
+
+    def test_a_budget_must_be_a_positive_integer(self):
+        for line in ("alpha 0", "alpha soon", "alpha 20 30", "alpha"):
+            with self.subTest(line=line):
+                result, _ = self.run_all(1, budget=Budget((), line + "\n"))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("budget of alpha must be a positive integer", result.stderr)
+
     def test_jobs_must_be_a_positive_integer(self):
         for jobs in ("0", "two"):
             result, _ = self.run_all(jobs)
@@ -131,14 +194,19 @@ class ParallelFuzzScriptTests(ParallelFuzzCase):
 
 
 class TemplateParallelFuzzTests(ParallelFuzzCase):
-    def run_step(self, jobs, partners="", fail=""):
+    def run_step(self, jobs, partners="", fail="", log_dir=None, budget=STEP_BUDGET):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / "backend/fuzz").mkdir(parents=True)
         (root / "backend/Cargo.lock").write_text("")
+        if budget.table is not None:
+            (root / "backend/fuzz/budgets.txt").write_text(budget.table)
         env, args_dir = self.fake_env(root, jobs, partners, fail)
-        env["BAUKIT_FUZZ_SECONDS"] = "7"
+        if budget.seconds is not None:
+            env["BAUKIT_FUZZ_SECONDS"] = budget.seconds
+        if log_dir is not None:
+            env["BAUKIT_GATE_LOG_DIR"] = str(log_dir)
         script = "set -eu\nworkers=1\n" + "".join(map(template_function, TEMPLATE_FUZZ_FUNCTIONS))
         result = run_process(
             ["sh", "-c", script + "step_fuzz"],
@@ -162,6 +230,39 @@ class TemplateParallelFuzzTests(ParallelFuzzCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("fuzz crashes in: alpha (", result.stderr)
         self.assertTrue((args_dir / "beta").exists())
+
+    def test_each_target_logs_its_seconds_into_the_gate_timings(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as log_dir:
+                result, _ = self.run_step(jobs, log_dir=Path(log_dir))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertRegex(result.stdout, r"quality gate: fuzz alpha took \d+ s")
+                self.assert_timings_per_target(Path(log_dir))
+
+    def test_a_budget_entry_applies_and_other_targets_get_the_default(self):
+        result, args_dir = self.run_step(2, budget=Budget(None, "# comment\nbeta 5\n"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("-max_total_time=30", self.assert_target_args(args_dir, "alpha"))
+        self.assertIn("-max_total_time=5", self.assert_target_args(args_dir, "beta"))
+
+    def test_fuzz_seconds_overrides_every_budget(self):
+        result, args_dir = self.run_step(1, budget=Budget("1800", "beta 5\n"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("alpha", "beta"):
+            self.assertIn("-max_total_time=1800", self.assert_target_args(args_dir, name))
+
+    def test_a_budget_for_an_unknown_target_fails_before_fuzzing(self):
+        result, args_dir = self.run_step(1, budget=Budget("7", "csv 5\n"))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("budgets.txt names unknown target 'csv'", result.stderr)
+        self.assertFalse((args_dir / "alpha").exists())
+
+    def test_a_budget_must_be_a_positive_integer(self):
+        for line in ("beta 0", "beta soon", "beta 5 6", "beta"):
+            with self.subTest(line=line):
+                result, _ = self.run_step(1, budget=Budget(None, line + "\n"))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("not a positive integer", result.stderr)
 
     def test_one_job_keeps_running_after_a_crash(self):
         result, args_dir = self.run_step(1, fail="alpha")

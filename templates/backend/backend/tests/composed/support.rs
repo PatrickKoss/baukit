@@ -7,12 +7,14 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
-{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, OidcConfig, OidcVerifier};
+{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, OidcConfig, OidcVerifier, ProviderVerifier};
 {% endif %}{% if context.platform %}use baukit_config::{BaukitConfig, RateLimitScopeConfig, Secret};
 {% else %}use baukit_config::{BaukitConfig, RateLimitScopeConfig};
 {% endif %}use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
 use serde_json::Value;
 use tower::ServiceExt as _;
+
+use crate::ports::InMemoryPorts;
 
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
@@ -28,6 +30,10 @@ use {{ context.app_crate }}_bin::compose_api;
 {% endif %}
 {% if context.auth_enabled %}const WEB_ORIGIN: &str = "http://localhost:5173";
 pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
+
+/// Erasure wiring the composed tests pass in, with a fake identity deleter.
+pub type TestErasureApi =
+    ErasureApi<Arc<baukit_test::FakeIdentityAccountDeleter>, PostgresProfileErasure>;
 {% endif %}pub const BODY_LIMIT: usize = 1024;
 const RESPONSE_LIMIT: usize = 1024 * 1024;
 const PERIOD: Duration = Duration::from_secs(60);
@@ -81,8 +87,8 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
 {% if context.auth_enabled %}    config.http.cors_allowed_origins = vec![WEB_ORIGIN.to_owned()];
 {% endif %}{% if context.platform %}    config.product.platform.hub_issuer = Some(HUB.to_owned());
     config.product.platform.jwks_url = Some(format!("{HUB}/keys"));
-    config.product.platform.product_id = "composed_fixture".to_owned();
-    config.product.platform.source_app = "identity_hub".to_owned();
+    "composed_fixture".clone_into(&mut config.product.platform.product_id);
+    "identity_hub".clone_into(&mut config.product.platform.source_app);
     config.product.platform.receiver_secret =
         Some(Secret::new("composed-receiver-secret".to_owned()));
     config.product.platform_hub.ticket_url = Some(format!("{HUB}/tickets"));
@@ -94,27 +100,33 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
 /// Composes the API against a mock issuer. `erasure` defaults to a store on an unreachable database.
 pub async fn compose(
     quota: &Quota,
-    erasure: Option<ErasureApi>,
+    erasure: Option<TestErasureApi>,
 ) -> Result<Composed, Box<dyn Error>> {
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier: Arc<dyn IdentityVerifier> =
-        Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
+    let verifier = Arc::new(ProviderVerifier::from(
+        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+    ));
     compose_with(quota, erasure, issuer, verifier).await
 }
 
-pub async fn compose_with(
+/// Composes the API with `verifier` in front of the routes. The handlers' own
+/// state verifies against a fresh OIDC verifier for the same issuer.
+pub async fn compose_with<V: IdentityVerifier>(
     quota: &Quota,
-    erasure: Option<ErasureApi>,
+    erasure: Option<TestErasureApi>,
     issuer: baukit_test::MockOidcServer,
-    verifier: Arc<dyn IdentityVerifier>,
+    verifier: Arc<V>,
 ) -> Result<Composed, Box<dyn Error>> {
+    let state_verifier = Arc::new(ProviderVerifier::from(
+        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+    ));
     let mut config = config(quota);
     config.product.auth.issuer = issuer.issuer().to_owned();
-    config.product.auth.audience = AUDIENCE.to_owned();
+    AUDIENCE.clone_into(&mut config.product.auth.audience);
 {% if context.auth_oidc %}    config.product.auth.browser_session.enabled = true;
 {% endif %}{% if context.mcp and context.auth_oidc %}    config.product.mcp.enabled = true;
     config.product.mcp.issuer = issuer.issuer().to_owned();
-    config.product.mcp.resource_url = "http://localhost/mcp".to_owned();
+    "http://localhost/mcp".clone_into(&mut config.product.mcp.resource_url);
     config.product.mcp.allowed_hosts = vec!["localhost".to_owned()];
 {% endif %}    let pool = sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?;
     let erasure = match erasure {
@@ -125,14 +137,14 @@ pub async fn compose_with(
     let deps = ApiDependencies {
         pool,
         item_service: items.clone(),
-        api_state: ApiState {
+        api_state: ApiState::<InMemoryPorts> {
             items,
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
-            auth: AuthState::from_shared(verifier.clone()),
+            auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&state_verifier){% else %}state_verifier{% endif %}),
             erasure,
         },
-        auth: AuthState::from_shared(verifier{% if context.mcp %}.clone(){% endif %}),
-{% if context.mcp %}        verifier,
+        auth: AuthState::from_shared(verifier),
+{% if context.mcp %}        verifier: state_verifier,
 {% endif %}        rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
     };
     Ok(Composed {
@@ -141,7 +153,7 @@ pub async fn compose_with(
     })
 }
 
-fn unreachable_erasure(pool: sqlx::PgPool) -> Result<ErasureApi, Box<dyn Error>> {
+fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Error>> {
     let store = baukit_erasure::PostgresErasureStore::new(
         pool,
         baukit_config::Secret::new("test-hash-key-with-at-least-32-bytes".into()),
@@ -162,7 +174,7 @@ fn unreachable_erasure(pool: sqlx::PgPool) -> Result<ErasureApi, Box<dyn Error>>
 {% else %}
 pub fn compose(quota: &Quota) -> Result<Composed, Box<dyn Error>> {
     let config = config(quota);
-    let deps = ApiDependencies {
+    let deps = ApiDependencies::<InMemoryPorts> {
 {% if context.platform %}        pool: sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?,
 {% endif %}        item_service: ItemService::new(std::sync::Arc::new(InMemoryItemRepository::new())),
         rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),

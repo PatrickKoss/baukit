@@ -5,12 +5,21 @@ exclusively, shared with other shared holders, or as a creator with other creato
 `BAUKIT_GATE_CORE_POOL` holds `slot-<n>.lock` files, one per core. Both rely on flock, so
 the kernel frees them when a gate dies. File descriptors stay non-inheritable, so no child
 of a step keeps a lock alive.
+
+Counted resources admit `capacity` holders machine-wide: `BAUKIT_HEAVY_SLOT_DIR` holds
+`<resource>.slot-<n>.lock` files, and a heavy step leases one slot of each counted resource it
+maps to for as long as it runs. `python3 gate_locks.py lease RESOURCE -- COMMAND` does the same
+for a command run outside the gate.
 """
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import os
+import re
+import signal
+import sys
 import threading
 import time
 import uuid
@@ -20,6 +29,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from process_runner import start_process
+
 LOCK_DIR_ENV = "BAUKIT_GATE_LOCK_DIR"
 CORE_POOL_ENV = "BAUKIT_GATE_CORE_POOL"
 RESOURCE_ORDER = ("android", "docker-network")
@@ -27,6 +38,19 @@ POOL_POLL_SECONDS = 0.2
 LOCK_POLL_SECONDS = 0.05
 TICKET_READ_BYTES = 4096
 LOCK_MODE = 0o600
+HEAVY_SLOT_DIR_ENV = "BAUKIT_HEAVY_SLOT_DIR"
+HEAVY_SLOT_HELD_ENV = "BAUKIT_HEAVY_SLOT_HELD"
+CAPACITY_ENV = "BAUKIT_GATE_RESOURCE_CAPACITY"
+LEASE_POLL_SECONDS = 0.5
+SLOT_NAME = re.compile(r"(.+)\.slot-\d+\.lock")
+DEFAULT_CAPACITY = {"docker-heavy": 2, "emulator-browser": 2}
+DEFAULT_COUNTED = {
+    "emulator-browser": ("android-e2e", "playwright", "webkit-repeats"),
+    "docker-heavy": ("rust-tests", "full-stack-e2e"),
+}
+SIGNAL_EXIT_BASE = 128
+USAGE_EXIT = 2
+FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 class Mode(Enum):
@@ -79,6 +103,9 @@ class LockWait:
     resource: str
     seconds: int
 
+    def describe(self) -> str:
+        return f"waited {self.seconds} s for {self.resource}.lock"
+
 
 @dataclass(frozen=True)
 class ResourceRule:
@@ -89,12 +116,15 @@ class ResourceRule:
 
 def resource_map(settings: Mapping) -> list[ResourceRule]:
     """Merge the template defaults with `[quality.resources]`, `[quality.shared_resources]`
-    and `[quality.creator_resources]`."""
+    and `[quality.creator_resources]`. Entries that name a counted resource go to
+    `counted_map` instead."""
     quality = settings.get("quality", {})
     rules = []
     for key, mode in MODE_KEYS.items():
         merged = {name: set(members) for name, members in DEFAULT_RESOURCES.get(mode, {}).items()}
         for name, members in quality.get(key, {}).items():
+            if mode is Mode.EXCLUSIVE and name in DEFAULT_CAPACITY:
+                continue
             merged.setdefault(name, set()).update(members)
         rules.extend(
             ResourceRule(name, frozenset(members), mode) for name, members in merged.items()
@@ -273,8 +303,8 @@ def live_ticket_resources(ticket: Path) -> set[Need]:
         os.close(descriptor)
 
 
-def describe_waits(waits: list[LockWait]) -> str:
-    return ", ".join(f"waited {wait.seconds} s for {wait.resource}.lock" for wait in waits)
+def describe_waits(waits: list) -> str:
+    return ", ".join(wait.describe() for wait in waits)
 
 
 class CorePool:
@@ -360,3 +390,192 @@ class CorePool:
     def close(descriptors: list[int]) -> None:
         for descriptor in descriptors:
             os.close(descriptor)
+
+
+@dataclass(frozen=True)
+class CountedRule:
+    """A machine-wide resource that admits `capacity` holders, one per slot file."""
+
+    name: str
+    members: frozenset[str]
+    capacity: int
+
+
+@dataclass(frozen=True)
+class Lease:
+    resource: str
+    slot: Path | None
+    seconds: int
+
+    def describe(self) -> str:
+        if self.slot is None:
+            return f"{self.resource} slot held by the caller"
+        return f"waited {self.seconds} s for {self.slot.name}"
+
+
+def parse_capacities(text: str) -> dict[str, int]:
+    """Parse `name=N` pairs separated by spaces or commas, for the default counted resources."""
+    capacities = {}
+    for pair in text.replace(",", " ").split():
+        name, _, value = pair.partition("=")
+        if name not in DEFAULT_CAPACITY or not value.isdigit() or int(value) < 1:
+            raise ValueError(
+                f"{CAPACITY_ENV} needs name=N with N >= 1 for "
+                f"{', '.join(DEFAULT_CAPACITY)}; got {pair!r}"
+            )
+        capacities[name] = int(value)
+    return capacities
+
+
+def counted_map(settings: Mapping, environment: Mapping[str, str]) -> list[CountedRule]:
+    """Merge the default counted resources with the `[quality.resources]` entries that name
+    one, and the capacities in `BAUKIT_GATE_RESOURCE_CAPACITY`."""
+    capacities = {**DEFAULT_CAPACITY, **parse_capacities(environment.get(CAPACITY_ENV, ""))}
+    merged = {name: set(members) for name, members in DEFAULT_COUNTED.items()}
+    for name, members in settings.get("quality", {}).get("resources", {}).items():
+        if name in DEFAULT_CAPACITY:
+            merged[name].update(members)
+    return [
+        CountedRule(name, frozenset(members), capacities[name])
+        for name, members in sorted(merged.items())
+    ]
+
+
+def counted_for(names: set[str], rules: list[CountedRule]) -> list[CountedRule]:
+    """Return the counted resources a step with these names leases, in lease order."""
+    return [rule for rule in rules if rule.members & names]
+
+
+def slot_resource(entry: str) -> str:
+    match = SLOT_NAME.fullmatch(Path(entry).name)
+    return match.group(1) if match else Path(entry).name
+
+
+def held_resources(text: str) -> frozenset[str]:
+    """Return the counted resources that `BAUKIT_HEAVY_SLOT_HELD` names a slot of."""
+    return frozenset(slot_resource(entry) for entry in text.replace(",", " ").split())
+
+
+class SlotLeases:
+    """Counted resources as `<resource>.slot-<n>.lock` files under one machine-wide directory.
+
+    A holder takes one slot with non-blocking flock and keeps it until its step ends, so the
+    kernel frees the slot of a holder that dies. Resources the caller already holds a slot of,
+    named in `BAUKIT_HEAVY_SLOT_HELD`, are not leased again.
+    """
+
+    def __init__(self, directory: Path, held: frozenset[str] = frozenset()):
+        self.directory = directory
+        self.held = held
+
+    @classmethod
+    def from_environment(cls, environment: Mapping[str, str]) -> SlotLeases | None:
+        directory = environment.get(HEAVY_SLOT_DIR_ENV)
+        if not directory:
+            return None
+        return cls(Path(directory), held_resources(environment.get(HEAVY_SLOT_HELD_ENV, "")))
+
+    def slot(self, resource: str, number: int) -> Path:
+        return self.directory / f"{resource}.slot-{number}.lock"
+
+    def try_take(self, rule: CountedRule) -> tuple[int, Path] | None:
+        for number in range(1, rule.capacity + 1):
+            path = self.slot(rule.name, number)
+            descriptor = open_locked(path)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(descriptor)
+                continue
+            return descriptor, path
+        return None
+
+    def take(self, rule: CountedRule, stack: ExitStack, started: float) -> Lease:
+        if rule.name in self.held:
+            return Lease(rule.name, None, 0)
+        while (taken := self.try_take(rule)) is None:
+            time.sleep(LEASE_POLL_SECONDS)
+        descriptor, path = taken
+        stack.callback(os.close, descriptor)
+        return Lease(rule.name, path, round(time.monotonic() - started))
+
+    def free(self, rule: CountedRule) -> int:
+        free = 0
+        for number in range(1, rule.capacity + 1):
+            descriptor = open_locked(self.slot(rule.name, number))
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                free += 1
+            except BlockingIOError:
+                pass
+            finally:
+                os.close(descriptor)
+        return free
+
+    @contextmanager
+    def hold(self, rules: list[CountedRule]) -> Iterator[list[Lease]]:
+        """Lease one slot of each resource, in the given order, until the block ends."""
+        started = time.monotonic()
+        with ExitStack() as stack:
+            yield [self.take(rule, stack, started) for rule in rules]
+
+
+def held_environment(environment: Mapping[str, str], waits: list) -> dict[str, str]:
+    """Return the environment with the leased slots among `waits` added to
+    `BAUKIT_HEAVY_SLOT_HELD`."""
+    slots = [str(wait.slot) for wait in waits if isinstance(wait, Lease) and wait.slot is not None]
+    current = environment.get(HEAVY_SLOT_HELD_ENV, "").split()
+    updated = dict(environment)
+    if slots:
+        updated[HEAVY_SLOT_HELD_ENV] = " ".join([*current, *slots])
+    return updated
+
+
+def run_forwarding_signals(command: list[str], environment: dict[str, str]) -> int:
+    process = start_process(command, env=environment)
+    for number in FORWARDED_SIGNALS:
+        signal.signal(number, lambda received, _frame: process.send_signal(received))
+    code = process.wait()
+    return SIGNAL_EXIT_BASE - code if code < 0 else code
+
+
+def lease_command(resource: str, command: list[str], environment: dict[str, str]) -> int:
+    """Run a command while it holds one slot of a counted resource."""
+    rules = [rule for rule in counted_map({}, environment) if rule.name == resource]
+    if not rules:
+        print(f"gate_locks: {resource} is not a counted resource", file=sys.stderr)
+        return USAGE_EXIT
+    leases = SlotLeases.from_environment(environment)
+    if leases is None or resource in leases.held:
+        return run_forwarding_signals(command, environment)
+    if leases.free(rules[0]) == 0:
+        print(
+            f"Waiting for a free {resource} slot: all {rules[0].capacity} in "
+            f"{leases.directory} are held",
+            flush=True,
+        )
+    with leases.hold(rules) as taken:
+        return run_forwarding_signals(command, held_environment(environment, taken))
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Lease counted gate resources.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    lease = commands.add_parser("lease", help="run COMMAND while it holds a slot of RESOURCE")
+    lease.add_argument("resource")
+    lease.add_argument("argv", nargs=argparse.REMAINDER)
+    holds = commands.add_parser("holds", help="exit 0 when BAUKIT_HEAVY_SLOT_HELD names RESOURCE")
+    holds.add_argument("resource")
+    arguments = parser.parse_args(argv)
+    environment = dict(os.environ)
+    if arguments.command == "holds":
+        held = held_resources(environment.get(HEAVY_SLOT_HELD_ENV, ""))
+        return 0 if arguments.resource in held else 1
+    command = arguments.argv[1:] if arguments.argv[:1] == ["--"] else arguments.argv
+    if not command:
+        parser.error("lease needs a command after --")
+    return lease_command(arguments.resource, command, environment)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

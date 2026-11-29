@@ -2,12 +2,11 @@
 //!
 //! ```no_run
 //! # use std::sync::Arc;
-//! # use async_trait::async_trait;
 //! # use axum::Router;
 //! # use baukit_credential_vault::CredentialCipher;
-//! # use baukit_erasure::{ErasureFuture, ProductErasure};
+//! # use baukit_erasure::ProductErasure;
 //! # use baukit_jobs::JobStore;
-//! # use baukit_ratelimit::RateLimitStore;
+//! # use baukit_ratelimit::SharedRateLimitStore;
 //! # use baukit_suite::adapters::postgres::{PostgresSuiteEventOutbox, SuiteErasureOwnerLookup};
 //! # use baukit_suite::compose::{PostgresSuite, SuiteSettings};
 //! # use baukit_suite::config::SuiteConfig;
@@ -22,24 +21,20 @@
 //! # struct Config { suite: SuiteConfig }
 //! # struct ProductSuiteIdentitySource;
 //! # impl ProductSuiteIdentitySource { fn new(_: PgPool) -> Self { Self } }
-//! # #[async_trait]
 //! # impl SuiteIdentitySource for ProductSuiteIdentitySource {
 //! #     async fn identity(&self, _: Uuid) -> Result<SuiteIdentity, SuiteStoreError> { todo!() }
 //! #     async fn identity_in_transaction(&self, _: &mut PgConnection, _: Uuid) -> Result<SuiteIdentity, SuiteStoreError> { todo!() }
 //! # }
 //! # struct ProductSuiteReplaySource;
-//! # #[async_trait]
 //! # impl SuiteReplaySource for ProductSuiteReplaySource {
 //! #     async fn replay_since(&self, _: &mut PgConnection, _: Uuid, _: Date) -> Result<Vec<SuiteEvent>, SuiteStoreError> { todo!() }
 //! # }
 //! # struct ProductSuiteEventApplier;
-//! # #[async_trait]
 //! # impl SuiteEventApplier for ProductSuiteEventApplier {
 //! #     async fn apply(&self, _: &mut PgConnection, _: SuiteApplyEvent<'_>) -> Result<AppliedOutcome, SuiteStoreError> { todo!() }
 //! # }
 //! # struct ProductSuiteErasureOwnerLookup;
 //! # impl ProductSuiteErasureOwnerLookup { fn new(_: PgPool) -> Self { Self } }
-//! # #[async_trait]
 //! # impl SuiteErasureOwnerLookup for ProductSuiteErasureOwnerLookup {
 //! #     async fn owner(&self, _: &str) -> Result<Option<Uuid>, sqlx::Error> { todo!() }
 //! #     async fn owner_in_transaction(&self, _: &mut PgConnection, _: &str) -> Result<Option<Uuid>, sqlx::Error> { todo!() }
@@ -47,13 +42,13 @@
 //! # }
 //! # struct PostgresProfileErasure;
 //! # impl ProductErasure for PostgresProfileErasure {
-//! #     fn erase<'a>(&'a self, _: &'a mut PgConnection, _: &'a str) -> ErasureFuture<'a, Result<(), sqlx::Error>> { todo!() }
+//! #     async fn erase(&self, _: &mut PgConnection, _: &str) -> Result<(), sqlx::Error> { Ok(()) }
 //! # }
 //! # struct PostgresRepository;
-//! # impl PostgresRepository { fn new(_: PgPool, _: Arc<PostgresSuiteEventOutbox>) -> Self { Self } }
+//! # impl PostgresRepository { fn new(_: PgPool, _: Arc<PostgresSuiteEventOutbox<ProductSuiteIdentitySource>>) -> Self { Self } }
 //! # fn wire<J: JobStore + 'static>(
 //! #     APP_ID: &str, PEERS_JSON: &str, CATALOG_JSON: &str, config: Config,
-//! #     cipher: Option<CredentialCipher>, pool: PgPool, limiter: Arc<dyn RateLimitStore>, job_store: J,
+//! #     cipher: Option<CredentialCipher>, pool: PgPool, limiter: SharedRateLimitStore, job_store: J,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
 //! let settings = SuiteSettings::new(APP_ID, PEERS_JSON, CATALOG_JSON, &config.suite, cipher)?;
 //! let suite = PostgresSuite::builder(pool.clone(), settings, limiter)
@@ -77,8 +72,12 @@ use std::sync::Arc;
 
 use baukit_config::ValidationErrors;
 use baukit_credential_vault::CredentialCipher;
-use baukit_ratelimit::RateLimitStore;
+use baukit_ratelimit::{RateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
+
+use std::marker::PhantomData;
+
+use baukit_erasure::ProductErasure;
 
 use crate::{
     adapters::{
@@ -92,11 +91,12 @@ use crate::{
     domain::{PayloadCatalog, SuiteDataError},
     ports::{
         SuiteErasureLinks, SuiteEventApplier, SuiteIdentitySource, SuitePeerClient,
-        SuiteReplaySource,
+        SuiteReplaySource, SuiteStoreError,
     },
     services::{
-        SuiteContext, SuiteDeliveryService, SuiteDependencies, SuiteErasureNotificationService,
-        SuiteIngestService, SuiteLinkService, SuiteModule, SuiteServiceConfig,
+        NoSuiteApplier, SuiteContext, SuiteDeliveryService, SuiteDependencies,
+        SuiteErasureNotificationService, SuiteIngestService, SuiteLinkService, SuiteModule,
+        SuitePorts, SuiteServiceConfig,
     },
 };
 
@@ -160,45 +160,180 @@ pub enum SuiteComposeError {
     Missing(&'static str),
 }
 
+/// The port types of a PostgreSQL suite with product identity `I` and replay source `R`.
+pub struct PostgresSuitePorts<I, R, Q = ReqwestSuitePeerClient, L = SharedRateLimitStore>(
+    PortsMarker<I, R, Q, L>,
+);
+type PortsMarker<I, R, Q, L> = PhantomData<fn() -> (I, R, Q, L)>;
+
+impl<I, R, Q, L> SuitePorts for PostgresSuitePorts<I, R, Q, L>
+where
+    I: SuiteIdentitySource,
+    R: SuiteReplaySource,
+    Q: SuitePeerClient,
+    L: RateLimitStore + Clone,
+{
+    type Store = PostgresSuiteLinkStore;
+    type Outbox = PostgresSuiteEventOutbox<I>;
+    type Peer = Q;
+    type Limiter = L;
+    type Replay = R;
+    type Identities = I;
+}
+
+/// Context, delivery service and protocol module of [`PostgresSuite`].
+pub type PostgresSuiteContext<I, R, Q = ReqwestSuitePeerClient, L = SharedRateLimitStore> =
+    SuiteContext<PostgresSuitePorts<I, R, Q, L>>;
+pub type PostgresSuiteDelivery<I, R, Q = ReqwestSuitePeerClient, L = SharedRateLimitStore> =
+    SuiteDeliveryService<PostgresSuitePorts<I, R, Q, L>>;
+type SuiteBuild<I, R, A, O, E, Q, L> =
+    Result<PostgresSuite<I, R, A, O, E, Q, L>, SuiteComposeError>;
+
+/// The erasure notifier [`PostgresSuite::notifier`] returns.
+pub type PostgresSuiteNotifier<I, R, O, E, Q = ReqwestSuitePeerClient, L = SharedRateLimitStore> =
+    Arc<
+        SuiteErasureNotificationService<
+            PostgresSuiteErasure<O, E>,
+            PostgresSuiteDelivery<I, R, Q, L>,
+        >,
+    >;
+pub type PostgresSuiteModule<
+    I,
+    R,
+    A = NoSuiteApplier,
+    Q = ReqwestSuitePeerClient,
+    L = SharedRateLimitStore,
+> = SuiteModule<PostgresSuitePorts<I, R, Q, L>, A>;
+
+/// The owner lookup and product erasure types of a suite built without erasure.
+pub enum NoSuiteErasure {}
+
+impl SuiteErasureOwnerLookup for NoSuiteErasure {
+    async fn owner(&self, _: &str) -> Result<Option<uuid::Uuid>, sqlx::Error> {
+        match *self {}
+    }
+    async fn owner_in_transaction(
+        &self,
+        _: &mut sqlx::PgConnection,
+        _: &str,
+    ) -> Result<Option<uuid::Uuid>, sqlx::Error> {
+        match *self {}
+    }
+    async fn lock_owner_in_transaction(
+        &self,
+        _: &mut sqlx::PgConnection,
+        _: uuid::Uuid,
+    ) -> Result<(), sqlx::Error> {
+        match *self {}
+    }
+}
+
+impl ProductErasure for NoSuiteErasure {
+    async fn erase(&self, _: &mut sqlx::PgConnection, _: &str) -> Result<(), sqlx::Error> {
+        match *self {}
+    }
+}
+
+/// The identity and replay types of a builder that has not received them yet.
+/// [`PostgresSuiteBuilder::build`] returns `Missing` while either is unset.
+pub enum Unset {}
+
+impl SuiteIdentitySource for Unset {
+    async fn identity(
+        &self,
+        _: uuid::Uuid,
+    ) -> Result<crate::ports::SuiteIdentity, SuiteStoreError> {
+        match *self {}
+    }
+    async fn identity_in_transaction(
+        &self,
+        _: &mut sqlx::PgConnection,
+        _: uuid::Uuid,
+    ) -> Result<crate::ports::SuiteIdentity, SuiteStoreError> {
+        match *self {}
+    }
+}
+
+impl SuiteReplaySource for Unset {
+    async fn replay_since(
+        &self,
+        _: &mut sqlx::PgConnection,
+        _: uuid::Uuid,
+        _: jiff::civil::Date,
+    ) -> Result<Vec<crate::domain::SuiteEvent>, SuiteStoreError> {
+        match *self {}
+    }
+}
+
 /// Fully wired suite services backed by PostgreSQL.
-pub struct PostgresSuite {
-    pub context: Arc<SuiteContext>,
-    pub outbox: Arc<PostgresSuiteEventOutbox>,
+///
+/// `I` and `R` are the product identity and replay sources, `A` the inbound event applier, `O`
+/// and `E` the erasure owner lookup and product erasure, `Q` the peer client and `L` the limiter.
+/// Name the assembled type once with an alias in the product.
+pub struct PostgresSuite<
+    I,
+    R,
+    A = NoSuiteApplier,
+    O = NoSuiteErasure,
+    E = NoSuiteErasure,
+    Q = ReqwestSuitePeerClient,
+    L = SharedRateLimitStore,
+> where
+    I: SuiteIdentitySource,
+    R: SuiteReplaySource,
+    Q: SuitePeerClient,
+    L: RateLimitStore + Clone,
+{
+    pub context: Arc<PostgresSuiteContext<I, R, Q, L>>,
+    pub outbox: Arc<PostgresSuiteEventOutbox<I>>,
     pub store: Arc<PostgresSuiteLinkStore>,
-    pub delivery: Arc<SuiteDeliveryService>,
+    pub delivery: Arc<PostgresSuiteDelivery<I, R, Q, L>>,
     /// Present when the builder received [`PostgresSuiteBuilder::erasure_lookup`].
-    pub erasure: Option<Arc<PostgresSuiteErasure>>,
-    applier: Option<Arc<dyn SuiteEventApplier>>,
-    limiter: Arc<dyn RateLimitStore>,
+    pub erasure: Option<Arc<PostgresSuiteErasure<O, E>>>,
+    applier: Option<Arc<A>>,
+    limiter: L,
     #[cfg(feature = "http")]
     public_limit: crate::adapters::public_limit::SuitePublicRateLimit,
 }
 
 #[must_use = "call build() to wire the suite"]
-pub struct PostgresSuiteBuilder {
+pub struct PostgresSuiteBuilder<
+    I = Unset,
+    R = Unset,
+    A = NoSuiteApplier,
+    O = NoSuiteErasure,
+    E = NoSuiteErasure,
+    Q = DefaultSuitePeer,
+    L = SharedRateLimitStore,
+> {
     pool: PgPool,
     settings: SuiteSettings,
-    limiter: Arc<dyn RateLimitStore>,
-    identity: Option<Arc<dyn SuiteIdentitySource>>,
-    replay: Option<Arc<dyn SuiteReplaySource>>,
-    applier: Option<Arc<dyn SuiteEventApplier>>,
-    erasure: Option<(
-        Arc<dyn SuiteErasureOwnerLookup>,
-        Arc<dyn baukit_erasure::ProductErasure>,
-    )>,
-    peer: Option<Arc<dyn SuitePeerClient>>,
+    limiter: L,
+    identity: Option<Arc<I>>,
+    replay: Option<Arc<R>>,
+    applier: Option<Arc<A>>,
+    erasure: Option<(Arc<O>, Arc<E>)>,
+    peer: Q,
     share_xp: Option<bool>,
     #[cfg(feature = "http")]
     public_limit: Option<crate::adapters::public_limit::SuitePublicRateLimit>,
 }
 
-impl PostgresSuite {
+impl PostgresSuite<Unset, Unset> {
     /// `limiter` backs the service quotas and the public route IP limit.
-    pub fn builder(
+    pub fn builder<L: RateLimitStore + Clone>(
         pool: PgPool,
         settings: SuiteSettings,
-        limiter: Arc<dyn RateLimitStore>,
-    ) -> PostgresSuiteBuilder {
+        limiter: L,
+    ) -> PostgresSuiteBuilder<
+        Unset,
+        Unset,
+        NoSuiteApplier,
+        NoSuiteErasure,
+        NoSuiteErasure,
+        DefaultSuitePeer,
+        L,
+    > {
         PostgresSuiteBuilder {
             pool,
             settings,
@@ -207,92 +342,176 @@ impl PostgresSuite {
             replay: None,
             applier: None,
             erasure: None,
-            peer: None,
+            peer: DefaultSuitePeer,
             share_xp: None,
             #[cfg(feature = "http")]
             public_limit: None,
         }
     }
+}
 
+impl<I, R, A, O, E, Q, L> PostgresSuite<I, R, A, O, E, Q, L>
+where
+    I: SuiteIdentitySource,
+    R: SuiteReplaySource,
+    A: SuiteEventApplier,
+    O: SuiteErasureOwnerLookup,
+    E: ProductErasure,
+    Q: SuitePeerClient,
+    L: RateLimitStore + Clone,
+{
     /// Protocol module with the builder's applier. Without one, inbound events are rejected.
-    pub fn module(&self) -> SuiteModule {
+    pub fn module(&self) -> PostgresSuiteModule<I, R, A, Q, L> {
         self.module_with_ingest(SuiteIngestService::with_optional_applier(
-            self.context.clone(),
+            Arc::clone(&self.context),
             self.applier.clone(),
         ))
     }
 
     /// Protocol module for an applier that needs the outbox, such as a repository-backed one.
-    pub fn module_with(&self, applier: Arc<dyn SuiteEventApplier>) -> SuiteModule {
-        self.module_with_ingest(SuiteIngestService::new(self.context.clone(), applier))
+    pub fn module_with<B: SuiteEventApplier>(
+        &self,
+        applier: Arc<B>,
+    ) -> PostgresSuiteModule<I, R, B, Q, L> {
+        self.module_with_ingest(SuiteIngestService::new(Arc::clone(&self.context), applier))
     }
 
-    pub fn api(&self) -> Arc<dyn crate::services::SuiteApi> {
+    pub fn api(&self) -> Arc<PostgresSuiteModule<I, R, A, Q, L>> {
         Arc::new(self.module())
     }
 
     /// Erasure notifier that revokes the links of an erased subject at each peer.
-    pub fn notifier(&self) -> Option<Arc<SuiteErasureNotificationService>> {
+    pub fn notifier(&self) -> Option<PostgresSuiteNotifier<I, R, O, E, Q, L>> {
         self.erasure
             .clone()
             .map(|erasure| self.erasure_notifier(erasure))
     }
 
     /// Notifier over product-supplied erasure links.
-    pub fn erasure_notifier(
+    pub fn erasure_notifier<K: SuiteErasureLinks>(
         &self,
-        links: Arc<dyn SuiteErasureLinks>,
-    ) -> Arc<SuiteErasureNotificationService> {
+        links: Arc<K>,
+    ) -> Arc<SuiteErasureNotificationService<K, PostgresSuiteDelivery<I, R, Q, L>>> {
         Arc::new(SuiteErasureNotificationService::new(
             links,
-            self.delivery.clone(),
+            Arc::clone(&self.delivery),
         ))
     }
 
-    pub fn limiter(&self) -> Arc<dyn RateLimitStore> {
-        self.limiter.clone()
+    pub const fn limiter(&self) -> &L {
+        &self.limiter
     }
 
-    fn module_with_ingest(&self, ingest: SuiteIngestService) -> SuiteModule {
+    fn module_with_ingest<B: SuiteEventApplier>(
+        &self,
+        ingest: SuiteIngestService<PostgresSuitePorts<I, R, Q, L>, B>,
+    ) -> PostgresSuiteModule<I, R, B, Q, L> {
         SuiteModule {
-            links: SuiteLinkService::new(self.context.clone()),
-            delivery: SuiteDeliveryService::new(self.context.clone()),
+            links: SuiteLinkService::new(Arc::clone(&self.context)),
+            delivery: SuiteDeliveryService::new(Arc::clone(&self.context)),
             ingest,
         }
     }
 }
 
-impl PostgresSuiteBuilder {
-    pub fn identity(mut self, identity: Arc<dyn SuiteIdentitySource>) -> Self {
-        self.identity = Some(identity);
-        self
+impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L> {
+    pub fn identity<J: SuiteIdentitySource>(
+        self,
+        identity: Arc<J>,
+    ) -> PostgresSuiteBuilder<J, R, A, O, E, Q, L> {
+        PostgresSuiteBuilder {
+            identity: Some(identity),
+            pool: self.pool,
+            settings: self.settings,
+            limiter: self.limiter,
+            replay: self.replay,
+            applier: self.applier,
+            erasure: self.erasure,
+            peer: self.peer,
+            share_xp: self.share_xp,
+            #[cfg(feature = "http")]
+            public_limit: self.public_limit,
+        }
     }
 
-    pub fn replay(mut self, replay: Arc<dyn SuiteReplaySource>) -> Self {
-        self.replay = Some(replay);
-        self
+    pub fn replay<S: SuiteReplaySource>(
+        self,
+        replay: Arc<S>,
+    ) -> PostgresSuiteBuilder<I, S, A, O, E, Q, L> {
+        PostgresSuiteBuilder {
+            replay: Some(replay),
+            pool: self.pool,
+            settings: self.settings,
+            limiter: self.limiter,
+            identity: self.identity,
+            applier: self.applier,
+            erasure: self.erasure,
+            peer: self.peer,
+            share_xp: self.share_xp,
+            #[cfg(feature = "http")]
+            public_limit: self.public_limit,
+        }
     }
 
     /// Inbound event applier. Use [`PostgresSuite::module_with`] when it needs the outbox.
-    pub fn applier(mut self, applier: Arc<dyn SuiteEventApplier>) -> Self {
-        self.applier = Some(applier);
-        self
+    pub fn applier<B: SuiteEventApplier>(
+        self,
+        applier: Arc<B>,
+    ) -> PostgresSuiteBuilder<I, R, B, O, E, Q, L> {
+        PostgresSuiteBuilder {
+            applier: Some(applier),
+            pool: self.pool,
+            settings: self.settings,
+            limiter: self.limiter,
+            identity: self.identity,
+            replay: self.replay,
+            erasure: self.erasure,
+            peer: self.peer,
+            share_xp: self.share_xp,
+            #[cfg(feature = "http")]
+            public_limit: self.public_limit,
+        }
     }
 
     /// Wraps the product erasure so suite rows are deleted in the same transaction.
-    pub fn erasure_lookup(
-        mut self,
-        owners: Arc<dyn SuiteErasureOwnerLookup>,
-        product: Arc<dyn baukit_erasure::ProductErasure>,
-    ) -> Self {
-        self.erasure = Some((owners, product));
-        self
+    pub fn erasure_lookup<P: SuiteErasureOwnerLookup, F: ProductErasure>(
+        self,
+        owners: Arc<P>,
+        product: Arc<F>,
+    ) -> PostgresSuiteBuilder<I, R, A, P, F, Q, L> {
+        PostgresSuiteBuilder {
+            erasure: Some((owners, product)),
+            pool: self.pool,
+            settings: self.settings,
+            limiter: self.limiter,
+            identity: self.identity,
+            replay: self.replay,
+            applier: self.applier,
+            peer: self.peer,
+            share_xp: self.share_xp,
+            #[cfg(feature = "http")]
+            public_limit: self.public_limit,
+        }
     }
 
     /// Replaces the guarded reqwest client, for example with a test double.
-    pub fn peer(mut self, peer: Arc<dyn SuitePeerClient>) -> Self {
-        self.peer = Some(peer);
-        self
+    pub fn peer<P: SuitePeerClient>(
+        self,
+        peer: Arc<P>,
+    ) -> PostgresSuiteBuilder<I, R, A, O, E, Arc<P>, L> {
+        PostgresSuiteBuilder {
+            peer,
+            pool: self.pool,
+            settings: self.settings,
+            limiter: self.limiter,
+            identity: self.identity,
+            replay: self.replay,
+            applier: self.applier,
+            erasure: self.erasure,
+            share_xp: self.share_xp,
+            #[cfg(feature = "http")]
+            public_limit: self.public_limit,
+        }
     }
 
     /// Overrides `SuiteConfig::share_xp` for products that never emit XP.
@@ -309,7 +528,47 @@ impl PostgresSuiteBuilder {
         self.public_limit = Some(limit);
         self
     }
+}
 
+/// The peer client a builder uses: [`DefaultSuitePeer`] or the `Arc` passed to
+/// [`PostgresSuiteBuilder::peer`].
+pub trait SuitePeerSlot {
+    type Peer: SuitePeerClient;
+    /// # Errors
+    ///
+    /// `Peer` when the default client cannot be built.
+    fn into_peer(self, config: &SuiteConfig) -> Result<Arc<Self::Peer>, SuiteComposeError>;
+}
+
+/// The guarded reqwest client, built from `SuiteConfig::allow_loopback`.
+pub struct DefaultSuitePeer;
+
+impl SuitePeerSlot for DefaultSuitePeer {
+    type Peer = ReqwestSuitePeerClient;
+    fn into_peer(self, config: &SuiteConfig) -> Result<Arc<Self::Peer>, SuiteComposeError> {
+        ReqwestSuitePeerClient::new(config.allow_loopback)
+            .map(Arc::new)
+            .map_err(|error| SuiteComposeError::Peer(error.to_string()))
+    }
+}
+
+impl<P: SuitePeerClient> SuitePeerSlot for Arc<P> {
+    type Peer = P;
+    fn into_peer(self, _: &SuiteConfig) -> Result<Arc<P>, SuiteComposeError> {
+        Ok(self)
+    }
+}
+
+impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L>
+where
+    I: SuiteIdentitySource,
+    R: SuiteReplaySource,
+    A: SuiteEventApplier,
+    O: SuiteErasureOwnerLookup,
+    E: ProductErasure,
+    Q: SuitePeerSlot,
+    L: RateLimitStore + Clone,
+{
     /// Validates the configuration and requires a cipher whenever peers are configured.
     ///
     /// # Errors
@@ -317,7 +576,7 @@ impl PostgresSuiteBuilder {
     /// `Missing` without an identity or replay source, `Config` when the suite config, peer registry
     /// or cipher requirement fails validation, `Data` for an invalid registry, `Peer` when the default
     /// peer client cannot be built, and `Quota` when the default public limit is invalid.
-    pub fn build(self) -> Result<PostgresSuite, SuiteComposeError> {
+    pub fn build(self) -> SuiteBuild<I, R, A, O, E, Q::Peer, L> {
         let Self {
             pool,
             settings,
@@ -341,18 +600,12 @@ impl PostgresSuiteBuilder {
         )?;
         let registry = Arc::new(config.registry(&settings.app_id, &settings.peers_json)?);
         let share_xp = share_xp.unwrap_or(config.share_xp);
-        let peer = match peer {
-            Some(peer) => peer,
-            None => Arc::new(
-                ReqwestSuitePeerClient::new(config.allow_loopback)
-                    .map_err(|error| SuiteComposeError::Peer(error.to_string()))?,
-            ),
-        };
+        let peer = peer.into_peer(config)?;
         let outbox = Arc::new(PostgresSuiteEventOutbox::new(
             pool.clone(),
-            registry.clone(),
-            settings.catalog.clone(),
-            identity.clone(),
+            Arc::clone(&registry),
+            Arc::clone(&settings.catalog),
+            Arc::clone(&identity),
             share_xp,
         ));
         let store = Arc::new(PostgresSuiteLinkStore::new(pool));
@@ -360,8 +613,8 @@ impl PostgresSuiteBuilder {
             registry,
             settings.catalog,
             SuiteDependencies {
-                store: store.clone(),
-                outbox: outbox.clone(),
+                store: Arc::clone(&store),
+                outbox: Arc::clone(&outbox),
                 peer,
                 limiter: limiter.clone(),
                 replay,
@@ -377,7 +630,7 @@ impl PostgresSuiteBuilder {
             Arc::new(PostgresSuiteErasure::new((*store).clone(), owners, product))
         });
         Ok(PostgresSuite {
-            delivery: Arc::new(SuiteDeliveryService::new(context.clone())),
+            delivery: Arc::new(SuiteDeliveryService::new(Arc::clone(&context))),
             context,
             outbox,
             store,
@@ -394,10 +647,16 @@ impl PostgresSuiteBuilder {
 }
 
 #[cfg(feature = "http")]
-impl PostgresSuite {
+impl<I, R, A, O, E, Q, L> PostgresSuite<I, R, A, O, E, Q, L>
+where
+    I: SuiteIdentitySource,
+    R: SuiteReplaySource,
+    Q: SuitePeerClient,
+    L: RateLimitStore + Clone,
+{
     /// All suite routes; callback, exchange and peer revoke carry the per-IP limit.
     /// Nest it under the product API prefix behind the middleware that inserts `SuiteUser`.
-    pub fn router(&self, api: Arc<dyn crate::services::SuiteApi>) -> axum::Router {
+    pub fn router<X: crate::services::SuiteApi>(&self, api: Arc<X>) -> axum::Router {
         crate::adapters::public_limit::limited_router(
             crate::adapters::http::SuiteHttpState { api },
             self.limiter.clone(),
@@ -406,19 +665,32 @@ impl PostgresSuite {
     }
 }
 
+/// The suite delivery worker over delivery runner `D` on job store `J`.
 #[cfg(feature = "jobs")]
-impl PostgresSuite {
+pub type SuiteWorker<D, J = baukit_jobs::PostgresJobStore> =
+    baukit_jobs::WorkerRunner<crate::adapters::jobs::SuiteJobHandler<D>, J>;
+#[cfg(feature = "jobs")]
+type SuiteWorkerResult<D, J> = Result<SuiteWorker<D, J>, baukit_jobs::RunnerError>;
+
+#[cfg(feature = "jobs")]
+impl<I, R, A, O, E, Q, L> PostgresSuite<I, R, A, O, E, Q, L>
+where
+    I: SuiteIdentitySource,
+    R: SuiteReplaySource,
+    Q: SuitePeerClient,
+    L: RateLimitStore + Clone,
+{
     /// Delivery worker on `SUITE_QUEUE` with four slots, 30 s to 6 h retry
     /// backoff and one running delivery per peer app.
     ///
     /// # Errors
     ///
     /// Same as [`Self::worker_with`] with the default worker config.
-    pub fn worker(
+    pub fn worker<J: baukit_jobs::JobStore>(
         &self,
-        store: Arc<dyn baukit_jobs::JobStore>,
-    ) -> Result<baukit_jobs::WorkerRunner, baukit_jobs::RunnerError> {
-        self.worker_with(store, self.delivery.clone(), default_worker_config())
+        store: Arc<J>,
+    ) -> SuiteWorkerResult<PostgresSuiteDelivery<I, R, Q, L>, J> {
+        self.worker_with(store, Arc::clone(&self.delivery), default_worker_config())
     }
 
     /// Worker for a product delivery runner that wraps [`PostgresSuite::delivery`].
@@ -431,12 +703,12 @@ impl PostgresSuite {
     /// # Errors
     ///
     /// `RunnerError::InvalidConfig` when `config` is invalid for the suite job types.
-    pub fn worker_with(
+    pub fn worker_with<J: baukit_jobs::JobStore, D: crate::services::SuiteDeliveryRunner>(
         &self,
-        store: Arc<dyn baukit_jobs::JobStore>,
-        delivery: Arc<dyn crate::services::SuiteDeliveryRunner>,
+        store: Arc<J>,
+        delivery: Arc<D>,
         config: baukit_jobs::WorkerConfig,
-    ) -> Result<baukit_jobs::WorkerRunner, baukit_jobs::RunnerError> {
+    ) -> Result<SuiteWorker<D, J>, baukit_jobs::RunnerError> {
         baukit_jobs::WorkerRunner::new(
             store,
             Arc::new(crate::adapters::jobs::SuiteJobHandler::new(delivery)),

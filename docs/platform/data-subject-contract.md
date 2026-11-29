@@ -534,7 +534,8 @@ such as `CacheControl`, `InvalidBody`, `Receipt`, `ReceiptFields`, `ExportPart`
 and `IdentifierLeak`. They never contain response bodies, tokens, lookup values
 or adapter errors.
 
-Implement `DataSubjectConformanceAdapter` with `#[async_trait::async_trait]`:
+Implement `DataSubjectConformanceAdapter` with plain `async fn` methods. The trait declares each
+method as returning `impl Future + Send`, so the futures must be `Send`:
 
 - `type Error: std::error::Error + Send + Sync + 'static` identifies setup failures.
 - `mint_token(client: DataSubjectTestClient, scopes: &[&str]) -> Result<String, Self::Error>`

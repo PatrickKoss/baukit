@@ -16,11 +16,11 @@ fn trip(admit: impl Fn() -> Admission, record: impl Fn(Permit, Outcome)) {
     }
 }
 
-fn set(clock: &Arc<ManualClock>) -> BreakerSet<String> {
+fn set(clock: &Arc<ManualClock>) -> BreakerSet<String, Arc<ManualClock>, SplitMixJitter> {
     BreakerSet::with_parts(
         BreakerPolicy::default(),
-        clock.clone(),
-        Box::new(SplitMixJitter::with_seed(1)),
+        Arc::<ManualClock>::clone(clock),
+        SplitMixJitter::with_seed(1),
     )
 }
 
@@ -103,8 +103,8 @@ fn circuit_breaker_recovers_through_a_probe() {
     let clock = Arc::new(ManualClock::new());
     let breaker = CircuitBreaker::with_parts(
         BreakerPolicy::default(),
-        clock.clone(),
-        Box::new(SplitMixJitter::with_seed(2)),
+        Arc::<ManualClock>::clone(&clock),
+        SplitMixJitter::with_seed(2),
     );
     trip(
         || breaker.admit(),

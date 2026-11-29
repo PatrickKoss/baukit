@@ -15,8 +15,6 @@
 //! allowlist. Rate limiting goes through [`BrowserSessionRateLimiter`].
 //!
 //! ```no_run
-//! use std::sync::Arc;
-//!
 //! use axum::Router;
 //! use baukit_auth::browser_session::{
 //!     self, BrowserSessionConfig, BrowserSessionRateLimiter, BrowserSessionState,
@@ -28,7 +26,7 @@
 //! # async fn example(
 //! #     pool: PgPool,
 //! #     cipher: CredentialCipher,
-//! #     limiter: Arc<dyn BrowserSessionRateLimiter>,
+//! #     limiter: impl BrowserSessionRateLimiter,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
 //! let mut http = HttpOptions::default().with_allowed_origins(["https://app.example.com"])?;
 //! http.allow_credentials = true;
@@ -71,8 +69,7 @@ pub use config::{BrowserSessionConfig, BrowserSessionConfigError};
 pub use idp::IdpDiscoveryError;
 pub use rate_limit::{
     AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionRateLimit,
-    BrowserSessionRateLimiter, BrowserSessionRateLimits, RateLimitFuture, RateLimitOutcome,
-    RateLimitSubject,
+    BrowserSessionRateLimiter, BrowserSessionRateLimits, RateLimitOutcome, RateLimitSubject,
 };
 pub use router::{
     BROWSER_SESSION_HEADER, BROWSER_SESSION_PATH_PREFIX, BrowserSessionError, BrowserSessionState,

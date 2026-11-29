@@ -124,7 +124,8 @@ Follow the items resource. Each step names the template file to copy from.
 
 1. Domain. Add the entity to `notes-domain/src/lib.rs`, from `__app__-domain/src/lib.rs`.
 2. Port. Add a repository trait to `notes-ports/src/lib.rs`. Every method that reads or writes
-   tenant data takes `owner_id`, like `ItemRepository::get(owner_id, id)`.
+   tenant data takes `owner_id`, like `ItemRepository::get(owner_id, id)`. Methods return
+   `impl Future<Output = ..> + Send`, and adapters implement them with `async fn`.
 3. Migration. Add `backend/migrations/NNNN_<name>.sql`. Migrations are forward only.
 4. Adapter. Implement the trait in `notes-postgres`. Put the owner in the `WHERE` clause:
 
@@ -134,11 +135,14 @@ Follow the items resource. Each step names the template file to copy from.
    ```
 
    Loading by id and comparing the owner in Rust is a finding.
-5. Service. Add the use case to `notes-services`, taking `Arc<dyn YourRepository>`.
+5. Service. Add the use case to `notes-services` as a struct generic over its port, like
+   `ItemService<R>` holding `Arc<R>` with `R: ItemRepository`.
 6. Handler. Add the handler and DTOs to `notes-api/src/lib.rs` and register the route inside
    `routes`. Take `principal: Principal` for the owner and return `ApiError` for failures.
    Annotate it with `utoipa::path` and add it to `openapi_document`.
-7. Wire it. Build the adapter and service in `Backend::connect` in `notes-bin/src/bin/api.rs`, next to `ItemService::new`, and add it to `ApiState`.
+7. Wire it. Add an associated type for the port to `ApiPorts` in `notes-api`, set it on
+   `ProductPorts` in `notes-bin/src/compose.rs`, add the service to `ApiState`, and build it in
+   `Backend::connect` in `notes-bin/src/bin/api.rs`, next to `ItemService::new`.
 8. Regenerate and test:
 
    ```sh

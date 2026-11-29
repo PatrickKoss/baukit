@@ -1,17 +1,14 @@
-use std::{fmt, future::Future, pin::Pin};
+use std::fmt;
 
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-pub(crate) type StoreFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, sqlx::Error>> + Send + 'a>>;
-
 /// One row of `baukit_auth_browser_sessions`. Token columns hold sealed bytes.
 /// Debug output redacts the secret hash and every token column.
 #[derive(Clone)]
-pub(crate) struct SessionRow {
+pub struct SessionRow {
     pub(crate) id: Uuid,
     pub(crate) secret_hash: Vec<u8>,
     pub(crate) family_id: Uuid,
@@ -61,30 +58,61 @@ impl fmt::Debug for SessionRow {
 }
 
 /// Session persistence port. Every operation runs inside one transaction.
-pub(crate) trait SessionStore: Send + Sync {
-    fn begin(&self) -> StoreFuture<'_, Box<dyn SessionTransaction>>;
+pub trait SessionStore: Send + Sync + 'static {
+    /// The open transaction `begin` returns.
+    type Transaction: SessionTransaction;
+
+    /// Opens a transaction.
+    fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send;
 }
 
-pub(crate) trait SessionTransaction: Send {
+impl<S: SessionStore + ?Sized> SessionStore for std::sync::Arc<S> {
+    type Transaction = S::Transaction;
+
+    fn begin(&self) -> impl Future<Output = Result<Self::Transaction, sqlx::Error>> + Send {
+        S::begin(self)
+    }
+}
+
+/// One open session-store transaction. Dropping it without `commit` rolls back.
+pub trait SessionTransaction: Send {
     /// Loads a row and holds its lock until commit or drop.
-    fn lock<'a>(&'a mut self, id: Uuid) -> StoreFuture<'a, Option<SessionRow>>;
-    fn insert<'a>(&'a mut self, row: &'a SessionRow) -> StoreFuture<'a, ()>;
-    fn mark_rotated<'a>(
-        &'a mut self,
+    fn lock(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send;
+    /// Inserts a new row.
+    fn insert(&mut self, row: &SessionRow) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
+    /// Points a row at its successor.
+    fn mark_rotated(
+        &mut self,
         id: Uuid,
         successor: Uuid,
         now: Timestamp,
-    ) -> StoreFuture<'a, ()>;
-    fn revoke_family<'a>(&'a mut self, family_id: Uuid, now: Timestamp) -> StoreFuture<'a, ()>;
-    fn delete_family<'a>(&'a mut self, family_id: Uuid) -> StoreFuture<'a, ()>;
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
+    /// Revokes every live row of a family.
+    fn revoke_family(
+        &mut self,
+        family_id: Uuid,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
+    /// Deletes every row of a family.
+    fn delete_family(
+        &mut self,
+        family_id: Uuid,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
     /// Returns the family's newest row that was not rotated.
-    fn family_head<'a>(&'a mut self, family_id: Uuid) -> StoreFuture<'a, Option<SessionRow>>;
-    fn commit(self: Box<Self>) -> StoreFuture<'static, ()>;
+    fn family_head(
+        &mut self,
+        family_id: Uuid,
+    ) -> impl Future<Output = Result<Option<SessionRow>, sqlx::Error>> + Send;
+    /// Commits the transaction.
+    fn commit(self) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
 }
 
 /// PostgreSQL adapter over `baukit_auth_browser_sessions`.
 #[derive(Clone, Debug)]
-pub(crate) struct PostgresSessionStore {
+pub struct PostgresSessionStore {
     pool: PgPool,
 }
 
@@ -95,15 +123,16 @@ impl PostgresSessionStore {
 }
 
 impl SessionStore for PostgresSessionStore {
-    fn begin(&self) -> StoreFuture<'_, Box<dyn SessionTransaction>> {
-        Box::pin(async move {
-            let transaction = self.pool.begin().await?;
-            Ok(Box::new(PostgresSessionTransaction { transaction }) as Box<dyn SessionTransaction>)
-        })
+    type Transaction = PostgresSessionTransaction;
+
+    async fn begin(&self) -> Result<PostgresSessionTransaction, sqlx::Error> {
+        let transaction = self.pool.begin().await?;
+        Ok(PostgresSessionTransaction { transaction })
     }
 }
 
-struct PostgresSessionTransaction {
+/// An open transaction of [`PostgresSessionStore`].
+pub struct PostgresSessionTransaction {
     transaction: Transaction<'static, Postgres>,
 }
 
@@ -161,116 +190,104 @@ impl From<StoredRow> for SessionRow {
 }
 
 impl SessionTransaction for PostgresSessionTransaction {
-    fn lock<'a>(&'a mut self, id: Uuid) -> StoreFuture<'a, Option<SessionRow>> {
-        Box::pin(async move {
-            let row: Option<StoredRow> = sqlx::query_as(concat!(
-                "SELECT ",
-                columns!(),
-                " FROM baukit_auth_browser_sessions WHERE id = $1 FOR UPDATE"
-            ))
-            .bind(id)
-            .fetch_optional(&mut *self.transaction)
-            .await?;
-            Ok(row.map(SessionRow::from))
-        })
+    async fn lock(&mut self, id: Uuid) -> Result<Option<SessionRow>, sqlx::Error> {
+        let row: Option<StoredRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM baukit_auth_browser_sessions WHERE id = $1 FOR UPDATE"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *self.transaction)
+        .await?;
+        Ok(row.map(SessionRow::from))
     }
 
-    fn insert<'a>(&'a mut self, row: &'a SessionRow) -> StoreFuture<'a, ()> {
-        Box::pin(async move {
-            sqlx::query(concat!(
-                "INSERT INTO baukit_auth_browser_sessions (",
-                columns!(),
-                ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)"
-            ))
-            .bind(row.id)
-            .bind(&row.secret_hash)
-            .bind(row.family_id)
-            .bind(&row.subject)
-            .bind(row.key_version)
-            .bind(row.record_id)
-            .bind(&row.refresh_token)
-            .bind(row.id_token.as_ref())
-            .bind(row.created_at.to_sqlx())
-            .bind(row.last_used_at.to_sqlx())
-            .bind(row.idle_expires_at.to_sqlx())
-            .bind(row.absolute_expires_at.to_sqlx())
-            .bind(row.revoked_at.map(ToSqlx::to_sqlx))
-            .bind(row.rotated_to)
-            .bind(row.grace_access_token.as_ref())
-            .bind(row.grace_expires_at.map(ToSqlx::to_sqlx))
-            .bind(row.grace_until.map(ToSqlx::to_sqlx))
-            .execute(&mut *self.transaction)
-            .await?;
-            Ok(())
-        })
+    async fn insert(&mut self, row: &SessionRow) -> Result<(), sqlx::Error> {
+        sqlx::query(concat!(
+            "INSERT INTO baukit_auth_browser_sessions (",
+            columns!(),
+            ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)"
+        ))
+        .bind(row.id)
+        .bind(&row.secret_hash)
+        .bind(row.family_id)
+        .bind(&row.subject)
+        .bind(row.key_version)
+        .bind(row.record_id)
+        .bind(&row.refresh_token)
+        .bind(row.id_token.as_ref())
+        .bind(row.created_at.to_sqlx())
+        .bind(row.last_used_at.to_sqlx())
+        .bind(row.idle_expires_at.to_sqlx())
+        .bind(row.absolute_expires_at.to_sqlx())
+        .bind(row.revoked_at.map(ToSqlx::to_sqlx))
+        .bind(row.rotated_to)
+        .bind(row.grace_access_token.as_ref())
+        .bind(row.grace_expires_at.map(ToSqlx::to_sqlx))
+        .bind(row.grace_until.map(ToSqlx::to_sqlx))
+        .execute(&mut *self.transaction)
+        .await?;
+        Ok(())
     }
 
-    fn mark_rotated<'a>(
-        &'a mut self,
+    async fn mark_rotated(
+        &mut self,
         id: Uuid,
         successor: Uuid,
         now: Timestamp,
-    ) -> StoreFuture<'a, ()> {
-        Box::pin(async move {
-            sqlx::query(
-                "UPDATE baukit_auth_browser_sessions
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE baukit_auth_browser_sessions
                  SET rotated_to = $2, last_used_at = $3,
                      grace_access_token = NULL, grace_expires_at = NULL, grace_until = NULL
                  WHERE id = $1",
-            )
-            .bind(id)
-            .bind(successor)
-            .bind(now.to_sqlx())
-            .execute(&mut *self.transaction)
-            .await?;
-            Ok(())
-        })
+        )
+        .bind(id)
+        .bind(successor)
+        .bind(now.to_sqlx())
+        .execute(&mut *self.transaction)
+        .await?;
+        Ok(())
     }
 
-    fn revoke_family<'a>(&'a mut self, family_id: Uuid, now: Timestamp) -> StoreFuture<'a, ()> {
-        Box::pin(async move {
-            sqlx::query(
-                "UPDATE baukit_auth_browser_sessions
+    async fn revoke_family(&mut self, family_id: Uuid, now: Timestamp) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE baukit_auth_browser_sessions
                  SET revoked_at = $2,
                      grace_access_token = NULL, grace_expires_at = NULL, grace_until = NULL
                  WHERE family_id = $1 AND revoked_at IS NULL",
-            )
+        )
+        .bind(family_id)
+        .bind(now.to_sqlx())
+        .execute(&mut *self.transaction)
+        .await?;
+        Ok(())
+    }
+
+    async fn delete_family(&mut self, family_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE family_id = $1")
             .bind(family_id)
-            .bind(now.to_sqlx())
             .execute(&mut *self.transaction)
             .await?;
-            Ok(())
-        })
+        Ok(())
     }
 
-    fn delete_family<'a>(&'a mut self, family_id: Uuid) -> StoreFuture<'a, ()> {
-        Box::pin(async move {
-            sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE family_id = $1")
-                .bind(family_id)
-                .execute(&mut *self.transaction)
-                .await?;
-            Ok(())
-        })
-    }
-
-    fn family_head<'a>(&'a mut self, family_id: Uuid) -> StoreFuture<'a, Option<SessionRow>> {
-        Box::pin(async move {
-            let row: Option<StoredRow> = sqlx::query_as(concat!(
-                "SELECT ",
-                columns!(),
-                " FROM baukit_auth_browser_sessions
+    async fn family_head(&mut self, family_id: Uuid) -> Result<Option<SessionRow>, sqlx::Error> {
+        let row: Option<StoredRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM baukit_auth_browser_sessions
                  WHERE family_id = $1 AND rotated_to IS NULL
                  ORDER BY created_at DESC LIMIT 1 FOR UPDATE"
-            ))
-            .bind(family_id)
-            .fetch_optional(&mut *self.transaction)
-            .await?;
-            Ok(row.map(SessionRow::from))
-        })
+        ))
+        .bind(family_id)
+        .fetch_optional(&mut *self.transaction)
+        .await?;
+        Ok(row.map(SessionRow::from))
     }
 
-    fn commit(self: Box<Self>) -> StoreFuture<'static, ()> {
-        Box::pin(async move { self.transaction.commit().await })
+    async fn commit(self) -> Result<(), sqlx::Error> {
+        self.transaction.commit().await
     }
 }
 

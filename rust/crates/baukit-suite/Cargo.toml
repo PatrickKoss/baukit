@@ -25,7 +25,6 @@ platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
-async-trait = "0.1.92"
 base64.workspace = true
 baukit-auth = { workspace = true, optional = true }
 baukit-config.workspace = true

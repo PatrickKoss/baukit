@@ -395,7 +395,7 @@ mod discovery_retry {
             .expect("listener");
         let issuer = format!("http://{}", listener.local_addr().expect("address"));
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counted = calls.clone();
+        let counted = Arc::clone(&calls);
         let router = Router::new().route(
             "/.well-known/openid-configuration",
             get(move || async move {

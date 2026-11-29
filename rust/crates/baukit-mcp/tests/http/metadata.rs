@@ -12,13 +12,13 @@ impl baukit_mcp::ResourceService for OverlappingCatalog {
     fn templates(&self) -> Vec<baukit_mcp::ScopedResourceTemplate> {
         self.0.templates()
     }
-    fn read<'a>(
-        &'a self,
-        principal: &'a Principal,
-        uri: &'a str,
+    async fn read(
+        &self,
+        principal: &Principal,
+        uri: &str,
         cancellation: baukit_mcp::CancellationToken,
-    ) -> baukit_mcp::ResourceFuture<'a> {
-        self.0.read(principal, uri, cancellation)
+    ) -> Result<Vec<baukit_mcp::ResourceContents>, baukit_mcp::CapabilityError> {
+        self.0.read(principal, uri, cancellation).await
     }
 }
 
@@ -35,7 +35,7 @@ async fn overlapping_resource_grants_and_effective_policy_scopes_cannot_be_bypas
         calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let services = McpServices::new(Arc::new(IdentityTool))
-        .with_resources(catalog.clone())
+        .with_resources(Arc::<OverlappingCatalog>::clone(&catalog))
         .with_prompts(Arc::new(support::Recommendations::default()));
     let app = router(
         config.clone(),
@@ -157,14 +157,16 @@ impl ToolService for AnnotatedTools {
         vec![read, write, replay, reflection]
     }
 
-    fn call<'a>(
-        &'a self,
-        principal: &'a Principal,
-        name: &'a str,
+    async fn call(
+        &self,
+        principal: &Principal,
+        name: &str,
         arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        IdentityTool.call(principal, name, arguments, _cancellation)
+    ) -> Result<Value, ToolError> {
+        IdentityTool
+            .call(principal, name, arguments, _cancellation)
+            .await
     }
 }
 
@@ -305,13 +307,12 @@ async fn verifier_failures_use_flat_errors_without_a_login_challenge() -> Result
 
     struct FailingVerifier(fn() -> VerificationError);
     impl baukit_auth::IdentityVerifier for FailingVerifier {
-        fn verify<'a>(
-            &'a self,
-            _token: &'a str,
-        ) -> Pin<
-            Box<dyn Future<Output = Result<baukit_auth::Principal, VerificationError>> + Send + 'a>,
-        > {
-            Box::pin(std::future::ready(Err((self.0)())))
+        fn verify(
+            &self,
+            _token: &str,
+        ) -> impl Future<Output = Result<baukit_auth::Principal, VerificationError>> + Send
+        {
+            std::future::ready(Err((self.0)()))
         }
     }
     let issuer = MockOidcServer::start().await?;

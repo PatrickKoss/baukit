@@ -131,7 +131,7 @@ async fn deletion_classifies_provider_responses_and_caches_the_token() -> Result
         .lock()
         .await
         .extend(cases.iter().map(|(status, _)| *status));
-    let server = server(provider.clone()).await?;
+    let server = server(Arc::clone(&provider)).await?;
     let adapter = adapter(&server)?;
     for (_, expected) in cases {
         assert_eq!(adapter.delete_account("subject").await, expected);
@@ -150,7 +150,7 @@ async fn unauthorized_deletion_refreshes_the_cached_token_on_the_next_attempt()
         .lock()
         .await
         .extend([StatusCode::UNAUTHORIZED, StatusCode::NO_CONTENT]);
-    let server = server(provider.clone()).await?;
+    let server = server(Arc::clone(&provider)).await?;
     let adapter = adapter(&server)?;
     assert_eq!(
         adapter.delete_account("subject").await,
@@ -175,7 +175,7 @@ async fn failed_token_grant_is_retryable_and_does_not_delete() -> Result<(), Box
         .lock()
         .await
         .push_back(StatusCode::NO_CONTENT);
-    let server = server(provider.clone()).await?;
+    let server = server(Arc::clone(&provider)).await?;
     let adapter = adapter(&server)?;
     assert_eq!(
         adapter.delete_account("subject").await,
@@ -195,7 +195,7 @@ async fn whole_call_timeout_cancels_token_acquisition_before_deletion() -> Resul
         block_token: true,
         ..Provider::default()
     });
-    let server = server(provider.clone()).await?;
+    let server = server(Arc::clone(&provider)).await?;
     let adapter = adapter(&server)?;
     let mut attempt = tokio::spawn(async move {
         tokio::time::timeout(
@@ -235,7 +235,7 @@ async fn an_open_circuit_fails_fast_as_unavailable_without_calling_keycloak()
             "/admin/realms/test/users/subject",
             axum::routing::delete(unavailable_delete),
         )
-        .with_state(provider.clone());
+        .with_state(Arc::clone(&provider));
     let server = Server {
         base,
         task: tokio::spawn(async move { axum::serve(listener, router).await }),
@@ -261,7 +261,7 @@ async fn an_open_circuit_fails_fast_as_unavailable_without_calling_keycloak()
 async fn unexplained_not_found_and_failed_probe_never_count_as_deleted()
 -> Result<(), Box<dyn Error>> {
     let provider = Arc::new(Provider::default());
-    let server = server(provider.clone()).await?;
+    let server = server(Arc::clone(&provider)).await?;
     let adapter = adapter(&server)?;
     assert_eq!(
         adapter.delete_account("unrouted-subject").await,

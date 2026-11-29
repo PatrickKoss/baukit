@@ -1,0 +1,14 @@
+id: rust-clone-call
+valid:
+  - |
+    fn f(x: &Arc<Pool>) -> Arc<Pool> { Arc::clone(x) }
+  - |
+    fn f(x: &String) -> String { x.clone() }
+  - |
+    #[cfg(test)]
+    mod tests { fn f(x: &String) -> String { Clone::clone(x) } }
+invalid:
+  - |
+    fn f(x: &String) -> String { Clone::clone(x) }
+  - |
+    fn f(x: &Arc<Pool>) -> Arc<Pool> { std::clone::Clone::clone(&x) }

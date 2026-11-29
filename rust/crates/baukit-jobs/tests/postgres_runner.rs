@@ -3,8 +3,8 @@ use jiff::Timestamp;
 use std::{error::Error, future::pending, path::PathBuf, sync::Arc, time::Duration};
 
 use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler, JobStore as _, NewJob,
-    PostgresJobStore, WorkerConfig, WorkerRunner,
+    ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, NewJob, PostgresJobStore,
+    WorkerConfig, WorkerRunner,
 };
 use baukit_runtime::ShutdownToken;
 
@@ -30,7 +30,7 @@ async fn cancellation_drops_the_handler_transaction_before_recording_the_outcome
         .await?
         .job;
     let (handler, mut locked) = fixture.handler();
-    let runner = fixture.runner(handler.clone(), LONG_TIMEOUT)?;
+    let runner = fixture.runner(Arc::clone(&handler), LONG_TIMEOUT)?;
     let task = tokio::spawn(runner.run(fixture.shutdown.clone()));
 
     tokio::time::timeout(WAIT_LIMIT, async {
@@ -127,7 +127,7 @@ impl JobHandler for LockingHandler {
         &'a self,
         job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             self.started.notify_one();
             self.lock_allowed.notified().await;
@@ -207,9 +207,9 @@ impl Fixture {
         &self,
         handler: Arc<LockingHandler>,
         job_timeout: Duration,
-    ) -> Result<WorkerRunner, baukit_jobs::RunnerError> {
+    ) -> Result<WorkerRunner<LockingHandler>, baukit_jobs::RunnerError> {
         WorkerRunner::new(
-            self.store.clone(),
+            Arc::<PostgresJobStore>::clone(&self.store),
             handler,
             WorkerConfig {
                 worker_id: "locked-job-worker".to_owned(),

@@ -68,138 +68,136 @@ pub struct Product {
 }
 
 impl DataSubjectProduct for Product {
-    fn resolve<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        identifiers: &'a [NormalizedIdentifier],
-    ) -> DataSubjectFuture<'a, Result<Vec<LocalSubject>, sqlx::Error>> {
-        Box::pin(async move {
-            self.resolves.fetch_add(1, Ordering::SeqCst);
-            if self.fail_resolve.load(Ordering::SeqCst) {
-                return Err(sqlx::Error::Protocol("erase@example.invalid".into()));
-            }
-            let hashes = identifiers
-                .iter()
-                .map(|identifier| lookup_hash(identifier.value()))
-                .collect::<Vec<_>>();
-            let rows: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, authentication_subject FROM product_subjects WHERE lookup_hash = ANY($1)").bind(hashes).fetch_all(connection).await?;
-            Ok(rows
-                .into_iter()
-                .map(|(subject_id, authentication_subject)| LocalSubject {
-                    subject_id,
-                    authentication_subject,
-                })
-                .collect())
-        })
+    async fn resolve(
+        &self,
+        connection: &mut PgConnection,
+        identifiers: &[NormalizedIdentifier],
+    ) -> Result<Vec<LocalSubject>, sqlx::Error> {
+        self.resolves.fetch_add(1, Ordering::SeqCst);
+        if self.fail_resolve.load(Ordering::SeqCst) {
+            return Err(sqlx::Error::Protocol("erase@example.invalid".into()));
+        }
+        let hashes = identifiers
+            .iter()
+            .map(|identifier| lookup_hash(identifier.value()))
+            .collect::<Vec<_>>();
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT id, authentication_subject FROM product_subjects WHERE lookup_hash = ANY($1)",
+        )
+        .bind(hashes)
+        .fetch_all(connection)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(subject_id, authentication_subject)| LocalSubject {
+                subject_id,
+                authentication_subject,
+            })
+            .collect())
     }
 
-    fn erase<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        subject: &'a LocalSubject,
-    ) -> DataSubjectFuture<'a, Result<ErasureReport, sqlx::Error>> {
-        Box::pin(async move {
-            self.erases.fetch_add(1, Ordering::SeqCst);
-            let retained: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM legal_records WHERE subject_id = $1")
-                    .bind(&subject.subject_id)
-                    .fetch_one(&mut *connection)
-                    .await?;
-            let count = sqlx::query("DELETE FROM product_subjects WHERE id = $1")
+    async fn erase(
+        &self,
+        connection: &mut PgConnection,
+        subject: &LocalSubject,
+    ) -> Result<ErasureReport, sqlx::Error> {
+        self.erases.fetch_add(1, Ordering::SeqCst);
+        let retained: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM legal_records WHERE subject_id = $1")
                 .bind(&subject.subject_id)
-                .execute(connection)
-                .await?
-                .rows_affected();
-            if self.fail_subject.load(Ordering::SeqCst)
-                && subject.subject_id == "internal-restricted"
-            {
-                return Err(sqlx::Error::Protocol("restricted@example.invalid".into()));
-            }
-            let mut report = ErasureReport {
-                categories: vec![CategoryEntry {
-                    category: "profiles".into(),
-                    action: CategoryAction::Erased,
-                    count,
-                }],
-                restrictions: vec![],
-            };
-            if retained > 0 {
-                report.categories.push(CategoryEntry {
-                    category: "invoices".into(),
-                    action: CategoryAction::Retained,
-                    count: u64::try_from(retained).expect("retained count is positive"),
-                });
-                report.restrictions.push(Restriction {
-                    category: "invoices".into(),
-                    reason: "Tax retention".into(),
-                    legal_basis: "Tax code".into(),
-                    retain_until: None,
-                });
-            }
-            Ok(report)
-        })
+                .fetch_one(&mut *connection)
+                .await?;
+        let count = sqlx::query("DELETE FROM product_subjects WHERE id = $1")
+            .bind(&subject.subject_id)
+            .execute(connection)
+            .await?
+            .rows_affected();
+        if self.fail_subject.load(Ordering::SeqCst) && subject.subject_id == "internal-restricted" {
+            return Err(sqlx::Error::Protocol("restricted@example.invalid".into()));
+        }
+        let mut report = ErasureReport {
+            categories: vec![CategoryEntry {
+                category: "profiles".into(),
+                action: CategoryAction::Erased,
+                count,
+            }],
+            restrictions: vec![],
+        };
+        if retained > 0 {
+            report.categories.push(CategoryEntry {
+                category: "invoices".into(),
+                action: CategoryAction::Retained,
+                count: u64::try_from(retained).expect("retained count is positive"),
+            });
+            report.restrictions.push(Restriction {
+                category: "invoices".into(),
+                reason: "Tax retention".into(),
+                legal_basis: "Tax code".into(),
+                retain_until: None,
+            });
+        }
+        Ok(report)
     }
 }
 
 impl DataSubjectExportProduct for Product {
-    fn export<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        subject: &'a LocalSubject,
-    ) -> DataSubjectFuture<'a, Result<Vec<ExportCategory>, sqlx::Error>> {
-        Box::pin(async move {
-            self.exports.fetch_add(1, Ordering::SeqCst);
-            let id: Option<String> =
-                sqlx::query_scalar("SELECT id FROM product_subjects WHERE id = $1")
-                    .bind(&subject.subject_id)
-                    .fetch_optional(&mut *connection)
-                    .await?;
-            if self.mutate_export.load(Ordering::SeqCst) {
-                sqlx::query("DELETE FROM product_subjects WHERE id = $1")
-                    .bind(&subject.subject_id)
-                    .execute(&mut *connection)
-                    .await?;
-            }
-            if self.fail_export.load(Ordering::SeqCst)
-                && subject.subject_id == "internal-restricted"
-            {
-                return Err(sqlx::Error::Protocol("restricted@example.invalid".into()));
-            }
-            let Some(id) = id else {
-                return Ok(vec![]);
-            };
-            let value = if self.oversized_export.load(Ordering::SeqCst)
-                && subject.subject_id == "internal-restricted"
-            {
-                "a".repeat(200)
-            } else {
-                "a".repeat(12)
-            };
-            Ok(vec![
-                ExportCategory {
-                    name: "profiles".into(),
-                    records: vec![json!({"id": id})],
-                },
-                ExportCategory {
-                    name: "activity".into(),
-                    records: (1..=4)
-                        .map(|number| json!({"number":number,"value":value}))
-                        .collect(),
-                },
-                ExportCategory {
-                    name: "empty".into(),
-                    records: vec![],
-                },
-            ])
-        })
+    async fn export(
+        &self,
+        connection: &mut PgConnection,
+        subject: &LocalSubject,
+    ) -> Result<Vec<ExportCategory>, sqlx::Error> {
+        self.exports.fetch_add(1, Ordering::SeqCst);
+        let id: Option<String> =
+            sqlx::query_scalar("SELECT id FROM product_subjects WHERE id = $1")
+                .bind(&subject.subject_id)
+                .fetch_optional(&mut *connection)
+                .await?;
+        if self.mutate_export.load(Ordering::SeqCst) {
+            sqlx::query("DELETE FROM product_subjects WHERE id = $1")
+                .bind(&subject.subject_id)
+                .execute(&mut *connection)
+                .await?;
+        }
+        if self.fail_export.load(Ordering::SeqCst) && subject.subject_id == "internal-restricted" {
+            return Err(sqlx::Error::Protocol("restricted@example.invalid".into()));
+        }
+        let Some(id) = id else {
+            return Ok(vec![]);
+        };
+        let value = if self.oversized_export.load(Ordering::SeqCst)
+            && subject.subject_id == "internal-restricted"
+        {
+            "a".repeat(200)
+        } else {
+            "a".repeat(12)
+        };
+        Ok(vec![
+            ExportCategory {
+                name: "profiles".into(),
+                records: vec![json!({"id": id})],
+            },
+            ExportCategory {
+                name: "activity".into(),
+                records: (1..=4)
+                    .map(|number| json!({"number":number,"value":value}))
+                    .collect(),
+            },
+            ExportCategory {
+                name: "empty".into(),
+                records: vec![],
+            },
+        ])
     }
 }
 
-pub struct Fixture {
+pub type Deleter = Arc<FakeIdentityAccountDeleter>;
+pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X>;
+
+pub struct Fixture<X = NoExport> {
     pub _container: PostgresTestContainer,
     pub pool: PgPool,
-    pub store: PostgresDataSubjectStore,
-    pub erasure: ErasureService,
+    pub store: PostgresDataSubjectStore<Deleter, X>,
+    pub erasure: ErasureService<Deleter>,
     pub product: Arc<Product>,
     pub router: Router,
     pub issuer: MockOidcServer,
@@ -214,21 +212,30 @@ impl Fixture {
 
     pub async fn with_config(
         delete_identity: bool,
-        configure: impl FnOnce(&mut DataSubjectConfig),
+        configure: impl FnOnce(&mut FixtureConfig<NoExport>),
     ) -> Result<Self, Box<dyn Error>> {
-        Self::configured(delete_identity, false, configure).await
+        Self::configured(delete_identity, |config, _| config, configure).await
     }
+}
 
+impl Fixture<Product> {
     pub async fn with_exports(
-        configure: impl FnOnce(&mut DataSubjectConfig),
+        configure: impl FnOnce(&mut FixtureConfig<Product>),
     ) -> Result<Self, Box<dyn Error>> {
-        Self::configured(true, true, configure).await
+        Self::configured(
+            true,
+            |config, product| config.with_export(Arc::<Product>::clone(product)),
+            configure,
+        )
+        .await
     }
+}
 
+impl<X: DataSubjectExportProduct> Fixture<X> {
     async fn configured(
         delete_identity: bool,
-        exports: bool,
-        configure: impl FnOnce(&mut DataSubjectConfig),
+        exports: impl FnOnce(FixtureConfig<NoExport>, &Arc<Product>) -> FixtureConfig<X>,
+        configure: impl FnOnce(&mut FixtureConfig<X>),
     ) -> Result<Self, Box<dyn Error>> {
         let container = baukit_test::start_postgres().await?;
         let pool = PgPool::connect(container.connection_url()).await?;
@@ -241,7 +248,7 @@ impl Fixture {
         let retention = identity_retention(delete_identity, &deleter);
         let erasure = ErasureService::new(erasure_store, retention)?;
         let product = Arc::new(Product::default());
-        let mut config = DataSubjectConfig::new(
+        let config = DataSubjectConfig::new(
             Service {
                 name: "fixture".into(),
                 version: "1.0.0".into(),
@@ -258,9 +265,7 @@ impl Fixture {
             Secret::new("fixture-operation-key-with-at-least-32-bytes".into()),
             erasure.clone(),
         );
-        if exports {
-            config = config.with_export(product.clone());
-        }
+        let mut config = exports(config, &product);
         config.max_attempts = 2;
         configure(&mut config);
         let store = PostgresDataSubjectStore::new(pool.clone(), config)?;
@@ -406,7 +411,7 @@ impl Fixture {
         self.run_handler_until(
             Arc::new(DataSubjectHandler::new(
                 self.store.clone(),
-                self.product.clone(),
+                Arc::<Product>::clone(&self.product),
             )),
             || async {
                 let pending: i64 = sqlx::query_scalar(
@@ -424,7 +429,7 @@ impl Fixture {
         self.run_handler_until(
             Arc::new(DataSubjectHandler::new(
                 self.store.clone(),
-                self.product.clone(),
+                Arc::<Product>::clone(&self.product),
             )),
             || async {
                 let status: String =
@@ -449,7 +454,7 @@ impl Fixture {
     }
 
     pub async fn run_local_erasure(&self, id: Uuid) -> Result<(), Box<dyn Error>> {
-        self.run_handler_until(Arc::new(DataSubjectHandler::new(self.store.clone(), self.product.clone())), || async {
+        self.run_handler_until(Arc::new(DataSubjectHandler::new(self.store.clone(), Arc::<Product>::clone(&self.product))), || async {
             let remaining: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM job_outbox WHERE job_type = $1 AND idempotency_key = $2)")
                 .bind(ERASURE_JOB_TYPE).bind(id.to_string()).fetch_one(&self.pool).await?;
             Ok(!remaining)
@@ -461,7 +466,7 @@ impl Fixture {
             Arc::new(baukit_erasure::IdentityDeletionHandler::new(
                 self.erasure.store().clone(),
                 "fixture".into(),
-                self.deleter.clone(),
+                Arc::<FakeIdentityAccountDeleter>::clone(&self.deleter),
             )),
             || async {
                 let remaining: bool = sqlx::query_scalar(
@@ -476,12 +481,13 @@ impl Fixture {
         .await
     }
 
-    pub async fn run_handler_until<F, Fut>(
+    pub async fn run_handler_until<H, F, Fut>(
         &self,
-        handler: Arc<dyn JobHandler>,
+        handler: Arc<H>,
         mut done: F,
     ) -> Result<(), Box<dyn Error>>
     where
+        H: JobHandler,
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<bool, sqlx::Error>>,
     {
@@ -593,10 +599,10 @@ async fn seed_database(pool: &PgPool) -> Result<(), Box<dyn Error>> {
 fn identity_retention(
     delete_identity: bool,
     deleter: &Arc<FakeIdentityAccountDeleter>,
-) -> IdentityRetention {
+) -> IdentityRetention<Deleter> {
     if delete_identity {
         IdentityRetention::Delete {
-            deleter: deleter.clone(),
+            deleter: Arc::<FakeIdentityAccountDeleter>::clone(deleter),
             provider_id: "fixture".into(),
             inline_timeout: Duration::from_secs(1),
             max_attempts: 2,
@@ -608,9 +614,9 @@ fn identity_retention(
 
 async fn fixture_router(
     issuer: &MockOidcServer,
-    store: &PostgresDataSubjectStore,
+    store: &PostgresDataSubjectStore<Deleter, impl DataSubjectExportProduct>,
     product: &Arc<Product>,
-    erasure: &ErasureService,
+    erasure: &ErasureService<Deleter>,
 ) -> Result<(Router, String), Box<dyn Error>> {
     let verifier = OidcVerifier::from_jwks_uri(
         OidcConfig::new(issuer.issuer(), "fixture")?
@@ -629,19 +635,16 @@ async fn fixture_router(
     let session_routes = Router::new()
         .route("/session", get(session))
         .with_state(erasure.clone());
-    let router = authenticated_routes(store.clone(), product.clone())
+    let router = authenticated_routes(store.clone(), Arc::<Product>::clone(product))
         .merge(session_routes)
-        .layer(middleware::from_fn_with_state(
-            auth.clone(),
-            establish_principal,
-        ))
+        .layer(middleware::from_fn_with_state(auth, establish_principal))
         .merge(discovery_routes(store.clone()));
     let router = baukit_http::layers(router, baukit_http::HttpOptions::default());
     Ok((router, api_token))
 }
 
 async fn session(
-    State(erasure): State<ErasureService>,
+    State(erasure): State<ErasureService<Deleter>>,
     axum::Extension(principal): axum::Extension<Principal>,
 ) -> impl IntoResponse {
     match reject_fenced_subject(
@@ -690,8 +693,7 @@ impl std::io::Write for Logs {
     }
 }
 
-#[async_trait::async_trait]
-impl baukit_test::DataSubjectConformanceAdapter for Fixture {
+impl<X: DataSubjectExportProduct> baukit_test::DataSubjectConformanceAdapter for Fixture<X> {
     type Error = std::io::Error;
 
     async fn mint_token(
@@ -739,7 +741,7 @@ impl baukit_test::DataSubjectConformanceAdapter for Fixture {
 
     async fn run_pending_work(&mut self) -> Result<(), Self::Error> {
         self.run_handler_until(
-            Arc::new(DataSubjectHandler::new(self.store.clone(), self.product.clone())),
+            Arc::new(DataSubjectHandler::new(self.store.clone(), Arc::<Product>::clone(&self.product))),
             || async {
                 let pending: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM data_subject_operations WHERE status = 'pending')")
                     .fetch_one(&self.pool).await?;
@@ -760,7 +762,7 @@ pub fn as_export(mut request: Request<Body>) -> Request<Body> {
 }
 
 pub fn part_request(
-    f: &Fixture,
+    f: &Fixture<impl DataSubjectExportProduct>,
     token: Option<&str>,
     id: Uuid,
     number: &str,
@@ -771,7 +773,7 @@ pub fn part_request(
 }
 
 pub async fn post_export(
-    f: &Fixture,
+    f: &Fixture<impl DataSubjectExportProduct>,
     token: &str,
     key: &str,
     inputs: &[&str],

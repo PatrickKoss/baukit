@@ -734,7 +734,7 @@ mod tests {
 
         let barrier = Arc::new(tokio::sync::Barrier::new(2));
         let create = |id: i64| {
-            let barrier = barrier.clone();
+            let barrier = Arc::clone(&barrier);
             async move {
                 let mut transaction = pool.begin().await?;
                 let count = sqlx::query_scalar::<_, i64>(
@@ -781,7 +781,7 @@ mod tests {
                     pool: pool.clone(),
                     strategy,
                     scope_id,
-                    observations: observations.clone(),
+                    observations: Arc::clone(&observations),
                     race_barrier: Arc::new(tokio::sync::Barrier::new(2)),
                     read_barrier: Arc::new(tokio::sync::Barrier::new(2)),
                     first_attempt_finished: Arc::new(tokio::sync::Barrier::new(2)),

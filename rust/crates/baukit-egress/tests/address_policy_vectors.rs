@@ -10,7 +10,7 @@ use std::{
 
 use baukit_egress::{
     AddressPolicy, DestinationRejection, EgressError, PrivateNetwork, PrivateNetworkError,
-    PrivateNetworks, ResolveError, ResolveFuture, Resolver, is_public_address, resolve_destination,
+    PrivateNetworks, ResolveError, Resolver, is_public_address, resolve_destination,
     validate_destination,
 };
 use serde::Deserialize;
@@ -145,7 +145,10 @@ struct ScriptedResolver {
 }
 
 impl Resolver for ScriptedResolver {
-    fn resolve<'a>(&'a self, _host: &'a str) -> ResolveFuture<'a> {
+    fn resolve(
+        &self,
+        _host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         let answer = self
             .answers
             .lock()

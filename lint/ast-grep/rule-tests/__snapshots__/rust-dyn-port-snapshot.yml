@@ -1,0 +1,164 @@
+id: rust-dyn-port
+snapshots:
+  "fn audit(sink: &dyn AuditSink, log: &(dyn Log + Send + Sync)) {}\n":
+    labels:
+    - source: "&dyn AuditSink"
+      style: primary
+      start: 15
+      end: 29
+    - source: dyn AuditSink
+      style: secondary
+      start: 16
+      end: 29
+    - source: "sink: &dyn AuditSink"
+      style: secondary
+      start: 9
+      end: 29
+  "fn build() -> Arc<dyn Store> { todo!() }\n":
+    labels:
+    - source: Arc<dyn Store>
+      style: primary
+      start: 14
+      end: 28
+    - source: dyn Store
+      style: secondary
+      start: 18
+      end: 27
+    - source: <dyn Store>
+      style: secondary
+      start: 17
+      end: 28
+    - source: fn build() -> Arc<dyn Store> { todo!() }
+      style: secondary
+      start: 0
+      end: 40
+  "fn new(store: Box<dyn Store>) -> Self { todo!() }\n":
+    labels:
+    - source: Box<dyn Store>
+      style: primary
+      start: 14
+      end: 28
+    - source: dyn Store
+      style: secondary
+      start: 18
+      end: 27
+    - source: <dyn Store>
+      style: secondary
+      start: 17
+      end: 28
+    - source: "store: Box<dyn Store>"
+      style: secondary
+      start: 7
+      end: 28
+  "impl Deref for Holder { type Target = Arc<dyn Store>; fn deref(&self) -> &Self::Target { todo!() } }\n":
+    labels:
+    - source: Arc<dyn Store>
+      style: primary
+      start: 38
+      end: 52
+    - source: dyn Store
+      style: secondary
+      start: 42
+      end: 51
+    - source: <dyn Store>
+      style: secondary
+      start: 41
+      end: 52
+    - source: type Target = Arc<dyn Store>;
+      style: secondary
+      start: 24
+      end: 53
+  "impl Service { fn new(store: Arc<dyn Store>) -> Self { todo!() } }\n":
+    labels:
+    - source: Arc<dyn Store>
+      style: primary
+      start: 29
+      end: 43
+    - source: dyn Store
+      style: secondary
+      start: 33
+      end: 42
+    - source: <dyn Store>
+      style: secondary
+      start: 32
+      end: 43
+    - source: "store: Arc<dyn Store>"
+      style: secondary
+      start: 22
+      end: 43
+  "pub type SharedStore = Arc<dyn Store>;\n":
+    labels:
+    - source: Arc<dyn Store>
+      style: primary
+      start: 23
+      end: 37
+    - source: dyn Store
+      style: secondary
+      start: 27
+      end: 36
+    - source: <dyn Store>
+      style: secondary
+      start: 26
+      end: 37
+    - source: pub type SharedStore = Arc<dyn Store>;
+      style: secondary
+      start: 0
+      end: 38
+  "struct Service { store: Arc<dyn Store> }\n":
+    labels:
+    - source: Arc<dyn Store>
+      style: primary
+      start: 24
+      end: 38
+    - source: dyn Store
+      style: secondary
+      start: 28
+      end: 37
+    - source: <dyn Store>
+      style: secondary
+      start: 27
+      end: 38
+    - source: "store: Arc<dyn Store>"
+      style: secondary
+      start: 17
+      end: 38
+  "struct Service { store: Option<std::sync::Arc<dyn Store + Send + Sync + 'static>> }\n":
+    labels:
+    - source: std::sync::Arc<dyn Store + Send + Sync + 'static>
+      style: primary
+      start: 31
+      end: 80
+    - source: dyn Store
+      style: secondary
+      start: 46
+      end: 55
+    - source: dyn Store + Send + Sync + 'static
+      style: secondary
+      start: 46
+      end: 79
+    - source: <dyn Store + Send + Sync + 'static>
+      style: secondary
+      start: 45
+      end: 80
+    - source: "store: Option<std::sync::Arc<dyn Store + Send + Sync + 'static>>"
+      style: secondary
+      start: 17
+      end: 81
+  "trait Factory { fn make(&self) -> Box<dyn Store>; }\n":
+    labels:
+    - source: Box<dyn Store>
+      style: primary
+      start: 34
+      end: 48
+    - source: dyn Store
+      style: secondary
+      start: 38
+      end: 47
+    - source: <dyn Store>
+      style: secondary
+      start: 37
+      end: 48
+    - source: fn make(&self) -> Box<dyn Store>;
+      style: secondary
+      start: 16
+      end: 49

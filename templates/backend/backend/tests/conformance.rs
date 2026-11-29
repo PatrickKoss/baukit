@@ -2,6 +2,8 @@
 mod erasure;
 {% endif %}#[path = "support/owner_scoping.rs"]
 mod owner_scoping;
+#[path = "support/ports.rs"]
+mod ports;
 
 use std::{error::Error, sync::Arc{% if context.auth_enabled %}, time::Duration{% endif %}};
 
@@ -17,6 +19,8 @@ use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info
 use baukit_telemetry::TelemetryBuilder;
 use serde_json::Value;
 use tower::ServiceExt as _;
+
+use ports::InMemoryPorts;
 
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
@@ -44,16 +48,16 @@ use {{ context.app_crate }}_services::UserService;
         .filter("off")
         .init()?;
     let repository = Arc::new(InMemoryItemRepository::new());
-    let items = ItemService::new(repository.clone());
+    let items = ItemService::new(Arc::<InMemoryItemRepository>::clone(&repository));
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
 {% endif %}    let api = router(
-        ApiState {
+        ApiState::<InMemoryPorts> {
             items: items.clone(),
 {% if context.auth_enabled %}            users,
-            auth: AuthState::new(verifier),
+            auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
 {% endif %}        },
         &HttpConfig::default(),
@@ -105,10 +109,10 @@ use {{ context.app_crate }}_services::UserService;
         ..HttpConfig::default()
     };
     let app = router(
-        ApiState {
+        ApiState::<InMemoryPorts> {
             items: ItemService::new(repository),
 {% if context.auth_enabled %}            users,
-            auth: AuthState::new(verifier),
+            auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
 {% endif %}        },
         &config,
@@ -270,7 +274,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
 /// The router the binary serves, so the probes cover every layer in front of the handlers.
 async fn composed_router(
     issuer: &baukit_test::MockOidcServer,
-    erasure: {{ context.app_crate }}_api::ErasureApi,
+    erasure: erasure::FixtureErasureApi,
 ) -> Result<axum::Router, Box<dyn Error>> {
     use {{ context.app_crate }}_bin::ApiDependencies;
     use {{ context.app_crate }}_bin::ProductConfig;
@@ -278,21 +282,22 @@ async fn composed_router(
 
     let mut config = baukit_config::BaukitConfig::<ProductConfig>::default();
     config.product.auth.issuer = issuer.issuer().to_owned();
-    config.product.auth.audience = AUDIENCE.to_owned();
+    AUDIENCE.clone_into(&mut config.product.auth.audience);
     config.http.cors_allowed_origins = vec!["http://localhost:5173".to_owned()];
-    let verifier: Arc<dyn baukit_auth::IdentityVerifier> =
-        Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
+    let verifier = Arc::new(baukit_auth::ProviderVerifier::from(
+        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+    ));
     let items = ItemService::new(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
         pool: sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?,
         item_service: items.clone(),
-        api_state: ApiState {
+        api_state: ApiState::<InMemoryPorts> {
             items,
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
-            auth: AuthState::from_shared(verifier.clone()),
+            auth: AuthState::from_shared(Arc::clone(&verifier)),
             erasure,
         },
-        auth: AuthState::from_shared(verifier{% if context.mcp %}.clone(){% endif %}),
+        auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %}),
 {% if context.mcp %}        verifier,
 {% endif %}        rate_limit_store: Some(baukit_ratelimit::SharedRateLimitStore::new(
             baukit_ratelimit::InMemoryRateLimitStore::default(),

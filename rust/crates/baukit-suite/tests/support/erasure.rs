@@ -1,6 +1,6 @@
 use super::*;
 use baukit_erasure::{
-    ErasureError, ErasureFuture, ErasureOutcome, ErasureService, ErasureState, IdentityRetention,
+    ErasureError, ErasureOutcome, ErasureService, ErasureState, IdentityRetention,
     PostgresErasureStore, ProductErasure,
 };
 use jiff::SignedDuration;
@@ -13,7 +13,6 @@ const NEW_KEY: &str = "suite-new-erasure-key-01";
 
 struct SubjectOwners(PgPool);
 
-#[async_trait]
 impl SuiteErasureOwnerLookup for SubjectOwners {
     async fn owner(&self, subject: &str) -> Result<Option<Uuid>, sqlx::Error> {
         sqlx::query_scalar("SELECT id FROM users WHERE subject = $1")
@@ -49,27 +48,22 @@ impl SuiteErasureOwnerLookup for SubjectOwners {
 struct SubjectDeletion;
 
 impl ProductErasure for SubjectDeletion {
-    fn erase<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), sqlx::Error>> {
-        Box::pin(async move {
-            sqlx::query("DELETE FROM users WHERE subject = $1")
-                .bind(subject)
-                .execute(connection)
-                .await?;
-            Ok(())
-        })
+    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM users WHERE subject = $1")
+            .bind(subject)
+            .execute(connection)
+            .await?;
+        Ok(())
     }
 }
 
+type SubjectErasure = PostgresSuiteErasure<SubjectOwners, SubjectDeletion>;
+
 struct RecordingNotifier {
-    inner: SuiteErasureNotificationService,
+    inner: SuiteErasureNotificationService<SubjectErasure, SuiteDeliveryService>,
     subjects: Mutex<Vec<String>>,
 }
 
-#[async_trait]
 impl SuiteErasureNotifier for RecordingNotifier {
     async fn notify_before_erasure(&self, subject: &str) {
         self.subjects
@@ -83,8 +77,8 @@ impl SuiteErasureNotifier for RecordingNotifier {
 struct Fixture {
     db: common::TestDatabase,
     peer: ScriptedWebhookReceiver,
-    service: ErasureService,
-    adapter: Arc<PostgresSuiteErasure>,
+    service: ErasureService<baukit_erasure::NoAccountDeleter>,
+    adapter: Arc<SubjectErasure>,
     links: SuiteLinkService,
     notifier: RecordingNotifier,
 }
@@ -115,8 +109,8 @@ impl Fixture {
         ));
         let notifier = RecordingNotifier {
             inner: SuiteErasureNotificationService::new(
-                adapter.clone(),
-                Arc::new(SuiteDeliveryService::new(context.clone())),
+                Arc::<SubjectErasure>::clone(&adapter),
+                Arc::new(SuiteDeliveryService::new(Arc::clone(&context))),
             ),
             subjects: Mutex::new(Vec::new()),
         };
@@ -125,7 +119,7 @@ impl Fixture {
                 db.pool.clone(),
                 baukit_config::Secret::new("suite-erasure-key-material-32-bytes".into()),
             )?,
-            IdentityRetention::Retain,
+            IdentityRetention::<baukit_erasure::NoAccountDeleter>::Retain,
         )?;
         Ok(Self {
             db,

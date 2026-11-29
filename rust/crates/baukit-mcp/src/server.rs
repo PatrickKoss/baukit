@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::BTreeSet, future::Future, pin::Pin, sync::Arc};
+use std::{borrow::Cow, collections::BTreeSet, future::Future, sync::Arc};
 
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -34,19 +34,32 @@ pub struct ScopedTool {
     pub annotations: ToolAnnotations,
 }
 
-/// Asynchronous product service result without transport types.
-pub type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, ToolError>> + Send + 'a>>;
-
 /// Product service port with verified identity, JSON arguments and request cancellation.
 pub trait ToolService: Send + Sync + 'static {
     fn tools(&self) -> Vec<ScopedTool>;
-    fn call<'a>(
-        &'a self,
-        principal: &'a Principal,
-        name: &'a str,
+    fn call(
+        &self,
+        principal: &Principal,
+        name: &str,
         arguments: Value,
         cancellation: CancellationToken,
-    ) -> ToolFuture<'a>;
+    ) -> impl Future<Output = Result<Value, ToolError>> + Send;
+}
+
+impl<T: ToolService> ToolService for Arc<T> {
+    fn tools(&self) -> Vec<ScopedTool> {
+        T::tools(self)
+    }
+
+    fn call(
+        &self,
+        principal: &Principal,
+        name: &str,
+        arguments: Value,
+        cancellation: CancellationToken,
+    ) -> impl Future<Output = Result<Value, ToolError>> + Send {
+        T::call(self, principal, name, arguments, cancellation)
+    }
 }
 
 /// Safe error returned to clients. Keep database and provider errors private.
@@ -103,23 +116,28 @@ impl ToolError {
     }
 }
 
-pub(crate) struct RegisteredServices {
+/// Definitions fixed at registration, shared by the transport and the security layer.
+pub(crate) struct Catalog {
     pub requests: crate::cancellation::ActiveRequests,
-    pub service: Arc<dyn ToolService>,
     pub server_info: Implementation,
     pub instructions: Option<String>,
     pub success_text_prefix: Option<String>,
     pub definitions: Vec<ScopedTool>,
     pub protocol_tools: Vec<Tool>,
-    pub resources: Option<Arc<dyn ResourceService>>,
     pub resource_definitions: Vec<ScopedResource>,
     pub templates: Vec<ScopedResourceTemplate>,
-    pub prompts: Option<Arc<dyn PromptService>>,
     pub prompt_definitions: Vec<ScopedPrompt>,
 }
 
-impl RegisteredServices {
-    pub fn new(services: McpServices) -> Result<Self, McpConfigError> {
+pub(crate) struct RegisteredServices<T, R, P> {
+    pub catalog: Arc<Catalog>,
+    pub service: T,
+    pub resources: Option<R>,
+    pub prompts: Option<P>,
+}
+
+impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T, R, P> {
+    pub fn new(services: McpServices<T, R, P>) -> Result<Self, McpConfigError> {
         let McpServices {
             tools: service,
             server_info,
@@ -135,22 +153,27 @@ impl RegisteredServices {
         validate_resources(&resource_definitions, &templates)?;
         let prompt_definitions = prompts.as_ref().map_or_else(Vec::new, |s| s.list());
         validate_prompts(&prompt_definitions)?;
-        Ok(Self {
+        let catalog = Arc::new(Catalog {
             requests: Default::default(),
             server_info,
             instructions,
             success_text_prefix,
-            resources,
             resource_definitions,
             templates,
-            prompts,
             prompt_definitions,
-            service,
             definitions,
             protocol_tools,
+        });
+        Ok(Self {
+            catalog,
+            service,
+            resources,
+            prompts,
         })
     }
+}
 
+impl Catalog {
     pub fn scopes(&self) -> Vec<String> {
         self.definitions
             .iter()
@@ -289,10 +312,17 @@ pub fn tool_schema(definitions: &[ScopedTool]) -> Result<Value, McpConfigError> 
     )
 }
 
-#[derive(Clone)]
-pub(crate) struct ProductServer(pub Arc<RegisteredServices>);
+pub(crate) struct ProductServer<T, R, P>(pub Arc<RegisteredServices<T, R, P>>);
 
-impl ServerHandler for ProductServer {
+impl<T, R, P> Clone for ProductServer<T, R, P> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
+    for ProductServer<T, R, P>
+{
     async fn list_resources(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -301,10 +331,12 @@ impl ServerHandler for ProductServer {
         let principal = principal(&context)?;
         let resources = self
             .0
+            .catalog
             .resource_definitions
             .iter()
             .filter(|r| {
                 self.0
+                    .catalog
                     .resource_scopes(&r.resource.uri)
                     .is_some_and(|scopes| permitted_scopes(principal, &scopes))
             })
@@ -323,6 +355,7 @@ impl ServerHandler for ProductServer {
         let principal = principal(&context)?;
         let templates = self
             .0
+            .catalog
             .templates
             .iter()
             .filter(|r| permitted_scopes(principal, &r.required_scopes))
@@ -345,13 +378,15 @@ impl ServerHandler for ProductServer {
             )?;
         let scopes = self
             .0
+            .catalog
             .resource_scopes(&request.uri)
             .ok_or_else(|| ErrorData::invalid_params("Unknown resource", None))?;
         require_scopes(principal, &scopes)?;
-        let _request = self
-            .0
-            .requests
-            .register(principal, &context.id, context.ct.clone())?;
+        let _request =
+            self.0
+                .catalog
+                .requests
+                .register(principal, &context.id, context.ct.clone())?;
         let contents = service
             .read(principal, &request.uri, context.ct.clone())
             .await
@@ -370,6 +405,7 @@ impl ServerHandler for ProductServer {
         let principal = principal(&context)?;
         let prompts = self
             .0
+            .catalog
             .prompt_definitions
             .iter()
             .filter(|p| permitted_scopes(principal, &p.required_scopes))
@@ -393,6 +429,7 @@ impl ServerHandler for ProductServer {
             .ok_or_else(ErrorData::method_not_found::<rmcp::model::GetPromptRequestMethod>)?;
         let definition = self
             .0
+            .catalog
             .prompt_definitions
             .iter()
             .find(|p| p.prompt.name == request.name)
@@ -433,9 +470,9 @@ impl ServerHandler for ProductServer {
             capabilities.prompts = Some(Default::default());
         }
         let mut config = ServerConfig::new(capabilities)
-            .with_server_info(self.0.server_info.clone())
+            .with_server_info(self.0.catalog.server_info.clone())
             .with_protocol_version(ProtocolVersion::V_2026_07_28);
-        config.instructions = self.0.instructions.clone();
+        config.instructions.clone_from(&self.0.catalog.instructions);
         config
     }
 
@@ -447,9 +484,10 @@ impl ServerHandler for ProductServer {
         let principal = principal(&context)?;
         let tools = self
             .0
+            .catalog
             .protocol_tools
             .iter()
-            .zip(&self.0.definitions)
+            .zip(&self.0.catalog.definitions)
             .filter(|(_, definition)| permitted(principal, definition))
             .map(|(tool, _)| tool.clone())
             .collect();
@@ -460,6 +498,7 @@ impl ServerHandler for ProductServer {
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
         self.0
+            .catalog
             .protocol_tools
             .iter()
             .find(|tool| tool.name == name)
@@ -474,15 +513,17 @@ impl ServerHandler for ProductServer {
         let principal = principal(&context)?;
         let definition = self
             .0
+            .catalog
             .tool(&request.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
         if !permitted(principal, definition) {
             return Err(ErrorData::invalid_request("insufficient_scope", None));
         }
-        let _request = self
-            .0
-            .requests
-            .register(principal, &context.id, context.ct.clone())?;
+        let _request =
+            self.0
+                .catalog
+                .requests
+                .register(principal, &context.id, context.ct.clone())?;
         let result = self
             .0
             .service
@@ -496,7 +537,7 @@ impl ServerHandler for ProductServer {
         let response = match result {
             Ok(value) => {
                 let mut result = CallToolResult::structured(value);
-                if let Some(prefix) = &self.0.success_text_prefix {
+                if let Some(prefix) = &self.0.catalog.success_text_prefix {
                     for content in &mut result.content {
                         if let rmcp::model::ContentBlock::Text(text) = content {
                             text.text.insert_str(0, prefix);

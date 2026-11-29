@@ -1,7 +1,6 @@
 #![cfg(test)]
 #![cfg(feature = "platform")]
 
-use async_trait::async_trait;
 use baukit_suite::platform::*;
 use jiff::Timestamp;
 use std::{
@@ -17,13 +16,12 @@ use tokio::sync::Mutex;
 struct ProductInbox {
     receipts: Mutex<BTreeMap<String, [u8; 32]>>,
 }
-#[async_trait]
 impl PlatformInbox for ProductInbox {
-    async fn receive(
+    async fn receive<H: PlatformEventHandler>(
         &self,
         event: &PlatformEvent,
         hash: [u8; 32],
-        handler: &dyn PlatformEventHandler,
+        handler: &H,
     ) -> Result<ReceiptOutcome, PlatformError> {
         let known = !matches!(event.kind(), PlatformEventKind::Unknown);
         let prepared = if known {
@@ -31,7 +29,6 @@ impl PlatformInbox for ProductInbox {
         } else {
             None
         };
-        let handler = prepared.as_deref().unwrap_or(handler);
         let mut receipts = self.receipts.lock().await;
         if let Some(previous) = receipts.get(&event.envelope().event_id) {
             return if *previous == hash {
@@ -41,15 +38,21 @@ impl PlatformInbox for ProductInbox {
             };
         }
         if known {
-            handler.handle(event, &mut EventContext::detached()).await?;
+            handle_prepared(
+                handler,
+                prepared.as_ref(),
+                event,
+                &mut EventContext::detached(),
+            )
+            .await?;
         }
         receipts.insert(event.envelope().event_id.clone(), hash);
         Ok(ReceiptOutcome::Applied)
     }
 }
 struct ProductHandler(Arc<AtomicUsize>);
-#[async_trait]
 impl PlatformEventHandler for ProductHandler {
+    type Prepared = baukit_suite::platform::Unprepared;
     async fn handle(
         &self,
         _: &PlatformEvent,
@@ -79,7 +82,7 @@ async fn a_product_can_implement_the_inbox_and_invoke_a_handler() {
         .expect("event");
     let inbox = ProductInbox::default();
     let calls = Arc::new(AtomicUsize::new(0));
-    let handler = ProductHandler(calls.clone());
+    let handler = ProductHandler(Arc::clone(&calls));
     assert_eq!(
         inbox.receive(&event, [1; 32], &handler).await,
         Ok(ReceiptOutcome::Applied)

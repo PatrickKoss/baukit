@@ -1,5 +1,4 @@
 use super::*;
-use async_trait::async_trait;
 use baukit_resilience::{Clock, SystemClock};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -52,39 +51,45 @@ impl EntitlementSnapshot {
         Ok(())
     }
 }
-#[async_trait]
-pub trait EntitlementCache: Send + Sync {
+pub trait EntitlementCache: Send + Sync + 'static {
     /// Keep revision cursors even when a snapshot expires. Reads never return
     /// an expired snapshot. Storage failures must remain errors.
-    async fn get(
+    fn get(
         &self,
         subject: &str,
         product_id: &str,
         now: i64,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError>;
+    ) -> impl Future<Output = Result<Option<EntitlementSnapshot>, PlatformError>> + Send;
     /// The stored snapshot even after `valid_until`, so reads can serve it
     /// until `grace_until` while the source fails.
-    async fn retained(
+    fn retained(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<Option<EntitlementSnapshot>, PlatformError>;
+    ) -> impl Future<Output = Result<Option<EntitlementSnapshot>, PlatformError>> + Send;
     /// The retained revision cursor, including expired snapshots.
-    async fn revision(&self, subject: &str, product_id: &str) -> Result<u64, PlatformError>;
+    fn revision(
+        &self,
+        subject: &str,
+        product_id: &str,
+    ) -> impl Future<Output = Result<u64, PlatformError>> + Send;
     /// Remove every product snapshot and revision cursor for this subject.
     /// Late events can recreate rows. Products must filter erased subjects
     /// before entitlement preparation and before read-through calls.
-    async fn forget(&self, subject: &str) -> Result<(), PlatformError>;
+    fn forget(&self, subject: &str) -> impl Future<Output = Result<(), PlatformError>> + Send;
     /// Ignore older revisions and shorter-lived repeats of the same revision.
-    async fn store(&self, snapshot: &EntitlementSnapshot) -> Result<(), PlatformError>;
+    fn store(
+        &self,
+        snapshot: &EntitlementSnapshot,
+    ) -> impl Future<Output = Result<(), PlatformError>> + Send;
     /// A PostgreSQL adapter uses the receipt transaction when available. Other
     /// adapters must make repeated writes safe after receipt failure.
-    async fn store_in_context(
+    fn store_in_context(
         &self,
         snapshot: &EntitlementSnapshot,
         _context: &mut EventContext<'_>,
-    ) -> Result<(), PlatformError> {
-        self.store(snapshot).await
+    ) -> impl Future<Output = Result<(), PlatformError>> + Send {
+        async move { self.store(snapshot).await }
     }
 }
 
@@ -92,7 +97,6 @@ pub trait EntitlementCache: Send + Sync {
 pub struct InMemoryEntitlementCache {
     entries: RwLock<BTreeMap<(String, String), EntitlementSnapshot>>,
 }
-#[async_trait]
 impl EntitlementCache for InMemoryEntitlementCache {
     async fn get(
         &self,
@@ -195,37 +199,84 @@ impl From<EntitlementError> for baukit_http::ApiError {
 
 /// The same read API serves hub and standalone products. Tier meanings remain
 /// product policy; this crate only compares tier and feature keys exactly.
-#[derive(Clone)]
-pub struct Entitlements {
+pub struct Entitlements<C = NoEntitlementBackend, S = NoEntitlementBackend, K = SystemClock> {
     product_id: String,
-    mode: EntitlementMode,
+    mode: EntitlementMode<C, S, K>,
 }
-#[derive(Clone)]
-enum EntitlementMode {
-    Hub(Arc<HubEntitlements>),
+impl<C, S, K> Clone for Entitlements<C, S, K> {
+    fn clone(&self) -> Self {
+        Self {
+            product_id: self.product_id.clone(),
+            mode: match &self.mode {
+                EntitlementMode::Hub(hub) => EntitlementMode::Hub(Arc::clone(hub)),
+                EntitlementMode::Standalone(default) => {
+                    EntitlementMode::Standalone(default.clone())
+                }
+            },
+        }
+    }
+}
+enum EntitlementMode<C, S, K> {
+    Hub(Arc<HubEntitlements<C, S, K>>),
     Standalone(StandaloneEntitlements),
 }
-struct HubEntitlements {
-    cache: Arc<dyn EntitlementCache>,
-    source: Arc<dyn EntitlementSource>,
+struct HubEntitlements<C, S, K> {
+    cache: Arc<C>,
+    source: Arc<S>,
     flights: Mutex<BTreeMap<String, Weak<Mutex<()>>>>,
-    clock: Arc<dyn Clock>,
+    clock: Arc<K>,
     cooldown: std::sync::Mutex<Option<Instant>>,
 }
+/// The cache and source of standalone [`Entitlements`], which never reads either.
+pub enum NoEntitlementBackend {}
+impl EntitlementCache for NoEntitlementBackend {
+    async fn get(
+        &self,
+        _: &str,
+        _: &str,
+        _: i64,
+    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
+        match *self {}
+    }
+    async fn retained(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<EntitlementSnapshot>, PlatformError> {
+        match *self {}
+    }
+    async fn revision(&self, _: &str, _: &str) -> Result<u64, PlatformError> {
+        match *self {}
+    }
+    async fn forget(&self, _: &str) -> Result<(), PlatformError> {
+        match *self {}
+    }
+    async fn store(&self, _: &EntitlementSnapshot) -> Result<(), PlatformError> {
+        match *self {}
+    }
+}
+impl EntitlementSource for NoEntitlementBackend {
+    async fn pull(&self, _: &str, _: &str) -> Result<EntitlementSnapshot, EntitlementSourceError> {
+        match *self {}
+    }
+}
 impl Entitlements {
-    pub fn hub(
-        product_id: String,
-        cache: Arc<dyn EntitlementCache>,
-        source: Arc<dyn EntitlementSource>,
-    ) -> Self {
+    pub fn standalone(product_id: String, default: StandaloneEntitlements) -> Self {
+        Self::standalone_with(product_id, default)
+    }
+}
+impl<C: EntitlementCache, S: EntitlementSource> Entitlements<C, S> {
+    pub fn hub(product_id: String, cache: Arc<C>, source: Arc<S>) -> Self {
         Self::hub_with_clock(product_id, cache, source, Arc::new(SystemClock))
     }
+}
+impl<C: EntitlementCache, S: EntitlementSource, K: Clock> Entitlements<C, S, K> {
     /// [`Self::hub`] with the clock that drives the failure cooldown.
     pub fn hub_with_clock(
         product_id: String,
-        cache: Arc<dyn EntitlementCache>,
-        source: Arc<dyn EntitlementSource>,
-        clock: Arc<dyn Clock>,
+        cache: Arc<C>,
+        source: Arc<S>,
+        clock: Arc<K>,
     ) -> Self {
         Self {
             product_id,
@@ -238,7 +289,7 @@ impl Entitlements {
             })),
         }
     }
-    pub fn standalone(product_id: String, default: StandaloneEntitlements) -> Self {
+    pub(crate) fn standalone_with(product_id: String, default: StandaloneEntitlements) -> Self {
         Self {
             product_id,
             mode: EntitlementMode::Standalone(default),
@@ -314,7 +365,7 @@ impl Entitlements {
             .is_some_and(|s| s.tier == tier))
     }
 }
-impl HubEntitlements {
+impl<C: EntitlementCache, S: EntitlementSource, K: Clock> HubEntitlements<C, S, K> {
     async fn read(
         &self,
         subject: &str,
@@ -428,15 +479,14 @@ fn unexpired(
     }
     Ok(snapshot)
 }
-#[async_trait]
-pub trait EntitlementSource: Send + Sync {
+pub trait EntitlementSource: Send + Sync + 'static {
     /// Pull current state with the product's service credentials, or obtain and
     /// verify a ticket. Bind both subject and product before returning it.
-    async fn pull(
+    fn pull(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<EntitlementSnapshot, EntitlementSourceError>;
+    ) -> impl Future<Output = Result<EntitlementSnapshot, EntitlementSourceError>> + Send;
 }
 
 /// Only these two hub responses mean no entitlements. Other HTTP failures
@@ -469,7 +519,7 @@ impl From<EntitlementSourceError> for PlatformError {
     }
 }
 async fn pull_snapshot(
-    source: &dyn EntitlementSource,
+    source: &impl EntitlementSource,
     subject: &str,
     product_id: &str,
     revision: u64,
@@ -478,7 +528,7 @@ async fn pull_snapshot(
     Ok(pull_checked(source, subject, product_id, revision, now).await?)
 }
 async fn pull_checked(
-    source: &dyn EntitlementSource,
+    source: &impl EntitlementSource,
     subject: &str,
     product_id: &str,
     revision: u64,
@@ -511,19 +561,16 @@ async fn pull_checked(
 
 /// Pulls before the receipt transaction; applies the revision-checked snapshot
 /// inside it. Pull failure leaves the receipt uncommitted for a hub retry.
-pub struct EntitlementEventHandler {
+pub struct EntitlementEventHandler<C, S, N> {
     product_id: String,
-    cache: Arc<dyn EntitlementCache>,
-    source: Arc<dyn EntitlementSource>,
-    next: Arc<dyn PlatformEventHandler>,
+    cache: Arc<C>,
+    source: Arc<S>,
+    next: Arc<N>,
 }
-impl EntitlementEventHandler {
-    pub fn new(
-        product_id: String,
-        cache: Arc<dyn EntitlementCache>,
-        source: Arc<dyn EntitlementSource>,
-        next: Arc<dyn PlatformEventHandler>,
-    ) -> Self {
+impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler>
+    EntitlementEventHandler<C, S, N>
+{
+    pub fn new(product_id: String, cache: Arc<C>, source: Arc<S>, next: Arc<N>) -> Self {
         Self {
             product_id,
             cache,
@@ -532,12 +579,13 @@ impl EntitlementEventHandler {
         }
     }
 }
-struct PreparedEntitlements {
-    cache: Arc<dyn EntitlementCache>,
+/// The snapshot [`EntitlementEventHandler`] pulled, applied in the receipt transaction.
+pub struct PreparedEntitlements<C> {
+    cache: Arc<C>,
     snapshot: EntitlementSnapshot,
 }
-#[async_trait]
-impl PlatformEventHandler for PreparedEntitlements {
+impl<C: EntitlementCache> PlatformEventHandler for PreparedEntitlements<C> {
+    type Prepared = Unprepared;
     async fn handle(
         &self,
         _: &PlatformEvent,
@@ -546,19 +594,21 @@ impl PlatformEventHandler for PreparedEntitlements {
         self.cache.store_in_context(&self.snapshot, context).await
     }
 }
-#[async_trait]
-impl PlatformEventHandler for EntitlementEventHandler {
+impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> PlatformEventHandler
+    for EntitlementEventHandler<C, S, N>
+{
+    type Prepared = ChainedPrepared<PreparedEntitlements<C>, N::Prepared>;
     async fn prepare(
         &self,
         event: &PlatformEvent,
-    ) -> Result<Option<Arc<dyn PlatformEventHandler>>, PlatformError> {
+    ) -> Result<Option<Self::Prepared>, PlatformError> {
         self.prepare_at(event, SystemPlatformClock.now()).await
     }
     async fn prepare_at(
         &self,
         event: &PlatformEvent,
         now: jiff::Timestamp,
-    ) -> Result<Option<Arc<dyn PlatformEventHandler>>, PlatformError> {
+    ) -> Result<Option<Self::Prepared>, PlatformError> {
         if let PlatformEventKind::EntitlementsChanged(changed) = event.kind() {
             if changed.product != self.product_id {
                 return Err(PlatformError::Invalid);
@@ -576,12 +626,16 @@ impl PlatformEventHandler for EntitlementEventHandler {
                 now.as_second(),
             )
             .await?;
-            return Ok(Some(Arc::new(PreparedEntitlements {
-                cache: self.cache.clone(),
+            return Ok(Some(ChainedPrepared::Own(PreparedEntitlements {
+                cache: Arc::clone(&self.cache),
                 snapshot,
             })));
         }
-        self.next.prepare_at(event, now).await
+        Ok(self
+            .next
+            .prepare_at(event, now)
+            .await?
+            .map(ChainedPrepared::Next))
     }
     async fn handle(
         &self,

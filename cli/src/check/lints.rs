@@ -410,7 +410,7 @@ mod tests {
         write(root.path(), "clippy.toml", BASELINE_CLIPPY)?;
         assert_eq!(run(root.path())?, Vec::<String>::new());
         write(root.path(), "Cargo.toml", "[package]\nname = \"s\"\n")?;
-        assert_eq!(run(root.path())?.len(), 24);
+        assert_eq!(run(root.path())?.len(), 38);
         Ok(())
     }
 

@@ -144,7 +144,7 @@ impl MockHub {
         let app = Router::new()
             .route(TOKEN_PATH, post(token))
             .fallback(platform)
-            .with_state(state.clone());
+            .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}", listener.local_addr()?);
         let server = tokio::spawn(async move {
@@ -182,12 +182,19 @@ impl MockHub {
     fn clocked_client(
         &self,
         product_id: &str,
-    ) -> Result<(Arc<HubClient>, Arc<ManualClock>), Box<dyn std::error::Error>> {
+    ) -> Result<(Arc<ClockedHub>, Arc<ManualClock>), Box<dyn std::error::Error>> {
         let clock = Arc::new(ManualClock::new());
-        let client = HubClient::with_clock(&self.config(), product_id, guarded()?, clock.clone())?;
+        let client = HubClient::with_clock(
+            &self.config(),
+            product_id,
+            guarded()?,
+            Arc::new(Arc::<ManualClock>::clone(&clock)),
+        )?;
         Ok((Arc::new(client), clock))
     }
 }
+
+type ClockedHub = HubClient<Arc<ManualClock>>;
 
 fn guarded() -> Result<GuardedClient, Box<dyn std::error::Error>> {
     Ok(GuardedClient::new(
@@ -545,7 +552,7 @@ async fn hub_client_reports_rejected_credentials_without_the_secret() -> TestRes
         .expect("tokens")
         .push_back((400, json!({"error": "invalid_client"})));
     let (client, clock) = hub.clocked_client("hebkit")?;
-    let credits = HubCredits::new(client.clone());
+    let credits = HubCredits::new(Arc::clone(&client));
     let unauthorized = Err(CreditsError::Hub(HubError::Unauthorized));
     assert_eq!(credits.balance(SUBJECT).await, unauthorized);
     assert_eq!(

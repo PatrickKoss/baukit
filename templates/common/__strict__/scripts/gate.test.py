@@ -274,6 +274,15 @@ class BudgetTests(unittest.TestCase):
             report,
         )
 
+    def test_queue_time_is_listed_apart_from_run_time(self):
+        report = gate.queue_report({"a": 6, "b": 0, "c": 9})
+        self.assertEqual(report[0], "gate: queue time before steps ran, 15 s in all")
+        self.assertEqual(
+            [line.split() for line in report[1:]],
+            [["c", "9", "s", "queued"], ["a", "6", "s", "queued"]],
+        )
+        self.assertEqual(gate.queue_report({"a": 0}), [])
+
     def test_budget_defaults(self):
         self.assertEqual(gate.budget_minutes({}, "full"), 10)
         self.assertEqual(gate.budget_minutes({}, "affected"), 5)
@@ -673,7 +682,7 @@ class WaitsForTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    def run_gate(self, steps, failing, *extra, settings_text="", script_body=""):
+    def run_gate(self, steps, failing, *extra, settings_text="", script_body="", env=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = root / "steps.sh"
@@ -710,6 +719,8 @@ class RunnerTests(unittest.TestCase):
                     "BAUKIT_GATE_CORES": "4",
                     "BAUKIT_GATE_DISK_FLOOR_GB": "0",
                     "BAUKIT_GATE_CACHE": "off",
+                    "BAUKIT_GATE_ADMISSION": "off",
+                    **(env or {}),
                 },
             )
             ran = (root / "ran").read_text().split("\n") if (root / "ran").exists() else []
@@ -735,7 +746,7 @@ class RunnerTests(unittest.TestCase):
         for name in ("a", "b", "c"):
             self.assertRegex(timings, rf"(?m)^{name} \d+$")
         self.assertRegex(timings, r"(?m)^total \d+$")
-        self.assertEqual(lanes, ["fast.log", "mobile.log", "web.log"])
+        self.assertEqual(lanes, ["fast.log", "host.log", "mobile.log", "web.log"])
         self.assertIn("gate: step timings, slowest first", result.stdout)
         self.assertIn("workers: 4 cores across 2 lanes (web, mobile)", result.stdout)
 
@@ -806,6 +817,91 @@ class RunnerTests(unittest.TestCase):
                 self.assertLess(ran.index("end fuzz"), started)
                 self.assertLess(ran.index("ran build"), started)
                 self.assertIn("end android-e2e", ran)
+
+    def test_a_failed_heavy_step_prints_the_worst_host_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            (proc / "loadavg").write_text("12.50 6.00 3.00 17/900 4242\n")
+            (proc / "meminfo").write_text("MemTotal: 16777216 kB\nMemAvailable: 1048576 kB\n")
+            (proc / "pressure").mkdir()
+            (proc / "pressure/cpu").write_text(
+                "some avg10=42.50 avg60=10.00 avg300=1.00 total=1\n"
+                "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+            )
+            (proc / "17").mkdir()
+            (proc / "17/stat").write_text("17 (qemu-system) R 1 1 1 0 -1 0 0 0 0 0 500 100 0 0\n")
+            result, _, _, _ = self.run_gate(
+                ["a fast - always -", "b web - selected -", "c docs - selected -"],
+                ["a", "b", "c"],
+                settings_text='[quality]\nlight = ["docs"]\n',
+                env={"BAUKIT_GATE_HOST_PROC": str(proc), "BAUKIT_GATE_HOST_SAMPLE_SECONDS": "0.1"},
+            )
+        self.assertEqual(result.returncode, 1)
+        worst = (
+            "worst host sample load 12.50/"
+            r"\d+, runnable 17, MemAvailable 1.0 GiB, psi some avg10 cpu 42.50, "
+            r"top qemu-system\[17\] \d+%"
+        )
+        self.assertRegex(
+            result.stdout, r"gate: \[web\] b failed with exit 3 in \d+ s; log \S+; " + worst
+        )
+        self.assertRegex(result.stdout, r"gate: \[fast\] a failed with exit 3 in \d+ s; log \S+\n")
+        self.assertRegex(result.stdout, r"gate: \[docs\] c failed with exit 3 in \d+ s; log \S+\n")
+        self.assertRegex(result.stdout, r"host samples in \S+/logs/host.log")
+
+    def test_host_log_holds_the_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            (proc / "loadavg").write_text("3.00 2.00 1.00 2/100 1\n")
+            body = "sleep 0.5\n"
+            root = Path(directory) / "gate"
+            root.mkdir()
+            result, _, _, _ = self.run_gate(
+                ["b web - selected -"],
+                [],
+                "--log-dir",
+                str(root),
+                script_body=body,
+                env={"BAUKIT_GATE_HOST_PROC": str(proc), "BAUKIT_GATE_HOST_SAMPLE_SECONDS": "0.1"},
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            samples = (root / "host.log").read_text().splitlines()
+        self.assertGreaterEqual(len(samples), 2)
+        self.assertRegex(samples[0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ load 3.00/\d+, runnable 2$")
+
+    def test_admission_waits_for_heavy_steps_and_the_summary_shows_queue_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            (proc / "loadavg").write_text("999.00 1.00 1.00 1/100 1\n")
+            settings = (
+                '[quality]\nlight = ["docs"]\n\n[quality.admission]\n'
+                "poll_seconds = 0.2\njitter_seconds = 0\nmax_wait_seconds = 1\n"
+            )
+            result, ran, _, _ = self.run_gate(
+                ["a fast - always -", "b web - selected -", "c docs - selected -"],
+                [],
+                settings_text=settings,
+                env={"BAUKIT_GATE_HOST_PROC": str(proc), "BAUKIT_GATE_ADMISSION": "on"},
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ran b", ran)
+        self.assertIn("gate: [web] b waits for the host: load", result.stdout)
+        self.assertRegex(
+            result.stdout,
+            r"gate: \[web\] b starts after the \d+ s maximum admission wait although the host",
+        )
+        self.assertNotIn("a waits for the host", result.stdout)
+        self.assertNotIn("c waits for the host", result.stdout)
+        self.assertRegex(result.stdout, r"gate: queue time before steps ran, \d+ s in all")
+        self.assertRegex(result.stdout, r"\n  b\s+1 s queued\n")
+
+    def test_unknown_admission_keys_fail(self):
+        result, ran, _, _ = self.run_gate(
+            ["a fast - always -"], [], settings_text="[quality.admission]\nmax_load = 2\n"
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("quality.admission names unknown key max_load", result.stderr)
+        self.assertEqual(ran, [])
 
     def test_waits_for_settings_with_unknown_names_fail(self):
         result, ran, _, _ = self.run_gate(

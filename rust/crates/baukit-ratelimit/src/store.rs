@@ -1,8 +1,9 @@
+use crate::{InMemoryRateLimitStore, RedisRateLimitStore};
+
 use std::{
     error::Error,
     fmt,
     future::Future,
-    pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -167,13 +168,13 @@ impl Error for RateLimitStoreError {
 }
 
 /// Asynchronous persistence port for atomic token-bucket decisions.
-pub trait RateLimitStore: Send + Sync {
+pub trait RateLimitStore: Send + Sync + 'static {
     /// Atomically refills a key's bucket, then consumes one token when available.
-    fn check_and_consume<'a>(
-        &'a self,
-        key: &'a str,
+    fn check_and_consume(
+        &self,
+        key: &str,
         quota: Quota,
-    ) -> Pin<Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>>;
+    ) -> impl Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send;
 }
 
 /// Store-level result of an atomic amount-budget decision.
@@ -186,116 +187,158 @@ pub struct AmountBudgetStoreDecision {
 }
 
 /// Persistence port for atomic fixed-window amount-budget decisions.
-pub trait AmountBudgetStore: Send + Sync {
+pub trait AmountBudgetStore: Send + Sync + 'static {
     /// Adds `amount` when doing so would not exceed `limit`.
     ///
     /// The store must create or update the counter and set its expiry to
     /// `reset_at` in one atomic operation. `now` lets process-local adapters
     /// expire entries against an injected clock.
-    fn check_and_consume_amount<'a>(
-        &'a self,
-        key: &'a str,
+    fn check_and_consume_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> Pin<
-        Box<
-            dyn Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send + 'a,
-        >,
-    >;
+    ) -> impl Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send;
 
     /// Subtracts `amount` from the current consumed total, floored at zero.
     ///
     /// The store must update an existing counter and preserve its expiry at
     /// `reset_at` in one atomic operation. A missing key remains absent.
-    fn release_amount<'a>(
-        &'a self,
-        key: &'a str,
+    fn release_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> Pin<
-        Box<
-            dyn Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send + 'a,
-        >,
-    >;
+    ) -> impl Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send;
 }
 
-trait RequestAndAmountRateLimitStore: RateLimitStore + AmountBudgetStore {}
-
-impl<T> RequestAndAmountRateLimitStore for T where T: RateLimitStore + AmountBudgetStore {}
-
-/// Cloneable type-erased store for request limits and amount budgets.
-///
-/// Applications that choose between the in-memory and Redis adapters at
-/// runtime can wrap either adapter in this type instead of defining a local
-/// delegation enum.
-#[derive(Clone)]
-pub struct SharedRateLimitStore {
-    inner: Arc<dyn RequestAndAmountRateLimitStore>,
-}
-
-impl SharedRateLimitStore {
-    /// Wraps one store that implements both persistence ports.
-    #[must_use]
-    pub fn new(store: impl RateLimitStore + AmountBudgetStore + 'static) -> Self {
-        Self {
-            inner: Arc::new(store),
-        }
+impl<T: RateLimitStore + ?Sized> RateLimitStore for Arc<T> {
+    fn check_and_consume(
+        &self,
+        key: &str,
+        quota: Quota,
+    ) -> impl Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send {
+        T::check_and_consume(self, key, quota)
     }
 }
 
-impl fmt::Debug for SharedRateLimitStore {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SharedRateLimitStore")
-            .finish_non_exhaustive()
+impl<T: AmountBudgetStore + ?Sized> AmountBudgetStore for Arc<T> {
+    fn check_and_consume_amount(
+        &self,
+        key: &str,
+        amount: u64,
+        limit: u64,
+        now: SystemTime,
+        reset_at: SystemTime,
+    ) -> impl Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send {
+        T::check_and_consume_amount(self, key, amount, limit, now, reset_at)
+    }
+
+    fn release_amount(
+        &self,
+        key: &str,
+        amount: u64,
+        limit: u64,
+        now: SystemTime,
+        reset_at: SystemTime,
+    ) -> impl Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send {
+        T::release_amount(self, key, amount, limit, now, reset_at)
+    }
+}
+
+/// Cloneable store for request limits and amount budgets, chosen at runtime.
+///
+/// Applications that choose between the in-memory and Redis adapters at
+/// runtime wrap either adapter in this enum instead of defining a local
+/// delegation enum.
+#[derive(Clone, Debug)]
+pub enum SharedRateLimitStore {
+    /// The bounded process-local adapter.
+    InMemory(Arc<InMemoryRateLimitStore>),
+    /// The cross-instance Redis adapter.
+    Redis(Arc<RedisRateLimitStore>),
+}
+
+impl SharedRateLimitStore {
+    /// Wraps one of the two built-in adapters.
+    #[must_use]
+    pub fn new(store: impl Into<Self>) -> Self {
+        store.into()
+    }
+}
+
+impl From<InMemoryRateLimitStore> for SharedRateLimitStore {
+    fn from(store: InMemoryRateLimitStore) -> Self {
+        Self::InMemory(Arc::new(store))
+    }
+}
+
+impl From<RedisRateLimitStore> for SharedRateLimitStore {
+    fn from(store: RedisRateLimitStore) -> Self {
+        Self::Redis(Arc::new(store))
     }
 }
 
 impl RateLimitStore for SharedRateLimitStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        key: &'a str,
+    async fn check_and_consume(
+        &self,
+        key: &str,
         quota: Quota,
-    ) -> Pin<Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>>
-    {
-        self.inner.check_and_consume(key, quota)
+    ) -> Result<RateLimitDecision, RateLimitStoreError> {
+        match self {
+            Self::InMemory(store) => store.check_and_consume(key, quota).await,
+            Self::Redis(store) => store.check_and_consume(key, quota).await,
+        }
     }
 }
 
 impl AmountBudgetStore for SharedRateLimitStore {
-    fn check_and_consume_amount<'a>(
-        &'a self,
-        key: &'a str,
+    async fn check_and_consume_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> Pin<
-        Box<
-            dyn Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send + 'a,
-        >,
-    > {
-        self.inner
-            .check_and_consume_amount(key, amount, limit, now, reset_at)
+    ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+        match self {
+            Self::InMemory(store) => {
+                store
+                    .check_and_consume_amount(key, amount, limit, now, reset_at)
+                    .await
+            }
+            Self::Redis(store) => {
+                store
+                    .check_and_consume_amount(key, amount, limit, now, reset_at)
+                    .await
+            }
+        }
     }
 
-    fn release_amount<'a>(
-        &'a self,
-        key: &'a str,
+    async fn release_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> Pin<
-        Box<
-            dyn Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>> + Send + 'a,
-        >,
-    > {
-        self.inner.release_amount(key, amount, limit, now, reset_at)
+    ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+        match self {
+            Self::InMemory(store) => {
+                store
+                    .release_amount(key, amount, limit, now, reset_at)
+                    .await
+            }
+            Self::Redis(store) => {
+                store
+                    .release_amount(key, amount, limit, now, reset_at)
+                    .await
+            }
+        }
     }
 }
 

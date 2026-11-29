@@ -1,6 +1,5 @@
 use std::{sync::Arc, time::Duration};
 
-use async_trait::async_trait;
 use axum::{
     body::Body,
     http::{Method, Request, StatusCode, header},
@@ -10,7 +9,10 @@ use baukit_ratelimit::{
 };
 use baukit_suite::{
     adapters::public_limit::SuitePublicRateLimit,
-    compose::{PostgresSuite, PostgresSuiteBuilder, SuiteComposeError, SuiteSettings},
+    compose::{
+        DefaultSuitePeer, NoSuiteErasure, PostgresSuite, PostgresSuiteBuilder, SuiteComposeError,
+        SuiteSettings, Unset,
+    },
     config::SuiteConfig,
     domain::SuiteEvent,
     ports::{SuiteIdentity, SuiteIdentitySource, SuiteReplaySource, SuiteStoreError},
@@ -26,8 +28,26 @@ const PUBLIC_LIMIT: u64 = 3;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+type Builder<L> = PostgresSuiteBuilder<
+    Unset,
+    Unset,
+    baukit_suite::services::NoSuiteApplier,
+    NoSuiteErasure,
+    NoSuiteErasure,
+    DefaultSuitePeer,
+    L,
+>;
+type Suite = PostgresSuite<
+    NoIdentity,
+    NoReplay,
+    baukit_suite::services::NoSuiteApplier,
+    NoSuiteErasure,
+    NoSuiteErasure,
+    baukit_suite::adapters::peer::ReqwestSuitePeerClient,
+    Arc<InMemoryRateLimitStore>,
+>;
+
 struct NoIdentity;
-#[async_trait]
 impl SuiteIdentitySource for NoIdentity {
     async fn identity(&self, _owner: Uuid) -> Result<SuiteIdentity, SuiteStoreError> {
         Err(SuiteStoreError::NotFound)
@@ -42,7 +62,6 @@ impl SuiteIdentitySource for NoIdentity {
 }
 
 struct NoReplay;
-#[async_trait]
 impl SuiteReplaySource for NoReplay {
     async fn replay_since(
         &self,
@@ -56,34 +75,30 @@ impl SuiteReplaySource for NoReplay {
 
 struct UnavailableStore;
 impl RateLimitStore for UnavailableStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        _key: &'a str,
+    async fn check_and_consume(
+        &self,
+        _key: &str,
         _quota: Quota,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>,
-    > {
-        Box::pin(async {
-            Err(RateLimitStoreError::new(std::io::Error::other(
-                "store unavailable",
-            )))
-        })
+    ) -> Result<RateLimitDecision, RateLimitStoreError> {
+        Err(RateLimitStoreError::new(std::io::Error::other(
+            "store unavailable",
+        )))
     }
 }
 
-fn builder_with(
-    limiter: Arc<dyn RateLimitStore>,
-) -> Result<PostgresSuiteBuilder, Box<dyn std::error::Error>> {
+fn builder_with<L: RateLimitStore + Clone>(
+    limiter: L,
+) -> Result<Builder<L>, Box<dyn std::error::Error>> {
     let pool = PgPool::connect_lazy("postgres://suite:suite@127.0.0.1:1/suite")?;
     let settings = SuiteSettings::new(APP_ID, PEERS, CATALOG, &SuiteConfig::default(), None)?;
     Ok(PostgresSuite::builder(pool, settings, limiter))
 }
 
-fn builder() -> Result<PostgresSuiteBuilder, Box<dyn std::error::Error>> {
+fn builder() -> Result<Builder<Arc<InMemoryRateLimitStore>>, Box<dyn std::error::Error>> {
     builder_with(Arc::new(InMemoryRateLimitStore::default()))
 }
 
-fn suite() -> Result<PostgresSuite, Box<dyn std::error::Error>> {
+fn suite() -> Result<Suite, Box<dyn std::error::Error>> {
     let limit = SuitePublicRateLimit::new()?.with_quota(Quota::new(
         PUBLIC_LIMIT,
         Duration::from_secs(60),

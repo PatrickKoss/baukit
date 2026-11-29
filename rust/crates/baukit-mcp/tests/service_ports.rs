@@ -4,8 +4,8 @@ mod support;
 use std::sync::Arc;
 
 use baukit_mcp::{
-    McpServices, Principal, PromptService, ResourceService, ScopedTool, ToolError, ToolFuture,
-    ToolService, service_schema,
+    McpServices, Principal, PromptService, ResourceService, ScopedTool, ToolError, ToolService,
+    service_schema,
 };
 use serde_json::{Value, json};
 
@@ -14,19 +14,17 @@ impl ToolService for NoTools {
     fn tools(&self) -> Vec<ScopedTool> {
         Vec::new()
     }
-    fn call<'a>(
-        &'a self,
-        _principal: &'a Principal,
-        name: &'a str,
+    async fn call(
+        &self,
+        _principal: &Principal,
+        name: &str,
         _arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        Box::pin(async move {
-            Err(ToolError::new(
-                "unknown_tool",
-                format!("Unknown tool {name}"),
-            ))
-        })
+    ) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            "unknown_tool",
+            format!("Unknown tool {name}"),
+        ))
     }
 }
 

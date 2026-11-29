@@ -22,5 +22,34 @@ class FixtureMiseScopeTests(unittest.TestCase):
         self.assertIn('fixture="$fixture_parent/$flavor/$name"', GATE.read_text())
 
 
+class FixtureTargetDirTests(unittest.TestCase):
+    """Flavors in one run share a target dir, so only the first compiles the baukit crates."""
+
+    def setUp(self):
+        self.code = [
+            line.strip()
+            for line in GATE.read_text().splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        self.loop_start = self.code.index('for flavor in "${flavors[@]}"; do')
+
+    def test_one_target_dir_is_exported_before_the_flavor_loop(self):
+        exports = [i for i, line in enumerate(self.code) if "CARGO_TARGET_DIR=" in line]
+        self.assertEqual(len(exports), 1, exports)
+        self.assertLess(exports[0], self.loop_start)
+        self.assertEqual(
+            self.code[exports[0]],
+            'export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$fixture_parent/target}"',
+        )
+
+    def test_no_backend_cargo_call_picks_its_own_target_dir(self):
+        cargo_calls = [line for line in self.code[self.loop_start :] if line.startswith("cargo ")]
+        self.assertTrue(cargo_calls)
+        for line in cargo_calls:
+            with self.subTest(line=line):
+                self.assertNotIn("--target-dir", line)
+                self.assertNotIn("CARGO_TARGET_DIR", line)
+
+
 if __name__ == "__main__":
     unittest.main()

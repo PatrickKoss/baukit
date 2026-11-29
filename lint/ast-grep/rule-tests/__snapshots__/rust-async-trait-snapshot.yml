@@ -1,0 +1,20 @@
+id: rust-async-trait
+snapshots:
+  "#[async_trait(?Send)]\ntrait Local { async fn run(&self); }\n":
+    labels:
+    - source: "#[async_trait(?Send)]"
+      style: primary
+      start: 0
+      end: 21
+  "#[async_trait::async_trait]\nimpl Store for Pg { async fn load(&self) -> u8 { 1 } }\n":
+    labels:
+    - source: "#[async_trait::async_trait]"
+      style: primary
+      start: 0
+      end: 27
+  "#[async_trait]\ntrait Store { async fn load(&self) -> u8; }\n":
+    labels:
+    - source: "#[async_trait]"
+      style: primary
+      start: 0
+      end: 14

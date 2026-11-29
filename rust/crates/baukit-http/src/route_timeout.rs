@@ -53,8 +53,6 @@ pub struct RouteTimeout<S> {
     timeout: Duration,
 }
 
-type BoxedResponseFuture<E> = Pin<Box<dyn Future<Output = Result<Response, E>> + Send>>;
-
 impl<S> Service<Request> for RouteTimeout<S>
 where
     S: Service<Request, Response = Response>,
@@ -62,7 +60,7 @@ where
 {
     type Response = Response;
     type Error = S::Error;
-    type Future = BoxedResponseFuture<S::Error>;
+    type Future = Pin<Box<dyn Future<Output = Result<Response, S::Error>> + Send>>;
 
     fn poll_ready(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(context)

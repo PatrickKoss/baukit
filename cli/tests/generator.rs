@@ -2941,7 +2941,7 @@ fn generated_agent_guidance_links_agents_md_to_claude_md() -> anyhow::Result<()>
         "<!-- baukit:agent-rules:start -->\n{rules}<!-- baukit:agent-rules:end -->\n"
     )));
     let report = baukit_cli::check::run_check(&baukit_cli::check::CheckRequest {
-        root: root.clone(),
+        root,
         rules: vec!["agent-docs".to_owned()],
         options: baukit_cli::check::CheckOptions::default(),
     })?;
@@ -5235,10 +5235,13 @@ fn remote_mcp_generation_matches_the_golden_tree() -> anyhow::Result<()> {
     assert!(api.contains("mcp_policy("));
     assert!(api.contains("let mcp_services = snapshot_app_mcp::services(item_reads);"));
     let tools = fs::read_to_string(root.join("backend/crates/snapshot-app-mcp/src/lib.rs"))?;
-    assert!(tools.contains("pub fn authentication_policy() -> Arc<dyn AuthenticationPolicy>"));
-    assert!(tools.contains("Arc::new(JwtOnlyPolicy)"));
-    assert!(tools.contains("pub fn services(items: Arc<dyn ItemReadService>) -> McpServices"));
-    assert!(tools.contains("McpServices::new(Arc::new(ItemTools::new(items)))"));
+    assert!(
+        tools.contains("pub fn authentication_policy() -> JwtOnlyPolicy {\n    JwtOnlyPolicy\n}")
+    );
+    assert!(tools.contains(
+        "pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>>"
+    ));
+    assert!(tools.contains("McpServices::new(ItemTools::new(items))"));
     assert_eq!(manifest.openapi.consumers(), ["generated/openapi.d.ts"]);
     doctor(&root)?;
     Ok(())
@@ -5378,7 +5381,7 @@ fn doctor_reports_each_missing_remote_mcp_connection() -> anyhow::Result<()> {
         ),
         (
             "backend/crates/remote-mcp/src/lib.rs",
-            "Self::definitions()",
+            "        tool_definitions()\n",
             "tool registration and scope enforcement",
         ),
         (
@@ -5422,8 +5425,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/crates/product-tools-mcp/src/lib.rs",
-            "pub fn services(",
-            "pub fn product_services(",
+            "pub fn services<",
+            "pub fn product_services<",
         ),
         (
             "backend/crates/product-tools-bin/src/compose.rs",
@@ -5431,11 +5434,30 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
             "product_tools_mcp::product_services(",
         ),
         (
-            "backend/crates/product-tools-mcp/src/bin/mcp-tools.rs",
-            "ItemTools",
-            "ProductTools",
+            "backend/crates/product-tools-mcp/src/lib.rs",
+            "tool_definitions",
+            "product_tool_definitions",
         ),
-        ("backend/tests/tool_drift.rs", "ItemTools", "ProductTools"),
+        (
+            "backend/crates/product-tools-mcp/src/lib.rs",
+            "tools_schema",
+            "product_tools_schema",
+        ),
+        (
+            "backend/tests/tool_drift.rs",
+            "tools_schema",
+            "product_tools_schema",
+        ),
+        (
+            "backend/crates/product-tools-mcp/src/bin/mcp-tools.rs",
+            "tools_schema",
+            "product_tools_schema",
+        ),
+        (
+            "backend/tests/tool_drift.rs",
+            "tool_definitions",
+            "product_tool_definitions",
+        ),
     ] {
         let path = root.join(relative);
         let source = fs::read_to_string(&path)?;
@@ -5744,9 +5766,11 @@ fn move_tool_definitions_into_module(root: &Path) -> anyhow::Result<()> {
         "#[cfg(test)] mod tests {{ fn unrelated() {{}} }}\n{}",
         fs::read_to_string(mcp.join("lib.rs"))?
     );
-    let start = source.find("impl ItemTools {").expect("definitions start");
+    let start = source
+        .find("pub fn tools_schema()")
+        .expect("definitions start");
     let end = source
-        .find("impl ToolService for ItemTools")
+        .find("impl<S: ItemReadService> ToolService for ItemTools")
         .expect("definitions end");
     fs::write(
         mcp.join("definitions.rs"),
@@ -5806,7 +5830,7 @@ fn assert_each_missing_mcp_wiring_is_reported(root: &Path) -> anyhow::Result<()>
         ),
         (
             "backend/crates/redemut-shaped-mcp/src/lib.rs",
-            "impl ToolService for",
+            "> ToolService for",
             "tool registration",
         ),
         (
@@ -6060,9 +6084,9 @@ use std::sync::Arc;
 
 pub async fn router(
     config: baukit_mcp::McpConfig,
-    verifier: Arc<dyn baukit_auth::IdentityVerifier>,
+    verifier: impl baukit_auth::IdentityVerifier,
     services: baukit_mcp::McpServices,
-    store: Arc<dyn baukit_ratelimit::RateLimitStore>,
+    store: impl baukit_ratelimit::RateLimitStore,
     policy: Arc<dyn baukit_mcp::AuthenticationPolicy>,
 ) -> Result<axum::Router, baukit_mcp::McpConfigError> {
     if !config.enabled {
@@ -6116,9 +6140,11 @@ fn doctor_follows_mcp_definitions_and_configuration_from_library_entry_points() 
     let root = generate_new(&local)?;
     let mcp = root.join("backend/crates/module-mcp-mcp/src");
     let library = fs::read_to_string(mcp.join("lib.rs"))?;
-    let start = library.find("impl ItemTools {").expect("tool definitions");
+    let start = library
+        .find("pub fn tools_schema()")
+        .expect("tool definitions");
     let end = library
-        .find("impl ToolService for ItemTools")
+        .find("impl<S: ItemReadService> ToolService for ItemTools")
         .expect("tool service");
     fs::write(
         mcp.join("definitions.rs"),

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     DeviceRegistry, DeviceToken, PushDeliveryStatus, PushError, PushOutcome, PushReceiptSource,
-    PushStoreError, PushStoreFuture, PushTicketId,
+    PushStoreError, PushTicketId,
 };
 
 /// How long a recorded ticket waits before its first poll, and between polls.
@@ -41,7 +41,7 @@ pub struct PendingReceipt {
 /// the tickets it returns to a later due instant, so concurrent pollers take
 /// disjoint batches and a ticket that stays unsettled goes to the back of the
 /// queue instead of blocking newer ones.
-pub trait PendingReceiptStore: Send + Sync {
+pub trait PendingReceiptStore: Send + Sync + 'static {
     /// Records tickets first due at `due_at`; returns how many were new.
     ///
     /// A ticket that is already recorded is left unchanged.
@@ -49,7 +49,7 @@ pub trait PendingReceiptStore: Send + Sync {
         &self,
         receipts: Vec<PendingReceipt>,
         due_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Takes up to `limit` tickets due at or before `now`, oldest due first,
     /// and makes them due again at `retry_at`.
@@ -58,13 +58,13 @@ pub trait PendingReceiptStore: Send + Sync {
         now: Timestamp,
         retry_at: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<Vec<PendingReceipt>, PushStoreError>>;
+    ) -> impl Future<Output = Result<Vec<PendingReceipt>, PushStoreError>> + Send;
 
     /// Deletes tickets whose receipts settled; returns how many went.
     fn delete(
         &self,
         tickets: Vec<PushTicketId>,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Deletes up to `limit` tickets sent before `sent_before`; returns how many went.
     ///
@@ -74,10 +74,13 @@ pub trait PendingReceiptStore: Send + Sync {
         &self,
         sent_before: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Deletes every ticket of one owner; returns how many went.
-    fn erase_owner(&self, owner_id: Uuid) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    fn erase_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Records every [`PushDeliveryStatus::Accepted`] outcome of one send to `owner_id`.
     ///
@@ -90,12 +93,14 @@ pub trait PendingReceiptStore: Send + Sync {
         owner_id: Uuid,
         outcomes: &[PushOutcome],
         sent_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let receipts = accepted_receipts(owner_id, outcomes, sent_at);
-        if receipts.is_empty() {
-            return Box::pin(std::future::ready(Ok(0)));
+        async move {
+            if receipts.is_empty() {
+                return Ok(0);
+            }
+            self.record(receipts, sent_at + RECEIPT_POLL_DELAY).await
         }
-        self.record(receipts, sent_at + RECEIPT_POLL_DELAY)
     }
 }
 
@@ -148,8 +153,8 @@ pub enum ReceiptPollError {
 ///
 /// Takes up to `limit` due tickets, fetches their receipts, invalidates every
 /// `DeviceNotRegistered` token with the `sent_at` of its own send, and deletes
-/// the settled tickets. Tickets without a receipt yet stay recorded for a
-/// later run. Invalidation runs before deletion, so a failure in between
+/// the settled tickets, then counts them in `push_receipts_total`. Tickets
+/// without a receipt yet stay recorded for a later run. Invalidation runs before deletion, so a failure in between
 /// repeats the invalidation on the next run, which removes nothing new.
 ///
 /// # Errors
@@ -181,10 +186,12 @@ where
 
     let mut dead_by_send = BTreeMap::<Timestamp, Vec<DeviceToken>>::new();
     let mut settled = Vec::new();
+    let mut settled_receipts = Vec::new();
     for pending_receipt in due {
         let Some(receipt) = receipts.get(&pending_receipt.ticket) else {
             continue;
         };
+        settled_receipts.push(receipt);
         if receipt.is_token_dead() {
             dead_by_send
                 .entry(pending_receipt.sent_at)
@@ -205,6 +212,7 @@ where
     } else {
         pending.delete(settled).await?
     };
+    crate::metrics::record_receipts(settled_receipts);
     Ok(ReceiptPoll {
         taken,
         settled,
@@ -259,6 +267,77 @@ mod tests {
             .collect::<Vec<_>>();
         tokens.sort();
         tokens
+    }
+
+    #[tokio::test]
+    async fn settled_receipts_are_counted_by_outcome() -> TestResult {
+        use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        let sender = FakePushSender::new();
+        let pending = MemoryPendingReceiptStore::new();
+        let registry = MemoryDeviceRegistry::new();
+        let owner = Uuid::now_v7();
+        let names = ["fine", "refused", "slow"];
+        for name in names {
+            register(&registry, owner, name, 0).await;
+            sender.accept_without_receipt(token(name)).await;
+        }
+        let sent_at = at(1);
+        let outcomes = sender
+            .send(
+                names
+                    .iter()
+                    .map(|name| PushMessage::new(token(name), "t", "b"))
+                    .collect(),
+            )
+            .await?;
+        pending.record_accepted(owner, &outcomes, sent_at).await?;
+        sender
+            .settle_receipt(token("fine"), PushReceipt::Delivered)
+            .await;
+        sender
+            .settle_receipt(
+                token("refused"),
+                PushReceipt::Rejected(PushRejection::Other("MessageTooBig".into())),
+            )
+            .await;
+
+        poll_pending_receipts(
+            &sender,
+            &pending,
+            &registry,
+            sent_at + RECEIPT_POLL_DELAY,
+            LIMIT,
+        )
+        .await?;
+
+        let mut counts = Vec::new();
+        for (key, _, _, value) in snapshotter.snapshot().into_vec() {
+            if key.key().name() != crate::PUSH_RECEIPTS_TOTAL {
+                continue;
+            }
+            let outcome = key
+                .key()
+                .labels()
+                .find(|label| label.key() == "outcome")
+                .map(|label| label.value().to_owned());
+            let DebugValue::Counter(count) = value else {
+                return Err("not a counter".into());
+            };
+            counts.push((outcome, count));
+        }
+        counts.sort();
+        assert_eq!(
+            counts,
+            [
+                (Some("delivered".to_owned()), 1),
+                (Some("rejected".to_owned()), 1),
+            ]
+        );
+        Ok(())
     }
 
     #[tokio::test]

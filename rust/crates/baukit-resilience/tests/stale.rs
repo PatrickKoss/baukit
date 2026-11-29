@@ -17,8 +17,11 @@ const COOLDOWN: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Down;
 
-fn cache(clock: &Arc<ManualClock>) -> StaleCache<u32> {
-    StaleCache::with_clock(StalePolicy::new(FRESH, STALE, COOLDOWN), clock.clone())
+fn cache(clock: &Arc<ManualClock>) -> StaleCache<u32, Arc<ManualClock>> {
+    StaleCache::with_clock(
+        StalePolicy::new(FRESH, STALE, COOLDOWN),
+        Arc::<ManualClock>::clone(clock),
+    )
 }
 
 fn read(value: u32, freshness: Freshness) -> Result<CacheRead<u32>, StaleCacheError<Down>> {
@@ -212,7 +215,11 @@ async fn concurrent_readers_of_an_empty_cache_trigger_one_fetch() {
     let release = Arc::new(Notify::new());
     let mut readers = tokio::task::JoinSet::new();
     for _ in 0..READERS {
-        let (cache, source, release) = (cache.clone(), source.clone(), release.clone());
+        let (cache, source, release) = (
+            Arc::clone(&cache),
+            Arc::clone(&source),
+            Arc::clone(&release),
+        );
         readers.spawn(async move {
             cache
                 .get_or_refresh(|| async move {
@@ -250,10 +257,10 @@ async fn readers_of_a_stale_value_do_not_wait_for_the_refresh() {
     let started = Arc::new(Notify::new());
     let refresher = {
         let (cache, source, release, started) = (
-            cache.clone(),
-            source.clone(),
-            release.clone(),
-            started.clone(),
+            Arc::clone(&cache),
+            Arc::clone(&source),
+            Arc::clone(&release),
+            Arc::clone(&started),
         );
         tokio::spawn(async move {
             cache

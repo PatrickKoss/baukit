@@ -186,7 +186,7 @@ impl Registries {
 
     async fn snapshot(
         &self,
-        registry: &dyn DeviceRegistry,
+        registry: &impl DeviceRegistry,
     ) -> Result<Vec<Vec<RegisteredDevice>>, TestError> {
         let mut devices = Vec::with_capacity(self.owners.len());
         for owner_id in &self.owners {
@@ -197,7 +197,7 @@ impl Registries {
 
     async fn apply(
         &self,
-        registry: &dyn DeviceRegistry,
+        registry: &impl DeviceRegistry,
         action: &Action,
         step: i64,
     ) -> Result<String, TestError> {

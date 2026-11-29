@@ -605,10 +605,14 @@ PL6; FX3, FX4; REL1-REL3.
 ## Open questions
 
 - D3 numbers are guesses until FX4 runs against a real product. Revisit after the first load smoke.
-- Whether `LISTEN/NOTIFY` (WK9) survives the PgBouncer transaction mode in PL4. If not, the worker keeps a
-  direct connection for the listener only.
-- Whether Tokio runtime metrics (IN7) need `tokio_unstable` at the pinned tokio. If they do, drop them
-  rather than add a cfg flag to every product.
+  2026-11-29: still open. The FX4 smoke loads the generated API's admission layer and calls no
+  outbound destination, so no run has opened, probed or closed a `BreakerPolicy` breaker. The
+  numbers stay until a product's egress logs show breaker transitions.
+- Answered 2026-11-29: `LISTEN/NOTIFY` (WK9) does not survive PgBouncer transaction mode (PL4). The
+  worker keeps a direct connection for the listener only, through `database.listen_url`. See the log
+  entry of that date.
+- Answered 2026-11-29: the Tokio runtime metrics (IN7) do not need `tokio_unstable` at the pinned
+  tokio 1.54.1, so they stay. See the log entry of that date.
 
 ## Log
 
@@ -1061,3 +1065,38 @@ case under `deploy/platform/e2e/tests`). Nothing implemented yet.
   child's `create` queued behind them. The test now fails at once with the exit status when the child
   dies, and its 600 s startup limit only guards against a hang. When the parent gives up before it knows
   the id, it removes the child's containers by their pid label. The rust lane re-run on 03dec558 passed.
+
+### 2026-11-29
+
+- IN7 open question: the `tokio_runtime_*` gauges need no `tokio_unstable` at tokio 1.54.1, the version
+  in `rust/Cargo.lock`. `baukit-telemetry/src/process.rs` reads `num_workers`, `num_alive_tasks`,
+  `global_queue_depth` and `worker_total_busy_duration`. In tokio's `src/runtime/metrics/runtime.rs` the
+  first three sit outside every cfg macro, and `worker_total_busy_duration` sits in `cfg_64bit_metrics!`,
+  which needs `target_has_atomic = "64"`, not `tokio_unstable`. `process.rs` already gates the busy gauge
+  on that atomic cfg. `cfg_unstable_metrics!` starts after them. `records_stable_tokio_runtime_metrics`
+  passes with no `RUSTFLAGS` and no cfg in any `.cargo/config.toml`. The gauges stay.
+- WK9 open question: baukit-jobs does use `LISTEN`. `spawn_enqueue_listener` (`store/listener.rs`) holds
+  a `PgListener` on `job_enqueued`, and enqueue and requeue send `pg_notify` in their transaction.
+  `baukit-jobs/tests/postgres_pgbouncer.rs` starts PostgreSQL and the PL4 image
+  (`ghcr.io/cloudnative-pg/pgbouncer:1.26.1`, same digest as `pooler.yaml`) in `pool_mode = transaction`.
+  A listener through PgBouncer and a direct one both `LISTEN`, then a `NOTIFY` goes out on each path.
+  The direct listener gets it and the pooled one times out after 3 s (`Err(Elapsed(()))`). PgBouncer
+  returns the server connection to the pool after the `LISTEN` statement, so the notification lands on
+  a connection no client owns. The second test runs a worker that claims through PgBouncer with the
+  listener on a direct pool, and the enqueue reaches the handler in under 500 ms. `DatabaseConfig` gains
+  `listen_url` and `listener_config()` (one connection, falls back to `url`), and upgrade step 2 for
+  0.34 says how to wire it.
+- v034-hetzner. Tuning the e2e load numbers against the recorded runs:
+  - The api-disruption logs with counts are `e2e-traefik-020037.log` (local, a53af305), `ci-e2e.log`
+    (hosted, 59966a21) and `e2e-fail.log` (hosted, 30d0da7e). The full-gate and affected logs keep only
+    `PASS: chainsaw/api-disruption`, and the `.ci-gate/platform-e2e` artifacts hold no run of the suite.
+  - The pod kill shed 0 requests in all three runs (263, 91 and 224 OK). The fastest loader ran 567
+    requests in 90 s, 6.3 a second, so the 2.5 s endpoint window costs about 8 requests from the
+    killed half. `kill_shed_budget` drops from 20 to 12, 8 plus half again.
+  - The 90 s and 45 s load windows stay. Each step lasts warm-up plus the full window, and no log
+    records when the helm rollout, the Traefik rollout or the replacement pod finished inside it, so
+    there is no observed disruption length to tighten to. The hosted run on 59966a21 got only 91 OK
+    requests in the 45 s kill window (2 a second) and failed `min_ok` 100. That points to a longer
+    window on slow runners, not a shorter one; it passed on 30d0da7e with 224.
+  - D3 stays open, see Open questions.
+

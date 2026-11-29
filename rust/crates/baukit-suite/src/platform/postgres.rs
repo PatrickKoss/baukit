@@ -1,5 +1,4 @@
 use super::*;
-use async_trait::async_trait;
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
 
@@ -31,13 +30,12 @@ impl PostgresPlatformInbox {
             .bind(cutoff.to_sqlx()).bind(i64::from(batch)).execute(&self.pool).await.map_err(storage)?.rows_affected())
     }
 }
-#[async_trait]
 impl PlatformInbox for PostgresPlatformInbox {
-    async fn receive(
+    async fn receive<H: PlatformEventHandler>(
         &self,
         event: &PlatformEvent,
         body_hash: [u8; 32],
-        handler: &dyn PlatformEventHandler,
+        handler: &H,
     ) -> Result<ReceiptOutcome, PlatformError> {
         // Avoid network work for completed receipts, releasing the connection
         // before prepare. The transactional insert below resolves concurrent claims.
@@ -60,7 +58,6 @@ impl PlatformInbox for PostgresPlatformInbox {
         } else {
             None
         };
-        let handler = prepared.as_deref().unwrap_or(handler);
         let mut tx = self.pool.begin().await.map_err(storage)?;
         let inserted = sqlx::query("INSERT INTO platform_inbound_receipts(event_id,body_hash) VALUES($1,$2) ON CONFLICT DO NOTHING")
             .bind(&event.envelope().event_id).bind(body_hash.as_slice())
@@ -81,7 +78,7 @@ impl PlatformInbox for PostgresPlatformInbox {
         }
         if known {
             let mut context = EventContext::with_postgres(&mut tx);
-            handler.handle(event, &mut context).await?;
+            handle_prepared(handler, prepared.as_ref(), event, &mut context).await?;
         }
         tx.commit().await.map_err(storage)?;
         Ok(ReceiptOutcome::Applied)
@@ -152,7 +149,6 @@ impl SnapshotRow {
         })
     }
 }
-#[async_trait]
 impl EntitlementCache for PostgresEntitlementCache {
     async fn get(
         &self,

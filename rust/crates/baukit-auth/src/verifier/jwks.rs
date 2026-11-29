@@ -442,7 +442,7 @@ impl Jwk {
     fn verify_ec(
         &self,
         curve: &str,
-        algorithm: &'static dyn signature::VerificationAlgorithm,
+        algorithm: &'static signature::EcdsaVerificationAlgorithm,
         message: &[u8],
         token_signature: &[u8],
     ) -> Result<(), VerificationError> {

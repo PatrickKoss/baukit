@@ -4,18 +4,17 @@ use std::{
     sync::Arc,
 };
 
-use baukit_erasure::ErasureState;
-use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler, NewJob, PostgresJobStore,
-};
+use baukit_erasure::{ErasureState, IdentityAccountDeleter};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, NewJob, PostgresJobStore};
 use jiff::{RoundMode, SignedDuration, Timestamp, TimestampRound, Unit};
 use serde::Deserialize;
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    DataSubjectError, DataSubjectProduct, ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE,
-    LocalSubject, PostgresDataSubjectStore, store::load_for_execution,
+    DataSubjectError, DataSubjectExportProduct, DataSubjectProduct, ERASURE_JOB_TYPE,
+    EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE, LocalSubject, NoExport, PostgresDataSubjectStore,
+    store::load_for_execution,
 };
 use crate::{
     CONTRACT_VERSION, OperationKind, OperationResource, OperationStatus, RECEIPT_TYPE,
@@ -39,15 +38,30 @@ struct FinalizationPayload {
 
 /// Lease-aware erasure, export and identity-completion worker.
 /// Register with the product's `baukit_jobs::WorkerRunner`.
-#[derive(Clone)]
-pub struct DataSubjectHandler {
-    store: PostgresDataSubjectStore,
-    product: Arc<dyn DataSubjectProduct>,
+///
+/// `P` is the product adapter, `D` and `X` the deleter and export product of the store.
+pub struct DataSubjectHandler<P, D, X = NoExport> {
+    store: PostgresDataSubjectStore<D, X>,
+    product: Arc<P>,
 }
 
-impl DataSubjectHandler {
+impl<P, D, X> Clone for DataSubjectHandler<P, D, X> {
+    fn clone(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            product: Arc::clone(&self.product),
+        }
+    }
+}
+
+impl<P, D, X> DataSubjectHandler<P, D, X>
+where
+    P: DataSubjectProduct,
+    D: IdentityAccountDeleter,
+    X: DataSubjectExportProduct,
+{
     /// Uses the same store and product adapter as the authenticated router.
-    pub fn new(store: PostgresDataSubjectStore, product: Arc<dyn DataSubjectProduct>) -> Self {
+    pub fn new(store: PostgresDataSubjectStore<D, X>, product: Arc<P>) -> Self {
         Self { store, product }
     }
 
@@ -360,41 +374,42 @@ fn result_status(not_found: bool, operation: &OperationResource) -> OperationSta
     }
 }
 
-impl JobHandler for DataSubjectHandler {
+impl<P, D, X> JobHandler for DataSubjectHandler<P, D, X>
+where
+    P: DataSubjectProduct,
+    D: IdentityAccountDeleter,
+    X: DataSubjectExportProduct,
+{
     fn job_types(&self) -> &'static [&'static str] {
         &[ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE]
     }
 
-    fn handle<'a>(
-        &'a self,
-        job: &'a ClaimedJob,
+    async fn handle(
+        &self,
+        job: &ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
-        Box::pin(async move {
-            let (id, subjects, check_count) = match job.job_type.as_str() {
-                ERASURE_JOB_TYPE | EXPORT_JOB_TYPE => {
-                    let payload: ExecutionPayload = serde_json::from_value(job.payload.clone())
-                        .map_err(|_| {
-                            JobError::permanent("invalid data subject execution payload")
-                        })?;
-                    (payload.operation_id, Some(payload.subjects), 0)
-                }
-                FINALIZATION_JOB_TYPE => {
-                    let payload: FinalizationPayload = serde_json::from_value(job.payload.clone())
-                        .map_err(|_| {
-                            JobError::permanent("invalid data subject finalization payload")
-                        })?;
-                    (
-                        payload.operation_id,
-                        None,
-                        payload.check_count.saturating_add(1),
-                    )
-                }
-                _ => return Err(JobError::permanent("invalid data subject job kind")),
-            };
-            self.execute(job, &cancellation, id, subjects, check_count)
-                .await
-                .map_err(|_| JobError::retryable("data subject execution unavailable"))
-        })
+    ) -> Result<(), JobError> {
+        let (id, subjects, check_count) = match job.job_type.as_str() {
+            ERASURE_JOB_TYPE | EXPORT_JOB_TYPE => {
+                let payload: ExecutionPayload = serde_json::from_value(job.payload.clone())
+                    .map_err(|_| JobError::permanent("invalid data subject execution payload"))?;
+                (payload.operation_id, Some(payload.subjects), 0)
+            }
+            FINALIZATION_JOB_TYPE => {
+                let payload: FinalizationPayload = serde_json::from_value(job.payload.clone())
+                    .map_err(|_| {
+                        JobError::permanent("invalid data subject finalization payload")
+                    })?;
+                (
+                    payload.operation_id,
+                    None,
+                    payload.check_count.saturating_add(1),
+                )
+            }
+            _ => return Err(JobError::permanent("invalid data subject job kind")),
+        };
+        self.execute(job, &cancellation, id, subjects, check_count)
+            .await
+            .map_err(|_| JobError::retryable("data subject execution unavailable"))
     }
 }

@@ -1,5 +1,6 @@
 //! The clock port.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Source of the current monotonic time.
@@ -15,6 +16,12 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
+    }
+}
+
+impl<C: Clock + ?Sized> Clock for Arc<C> {
+    fn now(&self) -> Instant {
+        (**self).now()
     }
 }
 

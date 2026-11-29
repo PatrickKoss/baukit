@@ -267,7 +267,7 @@ importers:
   packages/api-runtime:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
       openapi-fetch:
         specifier: ^0.17.0
@@ -282,11 +282,14 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      whatwg-fetch:
+        specifier: 3.6.20
+        version: 3.6.20
 
   packages/auth-native:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
     devDependencies:
       '@clerk/expo':
@@ -314,7 +317,7 @@ importers:
   packages/auth-node:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
     devDependencies:
       '@playwright/test':
@@ -333,7 +336,7 @@ importers:
   packages/auth-web:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
       jose:
         specifier: 6.2.12
@@ -373,7 +376,7 @@ importers:
   packages/data-contracts:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
       fast-check:
         specifier: 'catalog:'
@@ -606,7 +609,7 @@ importers:
   packages/purchases-core:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
     devDependencies:
       '@testing-library/react':
@@ -664,7 +667,7 @@ importers:
   packages/suite-client:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
       '@noble/curves':
         specifier: 1.9.7
@@ -725,7 +728,7 @@ importers:
   packages/ui-tokens:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.33.0
+        specifier: ^0.34.0
         version: link:../type-guards
     devDependencies:
       '@types/estree':

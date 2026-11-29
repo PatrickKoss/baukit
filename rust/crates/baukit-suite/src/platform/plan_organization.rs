@@ -1,4 +1,3 @@
-use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -91,22 +90,37 @@ impl From<OrganizationEntitlement> for FeatureGrant {
 
 /// The hub reads behind organization subjects: the summary for the grant and
 /// the subject's organizations for membership.
-#[async_trait]
 pub trait OrganizationGrants: OrganizationDirectory {
-    async fn subject_organizations(
+    fn subject_organizations(
         &self,
         suite_subject: &str,
         cursor: Option<&str>,
-    ) -> Result<SubjectOrganizationPage, OrganizationError>;
+    ) -> impl Future<Output = Result<SubjectOrganizationPage, OrganizationError>> + Send;
 }
-#[async_trait]
-impl OrganizationGrants for HubOrganizations {
+impl<K: baukit_resilience::Clock + 'static> OrganizationGrants for HubOrganizations<K> {
     async fn subject_organizations(
         &self,
         suite_subject: &str,
         cursor: Option<&str>,
     ) -> Result<SubjectOrganizationPage, OrganizationError> {
         self.organizations_for_subject(suite_subject, cursor).await
+    }
+}
+
+/// The grants of a `HubAccountPlan` without organization support, which never reads them.
+pub enum NoOrganizationGrants {}
+impl OrganizationDirectory for NoOrganizationGrants {
+    async fn summary(&self, _: Uuid) -> Result<OrganizationSummary, OrganizationError> {
+        match *self {}
+    }
+}
+impl OrganizationGrants for NoOrganizationGrants {
+    async fn subject_organizations(
+        &self,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<SubjectOrganizationPage, OrganizationError> {
+        match *self {}
     }
 }
 
@@ -138,19 +152,17 @@ impl OrganizationRole {
 
 /// A product-supplied answer to "may this subject act for this organization",
 /// used by `StandaloneAccountPlan`, which has no hub directory.
-#[async_trait]
-pub trait OrganizationMembership: Send + Sync {
-    async fn role(
+pub trait OrganizationMembership: Send + Sync + 'static {
+    fn role(
         &self,
         organization_id: Uuid,
         suite_subject: &str,
-    ) -> Result<Option<OrganizationRole>, PlanError>;
+    ) -> impl Future<Output = Result<Option<OrganizationRole>, PlanError>> + Send;
 }
 
 /// Standalone membership for a product without organizations: nobody is a member.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoOrganizationMembers;
-#[async_trait]
 impl OrganizationMembership for NoOrganizationMembers {
     async fn role(&self, _: Uuid, _: &str) -> Result<Option<OrganizationRole>, PlanError> {
         Ok(None)
@@ -181,20 +193,15 @@ impl MemberCache {
 
 /// Organization grants and memberships for `HubAccountPlan`, cached for
 /// `ORGANIZATION_CACHE_TTL_SECONDS`.
-pub(crate) struct HubOrganizationPlans {
+pub(crate) struct HubOrganizationPlans<G, C, K> {
     product_id: String,
-    grants: Arc<dyn OrganizationGrants>,
-    cache: Arc<dyn EntitlementCache>,
-    clock: Arc<dyn PlatformClock>,
+    grants: Arc<G>,
+    cache: Arc<C>,
+    clock: Arc<K>,
     members: Mutex<MemberCache>,
 }
-impl HubOrganizationPlans {
-    pub(crate) fn new(
-        product_id: String,
-        grants: Arc<dyn OrganizationGrants>,
-        cache: Arc<dyn EntitlementCache>,
-        clock: Arc<dyn PlatformClock>,
-    ) -> Self {
+impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizationPlans<G, C, K> {
+    pub(crate) fn new(product_id: String, grants: Arc<G>, cache: Arc<C>, clock: Arc<K>) -> Self {
         Self {
             product_id,
             grants,
@@ -204,8 +211,17 @@ impl HubOrganizationPlans {
         }
     }
 
-    pub(crate) fn set_clock(&mut self, clock: Arc<dyn PlatformClock>) {
-        self.clock = clock;
+    pub(crate) fn with_clock<N: PlatformClock>(
+        self,
+        clock: Arc<N>,
+    ) -> HubOrganizationPlans<G, C, N> {
+        HubOrganizationPlans {
+            product_id: self.product_id,
+            grants: self.grants,
+            cache: self.cache,
+            clock,
+            members: self.members,
+        }
     }
 
     fn now(&self) -> i64 {
@@ -385,12 +401,12 @@ pub(crate) fn organization_entitlement(
 /// Evicts cached memberships and organization grants when the hub reports a
 /// change, then passes every event to `next`. Without it a removed member keeps
 /// access until `ORGANIZATION_CACHE_TTL_SECONDS` pass.
-pub struct MembershipEvictionHandler {
-    plan: Arc<dyn AccountPlan>,
-    next: Arc<dyn PlatformEventHandler>,
+pub struct MembershipEvictionHandler<P, N> {
+    plan: Arc<P>,
+    next: Arc<N>,
 }
-impl MembershipEvictionHandler {
-    pub fn new(plan: Arc<dyn AccountPlan>, next: Arc<dyn PlatformEventHandler>) -> Self {
+impl<P: AccountPlan, N: PlatformEventHandler> MembershipEvictionHandler<P, N> {
+    pub fn new(plan: Arc<P>, next: Arc<N>) -> Self {
         Self { plan, next }
     }
 
@@ -417,19 +433,18 @@ impl MembershipEvictionHandler {
         Ok(())
     }
 }
-#[async_trait]
-impl PlatformEventHandler for MembershipEvictionHandler {
-    async fn prepare(
-        &self,
-        event: &PlatformEvent,
-    ) -> Result<Option<Arc<dyn PlatformEventHandler>>, PlatformError> {
+impl<P: AccountPlan, N: PlatformEventHandler> PlatformEventHandler
+    for MembershipEvictionHandler<P, N>
+{
+    type Prepared = N::Prepared;
+    async fn prepare(&self, event: &PlatformEvent) -> Result<Option<N::Prepared>, PlatformError> {
         self.prepare_at(event, SystemPlatformClock.now()).await
     }
     async fn prepare_at(
         &self,
         event: &PlatformEvent,
         now: jiff::Timestamp,
-    ) -> Result<Option<Arc<dyn PlatformEventHandler>>, PlatformError> {
+    ) -> Result<Option<N::Prepared>, PlatformError> {
         self.evict(event).await?;
         self.next.prepare_at(event, now).await
     }

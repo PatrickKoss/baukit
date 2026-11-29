@@ -4,19 +4,19 @@ use crate::{
     ports::*,
     services::{SuiteDeliveryRunner, SuiteServiceError},
 };
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 use jiff::Timestamp;
 
 use std::sync::Arc;
-pub struct SuiteJobHandler {
-    service: Arc<dyn SuiteDeliveryRunner>,
+pub struct SuiteJobHandler<D> {
+    service: Arc<D>,
 }
-impl SuiteJobHandler {
-    pub fn new(service: Arc<dyn SuiteDeliveryRunner>) -> Self {
+impl<D: SuiteDeliveryRunner> SuiteJobHandler<D> {
+    pub fn new(service: Arc<D>) -> Self {
         Self { service }
     }
 }
-impl JobHandler for SuiteJobHandler {
+impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
     fn job_types(&self) -> &'static [&'static str] {
         &SUITE_JOB_TYPES
     }
@@ -24,7 +24,7 @@ impl JobHandler for SuiteJobHandler {
         &'a self,
         job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             let result = async {
                 let action = match job.job_type.as_str() {
@@ -118,15 +118,15 @@ fn service_job_error(error: &SuiteServiceError) -> JobError {
 ///
 /// `Store(InvalidData)` when the hourly interval or the next slot cannot be computed. Cleanup
 /// failures do not end the loop.
-pub async fn run_hourly_cleanup(
-    service: Arc<dyn SuiteDeliveryRunner>,
+pub async fn run_hourly_cleanup<D: SuiteDeliveryRunner>(
+    service: Arc<D>,
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), SuiteServiceError> {
     run_hourly_cleanup_with_clock(service, shutdown, jiff::Timestamp::now).await
 }
 
-async fn run_hourly_cleanup_with_clock(
-    service: Arc<dyn SuiteDeliveryRunner>,
+async fn run_hourly_cleanup_with_clock<D: SuiteDeliveryRunner>(
+    service: Arc<D>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
     now: impl Fn() -> jiff::Timestamp,
 ) -> Result<(), SuiteServiceError> {
@@ -205,7 +205,7 @@ mod tests {
         ) -> metrics::Counter {
             assert_eq!(key.name(), "suite_cleanup_failures_total");
             assert_eq!(key.labels().count(), 0);
-            metrics::Counter::from_arc(self.0.clone())
+            metrics::Counter::from_arc(Arc::clone(&self.0))
         }
         fn register_gauge(
             &self,
@@ -223,7 +223,6 @@ mod tests {
         }
     }
     struct CleanupRunner(std::sync::atomic::AtomicUsize);
-    #[async_trait::async_trait]
     impl SuiteDeliveryRunner for CleanupRunner {
         async fn deliver(
             &self,
@@ -253,14 +252,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn cleanup_survives_storage_failure_and_retries_at_the_next_boundary() {
         let failures = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let recorder = CleanupMetrics(failures.clone());
+        let recorder = CleanupMetrics(Arc::clone(&failures));
         let _guard = metrics::set_default_local_recorder(&recorder);
         let service = Arc::new(CleanupRunner(std::sync::atomic::AtomicUsize::new(0)));
         let (sender, receiver) = tokio::sync::watch::channel(false);
         let started = tokio::time::Instant::now();
         let anchor: jiff::Timestamp = "2026-10-08T12:30:00Z".parse().expect("time");
         let task = tokio::spawn(run_hourly_cleanup_with_clock(
-            service.clone(),
+            Arc::<CleanupRunner>::clone(&service),
             receiver,
             move || anchor + SignedDuration::try_from(started.elapsed()).expect("elapsed"),
         ));
@@ -287,12 +286,15 @@ mod tests {
     async fn cleanup_stops_on_shutdown_or_channel_close_without_accessing_storage() {
         let service = Arc::new(CleanupRunner(std::sync::atomic::AtomicUsize::new(0)));
         let (sender, receiver) = tokio::sync::watch::channel(true);
-        run_hourly_cleanup(service.clone(), receiver)
+        run_hourly_cleanup(Arc::<CleanupRunner>::clone(&service), receiver)
             .await
             .expect("already shut down");
         drop(sender);
         let (sender, receiver) = tokio::sync::watch::channel(false);
-        let task = tokio::spawn(run_hourly_cleanup(service.clone(), receiver));
+        let task = tokio::spawn(run_hourly_cleanup(
+            Arc::<CleanupRunner>::clone(&service),
+            receiver,
+        ));
         tokio::task::yield_now().await;
         drop(sender);
         task.await.expect("task").expect("closed channel");

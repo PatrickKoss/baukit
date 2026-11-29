@@ -68,12 +68,12 @@ pub use model::{
 };
 pub use recurring::{FixedUtcInterval, FixedUtcIntervalError, FixedUtcJitter, FixedUtcSlot};
 pub use recurring_job::{RecurringJob, RecurringJobError};
-pub use runner::{JobCancellation, JobFuture, JobHandler, StoreHealth, WorkerConfig, WorkerRunner};
+pub use runner::{JobCancellation, JobHandler, StoreHealth, WorkerConfig, WorkerRunner};
 #[doc(hidden)]
 pub use store::CLAIM_CANDIDATE_SQL;
 pub use store::{
     JOB_ENQUEUED_CHANNEL, JobStore, MAX_REQUEUE_BATCH_SIZE, MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE,
-    PostgresJobStore, StoreFuture, spawn_enqueue_listener,
+    PostgresJobStore, spawn_enqueue_listener,
 };
 pub use wakeup::JobWakeup;
 

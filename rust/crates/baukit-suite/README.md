@@ -67,9 +67,9 @@ Use `runtime` with a product-owned `SuitePeerClient` to omit the supplied delive
 
 ```toml
 # Domain and ports crates:
-baukit-suite = { version = "0.33", default-features = false }
+baukit-suite = { version = "0.34", default-features = false }
 # Product adapter crate:
-baukit-suite = { version = "0.33", features = ["http", "jobs", "delivery"] }
+baukit-suite = { version = "0.34", features = ["http", "jobs", "delivery"] }
 ```
 
 ## Product composition
@@ -80,12 +80,11 @@ port implementations and catalog constants:
 
 ```rust
 # use std::sync::Arc;
-# use async_trait::async_trait;
 # use axum::Router;
 # use baukit_credential_vault::CredentialVaultConfig;
-# use baukit_erasure::{ErasureFuture, ProductErasure};
+# use baukit_erasure::ProductErasure;
 # use baukit_jobs::PostgresJobStore;
-# use baukit_ratelimit::RateLimitStore;
+# use baukit_ratelimit::SharedRateLimitStore;
 # use baukit_suite::{
 #     adapters::postgres::SuiteErasureOwnerLookup,
 #     compose::{PostgresSuite, SuiteSettings},
@@ -104,7 +103,6 @@ port implementations and catalog constants:
 # struct Config { credential_vault: CredentialVaultConfig, suite: SuiteConfig }
 # struct ProductSuiteIdentitySource;
 # impl ProductSuiteIdentitySource { fn new(_pool: PgPool) -> Self { Self } }
-# #[async_trait]
 # impl SuiteIdentitySource for ProductSuiteIdentitySource {
 #     async fn identity(&self, _owner: Uuid) -> Result<SuiteIdentity, SuiteStoreError> {
 #         Err(SuiteStoreError::NotFound)
@@ -118,7 +116,6 @@ port implementations and catalog constants:
 #     }
 # }
 # struct ProductSuiteReplaySource;
-# #[async_trait]
 # impl SuiteReplaySource for ProductSuiteReplaySource {
 #     async fn replay_since(
 #         &self,
@@ -130,7 +127,6 @@ port implementations and catalog constants:
 #     }
 # }
 # struct ProductSuiteEventApplier;
-# #[async_trait]
 # impl SuiteEventApplier for ProductSuiteEventApplier {
 #     async fn apply(
 #         &self,
@@ -142,7 +138,6 @@ port implementations and catalog constants:
 # }
 # struct ProductSuiteErasureOwnerLookup;
 # impl ProductSuiteErasureOwnerLookup { fn new(_pool: PgPool) -> Self { Self } }
-# #[async_trait]
 # impl SuiteErasureOwnerLookup for ProductSuiteErasureOwnerLookup {
 #     async fn owner(&self, _subject: &str) -> Result<Option<Uuid>, sqlx::Error> {
 #         Ok(None)
@@ -164,18 +159,18 @@ port implementations and catalog constants:
 # }
 # struct PostgresProfileErasure;
 # impl ProductErasure for PostgresProfileErasure {
-#     fn erase<'a>(
-#         &'a self,
-#         _connection: &'a mut PgConnection,
-#         _subject: &'a str,
-#     ) -> ErasureFuture<'a, Result<(), sqlx::Error>> {
-#         Box::pin(async { Ok(()) })
+#     async fn erase(
+#         &self,
+#         _connection: &mut PgConnection,
+#         _subject: &str,
+#     ) -> Result<(), sqlx::Error> {
+#         Ok(())
 #     }
 # }
 # fn example(
 #     config: Config,
 #     pool: PgPool,
-#     limiter: Arc<dyn RateLimitStore>,
+#     limiter: SharedRateLimitStore,
 #     job_store: PostgresJobStore,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 let cipher = config.credential_vault.cipher()?;
@@ -266,7 +261,8 @@ provided connection so neither acquires another connection during that transacti
 
 Use `SuiteConfig` as the product's `suite` configuration section. Call
 `validate_for` with the embedded peers and credential cipher at startup. Provide
-`Arc<dyn baukit_ratelimit::RateLimitStore>`; use Redis for multiple processes.
+a `baukit_ratelimit::SharedRateLimitStore` or any other `RateLimitStore`; use Redis
+for multiple processes.
 
 Copy `SUITE_MIGRATION_SQL`, `SUITE_RUNTIME_MIGRATION_SQL`,
 `SUITE_LOCK_ORDER_MIGRATION_SQL`, `SUITE_RECORD_IDS_MIGRATION_SQL`,

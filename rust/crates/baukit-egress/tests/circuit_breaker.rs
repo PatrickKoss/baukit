@@ -13,7 +13,7 @@ use std::{
 use baukit_egress::{
     AddressPolicy, BreakerPolicy, EGRESS_CIRCUIT_STATE, EGRESS_CIRCUIT_TRANSITIONS_TOTAL,
     EGRESS_REQUEST_DURATION_SECONDS, EGRESS_REQUESTS_TOTAL, EgressError, EgressOptions,
-    EgressRequest, GuardedClient, ResolveFuture, Resolver, StaticResolver,
+    EgressRequest, GuardedClient, ResolveError, Resolver, StaticResolver,
 };
 use baukit_http::RetryClass;
 use baukit_resilience::{Deadline, deadline};
@@ -166,7 +166,10 @@ struct CountingResolver {
 }
 
 impl Resolver for CountingResolver {
-    fn resolve<'a>(&'a self, host: &'a str) -> ResolveFuture<'a> {
+    fn resolve(
+        &self,
+        host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         self.lookups.fetch_add(1, Ordering::SeqCst);
         self.inner.resolve(host)
     }
@@ -198,7 +201,7 @@ fn options() -> EgressOptions {
         .with_circuit_breaker(fast_policy())
 }
 
-fn client(resolver: Arc<dyn Resolver>, options: EgressOptions) -> GuardedClient {
+fn client(resolver: impl Resolver, options: EgressOptions) -> GuardedClient {
     GuardedClient::with_resolver("scripted", resolver, options).expect("client builds")
 }
 
@@ -223,7 +226,7 @@ fn assert_circuit_open(error: &EgressError) {
 async fn a_failing_destination_stops_receiving_calls_at_the_threshold() {
     let server = ScriptedServer::start(Behaviour::status("503 Service Unavailable")).await;
     let resolver = counting_resolver(&["down.test"]);
-    let client = client(resolver.clone(), options());
+    let client = client(Arc::<CountingResolver>::clone(&resolver), options());
 
     call_many(&client, &server, "down.test", CALLS).await;
 

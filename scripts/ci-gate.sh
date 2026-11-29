@@ -174,7 +174,7 @@ step_rust_msrv() {
 step_fuzz() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
   cargo clippy --manifest-path rust/fuzz/Cargo.toml --all-targets -- -D warnings
-  sh scripts/fuzz.sh all "${BAUKIT_FUZZ_SECONDS:-60}"
+  sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
 # kani-full and fuzz-nightly are not in --list-steps: the nightly workflow calls them with
@@ -310,6 +310,7 @@ step_cli_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
 }
 step_baukit_check() {
+  ast-grep test -c lint/ast-grep/sgconfig.yml
   cargo run --manifest-path cli/Cargo.toml --bin baukit -- check --root .
 }
 

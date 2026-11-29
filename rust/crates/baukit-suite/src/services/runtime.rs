@@ -4,7 +4,6 @@ use std::{sync::Arc, time::Duration};
 
 use crate::domain::*;
 use crate::ports::*;
-use async_trait::async_trait;
 use baukit_credential_vault::CredentialCipher;
 use baukit_events::IngestOutcome;
 use baukit_ratelimit::{Quota, RateLimitStore};
@@ -27,7 +26,7 @@ mod link;
 pub(crate) mod reseal;
 pub use delivery::SuiteDeliveryService;
 pub use erasure::{SuiteErasureNotificationService, erase_with_suite};
-pub use ingest::{IngestResult, SignedHeaders, SuiteIngestService};
+pub use ingest::{IngestResult, NoSuiteApplier, SignedHeaders, SuiteIngestService};
 pub use link::SuiteLinkService;
 pub use reseal::SUITE_RESEAL_BATCH;
 
@@ -97,25 +96,54 @@ impl SuiteServiceError {
         }
     }
 }
-#[derive(Clone)]
-pub struct SuiteContext {
+/// The concrete port types one suite deployment uses. The composition root implements it once.
+pub trait SuitePorts: Send + Sync + 'static {
+    type Store: SuiteLinkStore;
+    type Outbox: SuiteEventOutbox;
+    type Peer: SuitePeerClient;
+    type Limiter: RateLimitStore;
+    type Replay: SuiteReplaySource;
+    type Identities: SuiteIdentitySource;
+}
+
+pub struct SuiteContext<P: SuitePorts> {
     pub registry: Arc<PeerRegistry>,
-    pub store: Arc<dyn SuiteLinkStore>,
-    pub outbox: Arc<dyn SuiteEventOutbox>,
-    pub peer: Arc<dyn SuitePeerClient>,
-    pub limiter: Arc<dyn RateLimitStore>,
+    pub store: Arc<P::Store>,
+    pub outbox: Arc<P::Outbox>,
+    pub peer: Arc<P::Peer>,
+    pub limiter: P::Limiter,
     pub catalog: Arc<PayloadCatalog>,
-    pub replay: Arc<dyn SuiteReplaySource>,
-    pub identities: Arc<dyn SuiteIdentitySource>,
+    pub replay: Arc<P::Replay>,
+    pub identities: Arc<P::Identities>,
     cipher: SecretCipher,
     pub initial_replay_days: u32,
     pub share_xp: bool,
 }
-impl SuiteContext {
+impl<P: SuitePorts> Clone for SuiteContext<P>
+where
+    P::Limiter: Clone,
+{
+    fn clone(&self) -> Self {
+        Self {
+            registry: Arc::clone(&self.registry),
+            store: Arc::clone(&self.store),
+            outbox: Arc::clone(&self.outbox),
+            peer: Arc::clone(&self.peer),
+            limiter: self.limiter.clone(),
+            catalog: Arc::clone(&self.catalog),
+            replay: Arc::clone(&self.replay),
+            identities: Arc::clone(&self.identities),
+            cipher: self.cipher.clone(),
+            initial_replay_days: self.initial_replay_days,
+            share_xp: self.share_xp,
+        }
+    }
+}
+impl<P: SuitePorts> SuiteContext<P> {
     pub fn new(
         registry: Arc<PeerRegistry>,
         catalog: Arc<PayloadCatalog>,
-        dependencies: SuiteDependencies,
+        dependencies: SuiteDependencies<P>,
         config: SuiteServiceConfig,
     ) -> Self {
         metrics::describe_counter!(
@@ -194,13 +222,13 @@ impl SuiteContext {
         })
     }
 }
-pub struct SuiteDependencies {
-    pub store: Arc<dyn SuiteLinkStore>,
-    pub outbox: Arc<dyn SuiteEventOutbox>,
-    pub peer: Arc<dyn SuitePeerClient>,
-    pub limiter: Arc<dyn RateLimitStore>,
-    pub replay: Arc<dyn SuiteReplaySource>,
-    pub identities: Arc<dyn SuiteIdentitySource>,
+pub struct SuiteDependencies<P: SuitePorts> {
+    pub store: Arc<P::Store>,
+    pub outbox: Arc<P::Outbox>,
+    pub peer: Arc<P::Peer>,
+    pub limiter: P::Limiter,
+    pub replay: Arc<P::Replay>,
+    pub identities: Arc<P::Identities>,
 }
 
 pub struct SuiteServiceConfig {
@@ -210,119 +238,133 @@ pub struct SuiteServiceConfig {
 }
 
 /// Read-only suite service port. The owner comes from a verified product identity.
-#[async_trait]
 pub trait SuiteLinksRead: Send + Sync + 'static {
-    async fn list(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteServiceError>;
+    fn list(
+        &self,
+        owner: Uuid,
+    ) -> impl Future<Output = Result<Vec<SuiteLink>, SuiteServiceError>> + Send;
 }
 
-#[async_trait]
-impl SuiteLinksRead for SuiteLinkService {
+impl<P: SuitePorts> SuiteLinksRead for SuiteLinkService<P> {
     async fn list(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteServiceError> {
         SuiteLinkService::list(self, owner).await
     }
 }
 
-#[async_trait]
-pub trait SuiteApi: Send + Sync {
-    async fn peers(&self, user: Uuid) -> Result<Vec<SuitePeerView>, SuiteServiceError>;
-    async fn start(
+pub trait SuiteApi: Send + Sync + 'static {
+    fn peers(
+        &self,
+        user: Uuid,
+    ) -> impl Future<Output = Result<Vec<SuitePeerView>, SuiteServiceError>> + Send;
+    fn start(
         &self,
         user: SuiteUser,
         input: LinkStartRequest,
         now: Timestamp,
-    ) -> Result<LinkStartResponse, SuiteServiceError>;
-    async fn callback(
+    ) -> impl Future<Output = Result<LinkStartResponse, SuiteServiceError>> + Send;
+    fn callback(
         &self,
         input: LinkCallbackQuery,
         now: Timestamp,
-    ) -> Result<CallbackRedirect, SuiteServiceError>;
-    async fn complete(
+    ) -> impl Future<Output = Result<CallbackRedirect, SuiteServiceError>> + Send;
+    fn complete(
         &self,
         user: SuiteUser,
         id: Uuid,
         code: String,
         now: Timestamp,
-    ) -> Result<SuiteLinkView, SuiteServiceError>;
-    async fn preview(
+    ) -> impl Future<Output = Result<SuiteLinkView, SuiteServiceError>> + Send;
+    fn preview(
         &self,
         user: SuiteUser,
         client: String,
         hint: Option<String>,
         hint_domain: Option<String>,
-    ) -> Result<AuthorizationPreview, SuiteServiceError>;
-    async fn authorize(
+    ) -> impl Future<Output = Result<AuthorizationPreview, SuiteServiceError>> + Send;
+    fn authorize(
         &self,
         user: SuiteUser,
         input: AuthorizationRequest,
         now: Timestamp,
-    ) -> Result<AuthorizationResponse, SuiteServiceError>;
-    async fn deny(
+    ) -> impl Future<Output = Result<AuthorizationResponse, SuiteServiceError>> + Send;
+    fn deny(
         &self,
         input: AuthorizationDeny,
-    ) -> Result<AuthorizationResponse, SuiteServiceError>;
-    async fn exchange(
+    ) -> impl Future<Output = Result<AuthorizationResponse, SuiteServiceError>> + Send;
+    fn exchange(
         &self,
         input: ExchangeRequest,
         now: Timestamp,
-    ) -> Result<ExchangeResponse, SuiteServiceError>;
-    async fn list(&self, user: Uuid) -> Result<Vec<SuiteLinkView>, SuiteServiceError>;
-    async fn get(&self, user: Uuid, id: Uuid) -> Result<SuiteLinkView, SuiteServiceError>;
-    async fn update(
+    ) -> impl Future<Output = Result<ExchangeResponse, SuiteServiceError>> + Send;
+    fn list(
+        &self,
+        user: Uuid,
+    ) -> impl Future<Output = Result<Vec<SuiteLinkView>, SuiteServiceError>> + Send;
+    fn get(
+        &self,
+        user: Uuid,
+        id: Uuid,
+    ) -> impl Future<Output = Result<SuiteLinkView, SuiteServiceError>> + Send;
+    fn update(
         &self,
         user: Uuid,
         id: Uuid,
         xp: Option<bool>,
         mode: Option<RewardMode>,
         now: Timestamp,
-    ) -> Result<SuiteLinkView, SuiteServiceError>;
-    async fn disconnect(
+    ) -> impl Future<Output = Result<SuiteLinkView, SuiteServiceError>> + Send;
+    fn disconnect(
         &self,
         user: Uuid,
         id: Uuid,
         now: Timestamp,
-    ) -> Result<(), SuiteServiceError>;
-    async fn test(&self, user: Uuid, id: Uuid, now: Timestamp) -> Result<(), SuiteServiceError>;
-    async fn reenable(
+    ) -> impl Future<Output = Result<(), SuiteServiceError>> + Send;
+    fn test(
         &self,
         user: Uuid,
         id: Uuid,
         now: Timestamp,
-    ) -> Result<SuiteLinkView, SuiteServiceError>;
-    async fn replay(
+    ) -> impl Future<Output = Result<(), SuiteServiceError>> + Send;
+    fn reenable(
+        &self,
+        user: Uuid,
+        id: Uuid,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<SuiteLinkView, SuiteServiceError>> + Send;
+    fn replay(
         &self,
         user: Uuid,
         id: Uuid,
         since: Date,
         now: Timestamp,
-    ) -> Result<u64, SuiteServiceError>;
-    async fn deliveries(
+    ) -> impl Future<Output = Result<u64, SuiteServiceError>> + Send;
+    fn deliveries(
         &self,
         user: Uuid,
         id: Uuid,
-    ) -> Result<Vec<SuiteDeliveryRecord>, SuiteServiceError>;
-    async fn revoke_from_peer(
+    ) -> impl Future<Output = Result<Vec<SuiteDeliveryRecord>, SuiteServiceError>> + Send;
+    fn revoke_from_peer(
         &self,
         id: Uuid,
         headers: SignedHeaders,
         body: Vec<u8>,
         now: Timestamp,
-    ) -> Result<(), SuiteServiceError>;
-    async fn ingest(
+    ) -> impl Future<Output = Result<(), SuiteServiceError>> + Send;
+    fn ingest(
         &self,
         id: Uuid,
         headers: SignedHeaders,
         body: Vec<u8>,
         now: Timestamp,
-    ) -> Result<IngestResult, SuiteServiceError>;
+    ) -> impl Future<Output = Result<IngestResult, SuiteServiceError>> + Send;
 }
 
-pub struct SuiteModule {
-    pub links: SuiteLinkService,
-    pub delivery: SuiteDeliveryService,
-    pub ingest: SuiteIngestService,
+pub struct SuiteModule<P: SuitePorts, A = NoSuiteApplier> {
+    pub links: SuiteLinkService<P>,
+    pub delivery: SuiteDeliveryService<P>,
+    pub ingest: SuiteIngestService<P, A>,
 }
-#[async_trait]
-impl SuiteApi for SuiteModule {
+impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     async fn peers(&self, user: Uuid) -> Result<Vec<SuitePeerView>, SuiteServiceError> {
         self.links.peers(user).await
     }
@@ -466,23 +508,24 @@ impl SuiteApi for SuiteModule {
     }
 }
 
-#[async_trait]
-pub trait SuiteDeliveryRunner: Send + Sync {
-    async fn deliver(
+pub trait SuiteDeliveryRunner: Send + Sync + 'static {
+    fn deliver(
         &self,
         job: SuiteDeliverJobV1,
         now: Timestamp,
         lease: &DeliveryLease,
-    ) -> Result<DeliveryAction, SuiteServiceError>;
-    async fn revoke(
+    ) -> impl Future<Output = Result<DeliveryAction, SuiteServiceError>> + Send;
+    fn revoke(
         &self,
         job: SuiteRevokeJobV1,
         now: Timestamp,
-    ) -> Result<DeliveryAction, SuiteServiceError>;
-    async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError>;
+    ) -> impl Future<Output = Result<DeliveryAction, SuiteServiceError>> + Send;
+    fn cleanup(
+        &self,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<SuiteCleanupOutcome, SuiteServiceError>> + Send;
 }
-#[async_trait]
-impl SuiteDeliveryRunner for SuiteDeliveryService {
+impl<P: SuitePorts> SuiteDeliveryRunner for SuiteDeliveryService<P> {
     async fn deliver(
         &self,
         j: SuiteDeliverJobV1,

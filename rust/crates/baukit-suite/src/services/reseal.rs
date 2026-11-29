@@ -10,7 +10,7 @@ pub const SUITE_RESEAL_BATCH: u32 = 100;
 /// A secret that fails to open stays as it is and counts as unreadable. Rows that
 /// another transaction holds are skipped and picked up by the next run.
 pub(crate) async fn reseal_legacy_secrets(
-    store: &dyn SuiteLinkStore,
+    store: &impl SuiteLinkStore,
     cipher: &SecretCipher,
     batch: u32,
 ) -> Result<SuiteCleanupOutcome, SuiteStoreError> {

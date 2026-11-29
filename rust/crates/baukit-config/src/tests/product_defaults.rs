@@ -176,3 +176,262 @@ fn unserializable_defaults_are_a_load_error() {
         "{error}"
     );
 }
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default)]
+struct LimitedProduct {
+    invitations: crate::RateLimitScopeConfig,
+    fail_mode: crate::RateLimitFailMode,
+}
+
+impl Default for LimitedProduct {
+    fn default() -> Self {
+        Self {
+            invitations: crate::RateLimitScopeConfig {
+                enabled: true,
+                requests_per_period: 3,
+                period: std::time::Duration::from_secs(3600),
+                burst: 1,
+            },
+            fail_mode: crate::RateLimitFailMode::Closed,
+        }
+    }
+}
+
+impl Validate for LimitedProduct {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[test]
+fn rate_limit_sections_keep_product_defaults_under_a_partial_override() {
+    run_env_helper(
+        "product_defaults::rate_limit_sections_helper",
+        &[("PRODUCT_DEFAULTS_LIMIT__INVITATIONS__BURST", "4")],
+    );
+}
+
+#[test]
+fn rate_limit_sections_helper() {
+    if std::env::var_os("BAUKIT_CONFIG_ENV_HELPER").is_none() {
+        return;
+    }
+
+    let config = loader("product-defaults-limit")
+        .load::<LimitedProduct>()
+        .expect("env config");
+
+    let invitations = &config.product.invitations;
+    assert_eq!(invitations.burst, 4);
+    assert_eq!(invitations.requests_per_period, 3);
+    assert_eq!(invitations.period, std::time::Duration::from_secs(3600));
+    assert_eq!(config.product.fail_mode, crate::RateLimitFailMode::Closed);
+}
+
+#[test]
+fn a_sub_second_period_default_is_a_load_error_not_a_zero() {
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(default)]
+    struct HalfSecond {
+        limit: crate::RateLimitScopeConfig,
+    }
+
+    impl Default for HalfSecond {
+        fn default() -> Self {
+            Self {
+                limit: crate::RateLimitScopeConfig {
+                    period: std::time::Duration::from_millis(500),
+                    ..crate::RateLimitScopeConfig::default()
+                },
+            }
+        }
+    }
+
+    impl Validate for HalfSecond {
+        fn validate(&self) -> Result<(), ValidationErrors> {
+            Ok(())
+        }
+    }
+
+    let error = loader("product_defaults_half_second")
+        .load::<HalfSecond>()
+        .expect_err("a period the field cannot read back");
+
+    assert!(
+        matches!(error, crate::LoadError::ProductDefaults(_)),
+        "{error}"
+    );
+    assert!(error.to_string().contains("whole seconds"), "{error}");
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct SharedFields {
+    claim: String,
+    loopback: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default)]
+struct RepeatsFlattenedField {
+    claim: String,
+    #[serde(flatten)]
+    shared: SharedFields,
+}
+
+impl Default for RepeatsFlattenedField {
+    fn default() -> Self {
+        Self {
+            claim: "product_sub".into(),
+            shared: SharedFields::default(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct NestedDuplicate {
+    auth: RepeatsFlattenedField,
+}
+
+impl Validate for NestedDuplicate {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_flattened_section_repeating_a_field_is_a_load_error_naming_the_key() {
+    let error = loader("product_defaults_duplicate")
+        .load::<NestedDuplicate>()
+        .expect_err("duplicate key");
+
+    assert!(
+        matches!(error, crate::LoadError::ProductDefaults(_)),
+        "{error}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("`auth.claim` is serialized twice"),
+        "{error}"
+    );
+}
+
+#[test]
+fn equal_keys_in_sibling_sections_are_not_duplicates() {
+    #[derive(Debug, Default, Deserialize, Serialize)]
+    #[serde(default)]
+    struct Siblings {
+        first: SharedFields,
+        second: SharedFields,
+        list: Vec<SharedFields>,
+    }
+
+    impl Validate for Siblings {
+        fn validate(&self) -> Result<(), ValidationErrors> {
+            Ok(())
+        }
+    }
+
+    let config = loader("product_defaults_siblings")
+        .load::<Siblings>()
+        .expect("sibling sections load");
+
+    assert!(config.product.list.is_empty());
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default)]
+struct CamelSection {
+    #[serde(rename = "regionId")]
+    region_id: String,
+    #[serde(rename = "baseUrl")]
+    base_url: Option<String>,
+}
+
+impl Default for CamelSection {
+    fn default() -> Self {
+        Self {
+            region_id: "default-region".into(),
+            base_url: None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct CamelProduct {
+    #[serde(rename = "remoteApi")]
+    remote_api: CamelSection,
+    #[serde(rename = "maxItems")]
+    max_items: u32,
+}
+
+impl Validate for CamelProduct {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[test]
+fn environment_sets_mixed_case_keys_known_from_the_defaults() {
+    run_env_helper(
+        "product_defaults::mixed_case_environment_helper",
+        &[
+            ("PRODUCT_DEFAULTS_CAMEL__REMOTEAPI__REGIONID", "env-region"),
+            (
+                "PRODUCT_DEFAULTS_CAMEL__REMOTEAPI__BASEURL",
+                "https://env.test",
+            ),
+            ("PRODUCT_DEFAULTS_CAMEL__MAXITEMS", "7"),
+        ],
+    );
+}
+
+#[test]
+fn mixed_case_environment_helper() {
+    if std::env::var_os("BAUKIT_CONFIG_ENV_HELPER").is_none() {
+        return;
+    }
+
+    let config = loader("product-defaults-camel")
+        .load::<CamelProduct>()
+        .expect("env config");
+
+    assert_eq!(config.product.remote_api.region_id, "env-region");
+    assert_eq!(
+        config.product.remote_api.base_url.as_deref(),
+        Some("https://env.test")
+    );
+    assert_eq!(config.product.max_items, 7);
+}
+
+#[test]
+fn keys_that_differ_only_by_case_are_a_load_error() {
+    #[derive(Debug, Default, Deserialize, Serialize)]
+    #[serde(default)]
+    struct Ambiguous {
+        #[serde(rename = "regionId")]
+        region_id: String,
+        regionid: String,
+    }
+
+    impl Validate for Ambiguous {
+        fn validate(&self) -> Result<(), ValidationErrors> {
+            Ok(())
+        }
+    }
+
+    let error = loader("product_defaults_ambiguous")
+        .load::<Ambiguous>()
+        .expect_err("ambiguous environment keys");
+
+    assert!(
+        matches!(error, crate::LoadError::ProductDefaults(_)),
+        "{error}"
+    );
+    assert!(error.to_string().contains("`regionId`"), "{error}");
+    assert!(error.to_string().contains("`regionid`"), "{error}");
+}

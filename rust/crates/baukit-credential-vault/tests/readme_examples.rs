@@ -1,7 +1,7 @@
 #![cfg(test)]
 use baukit_config::{Validate, ValidationErrors};
 use baukit_credential_vault::{
-    CredentialSecrets, CredentialVault, CredentialVaultConfig, CredentialVaultError, VaultFuture,
+    CredentialSecrets, CredentialVault, CredentialVaultConfig, CredentialVaultError,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -21,44 +21,32 @@ impl Validate for ProductConfig {
 struct PostgresCredentialVault;
 
 impl CredentialVault for PostgresCredentialVault {
-    fn store<'a>(
-        &'a self,
-        owner_id: Uuid,
-        scope_id: Uuid,
-        secrets: &'a CredentialSecrets,
-    ) -> VaultFuture<'a, Result<(), CredentialVaultError>> {
-        Box::pin(async move {
-            let _ = (owner_id, scope_id, secrets);
-            Ok(())
-        })
-    }
-
-    fn load(
-        &self,
-        scope_id: Uuid,
-    ) -> VaultFuture<'_, Result<CredentialSecrets, CredentialVaultError>> {
-        Box::pin(async move {
-            let _ = scope_id;
-            Err(CredentialVaultError::NotFound)
-        })
-    }
-
-    fn delete(
+    async fn store(
         &self,
         owner_id: Uuid,
         scope_id: Uuid,
-    ) -> VaultFuture<'_, Result<(), CredentialVaultError>> {
-        Box::pin(async move {
-            let _ = (owner_id, scope_id);
-            Ok(())
-        })
+        secrets: &CredentialSecrets,
+    ) -> Result<(), CredentialVaultError> {
+        let _ = (owner_id, scope_id, secrets);
+        Ok(())
+    }
+
+    async fn load(&self, scope_id: Uuid) -> Result<CredentialSecrets, CredentialVaultError> {
+        let _ = scope_id;
+        Err(CredentialVaultError::NotFound)
+    }
+
+    async fn delete(&self, owner_id: Uuid, scope_id: Uuid) -> Result<(), CredentialVaultError> {
+        let _ = (owner_id, scope_id);
+        Ok(())
     }
 }
+
+fn assert_vault(_vault: &impl CredentialVault) {}
 
 #[test]
 fn readme_product_config_and_port_implementation_compile() {
     let config = ProductConfig::default();
     assert!(config.validate().is_ok());
-    let vault: &dyn CredentialVault = &PostgresCredentialVault;
-    let _ = vault;
+    assert_vault(&PostgresCredentialVault);
 }

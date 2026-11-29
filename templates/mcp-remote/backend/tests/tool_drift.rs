@@ -1,7 +1,7 @@
 use baukit_mcp::tool_schema;
 use serde_json::Value;
 
-use {{ context.app_crate }}_mcp::ItemTools;
+use {{ context.app_crate }}_mcp::{tool_definitions, tools_schema};
 
 fn committed_schema() -> serde_json::Result<Value> {
     serde_json::from_str(include_str!("../mcp-tools.json"))
@@ -9,7 +9,7 @@ fn committed_schema() -> serde_json::Result<Value> {
 
 #[test]
 fn registered_tools_match_committed_schema() {
-    let actual = tool_schema(&ItemTools::definitions()).expect("tool schema");
+    let actual = tool_schema(&tool_definitions()).expect("tool schema");
     assert_eq!(
         actual,
         committed_schema().expect("committed schema")["tools"],
@@ -19,7 +19,7 @@ fn registered_tools_match_committed_schema() {
 
 #[test]
 fn registered_resources_and_prompts_match_committed_schema() {
-    let actual = ItemTools::schema().expect("capability schema");
+    let actual = tools_schema().expect("capability schema");
     let expected = committed_schema().expect("committed schema");
     assert_eq!(
         actual["resources"], expected["resources"],

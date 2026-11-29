@@ -15,7 +15,7 @@ impl JobHandler for SucceedingHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Ok(())))
     }
 }
@@ -32,7 +32,7 @@ impl JobHandler for CooperativeHandler {
         &'a self,
         _job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             cancellation.cancelled().await;
             Err(JobError::retryable("stopped by shutdown"))
@@ -51,7 +51,7 @@ impl JobHandler for DeferringHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Err(JobError::deferred(
             "circuit open",
             Duration::from_secs(30),
@@ -92,8 +92,12 @@ async fn store_errors_do_not_end_the_runner_and_flip_store_health() {
     let store = Arc::new(FakeStore::with_jobs(1));
     store.fail_next_store_calls(usize::MAX);
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(SucceedingHandler), test_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(SucceedingHandler),
+        test_config(),
+    )
+    .expect("valid runner");
     let health = runner.store_health();
     let task = tokio::spawn(runner.run(shutdown.clone()));
 
@@ -112,8 +116,12 @@ async fn store_errors_do_not_end_the_runner_and_flip_store_health() {
 async fn shutdown_releases_a_long_job_without_consuming_its_attempt() {
     let store = Arc::new(FakeStore::with_jobs(1));
     let shutdown = ShutdownToken::new(Duration::from_secs(10));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(PendingHandler), test_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(PendingHandler),
+        test_config(),
+    )
+    .expect("valid runner");
     let task = tokio::spawn(runner.run(shutdown.clone()));
     wait_until(|| store.remaining() == 0).await;
 
@@ -144,8 +152,12 @@ async fn a_final_attempt_stopped_by_shutdown_is_released_not_failed() {
             ..fake_job(0)
         });
     let shutdown = ShutdownToken::new(Duration::from_secs(10));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(CooperativeHandler), test_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(CooperativeHandler),
+        test_config(),
+    )
+    .expect("valid runner");
     let task = tokio::spawn(runner.run(shutdown.clone()));
     wait_until(|| store.remaining() == 0).await;
 
@@ -171,8 +183,12 @@ async fn a_claim_that_commits_after_shutdown_is_released() {
     let store = Arc::new(FakeStore::with_jobs(1));
     store.block_claim.store(true, Ordering::SeqCst);
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(SucceedingHandler), test_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(SucceedingHandler),
+        test_config(),
+    )
+    .expect("valid runner");
     let task = tokio::spawn(runner.run(shutdown.clone()));
     tokio::time::timeout(WAIT, store.claim_started.notified())
         .await
@@ -192,8 +208,12 @@ async fn a_hanging_store_call_turns_store_health_red() {
     let store = Arc::new(FakeStore::with_jobs(1));
     store.hang_claims.store(true, Ordering::SeqCst);
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(SucceedingHandler), test_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(SucceedingHandler),
+        test_config(),
+    )
+    .expect("valid runner");
     let health = runner.store_health();
     let task = tokio::spawn(runner.run(shutdown.clone()));
 
@@ -212,8 +232,12 @@ async fn a_hanging_claim_at_shutdown_is_abandoned_at_the_drain_budget() {
     let store = Arc::new(FakeStore::with_jobs(1));
     store.block_claim.store(true, Ordering::SeqCst);
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
-    let runner = WorkerRunner::new(store.clone(), Arc::new(SucceedingHandler), test_config())
-        .expect("valid runner");
+    let runner = WorkerRunner::new(
+        Arc::<FakeStore>::clone(&store),
+        Arc::new(SucceedingHandler),
+        test_config(),
+    )
+    .expect("valid runner");
     let task = tokio::spawn(runner.run(shutdown.clone()));
     tokio::time::timeout(WAIT, store.claim_started.notified())
         .await
@@ -240,7 +264,11 @@ async fn running_attempts_renew_their_lease_every_third_of_it() {
         ..test_config()
     };
     let task = tokio::spawn(process_claimed_job(
-        attempt_context(store.clone(), handler.clone(), config),
+        attempt_context(
+            Arc::clone(&store),
+            Arc::<BlockingHandler>::clone(&handler),
+            config,
+        ),
         fake_job(0),
     ));
     tokio::time::sleep(Duration::from_millis(3_500)).await;
@@ -265,7 +293,11 @@ async fn a_lost_lease_stops_the_handler_and_counts_an_expiry() {
     };
 
     process_claimed_job(
-        attempt_context(store.clone(), handler.clone(), config),
+        attempt_context(
+            Arc::clone(&store),
+            Arc::<BlockingHandler>::clone(&handler),
+            config,
+        ),
         fake_job(0),
     )
     .await
@@ -293,7 +325,11 @@ async fn deferrals_keep_the_attempt_until_the_cap_and_are_counted() {
     let config = test_config();
     for deferrals in [0, config.max_deferrals] {
         process_claimed_job(
-            attempt_context(store.clone(), Arc::new(DeferringHandler), config.clone()),
+            attempt_context(
+                Arc::clone(&store),
+                Arc::new(DeferringHandler),
+                config.clone(),
+            ),
             Job {
                 deferrals,
                 ..fake_job(0)
@@ -336,7 +372,7 @@ async fn cancellation_is_counted_as_cancelled_not_failure() {
     store.cancel_requested.store(true, Ordering::SeqCst);
 
     process_claimed_job(
-        attempt_context(store.clone(), Arc::new(PendingHandler), test_config()),
+        attempt_context(Arc::clone(&store), Arc::new(PendingHandler), test_config()),
         fake_job(0),
     )
     .await
@@ -366,7 +402,7 @@ async fn queue_samples_use_the_handler_job_types_and_the_sample_interval() {
     let store = Arc::new(FakeStore::with_jobs(0));
     let shutdown = ShutdownToken::new(Duration::from_secs(1));
     let runner = WorkerRunner::new(
-        store.clone(),
+        Arc::<FakeStore>::clone(&store),
         Arc::new(SucceedingHandler),
         WorkerConfig {
             queue_sample_interval: Duration::from_secs(60),

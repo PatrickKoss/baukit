@@ -211,7 +211,7 @@ async fn serve_unavailable_token_endpoint(calls: Arc<AtomicUsize>) -> Result<Str
 async fn an_open_idp_circuit_fails_fast_as_unavailable_not_as_a_rejected_grant()
 -> Result<(), TestError> {
     let calls = Arc::new(AtomicUsize::new(0));
-    let origin = serve_unavailable_token_endpoint(calls.clone()).await?;
+    let origin = serve_unavailable_token_endpoint(Arc::clone(&calls)).await?;
     let issuer = format!("{origin}/realms/test");
     let client = OidcTokenClient::discover(&config_for_issuer(&issuer, None)?).await?;
     assert!(matches!(

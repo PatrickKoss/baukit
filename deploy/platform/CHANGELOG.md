@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
+- Falco's `Baukit exec into protected platform namespace` no longer fires on the Kyverno chart's helm test pods. Flux runs them after each kyverno upgrade, and the kyverno-monitoring values ConfigMap starts one. A test pod that started while Falco started looked like an exec, which failed e2e `falco/no-warning-events-outside-the-triggers` in CI run 46258494368. The exception matches the `test` container of `ghcr.io/kyverno/readiness-checker` in `kyverno` and the five `readiness-check check-http` command lines that chart 3.10.0 renders with the platform's values.
+- `overlays/hetzner` wraps cert-manager, cnpg, falco, flagger, kured, kyverno, observability-stack, postgres-cluster, tailscale-operator and traefik with the node-cidr component, so a Hetzner cluster keeps API server egress instead of the fail-closed `192.0.2.0/32` placeholder. Its `reconciliation.yaml` adds the `hcloud` base and points the restore test at `hcloud-volumes-delete`. `lint/test_network_policy_node_cidr.py` now requires a hetzner wrapper next to the local one for every base with the placeholder (#32).
+- e2e `api-disruption` lowers `kill_shed_budget` from 20 to 12. Three recorded pod kills shed 0 requests, and at the fastest recorded loader rate (6.3 a second) the 2.5 s endpoint window costs about 8.
+
 ## [0.33.0] - 2026-11-28
 
 - The local overlay rolls the Loki gateway with `maxSurge: 0` and `maxUnavailable: 1`. The chart's required gateway anti-affinity left no room for a surge pod on the single k3d node, so every gateway image bump timed out and Flux rolled it back.

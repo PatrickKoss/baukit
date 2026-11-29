@@ -43,6 +43,47 @@ tests:
         alertname: BaukitPushDeliveryFailing
         exp_alerts: []
 
+  - name: rejected receipts fire BaukitPushReceiptsFailing after 15m
+    interval: 1m
+    input_series:
+      - series: 'push_receipts_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",instance="10.0.0.2:9000",job="fixture-worker",outcome="delivered"}'
+        values: '0+60x40'
+      - series: 'push_receipts_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",instance="10.0.0.2:9000",job="fixture-worker",outcome="rejected"}'
+        values: '0+15x40'
+      - series: 'push_receipts_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",instance="10.0.0.2:9000",job="fixture-worker",outcome="token_dead"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BaukitPushReceiptsFailing
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: BaukitPushReceiptsFailing
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: Push receipts report rejections
+              description: 'More than 10% of the push receipts fixture-worker in fixture settled were rejections for fifteen minutes.'
+              runbook_url: RUNBOOK_BASE_URL/push-receipts-failing
+
+  - name: dead tokens and low traffic keep BaukitPushReceiptsFailing quiet
+    interval: 1m
+    input_series:
+      - series: 'push_receipts_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",instance="10.0.0.2:9000",job="fixture-worker",outcome="delivered"}'
+        values: '0+60x40'
+      - series: 'push_receipts_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",instance="10.0.0.2:9000",job="fixture-worker",outcome="token_dead"}'
+        values: '0+30x40'
+      - series: 'push_receipts_total{product="fixture",service="fixture-api",environment="test",namespace="fixture",instance="10.0.0.1:9000",job="fixture-api",outcome="rejected"}'
+        values: '0+0.3x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: BaukitPushReceiptsFailing
+        exp_alerts: []
+
   - name: failing peer deliveries fire BaukitSuiteDeliveryFailing after 15m
     interval: 1m
     input_series:

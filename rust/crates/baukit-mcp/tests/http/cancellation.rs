@@ -20,17 +20,15 @@ impl ToolService for CancellableService {
         IdentityTool.tools()
     }
 
-    fn call<'a>(
-        &'a self,
-        _principal: &'a Principal,
-        _name: &'a str,
+    async fn call(
+        &self,
+        _principal: &Principal,
+        _name: &str,
         _arguments: Value,
         cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        Box::pin(async move {
-            self.wait(cancellation).await;
-            Ok(json!({"cancelled": true}))
-        })
+    ) -> Result<Value, ToolError> {
+        self.wait(cancellation).await;
+        Ok(json!({"cancelled": true}))
     }
 }
 
@@ -46,16 +44,14 @@ impl baukit_mcp::ResourceService for CancellableService {
         Vec::new()
     }
 
-    fn read<'a>(
-        &'a self,
-        _principal: &'a Principal,
-        uri: &'a str,
+    async fn read(
+        &self,
+        _principal: &Principal,
+        uri: &str,
         cancellation: baukit_mcp::CancellationToken,
-    ) -> baukit_mcp::ResourceFuture<'a> {
-        Box::pin(async move {
-            self.wait(cancellation).await;
-            Ok(vec![baukit_mcp::ResourceContents::text("cancelled", uri)])
-        })
+    ) -> Result<Vec<baukit_mcp::ResourceContents>, baukit_mcp::CapabilityError> {
+        self.wait(cancellation).await;
+        Ok(vec![baukit_mcp::ResourceContents::text("cancelled", uri)])
     }
 }
 
@@ -103,14 +99,16 @@ async fn tool_and_resource_calls_observe_client_cancellation_and_disconnect()
                 started,
                 observed: Default::default(),
             });
-            let app = router(
-                config.clone(),
-                verifier(&config).await?,
-                McpServices::new(service.clone()).with_resources(service.clone()),
-                Arc::new(InMemoryRateLimitStore::default()),
-                Arc::new(JwtOnlyPolicy),
-            )
-            .await?;
+            let app =
+                router(
+                    config.clone(),
+                    verifier(&config).await?,
+                    McpServices::new(Arc::<CancellableService>::clone(&service))
+                        .with_resources(Arc::<CancellableService>::clone(&service)),
+                    Arc::new(InMemoryRateLimitStore::default()),
+                    Arc::new(JwtOnlyPolicy),
+                )
+                .await?;
             let message = cancellable_message(resource);
             let worker_app = app.clone();
             let worker_token = token.clone();

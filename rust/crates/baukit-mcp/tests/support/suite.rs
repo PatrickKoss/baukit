@@ -1,6 +1,6 @@
 use super::*;
 use baukit_mcp::{
-    CancellationToken, SuiteLinksTool, SuiteOwnerFuture, SuiteOwnerResolver, tool_schema,
+    CancellationToken, SuiteLinksTool, SuiteOwnerResolver, suite_links_definition, tool_schema,
 };
 use baukit_suite::{
     domain::{DeliveryHealth, EncryptedPayload, LinkRole, LinkStatus, RewardMode, SuiteLink},
@@ -16,16 +16,14 @@ struct Owners {
 }
 
 impl SuiteOwnerResolver for Owners {
-    fn resolve<'a>(&'a self, principal: &'a Principal) -> SuiteOwnerFuture<'a> {
-        Box::pin(async move {
-            self.principals
-                .lock()
-                .expect("principals")
-                .push(principal.clone());
-            Ok(self.mappings.iter().find_map(|(subject, owner)| {
-                (subject == principal.verified_identity().subject()).then_some(*owner)
-            }))
-        })
+    async fn resolve(&self, principal: &Principal) -> Result<Option<Uuid>, ToolError> {
+        self.principals
+            .lock()
+            .expect("principals")
+            .push(principal.clone());
+        Ok(self.mappings.iter().find_map(|(subject, owner)| {
+            (subject == principal.verified_identity().subject()).then_some(*owner)
+        }))
     }
 }
 
@@ -46,7 +44,6 @@ struct Links {
     leak: bool,
 }
 
-#[async_trait::async_trait]
 impl SuiteLinksRead for Links {
     async fn list(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteServiceError> {
         self.owners.lock().expect("owners").push(owner);
@@ -117,8 +114,8 @@ async fn suite_tool_rejects_unmapped_uuid_subjects_without_reading_links()
     let subject = Uuid::from_u128(101);
     let links = reader(vec![test_link(subject, Uuid::from_u128(1))]);
     let owners = owners(&[]);
-    let services =
-        McpServices::new(Arc::new(IdentityTool)).with_suite_links(links.clone(), owners.clone());
+    let services = McpServices::new(Arc::new(IdentityTool))
+        .with_suite_links(Arc::<Links>::clone(&links), Arc::<Owners>::clone(&owners));
     let app = router(
         config.clone(),
         verifier(&config).await?,
@@ -149,13 +146,13 @@ async fn suite_tool_rejects_unmapped_uuid_subjects_without_reading_links()
     assert_eq!(body["result"]["isError"], true);
     let expected = json!({"code":"unauthenticated","message":"Product account identity required"});
     assert_eq!(body["result"]["structuredContent"], expected);
-    jsonschema::validator_for(&SuiteLinksTool::definition().output_schema.ok_or("schema")?)?
+    jsonschema::validator_for(&suite_links_definition().output_schema.ok_or("schema")?)?
         .validate(&expected)
         .map_err(|error| error.to_string())?;
     assert!(links.owners.lock().expect("owners").is_empty());
     assert_eq!(owners.principals.lock().expect("principals").len(), 1);
 
-    let tool = SuiteLinksTool::new(links.clone(), owners);
+    let tool = SuiteLinksTool::new(Arc::<Links>::clone(&links), owners);
     let rewritten = Principal::new("unmapped-subject").with_subject(subject.to_string());
     let error = tool
         .call(
@@ -173,7 +170,7 @@ async fn suite_tool_rejects_unmapped_uuid_subjects_without_reading_links()
 
 async fn assert_ungranted_api_tokens_are_denied(
     app: &Router,
-    tokens: &baukit_auth::ApiTokenService,
+    tokens: &baukit_auth::ApiTokenService<impl baukit_auth::ApiTokenStore>,
     token_owner: Uuid,
     message: &Value,
 ) -> Result<(), Box<dyn Error>> {
@@ -230,7 +227,8 @@ async fn suite_tool_uses_api_token_grants_and_resolves_the_product_owner()
             tokens.clone(),
             verifier(&config).await?,
         )),
-        McpServices::new(Arc::new(IdentityTool)).with_suite_links(links.clone(), owners.clone()),
+        McpServices::new(Arc::new(IdentityTool))
+            .with_suite_links(Arc::<Links>::clone(&links), Arc::<Owners>::clone(&owners)),
         Arc::new(InMemoryRateLimitStore::default()),
         Arc::new(JwtOnlyPolicy),
     )
@@ -282,24 +280,20 @@ async fn suite_tool_uses_api_token_grants_and_resolves_the_product_owner()
 struct UnavailableOwners;
 
 impl SuiteOwnerResolver for UnavailableOwners {
-    fn resolve<'a>(&'a self, _principal: &'a Principal) -> SuiteOwnerFuture<'a> {
-        Box::pin(async {
-            Err(ToolError::new(
-                "service_unavailable",
-                "Account lookup unavailable",
-            ))
-        })
+    async fn resolve(&self, _principal: &Principal) -> Result<Option<Uuid>, ToolError> {
+        Err(ToolError::new(
+            "service_unavailable",
+            "Account lookup unavailable",
+        ))
     }
 }
 
 struct PendingOwners(tokio::sync::Notify);
 
 impl SuiteOwnerResolver for PendingOwners {
-    fn resolve<'a>(&'a self, _principal: &'a Principal) -> SuiteOwnerFuture<'a> {
-        Box::pin(async {
-            self.0.notify_one();
-            std::future::pending().await
-        })
+    async fn resolve(&self, _principal: &Principal) -> Result<Option<Uuid>, ToolError> {
+        self.0.notify_one();
+        std::future::pending().await
     }
 }
 
@@ -308,7 +302,7 @@ async fn suite_tool_preserves_safe_resolver_errors_and_cancels_pending_lookups()
 -> Result<(), Box<dyn Error>> {
     let links = reader(Vec::new());
     let principal = Principal::new("idp-subject");
-    let tool = SuiteLinksTool::new(links.clone(), Arc::new(UnavailableOwners));
+    let tool = SuiteLinksTool::new(Arc::<Links>::clone(&links), Arc::new(UnavailableOwners));
     let error = tool
         .call(
             &principal,
@@ -322,7 +316,10 @@ async fn suite_tool_preserves_safe_resolver_errors_and_cancels_pending_lookups()
     assert_eq!(error.message, "Account lookup unavailable");
 
     let owners = Arc::new(PendingOwners(Default::default()));
-    let tool = SuiteLinksTool::new(links.clone(), owners.clone());
+    let tool = SuiteLinksTool::new(
+        Arc::<Links>::clone(&links),
+        Arc::<PendingOwners>::clone(&owners),
+    );
     let cancellation = CancellationToken::new();
     let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(
@@ -351,7 +348,7 @@ fn assert_single_link_output(output: &Value, id: Uuid) -> Result<(), Box<dyn Err
     }],"nextCursor":null});
     assert_eq!(output, &expected);
     jsonschema::validator_for(
-        SuiteLinksTool::definition()
+        suite_links_definition()
             .output_schema
             .as_ref()
             .ok_or("schema")?,
@@ -406,8 +403,8 @@ async fn suite_tool_enforces_mcp_scope_and_uses_only_the_verified_owner()
     let subject = Uuid::from_u128(101).to_string();
     let other_subject = Uuid::from_u128(102).to_string();
     let owners = owners(&[(&subject, owner), (&other_subject, other)]);
-    let services =
-        McpServices::new(Arc::new(IdentityTool)).with_suite_links(links.clone(), owners.clone());
+    let services = McpServices::new(Arc::new(IdentityTool))
+        .with_suite_links(Arc::<Links>::clone(&links), Arc::<Owners>::clone(&owners));
     let schema = baukit_mcp::service_schema(&services)?;
     assert_eq!(
         schema["tools"]["scopes"]["list_suite_links"],
@@ -466,7 +463,7 @@ async fn suite_tool_pages_without_duplicates_and_rejects_account_arguments()
             .collect(),
     );
     let owners = owners(&[("idp-subject", owner)]);
-    let tool = SuiteLinksTool::new(source.clone(), owners.clone());
+    let tool = SuiteLinksTool::new(Arc::<Links>::clone(&source), Arc::<Owners>::clone(&owners));
     let principal = Principal::new("idp-subject");
     let page = tool
         .call(
@@ -508,7 +505,7 @@ async fn suite_tool_pages_without_duplicates_and_rejects_account_arguments()
     Ok(())
 }
 
-async fn assert_tool_call_rejections(tool: &SuiteLinksTool, principal: &Principal) {
+async fn assert_tool_call_rejections(tool: &impl ToolService, principal: &Principal) {
     for args in [
         json!({"owner":Uuid::nil()}),
         json!({"after":"invalid"}),
@@ -573,7 +570,7 @@ async fn suite_tool_redacts_service_errors_and_rejects_foreign_owner_rows() {
             leak: true,
         },
     ] {
-        let error = SuiteLinksTool::new(Arc::new(source), owners.clone())
+        let error = SuiteLinksTool::new(Arc::new(source), Arc::<Owners>::clone(&owners))
             .call(
                 &principal,
                 "list_suite_links",

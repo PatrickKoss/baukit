@@ -21,13 +21,11 @@ const PURGE_BATCH: NonZeroU32 = NonZeroU32::new(1).expect("one is not zero");
 struct RejectingVerifier;
 
 impl IdentityVerifier for RejectingVerifier {
-    fn verify<'a>(
-        &'a self,
-        _token: &'a str,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Principal, VerificationError>> + Send + 'a>,
-    > {
-        Box::pin(std::future::ready(Err(VerificationError::InvalidSignature)))
+    fn verify(
+        &self,
+        _token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        std::future::ready(Err(VerificationError::InvalidSignature))
     }
 }
 
@@ -67,7 +65,7 @@ async fn token_count(pool: &PgPool) -> Result<i64, TestError> {
         .await?)
 }
 
-fn service(pool: &PgPool) -> ApiTokenService {
+fn service(pool: &PgPool) -> ApiTokenService<PostgresApiTokenStore> {
     ApiTokenService::new(Arc::new(PostgresApiTokenStore::new(pool.clone())))
 }
 
@@ -266,7 +264,7 @@ async fn erasing_an_owner_erases_only_their_tokens() -> Result<(), TestError> {
 async fn concurrent_last_used_updates_keep_the_latest_instant() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let store = Arc::new(PostgresApiTokenStore::new(pool.clone()));
-    let tokens = ApiTokenService::new(store.clone());
+    let tokens = ApiTokenService::new(Arc::<PostgresApiTokenStore>::clone(&store));
     let owner_id = owner(&pool).await?;
     let issued = tokens
         .issue_at(owner_id, NewApiToken::new("Busy"), instant())
@@ -276,7 +274,7 @@ async fn concurrent_last_used_updates_keep_the_latest_instant() -> Result<(), Te
     let offsets = (0..CONCURRENT_TOUCHES).map(|offset| (offset * 7) % CONCURRENT_TOUCHES);
     let touches = offsets
         .map(|offset| {
-            let store = store.clone();
+            let store = Arc::clone(&store);
             tokio::spawn(async move {
                 store
                     .touch_last_used(token_id, instant() + SignedDuration::from_secs(offset))

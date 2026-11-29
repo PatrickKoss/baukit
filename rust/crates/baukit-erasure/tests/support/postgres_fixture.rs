@@ -17,7 +17,7 @@ pub async fn fixture() -> Result<
         PgPool,
         PostgresErasureStore,
         Arc<FakeIdentityAccountDeleter>,
-        ErasureService,
+        ErasureService<Arc<FakeIdentityAccountDeleter>>,
     ),
     Box<dyn Error>,
 > {
@@ -26,7 +26,7 @@ pub async fn fixture() -> Result<
     let service = ErasureService::new(
         store.clone(),
         IdentityRetention::Delete {
-            deleter: fake.clone(),
+            deleter: Arc::<FakeIdentityAccountDeleter>::clone(&fake),
             provider_id: "test".into(),
             inline_timeout: Duration::from_secs(1),
             max_attempts: 2,

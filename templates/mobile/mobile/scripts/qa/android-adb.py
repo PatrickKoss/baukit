@@ -756,6 +756,84 @@ def wait_for_load_mode(_probe_timeout: float) -> int:
     return wait_for_load(limit, wait_timeout)
 
 
+@dataclass(frozen=True)
+class SpareLimits:
+    """The strict gate's quiet-host check: half of each default admission limit, banded by 0.2."""
+
+    max_load_per_core: float = 0.6
+    max_runnable_per_core: float = 0.8
+    min_mem_available_percent: float = 36.0
+    max_psi_some_avg10: float = 16.0
+
+
+def meminfo_kib(text: str, key: str) -> int | None:
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        if name == key and rest.split():
+            return int(rest.split()[0])
+    return None
+
+
+def psi_some_avg10(text: str) -> float | None:
+    some = next((line for line in text.splitlines() if line.startswith("some ")), "")
+    for field in some.split()[1:]:
+        key, _, value = field.partition("=")
+        if key == "avg10":
+            return float(value)
+    return None
+
+
+def read_optional(path: Path) -> str | None:
+    try:
+        return path.read_text()
+    except OSError:
+        return None
+
+
+SPARE_LIMITS = SpareLimits()
+
+
+def memory_reason(meminfo: str, limits: SpareLimits) -> str | None:
+    total, available = meminfo_kib(meminfo, "MemTotal"), meminfo_kib(meminfo, "MemAvailable")
+    if not total or available is None:
+        return None
+    percent = available * 100 / total
+    return f"MemAvailable {percent:.0f}%" if percent < limits.min_mem_available_percent else None
+
+
+def pressure_reasons(proc: Path, cores: int, limits: SpareLimits = SPARE_LIMITS) -> list[str]:
+    fields = (proc / "loadavg").read_text().split()
+    load = float(fields[0]) / cores
+    runnable = int(fields[3].split("/")[0]) / cores
+    reasons = []
+    if load > limits.max_load_per_core:
+        reasons.append(f"load {load:.2f} per core")
+    if runnable > limits.max_runnable_per_core:
+        reasons.append(f"runnable {runnable:.2f} per core")
+    memory = memory_reason(read_optional(proc / "meminfo") or "", limits)
+    if memory:
+        reasons.append(memory)
+    for name in ("cpu", "memory", "io"):
+        text = read_optional(proc / "pressure" / name)
+        value = psi_some_avg10(text) if text else None
+        if value is not None and value > limits.max_psi_some_avg10:
+            reasons.append(f"psi {name} {value:.2f}")
+    return reasons
+
+
+def spare_capacity_mode(_probe_timeout: float) -> int:
+    proc = Path(os.environ.get("BAUKIT_QA_PROC_ROOT") or "/proc")
+    try:
+        reasons = pressure_reasons(proc, os.cpu_count() or 1)
+    except (OSError, ValueError, IndexError) as error:
+        print(f"host pressure unreadable ({error})")
+        return 1
+    if reasons:
+        print(", ".join(reasons))
+        return 1
+    return 0
+
+
 MODES = dict(
     [
         ("--check-health", check_health_mode),
@@ -778,6 +856,7 @@ MODES = dict(
         ("--wait-for-stop", wait_for_stop_mode),
         ("--wait-for-boot", wait_for_boot_mode),
         ("--wait-for-load", wait_for_load_mode),
+        ("--spare-capacity", spare_capacity_mode),
         ("--seed-clone", seed_clone_mode),
     ]
 )

@@ -4,7 +4,6 @@ mod support;
 use std::{
     error::Error,
     future::Future,
-    pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -15,8 +14,8 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use baukit_mcp::{
-    Implementation, JwtOnlyPolicy, McpConfig, McpServices, Principal, ScopedTool, ToolAnnotations,
-    ToolError, ToolFuture, ToolService, router,
+    Implementation, JwtOnlyPolicy, McpConfig, McpServices, PolicyDenial, Principal, ScopedTool,
+    ToolAnnotations, ToolError, ToolService, router,
 };
 use baukit_ratelimit::{
     InMemoryRateLimitStore, Quota, RateLimitDecision, RateLimitStore, RateLimitStoreError,
@@ -40,24 +39,22 @@ impl ToolService for IdentityTool {
             annotations: Default::default(),
         }]
     }
-    fn call<'a>(
-        &'a self,
-        principal: &'a Principal,
-        name: &'a str,
+    async fn call(
+        &self,
+        principal: &Principal,
+        name: &str,
         arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        Box::pin(async move {
-            if name != "identity" || arguments != json!({}) {
-                return Err(ToolError::new(
-                    "invalid_arguments",
-                    "Empty arguments required",
-                ));
-            }
-            Ok(
-                json!({"subject":principal.subject(), "issuer":principal.issuer(), "client":principal.client_id(), "scopes":principal.scopes()}),
-            )
-        })
+    ) -> Result<Value, ToolError> {
+        if name != "identity" || arguments != json!({}) {
+            return Err(ToolError::new(
+                "invalid_arguments",
+                "Empty arguments required",
+            ));
+        }
+        Ok(
+            json!({"subject":principal.subject(), "issuer":principal.issuer(), "client":principal.client_id(), "scopes":principal.scopes()}),
+        )
     }
 }
 
@@ -71,9 +68,7 @@ fn config(issuer: &MockOidcServer) -> McpConfig {
     }
 }
 
-async fn verifier(
-    config: &McpConfig,
-) -> Result<Arc<dyn baukit_auth::IdentityVerifier>, Box<dyn Error>> {
+async fn verifier(config: &McpConfig) -> Result<Arc<baukit_auth::OidcVerifier>, Box<dyn Error>> {
     Ok(Arc::new(
         baukit_auth::OidcVerifier::discover(
             baukit_auth::OidcConfig::new(&config.issuer, &config.resource_url)?
@@ -174,40 +169,40 @@ impl ToolService for ApiTokenTools {
         tools
     }
 
-    fn call<'a>(
-        &'a self,
-        principal: &'a Principal,
-        name: &'a str,
+    async fn call(
+        &self,
+        principal: &Principal,
+        name: &str,
         arguments: Value,
         cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        IdentityTool.call(principal, name, arguments, cancellation)
+    ) -> Result<Value, ToolError> {
+        IdentityTool
+            .call(principal, name, arguments, cancellation)
+            .await
     }
 }
 
 struct NarrowApiTokenScopes;
 
 impl baukit_mcp::AuthenticationPolicy for NarrowApiTokenScopes {
-    fn authenticate<'a>(
-        &'a self,
-        principal: &'a baukit_mcp::VerifiedPrincipal,
-        _token: &'a str,
-    ) -> baukit_mcp::PolicyFuture<'a> {
-        Box::pin(async move {
-            let effective = Principal::from(principal.clone())
-                .with_scopes(["identity:read".into(), "injected:write".into()])
-                .with_scopes([
-                    "identity:read".into(),
-                    "account:read".into(),
-                    "injected:write".into(),
-                ]);
-            assert_eq!(
-                effective.scopes(),
-                &std::collections::BTreeSet::from(["identity:read".into()])
-            );
-            assert_eq!(effective.verified_identity(), principal);
-            Ok(effective)
-        })
+    async fn authenticate(
+        &self,
+        principal: &baukit_mcp::VerifiedPrincipal,
+        _token: &str,
+    ) -> Result<Principal, PolicyDenial> {
+        let effective = Principal::from(principal.clone())
+            .with_scopes(["identity:read".into(), "injected:write".into()])
+            .with_scopes([
+                "identity:read".into(),
+                "account:read".into(),
+                "injected:write".into(),
+            ]);
+        assert_eq!(
+            effective.scopes(),
+            &std::collections::BTreeSet::from(["identity:read".into()])
+        );
+        assert_eq!(effective.verified_identity(), principal);
+        Ok(effective)
     }
 }
 
@@ -238,8 +233,8 @@ fn tool_names(body: &Value) -> Result<Vec<&str>, Box<dyn Error>> {
 
 async fn api_token_tools_app(
     config: &McpConfig,
-    verifier: Arc<dyn baukit_auth::IdentityVerifier>,
-    policy: Arc<dyn baukit_mcp::AuthenticationPolicy>,
+    verifier: impl baukit_auth::IdentityVerifier,
+    policy: impl baukit_mcp::AuthenticationPolicy,
 ) -> Result<Router, Box<dyn Error>> {
     Ok(router(
         config.clone(),
@@ -327,16 +322,10 @@ async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<
     );
 
     let owner = issued.token.owner_id.to_string();
-    for (policy, narrowed) in [
-        (
-            Arc::new(JwtOnlyPolicy) as Arc<dyn baukit_mcp::AuthenticationPolicy>,
-            false,
-        ),
-        (Arc::new(NarrowApiTokenScopes), true),
-    ] {
-        let app = api_token_tools_app(&config, verifier.clone(), policy).await?;
-        assert_api_token_policy(&app, &issued.secret, &owner, narrowed).await?;
-    }
+    let app = api_token_tools_app(&config, Arc::clone(&verifier), JwtOnlyPolicy).await?;
+    assert_api_token_policy(&app, &issued.secret, &owner, false).await?;
+    let app = api_token_tools_app(&config, Arc::clone(&verifier), NarrowApiTokenScopes).await?;
+    assert_api_token_policy(&app, &issued.secret, &owner, true).await?;
 
     let no_grants = tokens
         .issue(API_TOKEN_OWNER.parse()?, NewApiToken::new("No grants"))
@@ -364,7 +353,7 @@ async fn api_tokens_are_rechecked_for_revocation_and_expiry_on_every_request()
     let config = config(&issuer);
     for revoked in [true, false] {
         let store = Arc::new(InMemoryApiTokenStore::new());
-        let tokens = ApiTokenService::new(store.clone());
+        let tokens = ApiTokenService::new(Arc::<InMemoryApiTokenStore>::clone(&store));
         let issued = tokens
             .issue(
                 API_TOKEN_OWNER.parse()?,
@@ -731,13 +720,12 @@ async fn body_limit_rate_limit_and_authority_rejection_are_enforced() -> Result<
 struct UnavailableStore;
 
 impl RateLimitStore for UnavailableStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        _key: &'a str,
+    async fn check_and_consume(
+        &self,
+        _key: &str,
         _quota: Quota,
-    ) -> Pin<Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>>
-    {
-        Box::pin(async { Err(RateLimitStoreError::unavailable("private storage details")) })
+    ) -> Result<RateLimitDecision, RateLimitStoreError> {
+        Err(RateLimitStoreError::unavailable("private storage details"))
     }
 }
 
@@ -786,22 +774,20 @@ struct ProductPolicy {
 }
 
 impl baukit_mcp::AuthenticationPolicy for ProductPolicy {
-    fn authenticate<'a>(
-        &'a self,
-        principal: &'a baukit_mcp::VerifiedPrincipal,
-        token: &'a str,
-    ) -> baukit_mcp::PolicyFuture<'a> {
-        Box::pin(async move {
-            assert!(!token.is_empty());
-            assert_eq!(principal.subject(), "alice");
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if let Some(denial) = &self.denial {
-                return Err(denial.clone());
-            }
-            Ok(Principal::from(principal.clone())
-                .with_subject("linked-account")
-                .with_scopes(self.scopes.clone()))
-        })
+    async fn authenticate(
+        &self,
+        principal: &baukit_mcp::VerifiedPrincipal,
+        token: &str,
+    ) -> Result<Principal, PolicyDenial> {
+        assert!(!token.is_empty());
+        assert_eq!(principal.subject(), "alice");
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(denial) = &self.denial {
+            return Err(denial.clone());
+        }
+        Ok(Principal::from(principal.clone())
+            .with_subject("linked-account")
+            .with_scopes(self.scopes.clone()))
     }
 }
 
@@ -823,16 +809,14 @@ impl ToolService for ConflictTool {
             annotations: Default::default(),
         }]
     }
-    fn call<'a>(
-        &'a self,
-        _principal: &'a Principal,
-        _name: &'a str,
+    async fn call(
+        &self,
+        _principal: &Principal,
+        _name: &str,
         _arguments: Value,
         _cancellation: baukit_mcp::CancellationToken,
-    ) -> ToolFuture<'a> {
-        Box::pin(async {
-            Err(ToolError::new("stale_revision", "Reload revision 7 before saving").with_structured_content(json!({"data":null,"error":{"code":"stale_revision","message":"Reload revision 7 before saving","status":409,"details":{"currentRevision":7}}})))
-        })
+    ) -> Result<Value, ToolError> {
+        Err(ToolError::new("stale_revision", "Reload revision 7 before saving").with_structured_content(json!({"data":null,"error":{"code":"stale_revision","message":"Reload revision 7 before saving","status":409,"details":{"currentRevision":7}}})))
     }
 }
 
@@ -854,8 +838,8 @@ async fn scope_denials_record_the_http_status_before_dispatch() -> Result<(), Bo
     let catalog = Arc::new(support::Catalog::default());
     let prompts = Arc::new(support::Recommendations::default());
     let services = McpServices::new(Arc::new(IdentityTool))
-        .with_resources(catalog.clone())
-        .with_prompts(prompts.clone());
+        .with_resources(Arc::<support::Catalog>::clone(&catalog))
+        .with_prompts(Arc::<support::Recommendations>::clone(&prompts));
     let app = router(
         config.clone(),
         verifier(&config).await?,

@@ -12,7 +12,6 @@
 use std::{
     collections::BTreeMap,
     future::Future,
-    pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -46,9 +45,6 @@ impl<K: Clone + Send + Sync + 'static> KeySet for BTreeMap<String, K> {
     }
 }
 
-/// Boxed future returned by [`KeySource::fetch`].
-pub type KeySourceFuture<'a, S, E> = Pin<Box<dyn Future<Output = Result<S, E>> + Send + 'a>>;
-
 /// Port that fetches the current key set, for example over HTTP.
 pub trait KeySource: Send + Sync + 'static {
     /// The fetched set.
@@ -57,7 +53,7 @@ pub trait KeySource: Send + Sync + 'static {
     type Error: Send + 'static;
 
     /// Fetches the current key set.
-    fn fetch(&self) -> KeySourceFuture<'_, Self::Set, Self::Error>;
+    fn fetch(&self) -> impl Future<Output = Result<Self::Set, Self::Error>> + Send;
 }
 
 /// Why [`KeySetCache::key_for`] returned no key.
@@ -109,11 +105,11 @@ impl LookupResult {
 type Read<S> = CacheRead<Arc<<S as KeySource>::Set>>;
 
 /// See the module docs. Cloning shares the cache.
-pub struct KeySetCache<S: KeySource> {
-    inner: Arc<Inner<S>>,
+pub struct KeySetCache<S: KeySource, C = SystemClock> {
+    inner: Arc<Inner<S, C>>,
 }
 
-impl<S: KeySource> Clone for KeySetCache<S> {
+impl<S: KeySource, C> Clone for KeySetCache<S, C> {
     fn clone(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
@@ -121,7 +117,7 @@ impl<S: KeySource> Clone for KeySetCache<S> {
     }
 }
 
-impl<S: KeySource> std::fmt::Debug for KeySetCache<S> {
+impl<S: KeySource, C> std::fmt::Debug for KeySetCache<S, C> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("KeySetCache")
@@ -130,11 +126,11 @@ impl<S: KeySource> std::fmt::Debug for KeySetCache<S> {
     }
 }
 
-struct Inner<S: KeySource> {
+struct Inner<S: KeySource, C> {
     source: S,
     metric_source: &'static str,
-    clock: Arc<dyn Clock>,
-    cache: StaleCache<Arc<S::Set>>,
+    clock: C,
+    cache: StaleCache<Arc<S::Set>, C>,
     unknown_keys: Mutex<UnknownKeys>,
     refreshing: AtomicBool,
 }
@@ -145,22 +141,24 @@ impl<S: KeySource> KeySetCache<S> {
     /// `metric_source` is the static `source` label, such as `oidc` or `ticket`.
     #[must_use]
     pub fn new(source: S, policy: StalePolicy, metric_source: &'static str) -> Self {
-        Self::with_clock(source, policy, metric_source, Arc::new(SystemClock))
+        Self::with_clock(source, policy, metric_source, SystemClock)
     }
+}
 
+impl<S: KeySource, C: Clock + Clone + 'static> KeySetCache<S, C> {
     /// An empty cache on `clock`.
     #[must_use]
     pub fn with_clock(
         source: S,
         policy: StalePolicy,
         metric_source: &'static str,
-        clock: Arc<dyn Clock>,
+        clock: C,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 source,
                 metric_source,
-                cache: StaleCache::with_clock(policy, Arc::clone(&clock)),
+                cache: StaleCache::with_clock(policy, clock.clone()),
                 clock,
                 unknown_keys: Mutex::new(UnknownKeys::default()),
                 refreshing: AtomicBool::new(false),
@@ -176,8 +174,8 @@ impl<S: KeySource> KeySetCache<S> {
 
     /// The clock this cache reads.
     #[must_use]
-    pub fn clock(&self) -> Arc<dyn Clock> {
-        Arc::clone(&self.inner.clock)
+    pub fn clock(&self) -> &C {
+        &self.inner.clock
     }
 
     /// Whether a background refresh is running.
@@ -265,7 +263,7 @@ impl<S: KeySource> KeySetCache<S> {
     }
 }
 
-impl<S: KeySource> Inner<S> {
+impl<S: KeySource, C: Clock + Clone + 'static> Inner<S, C> {
     async fn fetch(&self) -> Result<Arc<S::Set>, S::Error> {
         self.source.fetch().await.map(Arc::new)
     }
@@ -316,9 +314,9 @@ impl<S: KeySource> Inner<S> {
 }
 
 /// Clears the refresh flag even when the refresh task is cancelled.
-struct RefreshGuard<S: KeySource>(Arc<Inner<S>>);
+struct RefreshGuard<S: KeySource, C>(Arc<Inner<S, C>>);
 
-impl<S: KeySource> Drop for RefreshGuard<S> {
+impl<S: KeySource, C> Drop for RefreshGuard<S, C> {
     fn drop(&mut self) {
         self.0.refreshing.store(false, Ordering::Release);
     }

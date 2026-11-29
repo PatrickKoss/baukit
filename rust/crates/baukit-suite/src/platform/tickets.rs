@@ -1,7 +1,6 @@
-use async_trait::async_trait;
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use baukit_auth::{KeyLookupError, KeySetCache, KeySource, KeySourceFuture};
+use baukit_auth::{KeyLookupError, KeySetCache, KeySource};
 use baukit_egress::{EgressRequest, GuardedClient};
 use baukit_resilience::{Clock, StalePolicy, SystemClock};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -305,9 +304,8 @@ pub fn verify_ticket(
 }
 
 /// Key retrieval is injectable. Production uses `GuardedJwksSource`.
-#[async_trait]
-pub trait TicketJwksSource: Send + Sync {
-    async fn fetch(&self) -> Result<TicketJwks, TicketError>;
+pub trait TicketJwksSource: Send + Sync + 'static {
+    fn fetch(&self) -> impl Future<Output = Result<TicketJwks, TicketError>> + Send;
 }
 pub struct GuardedJwksSource {
     url: Url,
@@ -331,7 +329,6 @@ impl GuardedJwksSource {
         Ok(Self { url, client })
     }
 }
-#[async_trait]
 impl TicketJwksSource for GuardedJwksSource {
     async fn fetch(&self) -> Result<TicketJwks, TicketError> {
         let response = self
@@ -346,30 +343,39 @@ impl TicketJwksSource for GuardedJwksSource {
     }
 }
 /// Adapts a [`TicketJwksSource`] to the shared signing-key cache.
-struct TicketKeySource(Arc<dyn TicketJwksSource>);
-impl KeySource for TicketKeySource {
+struct TicketKeySource<J>(Arc<J>);
+impl<J: TicketJwksSource> KeySource for TicketKeySource<J> {
     type Set = BTreeMap<String, TicketJwk>;
     type Error = TicketError;
 
-    fn fetch(&self) -> KeySourceFuture<'_, Self::Set, TicketError> {
-        Box::pin(async move {
-            self.0
-                .fetch()
-                .await?
-                .by_kid()
-                .map_err(|_| TicketError::KeysUnavailable)
-        })
+    async fn fetch(&self) -> Result<Self::Set, TicketError> {
+        self.0
+            .fetch()
+            .await?
+            .by_kid()
+            .map_err(|_| TicketError::KeysUnavailable)
     }
 }
 
 /// Verifies tickets against the hub key set. Known key ids keep verifying
 /// from the last fetched set for `JWKS_STALE_FOR` after `JWKS_TTL` while the key
 /// endpoint fails; no verification waits on a refresh while a usable set is cached.
-#[derive(Clone)]
-pub struct TicketVerifier {
+pub struct TicketVerifier<J = GuardedJwksSource, K = SystemClock>
+where
+    J: TicketJwksSource,
+{
     issuer: String,
     product_id: String,
-    keys: KeySetCache<TicketKeySource>,
+    keys: KeySetCache<TicketKeySource<J>, K>,
+}
+impl<J: TicketJwksSource, K> Clone for TicketVerifier<J, K> {
+    fn clone(&self) -> Self {
+        Self {
+            issuer: self.issuer.clone(),
+            product_id: self.product_id.clone(),
+            keys: self.keys.clone(),
+        }
+    }
 }
 impl TicketVerifier {
     /// # Errors
@@ -388,16 +394,20 @@ impl TicketVerifier {
             Arc::new(GuardedJwksSource::new(jwks_url, client)?),
         )
     }
+}
+impl<J: TicketJwksSource> TicketVerifier<J> {
     /// # Errors
     ///
     /// `TicketError::Invalid` when `issuer` or `product_id` is empty.
     pub fn with_source(
         issuer: String,
         product_id: String,
-        source: Arc<dyn TicketJwksSource>,
+        source: Arc<J>,
     ) -> Result<Self, TicketError> {
-        Self::with_source_and_clock(issuer, product_id, source, Arc::new(SystemClock))
+        Self::with_source_and_clock(issuer, product_id, source, SystemClock)
     }
+}
+impl<J: TicketJwksSource, K: Clock + Clone + 'static> TicketVerifier<J, K> {
     /// [`Self::with_source`] on `clock`, for deterministic cache tests.
     ///
     /// # Errors
@@ -406,8 +416,8 @@ impl TicketVerifier {
     pub fn with_source_and_clock(
         issuer: String,
         product_id: String,
-        source: Arc<dyn TicketJwksSource>,
-        clock: Arc<dyn Clock>,
+        source: Arc<J>,
+        clock: K,
     ) -> Result<Self, TicketError> {
         if issuer.is_empty() || product_id.is_empty() {
             return Err(TicketError::Invalid);

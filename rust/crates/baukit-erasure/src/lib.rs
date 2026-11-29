@@ -12,15 +12,15 @@ mod store;
 mod worker;
 mod write_fence;
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 #[cfg(feature = "api-providers")]
 pub use api::{ApiDeletionConfig, ClerkAccountDeleter, WorkOsAccountDeleter};
 #[cfg(feature = "keycloak")]
 pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
 pub use store::{
-    ErasureError, ErasureOutcome, ErasurePreflight, ErasureService, ErasureState,
-    IdentityRetention, PostgresErasureStore, ProductErasure, reject_fenced_subject,
+    DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureService,
+    ErasureState, IdentityRetention, PostgresErasureStore, ProductErasure, reject_fenced_subject,
 };
 pub use worker::IdentityDeletionHandler;
 pub use write_fence::{WriteFence, begin_fenced_write, with_write_fence};
@@ -36,8 +36,6 @@ pub const POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL: &str =
     include_str!("../migrations/0003_erasure_operation_id_guard.sql");
 /// Durable job identifier.
 pub const IDENTITY_DELETE_JOB_TYPE: &str = "identity.account.delete";
-/// Boxed asynchronous result used by erasure ports.
-pub type ErasureFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Safe failure classes. Errors never include provider bodies, subjects, or credentials.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -65,12 +63,71 @@ pub trait IdentityAccountDeleter: Send + Sync + 'static {
     fn delete_account<'a>(
         &'a self,
         subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), IdentityDeletionError>>;
+    ) -> impl Future<Output = Result<(), IdentityDeletionError>> + Send + 'a;
 
     /// Checks that the configured endpoint answers like the provider, for readiness.
     /// A misconfigured base URL must fail here instead of turning every deletion into a 404.
-    fn probe(&self) -> ErasureFuture<'_, Result<(), IdentityDeletionError>> {
-        Box::pin(async { Ok(()) })
+    fn probe(&self) -> impl Future<Output = Result<(), IdentityDeletionError>> + Send {
+        async { Ok(()) }
+    }
+}
+
+impl<T: IdentityAccountDeleter + ?Sized> IdentityAccountDeleter for Arc<T> {
+    fn delete_account<'a>(
+        &'a self,
+        subject: &'a str,
+    ) -> impl Future<Output = Result<(), IdentityDeletionError>> + Send + 'a {
+        (**self).delete_account(subject)
+    }
+    fn probe(&self) -> impl Future<Output = Result<(), IdentityDeletionError>> + Send {
+        (**self).probe()
+    }
+}
+
+/// Deleter type for [`IdentityRetention::Retain`], which never deletes an account.
+#[derive(Clone, Copy, Debug)]
+pub enum NoAccountDeleter {}
+
+impl IdentityAccountDeleter for NoAccountDeleter {
+    async fn delete_account(&self, _subject: &str) -> Result<(), IdentityDeletionError> {
+        match *self {}
+    }
+}
+
+/// Object-safe form of [`IdentityAccountDeleter`] for a deleter picked at runtime and held as
+/// `Arc<dyn DynIdentityAccountDeleter>`. Every deleter implements it.
+pub trait DynIdentityAccountDeleter: Send + Sync + 'static {
+    /// Boxed [`IdentityAccountDeleter::delete_account`].
+    fn delete_account_boxed<'a>(
+        &'a self,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdentityDeletionError>> + Send + 'a>>;
+    /// Boxed [`IdentityAccountDeleter::probe`].
+    fn probe_boxed(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdentityDeletionError>> + Send + '_>>;
+}
+
+impl<T: IdentityAccountDeleter> DynIdentityAccountDeleter for T {
+    fn delete_account_boxed<'a>(
+        &'a self,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdentityDeletionError>> + Send + 'a>> {
+        Box::pin(self.delete_account(subject))
+    }
+    fn probe_boxed(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdentityDeletionError>> + Send + '_>> {
+        Box::pin(self.probe())
+    }
+}
+
+impl IdentityAccountDeleter for dyn DynIdentityAccountDeleter {
+    async fn delete_account(&self, subject: &str) -> Result<(), IdentityDeletionError> {
+        self.delete_account_boxed(subject).await
+    }
+    async fn probe(&self) -> Result<(), IdentityDeletionError> {
+        self.probe_boxed().await
     }
 }
 

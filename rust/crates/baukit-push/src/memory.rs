@@ -12,9 +12,8 @@ use uuid::Uuid;
 
 use crate::{
     ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DeviceRegistration,
-    DeviceRegistry, DeviceToken, PendingReceipt, PendingReceiptStore, PushStoreError,
-    PushStoreFuture, PushTicketId, RegisteredDevice, RegistrationOutcome, TakeoverDecision,
-    takeover_decision,
+    DeviceRegistry, DeviceToken, PendingReceipt, PendingReceiptStore, PushStoreError, PushTicketId,
+    RegisteredDevice, RegistrationOutcome, TakeoverDecision, takeover_decision,
 };
 
 /// [`DeviceRegistry`] held in memory with the same cap, move, install secret, and
@@ -154,25 +153,23 @@ impl DeviceRegistry for MemoryDeviceRegistry {
     fn register(
         &self,
         registration: DeviceRegistration,
-    ) -> PushStoreFuture<'_, Result<RegistrationOutcome, PushStoreError>> {
-        Box::pin(std::future::ready(self.register_device(None, registration)))
+    ) -> impl Future<Output = Result<RegistrationOutcome, PushStoreError>> + Send {
+        std::future::ready(self.register_device(None, registration))
     }
 
     fn rotate(
         &self,
         previous: DeviceToken,
         registration: DeviceRegistration,
-    ) -> PushStoreFuture<'_, Result<RegistrationOutcome, PushStoreError>> {
-        Box::pin(std::future::ready(
-            self.register_device(Some(previous), registration),
-        ))
+    ) -> impl Future<Output = Result<RegistrationOutcome, PushStoreError>> + Send {
+        std::future::ready(self.register_device(Some(previous), registration))
     }
 
     fn unregister(
         &self,
         owner_id: Uuid,
         token: DeviceToken,
-    ) -> PushStoreFuture<'_, Result<bool, PushStoreError>> {
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send {
         let mut devices = self.devices();
         let owned = devices
             .get(&token)
@@ -180,13 +177,13 @@ impl DeviceRegistry for MemoryDeviceRegistry {
         if owned {
             devices.remove(&token);
         }
-        Box::pin(std::future::ready(Ok(owned)))
+        std::future::ready(Ok(owned))
     }
 
     fn list_for_owner(
         &self,
         owner_id: Uuid,
-    ) -> PushStoreFuture<'_, Result<Vec<RegisteredDevice>, PushStoreError>> {
+    ) -> impl Future<Output = Result<Vec<RegisteredDevice>, PushStoreError>> + Send {
         let mut owned = self
             .devices()
             .values()
@@ -194,14 +191,14 @@ impl DeviceRegistry for MemoryDeviceRegistry {
             .cloned()
             .collect::<Vec<_>>();
         owned.sort_by(|left, right| recency(right).cmp(&recency(left)));
-        Box::pin(std::future::ready(Ok(owned)))
+        std::future::ready(Ok(owned))
     }
 
     fn invalidate(
         &self,
         tokens: Vec<DeviceToken>,
         sent_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let dead = tokens.into_iter().collect::<HashSet<_>>();
         let mut devices = self.devices();
         let before = devices.len();
@@ -209,15 +206,18 @@ impl DeviceRegistry for MemoryDeviceRegistry {
             !(dead.contains(token) && device.last_registered_at <= sent_at)
         });
         let removed = count(before - devices.len());
-        Box::pin(std::future::ready(Ok(removed)))
+        std::future::ready(Ok(removed))
     }
 
-    fn erase_owner(&self, owner_id: Uuid) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    fn erase_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let mut devices = self.devices();
         let before = devices.len();
         devices.retain(|_, device| device.owner_id != owner_id);
         let removed = count(before - devices.len());
-        Box::pin(std::future::ready(Ok(removed)))
+        std::future::ready(Ok(removed))
     }
 }
 
@@ -250,33 +250,33 @@ impl DeliveryClaimStore for MemoryDeliveryClaimStore {
         &self,
         claim: DeliveryClaim,
         _claimed_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<Option<ClaimToken>, PushStoreError>> {
+    ) -> impl Future<Output = Result<Option<ClaimToken>, PushStoreError>> + Send {
         let mut claims = self.claims();
         let token = (!claims.contains_key(&claim)).then(ClaimToken::new);
         if let Some(token) = token {
             claims.insert(claim, token);
         }
-        Box::pin(std::future::ready(Ok(token)))
+        std::future::ready(Ok(token))
     }
 
     fn release(
         &self,
         claim: DeliveryClaim,
         token: ClaimToken,
-    ) -> PushStoreFuture<'_, Result<bool, PushStoreError>> {
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send {
         let mut claims = self.claims();
         let held = claims.get(&claim) == Some(&token);
         if held {
             claims.remove(&claim);
         }
-        Box::pin(std::future::ready(Ok(held)))
+        std::future::ready(Ok(held))
     }
 
     fn purge(
         &self,
         before: Date,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let mut claims = self.claims();
         let mut expired = claims
             .keys()
@@ -293,7 +293,7 @@ impl DeliveryClaimStore for MemoryDeliveryClaimStore {
                     .is_some()
             })
             .count();
-        Box::pin(std::future::ready(Ok(count(removed))))
+        std::future::ready(Ok(count(removed)))
     }
 }
 
@@ -343,7 +343,7 @@ impl PendingReceiptStore for MemoryPendingReceiptStore {
         &self,
         receipts: Vec<PendingReceipt>,
         due_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let mut stored = self.receipts();
         let before = stored.len();
         for receipt in receipts {
@@ -352,7 +352,7 @@ impl PendingReceiptStore for MemoryPendingReceiptStore {
                 .or_insert(DueReceipt { receipt, due_at });
         }
         let recorded = count(stored.len() - before);
-        Box::pin(std::future::ready(Ok(recorded)))
+        std::future::ready(Ok(recorded))
     }
 
     fn take_due(
@@ -360,7 +360,7 @@ impl PendingReceiptStore for MemoryPendingReceiptStore {
         now: Timestamp,
         retry_at: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<Vec<PendingReceipt>, PushStoreError>> {
+    ) -> impl Future<Output = Result<Vec<PendingReceipt>, PushStoreError>> + Send {
         let mut stored = self.receipts();
         let mut due = stored
             .values()
@@ -375,26 +375,26 @@ impl PendingReceiptStore for MemoryPendingReceiptStore {
                 taken.push(due.receipt.clone());
             }
         }
-        Box::pin(std::future::ready(Ok(taken)))
+        std::future::ready(Ok(taken))
     }
 
     fn delete(
         &self,
         tickets: Vec<PushTicketId>,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let mut stored = self.receipts();
         let removed = tickets
             .iter()
             .filter(|ticket| stored.remove(*ticket).is_some())
             .count();
-        Box::pin(std::future::ready(Ok(count(removed))))
+        std::future::ready(Ok(count(removed)))
     }
 
     fn purge(
         &self,
         sent_before: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let mut stored = self.receipts();
         let mut expired = stored
             .values()
@@ -407,15 +407,18 @@ impl PendingReceiptStore for MemoryPendingReceiptStore {
             .take(limit_len(limit))
             .filter(|(_, ticket)| stored.remove(ticket).is_some())
             .count();
-        Box::pin(std::future::ready(Ok(count(removed))))
+        std::future::ready(Ok(count(removed)))
     }
 
-    fn erase_owner(&self, owner_id: Uuid) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    fn erase_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let mut stored = self.receipts();
         let before = stored.len();
         stored.retain(|_, due| due.receipt.owner_id != owner_id);
         let removed = count(before - stored.len());
-        Box::pin(std::future::ready(Ok(removed)))
+        std::future::ready(Ok(removed))
     }
 }
 

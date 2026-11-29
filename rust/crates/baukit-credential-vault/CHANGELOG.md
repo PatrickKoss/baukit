@@ -4,6 +4,10 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
+- Breaking: `CredentialVault` is `Send + Sync + 'static`, and `store`, `load` and `delete` return `impl Future + Send`. `VaultFuture` is removed and the trait is no longer dyn compatible, so hold a vault as a generic `V: CredentialVault`. See `docs/migrations/generic-ports.md`.
+
 ## [0.33.0] - 2026-11-28
 
 - `CredentialVaultConfig` derives `Serialize` for the `baukit-config` default layer. The keyring is `#[serde(skip_serializing)]`.

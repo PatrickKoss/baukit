@@ -1,11 +1,8 @@
-use std::{future::Future, pin::Pin};
+use std::future::Future;
 
 use uuid::Uuid;
 
 use crate::{error::CredentialVaultError, model::CredentialSecrets};
-
-/// Boxed future returned by [`CredentialVault`] operations.
-pub type VaultFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Storage-neutral port for credentials held on behalf of an owner.
 ///
@@ -19,28 +16,28 @@ pub type VaultFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// identifies the individual credential set, such as one linked third-party
 /// connection. Write and delete take both so an adapter can enforce ownership
 /// in the same statement.
-pub trait CredentialVault: Send + Sync {
+pub trait CredentialVault: Send + Sync + 'static {
     /// Stores or replaces the secrets for one scope owned by `owner_id`.
     ///
     /// Returns [`CredentialVaultError::NotFound`] when the owner does not own
     /// an active scope with that id.
-    fn store<'a>(
-        &'a self,
+    fn store(
+        &self,
         owner_id: Uuid,
         scope_id: Uuid,
-        secrets: &'a CredentialSecrets,
-    ) -> VaultFuture<'a, Result<(), CredentialVaultError>>;
+        secrets: &CredentialSecrets,
+    ) -> impl Future<Output = Result<(), CredentialVaultError>> + Send;
 
     /// Loads and decrypts the secrets stored for one scope.
     fn load(
         &self,
         scope_id: Uuid,
-    ) -> VaultFuture<'_, Result<CredentialSecrets, CredentialVaultError>>;
+    ) -> impl Future<Output = Result<CredentialSecrets, CredentialVaultError>> + Send;
 
     /// Removes the secrets for one scope owned by `owner_id`.
     fn delete(
         &self,
         owner_id: Uuid,
         scope_id: Uuid,
-    ) -> VaultFuture<'_, Result<(), CredentialVaultError>>;
+    ) -> impl Future<Output = Result<(), CredentialVaultError>> + Send;
 }

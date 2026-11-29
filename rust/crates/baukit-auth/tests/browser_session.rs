@@ -8,7 +8,6 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     pin::Pin,
-    sync::Arc,
     time::Duration,
 };
 
@@ -31,7 +30,7 @@ use baukit_auth::{
     OidcConfig, OidcVerifier,
     browser_session::{
         self, BROWSER_SESSION_HEADER, BrowserSessionConfig, BrowserSessionRateLimit,
-        BrowserSessionRateLimiter, BrowserSessionState, RateLimitFuture, RateLimitOutcome,
+        BrowserSessionRateLimiter, BrowserSessionState, RateLimitOutcome,
     },
 };
 use baukit_credential_vault::{CredentialCipher, EncryptedField, NONCE_LENGTH, SealedCredentials};
@@ -106,12 +105,30 @@ fn realm_json() -> Vec<u8> {
 struct AllowAll;
 
 impl BrowserSessionRateLimiter for AllowAll {
-    fn check<'a>(
-        &'a self,
+    fn check(
+        &self,
         _limit: BrowserSessionRateLimit,
-        _subject: browser_session::RateLimitSubject<'a>,
-    ) -> RateLimitFuture<'a> {
-        Box::pin(std::future::ready(RateLimitOutcome::Allowed))
+        _subject: browser_session::RateLimitSubject<'_>,
+    ) -> impl Future<Output = RateLimitOutcome> + Send {
+        std::future::ready(RateLimitOutcome::Allowed)
+    }
+}
+
+enum Limiter {
+    Store(Box<StoreBrowserSessionRateLimiter<RedisRateLimitStore>>),
+    Allow(AllowAll),
+}
+
+impl BrowserSessionRateLimiter for Limiter {
+    async fn check(
+        &self,
+        limit: BrowserSessionRateLimit,
+        subject: browser_session::RateLimitSubject<'_>,
+    ) -> RateLimitOutcome {
+        match self {
+            Self::Store(limiter) => limiter.check(limit, subject).await,
+            Self::Allow(limiter) => limiter.check(limit, subject).await,
+        }
     }
 }
 
@@ -132,21 +149,18 @@ async fn fixture(with_redis: bool) -> Result<Fixture, TestError> {
         },
     )?;
     let pool = PgPool::connect(postgres.connection_url()).await?;
-    let (redis, limiter): (
-        Option<RedisTestContainer>,
-        Arc<dyn BrowserSessionRateLimiter>,
-    ) = if with_redis {
+    let (redis, limiter): (Option<RedisTestContainer>, Limiter) = if with_redis {
         let redis = baukit_test::start_redis().await?;
         let store = RedisRateLimitStore::connect(redis.connection_url()).await?;
         (
             Some(redis),
-            Arc::new(StoreBrowserSessionRateLimiter::new(
+            Limiter::Store(Box::new(StoreBrowserSessionRateLimiter::new(
                 store,
                 RateLimitOptions::default(),
-            )),
+            ))),
         )
     } else {
-        (None, Arc::new(AllowAll))
+        (None, Limiter::Allow(AllowAll))
     };
     let config = BrowserSessionConfig::new(
         &keycloak.issuer(),

@@ -13,7 +13,7 @@ use std::{
 use axum::http::StatusCode;
 use baukit_egress::{
     AddressPolicy, DestinationRejection, EgressError, EgressOptions, EgressOptionsError,
-    EgressRequest, GuardedClient, PrivateNetworks, ResolveFuture, Resolver, ResponseBody,
+    EgressRequest, GuardedClient, PrivateNetworks, ResolveError, Resolver, ResponseBody,
     StaticResolver, validate_destination,
 };
 use baukit_http::RetryClass;
@@ -221,7 +221,10 @@ impl CountingResolver {
 }
 
 impl Resolver for CountingResolver {
-    fn resolve<'a>(&'a self, _host: &'a str) -> ResolveFuture<'a> {
+    fn resolve(
+        &self,
+        _host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         let answers = self
             .answers
@@ -239,7 +242,10 @@ impl Resolver for CountingResolver {
 struct PendingResolver;
 
 impl Resolver for PendingResolver {
-    fn resolve<'a>(&'a self, _host: &'a str) -> ResolveFuture<'a> {
+    fn resolve(
+        &self,
+        _host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         Box::pin(std::future::pending())
     }
 }
@@ -248,7 +254,7 @@ fn development() -> EgressOptions {
     EgressOptions::default().with_policy(AddressPolicy::AllowLoopback)
 }
 
-fn client(resolver: Arc<dyn Resolver>, options: EgressOptions) -> GuardedClient {
+fn client(resolver: impl Resolver, options: EgressOptions) -> GuardedClient {
     GuardedClient::with_resolver("test", resolver, options).expect("guarded client should build")
 }
 
@@ -407,7 +413,7 @@ async fn one_disallowed_answer_blocks_the_whole_lookup() {
 async fn a_changed_dns_answer_never_reaches_a_connection() {
     let server = LocalServer::start(response("200 OK", &[], "ok")).await;
     let resolver = CountingResolver::new(vec![vec![LOOPBACK], vec![METADATA]]);
-    let client = client(resolver.clone(), development());
+    let client = client(Arc::<CountingResolver>::clone(&resolver), development());
     let url = server.url("hooks.test", "/deliver");
 
     client
@@ -1218,7 +1224,7 @@ async fn streaming_returns_headers_and_chunks_before_the_body_finishes() {
     parts.push(b"0\r\n\r\n".to_vec());
     let server = LocalServer::start(Reply::GatedChunks {
         parts,
-        advance: advance.clone(),
+        advance: Arc::clone(&advance),
     })
     .await;
     let client = client(loopback_resolver(&["stream.test"]), development());
@@ -1403,7 +1409,7 @@ async fn streaming_uses_the_connecting_resolver_and_status_options() {
     .await;
     let resolver = CountingResolver::new(vec![vec![LOOPBACK], vec![METADATA]]);
     let client = client(
-        resolver.clone(),
+        Arc::<CountingResolver>::clone(&resolver),
         development()
             .without_circuit_breaker()
             .with_max_retry_after(Duration::from_secs(3))

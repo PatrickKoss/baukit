@@ -26,6 +26,15 @@ def load_android_adb():
     return module
 
 
+def write_proc(proc: Path, load: str, available_kib: int = 900, psi_cpu: str = "0.00") -> Path:
+    load1, runnable = load.split()
+    (proc / "pressure").mkdir(parents=True, exist_ok=True)
+    (proc / "loadavg").write_text(f"{load1} {load1} {load1} {runnable} 4242\n")
+    (proc / "meminfo").write_text(f"MemTotal: 1000 kB\nMemAvailable: {available_kib} kB\n")
+    (proc / "pressure/cpu").write_text(f"some avg10={psi_cpu} avg60=0.00 avg300=0.00 total=1\n")
+    return proc
+
+
 class AndroidScriptsTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -51,6 +60,7 @@ class AndroidScriptsTest(unittest.TestCase):
         }
         for name in ("BAUKIT_QA_AVD_CONFIG", "BAUKIT_QA_GRADLE_WORKERS", "BAUKIT_QA_NATIVE_JOBS"):
             self.environment.pop(name, None)
+        self.environment["BAUKIT_QA_PROC_ROOT"] = str(write_proc(self.root / "proc", "0.00 1/100"))
 
     def prepare_sdk(self) -> Path:
         tools = self.sdk / "cmdline-tools/16111833/bin"
@@ -766,7 +776,7 @@ fi
                     self.assertIn(f"{setting} must be a positive finite number", result.stderr)
                     self.assertFalse(self.events.exists())
 
-    def test_android_setup_is_idempotent_and_prepares_oidc_browser(self) -> None:
+    def booting_fixture(self, local_hooks: str = "") -> Path:
         emulator_args = self.root / "emulator-args"
         self.environment["EMULATOR_ARGS"] = str(emulator_args)
         self.base_avd()
@@ -793,11 +803,54 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         )
         self.executable(self.scripts / "services.sh", "exit 0\n")
         (self.scripts / "local.sh").write_text(
-            "qa_emulator_args=(-accel off)\nqa_reverse_ports=(18015)\n"
+            "qa_emulator_args=(-accel off)\nqa_reverse_ports=(18015)\n" + local_hooks
         )
         apk = self.root / "mobile/android/app/build/outputs/apk/release/app-release.apk"
         apk.parent.mkdir(parents=True)
         apk.touch()
+        return emulator_args
+
+    def boot_log(self) -> str:
+        result = subprocess.run(
+            ["bash", str(self.scripts / "android-env.sh"), "boot"],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def launched_avds(self, emulator_args: Path) -> list[str]:
+        launches = emulator_args.read_text().split("--\n")[:-1]
+        return sorted({launch.splitlines()[1] for launch in launches})
+
+    def test_second_emulator_starts_only_with_spare_capacity(self) -> None:
+        emulator_args = self.booting_fixture()
+        output = self.boot_log()
+        self.assertIn("host has spare capacity; starting 2 emulators", output)
+        self.assertEqual(self.launched_avds(emulator_args), ["test-qa", "test-qa-1"])
+
+        write_proc(self.root / "proc", f"{os.cpu_count() or 1}.00 1/100")
+        emulator_args.unlink()
+        output = self.boot_log()
+        self.assertIn(
+            "host has no spare capacity (load 1.00 per core); starting 1 emulator", output
+        )
+        self.assertEqual(self.launched_avds(emulator_args), ["test-qa"])
+        serials = (self.root / "mobile/.qa/android-serial").read_text().split()
+        self.assertEqual(serials, ["emulator-5556"])
+
+    def test_declared_shards_keep_every_emulator_on_a_busy_host(self) -> None:
+        emulator_args = self.booting_fixture("qa_maestro_shards=(a.yaml b.yaml)\n")
+        write_proc(self.root / "proc", "1.00 1/100", available_kib=100)
+        output = self.boot_log()
+        self.assertIn("starting 2 emulators because qa_maestro_shards needs one per shard", output)
+        self.assertEqual(self.launched_avds(emulator_args), ["test-qa", "test-qa-1"])
+
+    def test_android_setup_is_idempotent_and_prepares_oidc_browser(self) -> None:
+        emulator_args = self.booting_fixture()
         for headless, wifi in (("0", "1"), ("1", "1"), ("1", "0")):
             self.environment["BAUKIT_QA_HEADLESS"] = headless
             self.environment["BAUKIT_QA_ANDROID_WIFI"] = wifi
@@ -1337,6 +1390,40 @@ class HostLoadWaitTest(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             self.android_adb.wait_for_load_mode(10)
+
+
+class SpareCapacityTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.android_adb = load_android_adb()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.proc = Path(directory.name)
+
+    def reasons(self, load: str, **values) -> list[str]:
+        return self.android_adb.pressure_reasons(write_proc(self.proc, load, **values), 10)
+
+    def test_quiet_host_has_spare_capacity(self) -> None:
+        self.assertEqual(self.reasons("6.00 8/900", available_kib=360, psi_cpu="16.00"), [])
+
+    def test_each_value_past_half_its_limit_is_named(self) -> None:
+        self.assertEqual(
+            self.reasons("6.10 9/900", available_kib=350, psi_cpu="16.50"),
+            ["load 0.61 per core", "runnable 0.90 per core", "MemAvailable 35%", "psi cpu 16.50"],
+        )
+
+    def test_missing_pressure_files_are_skipped(self) -> None:
+        (self.proc / "pressure").mkdir()
+        (self.proc / "loadavg").write_text("0.10 0.10 0.10 1/10 7\n")
+        self.assertEqual(self.android_adb.pressure_reasons(self.proc, 10), [])
+
+    def test_mode_reports_an_unreadable_host_as_busy(self) -> None:
+        stdout = io.StringIO()
+        with (
+            patch.dict(os.environ, {"BAUKIT_QA_PROC_ROOT": str(self.proc / "missing")}),
+            contextlib.redirect_stdout(stdout),
+        ):
+            self.assertEqual(self.android_adb.spare_capacity_mode(10), 1)
+        self.assertIn("host pressure unreadable", stdout.getvalue())
 
 
 class SeedCloneTest(unittest.TestCase):

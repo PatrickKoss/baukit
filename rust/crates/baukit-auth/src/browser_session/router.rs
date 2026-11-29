@@ -40,20 +40,35 @@ const IDP_UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(5);
 pub const BROWSER_SESSION_HEADER: HeaderName = HeaderName::from_static("x-baukit-session");
 
 /// Shared state of the browser session router.
-#[derive(Clone)]
-pub struct BrowserSessionState {
-    inner: Arc<StateInner>,
+///
+/// `L` is the rate limiter. The other parameters default to the PostgreSQL
+/// store, the discovered OIDC token client and the system clock.
+pub struct BrowserSessionState<
+    L,
+    S = PostgresSessionStore,
+    P = Arc<OidcTokenClient>,
+    C = SystemClock,
+> {
+    inner: Arc<StateInner<L, S, P, C>>,
 }
 
-struct StateInner {
-    service: Arc<SessionService>,
+impl<L, S, P, C> Clone for BrowserSessionState<L, S, P, C> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+struct StateInner<L, S, P, C> {
+    service: Arc<SessionService<S, P, C>>,
     cookie: CookieSettings,
     allowed_origins: Vec<String>,
-    rate_limiter: Arc<dyn BrowserSessionRateLimiter>,
+    rate_limiter: L,
     rate_limits: BrowserSessionRateLimits,
 }
 
-impl std::fmt::Debug for BrowserSessionState {
+impl<L, S, P, C> std::fmt::Debug for BrowserSessionState<L, S, P, C> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BrowserSessionState")
@@ -75,7 +90,7 @@ pub enum BrowserSessionError {
     Discovery(#[from] IdpDiscoveryError),
 }
 
-impl BrowserSessionState {
+impl<L: BrowserSessionRateLimiter> BrowserSessionState<L> {
     /// Validates `config` against `http`, discovers the IdP and builds the state.
     ///
     /// `http` must be the options the product passes to `baukit_http::layers`,
@@ -92,27 +107,31 @@ impl BrowserSessionState {
         config: BrowserSessionConfig,
         http: &baukit_http::HttpOptions,
         pool: PgPool,
-        rate_limiter: Arc<dyn BrowserSessionRateLimiter>,
+        rate_limiter: L,
     ) -> Result<Self, BrowserSessionError> {
         config.validate(http)?;
         let idp = OidcTokenClient::discover(&config).await?;
         Self::from_parts(
             config,
             http,
-            Arc::new(PostgresSessionStore::new(pool)),
+            PostgresSessionStore::new(pool),
             idp,
-            Arc::new(SystemClock),
+            SystemClock,
             rate_limiter,
         )
     }
+}
 
+impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>
+    BrowserSessionState<L, S, P, C>
+{
     pub(crate) fn from_parts(
         config: BrowserSessionConfig,
         http: &baukit_http::HttpOptions,
-        store: Arc<dyn SessionStore>,
-        idp: Arc<dyn IdentityProvider>,
-        clock: Arc<dyn Clock>,
-        rate_limiter: Arc<dyn BrowserSessionRateLimiter>,
+        store: S,
+        idp: P,
+        clock: C,
+        rate_limiter: L,
     ) -> Result<Self, BrowserSessionError> {
         let allowed_origins = config
             .validate(http)?
@@ -143,22 +162,26 @@ impl BrowserSessionState {
 ///
 /// Merge the result into the product router. Every response carries
 /// `Cache-Control: no-store`.
-pub fn router<S>(state: BrowserSessionState) -> Router<S>
+pub fn router<R, L, S, P, C>(state: BrowserSessionState<L, S, P, C>) -> Router<R>
 where
-    S: Clone + Send + Sync + 'static,
+    R: Clone + Send + Sync + 'static,
+    L: BrowserSessionRateLimiter,
+    S: SessionStore,
+    P: IdentityProvider,
+    C: Clock,
 {
     Router::new()
         .route(
             &format!("{BROWSER_SESSION_PATH_PREFIX}/exchange"),
-            post(exchange),
+            post(exchange::<L, S, P, C>),
         )
         .route(
             &format!("{BROWSER_SESSION_PATH_PREFIX}/refresh"),
-            post(refresh),
+            post(refresh::<L, S, P, C>),
         )
         .route(
             &format!("{BROWSER_SESSION_PATH_PREFIX}/logout"),
-            post(logout),
+            post(logout::<L, S, P, C>),
         )
         .layer(middleware::map_response(no_store))
         .with_state(state)
@@ -210,8 +233,8 @@ struct LogoutResponse {
     end_session_url: String,
 }
 
-async fn exchange(
-    State(state): State<BrowserSessionState>,
+async fn exchange<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>(
+    State(state): State<BrowserSessionState<L, S, P, C>>,
     Peer(peer): Peer,
     headers: HeaderMap,
     body: Bytes,
@@ -240,8 +263,8 @@ async fn exchange(
     state.issued_response(issued)
 }
 
-async fn refresh(
-    State(state): State<BrowserSessionState>,
+async fn refresh<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>(
+    State(state): State<BrowserSessionState<L, S, P, C>>,
     Peer(peer): Peer,
     headers: HeaderMap,
 ) -> Response {
@@ -259,8 +282,8 @@ async fn refresh(
     state.issued_response(issued)
 }
 
-async fn logout(
-    State(state): State<BrowserSessionState>,
+async fn logout<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>(
+    State(state): State<BrowserSessionState<L, S, P, C>>,
     Peer(peer): Peer,
     headers: HeaderMap,
 ) -> Response {
@@ -277,7 +300,9 @@ async fn logout(
     state.with_cleared_cookie(response)
 }
 
-impl BrowserSessionState {
+impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>
+    BrowserSessionState<L, S, P, C>
+{
     /// Returns the response refusing the request, or `None` when it may proceed.
     async fn rejection(
         &self,

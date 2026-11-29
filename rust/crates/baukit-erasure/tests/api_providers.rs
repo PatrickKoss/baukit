@@ -2,8 +2,8 @@
 #![cfg(feature = "api-providers")]
 use baukit_config::Secret;
 use baukit_erasure::{
-    ApiDeletionConfig, ClerkAccountDeleter, IdentityAccountDeleter, IdentityDeletionError,
-    IdentityRetention, WorkOsAccountDeleter,
+    ApiDeletionConfig, ClerkAccountDeleter, DynIdentityAccountDeleter, IdentityAccountDeleter,
+    IdentityDeletionError, IdentityRetention, WorkOsAccountDeleter,
 };
 use std::{error::Error, sync::Arc, time::Duration};
 use wiremock::{
@@ -12,7 +12,7 @@ use wiremock::{
 };
 
 struct DeletionCase {
-    deleter: Arc<dyn IdentityAccountDeleter>,
+    deleter: Arc<dyn DynIdentityAccountDeleter>,
     endpoint: &'static str,
     collection: &'static str,
     missing_body: serde_json::Value,
@@ -182,7 +182,7 @@ async fn server_errors_are_retried_until_the_durable_operation_fails() -> Result
         let service = ErasureService::new(
             store.clone(),
             IdentityRetention::Delete {
-                deleter: deleter.clone(),
+                deleter: Arc::clone(&deleter),
                 provider_id: "api".into(),
                 inline_timeout: Duration::from_secs(1),
                 max_attempts: 2,

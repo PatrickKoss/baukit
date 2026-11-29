@@ -1,18 +1,19 @@
 use super::*;
 
-pub struct SuiteErasureNotificationService {
-    links: Arc<dyn SuiteErasureLinks>,
-    revoker: Arc<dyn SuiteProfileRevoker>,
+pub struct SuiteErasureNotificationService<K, V> {
+    links: Arc<K>,
+    revoker: Arc<V>,
 }
 
-impl SuiteErasureNotificationService {
-    pub fn new(links: Arc<dyn SuiteErasureLinks>, revoker: Arc<dyn SuiteProfileRevoker>) -> Self {
+impl<K: SuiteErasureLinks, V: SuiteProfileRevoker> SuiteErasureNotificationService<K, V> {
+    pub fn new(links: Arc<K>, revoker: Arc<V>) -> Self {
         Self { links, revoker }
     }
 }
 
-#[async_trait]
-impl SuiteErasureNotifier for SuiteErasureNotificationService {
+impl<K: SuiteErasureLinks, V: SuiteProfileRevoker> SuiteErasureNotifier
+    for SuiteErasureNotificationService<K, V>
+{
     async fn notify_before_erasure(&self, subject: &str) {
         match self.links.links_for_erasure(subject).await {
             Ok(links) => self.revoker.revoke_before_erasure(&links).await,
@@ -35,14 +36,19 @@ impl SuiteErasureNotifier for SuiteErasureNotificationService {
 ///
 /// The errors of [`baukit_erasure::ErasureService::preflight`] and
 /// [`baukit_erasure::ErasureService::erase`], unchanged.
-pub async fn erase_with_suite(
-    service: &baukit_erasure::ErasureService,
-    notifier: &dyn SuiteErasureNotifier,
+pub async fn erase_with_suite<D, N, P>(
+    service: &baukit_erasure::ErasureService<D>,
+    notifier: &N,
     subject: &str,
     authenticated_at: Option<jiff::Timestamp>,
     key: &str,
-    product: &dyn baukit_erasure::ProductErasure,
-) -> Result<baukit_erasure::ErasureOutcome, baukit_erasure::ErasureError> {
+    product: &P,
+) -> Result<baukit_erasure::ErasureOutcome, baukit_erasure::ErasureError>
+where
+    D: baukit_erasure::IdentityAccountDeleter,
+    N: SuiteErasureNotifier + ?Sized,
+    P: baukit_erasure::ProductErasure + ?Sized,
+{
     if let baukit_erasure::ErasurePreflight::Replay(outcome) =
         service.preflight(subject, authenticated_at, key).await?
     {

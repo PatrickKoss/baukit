@@ -1,7 +1,7 @@
 use std::{error::Error, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use baukit_auth::VerificationError;
+use baukit_auth::{IdentityVerifier, VerificationError};
 use baukit_config::{BaukitConfig, ConfigLoader, Environment};
 use baukit_test::{KeycloakLogin, KeycloakTestContainer};
 use serde_json::Value;

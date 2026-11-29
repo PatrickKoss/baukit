@@ -405,6 +405,30 @@ host tooling fills:
 `scripts/test_k3s_baremetal_config.py` checks every key against `k3s server --help`
 of the pinned k3s and keeps the API server flags equal to the local ones.
 
+## Hetzner Cloud flavor
+
+`overlays/hetzner` composes the platform for k3s servers on Hetzner Cloud in one
+private network. `overlays/hetzner/components/*` wrap every base that ships the
+fail-closed `192.0.2.0/32` API server egress placeholder, so the node-cidr
+component fills it: cert-manager, cnpg, falco, flagger, kured, kyverno,
+observability-stack, postgres-cluster, tailscale-operator and traefik.
+`lint/test_network_policy_node_cidr.py` fails when a base gains the placeholder
+without a wrapper in both `overlays/local` and `overlays/hetzner`.
+
+- The nodeCIDR works as in the bare-metal flavor. `cluster-network` holds the
+  placeholder `192.0.2.0/24`, and the consumer adds the two Flux `spec.patches`
+  from `overlays/hetzner/node-cidr.yaml` to every Kustomization, with the
+  private network range in place of `10.0.0.0/16`.
+- `reconciliation.yaml` adds the `hcloud` base after observability, and
+  postgres waits for it, because its volumes come from the hcloud CSI driver.
+  The consumer creates the Secret `kube-system/hcloud` with key `token` (see
+  `hcloud/README.md`).
+- The postgres restore test sets `RESTORE_STORAGE_CLASS=hcloud-volumes-delete`,
+  so a monthly run leaves no retained volume behind.
+- kured runs, since cloud servers have no host playbook. The bases keep their
+  sizes and replica counts, and the consumer brings the source, issuers, the
+  Traefik default certificate and the `alertmanager-routing` Secret.
+
 ## Local integration flavor (development harness)
 
 `overlays/local` composes the platform's own development environment. It uses

@@ -1,4 +1,4 @@
-use async_trait::async_trait;
+use baukit_resilience::{Clock, SystemClock};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use url::Url;
@@ -59,53 +59,72 @@ pub enum PlanError {
     OrganizationIdInvalid,
 }
 
-#[async_trait]
-pub trait AccountPlan: Send + Sync {
+pub trait AccountPlan: Send + Sync + 'static {
     fn mode(&self) -> PlanMode;
     /// A freshly verified plan for `GET /me/entitlement`.
-    async fn refresh(&self, suite_subject: &str) -> Result<AccountEntitlement, PlanError>;
+    fn refresh(
+        &self,
+        suite_subject: &str,
+    ) -> impl Future<Output = Result<AccountEntitlement, PlanError>> + Send;
     /// The cached plan for request gating, without `billing`.
-    async fn current(&self, suite_subject: &str) -> Result<AccountEntitlement, PlanError>;
-    async fn credits(&self, suite_subject: &str) -> Result<CreditBalance, PlanError>;
+    fn current(
+        &self,
+        suite_subject: &str,
+    ) -> impl Future<Output = Result<AccountEntitlement, PlanError>> + Send;
+    fn credits(
+        &self,
+        suite_subject: &str,
+    ) -> impl Future<Output = Result<CreditBalance, PlanError>> + Send;
     /// A freshly read organization grant. Without organization support every
     /// organization is `organization_not_accessible`.
-    async fn organization_refresh(
+    fn organization_refresh(
         &self,
         _organization_id: Uuid,
-    ) -> Result<OrganizationEntitlement, PlanError> {
-        Err(PlanError::OrganizationNotAccessible)
+    ) -> impl Future<Output = Result<OrganizationEntitlement, PlanError>> + Send {
+        async move { Err(PlanError::OrganizationNotAccessible) }
     }
     /// The cached organization grant for request gating, without the name.
-    async fn organization_current(
+    fn organization_current(
         &self,
         _organization_id: Uuid,
-    ) -> Result<OrganizationEntitlement, PlanError> {
-        Err(PlanError::OrganizationNotAccessible)
+    ) -> impl Future<Output = Result<OrganizationEntitlement, PlanError>> + Send {
+        async move { Err(PlanError::OrganizationNotAccessible) }
     }
     /// The role `suite_subject` holds in the organization, `None` for a non-member.
-    async fn membership(
+    fn membership(
         &self,
         _organization_id: Uuid,
         _suite_subject: &str,
-    ) -> Result<Option<OrganizationRole>, PlanError> {
-        Ok(None)
+    ) -> impl Future<Output = Result<Option<OrganizationRole>, PlanError>> + Send {
+        async move { Ok(None) }
     }
     /// Whether `suite_subject` can use the product in the organization.
-    async fn is_member(
+    fn is_member(
         &self,
         organization_id: Uuid,
         suite_subject: &str,
-    ) -> Result<bool, PlanError> {
-        Ok(self
-            .membership(organization_id, suite_subject)
-            .await?
-            .is_some())
+    ) -> impl Future<Output = Result<bool, PlanError>> + Send {
+        async move {
+            Ok(self
+                .membership(organization_id, suite_subject)
+                .await?
+                .is_some())
+        }
     }
     /// Drops a cached membership, for `organization.membership_changed` and `seat.changed`.
-    async fn evict_member(&self, _organization_id: Uuid, _suite_subject: &str) {}
+    fn evict_member(
+        &self,
+        _organization_id: Uuid,
+        _suite_subject: &str,
+    ) -> impl Future<Output = ()> + Send {
+        async move {}
+    }
     /// Drops every cached membership and the cached grant of an organization.
-    async fn evict_organization(&self, _organization_id: Uuid) -> Result<(), PlanError> {
-        Ok(())
+    fn evict_organization(
+        &self,
+        _organization_id: Uuid,
+    ) -> impl Future<Output = Result<(), PlanError>> + Send {
+        async move { Ok(()) }
     }
 }
 
@@ -118,7 +137,7 @@ pub trait AccountPlan: Send + Sync {
 /// non-member or a role that does not satisfy `required`, and any error from
 /// `plan.membership`.
 pub async fn require_role(
-    plan: &dyn AccountPlan,
+    plan: &impl AccountPlan,
     organization_id: Uuid,
     suite_subject: Option<String>,
     required: OrganizationRole,
@@ -140,7 +159,7 @@ pub async fn require_role(
 /// the plan lacks `feature`, and any error `plan` returns from `current`, `is_member` or
 /// `organization_current`, such as `EntitlementsUnavailable`.
 pub async fn require_feature(
-    plan: &dyn AccountPlan,
+    plan: &impl AccountPlan,
     subject: impl Into<FeatureSubject>,
     feature: &str,
 ) -> Result<FeatureGrant, PlanError> {
@@ -154,7 +173,7 @@ pub async fn require_feature(
 }
 
 async fn feature_grant(
-    plan: &dyn AccountPlan,
+    plan: &impl AccountPlan,
     subject: FeatureSubject,
 ) -> Result<FeatureGrant, PlanError> {
     match subject {
@@ -181,7 +200,7 @@ pub(crate) fn suite_identity(suite_subject: Option<String>) -> Result<String, Pl
 }
 
 pub(crate) async fn require_member(
-    plan: &dyn AccountPlan,
+    plan: &impl AccountPlan,
     organization_id: Uuid,
     suite_subject: &str,
 ) -> Result<(), PlanError> {
@@ -195,17 +214,13 @@ pub(crate) async fn require_member(
 /// wallet because every standalone action is free. Membership comes from the
 /// product's `OrganizationMembership`; pass `NoOrganizationMembers` when the
 /// product has no organizations.
-pub struct StandaloneAccountPlan {
+pub struct StandaloneAccountPlan<M = NoOrganizationMembers> {
     entitlements: Entitlements,
     credits: ZeroCostCredits,
-    members: Arc<dyn OrganizationMembership>,
+    members: Arc<M>,
 }
-impl StandaloneAccountPlan {
-    pub fn new(
-        product_id: String,
-        grant: StandaloneEntitlements,
-        members: Arc<dyn OrganizationMembership>,
-    ) -> Self {
+impl<M: OrganizationMembership> StandaloneAccountPlan<M> {
+    pub fn new(product_id: String, grant: StandaloneEntitlements, members: Arc<M>) -> Self {
         Self {
             credits: ZeroCostCredits::new(product_id.clone()),
             entitlements: Entitlements::standalone(product_id, grant),
@@ -213,8 +228,7 @@ impl StandaloneAccountPlan {
         }
     }
 }
-#[async_trait]
-impl AccountPlan for StandaloneAccountPlan {
+impl<M: OrganizationMembership> AccountPlan for StandaloneAccountPlan<M> {
     fn mode(&self) -> PlanMode {
         PlanMode::Standalone
     }
@@ -266,9 +280,11 @@ impl AccountPlan for StandaloneAccountPlan {
 }
 
 /// Fetches a signed entitlement ticket for a subject.
-#[async_trait]
-pub trait TicketSource: Send + Sync {
-    async fn ticket(&self, suite_subject: &str) -> Result<String, EntitlementSourceError>;
+pub trait TicketSource: Send + Sync + 'static {
+    fn ticket(
+        &self,
+        suite_subject: &str,
+    ) -> impl Future<Output = Result<String, EntitlementSourceError>> + Send;
 }
 
 #[derive(Serialize)]
@@ -285,16 +301,15 @@ struct TicketResponse {
 
 /// `POST /platform/v1/entitlements/tickets` with service credentials and
 /// `includeBilling`, so the ticket carries the `billing` claim.
-pub struct PlatformTicketSource {
-    hub: Arc<HubClient>,
+pub struct PlatformTicketSource<K = SystemClock> {
+    hub: Arc<HubClient<K>>,
 }
-impl PlatformTicketSource {
-    pub fn new(hub: Arc<HubClient>) -> Self {
+impl<K: Clock + 'static> PlatformTicketSource<K> {
+    pub fn new(hub: Arc<HubClient<K>>) -> Self {
         Self { hub }
     }
 }
-#[async_trait]
-impl TicketSource for PlatformTicketSource {
+impl<K: Clock + 'static> TicketSource for PlatformTicketSource<K> {
     async fn ticket(&self, suite_subject: &str) -> Result<String, EntitlementSourceError> {
         let response: TicketResponse = self
             .hub
@@ -329,21 +344,43 @@ fn hub_source_error(error: &HubError) -> EntitlementSourceError {
 
 /// Verifies tickets from a `TicketSource`, so `Entitlements` and the event
 /// handler can pull through it.
-#[derive(Clone)]
-pub struct VerifiedTicketSource {
-    tickets: Arc<dyn TicketSource>,
-    verifier: TicketVerifier,
+pub struct VerifiedTicketSource<T, J: TicketJwksSource = GuardedJwksSource, K = SystemClock> {
+    tickets: Arc<T>,
+    verifier: TicketVerifier<J, K>,
 }
-impl VerifiedTicketSource {
-    pub fn new(tickets: Arc<dyn TicketSource>, verifier: TicketVerifier) -> Self {
+impl<T, J: TicketJwksSource, K> Clone for VerifiedTicketSource<T, J, K> {
+    fn clone(&self) -> Self {
+        Self {
+            tickets: Arc::clone(&self.tickets),
+            verifier: self.verifier.clone(),
+        }
+    }
+}
+impl<T: TicketSource, J: TicketJwksSource, K: Clock + Clone + 'static>
+    VerifiedTicketSource<T, J, K>
+{
+    pub fn new(tickets: Arc<T>, verifier: TicketVerifier<J, K>) -> Self {
         Self { tickets, verifier }
     }
+}
+/// An [`EntitlementSource`] that also returns the verified ticket claims, as
+/// [`VerifiedTicketSource`] does for [`HubAccountPlan::refresh`].
+pub trait ClaimsSource: EntitlementSource {
     /// # Errors
     ///
     /// `EntitlementSourceError::Unavailable` when the ticket source fails or keys cannot be fetched,
     /// `Invalid` when the ticket fails verification or names another subject or product. Ticket
     /// source errors pass through.
-    pub async fn claims(
+    fn claims(
+        &self,
+        suite_subject: &str,
+        product_id: &str,
+    ) -> impl Future<Output = Result<TicketClaims, EntitlementSourceError>> + Send;
+}
+impl<T: TicketSource, J: TicketJwksSource, K: Clock + Clone + 'static> ClaimsSource
+    for VerifiedTicketSource<T, J, K>
+{
+    async fn claims(
         &self,
         suite_subject: &str,
         product_id: &str,
@@ -365,8 +402,9 @@ impl VerifiedTicketSource {
         Ok(claims)
     }
 }
-#[async_trait]
-impl EntitlementSource for VerifiedTicketSource {
+impl<T: TicketSource, J: TicketJwksSource, K: Clock + Clone + 'static> EntitlementSource
+    for VerifiedTicketSource<T, J, K>
+{
     async fn pull(
         &self,
         subject: &str,
@@ -378,17 +416,17 @@ impl EntitlementSource for VerifiedTicketSource {
 
 /// Hub mode: `refresh` verifies a fresh ticket and stores it in the cache,
 /// `current` reads through the cache, and credits come from the hub wallet.
-pub struct HubAccountPlan {
+pub struct HubAccountPlan<C, V, R, G = NoOrganizationGrants, K = SystemPlatformClock> {
     product_id: String,
-    source: VerifiedTicketSource,
-    cache: Arc<dyn EntitlementCache>,
-    entitlements: Entitlements,
-    credits: Arc<dyn Credits>,
+    source: Arc<V>,
+    cache: Arc<C>,
+    entitlements: Entitlements<C, V>,
+    credits: Arc<R>,
     plans_url: String,
-    organizations: Option<HubOrganizationPlans>,
-    clock: Arc<dyn PlatformClock>,
+    organizations: Option<HubOrganizationPlans<G, C, K>>,
+    clock: Arc<K>,
 }
-impl HubAccountPlan {
+impl<C: EntitlementCache, V: ClaimsSource, R: Credits> HubAccountPlan<C, V, R> {
     /// `plans_url` is the hub web `/plans` page, as an absolute HTTP(S) URL.
     ///
     /// # Errors
@@ -397,9 +435,9 @@ impl HubAccountPlan {
     /// `product_id` is empty or holds `/`, which organization cache keys use.
     pub fn new(
         product_id: String,
-        source: VerifiedTicketSource,
-        cache: Arc<dyn EntitlementCache>,
-        credits: Arc<dyn Credits>,
+        source: V,
+        cache: Arc<C>,
+        credits: Arc<R>,
         plans_url: &str,
     ) -> Result<Self, PlatformError> {
         let plans_url = Url::parse(plans_url)
@@ -409,11 +447,12 @@ impl HubAccountPlan {
         if product_id.is_empty() || product_id.contains('/') {
             return Err(PlatformError::Invalid);
         }
+        let source = Arc::new(source);
         Ok(Self {
             entitlements: Entitlements::hub(
                 product_id.clone(),
-                cache.clone(),
-                Arc::new(source.clone()),
+                Arc::clone(&cache),
+                Arc::clone(&source),
             ),
             product_id,
             source,
@@ -424,33 +463,57 @@ impl HubAccountPlan {
             clock: Arc::new(SystemPlatformClock),
         })
     }
+}
+impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: PlatformClock>
+    HubAccountPlan<C, V, R, G, K>
+{
     /// Enables organization subjects. `HubOrganizations` needs `organizations:read`.
     #[must_use]
-    pub fn with_organizations(mut self, grants: Arc<dyn OrganizationGrants>) -> Self {
-        self.organizations = Some(HubOrganizationPlans::new(
-            self.product_id.clone(),
-            grants,
-            self.cache.clone(),
-            self.clock.clone(),
-        ));
-        self
+    pub fn with_organizations<H: OrganizationGrants>(
+        self,
+        grants: Arc<H>,
+    ) -> HubAccountPlan<C, V, R, H, K> {
+        HubAccountPlan {
+            organizations: Some(HubOrganizationPlans::new(
+                self.product_id.clone(),
+                grants,
+                Arc::clone(&self.cache),
+                Arc::clone(&self.clock),
+            )),
+            product_id: self.product_id,
+            source: self.source,
+            cache: self.cache,
+            entitlements: self.entitlements,
+            credits: self.credits,
+            plans_url: self.plans_url,
+            clock: self.clock,
+        }
     }
     /// Replaces the clock behind organization cache expiry and free snapshots.
     #[must_use]
-    pub fn with_clock(mut self, clock: Arc<dyn PlatformClock>) -> Self {
-        if let Some(organizations) = self.organizations.as_mut() {
-            organizations.set_clock(clock.clone());
+    pub fn with_clock<N: PlatformClock>(self, clock: Arc<N>) -> HubAccountPlan<C, V, R, G, N> {
+        HubAccountPlan {
+            organizations: self
+                .organizations
+                .map(|organizations| organizations.with_clock(Arc::clone(&clock))),
+            product_id: self.product_id,
+            source: self.source,
+            cache: self.cache,
+            entitlements: self.entitlements,
+            credits: self.credits,
+            plans_url: self.plans_url,
+            clock,
         }
-        self.clock = clock;
-        self
     }
-    fn organizations(&self) -> Result<&HubOrganizationPlans, PlanError> {
+    fn organizations(&self) -> Result<&HubOrganizationPlans<G, C, K>, PlanError> {
         self.organizations
             .as_ref()
             .ok_or(PlanError::OrganizationNotAccessible)
     }
 }
-impl HubAccountPlan {
+impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: PlatformClock>
+    HubAccountPlan<C, V, R, G, K>
+{
     /// A free answer supersedes a cached paid snapshot, so it takes the next
     /// revision. A cached free snapshot keeps its revision, so repeated free
     /// answers do not outrun the hub's own revision.
@@ -508,8 +571,9 @@ impl HubAccountPlan {
         ))
     }
 }
-#[async_trait]
-impl AccountPlan for HubAccountPlan {
+impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K: PlatformClock>
+    AccountPlan for HubAccountPlan<C, V, R, G, K>
+{
     fn mode(&self) -> PlanMode {
         PlanMode::Hub
     }

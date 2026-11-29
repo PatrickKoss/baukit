@@ -1,4 +1,4 @@
-use baukit_erasure::{ErasureFuture, IdentityAccountDeleter, IdentityDeletionError};
+use baukit_erasure::{IdentityAccountDeleter, IdentityDeletionError};
 use std::{collections::VecDeque, sync::Mutex};
 
 /// Scripted identity deletion fake. Unscripted calls succeed, including repeats.
@@ -30,18 +30,13 @@ impl FakeIdentityAccountDeleter {
     }
 }
 impl IdentityAccountDeleter for FakeIdentityAccountDeleter {
-    fn delete_account<'a>(
-        &'a self,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), IdentityDeletionError>> {
-        Box::pin(async move {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.calls.push(subject.to_owned());
-            state.outcomes.pop_front().unwrap_or(Ok(()))
-        })
+    async fn delete_account(&self, subject: &str) -> Result<(), IdentityDeletionError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.calls.push(subject.to_owned());
+        state.outcomes.pop_front().unwrap_or(Ok(()))
     }
 }
 #[cfg(test)]

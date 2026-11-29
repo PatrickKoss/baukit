@@ -1,7 +1,7 @@
 # baukit-mcp
 
 Mount an OAuth-protected MCP resource at `/mcp` in an Axum backend.
-`router` takes an `Arc<dyn IdentityVerifier>` and verifies every request with it.
+`router` takes any `IdentityVerifier` and verifies every request with it.
 If the verifier reports a temporary infrastructure failure, the transport returns
 HTTP 503 with `{"error":"identity_unavailable"}` and `Retry-After: 5`. This
 includes OIDC body-read failures and provider 408, 429, or 5xx responses. Fully
@@ -40,9 +40,9 @@ registered schemas and scopes for a product's committed drift artifact.
 See the [MCP guide](../../../docs/guide/mcp.md) for template setup and client configuration.
 
 To accept personal access tokens, pass
-`Arc::new(baukit_auth::ApiTokenVerifier::new(tokens, oidc))` as the router's
+`baukit_auth::ApiTokenVerifier::new(tokens, oidc)` as the router's
 verifier, where `tokens` is the product's `ApiTokenService` and `oidc` is its
-MCP-bound `Arc<dyn IdentityVerifier>`. Clients send the PAT in
+MCP-bound `IdentityVerifier`. Clients send the PAT in
 `Authorization: Bearer <token>`. Issue it with grants matching the registered
 tool, resource and prompt scopes. Converting the verified identity to an MCP
 `Principal` uses those grants as effective scopes. `with_scopes` can only
@@ -69,9 +69,8 @@ Products set server identity and instructions on `McpServices`:
 
 ```rust
 use baukit_mcp::{Implementation, McpServices};
-# use std::sync::Arc;
 # use baukit_mcp::ToolService;
-# fn example(tools: Arc<dyn ToolService>) -> McpServices {
+# fn example<T: ToolService>(tools: T) -> McpServices<T> {
 
 let services = McpServices::new(tools)
     .with_server_info(Implementation::new("product", env!("CARGO_PKG_VERSION"))
@@ -114,7 +113,7 @@ are ignored. Concurrent requests from the same caller must use distinct IDs.
 Enable the optional `suite` feature and call
 `McpServices::with_suite_links(service, owners)` to add
 `list_suite_links` alongside product tools. `SuiteLinksTool::new` also accepts
-an `Arc<dyn SuiteLinksRead>` and the required `Arc<dyn SuiteOwnerResolver>` as a
+an `Arc` of any `SuiteLinksRead` type and the required `SuiteOwnerResolver` as a
 standalone `ToolService`. The feature adds
 the suite runtime dependencies; it is off by default.
 
@@ -128,6 +127,6 @@ Implement `SuiteOwnerResolver` in the product's account adapter to resolve
 `Principal::verified_identity()` to an admitted product owner UUID, including
 erasure checks. Return `None` for an unmapped identity. The tool then returns an
 `unauthenticated` error without reading links, even if the IdP subject is a UUID.
-Tool arguments cannot select another account. Include `SuiteLinksTool::definition()`
+Tool arguments cannot select another account. Include `suite_links_definition()`
 in the product's committed tool manifest when adopting it.
 See the [JSON contract and adoption steps](../../../docs/guide/mcp.md#read-suite-links-from-mcp).

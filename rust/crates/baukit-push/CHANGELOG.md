@@ -4,6 +4,11 @@ All notable changes to `baukit-push` are documented here.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
+- Breaking: `PushSender`, `PushReceiptSource`, `DeviceRegistry`, `DeliveryClaimStore` and `PendingReceiptStore` are `Send + Sync + 'static` and return `impl Future + Send`. `PushFuture`, `PushReceiptFuture` and `PushStoreFuture` are removed, and none of the traits is dyn compatible. See `docs/migrations/generic-ports.md`.
+- New `push_receipts_total{outcome}` counter (`delivered`, `token_dead`, `rejected`), one sample per ticket `poll_pending_receipts` settled, registered at zero with the send counters. New alert `BaukitPushReceiptsFailing` fires when more than 10% of settled receipts are rejections, which the send-side `BaukitPushDeliveryFailing` counts as `accepted`.
+
 ## [0.33.0] - 2026-11-28
 
 - `PushConfig` derives `Serialize` for the `baukit-config` default layer. `request_timeout_ms` serializes in milliseconds and `access_token` is `#[serde(skip_serializing)]`.

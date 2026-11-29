@@ -545,7 +545,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use baukit_integrations::{CredentialProbeFuture, CredentialProbeSuccess, ExternalAccountId};
+    use baukit_integrations::{CredentialProbeSuccess, ExternalAccountId};
 
     struct HttpProbe {
         client: reqwest::Client,
@@ -627,8 +627,8 @@ mod tests {
     }
 
     impl CredentialProbe for HttpProbe {
-        fn probe<'a>(&'a self, credential: &'a [u8]) -> CredentialProbeFuture<'a> {
-            Box::pin(async move { self.execute(credential).await })
+        async fn probe<'a>(&'a self, credential: &'a [u8]) -> CredentialProbeResult {
+            self.execute(credential).await
         }
     }
 

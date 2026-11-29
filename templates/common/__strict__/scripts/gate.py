@@ -26,14 +26,23 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from gate_admission import Admission, admission_error, admission_limits
 from gate_disk import disk_error
+from gate_host import HostSampler
 from gate_locks import (
+    CAPACITY_ENV,
     POOL_POLL_SECONDS,
     CorePool,
+    CountedRule,
     Need,
     ResourceLocks,
     ResourceRule,
+    SlotLeases,
+    counted_for,
+    counted_map,
     describe_waits,
+    held_environment,
+    parse_capacities,
     resource_map,
     resources_for,
     unknown_resource_members,
@@ -59,6 +68,7 @@ CORES_PER_EMULATOR = 2
 EMULATOR_STEPS = frozenset({"android-e2e"})
 DEFAULT_WAITS_FOR = {"android-e2e": ("backend", "fuzz", "images")}
 FAILURE_TAIL_LINES = 40
+HOST_LOG = "host.log"
 NOT_RUN = "not run"
 FAST_LANE = "fast"
 FAST_LANE_FAILED = f"{NOT_RUN} (fast lane failed)"
@@ -113,6 +123,10 @@ class HostSharing:
     locks: ResourceLocks | None = None
     resources: list[ResourceRule] = field(default_factory=list)
     waits: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    sampler: HostSampler | None = None
+    leases: SlotLeases | None = None
+    counted: list[CountedRule] = field(default_factory=list)
+    admission: Admission | None = None
 
 
 @dataclass
@@ -467,6 +481,18 @@ def budget_report(
     return lines
 
 
+def queue_report(queued: dict[str, int]) -> list[str]:
+    """List the seconds each step waited for admission, leases, locks and cores."""
+    waits = {name: seconds for name, seconds in queued.items() if seconds > 0}
+    if not waits:
+        return []
+    width = max(len(name) for name in waits)
+    lines = [f"gate: queue time before steps ran, {sum(waits.values())} s in all"]
+    for name, seconds in sorted(waits.items(), key=lambda item: (-item[1], item[0])):
+        lines.append(f"  {name.ljust(width)}  {seconds:>6} s queued")
+    return lines
+
+
 def protected_spec_violations(spec_directory: Path) -> list[str]:
     violations = []
     for spec in sorted(spec_directory.glob("qa-*.spec.ts")):
@@ -611,6 +637,14 @@ def waits_for_error(steps: list[Step], settings: dict) -> str | None:
     return None
 
 
+def capacity_error(environment: dict[str, str]) -> str | None:
+    try:
+        parse_capacities(environment.get(CAPACITY_ENV, ""))
+    except ValueError as error:
+        return f"gate: {error}"
+    return None
+
+
 def budget_minutes(settings: dict, mode: str) -> int:
     configured = settings.get("quality", {}).get("gate_budget_minutes", {})
     return int(configured.get(mode, DEFAULT_BUDGET_MINUTES[mode]))
@@ -634,6 +668,12 @@ class Runner:
         self.locks = sharing.locks
         self.resources = sharing.resources
         self.waits = sharing.waits
+        self.sampler = sharing.sampler
+        self.leases = sharing.leases
+        self.counted = sharing.counted
+        self.admission = sharing.admission
+        self.queued: dict[str, int] = {}
+        self.asked: dict[str, float] = {}
         self.fast_done = threading.Event()
         self.fast_passed = True
         if FAST_LANE not in {item.step.lane for item in planned}:
@@ -865,17 +905,50 @@ class Runner:
             f"{self.budget.available()} of {self.budget.cores} {kind} free"
         )
 
+    def step_counted(self, step: Step) -> list[CountedRule]:
+        if self.leases is None or is_light(step, self.light):
+            return []
+        return counted_for({step.name, step.lane}, self.counted)
+
+    def admit(self, lane: str, step: Step) -> None:
+        if self.admission is None or is_light(step, self.light):
+            return
+
+        def announce(reasons: list[str]) -> None:
+            print(
+                f"gate: [{lane}] {step.name} waits for the host: {', '.join(reasons)}", flush=True
+            )
+
+        admitted = self.admission.admit(announce)
+        if admitted.forced:
+            print(
+                f"gate: [{lane}] {step.name} starts after the {admitted.waited:.0f} s maximum "
+                f"admission wait although the host is over its limits: {admitted.forced}",
+                flush=True,
+            )
+        elif admitted.waited >= 1:
+            print(f"gate: [{lane}] {step.name} admitted after {admitted.waited:.0f} s", flush=True)
+
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
+        self.asked[step.name] = time.monotonic()
+        self.admit(lane, step)
+        counted = self.step_counted(step)
+        if self.leases is None or not counted:
+            return self.run_locked_step(lane, step, log, [])
+        with self.leases.hold(counted) as leases:
+            return self.run_locked_step(lane, step, log, leases)
+
+    def run_locked_step(self, lane: str, step: Step, log: Path, leases: list) -> bool:
         resources = self.step_resources(step)
         if self.locks is None or not resources:
-            return self.run_held_step(lane, step, log, [])
+            return self.run_held_step(lane, step, log, leases)
         with self.locks.hold(resources) as waits:
-            return self.run_held_step(lane, step, log, waits)
+            return self.run_held_step(lane, step, log, [*leases, *waits])
 
     def run_held_step(self, lane: str, step: Step, log: Path, waits: list) -> bool:
         asked = time.monotonic()
         cores, drawn = self.cores_for(step)
-        environment = dict(self.environment)
+        environment = held_environment(self.environment, waits)
         worker_environment(environment, cores, self.worker_caps)
         print(
             f"gate: [{lane}] {step.name} started with {cores} "
@@ -885,6 +958,9 @@ class Runner:
             flush=True,
         )
         started = time.monotonic()
+        started_at = time.time()
+        with self.lock:
+            self.queued[step.name] = round(started - self.asked.get(step.name, started))
         try:
             with log.open("a") as output:
                 output.write(f"\n==> {step.name} ({cores} cores)\n")
@@ -910,12 +986,18 @@ class Runner:
             return True
         print(
             f"gate: [{lane}] {step.name} failed with exit {result.returncode} "
-            f"in {seconds} s; log {log}",
+            f"in {seconds} s; log {log}{self.host_detail(step, started_at)}",
             flush=True,
         )
         tail = log.read_text(errors="replace").splitlines()[-FAILURE_TAIL_LINES:]
         print("\n".join(f"  {line}" for line in tail), flush=True)
         return False
+
+    def host_detail(self, step: Step, started_at: float) -> str:
+        if self.sampler is None or is_light(step, self.light):
+            return ""
+        worst = self.sampler.worst_since(started_at)
+        return f"; worst host sample {worst.describe()}" if worst else ""
 
     def run(self) -> list[str]:
         self.timings_file.write_text("")
@@ -940,6 +1022,16 @@ class Runner:
             for lane, seconds in self.lane_seconds.items():
                 output.write(f"lane:{lane} {seconds}\n")
         return failures
+
+
+def run_sampled(runner: Runner) -> list[str]:
+    if runner.sampler is None:
+        return runner.run()
+    runner.sampler.start()
+    try:
+        return runner.run()
+    finally:
+        runner.sampler.stop()
 
 
 def print_plan(
@@ -1156,19 +1248,59 @@ def lock_lines(planned: list[PlannedStep], sharing: HostSharing) -> list[str]:
     return lines
 
 
+def lease_lines(
+    planned: list[PlannedStep], sharing: HostSharing, light: frozenset[str]
+) -> list[str]:
+    if sharing.leases is None:
+        return []
+    lines = [f"leases: {sharing.leases.directory}"]
+    for item in planned:
+        if is_light(item.step, light):
+            continue
+        for rule in counted_for({item.step.name, item.step.lane}, sharing.counted):
+            held = " (held by the caller)" if rule.name in sharing.leases.held else ""
+            lines.append(
+                f"leases: {item.step.name} takes one {rule.name} slot of {rule.capacity}{held}"
+            )
+    return lines
+
+
+def admission_lines(admission: Admission | None) -> list[str]:
+    if admission is None:
+        return ["admission: off"]
+    limits = admission.limits
+    return [
+        f"admission: heavy steps start below {limits.max_load_per_core:g} load and "
+        f"{limits.max_runnable_per_core:g} runnable per core, above "
+        f"{limits.min_mem_available_percent:g}% MemAvailable and below "
+        f"{limits.max_psi_some_avg10:g} PSI, each tightened by a band of {limits.band:g}; "
+        f"{limits.settle_seconds:g} s settle, at most {limits.max_wait_seconds:g} s wait"
+    ]
+
+
 def wait_lines(waits: dict[str, tuple[str, ...]]) -> list[str]:
     return [f"waits: {name} starts after {', '.join(waited)}" for name, waited in waits.items()]
 
 
 def host_sharing(
-    planned: list[PlannedStep], settings: dict, environment: dict[str, str], extras: list[str]
+    planned: list[PlannedStep],
+    settings: dict,
+    environment: dict[str, str],
+    extras: list[str],
+    log_directory: Path,
 ) -> HostSharing:
     sharing = HostSharing(
         ResourceLocks.from_environment(environment),
         resource_map(settings),
         step_waits([item.step for item in planned], waits_for_settings(settings)),
+        HostSampler.from_environment(environment, log_directory / HOST_LOG),
+        SlotLeases.from_environment(environment),
+        counted_map(settings, environment),
+        Admission.from_environment(environment, admission_limits(settings), log_directory),
     )
+    extras.extend(admission_lines(sharing.admission))
     extras.extend(lock_lines(planned, sharing))
+    extras.extend(lease_lines(planned, sharing, light_settings(settings)))
     extras.extend(wait_lines(sharing.waits))
     return sharing
 
@@ -1255,7 +1387,9 @@ def run_command(arguments: argparse.Namespace) -> int:
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
         or min_cores_error(settings, steps)
+        or admission_error(settings)
         or cache_settings_error(settings, [step.name for step in steps])
+        or capacity_error(dict(os.environ))
     )
     if name_error:
         print(name_error, file=sys.stderr)
@@ -1286,7 +1420,7 @@ def run_command(arguments: argparse.Namespace) -> int:
     cached, running = result_cache(arguments, planned, settings, environment, extras)
     budget = worker_budget(running, light, settings, environment, extras)
     extras.extend(cache_environment(environment))
-    sharing = host_sharing(running, settings, environment, extras)
+    sharing = host_sharing(running, settings, environment, extras, Path(arguments.log_dir))
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
     if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
         return stop
@@ -1300,7 +1434,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         light=light,
         sharing=sharing,
     )
-    failures = runner.run()
+    failures = run_sampled(runner)
     wall = round(time.monotonic() - started)
     with runner.timings_file.open("a") as output:
         output.write(f"total {wall}\n")
@@ -1312,8 +1446,11 @@ def run_command(arguments: argparse.Namespace) -> int:
         wall,
         BudgetLimit(budget_minutes(settings, mode), mode),
     )
-    print("\n".join(report))
-    print(f"gate: timings in {runner.timings_file}; lane logs in {log_directory}")
+    print("\n".join([*report, *queue_report(runner.queued)]))
+    print(
+        f"gate: timings in {runner.timings_file}; lane logs in {log_directory}; "
+        f"host samples in {log_directory / HOST_LOG}"
+    )
     print_cache_notes(cached)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))

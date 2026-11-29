@@ -17,7 +17,7 @@ const ATTEMPTS_PER_LINK: usize = 20;
 
 async fn peer(status: StatusCode) -> Result<(ActivePeer, Arc<AtomicUsize>), std::io::Error> {
     let hits = Arc::new(AtomicUsize::new(0));
-    let counter = hits.clone();
+    let counter = Arc::clone(&hits);
     let app = Router::new().route(
         "/suite/inbound/{id}",
         post(move || {

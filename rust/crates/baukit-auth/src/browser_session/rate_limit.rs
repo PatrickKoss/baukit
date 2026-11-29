@@ -1,4 +1,4 @@
-use std::{future::Future, net::SocketAddr, pin::Pin, time::Duration};
+use std::{future::Future, net::SocketAddr, time::Duration};
 
 use axum::http::HeaderMap;
 
@@ -82,20 +82,27 @@ pub enum RateLimitOutcome {
     },
 }
 
-/// Boxed future returned by [`BrowserSessionRateLimiter::check`].
-pub type RateLimitFuture<'a> = Pin<Box<dyn Future<Output = RateLimitOutcome> + Send + 'a>>;
-
 /// Rate-limit port for the browser session router.
 ///
 /// `baukit-ratelimit` depends on `baukit-auth`, so the adapter over its shared
 /// store is `StoreBrowserSessionRateLimiter` in `baukit-ratelimit` behind its
 /// `browser-session` feature. The adapter applies the store's fail
 /// mode and returns [`RateLimitOutcome::Unavailable`] when it fails closed.
-pub trait BrowserSessionRateLimiter: Send + Sync {
+pub trait BrowserSessionRateLimiter: Send + Sync + 'static {
     /// Consumes one token from `limit`'s bucket for `subject`.
-    fn check<'a>(
-        &'a self,
+    fn check(
+        &self,
         limit: BrowserSessionRateLimit,
-        subject: RateLimitSubject<'a>,
-    ) -> RateLimitFuture<'a>;
+        subject: RateLimitSubject<'_>,
+    ) -> impl Future<Output = RateLimitOutcome> + Send;
+}
+
+impl<L: BrowserSessionRateLimiter + ?Sized> BrowserSessionRateLimiter for std::sync::Arc<L> {
+    fn check(
+        &self,
+        limit: BrowserSessionRateLimit,
+        subject: RateLimitSubject<'_>,
+    ) -> impl Future<Output = RateLimitOutcome> + Send {
+        L::check(self, limit, subject)
+    }
 }

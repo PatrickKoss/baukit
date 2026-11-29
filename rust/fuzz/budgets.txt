@@ -1,0 +1,11 @@
+# Seconds per target in the PR and full gate: `<target> <seconds>`.
+# Targets not listed run scripts/fuzz.sh DEFAULT_SECONDS (30). An explicit seconds
+# argument, such as the nightly run's 1800, applies to every target instead.
+# These plateau early: last new coverage within 17 s of a 61 s run, oauth_state_parse at 35 s.
+media_grant_verify 20
+sync_hlc 20
+webhook_verify 20
+idp_delete_url 20
+jwt_verify 20
+session_cookie 20
+oauth_state_parse 20

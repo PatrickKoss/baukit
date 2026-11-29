@@ -35,6 +35,7 @@ impl StoreError {
 pub struct JobError {
     message: String,
     kind: JobErrorKind,
+    stops_worker: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +51,7 @@ impl JobError {
         Self {
             message: message.into(),
             kind: JobErrorKind::Retryable { retry_after: None },
+            stops_worker: false,
         }
     }
 
@@ -60,6 +62,7 @@ impl JobError {
             kind: JobErrorKind::Retryable {
                 retry_after: Some(retry_after),
             },
+            stops_worker: false,
         }
     }
 
@@ -68,6 +71,7 @@ impl JobError {
         Self {
             message: message.into(),
             kind: JobErrorKind::Permanent,
+            stops_worker: false,
         }
     }
 
@@ -81,7 +85,27 @@ impl JobError {
         Self {
             message: message.into(),
             kind: JobErrorKind::Deferred { delay },
+            stops_worker: false,
         }
+    }
+
+    /// Stops the worker once this attempt's outcome is recorded.
+    ///
+    /// The runner settles the attempt as it would without the flag: a
+    /// retryable error consumes an attempt and backs off, a permanent error
+    /// fails the job and a deferral defers it. Then it shuts down like a normal
+    /// stop: it claims nothing new, drains the other running attempts and
+    /// returns from `JobRunner::run`. Use this when the handler left the
+    /// process unusable, for example after a native parser timed out.
+    #[must_use]
+    pub const fn stopping_worker(mut self) -> Self {
+        self.stops_worker = true;
+        self
+    }
+
+    /// Returns whether [`Self::stopping_worker`] was set.
+    pub const fn stops_worker(&self) -> bool {
+        self.stops_worker
     }
 
     /// Returns whether the failure may be retried. Deferrals are retryable.

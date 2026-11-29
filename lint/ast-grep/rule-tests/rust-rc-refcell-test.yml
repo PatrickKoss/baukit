@@ -1,0 +1,12 @@
+id: rust-rc-refcell
+valid:
+  - |
+    struct State { counts: RefCell<Vec<u8>>, shared: Rc<Config>, sync: Arc<Mutex<u8>> }
+  - |
+    #[cfg(test)]
+    mod tests { fn f() { let seen: Rc<RefCell<Vec<u8>>> = Rc::default(); } }
+invalid:
+  - |
+    struct State { shared: Rc<RefCell<Vec<u8>>> }
+  - |
+    fn f() { let seen: std::rc::Rc<std::cell::RefCell<u8>> = todo!(); }

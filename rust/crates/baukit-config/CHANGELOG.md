@@ -4,6 +4,13 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
+- Breaking: `DatabaseConfig` gains `listen_url: Option<Secret<String>>`, a direct PostgreSQL URL for `LISTEN` when `url` goes through a transaction-mode pooler. `DatabaseConfig::listener_config()` returns the settings for that one-connection pool and falls back to `url`. Struct literals need `listen_url` or `..DatabaseConfig::default()`.
+- Environment keys reach product fields with a mixed-case serde rename. config-rs lowercases environment keys, so `MYAPP__CLIENT__APIKEY` used to miss a field renamed to `apiKey`. `load` now maps each lowercased key back to the spelling in the default layer. A field the default layer never writes (`skip_serializing`) still cannot be set this way. Breaking: two product keys that differ only by case fail with `LoadError::ProductDefaults`.
+- Breaking: `load::<T>()` fails with `LoadError::ProductDefaults` when `T::default()` serializes the same key twice, which a derived `Serialize` does when a `#[serde(flatten)]` section repeats a field of its parent. The error names the key path, such as `auth.claim`. Before, the last key won and a flattened baukit default could replace the product's default without a word.
+- `RateLimitScopeConfig` and `RateLimitFailMode` derive `Serialize`, so product config sections that embed them work with `load::<T>()` without a custom `serialize_with`. `period` serializes as whole seconds, the unit it is read in, and a default with a fraction of a second fails `load` with `LoadError::ProductDefaults` instead of becoming 0.
+
 ## [0.33.0] - 2026-11-28
 
 - Breaking: `ConfigLoader::load::<T>()` requires `T: Serialize` and layers the serialized `T::default()` under the local file and the environment. Setting one key of a nested section no longer resets the section's other fields to the section type's `Default`; they keep the product's defaults. Mark secret fields `#[serde(skip_serializing)]`. `None` values and standard-section keys are left out of the default layer.

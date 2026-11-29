@@ -176,6 +176,26 @@
     and container.image.repository = reg.kyverno.io/kyverno/kyverno-cli
     and proc.cmdline = "kubectl-kyverno check-legacy-policies")
 
+# Flux runs the Kyverno chart's helm tests after every kyverno upgrade (test.enable), and the
+# kyverno-monitoring values ConfigMap starts one when it appears. Each test pod runs readiness-check as
+# its entrypoint, so a test pod that starts while Falco starts looks like an exec (CI run 46258494368,
+# kyverno-admission-controller-metrics 3 s into the Falco e2e window). The items are the chart 3.10.0
+# test commands rendered with this HelmRelease's values.
+- list: baukit_kyverno_chart_test_commands
+  items:
+    - '"readiness-check check-http --service-name=kyverno-svc-metrics --namespace=kyverno --port=8000 --path=metrics"'
+    - '"readiness-check check-http --service-name=kyverno-cleanup-controller --namespace=kyverno --port=443 --path=health/liveness --https"'
+    - '"readiness-check check-http --service-name=kyverno-cleanup-controller-metrics --namespace=kyverno --port=8000 --path=metrics"'
+    - '"readiness-check check-http --service-name=kyverno-cleanup-controller --namespace=kyverno --port=443 --path=health/readiness --https"'
+    - '"readiness-check check-http --service-name=kyverno-reports-controller-metrics --namespace=kyverno --port=8000 --path=metrics"'
+
+- macro: baukit_kyverno_chart_test
+  condition: >
+    (k8s.ns.name = kyverno
+    and container.image.repository = ghcr.io/kyverno/readiness-checker
+    and container.name = test
+    and proc.cmdline in (baukit_kyverno_chart_test_commands))
+
 - rule: Baukit shell or package manager in app container
   desc: A shell or package manager started in a baukit app container. The app images run one binary and need neither.
   condition: >
@@ -241,6 +261,7 @@
     and not baukit_cnpg_runtime_exec
     and not baukit_flux_controller_child
     and not baukit_kyverno_legacy_check
+    and not baukit_kyverno_chart_test
   output: Process started by kubectl exec or attach in a protected platform namespace | process=%proc.name command=%proc.cmdline user=%user.name terminal=%proc.tty k8s_ns=%k8s.ns.name k8s_pod=%k8s.pod.name container=%container.name image=%container.image.repository:%container.image.tag
   priority: CRITICAL
   tags: [baukit, baukit_platform, container, process, mitre_execution, T1609]

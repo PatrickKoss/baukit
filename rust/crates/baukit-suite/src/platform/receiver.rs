@@ -17,17 +17,29 @@ use crate::domain::{SUITE_MAX_BODY_BYTES, signature_timestamp_valid};
 
 const MAX_DELIVERY_ID_BYTES: usize = 256;
 
-#[derive(Clone)]
-pub struct PlatformReceiver {
+pub struct PlatformReceiver<I, H, K = SystemPlatformClock> {
     decoder: PlatformEventDecoder,
     current_secret: Secret<String>,
     previous_secret: Option<Secret<String>>,
-    inbox: Arc<dyn PlatformInbox>,
-    handler: Arc<dyn PlatformEventHandler>,
-    clock: Arc<dyn PlatformClock>,
+    inbox: Arc<I>,
+    handler: Arc<H>,
+    clock: Arc<K>,
     body_limit: usize,
 }
-impl PlatformReceiver {
+impl<I, H, K> Clone for PlatformReceiver<I, H, K> {
+    fn clone(&self) -> Self {
+        Self {
+            decoder: self.decoder.clone(),
+            current_secret: self.current_secret.clone(),
+            previous_secret: self.previous_secret.clone(),
+            inbox: Arc::clone(&self.inbox),
+            handler: Arc::clone(&self.handler),
+            clock: Arc::clone(&self.clock),
+            body_limit: self.body_limit,
+        }
+    }
+}
+impl<I: PlatformInbox, H: PlatformEventHandler> PlatformReceiver<I, H> {
     /// # Errors
     ///
     /// `PlatformError::Invalid` when the current or previous secret is empty.
@@ -35,8 +47,8 @@ impl PlatformReceiver {
         decoder: PlatformEventDecoder,
         current_secret: Secret<String>,
         previous_secret: Option<Secret<String>>,
-        inbox: Arc<dyn PlatformInbox>,
-        handler: Arc<dyn PlatformEventHandler>,
+        inbox: Arc<I>,
+        handler: Arc<H>,
     ) -> Result<Self, PlatformError> {
         if current_secret.expose().is_empty()
             || previous_secret
@@ -55,10 +67,19 @@ impl PlatformReceiver {
             body_limit: SUITE_MAX_BODY_BYTES,
         })
     }
+}
+impl<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock> PlatformReceiver<I, H, K> {
     #[must_use]
-    pub fn with_clock(mut self, clock: Arc<dyn PlatformClock>) -> Self {
-        self.clock = clock;
-        self
+    pub fn with_clock<C: PlatformClock>(self, clock: Arc<C>) -> PlatformReceiver<I, H, C> {
+        PlatformReceiver {
+            decoder: self.decoder,
+            current_secret: self.current_secret,
+            previous_secret: self.previous_secret,
+            inbox: self.inbox,
+            handler: self.handler,
+            clock,
+            body_limit: self.body_limit,
+        }
     }
     /// # Errors
     ///
@@ -72,9 +93,11 @@ impl PlatformReceiver {
     }
 }
 
-pub fn router(state: PlatformReceiver) -> Router {
+pub fn router<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
+    state: PlatformReceiver<I, H, K>,
+) -> Router {
     Router::new()
-        .route("/platform/inbound", post(inbound))
+        .route("/platform/inbound", post(inbound::<I, H, K>))
         .with_state(state)
 }
 
@@ -106,8 +129,8 @@ pub struct PlatformOpenApi;
     ),
     tag = "platform"
 )]
-async fn inbound(
-    State(state): State<PlatformReceiver>,
+async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
+    State(state): State<PlatformReceiver<I, H, K>>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<StatusCode, ApiError> {
@@ -164,7 +187,7 @@ async fn inbound(
     }
     let event = state.decoder.decode(&body, now).map_err(api_error)?;
     let handler = TimedHandler {
-        inner: state.handler.as_ref(),
+        inner: Arc::clone(&state.handler),
         now,
     };
     state
@@ -192,16 +215,13 @@ fn api_error(error: PlatformError) -> ApiError {
     )
 }
 
-struct TimedHandler<'a> {
-    inner: &'a dyn PlatformEventHandler,
+struct TimedHandler<H> {
+    inner: Arc<H>,
     now: jiff::Timestamp,
 }
-#[async_trait::async_trait]
-impl PlatformEventHandler for TimedHandler<'_> {
-    async fn prepare(
-        &self,
-        event: &PlatformEvent,
-    ) -> Result<Option<Arc<dyn PlatformEventHandler>>, PlatformError> {
+impl<H: PlatformEventHandler> PlatformEventHandler for TimedHandler<H> {
+    type Prepared = H::Prepared;
+    async fn prepare(&self, event: &PlatformEvent) -> Result<Option<H::Prepared>, PlatformError> {
         self.inner.prepare_at(event, self.now).await
     }
     async fn handle(

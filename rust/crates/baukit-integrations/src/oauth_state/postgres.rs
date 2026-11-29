@@ -5,8 +5,7 @@ use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
 
 use super::{
-    ConsumeOutcome, OAuthStateError, OAuthStateFuture, OAuthStateStore, PendingOAuthFlow,
-    PkceVerifier, TokenHash,
+    ConsumeOutcome, OAuthStateError, OAuthStateStore, PendingOAuthFlow, PkceVerifier, TokenHash,
 };
 
 /// Tables `oauth_states` and `oauth_states_used`.
@@ -93,39 +92,35 @@ fn store_error(error: &sqlx::Error) -> OAuthStateError {
 }
 
 impl OAuthStateStore for PostgresOAuthStateStore {
-    fn insert(&self, flow: PendingOAuthFlow) -> OAuthStateFuture<'_, Result<(), OAuthStateError>> {
-        Box::pin(async move {
-            sqlx::query(
-                "INSERT INTO oauth_states
-                 (state_hash, binding_hash, user_id, provider, redirect, pkce_verifier, expires_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            )
-            .bind(flow.state_hash.0.as_slice())
-            .bind(flow.binding_hash.0.as_slice())
-            .bind(&flow.user)
-            .bind(&flow.provider)
-            .bind(&flow.redirect)
-            .bind(flow.pkce_verifier.as_ref().map(PkceVerifier::expose))
-            .bind(flow.expires_at.to_sqlx())
-            .execute(&self.pool)
-            .await
-            .map_err(|error| store_error(&error))?;
-            Ok(())
-        })
+    async fn insert(&self, flow: PendingOAuthFlow) -> Result<(), OAuthStateError> {
+        sqlx::query(
+            "INSERT INTO oauth_states
+             (state_hash, binding_hash, user_id, provider, redirect, pkce_verifier, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(flow.state_hash.0.as_slice())
+        .bind(flow.binding_hash.0.as_slice())
+        .bind(&flow.user)
+        .bind(&flow.provider)
+        .bind(&flow.redirect)
+        .bind(flow.pkce_verifier.as_ref().map(PkceVerifier::expose))
+        .bind(flow.expires_at.to_sqlx())
+        .execute(&self.pool)
+        .await
+        .map_err(|error| store_error(&error))?;
+        Ok(())
     }
 
-    fn consume<'a>(
+    async fn consume<'a>(
         &'a self,
         state_hash: &'a TokenHash,
-    ) -> OAuthStateFuture<'a, Result<ConsumeOutcome, OAuthStateError>> {
-        Box::pin(async move {
-            self.consume_hash(state_hash)
-                .await
-                .map_err(|error| store_error(&error))
-        })
+    ) -> Result<ConsumeOutcome, OAuthStateError> {
+        self.consume_hash(state_hash)
+            .await
+            .map_err(|error| store_error(&error))
     }
 
-    fn purge_expired(&self, now: Timestamp) -> OAuthStateFuture<'_, Result<u64, OAuthStateError>> {
-        Box::pin(async move { self.purge(now).await.map_err(|error| store_error(&error)) })
+    async fn purge_expired(&self, now: Timestamp) -> Result<u64, OAuthStateError> {
+        self.purge(now).await.map_err(|error| store_error(&error))
     }
 }

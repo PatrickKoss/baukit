@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use jiff::{Timestamp, civil::Date};
 use uuid::Uuid;
 
-use crate::{PushStoreError, PushStoreFuture, PushValidationError};
+use crate::{PushStoreError, PushValidationError};
 
 /// Longest delivery kind accepted, in bytes.
 pub const MAX_DELIVERY_KIND_LENGTH: usize = 64;
@@ -102,13 +102,13 @@ impl Default for ClaimToken {
 /// claim and a later run may try again. Event-driven senders do not need this
 /// port. Claims grow by one row per owner, kind, and day, so schedule
 /// [`DeliveryClaimStore::purge`].
-pub trait DeliveryClaimStore: Send + Sync {
+pub trait DeliveryClaimStore: Send + Sync + 'static {
     /// Records the claim; returns `None` when someone already holds it.
     fn claim(
         &self,
         claim: DeliveryClaim,
         claimed_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<Option<ClaimToken>, PushStoreError>>;
+    ) -> impl Future<Output = Result<Option<ClaimToken>, PushStoreError>> + Send;
 
     /// Drops a claim after a failed send; returns whether `token` still held it.
     ///
@@ -117,7 +117,7 @@ pub trait DeliveryClaimStore: Send + Sync {
         &self,
         claim: DeliveryClaim,
         token: ClaimToken,
-    ) -> PushStoreFuture<'_, Result<bool, PushStoreError>>;
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send;
 
     /// Deletes up to `limit` claims for local dates before `before`, oldest
     /// date first; returns how many went.
@@ -127,7 +127,7 @@ pub trait DeliveryClaimStore: Send + Sync {
         &self,
         before: Date,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 }
 
 #[cfg(test)]

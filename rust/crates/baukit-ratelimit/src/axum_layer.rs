@@ -30,21 +30,39 @@ const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 #[error("request has no socket peer address for IP rate limiting")]
 struct MissingPeerAddress;
 
-#[derive(Clone)]
-struct LayerState {
-    store: Arc<dyn RateLimitStore>,
+struct LayerState<Store> {
+    store: Arc<Store>,
     options: RateLimitOptions,
+}
+
+impl<Store> Clone for LayerState<Store> {
+    fn clone(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            options: self.options.clone(),
+        }
+    }
 }
 
 type SubjectKeyExtractor = dyn Fn(&Principal) -> String + Send + Sync;
 type RequestPredicate = dyn Fn(&Request) -> bool + Send + Sync;
 
-#[derive(Clone)]
-struct AuthenticatedRouteGroupState {
-    store: Arc<dyn RateLimitStore>,
+struct AuthenticatedRouteGroupState<Store> {
+    store: Arc<Store>,
     options: AuthenticatedRouteGroupOptions,
     subject_key: Arc<SubjectKeyExtractor>,
     request_predicate: Arc<RequestPredicate>,
+}
+
+impl<Store> Clone for AuthenticatedRouteGroupState<Store> {
+    fn clone(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            options: self.options.clone(),
+            subject_key: Arc::clone(&self.subject_key),
+            request_predicate: Arc::clone(&self.request_predicate),
+        }
+    }
 }
 
 /// Applies identity-first and client-IP rate limiting to an Axum router.
@@ -96,8 +114,8 @@ where
     ))
 }
 
-async fn rate_limit_authenticated_route_group(
-    State(state): State<AuthenticatedRouteGroupState>,
+async fn rate_limit_authenticated_route_group<Store: RateLimitStore>(
+    State(state): State<AuthenticatedRouteGroupState<Store>>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -136,8 +154,8 @@ async fn rate_limit_authenticated_route_group(
     }
 }
 
-async fn rate_limit_request(
-    State(state): State<LayerState>,
+async fn rate_limit_request<Store: RateLimitStore>(
+    State(state): State<LayerState<Store>>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -206,8 +224,8 @@ enum Evaluation {
     Rejected(Response),
 }
 
-async fn evaluate(
-    state: &LayerState,
+async fn evaluate<Store: RateLimitStore>(
+    state: &LayerState<Store>,
     scope: &'static str,
     key: &str,
     options: RateLimitScopeOptions,

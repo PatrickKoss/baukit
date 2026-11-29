@@ -1,5 +1,7 @@
 #[path = "support/erasure.rs"]
 mod erasure;
+#[path = "support/ports.rs"]
+mod ports;
 
 use std::{error::Error, sync::Arc, time::Duration};
 use std::{path::PathBuf, process::Command};
@@ -16,6 +18,8 @@ use baukit_config::HttpConfig;
 use baukit_ratelimit::{InMemoryRateLimitStore, Quota, RateLimitOptions};
 use serde_json::Value;
 use tower::ServiceExt as _;
+
+use ports::InMemoryPorts;
 
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::finalize_api;
@@ -76,10 +80,10 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
     .await?;
     let repository = Arc::new(InMemoryItemRepository::new());
     let app = router(
-        ApiState {
+        ApiState::<InMemoryPorts> {
             items: ItemService::new(repository),
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
-            auth: AuthState::new(verifier),
+            auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
         },
         &HttpConfig::default(),
@@ -214,8 +218,8 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
         OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
     )
     .await?;
-    let auth = AuthState::new(verifier);
-    let app = routes(ApiState {
+    let auth = AuthState::new(baukit_auth::ProviderVerifier::from(verifier));
+    let app = routes(ApiState::<InMemoryPorts> {
         items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
         users: UserService::new(Arc::new(InMemoryUserRepository::new())),
         auth: auth.clone(),

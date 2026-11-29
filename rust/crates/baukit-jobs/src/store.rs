@@ -1,5 +1,5 @@
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use std::{future::Future, num::NonZeroU32, pin::Pin, time::Duration};
+use std::{future::Future, num::NonZeroU32, time::Duration};
 
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
@@ -59,9 +59,6 @@ macro_rules! cancellation_assignments {
 /// Largest terminal-job cleanup batch accepted by [`PostgresJobStore`].
 pub const MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE: u32 = 10_000;
 
-/// A boxed future returned by [`JobStore`] ports.
-pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
 /// Durable job lifecycle operations used by the worker runner.
 ///
 /// Implementations must make claim and finish transitions conditional on lease
@@ -69,7 +66,10 @@ pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// attempt increment in the same transaction as claim.
 pub trait JobStore: Send + Sync + 'static {
     /// Enqueues a job, returning the existing row for a duplicate idempotency key.
-    fn enqueue(&self, job: NewJob) -> StoreFuture<'_, Result<EnqueueOutcome, StoreError>>;
+    fn enqueue(
+        &self,
+        job: NewJob,
+    ) -> impl Future<Output = Result<EnqueueOutcome, StoreError>> + Send;
 
     /// Claims the oldest ready job whose type is in `job_types` and increments
     /// its attempt count atomically.
@@ -84,7 +84,7 @@ pub trait JobStore: Send + Sync + 'static {
         job_types: &'a [&'a str],
         now: Timestamp,
         lease_for: Duration,
-    ) -> StoreFuture<'a, Result<Option<ClaimedJob>, StoreError>> {
+    ) -> impl Future<Output = Result<Option<ClaimedJob>, StoreError>> + Send {
         self.claim_with_key_limit(worker_id, job_types, now, lease_for, None)
     }
 
@@ -98,14 +98,14 @@ pub trait JobStore: Send + Sync + 'static {
         now: Timestamp,
         lease_for: Duration,
         max_per_key: Option<NonZeroU32>,
-    ) -> StoreFuture<'a, Result<Option<ClaimedJob>, StoreError>>;
+    ) -> impl Future<Output = Result<Option<ClaimedJob>, StoreError>> + Send;
 
     /// Completes the job while `lease` still owns it.
     fn complete<'a>(
         &'a self,
         lease: &'a JobLease,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>>;
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Records a failed attempt, retrying only when permitted and attempts remain.
     ///
@@ -117,24 +117,27 @@ pub trait JobStore: Send + Sync + 'static {
         retry_at: Timestamp,
         error: &'a str,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<Option<FailureDisposition>, StoreError>>;
+    ) -> impl Future<Output = Result<Option<FailureDisposition>, StoreError>> + Send;
 
     /// Returns whether cancellation was requested for a running job.
-    fn cancellation_requested(&self, job_id: Uuid) -> StoreFuture<'_, Result<bool, StoreError>>;
+    fn cancellation_requested(
+        &self,
+        job_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Requests cancellation, immediately cancelling pending jobs.
     fn request_cancellation(
         &self,
         job_id: Uuid,
         now: Timestamp,
-    ) -> StoreFuture<'_, Result<bool, StoreError>>;
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Marks the job cancelled while `lease` still owns it.
     fn cancel<'a>(
         &'a self,
         lease: &'a JobLease,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>>;
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Extends the lease of a job this worker still owns to `now + lease_for`.
     ///
@@ -145,7 +148,7 @@ pub trait JobStore: Send + Sync + 'static {
         lease: &'a JobLease,
         lease_for: Duration,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>>;
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Returns an owned running job to pending at `run_after`.
     ///
@@ -159,7 +162,7 @@ pub trait JobStore: Send + Sync + 'static {
         run_after: Timestamp,
         reason: ReleaseReason,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<Option<FailureDisposition>, StoreError>>;
+    ) -> impl Future<Output = Result<Option<FailureDisposition>, StoreError>> + Send;
 
     /// Returns how long the oldest claimable pending job of `job_types` has
     /// been ready, or zero when none is ready.
@@ -169,16 +172,16 @@ pub trait JobStore: Send + Sync + 'static {
         &'a self,
         job_types: &'a [&'a str],
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<Duration, StoreError>>;
+    ) -> impl Future<Output = Result<Duration, StoreError>> + Send;
 
     /// Counts pending, running and failed rows of `job_types`.
     fn queue_depth<'a>(
         &'a self,
         job_types: &'a [&'a str],
-    ) -> StoreFuture<'a, Result<QueueDepth, StoreError>>;
+    ) -> impl Future<Output = Result<QueueDepth, StoreError>> + Send;
 
     /// Probes the same locking query shape used to claim work without claiming it.
-    fn ready(&self) -> StoreFuture<'_, Result<(), StoreError>>;
+    fn ready(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 /// PostgreSQL [`JobStore`] backed by a product-owned `job_outbox` table.
@@ -539,15 +542,18 @@ impl PostgresJobStore {
 }
 
 impl JobStore for PostgresJobStore {
-    fn enqueue(&self, job: NewJob) -> StoreFuture<'_, Result<EnqueueOutcome, StoreError>> {
+    fn enqueue(
+        &self,
+        job: NewJob,
+    ) -> impl Future<Output = Result<EnqueueOutcome, StoreError>> + Send {
         let pool = self.pool.clone();
-        Box::pin(owned_operation(async move {
+        owned_operation(async move {
             validate_new_job(&job)?;
             let mut transaction = pool.begin().await.map_err(StoreError::database)?;
             let outcome = enqueue_on(&mut transaction, job).await?;
             transaction.commit().await.map_err(StoreError::database)?;
             Ok(outcome)
-        }))
+        })
     }
 
     fn claim_with_key_limit<'a>(
@@ -557,11 +563,11 @@ impl JobStore for PostgresJobStore {
         now: Timestamp,
         lease_for: Duration,
         max_per_key: Option<NonZeroU32>,
-    ) -> StoreFuture<'a, Result<Option<ClaimedJob>, StoreError>> {
+    ) -> impl Future<Output = Result<Option<ClaimedJob>, StoreError>> + Send {
         let pool = self.pool.clone();
         let worker_id = worker_id.to_owned();
         let job_types = owned_job_types(job_types);
-        Box::pin(owned_operation(async move {
+        owned_operation(async move {
             validate_worker_id(&worker_id)?;
             validate_job_types(&job_types.iter().map(String::as_str).collect::<Vec<_>>())?;
             let request = ClaimRequest {
@@ -575,170 +581,141 @@ impl JobStore for PostgresJobStore {
             let claimed = claim_on(&mut transaction, &request).await?;
             transaction.commit().await.map_err(StoreError::database)?;
             Ok(claimed)
-        }))
-    }
-
-    fn complete<'a>(
-        &'a self,
-        lease: &'a JobLease,
-        now: Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            validate_worker_id(&lease.worker_id)?;
-            let mut connection = self.pool.acquire().await.map_err(StoreError::database)?;
-            finish_on(
-                &mut connection,
-                LeaseKey::attempt(lease)?,
-                JobStatus::Succeeded,
-                now,
-            )
-            .await
         })
     }
 
-    fn record_failure<'a>(
+    async fn complete<'a>(
+        &'a self,
+        lease: &'a JobLease,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        let mut connection = self.pool.acquire().await.map_err(StoreError::database)?;
+        finish_on(
+            &mut connection,
+            LeaseKey::attempt(lease)?,
+            JobStatus::Succeeded,
+            now,
+        )
+        .await
+    }
+
+    async fn record_failure<'a>(
         &'a self,
         lease: &'a JobLease,
         retryable: bool,
         retry_at: Timestamp,
         error: &'a str,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<Option<FailureDisposition>, StoreError>> {
-        Box::pin(async move {
-            validate_worker_id(&lease.worker_id)?;
-            let attempt = attempt_param(lease.attempt)?;
-            let row = sqlx::query(
-                "UPDATE job_outbox SET status = CASE WHEN $3 AND attempts < max_attempts THEN 'pending' ELSE 'failed' END, run_after = CASE WHEN $3 AND attempts < max_attempts THEN $4 ELSE run_after END, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = $5, failure_reason = CASE WHEN $3 AND attempts < max_attempts THEN NULL WHEN $3 THEN 'attempts_exhausted' ELSE 'permanent' END, updated_at = $6 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $6 AND attempts = $7 RETURNING status",
-            )
-            .bind(lease.job_id)
-            .bind(&lease.worker_id)
-            .bind(retryable)
-            .bind(retry_at.to_sqlx())
-            .bind(bound_error(error))
-            .bind(now.to_sqlx())
-            .bind(attempt)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(StoreError::database)?;
-            row.map(|row| match row.try_get::<String, _>("status")?.as_str() {
-                "pending" => Ok(FailureDisposition::Retry),
-                "failed" => Ok(FailureDisposition::Failed),
-                value => Err(StoreError::InvalidData(format!(
-                    "failure transition returned status `{value}`"
-                ))),
-            })
-            .transpose()
+    ) -> Result<Option<FailureDisposition>, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        let attempt = attempt_param(lease.attempt)?;
+        let row = sqlx::query(
+            "UPDATE job_outbox SET status = CASE WHEN $3 AND attempts < max_attempts THEN 'pending' ELSE 'failed' END, run_after = CASE WHEN $3 AND attempts < max_attempts THEN $4 ELSE run_after END, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = $5, failure_reason = CASE WHEN $3 AND attempts < max_attempts THEN NULL WHEN $3 THEN 'attempts_exhausted' ELSE 'permanent' END, updated_at = $6 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $6 AND attempts = $7 RETURNING status",
+        )
+        .bind(lease.job_id)
+        .bind(&lease.worker_id)
+        .bind(retryable)
+        .bind(retry_at.to_sqlx())
+        .bind(bound_error(error))
+        .bind(now.to_sqlx())
+        .bind(attempt)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(StoreError::database)?;
+        row.map(|row| match row.try_get::<String, _>("status")?.as_str() {
+            "pending" => Ok(FailureDisposition::Retry),
+            "failed" => Ok(FailureDisposition::Failed),
+            value => Err(StoreError::InvalidData(format!(
+                "failure transition returned status `{value}`"
+            ))),
         })
+        .transpose()
     }
 
-    fn cancellation_requested(&self, job_id: Uuid) -> StoreFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            sqlx::query_scalar::<_, bool>(
-                "SELECT cancel_requested_at IS NOT NULL FROM job_outbox WHERE id = $1",
-            )
-            .bind(job_id)
-            .fetch_optional(&self.pool)
-            .await
-            .map(|value| value.unwrap_or(false))
-            .map_err(StoreError::database)
-        })
+    async fn cancellation_requested(&self, job_id: Uuid) -> Result<bool, StoreError> {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT cancel_requested_at IS NOT NULL FROM job_outbox WHERE id = $1",
+        )
+        .bind(job_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(|value| value.unwrap_or(false))
+        .map_err(StoreError::database)
     }
 
-    fn request_cancellation(
-        &self,
-        job_id: Uuid,
-        now: Timestamp,
-    ) -> StoreFuture<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            sqlx::query(concat!(
-                "UPDATE job_outbox SET ",
-                cancellation_assignments!(),
-                " WHERE id = $2 AND status IN ('pending', 'running')"
-            ))
-            .bind(now.to_sqlx())
-            .bind(job_id)
-            .execute(&self.pool)
-            .await
-            .map(|result| result.rows_affected() == 1)
-            .map_err(StoreError::database)
-        })
+    async fn request_cancellation(&self, job_id: Uuid, now: Timestamp) -> Result<bool, StoreError> {
+        sqlx::query(concat!(
+            "UPDATE job_outbox SET ",
+            cancellation_assignments!(),
+            " WHERE id = $2 AND status IN ('pending', 'running')"
+        ))
+        .bind(now.to_sqlx())
+        .bind(job_id)
+        .execute(&self.pool)
+        .await
+        .map(|result| result.rows_affected() == 1)
+        .map_err(StoreError::database)
     }
 
-    fn cancel<'a>(
-        &'a self,
-        lease: &'a JobLease,
-        now: Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            validate_worker_id(&lease.worker_id)?;
-            let mut connection = self.pool.acquire().await.map_err(StoreError::database)?;
-            finish_on(
-                &mut connection,
-                LeaseKey::attempt(lease)?,
-                JobStatus::Cancelled,
-                now,
-            )
-            .await
-        })
+    async fn cancel<'a>(&'a self, lease: &'a JobLease, now: Timestamp) -> Result<bool, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        let mut connection = self.pool.acquire().await.map_err(StoreError::database)?;
+        finish_on(
+            &mut connection,
+            LeaseKey::attempt(lease)?,
+            JobStatus::Cancelled,
+            now,
+        )
+        .await
     }
 
-    fn heartbeat<'a>(
+    async fn heartbeat<'a>(
         &'a self,
         lease: &'a JobLease,
         lease_for: Duration,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move {
-            validate_worker_id(&lease.worker_id)?;
-            let locked_until = lease_deadline(now, lease_for)?;
-            heartbeat_on(&self.pool, LeaseKey::attempt(lease)?, locked_until, now).await
-        })
+    ) -> Result<bool, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        let locked_until = lease_deadline(now, lease_for)?;
+        heartbeat_on(&self.pool, LeaseKey::attempt(lease)?, locked_until, now).await
     }
 
-    fn release<'a>(
+    async fn release<'a>(
         &'a self,
         lease: &'a JobLease,
         run_after: Timestamp,
         reason: ReleaseReason,
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<Option<FailureDisposition>, StoreError>> {
-        Box::pin(async move {
-            validate_worker_id(&lease.worker_id)?;
-            release_on(
-                &self.pool,
-                LeaseKey::attempt(lease)?,
-                run_after,
-                reason,
-                now,
-            )
-            .await
-        })
+    ) -> Result<Option<FailureDisposition>, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        release_on(
+            &self.pool,
+            LeaseKey::attempt(lease)?,
+            run_after,
+            reason,
+            now,
+        )
+        .await
     }
 
-    fn oldest_pending_age<'a>(
+    async fn oldest_pending_age<'a>(
         &'a self,
         job_types: &'a [&'a str],
         now: Timestamp,
-    ) -> StoreFuture<'a, Result<Duration, StoreError>> {
-        Box::pin(async move {
-            validate_job_types(job_types)?;
-            oldest_ready_age_on(&self.pool, &owned_job_types(job_types), now).await
-        })
+    ) -> Result<Duration, StoreError> {
+        validate_job_types(job_types)?;
+        oldest_ready_age_on(&self.pool, &owned_job_types(job_types), now).await
     }
 
-    fn queue_depth<'a>(
-        &'a self,
-        job_types: &'a [&'a str],
-    ) -> StoreFuture<'a, Result<QueueDepth, StoreError>> {
-        Box::pin(async move {
-            validate_job_types(job_types)?;
-            queue_depth_on(&self.pool, &owned_job_types(job_types)).await
-        })
+    async fn queue_depth<'a>(&'a self, job_types: &'a [&'a str]) -> Result<QueueDepth, StoreError> {
+        validate_job_types(job_types)?;
+        queue_depth_on(&self.pool, &owned_job_types(job_types)).await
     }
 
-    fn ready(&self) -> StoreFuture<'_, Result<(), StoreError>> {
+    fn ready(&self) -> impl Future<Output = Result<(), StoreError>> + Send {
         let pool = self.pool.clone();
-        Box::pin(owned_operation(async move {
+        owned_operation(async move {
             let no_job_types: &[&str] = &[];
             let mut transaction = pool.begin().await.map_err(StoreError::database)?;
             sqlx::query(
@@ -750,7 +727,7 @@ impl JobStore for PostgresJobStore {
             .await
             .map(|_| ())
             .map_err(StoreError::database)
-        }))
+        })
     }
 }
 

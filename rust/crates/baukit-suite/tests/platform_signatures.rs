@@ -54,7 +54,6 @@ fn platform_signature_vectors_preserve_raw_utf8_and_empty_bodies() {
     }
 }
 
-use async_trait::async_trait;
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -72,8 +71,8 @@ impl PlatformClock for Clock {
     }
 }
 struct Handler;
-#[async_trait]
 impl PlatformEventHandler for Handler {
+    type Prepared = baukit_suite::platform::Unprepared;
     async fn handle(
         &self,
         _: &PlatformEvent,

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Mutex, time::Duration};
+use std::{collections::BTreeMap, future::Future, sync::Mutex, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -28,25 +28,24 @@ impl RecordingStore {
 }
 
 impl RateLimitStore for RecordingStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        key: &'a str,
+    fn check_and_consume(
+        &self,
+        key: &str,
         quota: Quota,
-    ) -> Pin<Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>>
-    {
+    ) -> impl Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send {
         let consumed = {
             let mut counts = self.counts.lock().expect("counts lock");
             let count = counts.entry(key.to_owned()).or_default();
             *count += 1;
             *count
         };
-        Box::pin(async move {
+        async move {
             if consumed <= quota.capacity() {
                 Ok(RateLimitDecision::allowed(quota.capacity() - consumed))
             } else {
                 Ok(RateLimitDecision::limited(0, quota.period()))
             }
-        })
+        }
     }
 }
 
@@ -54,17 +53,12 @@ impl RateLimitStore for RecordingStore {
 struct SubjectVerifier;
 
 impl IdentityVerifier for SubjectVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(async move {
-            match token {
-                "alice" | "bob" => Ok(Principal::new(token)),
-                "expired" => Err(VerificationError::Expired),
-                _ => Err(VerificationError::InvalidSignature),
-            }
-        })
+    async fn verify(&self, token: &str) -> Result<Principal, VerificationError> {
+        match token {
+            "alice" | "bob" => Ok(Principal::new(token)),
+            "expired" => Err(VerificationError::Expired),
+            _ => Err(VerificationError::InvalidSignature),
+        }
     }
 }
 
@@ -686,12 +680,11 @@ fn request_with_principal(method: Method, path: &str, subject: &str) -> Request<
 struct FailingStore;
 
 impl RateLimitStore for FailingStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        _key: &'a str,
+    async fn check_and_consume(
+        &self,
+        _key: &str,
         _quota: Quota,
-    ) -> Pin<Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>>
-    {
-        Box::pin(async { Err(RateLimitStoreError::unavailable("fixture unavailable")) })
+    ) -> Result<RateLimitDecision, RateLimitStoreError> {
+        Err(RateLimitStoreError::unavailable("fixture unavailable"))
     }
 }

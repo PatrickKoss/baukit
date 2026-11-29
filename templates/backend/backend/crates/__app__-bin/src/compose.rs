@@ -1,23 +1,27 @@
 use std::error::Error;
-{% if context.mcp %}use std::sync::Arc;
+{% if context.auth_enabled %}use std::sync::Arc;
 {% endif %}{% if context.auth_enabled %}use std::time::Duration;
 {% endif %}
 use axum::{Router, http::Method};
-{% if context.auth_enabled %}use baukit_auth::AuthState;
-{% endif %}{% if context.mcp %}use baukit_auth::IdentityVerifier;
+{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
 {% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 {% else %}use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 {% endif %}{% if context.auth_enabled or context.platform %}use sqlx::PgPool;
 {% endif %}
-use {{ context.app_crate }}_api::ApiState;
 {% if not context.auth_enabled %}use {{ context.app_crate }}_api::finalize_api;
 {% endif %}use {{ context.app_crate }}_api::routes;
+use {{ context.app_crate }}_api::{ApiPorts, ApiState};
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::{finalize_with_options, http_options};
 {% endif %}
-use {{ context.app_crate }}_services::ItemService;
+{% if context.auth_enabled or context.platform %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+use {{ context.app_crate }}_postgres::PostgresUserRepository;
+{% endif %}use {{ context.app_crate }}_services::ItemService;
 
-{% if context.auth_enabled %}use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
+{% if context.auth_enabled %}use crate::IdentityDeleter;
+use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
+{% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
 {% endif %}{% if not context.auth_enabled or context.mcp or context.platform %}use crate::{ProductConfig, RateLimits, rate_limited};
 {% else %}use crate::{ProductConfig, RateLimits};
 {% endif %}{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
@@ -35,14 +39,31 @@ const MCP_GET_ROUTES: [&str; 2] = [
 ];
 {% endif %}{% if context.platform %}const PLATFORM_INBOUND_ROUTE: &str = "/platform/inbound";
 {% endif %}
+/// The adapters the binary runs the API on. It only names types and has no values.
+pub enum ProductPorts {}
+
+impl ApiPorts for ProductPorts {
+{% if context.auth_enabled %}    type Items = PostgresItemRepository;
+    type Users = PostgresUserRepository;
+    type IdentityDeleter = Arc<IdentityDeleter>;
+    type ProductErasure = PostgresProfileErasure;
+{% elif context.platform %}    type Items = PostgresItemRepository;
+{% else %}    type Items = ItemStore;
+{% endif %}}
+
+/// The API state the binary serves.
+pub type ProductApiState = ApiState<ProductPorts>;
+
+/// The dependencies the binary composes the API from.
+pub type ProductApiDependencies = ApiDependencies<ProductPorts>;
+
 /// Everything [`compose_api`] needs besides configuration.
-#[derive(Clone)]
-pub struct ApiDependencies {
+pub struct ApiDependencies<P: ApiPorts{% if context.auth_enabled %}, V = ProviderVerifier{% endif %}> {
 {% if context.auth_enabled or context.platform %}    pub pool: PgPool,
-{% endif %}    pub item_service: ItemService,
-{% if context.auth_enabled %}    pub api_state: ApiState,
-    pub auth: AuthState,
-{% endif %}{% if context.mcp %}    pub verifier: Arc<dyn IdentityVerifier>,
+{% endif %}    pub item_service: ItemService<P::Items>,
+{% if context.auth_enabled %}    pub api_state: ApiState<P>,
+    pub auth: AuthState<V>,
+{% endif %}{% if context.mcp %}    pub verifier: Arc<ProviderVerifier>,
 {% endif %}    /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
     pub rate_limit_store: Option<SharedRateLimitStore>,
 }
@@ -60,9 +81,9 @@ pub struct ComposedApi {
 ///
 /// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid
 /// or a backing service cannot be reached.
-pub async fn compose_api(
+pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies,
+    deps: &ApiDependencies<P, V>,
 ) -> Result<ComposedApi, Box<dyn Error>> {
     let rate_limit_options = RateLimitOptions::from_config(&config.rate_limit)?;
     let redis = match deps.rate_limit_store {
@@ -122,7 +143,7 @@ pub async fn compose_api(
     let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
-        mcp_caller_verifier(config, deps).await?,
+        mcp_caller_verifier(config, &deps.verifier).await?,
         mcp_services,
         mcp_store,
         mcp_policy(&config.product.auth, &config.product.mcp)?,
@@ -145,12 +166,12 @@ pub async fn compose_api(
 fn mcp_store(
     config: &BaukitConfig<ProductConfig>,
     limits: Option<&RateLimits>,
-) -> Result<Arc<dyn baukit_ratelimit::RateLimitStore>, Box<dyn Error>> {
+) -> Result<SharedRateLimitStore, Box<dyn Error>> {
     match limits {
-        Some(limits) => Ok(Arc::new(limits.store.clone())),
-        None if config.environment == Environment::Local || !config.product.mcp.enabled => {
-            Ok(Arc::new(baukit_ratelimit::InMemoryRateLimitStore::default()))
-        }
+        Some(limits) => Ok(limits.store.clone()),
+        None if config.environment == Environment::Local || !config.product.mcp.enabled => Ok(
+            SharedRateLimitStore::new(baukit_ratelimit::InMemoryRateLimitStore::default()),
+        ),
         None => {
             Err("remote MCP requires a shared rate-limit store outside local development".into())
         }
@@ -159,8 +180,8 @@ fn mcp_store(
 
 async fn mcp_caller_verifier(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies,
-) -> Result<Arc<dyn IdentityVerifier>, Box<dyn Error>> {
+    verifier: &Arc<ProviderVerifier>,
+) -> Result<Arc<ProviderVerifier>, Box<dyn Error>> {
     if config.product.mcp.enabled {
         return mcp_verifier(
             &config.product.auth,
@@ -169,7 +190,7 @@ async fn mcp_caller_verifier(
         )
         .await;
     }
-    Ok(deps.verifier.clone())
+    Ok(Arc::clone(verifier))
 }
 {% endif %}{% else %}
 /// Builds the public API with every layer the binary serves.
@@ -177,9 +198,9 @@ async fn mcp_caller_verifier(
 /// # Errors
 ///
 /// Returns an error when rate-limit, HTTP or platform configuration is invalid.
-pub fn compose_api(
+pub fn compose_api<P: ApiPorts>(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies,
+    deps: &ApiDependencies<P>,
 ) -> Result<ComposedApi, Box<dyn Error>> {
     let options = RateLimitOptions::from_config(&config.rate_limit)?;
     // Without auth there is no Redis in the stack, so each replica keeps its own IP buckets.
@@ -188,7 +209,7 @@ pub fn compose_api(
         .clone()
         .unwrap_or_else(|| SharedRateLimitStore::new(InMemoryRateLimitStore::default()));
     let limits = options.is_enabled().then(|| RateLimits { store, options });
-    let api = routes(ApiState {
+    let api = routes(ApiState::<P> {
         items: deps.item_service.clone(),
     });
     let api = rate_limited(api, limits.as_ref());

@@ -233,54 +233,36 @@ impl Default for InMemoryRateLimitStore {
 }
 
 impl RateLimitStore for InMemoryRateLimitStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        key: &'a str,
+    async fn check_and_consume(
+        &self,
+        key: &str,
         quota: Quota,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<RateLimitDecision, RateLimitStoreError>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move { self.check_at(key, quota, Instant::now()) })
+    ) -> Result<RateLimitDecision, RateLimitStoreError> {
+        self.check_at(key, quota, Instant::now())
     }
 }
 
 impl AmountBudgetStore for InMemoryRateLimitStore {
-    fn check_and_consume_amount<'a>(
-        &'a self,
-        key: &'a str,
+    async fn check_and_consume_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move { self.check_amount_at(key, amount, limit, now, reset_at) })
+    ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+        self.check_amount_at(key, amount, limit, now, reset_at)
     }
 
-    fn release_amount<'a>(
-        &'a self,
-        key: &'a str,
+    async fn release_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move { self.release_amount_at(key, amount, limit, now, reset_at) })
+    ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+        self.release_amount_at(key, amount, limit, now, reset_at)
     }
 }
 

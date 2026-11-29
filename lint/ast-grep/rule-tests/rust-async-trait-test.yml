@@ -1,0 +1,20 @@
+id: rust-async-trait
+valid:
+  - |
+    trait Store { fn load(&self, id: u64) -> impl Future<Output = u8> + Send; }
+  - |
+    #[derive(Debug)]
+    struct S;
+  - |
+    #[cfg(test)]
+    mod tests { #[async_trait] impl Store for Fake {} }
+invalid:
+  - |
+    #[async_trait]
+    trait Store { async fn load(&self) -> u8; }
+  - |
+    #[async_trait::async_trait]
+    impl Store for Pg { async fn load(&self) -> u8 { 1 } }
+  - |
+    #[async_trait(?Send)]
+    trait Local { async fn run(&self); }
