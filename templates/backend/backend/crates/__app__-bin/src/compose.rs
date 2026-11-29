@@ -3,8 +3,7 @@ use std::error::Error;
 {% endif %}{% if context.auth_enabled %}use std::time::Duration;
 {% endif %}
 use axum::{Router, http::Method};
-{% if context.auth_enabled %}use baukit_auth::AuthState;
-{% endif %}{% if context.mcp %}use baukit_auth::IdentityVerifier;
+{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
 {% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 {% else %}use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
@@ -37,12 +36,12 @@ const MCP_GET_ROUTES: [&str; 2] = [
 {% endif %}
 /// Everything [`compose_api`] needs besides configuration.
 #[derive(Clone)]
-pub struct ApiDependencies {
+pub struct ApiDependencies{% if context.auth_enabled %}<V = ProviderVerifier>{% endif %} {
 {% if context.auth_enabled or context.platform %}    pub pool: PgPool,
 {% endif %}    pub item_service: ItemService,
 {% if context.auth_enabled %}    pub api_state: ApiState,
-    pub auth: AuthState,
-{% endif %}{% if context.mcp %}    pub verifier: Arc<dyn IdentityVerifier>,
+    pub auth: AuthState<V>,
+{% endif %}{% if context.mcp %}    pub verifier: Arc<ProviderVerifier>,
 {% endif %}    /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
     pub rate_limit_store: Option<SharedRateLimitStore>,
 }
@@ -60,9 +59,9 @@ pub struct ComposedApi {
 ///
 /// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid
 /// or a backing service cannot be reached.
-pub async fn compose_api(
+pub async fn compose_api<V: IdentityVerifier>(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies,
+    deps: &ApiDependencies<V>,
 ) -> Result<ComposedApi, Box<dyn Error>> {
     let rate_limit_options = RateLimitOptions::from_config(&config.rate_limit)?;
     let redis = match deps.rate_limit_store {
@@ -145,22 +144,22 @@ pub async fn compose_api(
 fn mcp_store(
     config: &BaukitConfig<ProductConfig>,
     limits: Option<&RateLimits>,
-) -> Result<Arc<dyn baukit_ratelimit::RateLimitStore>, Box<dyn Error>> {
+) -> Result<SharedRateLimitStore, Box<dyn Error>> {
     match limits {
-        Some(limits) => Ok(Arc::new(limits.store.clone())),
-        None if config.environment == Environment::Local || !config.product.mcp.enabled => {
-            Ok(Arc::new(baukit_ratelimit::InMemoryRateLimitStore::default()))
-        }
+        Some(limits) => Ok(limits.store.clone()),
+        None if config.environment == Environment::Local || !config.product.mcp.enabled => Ok(
+            SharedRateLimitStore::new(baukit_ratelimit::InMemoryRateLimitStore::default()),
+        ),
         None => {
             Err("remote MCP requires a shared rate-limit store outside local development".into())
         }
     }
 }
 
-async fn mcp_caller_verifier(
+async fn mcp_caller_verifier<V>(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies,
-) -> Result<Arc<dyn IdentityVerifier>, Box<dyn Error>> {
+    deps: &ApiDependencies<V>,
+) -> Result<Arc<ProviderVerifier>, Box<dyn Error>> {
     if config.product.mcp.enabled {
         return mcp_verifier(
             &config.product.auth,

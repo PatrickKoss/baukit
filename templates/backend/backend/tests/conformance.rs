@@ -53,7 +53,7 @@ use {{ context.app_crate }}_services::UserService;
         ApiState {
             items: items.clone(),
 {% if context.auth_enabled %}            users,
-            auth: AuthState::new(verifier),
+            auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
 {% endif %}        },
         &HttpConfig::default(),
@@ -108,7 +108,7 @@ use {{ context.app_crate }}_services::UserService;
         ApiState {
             items: ItemService::new(repository),
 {% if context.auth_enabled %}            users,
-            auth: AuthState::new(verifier),
+            auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
 {% endif %}        },
         &config,
@@ -280,8 +280,9 @@ async fn composed_router(
     config.product.auth.issuer = issuer.issuer().to_owned();
     AUDIENCE.clone_into(&mut config.product.auth.audience);
     config.http.cors_allowed_origins = vec!["http://localhost:5173".to_owned()];
-    let verifier: Arc<dyn baukit_auth::IdentityVerifier> =
-        Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
+    let verifier = Arc::new(baukit_auth::ProviderVerifier::from(
+        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+    ));
     let items = ItemService::new(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
         pool: sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?,

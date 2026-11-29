@@ -225,7 +225,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use axum::{Router, http::Method};
-use baukit_auth::AuthState;
+use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 use baukit_config::{BaukitConfig, Environment};
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
@@ -248,11 +248,11 @@ const BROWSER_SESSION_ROUTES: [&str; 3] = [
 
 /// Everything [`compose_api`] needs besides configuration.
 #[derive(Clone)]
-pub struct ApiDependencies {
+pub struct ApiDependencies<V = ProviderVerifier> {
     pub pool: PgPool,
     pub item_service: ItemService,
     pub api_state: ApiState,
-    pub auth: AuthState,
+    pub auth: AuthState<V>,
     /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
     pub rate_limit_store: Option<SharedRateLimitStore>,
 }
@@ -270,9 +270,9 @@ pub struct ComposedApi {
 ///
 /// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid
 /// or a backing service cannot be reached.
-pub async fn compose_api(
+pub async fn compose_api<V: IdentityVerifier>(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies,
+    deps: &ApiDependencies<V>,
 ) -> Result<ComposedApi, Box<dyn Error>> {
     let rate_limit_options = RateLimitOptions::from_config(&config.rate_limit)?;
     let redis = match deps.rate_limit_store {
@@ -331,7 +331,7 @@ pub async fn compose_api(
 use std::{error::Error, time::Duration};
 
 use axum::{Router, extract::Request, http::Method, middleware};
-use baukit_auth::{AuthState, Principal};
+use baukit_auth::{AuthState, IdentityVerifier, Principal};
 use baukit_ratelimit::{
     AuthenticatedRouteGroupOptions, Quota, RateLimitOptions, SharedRateLimitStore,
 };
@@ -371,7 +371,7 @@ pub fn rate_limited(router: Router, limits: Option<&RateLimits>) -> Router {
 pub fn protect_routes(
     items: Router,
     late: impl IntoIterator<Item = Router>,
-    auth: AuthState,
+    auth: AuthState<impl IdentityVerifier>,
     limits: Option<&RateLimits>,
 ) -> Result<Router, Box<dyn Error>> {
     let items = match limits {
@@ -438,13 +438,13 @@ fn is_item_write(request: &Request) -> bool {
 }
 ===== src/identity.rs =====
 use crate::{AuthConfig, AuthProvider};
-use baukit_auth::{ClerkVerifier, IdentityVerifier, OidcConfig, OidcVerifier, WorkOsVerifier};
+use baukit_auth::{ClerkVerifier, OidcConfig, OidcVerifier, ProviderVerifier, WorkOsVerifier};
 use std::{error::Error, sync::Arc, time::Duration};
 
 pub async fn auth_verifier(
     config: &AuthConfig,
     startup_budget: Duration,
-) -> Result<Arc<dyn IdentityVerifier>, Box<dyn Error>> {
+) -> Result<Arc<ProviderVerifier>, Box<dyn Error>> {
     match config.provider {
         AuthProvider::Oidc => {
             let mut oidc = OidcConfig::new(&config.issuer, &config.audience)?
@@ -456,7 +456,7 @@ pub async fn auth_verifier(
             if let Some(uri) = &config.jwks_uri {
                 oidc = oidc.with_jwks_uri(uri)?;
             }
-            Ok(Arc::new(OidcVerifier::discover(oidc).await?))
+            Ok(Arc::new(OidcVerifier::discover(oidc).await?.into()))
         }
         AuthProvider::Clerk => {
             let verifier = match &config.jwks_uri {
@@ -468,33 +468,33 @@ pub async fn auth_verifier(
                 None => ClerkVerifier::new(&config.issuer, config.authorized_parties.clone())?,
             };
             if config.allow_missing_azp {
-                return Ok(Arc::new(verifier.allow_missing_authorized_party()));
+                return Ok(Arc::new(verifier.allow_missing_authorized_party().into()));
             }
-            Ok(Arc::new(verifier))
+            Ok(Arc::new(verifier.into()))
         }
         AuthProvider::Workos => {
             let verifier = match &config.jwks_uri {
                 Some(uri) => WorkOsVerifier::from_jwks_uri(&config.issuer, &config.client_id, uri)?,
                 None => WorkOsVerifier::with_issuer(&config.issuer, &config.client_id)?,
             };
-            Ok(Arc::new(verifier))
+            Ok(Arc::new(verifier.into()))
         }
     }
 }
 ===== src/browser_session.rs =====
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 
 use axum::Router;
 use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
-    BrowserSessionRateLimit, BrowserSessionRateLimiter, BrowserSessionRateLimits,
-    BrowserSessionState,
+    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState,
 };
 use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_credential_vault::CredentialCipher;
 use baukit_http::HttpOptions;
 use baukit_ratelimit::{
-    InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, StoreBrowserSessionRateLimiter,
+    InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
+    StoreBrowserSessionRateLimiter,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -688,16 +688,16 @@ fn rate_limiter(
     store: Option<RedisRateLimitStore>,
     options: &RateLimitOptions,
     local: bool,
-) -> Result<Arc<dyn BrowserSessionRateLimiter>, Box<dyn Error>> {
+) -> Result<StoreBrowserSessionRateLimiter, Box<dyn Error>> {
     match store {
-        Some(store) => Ok(Arc::new(StoreBrowserSessionRateLimiter::new(
-            store,
+        Some(store) => Ok(StoreBrowserSessionRateLimiter::new(
+            SharedRateLimitStore::new(store),
             options.clone(),
-        ))),
-        None if local => Ok(Arc::new(StoreBrowserSessionRateLimiter::new(
-            InMemoryRateLimitStore::default(),
+        )),
+        None if local => Ok(StoreBrowserSessionRateLimiter::new(
+            SharedRateLimitStore::new(InMemoryRateLimitStore::default()),
             options.clone(),
-        ))),
+        )),
         None => Err(
             "browser sessions require the shared rate-limit store outside local development".into(),
         ),

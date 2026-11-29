@@ -6060,9 +6060,9 @@ use std::sync::Arc;
 
 pub async fn router(
     config: baukit_mcp::McpConfig,
-    verifier: Arc<dyn baukit_auth::IdentityVerifier>,
+    verifier: impl baukit_auth::IdentityVerifier,
     services: baukit_mcp::McpServices,
-    store: Arc<dyn baukit_ratelimit::RateLimitStore>,
+    store: impl baukit_ratelimit::RateLimitStore,
     policy: Arc<dyn baukit_mcp::AuthenticationPolicy>,
 ) -> Result<axum::Router, baukit_mcp::McpConfigError> {
     if !config.enabled {

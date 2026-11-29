@@ -7,7 +7,7 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
-{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, OidcConfig, OidcVerifier};
+{% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, OidcConfig, OidcVerifier, ProviderVerifier};
 {% endif %}{% if context.platform %}use baukit_config::{BaukitConfig, RateLimitScopeConfig, Secret};
 {% else %}use baukit_config::{BaukitConfig, RateLimitScopeConfig};
 {% endif %}use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
@@ -97,17 +97,23 @@ pub async fn compose(
     erasure: Option<ErasureApi>,
 ) -> Result<Composed, Box<dyn Error>> {
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier: Arc<dyn IdentityVerifier> =
-        Arc::new(OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?);
+    let verifier = Arc::new(ProviderVerifier::from(
+        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+    ));
     compose_with(quota, erasure, issuer, verifier).await
 }
 
-pub async fn compose_with(
+/// Composes the API with `verifier` in front of the routes. The handlers' own
+/// state verifies against a fresh OIDC verifier for the same issuer.
+pub async fn compose_with<V: IdentityVerifier>(
     quota: &Quota,
     erasure: Option<ErasureApi>,
     issuer: baukit_test::MockOidcServer,
-    verifier: Arc<dyn IdentityVerifier>,
+    verifier: Arc<V>,
 ) -> Result<Composed, Box<dyn Error>> {
+    let state_verifier = Arc::new(ProviderVerifier::from(
+        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+    ));
     let mut config = config(quota);
     config.product.auth.issuer = issuer.issuer().to_owned();
     AUDIENCE.clone_into(&mut config.product.auth.audience);
@@ -128,11 +134,11 @@ pub async fn compose_with(
         api_state: ApiState {
             items,
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
-            auth: AuthState::from_shared(Arc::clone(&verifier)),
+            auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&state_verifier){% else %}state_verifier{% endif %}),
             erasure,
         },
-        auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %}),
-{% if context.mcp %}        verifier,
+        auth: AuthState::from_shared(verifier),
+{% if context.mcp %}        verifier: state_verifier,
 {% endif %}        rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),
     };
     Ok(Composed {

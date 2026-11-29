@@ -79,7 +79,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
         ApiState {
             items: ItemService::new(repository),
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
-            auth: AuthState::new(verifier),
+            auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
         },
         &HttpConfig::default(),
@@ -214,7 +214,7 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
         OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
     )
     .await?;
-    let auth = AuthState::new(verifier);
+    let auth = AuthState::new(baukit_auth::ProviderVerifier::from(verifier));
     let app = routes(ApiState {
         items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
         users: UserService::new(Arc::new(InMemoryUserRepository::new())),

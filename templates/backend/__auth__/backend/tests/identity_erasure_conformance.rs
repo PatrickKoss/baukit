@@ -139,7 +139,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
                         self.pool.clone(),
                     ))),
                     users,
-                    auth: AuthState::new(verifier),
+                    auth: AuthState::new(verifier.into()),
                     erasure: ErasureApi {
                         service,
                         product: Arc::new(PostgresProfileErasure),
@@ -428,7 +428,7 @@ async fn retaining_adapter()
                 pool.clone(),
                 store.clone(),
             ))),
-            auth: AuthState::new(verifier),
+            auth: AuthState::new(verifier.into()),
             erasure: ErasureApi {
                 service,
                 product: Arc::new(PostgresProfileErasure),
