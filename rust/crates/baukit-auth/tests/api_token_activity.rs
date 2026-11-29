@@ -3,8 +3,8 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use baukit_auth::{
-    ApiToken, ApiTokenRecord, ApiTokenService, ApiTokenStore, ApiTokenStoreError,
-    ApiTokenStoreFuture, StoredApiToken, hash_api_token,
+    ApiToken, ApiTokenRecord, ApiTokenService, ApiTokenStore, ApiTokenStoreError, StoredApiToken,
+    hash_api_token,
 };
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
@@ -15,43 +15,28 @@ const SECRET: &str = "bk_0123456789abcdefghijABCDEFGHIJ01";
 struct OneToken(StoredApiToken);
 
 impl ApiTokenStore for OneToken {
-    fn create(
-        &self,
-        _: ApiTokenRecord,
-    ) -> ApiTokenStoreFuture<'_, Result<ApiToken, ApiTokenStoreError>> {
-        Box::pin(async { Err(ApiTokenStoreError::internal("read only")) })
+    async fn create(&self, _: ApiTokenRecord) -> Result<ApiToken, ApiTokenStoreError> {
+        Err(ApiTokenStoreError::internal("read only"))
     }
 
-    fn find_by_hash<'a>(
-        &'a self,
-        secret_hash: &'a [u8],
-    ) -> ApiTokenStoreFuture<'a, Result<Option<StoredApiToken>, ApiTokenStoreError>> {
+    fn find_by_hash(
+        &self,
+        secret_hash: &[u8],
+    ) -> impl Future<Output = Result<Option<StoredApiToken>, ApiTokenStoreError>> + Send {
         let found = (self.0.secret_hash == secret_hash).then(|| self.0.clone());
-        Box::pin(async move { Ok(found) })
+        async move { Ok(found) }
     }
 
-    fn touch_last_used(
-        &self,
-        _: Uuid,
-        _: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<(), ApiTokenStoreError>> {
-        Box::pin(async { Ok(()) })
+    async fn touch_last_used(&self, _: Uuid, _: Timestamp) -> Result<(), ApiTokenStoreError> {
+        Ok(())
     }
 
-    fn revoke(
-        &self,
-        _: Uuid,
-        _: Uuid,
-        _: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<bool, ApiTokenStoreError>> {
-        Box::pin(async { Ok(false) })
+    async fn revoke(&self, _: Uuid, _: Uuid, _: Timestamp) -> Result<bool, ApiTokenStoreError> {
+        Ok(false)
     }
 
-    fn list_for_owner(
-        &self,
-        _: Uuid,
-    ) -> ApiTokenStoreFuture<'_, Result<Vec<ApiToken>, ApiTokenStoreError>> {
-        Box::pin(async { Ok(Vec::new()) })
+    async fn list_for_owner(&self, _: Uuid) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
+        Ok(Vec::new())
     }
 }
 

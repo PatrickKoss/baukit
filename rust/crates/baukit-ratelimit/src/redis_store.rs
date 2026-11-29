@@ -259,140 +259,116 @@ impl fmt::Debug for RedisRateLimitStore {
 }
 
 impl RateLimitStore for RedisRateLimitStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        key: &'a str,
+    async fn check_and_consume(
+        &self,
+        key: &str,
         quota: Quota,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<RateLimitDecision, RateLimitStoreError>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move {
-            let key = self.store_key(key);
-            let key = key.as_ref();
-            let scaled = ScaledQuota::from_quota(quota);
-            let ttl_ms = duration_millis_ceil(quota.idle_ttl());
-            let (allowed, remaining, retry_ms) = match self.ready()? {
-                StoreConnection::Direct(connection) => {
-                    let mut connection = connection.clone();
-                    eval_token_bucket(&mut connection, key, scaled, ttl_ms).await
-                }
-                StoreConnection::Sentinel(state) => {
-                    with_sentinel_retry(state, |mut connection| async move {
-                        eval_token_bucket(&mut connection, key, scaled, ttl_ms).await
-                    })
-                    .await
-                }
+    ) -> Result<RateLimitDecision, RateLimitStoreError> {
+        let key = self.store_key(key);
+        let key = key.as_ref();
+        let scaled = ScaledQuota::from_quota(quota);
+        let ttl_ms = duration_millis_ceil(quota.idle_ttl());
+        let (allowed, remaining, retry_ms) = match self.ready()? {
+            StoreConnection::Direct(connection) => {
+                let mut connection = connection.clone();
+                eval_token_bucket(&mut connection, key, scaled, ttl_ms).await
             }
-            .map_err(RateLimitStoreError::new)?;
-            Ok(if allowed == 1 {
-                RateLimitDecision::allowed(remaining)
-            } else {
-                RateLimitDecision::limited(remaining, Duration::from_millis(retry_ms))
-            })
+            StoreConnection::Sentinel(state) => {
+                with_sentinel_retry(state, |mut connection| async move {
+                    eval_token_bucket(&mut connection, key, scaled, ttl_ms).await
+                })
+                .await
+            }
+        }
+        .map_err(RateLimitStoreError::new)?;
+        Ok(if allowed == 1 {
+            RateLimitDecision::allowed(remaining)
+        } else {
+            RateLimitDecision::limited(remaining, Duration::from_millis(retry_ms))
         })
     }
 }
 
 impl AmountBudgetStore for RedisRateLimitStore {
-    fn check_and_consume_amount<'a>(
-        &'a self,
-        key: &'a str,
+    async fn check_and_consume_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move {
-            if reset_at <= now {
-                return Err(RateLimitStoreError::unavailable(
-                    "amount-budget reset must be after the current time",
-                ));
+    ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+        if reset_at <= now {
+            return Err(RateLimitStoreError::unavailable(
+                "amount-budget reset must be after the current time",
+            ));
+        }
+        let amount = i64::try_from(amount).map_err(|_| {
+            RateLimitStoreError::unavailable("amount-budget amount exceeds Redis integer range")
+        })?;
+        let limit = i64::try_from(limit).map_err(|_| {
+            RateLimitStoreError::unavailable("amount-budget limit exceeds Redis integer range")
+        })?;
+        let reset_at_ms = system_time_millis_ceil(reset_at)?;
+        let key = self.store_key(key);
+        let key = key.as_ref();
+        let (allowed, remaining) = match self.ready()? {
+            StoreConnection::Direct(connection) => {
+                let mut connection = connection.clone();
+                eval_amount_budget(&mut connection, key, amount, limit, reset_at_ms).await
             }
-            let amount = i64::try_from(amount).map_err(|_| {
-                RateLimitStoreError::unavailable("amount-budget amount exceeds Redis integer range")
-            })?;
-            let limit = i64::try_from(limit).map_err(|_| {
-                RateLimitStoreError::unavailable("amount-budget limit exceeds Redis integer range")
-            })?;
-            let reset_at_ms = system_time_millis_ceil(reset_at)?;
-            let key = self.store_key(key);
-            let key = key.as_ref();
-            let (allowed, remaining) = match self.ready()? {
-                StoreConnection::Direct(connection) => {
-                    let mut connection = connection.clone();
+            StoreConnection::Sentinel(state) => {
+                with_sentinel_retry(state, |mut connection| async move {
                     eval_amount_budget(&mut connection, key, amount, limit, reset_at_ms).await
-                }
-                StoreConnection::Sentinel(state) => {
-                    with_sentinel_retry(state, |mut connection| async move {
-                        eval_amount_budget(&mut connection, key, amount, limit, reset_at_ms).await
-                    })
-                    .await
-                }
+                })
+                .await
             }
-            .map_err(RateLimitStoreError::new)?;
-            Ok(AmountBudgetStoreDecision {
-                allowed: allowed == 1,
-                remaining,
-            })
+        }
+        .map_err(RateLimitStoreError::new)?;
+        Ok(AmountBudgetStoreDecision {
+            allowed: allowed == 1,
+            remaining,
         })
     }
 
-    fn release_amount<'a>(
-        &'a self,
-        key: &'a str,
+    async fn release_amount(
+        &self,
+        key: &str,
         amount: u64,
         limit: u64,
         now: SystemTime,
         reset_at: SystemTime,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<AmountBudgetStoreDecision, RateLimitStoreError>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move {
-            if reset_at <= now {
-                return Err(RateLimitStoreError::unavailable(
-                    "amount-budget reset must be after the current time",
-                ));
+    ) -> Result<AmountBudgetStoreDecision, RateLimitStoreError> {
+        if reset_at <= now {
+            return Err(RateLimitStoreError::unavailable(
+                "amount-budget reset must be after the current time",
+            ));
+        }
+        let amount = i64::try_from(amount).map_err(|_| {
+            RateLimitStoreError::unavailable("amount-budget amount exceeds Redis integer range")
+        })?;
+        let limit = i64::try_from(limit).map_err(|_| {
+            RateLimitStoreError::unavailable("amount-budget limit exceeds Redis integer range")
+        })?;
+        let reset_at_ms = system_time_millis_ceil(reset_at)?;
+        let key = self.store_key(key);
+        let key = key.as_ref();
+        let (allowed, remaining) = match self.ready()? {
+            StoreConnection::Direct(connection) => {
+                let mut connection = connection.clone();
+                eval_release_amount(&mut connection, key, amount, limit, reset_at_ms).await
             }
-            let amount = i64::try_from(amount).map_err(|_| {
-                RateLimitStoreError::unavailable("amount-budget amount exceeds Redis integer range")
-            })?;
-            let limit = i64::try_from(limit).map_err(|_| {
-                RateLimitStoreError::unavailable("amount-budget limit exceeds Redis integer range")
-            })?;
-            let reset_at_ms = system_time_millis_ceil(reset_at)?;
-            let key = self.store_key(key);
-            let key = key.as_ref();
-            let (allowed, remaining) = match self.ready()? {
-                StoreConnection::Direct(connection) => {
-                    let mut connection = connection.clone();
+            StoreConnection::Sentinel(state) => {
+                with_sentinel_retry(state, |mut connection| async move {
                     eval_release_amount(&mut connection, key, amount, limit, reset_at_ms).await
-                }
-                StoreConnection::Sentinel(state) => {
-                    with_sentinel_retry(state, |mut connection| async move {
-                        eval_release_amount(&mut connection, key, amount, limit, reset_at_ms).await
-                    })
-                    .await
-                }
+                })
+                .await
             }
-            .map_err(RateLimitStoreError::new)?;
-            Ok(AmountBudgetStoreDecision {
-                allowed: allowed == 1,
-                remaining,
-            })
+        }
+        .map_err(RateLimitStoreError::new)?;
+        Ok(AmountBudgetStoreDecision {
+            allowed: allowed == 1,
+            remaining,
         })
     }
 }

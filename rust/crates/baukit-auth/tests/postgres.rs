@@ -21,13 +21,11 @@ const PURGE_BATCH: NonZeroU32 = NonZeroU32::new(1).expect("one is not zero");
 struct RejectingVerifier;
 
 impl IdentityVerifier for RejectingVerifier {
-    fn verify<'a>(
-        &'a self,
-        _token: &'a str,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Principal, VerificationError>> + Send + 'a>,
-    > {
-        Box::pin(std::future::ready(Err(VerificationError::InvalidSignature)))
+    fn verify(
+        &self,
+        _token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        std::future::ready(Err(VerificationError::InvalidSignature))
     }
 }
 
@@ -67,7 +65,7 @@ async fn token_count(pool: &PgPool) -> Result<i64, TestError> {
         .await?)
 }
 
-fn service(pool: &PgPool) -> ApiTokenService {
+fn service(pool: &PgPool) -> ApiTokenService<PostgresApiTokenStore> {
     ApiTokenService::new(Arc::new(PostgresApiTokenStore::new(pool.clone())))
 }
 

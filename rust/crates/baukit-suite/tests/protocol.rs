@@ -26,6 +26,31 @@ use baukit_suite::adapters::postgres::*;
 use baukit_suite::domain::*;
 use baukit_suite::ports::*;
 use baukit_suite::services::*;
+
+type SuiteContext = baukit_suite::services::SuiteContext<TestLimiter>;
+type SuiteLinkService = baukit_suite::services::SuiteLinkService<TestLimiter>;
+type SuiteIngestService = baukit_suite::services::SuiteIngestService<TestLimiter>;
+type SuiteModule = baukit_suite::services::SuiteModule<TestLimiter>;
+
+/// The default in-memory store, or a fixed window a test swaps in and inspects.
+#[derive(Clone)]
+enum TestLimiter {
+    Memory(Arc<InMemoryRateLimitStore>),
+    Fixed(Arc<FixedWindowLimiter>),
+}
+
+impl baukit_ratelimit::RateLimitStore for TestLimiter {
+    async fn check_and_consume(
+        &self,
+        key: &str,
+        quota: baukit_ratelimit::Quota,
+    ) -> Result<baukit_ratelimit::RateLimitDecision, baukit_ratelimit::RateLimitStoreError> {
+        match self {
+            Self::Memory(store) => store.check_and_consume(key, quota).await,
+            Self::Fixed(store) => store.check_and_consume(key, quota).await,
+        }
+    }
+}
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{
@@ -1234,7 +1259,7 @@ async fn inbound_limits_isolate_known_links_from_unknown_id_traffic() -> TestRes
     let limiter = Arc::new(FixedWindowLimiter::default());
     Arc::get_mut(&mut context)
         .expect("valid test value")
-        .limiter = Arc::<FixedWindowLimiter>::clone(&limiter);
+        .limiter = TestLimiter::Fixed(Arc::<FixedWindowLimiter>::clone(&limiter));
     let service = SuiteLinkService::new(Arc::clone(&context));
     let applier = Arc::new(Applier::default());
     let app = common::app_with_suite(
@@ -1932,7 +1957,7 @@ fn make_context(pool: &PgPool, registry: Arc<PeerRegistry>) -> Arc<SuiteContext>
                 true,
             )),
             peer: Arc::new(ReqwestSuitePeerClient::new(true).expect("client")),
-            limiter: Arc::new(InMemoryRateLimitStore::default()),
+            limiter: TestLimiter::Memory(Arc::new(InMemoryRateLimitStore::default())),
             replay: Arc::new(History::default()),
             identities,
         },
@@ -2108,41 +2133,29 @@ struct FixedWindowLimiter {
     counts: Mutex<BTreeMap<String, u64>>,
 }
 impl baukit_ratelimit::RateLimitStore for FixedWindowLimiter {
-    fn check_and_consume<'a>(
-        &'a self,
-        key: &'a str,
+    async fn check_and_consume(
+        &self,
+        key: &str,
         quota: baukit_ratelimit::Quota,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = Result<
-                        baukit_ratelimit::RateLimitDecision,
-                        baukit_ratelimit::RateLimitStoreError,
-                    >,
-                > + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move {
-            self.calls
-                .lock()
-                .expect("calls")
-                .push((key.into(), quota.capacity(), quota.period()));
-            let mut counts = self.counts.lock().expect("limiter");
-            let count = counts.entry(key.into()).or_default();
-            let allowed = *count < quota.capacity();
-            if allowed {
-                *count += 1;
-            }
-            Ok(baukit_ratelimit::RateLimitDecision {
-                allowed,
-                remaining: quota.capacity().saturating_sub(*count),
-                retry_after: if allowed {
-                    std::time::Duration::ZERO
-                } else {
-                    quota.period()
-                },
-            })
+    ) -> Result<baukit_ratelimit::RateLimitDecision, baukit_ratelimit::RateLimitStoreError> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push((key.into(), quota.capacity(), quota.period()));
+        let mut counts = self.counts.lock().expect("limiter");
+        let count = counts.entry(key.into()).or_default();
+        let allowed = *count < quota.capacity();
+        if allowed {
+            *count += 1;
+        }
+        Ok(baukit_ratelimit::RateLimitDecision {
+            allowed,
+            remaining: quota.capacity().saturating_sub(*count),
+            retry_after: if allowed {
+                std::time::Duration::ZERO
+            } else {
+                quota.period()
+            },
         })
     }
 }
@@ -2749,7 +2762,7 @@ async fn unknown_source_is_rejected_without_a_database_read_or_limiter_key() -> 
     let db = common::postgres_database().await?;
     let limiter = Arc::new(FixedWindowLimiter::default());
     let mut context = (*make_context(&db.pool, registry("alpha", "beta", 12340, 12341))).clone();
-    context.limiter = Arc::<FixedWindowLimiter>::clone(&limiter);
+    context.limiter = TestLimiter::Fixed(Arc::<FixedWindowLimiter>::clone(&limiter));
     let app = common::app_with_suite(
         &db.pool,
         module(&db.pool, Arc::new(context), Arc::new(Applier::default())),
@@ -2890,7 +2903,7 @@ async fn replay_errors_peer_metadata_and_failed_exchange_budgets_match_the_contr
     Arc::get_mut(&mut context).expect("unique context").replay = Arc::<History>::clone(&history);
     let limiter = Arc::new(FixedWindowLimiter::default());
     Arc::get_mut(&mut context).expect("unique context").limiter =
-        Arc::<FixedWindowLimiter>::clone(&limiter);
+        TestLimiter::Fixed(Arc::<FixedWindowLimiter>::clone(&limiter));
     Arc::get_mut(&mut context).expect("unique context").share_xp = false;
     let service = SuiteLinkService::new(Arc::clone(&context));
     let (link, request) = exchange_link(&service, owner, None, None).await?;
@@ -4199,7 +4212,7 @@ async fn failed_exchange_budget_counts_every_invalid_code_and_allows_a_fresh_val
     let (db, mut context, owner) = authorizer_fixture().await?;
     let limiter = Arc::new(FixedWindowLimiter::default());
     Arc::get_mut(&mut context).expect("context").limiter =
-        Arc::<FixedWindowLimiter>::clone(&limiter);
+        TestLimiter::Fixed(Arc::<FixedWindowLimiter>::clone(&limiter));
     let service = SuiteLinkService::new(context);
     let now = Timestamp::now();
     let valid = issue_exchange_request(&service, owner, "beta", now).await?;

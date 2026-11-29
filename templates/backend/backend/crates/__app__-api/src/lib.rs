@@ -5,13 +5,13 @@ pub use platform::*;
 
 use axum::{
     Json, Router,
-    extract::{FromRef, Request, State},
+    extract::{Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
-use baukit_auth::{AuthState, Principal};
+use baukit_auth::{AuthState, HasAuthState, Principal, ProviderVerifier};
 {% else %}use std::collections::BTreeMap;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -44,7 +44,7 @@ pub const LOCAL_OWNER: &str = "local";
 pub struct ApiState {
     pub items: ItemService,
 {% if context.auth_enabled %}    pub users: UserService,
-    pub auth: AuthState,
+    pub auth: AuthState<ProviderVerifier>,
     pub erasure: ErasureApi,
 {% endif %}}
 
@@ -54,9 +54,11 @@ pub struct ErasureApi {
     pub product: Arc<dyn DynProductErasure>,
 }
 
-impl FromRef<ApiState> for AuthState {
-    fn from_ref(state: &ApiState) -> Self {
-        state.auth.clone()
+impl HasAuthState for ApiState {
+    type Verifier = ProviderVerifier;
+
+    fn auth_state(&self) -> &AuthState<ProviderVerifier> {
+        &self.auth
     }
 }
 

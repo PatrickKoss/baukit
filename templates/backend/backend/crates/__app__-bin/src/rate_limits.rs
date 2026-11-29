@@ -1,7 +1,7 @@
 {% if context.auth_enabled %}use std::{error::Error, time::Duration};
 
 use axum::{Router, extract::Request, http::Method, middleware};
-use baukit_auth::{AuthState, Principal};
+use baukit_auth::{AuthState, IdentityVerifier, Principal};
 use baukit_ratelimit::{
     AuthenticatedRouteGroupOptions, Quota, RateLimitOptions, SharedRateLimitStore,
 };
@@ -43,7 +43,7 @@ pub fn rate_limited(router: Router, limits: Option<&RateLimits>) -> Router {
 pub fn protect_routes(
     items: Router,
     late: impl IntoIterator<Item = Router>,
-    auth: AuthState,
+    auth: AuthState<impl IdentityVerifier>,
     limits: Option<&RateLimits>,
 ) -> Result<Router, Box<dyn Error>> {
     let items = match limits {

@@ -82,7 +82,7 @@ type Handler<P> = DataSubjectHandler<P, NoAccountDeleter>;
 
 fn mount<P: DataSubjectProduct>(
     pool: PgPool,
-    auth: AuthState,
+    auth: AuthState<baukit_auth::OidcVerifier>,
     product: Arc<P>,
     signer: ReceiptSigner,
     hash_key: Secret<String>,

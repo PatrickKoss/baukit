@@ -58,8 +58,8 @@
 //! use uuid::Uuid;
 //!
 //! # async fn example(
-//! #     store: Arc<dyn ApiTokenStore>,
-//! #     oidc: Arc<dyn IdentityVerifier>,
+//! #     store: Arc<impl ApiTokenStore>,
+//! #     oidc: impl IdentityVerifier,
 //! #     owner_id: Uuid,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
 //! let tokens = ApiTokenService::with_format(store, ApiTokenFormat::new("acme_")?);
@@ -86,6 +86,7 @@ pub mod key_set_cache;
 mod oidc_http;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres;
+mod provider_verifier;
 mod providers;
 mod secret;
 mod startup;
@@ -94,27 +95,28 @@ mod verifier;
 pub use api_token::{
     ApiToken, ApiTokenError, ApiTokenFormat, ApiTokenFormatError, ApiTokenPolicyRejection,
     ApiTokenPolicyRejectionError, ApiTokenRecord, ApiTokenService, ApiTokenStore,
-    ApiTokenStoreError, ApiTokenStoreFuture, ApiTokenVerifier, DEFAULT_API_TOKEN_MARKER,
-    GeneratedApiToken, IssuedApiToken, MAX_API_TOKEN_GRANT_LENGTH, MAX_API_TOKEN_GRANTS,
-    MAX_API_TOKEN_NAME_LENGTH, NewApiToken, PreparedApiToken, StoredApiToken, hash_api_token,
+    ApiTokenStoreError, ApiTokenVerifier, DEFAULT_API_TOKEN_MARKER, GeneratedApiToken,
+    IssuedApiToken, MAX_API_TOKEN_GRANT_LENGTH, MAX_API_TOKEN_GRANTS, MAX_API_TOKEN_NAME_LENGTH,
+    NewApiToken, PreparedApiToken, StoredApiToken, hash_api_token,
 };
-pub use axum_integration::{AuthRejection, AuthState, establish_principal};
+pub use axum_integration::{AuthRejection, AuthState, HasAuthState, establish_principal};
 pub use baukit_openapi::{BEARER_AUTH_SCHEME, OpenApiMetadata};
 pub use config::{
     CLERK_SIGN_IN_TIME_CLAIM, OidcConfig, OidcConfigError, PrincipalClaimMapping, SigningAlgorithm,
 };
-pub use key_set_cache::{KeyLookupError, KeySet, KeySetCache, KeySource, KeySourceFuture};
+pub use key_set_cache::{KeyLookupError, KeySet, KeySetCache, KeySource};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{
     PostgresApiTokenStore, erase_owner_api_tokens, insert_api_token, purge_inactive_api_tokens,
 };
+pub use provider_verifier::ProviderVerifier;
 pub use providers::{
     ClerkMcpVerifier, ClerkOAuthVerifier, ClerkVerifier, ProviderVerifierError, WorkOsVerifier,
 };
 pub use secret::constant_time_eq;
 pub use verifier::{
-    IdentityVerifier, IssuerVerifier, MultiIssuerError, MultiIssuerVerifier, OidcVerifier,
-    Principal, ProfileClaim, VerificationError,
+    DynIdentityVerifier, IdentityVerifier, IssuerVerifier, MultiIssuerError, MultiIssuerVerifier,
+    OidcVerifier, Principal, ProfileClaim, VerificationError,
 };
 
 /// Reference PostgreSQL schema for the `sqlx-postgres` feature's `PostgresApiTokenStore`.

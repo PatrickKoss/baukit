@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     ApiToken, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore, ApiTokenStoreError,
-    ApiTokenStoreFuture, PreparedApiToken, StoredApiToken,
+    PreparedApiToken, StoredApiToken,
 };
 
 macro_rules! token_columns {
@@ -163,30 +163,25 @@ impl PostgresApiTokenStore {
 }
 
 impl ApiTokenStore for PostgresApiTokenStore {
-    fn create(
-        &self,
-        record: ApiTokenRecord,
-    ) -> ApiTokenStoreFuture<'_, Result<ApiToken, ApiTokenStoreError>> {
-        Box::pin(async move {
-            let prepared =
-                PreparedApiToken::from_record(record).map_err(ApiTokenStoreError::internal)?;
-            self.create_token(prepared).await
-        })
+    async fn create(&self, record: ApiTokenRecord) -> Result<ApiToken, ApiTokenStoreError> {
+        let prepared =
+            PreparedApiToken::from_record(record).map_err(ApiTokenStoreError::internal)?;
+        self.create_token(prepared).await
     }
 
-    fn find_by_hash<'a>(
-        &'a self,
-        secret_hash: &'a [u8],
-    ) -> ApiTokenStoreFuture<'a, Result<Option<StoredApiToken>, ApiTokenStoreError>> {
-        Box::pin(self.find_token(secret_hash))
+    fn find_by_hash(
+        &self,
+        secret_hash: &[u8],
+    ) -> impl Future<Output = Result<Option<StoredApiToken>, ApiTokenStoreError>> + Send {
+        self.find_token(secret_hash)
     }
 
     fn touch_last_used(
         &self,
         token_id: Uuid,
         used_at: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<(), ApiTokenStoreError>> {
-        Box::pin(self.touch(token_id, used_at))
+    ) -> impl Future<Output = Result<(), ApiTokenStoreError>> + Send {
+        self.touch(token_id, used_at)
     }
 
     fn revoke(
@@ -194,15 +189,15 @@ impl ApiTokenStore for PostgresApiTokenStore {
         owner_id: Uuid,
         token_id: Uuid,
         revoked_at: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<bool, ApiTokenStoreError>> {
-        Box::pin(self.revoke_token(owner_id, token_id, revoked_at))
+    ) -> impl Future<Output = Result<bool, ApiTokenStoreError>> + Send {
+        self.revoke_token(owner_id, token_id, revoked_at)
     }
 
     fn list_for_owner(
         &self,
         owner_id: Uuid,
-    ) -> ApiTokenStoreFuture<'_, Result<Vec<ApiToken>, ApiTokenStoreError>> {
-        Box::pin(self.list_tokens(owner_id))
+    ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send {
+        self.list_tokens(owner_id)
     }
 }
 

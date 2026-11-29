@@ -164,6 +164,7 @@ fn functions(code: &str) -> impl Iterator<Item = (&str, &str, &str)> {
         let function = &code[index + "fn".len()..];
         let (signature, body) = function.split_once('{')?;
         let (name, parameters) = signature.split_once('(')?;
+        let name = name.split_once('<').map_or(name, |(name, _)| name);
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return None;
         }
@@ -518,6 +519,12 @@ fn validate(config: &McpConfig) { config.validate(); }
             "#[cfg(test)] mod tests { fn run() { api.merge(baukit_mcp::router(config)); } }",
         );
         assert!(!router_merged(&tests_only, &tests_only));
+    }
+
+    #[test]
+    fn generic_functions_count_as_router_callers() {
+        let code = "asyncfncompose<V:IdentityVerifier>(deps:&Deps<V>){api.merge(baukit_mcp::router(config))}";
+        assert!(router_merged(code, code));
     }
 
     #[test]

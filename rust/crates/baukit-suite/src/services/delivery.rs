@@ -1,10 +1,10 @@
 use super::*;
 
-pub struct SuiteDeliveryService {
-    context: Arc<SuiteContext>,
+pub struct SuiteDeliveryService<L = SharedRateLimitStore> {
+    context: Arc<SuiteContext<L>>,
 }
-impl SuiteDeliveryService {
-    pub fn new(context: Arc<SuiteContext>) -> Self {
+impl<L: RateLimitStore> SuiteDeliveryService<L> {
+    pub fn new(context: Arc<SuiteContext<L>>) -> Self {
         Self { context }
     }
     /// # Errors
@@ -287,7 +287,7 @@ fn ensure_active(link: &SuiteLink) -> Result<(), SuiteServiceError> {
 }
 
 #[async_trait]
-impl SuiteProfileRevoker for SuiteDeliveryService {
+impl<L: RateLimitStore> SuiteProfileRevoker for SuiteDeliveryService<L> {
     async fn revoke_before_erasure(&self, links: &[SuiteLink]) {
         for link in links {
             let result = tokio::time::timeout(

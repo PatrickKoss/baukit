@@ -31,11 +31,21 @@ const LOST_RESPONSE_CAP: Duration = Duration::from_secs(5 * 60);
 const STORE_ATTEMPTS: u32 = 3;
 const STORE_RETRY_DELAY: Duration = Duration::from_millis(50);
 
-pub(crate) trait Clock: Send + Sync {
+/// Wall clock of the browser session service.
+pub trait Clock: Send + Sync + 'static {
+    /// Returns the current instant.
     fn now(&self) -> Timestamp;
 }
 
-pub(crate) struct SystemClock;
+impl<C: Clock + ?Sized> Clock for Arc<C> {
+    fn now(&self) -> Timestamp {
+        C::now(self)
+    }
+}
+
+/// [`Clock`] backed by [`Timestamp::now`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> Timestamp {
@@ -95,11 +105,11 @@ impl SessionSettings {
     }
 }
 
-pub(crate) struct SessionService {
+pub(crate) struct SessionService<S, P, C = SystemClock> {
     settings: SessionSettings,
-    store: Arc<dyn SessionStore>,
-    idp: Arc<dyn IdentityProvider>,
-    clock: Arc<dyn Clock>,
+    store: S,
+    idp: P,
+    clock: C,
     random: SystemRandom,
     checked_refresh_lifetime: AtomicBool,
 }
@@ -110,13 +120,8 @@ struct Lifetimes {
     max_age: Duration,
 }
 
-impl SessionService {
-    pub(crate) fn new(
-        settings: SessionSettings,
-        store: Arc<dyn SessionStore>,
-        idp: Arc<dyn IdentityProvider>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
+impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
+    pub(crate) fn new(settings: SessionSettings, store: S, idp: P, clock: C) -> Self {
         Self {
             settings,
             store,
@@ -173,7 +178,7 @@ impl SessionService {
         )?;
         let mut transaction = self.store.begin().await?;
         if let Some(previous) = previous
-            && let Ok(previous) = locked_match(transaction.as_mut(), previous).await
+            && let Ok(previous) = locked_match(&mut transaction, previous).await
         {
             transaction.revoke_family(previous.family_id, now).await?;
         }
@@ -205,7 +210,7 @@ impl SessionService {
         credential: &SessionCredential,
     ) -> Result<Issued, SessionError> {
         let mut transaction = self.store.begin().await?;
-        let row = locked_match(transaction.as_mut(), credential).await?;
+        let row = locked_match(&mut transaction, credential).await?;
         let now = self.clock.now();
         if let Some(successor) = row.rotated_to {
             return self.replay(transaction, &row, successor, now).await;
@@ -282,7 +287,7 @@ impl SessionService {
 
     async fn rotate(
         &self,
-        mut transaction: Box<dyn SessionTransaction>,
+        mut transaction: S::Transaction,
         row: &SessionRow,
         refresh_token: &str,
         tokens: &TokenSet,
@@ -332,7 +337,7 @@ impl SessionService {
 
     async fn replay(
         &self,
-        mut transaction: Box<dyn SessionTransaction>,
+        mut transaction: S::Transaction,
         row: &SessionRow,
         successor: Uuid,
         now: Timestamp,
@@ -385,7 +390,7 @@ impl SessionService {
 
     async fn rotate_unused_head(
         &self,
-        transaction: Box<dyn SessionTransaction>,
+        transaction: S::Transaction,
         head: &SessionRow,
         now: Timestamp,
     ) -> Result<Issued, SessionError> {
@@ -405,12 +410,12 @@ impl SessionService {
             return Ok(None);
         };
         let mut transaction = self.store.begin().await?;
-        let row = match locked_match(transaction.as_mut(), credential).await {
+        let row = match locked_match(&mut transaction, credential).await {
             Ok(row) => row,
             Err(SessionError::SessionExpired) => return Ok(None),
             Err(error) => return Err(error),
         };
-        if !self.is_current(transaction.as_mut(), &row).await? {
+        if !self.is_current(&mut transaction, &row).await? {
             return Ok(None);
         }
         let head = transaction.family_head(row.family_id).await?;
@@ -433,7 +438,7 @@ impl SessionService {
     /// Whether `row` is the family head or was rotated within the grace window.
     async fn is_current(
         &self,
-        transaction: &mut dyn SessionTransaction,
+        transaction: &mut S::Transaction,
         row: &SessionRow,
     ) -> Result<bool, SessionError> {
         let Some(successor) = row.rotated_to else {
@@ -539,7 +544,7 @@ impl SessionService {
 }
 
 async fn locked_match(
-    transaction: &mut dyn SessionTransaction,
+    transaction: &mut impl SessionTransaction,
     credential: &SessionCredential,
 ) -> Result<SessionRow, SessionError> {
     let row = transaction

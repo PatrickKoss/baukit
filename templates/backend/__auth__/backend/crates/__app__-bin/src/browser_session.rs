@@ -1,16 +1,16 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 
 use axum::Router;
 use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
-    BrowserSessionRateLimit, BrowserSessionRateLimiter, BrowserSessionRateLimits,
-    BrowserSessionState,
+    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState,
 };
 use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_credential_vault::CredentialCipher;
 use baukit_http::HttpOptions;
 use baukit_ratelimit::{
-    InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, StoreBrowserSessionRateLimiter,
+    InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
+    StoreBrowserSessionRateLimiter,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -204,16 +204,16 @@ fn rate_limiter(
     store: Option<RedisRateLimitStore>,
     options: &RateLimitOptions,
     local: bool,
-) -> Result<Arc<dyn BrowserSessionRateLimiter>, Box<dyn Error>> {
+) -> Result<StoreBrowserSessionRateLimiter, Box<dyn Error>> {
     match store {
-        Some(store) => Ok(Arc::new(StoreBrowserSessionRateLimiter::new(
-            store,
+        Some(store) => Ok(StoreBrowserSessionRateLimiter::new(
+            SharedRateLimitStore::new(store),
             options.clone(),
-        ))),
-        None if local => Ok(Arc::new(StoreBrowserSessionRateLimiter::new(
-            InMemoryRateLimitStore::default(),
+        )),
+        None if local => Ok(StoreBrowserSessionRateLimiter::new(
+            SharedRateLimitStore::new(InMemoryRateLimitStore::default()),
             options.clone(),
-        ))),
+        )),
         None => Err(
             "browser sessions require the shared rate-limit store outside local development".into(),
         ),

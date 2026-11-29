@@ -173,7 +173,7 @@ async fn suite_tool_rejects_unmapped_uuid_subjects_without_reading_links()
 
 async fn assert_ungranted_api_tokens_are_denied(
     app: &Router,
-    tokens: &baukit_auth::ApiTokenService,
+    tokens: &baukit_auth::ApiTokenService<impl baukit_auth::ApiTokenStore>,
     token_owner: Uuid,
     message: &Value,
 ) -> Result<(), Box<dyn Error>> {

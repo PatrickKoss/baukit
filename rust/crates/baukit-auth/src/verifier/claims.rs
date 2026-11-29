@@ -224,10 +224,10 @@ pub(super) enum Audience {
 }
 
 impl Audience {
-    pub(super) fn values(&self) -> Box<dyn Iterator<Item = &String> + '_> {
+    pub(super) fn values(&self) -> std::slice::Iter<'_, String> {
         match self {
-            Self::One(value) => Box::new(std::iter::once(value)),
-            Self::Many(values) => Box::new(values.iter()),
+            Self::One(value) => std::slice::from_ref(value).iter(),
+            Self::Many(values) => values.iter(),
         }
     }
 }

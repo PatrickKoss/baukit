@@ -224,12 +224,52 @@ impl Principal {
 ///
 /// Product-specific adapters can implement this trait while domain handlers
 /// continue to consume only [`Principal`].
-pub trait IdentityVerifier: Send + Sync {
+pub trait IdentityVerifier: Send + Sync + 'static {
     /// Verifies an encoded bearer token and returns its internal principal.
-    fn verify<'a>(
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send;
+}
+
+impl<V: IdentityVerifier + ?Sized> IdentityVerifier for Arc<V> {
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        V::verify(self, token)
+    }
+}
+
+/// Object-safe twin of [`IdentityVerifier`] for heterogeneous collections.
+///
+/// Every [`IdentityVerifier`] implements it. Store verifiers of different
+/// types as `Box<dyn DynIdentityVerifier>` in a `Vec` or map; `dyn
+/// DynIdentityVerifier` implements [`IdentityVerifier`] again, so the boxed
+/// verifier plugs into [`crate::AuthState`] and [`crate::ApiTokenVerifier`].
+/// Prefer a concrete type or an enum such as [`IssuerVerifier`] when the set of
+/// verifiers is fixed.
+pub trait DynIdentityVerifier: Send + Sync + 'static {
+    /// Verifies a token like [`IdentityVerifier::verify`], boxing the future.
+    fn verify_boxed<'a>(
         &'a self,
         token: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>>;
+}
+
+impl<V: IdentityVerifier> DynIdentityVerifier for V {
+    fn verify_boxed<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
+        Box::pin(self.verify(token))
+    }
+}
+
+impl IdentityVerifier for dyn DynIdentityVerifier {
+    async fn verify(&self, token: &str) -> Result<Principal, VerificationError> {
+        self.verify_boxed(token).await
+    }
 }
 
 /// Standard OIDC discovery and JWKS-backed JWT verifier.
@@ -284,6 +324,16 @@ impl From<ClerkVerifier> for IssuerVerifier {
 impl From<WorkOsVerifier> for IssuerVerifier {
     fn from(verifier: WorkOsVerifier) -> Self {
         Self::WorkOs(verifier)
+    }
+}
+
+impl IdentityVerifier for IssuerVerifier {
+    async fn verify(&self, token: &str) -> Result<Principal, VerificationError> {
+        match self {
+            Self::Oidc(verifier) => verifier.verify(token).await,
+            Self::Clerk(verifier) => verifier.verify(token).await,
+            Self::WorkOs(verifier) => verifier.verify(token).await,
+        }
     }
 }
 
@@ -436,11 +486,11 @@ impl MultiIssuerVerifier {
 }
 
 impl IdentityVerifier for MultiIssuerVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(MultiIssuerVerifier::verify(self, token))
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        MultiIssuerVerifier::verify(self, token)
     }
 }
 
@@ -785,11 +835,11 @@ fn is_access_token_type(typ: &str) -> bool {
 }
 
 impl IdentityVerifier for OidcVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(OidcVerifier::verify(self, token))
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        OidcVerifier::verify(self, token)
     }
 }
 

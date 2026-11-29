@@ -1,12 +1,11 @@
-use std::{fmt, sync::Arc, time::Duration};
+use std::{fmt, time::Duration};
 
 use baukit_auth::browser_session::{
-    BrowserSessionRateLimit, BrowserSessionRateLimiter, RateLimitFuture, RateLimitOutcome,
-    RateLimitSubject,
+    BrowserSessionRateLimit, BrowserSessionRateLimiter, RateLimitOutcome, RateLimitSubject,
 };
 use baukit_config::RateLimitFailMode;
 
-use crate::{Quota, RateLimitOptions, RateLimitStore, resolve_client_ip};
+use crate::{Quota, RateLimitOptions, RateLimitStore, SharedRateLimitStore, resolve_client_ip};
 
 const BUCKET_PERIOD: Duration = Duration::from_secs(60);
 const STORE_UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(1);
@@ -17,18 +16,15 @@ const STORE_UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(1);
 /// trusted proxy hops. Keys use the options' prefix and the bucket group. A
 /// store failure follows the options' fail mode.
 #[derive(Clone)]
-pub struct StoreBrowserSessionRateLimiter {
-    store: Arc<dyn RateLimitStore>,
+pub struct StoreBrowserSessionRateLimiter<S = SharedRateLimitStore> {
+    store: S,
     options: RateLimitOptions,
 }
 
-impl StoreBrowserSessionRateLimiter {
+impl<S: RateLimitStore> StoreBrowserSessionRateLimiter<S> {
     /// Builds the limiter from a store and the product's rate-limit options.
-    pub fn new(store: impl RateLimitStore + 'static, options: RateLimitOptions) -> Self {
-        Self {
-            store: Arc::new(store),
-            options,
-        }
+    pub const fn new(store: S, options: RateLimitOptions) -> Self {
+        Self { store, options }
     }
 
     fn key(&self, group: &str, subject: RateLimitSubject<'_>) -> Option<String> {
@@ -54,7 +50,7 @@ impl StoreBrowserSessionRateLimiter {
     }
 }
 
-impl fmt::Debug for StoreBrowserSessionRateLimiter {
+impl<S> fmt::Debug for StoreBrowserSessionRateLimiter<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("StoreBrowserSessionRateLimiter")
@@ -63,47 +59,45 @@ impl fmt::Debug for StoreBrowserSessionRateLimiter {
     }
 }
 
-impl BrowserSessionRateLimiter for StoreBrowserSessionRateLimiter {
-    fn check<'a>(
-        &'a self,
+impl<S: RateLimitStore> BrowserSessionRateLimiter for StoreBrowserSessionRateLimiter<S> {
+    async fn check(
+        &self,
         limit: BrowserSessionRateLimit,
-        subject: RateLimitSubject<'a>,
-    ) -> RateLimitFuture<'a> {
-        Box::pin(async move {
-            if let RateLimitSubject::ClientIp { peer: None, .. } = subject {
-                tracing::error!(
-                    group = limit.group,
-                    "browser session IP limit has no socket peer; serve with ConnectInfo"
-                );
-                return RateLimitOutcome::Limited {
-                    retry_after: BUCKET_PERIOD,
-                };
-            }
-            let Some(key) = self.key(limit.group, subject) else {
-                tracing::warn!(
-                    group = limit.group,
-                    "unsupported browser session rate-limit subject"
-                );
+        subject: RateLimitSubject<'_>,
+    ) -> RateLimitOutcome {
+        if let RateLimitSubject::ClientIp { peer: None, .. } = subject {
+            tracing::error!(
+                group = limit.group,
+                "browser session IP limit has no socket peer; serve with ConnectInfo"
+            );
+            return RateLimitOutcome::Limited {
+                retry_after: BUCKET_PERIOD,
+            };
+        }
+        let Some(key) = self.key(limit.group, subject) else {
+            tracing::warn!(
+                group = limit.group,
+                "unsupported browser session rate-limit subject"
+            );
+            return self.on_failure();
+        };
+        let quota = match Quota::new(limit.requests_per_minute, BUCKET_PERIOD, limit.burst) {
+            Ok(quota) => quota,
+            Err(error) => {
+                tracing::warn!(group = limit.group, %error, "invalid browser session quota");
                 return self.on_failure();
-            };
-            let quota = match Quota::new(limit.requests_per_minute, BUCKET_PERIOD, limit.burst) {
-                Ok(quota) => quota,
-                Err(error) => {
-                    tracing::warn!(group = limit.group, %error, "invalid browser session quota");
-                    return self.on_failure();
-                }
-            };
-            match self.store.check_and_consume(&key, quota).await {
-                Ok(decision) if decision.allowed => RateLimitOutcome::Allowed,
-                Ok(decision) => RateLimitOutcome::Limited {
-                    retry_after: decision.retry_after,
-                },
-                Err(error) => {
-                    tracing::warn!(group = limit.group, %error, "browser session rate-limit store failed");
-                    self.on_failure()
-                }
             }
-        })
+        };
+        match self.store.check_and_consume(&key, quota).await {
+            Ok(decision) if decision.allowed => RateLimitOutcome::Allowed,
+            Ok(decision) => RateLimitOutcome::Limited {
+                retry_after: decision.retry_after,
+            },
+            Err(error) => {
+                tracing::warn!(group = limit.group, %error, "browser session rate-limit store failed");
+                self.on_failure()
+            }
+        }
     }
 }
 
@@ -112,7 +106,6 @@ mod tests {
     use std::{
         error::Error,
         net::{IpAddr, Ipv4Addr, SocketAddr},
-        pin::Pin,
     };
 
     use axum::http::{HeaderMap, HeaderValue};
@@ -127,7 +120,7 @@ mod tests {
     const STORE_CAPACITY: usize = 64;
     const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 4000);
 
-    fn limiter() -> Result<StoreBrowserSessionRateLimiter, Box<dyn Error>> {
+    fn limiter() -> Result<StoreBrowserSessionRateLimiter<InMemoryRateLimitStore>, Box<dyn Error>> {
         let mut options = RateLimitOptions::default();
         options.trusted_proxy_hops = 1;
         Ok(StoreBrowserSessionRateLimiter::new(
@@ -261,15 +254,12 @@ mod tests {
     struct FailingStore;
 
     impl RateLimitStore for FailingStore {
-        fn check_and_consume<'a>(
-            &'a self,
-            _key: &'a str,
+        async fn check_and_consume(
+            &self,
+            _key: &str,
             _quota: Quota,
-        ) -> Pin<Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>>
-        {
-            Box::pin(std::future::ready(Err(RateLimitStoreError::unavailable(
-                "down",
-            ))))
+        ) -> Result<RateLimitDecision, RateLimitStoreError> {
+            Err(RateLimitStoreError::unavailable("down"))
         }
     }
 

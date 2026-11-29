@@ -4,7 +4,6 @@ mod support;
 use std::{
     error::Error,
     future::Future,
-    pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -71,9 +70,7 @@ fn config(issuer: &MockOidcServer) -> McpConfig {
     }
 }
 
-async fn verifier(
-    config: &McpConfig,
-) -> Result<Arc<dyn baukit_auth::IdentityVerifier>, Box<dyn Error>> {
+async fn verifier(config: &McpConfig) -> Result<Arc<baukit_auth::OidcVerifier>, Box<dyn Error>> {
     Ok(Arc::new(
         baukit_auth::OidcVerifier::discover(
             baukit_auth::OidcConfig::new(&config.issuer, &config.resource_url)?
@@ -238,7 +235,7 @@ fn tool_names(body: &Value) -> Result<Vec<&str>, Box<dyn Error>> {
 
 async fn api_token_tools_app(
     config: &McpConfig,
-    verifier: Arc<dyn baukit_auth::IdentityVerifier>,
+    verifier: impl baukit_auth::IdentityVerifier,
     policy: Arc<dyn baukit_mcp::AuthenticationPolicy>,
 ) -> Result<Router, Box<dyn Error>> {
     Ok(router(
@@ -334,8 +331,7 @@ async fn api_token_grants_filter_tools_and_policies_can_only_narrow() -> Result<
         ),
         (Arc::new(NarrowApiTokenScopes), true),
     ] {
-        let app =
-            api_token_tools_app(&config, Arc::<ApiTokenVerifier>::clone(&verifier), policy).await?;
+        let app = api_token_tools_app(&config, Arc::clone(&verifier), policy).await?;
         assert_api_token_policy(&app, &issued.secret, &owner, narrowed).await?;
     }
 
@@ -732,13 +728,12 @@ async fn body_limit_rate_limit_and_authority_rejection_are_enforced() -> Result<
 struct UnavailableStore;
 
 impl RateLimitStore for UnavailableStore {
-    fn check_and_consume<'a>(
-        &'a self,
-        _key: &'a str,
+    async fn check_and_consume(
+        &self,
+        _key: &str,
         _quota: Quota,
-    ) -> Pin<Box<dyn Future<Output = Result<RateLimitDecision, RateLimitStoreError>> + Send + 'a>>
-    {
-        Box::pin(async { Err(RateLimitStoreError::unavailable("private storage details")) })
+    ) -> Result<RateLimitDecision, RateLimitStoreError> {
+        Err(RateLimitStoreError::unavailable("private storage details"))
     }
 }
 

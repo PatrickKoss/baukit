@@ -305,13 +305,12 @@ async fn verifier_failures_use_flat_errors_without_a_login_challenge() -> Result
 
     struct FailingVerifier(fn() -> VerificationError);
     impl baukit_auth::IdentityVerifier for FailingVerifier {
-        fn verify<'a>(
-            &'a self,
-            _token: &'a str,
-        ) -> Pin<
-            Box<dyn Future<Output = Result<baukit_auth::Principal, VerificationError>> + Send + 'a>,
-        > {
-            Box::pin(std::future::ready(Err((self.0)())))
+        fn verify(
+            &self,
+            _token: &str,
+        ) -> impl Future<Output = Result<baukit_auth::Principal, VerificationError>> + Send
+        {
+            std::future::ready(Err((self.0)()))
         }
     }
     let issuer = MockOidcServer::start().await?;

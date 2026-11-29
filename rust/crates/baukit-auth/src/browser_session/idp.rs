@@ -1,4 +1,4 @@
-use std::{fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use axum::http::{
     HeaderMap, HeaderValue, StatusCode,
@@ -15,10 +15,8 @@ use crate::{OidcConfig, OidcVerifier, VerificationError};
 
 use super::config::{BrowserSessionConfig, BrowserSessionConfigError};
 
-pub(crate) type IdpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, IdpError>> + Send + 'a>>;
-
 /// Tokens from one token-endpoint response.
-pub(crate) struct TokenSet {
+pub struct TokenSet {
     pub(crate) access_token: Zeroizing<String>,
     pub(crate) expires_in: Duration,
     pub(crate) refresh_token: Option<Zeroizing<String>>,
@@ -27,23 +25,57 @@ pub(crate) struct TokenSet {
 }
 
 /// IdP token client port.
-pub(crate) trait IdentityProvider: Send + Sync {
-    fn exchange<'a>(
-        &'a self,
-        code: &'a str,
-        code_verifier: &'a str,
-        redirect_uri: &'a str,
-    ) -> IdpFuture<'a, TokenSet>;
-    fn refresh<'a>(&'a self, refresh_token: &'a str) -> IdpFuture<'a, TokenSet>;
+pub trait IdentityProvider: Send + Sync + 'static {
+    fn exchange(
+        &self,
+        code: &str,
+        code_verifier: &str,
+        redirect_uri: &str,
+    ) -> impl Future<Output = Result<TokenSet, IdpError>> + Send;
+    fn refresh(
+        &self,
+        refresh_token: &str,
+    ) -> impl Future<Output = Result<TokenSet, IdpError>> + Send;
     /// Revokes a refresh token per RFC 7009. A no-op without a revocation endpoint.
-    fn revoke<'a>(&'a self, refresh_token: &'a str) -> IdpFuture<'a, ()>;
+    fn revoke(&self, refresh_token: &str) -> impl Future<Output = Result<(), IdpError>> + Send;
     /// Verifies an ID token from a direct token response and returns its subject.
-    fn subject<'a>(&'a self, id_token: &'a str) -> IdpFuture<'a, String>;
+    fn subject(&self, id_token: &str) -> impl Future<Output = Result<String, IdpError>> + Send;
     fn end_session_url(&self, id_token: Option<&str>) -> Option<String>;
 }
 
+impl<P: IdentityProvider + ?Sized> IdentityProvider for Arc<P> {
+    fn exchange(
+        &self,
+        code: &str,
+        code_verifier: &str,
+        redirect_uri: &str,
+    ) -> impl Future<Output = Result<TokenSet, IdpError>> + Send {
+        P::exchange(self, code, code_verifier, redirect_uri)
+    }
+
+    fn refresh(
+        &self,
+        refresh_token: &str,
+    ) -> impl Future<Output = Result<TokenSet, IdpError>> + Send {
+        P::refresh(self, refresh_token)
+    }
+
+    fn revoke(&self, refresh_token: &str) -> impl Future<Output = Result<(), IdpError>> + Send {
+        P::revoke(self, refresh_token)
+    }
+
+    fn subject(&self, id_token: &str) -> impl Future<Output = Result<String, IdpError>> + Send {
+        P::subject(self, id_token)
+    }
+
+    fn end_session_url(&self, id_token: Option<&str>) -> Option<String> {
+        P::end_session_url(self, id_token)
+    }
+}
+
+/// Failure of an IdP call.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum IdpError {
+pub enum IdpError {
     #[error("the IdP rejected the grant")]
     InvalidGrant,
     #[error("the IdP is unavailable")]
@@ -105,7 +137,7 @@ struct TokenResponse {
 }
 
 /// OIDC token client that sends every request through [`GuardedClient`].
-pub(crate) struct OidcTokenClient {
+pub struct OidcTokenClient {
     client: GuardedClient,
     id_tokens: IdTokenVerifier,
     issuer: String,
@@ -290,55 +322,49 @@ fn token_error(error: EgressError) -> IdpError {
 }
 
 impl IdentityProvider for OidcTokenClient {
-    fn exchange<'a>(
-        &'a self,
-        code: &'a str,
-        code_verifier: &'a str,
-        redirect_uri: &'a str,
-    ) -> IdpFuture<'a, TokenSet> {
-        Box::pin(async move {
-            self.token_request(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("code_verifier", code_verifier),
-                ("redirect_uri", redirect_uri),
-            ])
+    async fn exchange(
+        &self,
+        code: &str,
+        code_verifier: &str,
+        redirect_uri: &str,
+    ) -> Result<TokenSet, IdpError> {
+        self.token_request(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", code_verifier),
+            ("redirect_uri", redirect_uri),
+        ])
+        .await
+    }
+
+    async fn refresh(&self, refresh_token: &str) -> Result<TokenSet, IdpError> {
+        self.token_request(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+        ])
+        .await
+    }
+
+    async fn revoke(&self, refresh_token: &str) -> Result<(), IdpError> {
+        let Some(endpoint) = self.revocation_endpoint.clone() else {
+            return Ok(());
+        };
+        let request = self.form_request(
+            endpoint,
+            &[
+                ("token", refresh_token),
+                ("token_type_hint", "refresh_token"),
+            ],
+        );
+        self.client
+            .execute(request)
             .await
-        })
+            .map_err(IdpError::Unavailable)?;
+        Ok(())
     }
 
-    fn refresh<'a>(&'a self, refresh_token: &'a str) -> IdpFuture<'a, TokenSet> {
-        Box::pin(async move {
-            self.token_request(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_token),
-            ])
-            .await
-        })
-    }
-
-    fn revoke<'a>(&'a self, refresh_token: &'a str) -> IdpFuture<'a, ()> {
-        Box::pin(async move {
-            let Some(endpoint) = self.revocation_endpoint.clone() else {
-                return Ok(());
-            };
-            let request = self.form_request(
-                endpoint,
-                &[
-                    ("token", refresh_token),
-                    ("token_type_hint", "refresh_token"),
-                ],
-            );
-            self.client
-                .execute(request)
-                .await
-                .map_err(IdpError::Unavailable)?;
-            Ok(())
-        })
-    }
-
-    fn subject<'a>(&'a self, id_token: &'a str) -> IdpFuture<'a, String> {
-        Box::pin(self.id_tokens.subject(id_token))
+    fn subject(&self, id_token: &str) -> impl Future<Output = Result<String, IdpError>> + Send {
+        self.id_tokens.subject(id_token)
     }
 
     fn end_session_url(&self, id_token: Option<&str>) -> Option<String> {

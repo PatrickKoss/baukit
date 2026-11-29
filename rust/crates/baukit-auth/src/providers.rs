@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin};
+use std::future::Future;
 
 use reqwest::Url;
 use thiserror::Error;
@@ -148,11 +148,11 @@ impl ClerkVerifier {
 }
 
 impl IdentityVerifier for ClerkVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(ClerkVerifier::verify(self, token))
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        ClerkVerifier::verify(self, token)
     }
 }
 
@@ -205,11 +205,11 @@ impl ClerkOAuthVerifier {
 }
 
 impl IdentityVerifier for ClerkOAuthVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(self.inner.verify(token))
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        self.inner.verify(token)
     }
 }
 
@@ -273,11 +273,11 @@ impl ClerkMcpVerifier {
 }
 
 impl IdentityVerifier for ClerkMcpVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(self.inner.verify(token))
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        self.inner.verify(token)
     }
 }
 
@@ -389,11 +389,11 @@ impl WorkOsVerifier {
 }
 
 impl IdentityVerifier for WorkOsVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
-        Box::pin(WorkOsVerifier::verify(self, token))
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
+        WorkOsVerifier::verify(self, token)
     }
 }
 

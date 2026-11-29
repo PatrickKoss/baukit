@@ -310,8 +310,8 @@ use baukit_auth::{
 use uuid::Uuid;
 
 # async fn example(
-#     store: Arc<dyn ApiTokenStore>,
-#     oidc: Arc<dyn IdentityVerifier>,
+#     store: Arc<impl ApiTokenStore>,
+#     oidc: impl IdentityVerifier,
 #     owner_id: Uuid,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 let tokens = ApiTokenService::with_format(store, ApiTokenFormat::new("acme_")?);
@@ -360,7 +360,7 @@ for wiring and subject mapping.
 use baukit_auth::{ApiTokenService, NewApiToken, Principal};
 use uuid::Uuid;
 
-# async fn example(tokens: ApiTokenService, owner_id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
+# async fn example(tokens: ApiTokenService<impl baukit_auth::ApiTokenStore>, owner_id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
 let issued = tokens
     .issue(owner_id, NewApiToken::new("Nightly export").with_grants(["records:read"]))
     .await?;
@@ -456,7 +456,7 @@ maximum:
 # #[cfg(feature = "sqlx-postgres")]
 # async fn example(
 #     pool: sqlx::PgPool,
-#     tokens: baukit_auth::ApiTokenService,
+#     tokens: baukit_auth::ApiTokenService<baukit_auth::PostgresApiTokenStore>,
 #     owner_id: uuid::Uuid,
 #     maximum: std::num::NonZeroU32,
 # ) -> Result<baukit_auth::IssuedApiToken, Box<dyn std::error::Error>> {
@@ -597,7 +597,7 @@ out after 30 days and end after 90 days by default. Change that with
 # async fn example(
 #     pool: sqlx::PgPool,
 #     cipher: baukit_credential_vault::CredentialCipher,
-#     limiter: std::sync::Arc<dyn baukit_auth::browser_session::BrowserSessionRateLimiter>,
+#     limiter: impl baukit_auth::browser_session::BrowserSessionRateLimiter,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 use axum::Router;
 use baukit_auth::browser_session::{self, BrowserSessionConfig, BrowserSessionState};

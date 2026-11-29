@@ -2,7 +2,6 @@ use std::{
     error::Error,
     future::Future,
     net::SocketAddr,
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -24,10 +23,10 @@ struct CountingVerifier {
 }
 
 impl IdentityVerifier for CountingVerifier {
-    fn verify<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Principal, VerificationError>> + Send + 'a>> {
+    fn verify(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Principal, VerificationError>> + Send {
         self.calls.fetch_add(1, Ordering::SeqCst);
         IdentityVerifier::verify(&self.inner, token)
     }

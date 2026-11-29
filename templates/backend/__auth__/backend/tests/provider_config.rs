@@ -1,3 +1,4 @@
+use baukit_auth::IdentityVerifier;
 use baukit_config::{BaukitConfig, ConfigLoader, Environment};
 
 use std::{error::Error, time::Duration};

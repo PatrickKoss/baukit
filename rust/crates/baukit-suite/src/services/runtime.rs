@@ -7,7 +7,7 @@ use crate::ports::*;
 use async_trait::async_trait;
 use baukit_credential_vault::CredentialCipher;
 use baukit_events::IngestOutcome;
-use baukit_ratelimit::{Quota, RateLimitStore};
+use baukit_ratelimit::{Quota, RateLimitStore, SharedRateLimitStore};
 use jiff::{Timestamp, civil::Date};
 use thiserror::Error;
 use uuid::Uuid;
@@ -98,12 +98,12 @@ impl SuiteServiceError {
     }
 }
 #[derive(Clone)]
-pub struct SuiteContext {
+pub struct SuiteContext<L = SharedRateLimitStore> {
     pub registry: Arc<PeerRegistry>,
     pub store: Arc<dyn SuiteLinkStore>,
     pub outbox: Arc<dyn SuiteEventOutbox>,
     pub peer: Arc<dyn SuitePeerClient>,
-    pub limiter: Arc<dyn RateLimitStore>,
+    pub limiter: L,
     pub catalog: Arc<PayloadCatalog>,
     pub replay: Arc<dyn SuiteReplaySource>,
     pub identities: Arc<dyn SuiteIdentitySource>,
@@ -111,11 +111,11 @@ pub struct SuiteContext {
     pub initial_replay_days: u32,
     pub share_xp: bool,
 }
-impl SuiteContext {
+impl<L: RateLimitStore> SuiteContext<L> {
     pub fn new(
         registry: Arc<PeerRegistry>,
         catalog: Arc<PayloadCatalog>,
-        dependencies: SuiteDependencies,
+        dependencies: SuiteDependencies<L>,
         config: SuiteServiceConfig,
     ) -> Self {
         metrics::describe_counter!(
@@ -194,11 +194,11 @@ impl SuiteContext {
         })
     }
 }
-pub struct SuiteDependencies {
+pub struct SuiteDependencies<L = SharedRateLimitStore> {
     pub store: Arc<dyn SuiteLinkStore>,
     pub outbox: Arc<dyn SuiteEventOutbox>,
     pub peer: Arc<dyn SuitePeerClient>,
-    pub limiter: Arc<dyn RateLimitStore>,
+    pub limiter: L,
     pub replay: Arc<dyn SuiteReplaySource>,
     pub identities: Arc<dyn SuiteIdentitySource>,
 }
@@ -216,7 +216,7 @@ pub trait SuiteLinksRead: Send + Sync + 'static {
 }
 
 #[async_trait]
-impl SuiteLinksRead for SuiteLinkService {
+impl<L: RateLimitStore> SuiteLinksRead for SuiteLinkService<L> {
     async fn list(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteServiceError> {
         SuiteLinkService::list(self, owner).await
     }
@@ -316,13 +316,13 @@ pub trait SuiteApi: Send + Sync {
     ) -> Result<IngestResult, SuiteServiceError>;
 }
 
-pub struct SuiteModule {
-    pub links: SuiteLinkService,
-    pub delivery: SuiteDeliveryService,
-    pub ingest: SuiteIngestService,
+pub struct SuiteModule<L = SharedRateLimitStore> {
+    pub links: SuiteLinkService<L>,
+    pub delivery: SuiteDeliveryService<L>,
+    pub ingest: SuiteIngestService<L>,
 }
 #[async_trait]
-impl SuiteApi for SuiteModule {
+impl<L: RateLimitStore> SuiteApi for SuiteModule<L> {
     async fn peers(&self, user: Uuid) -> Result<Vec<SuitePeerView>, SuiteServiceError> {
         self.links.peers(user).await
     }
@@ -482,7 +482,7 @@ pub trait SuiteDeliveryRunner: Send + Sync {
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError>;
 }
 #[async_trait]
-impl SuiteDeliveryRunner for SuiteDeliveryService {
+impl<L: RateLimitStore> SuiteDeliveryRunner for SuiteDeliveryService<L> {
     async fn deliver(
         &self,
         j: SuiteDeliverJobV1,

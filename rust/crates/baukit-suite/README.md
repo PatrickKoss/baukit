@@ -85,7 +85,7 @@ port implementations and catalog constants:
 # use baukit_credential_vault::CredentialVaultConfig;
 # use baukit_erasure::ProductErasure;
 # use baukit_jobs::PostgresJobStore;
-# use baukit_ratelimit::RateLimitStore;
+# use baukit_ratelimit::SharedRateLimitStore;
 # use baukit_suite::{
 #     adapters::postgres::SuiteErasureOwnerLookup,
 #     compose::{PostgresSuite, SuiteSettings},
@@ -175,7 +175,7 @@ port implementations and catalog constants:
 # fn example(
 #     config: Config,
 #     pool: PgPool,
-#     limiter: Arc<dyn RateLimitStore>,
+#     limiter: SharedRateLimitStore,
 #     job_store: PostgresJobStore,
 # ) -> Result<(), Box<dyn std::error::Error>> {
 let cipher = config.credential_vault.cipher()?;
@@ -266,7 +266,8 @@ provided connection so neither acquires another connection during that transacti
 
 Use `SuiteConfig` as the product's `suite` configuration section. Call
 `validate_for` with the embedded peers and credential cipher at startup. Provide
-`Arc<dyn baukit_ratelimit::RateLimitStore>`; use Redis for multiple processes.
+a `baukit_ratelimit::SharedRateLimitStore` or any other `RateLimitStore`; use Redis
+for multiple processes.
 
 Copy `SUITE_MIGRATION_SQL`, `SUITE_RUNTIME_MIGRATION_SQL`,
 `SUITE_LOCK_ORDER_MIGRATION_SQL`, `SUITE_RECORD_IDS_MIGRATION_SQL`,

@@ -37,7 +37,7 @@ impl KeySource for Arc<ScriptedSource> {
     type Set = Keys;
     type Error = &'static str;
 
-    fn fetch(&self) -> KeySourceFuture<'_, Keys, &'static str> {
+    fn fetch(&self) -> impl Future<Output = Result<Keys, &'static str>> + Send {
         self.fetches.fetch_add(1, Ordering::SeqCst);
         assert!(
             !self.panic_next.swap(false, Ordering::SeqCst),
@@ -48,24 +48,19 @@ impl KeySource for Arc<ScriptedSource> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        Box::pin(async move { keys.ok_or("down") })
+        async move { keys.ok_or("down") }
     }
 }
 
 fn cache(
     source: &Arc<ScriptedSource>,
     clock: &Arc<ManualClock>,
-) -> KeySetCache<Arc<ScriptedSource>> {
+) -> KeySetCache<Arc<ScriptedSource>, Arc<ManualClock>> {
     let policy = StalePolicy::new(FRESH_FOR, STALE_FOR, COOLDOWN);
-    KeySetCache::with_clock(
-        Arc::clone(source),
-        policy,
-        "test",
-        Arc::clone(clock) as Arc<dyn Clock>,
-    )
+    KeySetCache::with_clock(Arc::clone(source), policy, "test", Arc::clone(clock))
 }
 
-async fn settle(cache: &KeySetCache<Arc<ScriptedSource>>) {
+async fn settle(cache: &KeySetCache<Arc<ScriptedSource>, Arc<ManualClock>>) {
     for _ in 0..100 {
         if !cache.is_refreshing() {
             return;

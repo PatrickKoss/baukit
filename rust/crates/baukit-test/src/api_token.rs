@@ -5,8 +5,7 @@ use std::{
 };
 
 use baukit_auth::{
-    ApiToken, ApiTokenRecord, ApiTokenService, ApiTokenStore, ApiTokenStoreError,
-    ApiTokenStoreFuture, StoredApiToken,
+    ApiToken, ApiTokenRecord, ApiTokenService, ApiTokenStore, ApiTokenStoreError, StoredApiToken,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -55,7 +54,7 @@ impl InMemoryApiTokenStore {
 
     /// Creates a store and the service issuing into it.
     #[must_use]
-    pub fn with_service() -> (Arc<Self>, ApiTokenService) {
+    pub fn with_service() -> (Arc<Self>, ApiTokenService<Self>) {
         let store = Arc::new(Self::new());
         let service = ApiTokenService::new(Arc::<InMemoryApiTokenStore>::clone(&store));
         (store, service)
@@ -99,10 +98,10 @@ impl ApiTokenStore for InMemoryApiTokenStore {
     fn create(
         &self,
         record: ApiTokenRecord,
-    ) -> ApiTokenStoreFuture<'_, Result<ApiToken, ApiTokenStoreError>> {
+    ) -> impl Future<Output = Result<ApiToken, ApiTokenStoreError>> + Send {
         let mut state = self.lock();
         if let Some(failure) = state.failure.clone() {
-            return Box::pin(ready(Err(failure)));
+            return ready(Err(failure));
         }
         let token = ApiToken {
             id: record.id,
@@ -117,16 +116,16 @@ impl ApiTokenStore for InMemoryApiTokenStore {
         };
         state.hashes.insert(record.secret_hash, token.id);
         state.tokens.insert(token.id, token.clone());
-        Box::pin(ready(Ok(token)))
+        ready(Ok(token))
     }
 
-    fn find_by_hash<'a>(
-        &'a self,
-        secret_hash: &'a [u8],
-    ) -> ApiTokenStoreFuture<'a, Result<Option<StoredApiToken>, ApiTokenStoreError>> {
+    fn find_by_hash(
+        &self,
+        secret_hash: &[u8],
+    ) -> impl Future<Output = Result<Option<StoredApiToken>, ApiTokenStoreError>> + Send {
         let state = self.lock();
         if let Some(failure) = state.failure.clone() {
-            return Box::pin(ready(Err(failure)));
+            return ready(Err(failure));
         }
         let found = state
             .hashes
@@ -137,22 +136,22 @@ impl ApiTokenStore for InMemoryApiTokenStore {
                 token,
                 secret_hash: secret_hash.to_vec(),
             });
-        Box::pin(ready(Ok(found)))
+        ready(Ok(found))
     }
 
     fn touch_last_used(
         &self,
         token_id: Uuid,
         used_at: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<(), ApiTokenStoreError>> {
+    ) -> impl Future<Output = Result<(), ApiTokenStoreError>> + Send {
         let mut state = self.lock();
         if let Some(failure) = state.failure.clone() {
-            return Box::pin(ready(Err(failure)));
+            return ready(Err(failure));
         }
         if let Some(token) = state.tokens.get_mut(&token_id) {
             token.last_used_at = token.last_used_at.max(Some(used_at));
         }
-        Box::pin(ready(Ok(())))
+        ready(Ok(()))
     }
 
     fn revoke(
@@ -160,10 +159,10 @@ impl ApiTokenStore for InMemoryApiTokenStore {
         owner_id: Uuid,
         token_id: Uuid,
         revoked_at: Timestamp,
-    ) -> ApiTokenStoreFuture<'_, Result<bool, ApiTokenStoreError>> {
+    ) -> impl Future<Output = Result<bool, ApiTokenStoreError>> + Send {
         let mut state = self.lock();
         if let Some(failure) = state.failure.clone() {
-            return Box::pin(ready(Err(failure)));
+            return ready(Err(failure));
         }
         let revoked = state
             .tokens
@@ -173,16 +172,16 @@ impl ApiTokenStore for InMemoryApiTokenStore {
                 token.revoked_at = Some(revoked_at);
                 true
             });
-        Box::pin(ready(Ok(revoked)))
+        ready(Ok(revoked))
     }
 
     fn list_for_owner(
         &self,
         owner_id: Uuid,
-    ) -> ApiTokenStoreFuture<'_, Result<Vec<ApiToken>, ApiTokenStoreError>> {
+    ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send {
         let state = self.lock();
         if let Some(failure) = state.failure.clone() {
-            return Box::pin(ready(Err(failure)));
+            return ready(Err(failure));
         }
         let mut owned: Vec<ApiToken> = state
             .tokens
@@ -191,7 +190,7 @@ impl ApiTokenStore for InMemoryApiTokenStore {
             .cloned()
             .collect();
         owned.sort_by_key(|token| std::cmp::Reverse(token.created_at));
-        Box::pin(ready(Ok(owned)))
+        ready(Ok(owned))
     }
 }
 

@@ -1,7 +1,7 @@
 # baukit-mcp
 
 Mount an OAuth-protected MCP resource at `/mcp` in an Axum backend.
-`router` takes an `Arc<dyn IdentityVerifier>` and verifies every request with it.
+`router` takes any `IdentityVerifier` and verifies every request with it.
 If the verifier reports a temporary infrastructure failure, the transport returns
 HTTP 503 with `{"error":"identity_unavailable"}` and `Retry-After: 5`. This
 includes OIDC body-read failures and provider 408, 429, or 5xx responses. Fully
@@ -40,9 +40,9 @@ registered schemas and scopes for a product's committed drift artifact.
 See the [MCP guide](../../../docs/guide/mcp.md) for template setup and client configuration.
 
 To accept personal access tokens, pass
-`Arc::new(baukit_auth::ApiTokenVerifier::new(tokens, oidc))` as the router's
+`baukit_auth::ApiTokenVerifier::new(tokens, oidc)` as the router's
 verifier, where `tokens` is the product's `ApiTokenService` and `oidc` is its
-MCP-bound `Arc<dyn IdentityVerifier>`. Clients send the PAT in
+MCP-bound `IdentityVerifier`. Clients send the PAT in
 `Authorization: Bearer <token>`. Issue it with grants matching the registered
 tool, resource and prompt scopes. Converting the verified identity to an MCP
 `Principal` uses those grants as effective scopes. `with_scopes` can only

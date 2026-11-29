@@ -2,8 +2,9 @@
 use std::{collections::BTreeSet, error::Error, time::Duration};
 
 use baukit_auth::{
-    ClerkVerifier, IssuerVerifier, MultiIssuerError, MultiIssuerVerifier, OidcConfig, OidcVerifier,
-    PrincipalClaimMapping, ProfileClaim, VerificationError, WorkOsVerifier,
+    ClerkVerifier, IdentityVerifier as _, IssuerVerifier, MultiIssuerError, MultiIssuerVerifier,
+    OidcConfig, OidcVerifier, PrincipalClaimMapping, ProfileClaim, VerificationError,
+    WorkOsVerifier,
 };
 use baukit_test::{JwtClaims, MockOidcServer};
 use serde_json::json;
@@ -228,12 +229,12 @@ async fn every_token_profile_exposes_authentication_time() -> Result<(), Box<dyn
     let clerk =
         ClerkVerifier::from_jwks_uri(server.issuer(), ["https://app.example"], server.jwks_url())?;
     let workos = WorkOsVerifier::from_jwks_uri(server.issuer(), "client_01ABC", server.jwks_url())?;
-    let profiles: [&dyn baukit_auth::IdentityVerifier; 3] = [&oidc, &clerk, &workos];
+    let profiles: [IssuerVerifier; 3] = [oidc.into(), clerk.into(), workos.into()];
     let base = server
         .claims("subject", "api", LIFETIME)?
         .claim("client_id", "client_01ABC")
         .claim("azp", "https://app.example");
-    for verifier in profiles {
+    for verifier in &profiles {
         assert_eq!(
             verifier
                 .verify(&server.mint(&base)?)
