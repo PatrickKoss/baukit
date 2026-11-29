@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::{
     ClaimToken, DEFAULT_DEVICES_PER_OWNER, DeliveryClaim, DeliveryClaimStore, DevicePlatform,
     DeviceRegistration, DeviceRegistry, DeviceTimeZone, DeviceToken, PendingReceipt,
-    PendingReceiptStore, PushStoreError, PushStoreFuture, PushTicketId, RegisteredDevice,
-    RegistrationOutcome, TakeoverDecision, takeover_decision,
+    PendingReceiptStore, PushStoreError, PushTicketId, RegisteredDevice, RegistrationOutcome,
+    TakeoverDecision, takeover_decision,
 };
 
 const OWNER_LOCK_NAMESPACE: &str = "baukit_push.devices:";
@@ -146,47 +146,45 @@ impl DeviceRegistry for PostgresDeviceRegistry {
     fn register(
         &self,
         registration: DeviceRegistration,
-    ) -> PushStoreFuture<'_, Result<RegistrationOutcome, PushStoreError>> {
-        Box::pin(self.register_device(None, registration))
+    ) -> impl Future<Output = Result<RegistrationOutcome, PushStoreError>> + Send {
+        self.register_device(None, registration)
     }
 
     fn rotate(
         &self,
         previous: DeviceToken,
         registration: DeviceRegistration,
-    ) -> PushStoreFuture<'_, Result<RegistrationOutcome, PushStoreError>> {
-        Box::pin(self.register_device(Some(previous), registration))
+    ) -> impl Future<Output = Result<RegistrationOutcome, PushStoreError>> + Send {
+        self.register_device(Some(previous), registration)
     }
 
     fn unregister(
         &self,
         owner_id: Uuid,
         token: DeviceToken,
-    ) -> PushStoreFuture<'_, Result<bool, PushStoreError>> {
-        Box::pin(self.unregister_device(owner_id, token))
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send {
+        self.unregister_device(owner_id, token)
     }
 
     fn list_for_owner(
         &self,
         owner_id: Uuid,
-    ) -> PushStoreFuture<'_, Result<Vec<RegisteredDevice>, PushStoreError>> {
-        Box::pin(self.list_devices(owner_id))
+    ) -> impl Future<Output = Result<Vec<RegisteredDevice>, PushStoreError>> + Send {
+        self.list_devices(owner_id)
     }
 
     fn invalidate(
         &self,
         tokens: Vec<DeviceToken>,
         sent_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
-        Box::pin(self.invalidate_tokens(tokens, sent_at))
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
+        self.invalidate_tokens(tokens, sent_at)
     }
 
-    fn erase_owner(&self, owner_id: Uuid) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
-        Box::pin(async move {
-            erase_owner_push_devices(&self.pool, owner_id)
-                .await
-                .map_err(PushStoreError::internal)
-        })
+    async fn erase_owner(&self, owner_id: Uuid) -> Result<u64, PushStoreError> {
+        erase_owner_push_devices(&self.pool, owner_id)
+            .await
+            .map_err(PushStoreError::internal)
     }
 }
 
@@ -286,24 +284,24 @@ impl DeliveryClaimStore for PostgresDeliveryClaimStore {
         &self,
         claim: DeliveryClaim,
         claimed_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<Option<ClaimToken>, PushStoreError>> {
-        Box::pin(self.insert_claim(claim, claimed_at))
+    ) -> impl Future<Output = Result<Option<ClaimToken>, PushStoreError>> + Send {
+        self.insert_claim(claim, claimed_at)
     }
 
     fn release(
         &self,
         claim: DeliveryClaim,
         token: ClaimToken,
-    ) -> PushStoreFuture<'_, Result<bool, PushStoreError>> {
-        Box::pin(self.delete_claim(claim, token))
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send {
+        self.delete_claim(claim, token)
     }
 
     fn purge(
         &self,
         before: Date,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
-        Box::pin(self.purge_claims(before, limit))
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
+        self.purge_claims(before, limit)
     }
 }
 
@@ -494,8 +492,8 @@ impl PendingReceiptStore for PostgresPendingReceiptStore {
         &self,
         receipts: Vec<PendingReceipt>,
         due_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
-        Box::pin(self.insert_receipts(receipts, due_at))
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
+        self.insert_receipts(receipts, due_at)
     }
 
     fn take_due(
@@ -503,31 +501,29 @@ impl PendingReceiptStore for PostgresPendingReceiptStore {
         now: Timestamp,
         retry_at: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<Vec<PendingReceipt>, PushStoreError>> {
-        Box::pin(self.take_due_receipts(now, retry_at, limit))
+    ) -> impl Future<Output = Result<Vec<PendingReceipt>, PushStoreError>> + Send {
+        self.take_due_receipts(now, retry_at, limit)
     }
 
     fn delete(
         &self,
         tickets: Vec<PushTicketId>,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
-        Box::pin(self.delete_receipts(tickets))
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
+        self.delete_receipts(tickets)
     }
 
     fn purge(
         &self,
         sent_before: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
-        Box::pin(self.purge_receipts(sent_before, limit))
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
+        self.purge_receipts(sent_before, limit)
     }
 
-    fn erase_owner(&self, owner_id: Uuid) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
-        Box::pin(async move {
-            erase_owner_pending_receipts(&self.pool, owner_id)
-                .await
-                .map_err(PushStoreError::internal)
-        })
+    async fn erase_owner(&self, owner_id: Uuid) -> Result<u64, PushStoreError> {
+        erase_owner_pending_receipts(&self.pool, owner_id)
+            .await
+            .map_err(PushStoreError::internal)
     }
 }
 

@@ -1,6 +1,6 @@
 //! The device registry port: which push tokens belong to which owner.
 
-use std::{fmt, future::Future, num::NonZeroU32, pin::Pin};
+use std::{fmt, future::Future, num::NonZeroU32};
 
 use jiff::Timestamp;
 use thiserror::Error;
@@ -253,9 +253,6 @@ impl PushStoreError {
     }
 }
 
-/// The future returned by [`DeviceRegistry`] and [`DeliveryClaimStore`](crate::DeliveryClaimStore) methods.
-pub type PushStoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
 /// Storage port for the push tokens each owner's devices registered.
 ///
 /// A token belongs to at most one owner. Registering a token another owner
@@ -267,12 +264,12 @@ pub type PushStoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// a registration over the cap evicts that owner's least recently registered
 /// devices, never the one being registered. Ties break on `created_at`, then
 /// on the token, so eviction is deterministic.
-pub trait DeviceRegistry: Send + Sync {
+pub trait DeviceRegistry: Send + Sync + 'static {
     /// Registers or refreshes one device and evicts over the owner's cap.
     fn register(
         &self,
         registration: DeviceRegistration,
-    ) -> PushStoreFuture<'_, Result<RegistrationOutcome, PushStoreError>>;
+    ) -> impl Future<Output = Result<RegistrationOutcome, PushStoreError>> + Send;
 
     /// Replaces the owner's `previous` token with the registration's token in one step.
     ///
@@ -283,20 +280,20 @@ pub trait DeviceRegistry: Send + Sync {
         &self,
         previous: DeviceToken,
         registration: DeviceRegistration,
-    ) -> PushStoreFuture<'_, Result<RegistrationOutcome, PushStoreError>>;
+    ) -> impl Future<Output = Result<RegistrationOutcome, PushStoreError>> + Send;
 
     /// Removes one of the owner's devices; returns whether it existed.
     fn unregister(
         &self,
         owner_id: Uuid,
         token: DeviceToken,
-    ) -> PushStoreFuture<'_, Result<bool, PushStoreError>>;
+    ) -> impl Future<Output = Result<bool, PushStoreError>> + Send;
 
     /// Lists the owner's devices, most recently registered first.
     fn list_for_owner(
         &self,
         owner_id: Uuid,
-    ) -> PushStoreFuture<'_, Result<Vec<RegisteredDevice>, PushStoreError>>;
+    ) -> impl Future<Output = Result<Vec<RegisteredDevice>, PushStoreError>> + Send;
 
     /// Removes tokens the provider reported dead; returns how many went.
     ///
@@ -307,10 +304,13 @@ pub trait DeviceRegistry: Send + Sync {
         &self,
         tokens: Vec<DeviceToken>,
         sent_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Removes every device of one owner; returns how many went.
-    fn erase_owner(&self, owner_id: Uuid) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    fn erase_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Invalidates every token a send reported as [`PushOutcome::is_token_dead`].
     ///
@@ -320,12 +320,14 @@ pub trait DeviceRegistry: Send + Sync {
         &self,
         outcomes: &[PushOutcome],
         sent_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let tokens = dead_tokens(outcomes);
-        if tokens.is_empty() {
-            return Box::pin(std::future::ready(Ok(0)));
+        async move {
+            if tokens.is_empty() {
+                return Ok(0);
+            }
+            self.invalidate(tokens, sent_at).await
         }
-        self.invalidate(tokens, sent_at)
     }
 }
 
