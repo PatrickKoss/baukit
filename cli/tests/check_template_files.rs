@@ -1,7 +1,9 @@
 use std::{fs, path::Path, process::Command};
 
 use anyhow::{Context, Result, ensure};
-use baukit_cli::{Component, Components, NewOptions, QualityProfile, generate_new};
+use baukit_cli::{
+    Component, Components, NewOptions, QualityProfile, TEMPLATE_VERSION, generate_new,
+};
 
 const FINDINGS_EXIT: i32 = 1;
 
@@ -68,5 +70,49 @@ fn fresh_product_passes_and_an_edited_script_fails_until_updated() -> Result<()>
     ensure!(code == 0, "{output}");
     let (code, output) = check_template_files(&root, &[])?;
     ensure!(code == 0, "{output}");
+    Ok(())
+}
+
+#[test]
+fn stale_template_version_pin_fails_even_after_update() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&NewOptions {
+        name: "stale-pin".to_owned(),
+        directory: parent.path().to_path_buf(),
+        components: Components::from([Component::Backend]),
+        auth: None,
+        force: false,
+        into_existing: false,
+        resolve_lockfiles: false,
+        baukit_path: None,
+        port_offset: 0,
+        quality: QualityProfile::Strict,
+    })?;
+    let gate = root.join("scripts/quality-gate.sh");
+    let current = format!("cached_baukit_checkout v{TEMPLATE_VERSION}");
+    let source = fs::read_to_string(&gate)?;
+    let line = source
+        .lines()
+        .position(|line| line.contains(&current))
+        .context("quality-gate.sh lacks the checkout pin")?
+        + 1;
+    fs::write(
+        &gate,
+        source.replace(&current, "cached_baukit_checkout v0.0.1"),
+    )?;
+    let pin = format!(
+        "template-files: scripts/quality-gate.sh:{line}: template version pin is 0.0.1, but baukit.toml template_version is {TEMPLATE_VERSION}; re-render the file from template {TEMPLATE_VERSION}\n"
+    );
+
+    let (code, output) = check_template_files(&root, &[])?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    ensure!(output.contains(&pin), "{output}");
+
+    let (code, output) = check_template_files(&root, &["--update"])?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    ensure!(output.contains(&pin), "{output}");
+    let (code, output) = check_template_files(&root, &[])?;
+    ensure!(code == FINDINGS_EXIT, "{output}");
+    assert_eq!(output, format!("{pin}template-files: 1 finding\n"));
     Ok(())
 }

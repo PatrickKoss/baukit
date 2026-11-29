@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{CheckContext, Finding, Rule};
-use crate::generate::render_template_owned;
+use crate::{TEMPLATE_VERSION, generate::render_template_owned, manifest::read_manifest};
+
+mod pins;
 
 const NAME: &str = "template-files";
 /// Written by `baukit new`, rewritten by `baukit check template-files --update`.
@@ -66,12 +68,42 @@ impl Rule for TemplateFiles {
         };
         let manifest: Manifest = toml::from_str(&source)
             .with_context(|| format!("invalid {}", manifest_path.display()))?;
-        if context.options.update {
-            let owned = render_template_owned(context.root)?;
-            return update(context.root, &manifest, &owned);
-        }
-        check(context.root, &manifest)
+        let owned = render_template_owned(context.root)?;
+        let mut findings = if context.options.update {
+            update(context.root, &manifest, &owned)?
+        } else {
+            check(context.root, &manifest)?
+        };
+        findings.extend(version_pins(context.root, &manifest, &owned)?);
+        Ok(findings)
     }
+}
+
+/// Template-rendered version pins must carry the product's `template_version`. The CLI renders the
+/// owned files at its own version, so the check runs only when that matches the product; doctor
+/// reports a mismatch.
+fn version_pins(
+    root: &Path,
+    manifest: &Manifest,
+    owned: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<Finding>> {
+    let expected = read_manifest(root)?.template_version;
+    if expected != TEMPLATE_VERSION {
+        return Ok(vec![Finding::note(
+            NAME,
+            "baukit.toml",
+            format!(
+                "template_version {expected} differs from CLI {TEMPLATE_VERSION}; version pins not checked"
+            ),
+        )]);
+    }
+    pins::stale_pins(
+        root,
+        manifest.files.keys(),
+        owned,
+        TEMPLATE_VERSION,
+        &expected,
+    )
 }
 
 fn current_hash(root: &Path, path: &str) -> Result<Option<String>> {

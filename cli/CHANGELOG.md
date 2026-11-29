@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit check template-files` fails when a tracked file carries a template version pin, such as `cached_baukit_checkout v0.32.0` in `scripts/quality-gate.sh`, that differs from `template_version` in `baukit.toml`. It reports file:line with both versions, and `--update` does not silence it.
+
 ## [0.33.0] - 2026-11-28
 
 - Generated product config types (`ProductConfig`, `AuthConfig`, `AuthProvider`, `BrowserSessionSettings`, `WorkerProductConfig`, `PlatformHubConfig`) derive `Serialize` for the `baukit-config` default layer. Secret fields are `#[serde(skip_serializing)]`.
