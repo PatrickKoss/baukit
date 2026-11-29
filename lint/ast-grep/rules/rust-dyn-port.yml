@@ -9,6 +9,8 @@ note: |
   Not flagged: error types (any trait named *Error, such as `dyn Error` or `dyn StdError`), `dyn Any`, the `Fn`, `FnMut` and `FnOnce` closures,
   `dyn Future` (see rust-boxed-future), and trait objects that are direct elements of a Vec, VecDeque,
   slice, array or map, because a heterogeneous registry such as a list of JobHandlers needs them.
+  Method signatures inside `impl Trait for Type` are not flagged either: the trait fixes them, and a
+  trait object in one of this codebase's own traits is flagged where the trait is declared.
 ignores:
   - "**/baukit-test/**"
   - "**/*-test-support/**"
@@ -63,6 +65,16 @@ rule:
       - inside:
           stopBy: end
           kind: block
+      - inside:
+          stopBy: end
+          kind: function_item
+          inside:
+            kind: declaration_list
+            inside:
+              kind: impl_item
+              has:
+                field: trait
+                regex: '.'
       - inside:
           stopBy: end
           kind: mod_item

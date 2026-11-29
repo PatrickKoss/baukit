@@ -50,6 +50,42 @@ snapshots:
       style: secondary
       start: 7
       end: 28
+  "impl Deref for Holder { type Target = Arc<dyn Store>; fn deref(&self) -> &Self::Target { todo!() } }\n":
+    labels:
+    - source: Arc<dyn Store>
+      style: primary
+      start: 38
+      end: 52
+    - source: dyn Store
+      style: secondary
+      start: 42
+      end: 51
+    - source: <dyn Store>
+      style: secondary
+      start: 41
+      end: 52
+    - source: type Target = Arc<dyn Store>;
+      style: secondary
+      start: 24
+      end: 53
+  "impl Service { fn new(store: Arc<dyn Store>) -> Self { todo!() } }\n":
+    labels:
+    - source: Arc<dyn Store>
+      style: primary
+      start: 29
+      end: 43
+    - source: dyn Store
+      style: secondary
+      start: 33
+      end: 42
+    - source: <dyn Store>
+      style: secondary
+      start: 32
+      end: 43
+    - source: "store: Arc<dyn Store>"
+      style: secondary
+      start: 22
+      end: 43
   "pub type SharedStore = Arc<dyn Store>;\n":
     labels:
     - source: Arc<dyn Store>

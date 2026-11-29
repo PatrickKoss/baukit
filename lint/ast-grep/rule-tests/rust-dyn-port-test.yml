@@ -21,6 +21,10 @@ valid:
   - |
     #[cfg(test)]
     mod tests { struct Fake { store: Arc<dyn Store> } }
+  - |
+    impl Source for Defaults { fn clone_into_box(&self) -> Box<dyn Source + Send + Sync> { todo!() } }
+  - |
+    impl Visit for Fields { fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {} }
 invalid:
   - |
     struct Service { store: Arc<dyn Store> }
@@ -36,3 +40,7 @@ invalid:
     trait Factory { fn make(&self) -> Box<dyn Store>; }
   - |
     pub type SharedStore = Arc<dyn Store>;
+  - |
+    impl Service { fn new(store: Arc<dyn Store>) -> Self { todo!() } }
+  - |
+    impl Deref for Holder { type Target = Arc<dyn Store>; fn deref(&self) -> &Self::Target { todo!() } }
