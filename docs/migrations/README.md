@@ -47,7 +47,10 @@ There are no SQL migrations.
     `PushConfig`, `CredentialVaultConfig`, `HubClientConfig`) already derive it. Setting one key of a
     section no longer resets its other fields to the section type's `Default`, so you can drop
     environment variables such as `<PREFIX>__SUITE__IDENTITY_CLAIM` that only restated your product's
-    own default.
+    own default. Check sections that `#[serde(flatten)]` a baukit section and also declare one of its
+    fields. A derived `Serialize` then writes that key twice, and the default layer keeps whichever comes
+    last. If the flattened baukit default comes last, it replaces your product's default without an
+    error. Drop the duplicate field, or write `Serialize` by hand so your value wins.
 11. On React Native `navigator.onLine` is undefined, so `OriginCooldown` counted airplane-mode failures
     and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
     `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call
