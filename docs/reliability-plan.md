@@ -605,8 +605,9 @@ PL6; FX3, FX4; REL1-REL3.
 ## Open questions
 
 - D3 numbers are guesses until FX4 runs against a real product. Revisit after the first load smoke.
-- Whether `LISTEN/NOTIFY` (WK9) survives the PgBouncer transaction mode in PL4. If not, the worker keeps a
-  direct connection for the listener only.
+- Answered 2026-11-29: `LISTEN/NOTIFY` (WK9) does not survive PgBouncer transaction mode (PL4). The
+  worker keeps a direct connection for the listener only, through `database.listen_url`. See the log
+  entry of that date.
 - Answered 2026-11-29: the Tokio runtime metrics (IN7) do not need `tokio_unstable` at the pinned
   tokio 1.54.1, so they stay. See the log entry of that date.
 
@@ -1071,4 +1072,15 @@ case under `deploy/platform/e2e/tests`). Nothing implemented yet.
   which needs `target_has_atomic = "64"`, not `tokio_unstable`. `process.rs` already gates the busy gauge
   on that atomic cfg. `cfg_unstable_metrics!` starts after them. `records_stable_tokio_runtime_metrics`
   passes with no `RUSTFLAGS` and no cfg in any `.cargo/config.toml`. The gauges stay.
+- WK9 open question: baukit-jobs does use `LISTEN`. `spawn_enqueue_listener` (`store/listener.rs`) holds
+  a `PgListener` on `job_enqueued`, and enqueue and requeue send `pg_notify` in their transaction.
+  `baukit-jobs/tests/postgres_pgbouncer.rs` starts PostgreSQL and the PL4 image
+  (`ghcr.io/cloudnative-pg/pgbouncer:1.26.1`, same digest as `pooler.yaml`) in `pool_mode = transaction`.
+  A listener through PgBouncer and a direct one both `LISTEN`, then a `NOTIFY` goes out on each path.
+  The direct listener gets it and the pooled one times out after 3 s (`Err(Elapsed(()))`). PgBouncer
+  returns the server connection to the pool after the `LISTEN` statement, so the notification lands on
+  a connection no client owns. The second test runs a worker that claims through PgBouncer with the
+  listener on a direct pool, and the enqueue reaches the handler in under 500 ms. `DatabaseConfig` gains
+  `listen_url` and `listener_config()` (one connection, falls back to `url`), and upgrade step 2 for
+  0.34 says how to wire it.
 

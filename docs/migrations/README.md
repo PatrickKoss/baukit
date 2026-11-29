@@ -10,6 +10,12 @@ There are no SQL migrations.
 1. Pick up the new alert `BaukitPushReceiptsFailing` with the observability rules. `baukit-push` now
    emits `push_receipts_total{outcome}` (`delivered`, `token_dead`, `rejected`) for the tickets
    `poll_pending_receipts` settles. Nothing changes in product code.
+2. `DatabaseConfig` has a new `listen_url` field. Add `listen_url: None` to struct literals that do not
+   end in `..DatabaseConfig::default()`. A worker behind a transaction-mode pooler that calls
+   `spawn_enqueue_listener` must give it a direct pool: set `<PREFIX>__DATABASE__LISTEN_URL` to the
+   PostgreSQL read-write service (CNPG `<cluster>-rw`, not the `Pooler`) and build the pool with
+   `baukit_ops::connect_pool_lazy(&database.listener_config())`. Through PgBouncer the listener connects
+   and then hears nothing, so jobs wait for the idle poll.
 
 ## Upgrading 0.32 to 0.33
 
