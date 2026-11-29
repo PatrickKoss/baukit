@@ -101,6 +101,32 @@ With a lock directory set, steps that hold a resource start only after the `fast
 
 `BAUKIT_HEAVY_SLOT_DIR` names a machine-wide directory of counted resources. A counted resource admits `capacity` holders at once through `<resource>.slot-<n>.lock` files, and a heavy step leases one slot of each counted resource it maps to with a non-blocking `flock`, polling every 500 ms, before it takes its locks and cores. It holds the slot only while it runs, and the kernel frees the slot of a gate that dies. `emulator-browser` covers `android-e2e`, `playwright` and `webkit-repeats`; `docker-heavy` covers `rust-tests` and `full-stack-e2e`. Both have capacity 2, and `BAUKIT_GATE_RESOURCE_CAPACITY="docker-heavy=1 emulator-browser=3"` changes it for every gate on the host. `[quality.resources]` adds steps or lanes to either one, for example `docker-heavy = ["integration"]`. A step `--affected` does not plan takes no slot. The step's environment gets `BAUKIT_HEAVY_SLOT_HELD` with the slots it holds, and the gate does not lease a resource again when `BAUKIT_HEAVY_SLOT_HELD` already names one of its slots, so a wrapper that holds a slot does not deadlock at capacity 1. `python3 scripts/gate_locks.py lease docker-heavy -- COMMAND` runs a command outside the gate under a slot. Without `BAUKIT_HEAVY_SLOT_DIR` there are no leases. `--plan` prints a `leases:` line per step.
 
+### Admission by host pressure
+
+Counted leases and the core pool only count the gate's own work. Before a heavy step leases a counted resource or draws cores, the gate also takes fresh samples of the host from `/proc` until all of these sit inside the limits of `[quality.admission]`: the 1-minute load per usable core, the runnable count from `/proc/loadavg` per core, `MemAvailable` as a percentage of `MemTotal`, and PSI `some avg10` for cpu, memory and io where `/proc/pressure` exists. WSL has no `/proc/pressure`, so PSI is skipped there. Light steps and cached steps skip admission. The lease capacity stays the hard cap: admission only delays a step, it never lets one past a full lease.
+
+A step starts only when every value is inside its limit tightened by `band`: below `limit * (1 - band)` for the maximums and above `limit * (1 + band)` for the memory floor. The admission then writes the wall time into `admission.stamp` under an `flock`, in `BAUKIT_HEAVY_SLOT_DIR`, else `BAUKIT_GATE_LOCK_DIR`, else the gate's log directory. Any other admission within `settle_seconds` of that stamp, in this gate or another one, waits out the rest of the window plus a random jitter of up to `jitter_seconds` and then samples again. Two gates that read the same good sample therefore start one step, not two, and the second sees the load the first one added. A quiet host, with every value inside half of its admission limit, skips the settle window, so the lanes of one gate on an idle machine still start together. While the host is over a limit, the step prints `waits for the host` with the values over their limit once and samples every `poll_seconds` plus jitter. After `max_wait_seconds` it starts anyway and prints `starts after the ... maximum admission wait although the host is over its limits`, so a starved host slows the gate but never hangs it.
+
+The summary lists the queue time of every step that waited, apart from its run time. Queue time runs from the moment a step is ready until its command starts, so it covers admission, leases, locks and cores.
+
+```toml
+[quality.admission]
+enabled = true
+max_load_per_core = 1.5
+max_runnable_per_core = 2.0
+min_mem_available_percent = 15
+max_psi_some_avg10 = 40
+band = 0.2
+settle_seconds = 30
+jitter_seconds = 10
+poll_seconds = 5
+max_wait_seconds = 600
+```
+
+These are the defaults, and every key is optional. `enabled = false` turns admission off, and so does `BAUKIT_GATE_ADMISSION=off` for one run. The gate exits with status 2, and `baukit doctor` fails, on an unknown key, a negative number, a `band` of 1 or more or a `poll_seconds` of 0.
+
+The defaults come from a 24-core WSL host with 46 GiB of RAM and no PSI. Idle, it sat at load 2.1 (0.09 per core), 1 runnable and 52% `MemAvailable`. During `--step cli-tests` the load stayed between 2.4 and 7.3 (at most 0.31 per core), the runnable count peaked at 30 (1.25 per core) and `MemAvailable` stayed near 50%. Passing full gates run at a load near the core count, about 1.0 per core. Starved runs, with doubled Maestro key input, an emulator boot ANR and missed wall-time limits, ran at load 30 to 100, 1.25 to 4 per core, and six parallel product gates drove the load into the thousands and rebooted WSL. With a load limit of 1.5 and a band of 0.2, a step starts below 1.2 per core: above a passing gate's own load, below the point where starved runs began. The runnable count jumps from one sample to the next, so its limit of 2.0 (start below 1.6 per core) sits above the 1.25 peak of a medium step and only holds a step back on a host that is already saturated. The 15% memory floor (start above 18%, 8.4 GiB here) leaves room for an emulator or a Playwright run. The PSI limit of 40, start below 32, is a guess and not a measurement, because this host has no PSI: at `some avg10` 32, tasks wait on the resource a third of the time. The settle window of 30 s covers half of the 1-minute load average's reaction to a new step. The 600 s maximum wait matches `BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS`. Scale the per-core limits down on a host with slow cores or little RAM per core.
+
 `BAUKIT_GATE_CORE_POOL` names a directory of `slot-<n>.lock` files, one per core up to `BAUKIT_GATE_CORES`. Every step draws its cores by taking slots with a non-blocking `flock`, so gates on one host never run more cores than the pool has. Each gate registers in `$BAUKIT_GATE_CORE_POOL/gates`, and the share of a step is computed from the pool size divided by the number of live gates, so two gates at once start with half the pool each instead of the first one taking all of it. A step that finds too few slots polls every 200 ms. The kernel frees the slots when a step ends or the gate dies. Step lines report `waited N s for android.lock` and `N of M pool cores free`.
 
 The gate opens lock and slot files with close-on-exec and starts steps with `close_fds`, so emulators, backends and previews that outlive a step hold none of them.

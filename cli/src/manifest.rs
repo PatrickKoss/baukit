@@ -313,6 +313,12 @@ pub struct QualityManifest {
     pub ci: gate_settings::CiSettings,
     #[serde(default, skip_serializing_if = "is_default_cache")]
     pub cache: gate_settings::CacheSettings,
+    #[serde(default, skip_serializing_if = "is_default_admission")]
+    pub admission: gate_settings::AdmissionSettings,
+}
+
+fn is_default_admission(admission: &gate_settings::AdmissionSettings) -> bool {
+    *admission == gate_settings::AdmissionSettings::default()
 }
 
 fn is_default_cache(cache: &gate_settings::CacheSettings) -> bool {
@@ -340,6 +346,7 @@ impl Default for QualityManifest {
             creator_resources: BTreeMap::new(),
             ci: gate_settings::CiSettings::default(),
             cache: gate_settings::CacheSettings::default(),
+            admission: gate_settings::AdmissionSettings::default(),
         }
     }
 }

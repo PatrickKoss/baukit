@@ -12,6 +12,8 @@ TEMPLATES = REPOSITORY / "templates/common"
 SCRIPTS = (
     TEMPLATES / "__strict__/scripts/gate.py",
     TEMPLATES / "__strict__/scripts/gate.test.py",
+    TEMPLATES / "__strict__/scripts/gate_admission.py",
+    TEMPLATES / "__strict__/scripts/gate_admission.test.py",
     TEMPLATES / "__strict__/scripts/gate_disk.py",
     TEMPLATES / "__strict__/scripts/gate_disk.test.py",
     TEMPLATES / "__strict__/scripts/gate_host.py",
@@ -59,6 +61,20 @@ class GateTemplateTests(unittest.TestCase):
                 shutil.copy(source, directory)
             result = run_process(
                 [sys.executable, str(Path(directory) / "gate_locks.test.py")],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK", result.stderr)
+
+    def test_template_gate_admission_suite_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for source in SCRIPTS:
+                shutil.copy(source, directory)
+            result = run_process(
+                [sys.executable, str(Path(directory) / "gate_admission.test.py")],
                 capture_output=True,
                 text=True,
                 check=False,

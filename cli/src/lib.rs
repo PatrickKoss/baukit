@@ -100,6 +100,8 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/quality-gate.sh",
     "scripts/gate.py",
     "scripts/gate.test.py",
+    "scripts/gate_admission.py",
+    "scripts/gate_admission.test.py",
     "scripts/gate_host.py",
     "scripts/gate_host.test.py",
     "scripts/gate_locks.py",
