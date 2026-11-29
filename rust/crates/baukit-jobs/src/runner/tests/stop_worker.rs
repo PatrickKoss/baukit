@@ -51,6 +51,15 @@ impl JobHandler for CooperativeHandler {
     }
 }
 
+/// Full jitter scales `retry_initial` by the fraction, so a fixed 1.0 gives the whole base delay.
+struct FullJitter;
+
+impl JitterSource for FullJitter {
+    fn next_fraction(&mut self) -> f64 {
+        1.0
+    }
+}
+
 fn runner(
     store: &Arc<FakeStore>,
     handler: Arc<dyn JobHandler>,
@@ -65,6 +74,7 @@ fn runner(
         },
     )
     .expect("valid runner")
+    .with_jitter(FullJitter)
 }
 
 #[test]
