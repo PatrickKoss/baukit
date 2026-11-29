@@ -129,7 +129,7 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   pod (the echo image, with `hostAliases` pointing the ingress host at the Traefik ClusterIP) that
   requests the host over HTTPS about eight times a second and prints a summary. An image tag change
   from `echo:local` to `echo:next` (both tags `run.sh` imports) must finish with zero failed
-  requests. A force-deleted replica skips the preStop drain, so up to `kill_shed_budget` (20)
+  requests. A force-deleted replica skips the preStop drain, so up to `kill_shed_budget` (12)
   requests may fail before Traefik drops its endpoint, and the replacement must become ready.
 - `tests/node-drain` runs `kubectl drain --dry-run=server` on every node and fails when a
   PodDisruptionBudget still blocks an eviction after three minutes. Other suites kill pods at the same
