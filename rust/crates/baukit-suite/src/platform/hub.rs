@@ -187,7 +187,7 @@ struct TokenGrant {
     client_secret: Secret<String>,
 }
 
-type TokenCache = StaleCache<Arc<CachedToken>>;
+type TokenCache = StaleCache<Arc<CachedToken>, Arc<dyn Clock>>;
 
 #[derive(Deserialize)]
 struct TokenResponse {

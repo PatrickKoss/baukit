@@ -72,7 +72,7 @@ impl Backoff {
     }
 
     /// Returns the delay before retry `attempt`, drawing the fraction from `jitter`.
-    pub fn next_delay(&self, attempt: u32, jitter: &mut dyn JitterSource) -> Duration {
+    pub fn next_delay<J: JitterSource + ?Sized>(&self, attempt: u32, jitter: &mut J) -> Duration {
         self.delay(attempt, jitter.next_fraction())
     }
 }

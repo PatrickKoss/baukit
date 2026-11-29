@@ -437,20 +437,29 @@ fn open_for(now: Instant, duration: Duration, opens: u32) -> Phase {
     Phase::Open { until, opens }
 }
 
-struct Guarded {
+struct Guarded<J> {
     machine: BreakerMachine,
-    jitter: Box<dyn JitterSource>,
+    jitter: J,
 }
 
 /// A thread-safe [`BreakerMachine`] on a clock. Clones share state.
-#[derive(Clone)]
-pub struct CircuitBreaker {
+pub struct CircuitBreaker<C = SystemClock, J = SplitMixJitter> {
     policy: BreakerPolicy,
-    clock: Arc<dyn Clock>,
-    inner: Arc<Mutex<Guarded>>,
+    clock: C,
+    inner: Arc<Mutex<Guarded<J>>>,
 }
 
-impl std::fmt::Debug for CircuitBreaker {
+impl<C: Clone, J> Clone for CircuitBreaker<C, J> {
+    fn clone(&self) -> Self {
+        Self {
+            policy: self.policy,
+            clock: self.clock.clone(),
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+impl<C: Clock, J: JitterSource> std::fmt::Debug for CircuitBreaker<C, J> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("CircuitBreaker")
@@ -464,20 +473,14 @@ impl CircuitBreaker {
     /// A breaker on the system clock with entropy-seeded jitter.
     #[must_use]
     pub fn new(policy: BreakerPolicy) -> Self {
-        Self::with_parts(
-            policy,
-            Arc::new(SystemClock),
-            Box::new(SplitMixJitter::from_entropy()),
-        )
+        Self::with_parts(policy, SystemClock, SplitMixJitter::from_entropy())
     }
+}
 
+impl<C: Clock, J: JitterSource> CircuitBreaker<C, J> {
     /// A breaker on the given clock and jitter source.
     #[must_use]
-    pub fn with_parts(
-        policy: BreakerPolicy,
-        clock: Arc<dyn Clock>,
-        jitter: Box<dyn JitterSource>,
-    ) -> Self {
+    pub fn with_parts(policy: BreakerPolicy, clock: C, jitter: J) -> Self {
         Self {
             policy,
             clock,
@@ -517,7 +520,7 @@ impl CircuitBreaker {
         self.lock().machine.state()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Guarded> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Guarded<J>> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
