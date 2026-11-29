@@ -688,7 +688,7 @@ mod tests {
             Secret::new("secret".to_owned()),
         );
         let policy = KeycloakIntrospectionPolicy::new(config)?;
-        let counted = calls.clone();
+        let counted = Arc::clone(&calls);
         let server = tokio::spawn(
             axum::serve(
                 listener,

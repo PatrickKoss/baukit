@@ -25,7 +25,7 @@ async fn postgres_adapter_crud() -> Result<(), Box<dyn Error>> {
     let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
     let pool = sqlx::PgPool::connect(owner_url).await?;
     let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
-    let service = ItemService::new(repository.clone());
+    let service = ItemService::new(Arc::<PostgresItemRepository>::clone(&repository));
 {% if context.auth_enabled %}    let users = UserService::new(Arc::new(PostgresUserRepository::new(
         pool.clone(),
         baukit_erasure::PostgresErasureStore::new(

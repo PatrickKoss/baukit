@@ -223,7 +223,7 @@ fn assert_circuit_open(error: &EgressError) {
 async fn a_failing_destination_stops_receiving_calls_at_the_threshold() {
     let server = ScriptedServer::start(Behaviour::status("503 Service Unavailable")).await;
     let resolver = counting_resolver(&["down.test"]);
-    let client = client(resolver.clone(), options());
+    let client = client(Arc::<CountingResolver>::clone(&resolver), options());
 
     call_many(&client, &server, "down.test", CALLS).await;
 

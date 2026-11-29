@@ -210,8 +210,24 @@ async fn postgres_disjoint_runners_never_claim_each_others_jobs() -> Result<(), 
     let shutdown = ShutdownToken::new(Duration::from_secs(5));
     let store = Arc::new(store);
     let runners = [
-        tokio::spawn(runner(&store, alpha.clone(), "alpha-worker", "alpha")?.run(shutdown.clone())),
-        tokio::spawn(runner(&store, beta.clone(), "beta-worker", "beta")?.run(shutdown.clone())),
+        tokio::spawn(
+            runner(
+                &store,
+                Arc::<RecordingHandler>::clone(&alpha),
+                "alpha-worker",
+                "alpha",
+            )?
+            .run(shutdown.clone()),
+        ),
+        tokio::spawn(
+            runner(
+                &store,
+                Arc::<RecordingHandler>::clone(&beta),
+                "beta-worker",
+                "beta",
+            )?
+            .run(shutdown.clone()),
+        ),
     ];
 
     wait_until(|| async {

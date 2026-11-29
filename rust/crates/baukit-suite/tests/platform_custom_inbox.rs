@@ -79,7 +79,7 @@ async fn a_product_can_implement_the_inbox_and_invoke_a_handler() {
         .expect("event");
     let inbox = ProductInbox::default();
     let calls = Arc::new(AtomicUsize::new(0));
-    let handler = ProductHandler(calls.clone());
+    let handler = ProductHandler(Arc::clone(&calls));
     assert_eq!(
         inbox.receive(&event, [1; 32], &handler).await,
         Ok(ReceiptOutcome::Applied)

@@ -37,7 +37,10 @@ async fn identity_finalization_checks_back_off_and_cap_at_sixty_seconds() -> Tes
                 .execute(&f.pool)
                 .await?;
             f.run_handler_until(
-                Arc::new(DataSubjectHandler::new(f.store.clone(), f.product.clone())),
+                Arc::new(DataSubjectHandler::new(
+                    f.store.clone(),
+                    Arc::<fixture::Product>::clone(&f.product),
+                )),
                 || async {
                     let remaining: bool = sqlx::query_scalar(
                         "SELECT EXISTS (SELECT 1 FROM job_outbox WHERE id = $1)",
@@ -102,7 +105,10 @@ async fn assert_finalization_waits_for_deadline(f: &Fixture, operation_id: Uuid)
     let job_id: Uuid = sqlx::query_scalar("UPDATE job_outbox SET run_after = now(), payload = jsonb_set(payload, '{checkCount}', '6') WHERE job_type = $1 AND idempotency_key = $2 RETURNING id")
         .bind(FINALIZATION_JOB_TYPE).bind(operation_id.to_string()).fetch_one(&f.pool).await?;
     f.run_handler_until(
-        Arc::new(DataSubjectHandler::new(f.store.clone(), f.product.clone())),
+        Arc::new(DataSubjectHandler::new(
+            f.store.clone(),
+            Arc::<fixture::Product>::clone(&f.product),
+        )),
         || async {
             let remaining: bool =
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM job_outbox WHERE id = $1)")
@@ -197,7 +203,7 @@ async fn provider_failure_never_produces_a_completed_data_subject_receipt() -> T
         Arc::new(baukit_erasure::IdentityDeletionHandler::new(
             f.erasure.store().clone(),
             "fixture".into(),
-            f.deleter.clone(),
+            Arc::<baukit_test::FakeIdentityAccountDeleter>::clone(&f.deleter),
         )),
         || async {
             let failed: bool = sqlx::query_scalar(

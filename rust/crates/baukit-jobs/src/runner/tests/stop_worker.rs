@@ -66,7 +66,7 @@ fn runner(
     concurrency: usize,
 ) -> WorkerRunner {
     WorkerRunner::new(
-        store.clone(),
+        Arc::<FakeStore>::clone(store),
         handler,
         WorkerConfig {
             concurrency,

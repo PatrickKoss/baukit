@@ -121,7 +121,7 @@ mod tests {
     #[tokio::test]
     async fn read_tool_calls_the_service_port_with_the_subject() {
         let service = Arc::new(Items(Mutex::new(Vec::new())));
-        let tools = ItemTools::new(service.clone());
+        let tools = ItemTools::new(Arc::<Items>::clone(&service));
         let result = tools
             .call(
                 &Principal::new("user-42"),
@@ -150,7 +150,7 @@ mod tests {
     #[tokio::test]
     async fn cancelled_tool_does_not_call_the_product_service() {
         let service = Arc::new(Items(Mutex::new(Vec::new())));
-        let tools = ItemTools::new(service.clone());
+        let tools = ItemTools::new(Arc::<Items>::clone(&service));
         let cancellation = baukit_mcp::CancellationToken::new();
         cancellation.cancel();
         let error = tools
@@ -188,7 +188,7 @@ mod tests {
             started: Default::default(),
             dropped: baukit_mcp::CancellationToken::new(),
         });
-        let tools = ItemTools::new(service.clone());
+        let tools = ItemTools::new(Arc::<PendingItems>::clone(&service));
         let principal = Principal::new("user-42");
         let cancellation = baukit_mcp::CancellationToken::new();
         let read = tools.call(&principal, "list_items", json!({}), cancellation.clone());

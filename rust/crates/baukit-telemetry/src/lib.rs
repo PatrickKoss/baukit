@@ -754,8 +754,8 @@ mod tests {
         let output = Arc::new(Mutex::new(Vec::new()));
         let subscriber = fmt()
             .with_writer({
-                let output = output.clone();
-                move || BufferWriter(output.clone())
+                let output = Arc::clone(&output);
+                move || BufferWriter(Arc::clone(&output))
             })
             .with_env_filter(resolve_filter(None, Some("trace".to_owned())))
             .finish();

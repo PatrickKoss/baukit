@@ -115,8 +115,8 @@ impl Fixture {
         ));
         let notifier = RecordingNotifier {
             inner: SuiteErasureNotificationService::new(
-                adapter.clone(),
-                Arc::new(SuiteDeliveryService::new(context.clone())),
+                Arc::<PostgresSuiteErasure>::clone(&adapter),
+                Arc::new(SuiteDeliveryService::new(Arc::clone(&context))),
             ),
             subjects: Mutex::new(Vec::new()),
         };

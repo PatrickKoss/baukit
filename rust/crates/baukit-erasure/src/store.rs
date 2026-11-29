@@ -162,7 +162,7 @@ pub struct PostgresErasureStore {
     pool: PgPool,
     hash_key: Arc<Secret<String>>,
     /// Keys from before a rotation, read until every row moved to `hash_key`.
-    retired_keys: Arc<Vec<Secret<String>>>,
+    retired_keys: Arc<[Secret<String>]>,
 }
 impl PostgresErasureStore {
     /// Requires at least 32 bytes of secret key material.
@@ -196,7 +196,7 @@ impl PostgresErasureStore {
         Ok(Self {
             pool,
             hash_key: Arc::new(hash_key),
-            retired_keys: Arc::new(retired),
+            retired_keys: Arc::from(retired),
         })
     }
     /// Underlying product pool for worker composition.

@@ -57,7 +57,7 @@ impl InMemoryApiTokenStore {
     #[must_use]
     pub fn with_service() -> (Arc<Self>, ApiTokenService) {
         let store = Arc::new(Self::new());
-        let service = ApiTokenService::new(store.clone());
+        let service = ApiTokenService::new(Arc::<InMemoryApiTokenStore>::clone(&store));
         (store, service)
     }
 

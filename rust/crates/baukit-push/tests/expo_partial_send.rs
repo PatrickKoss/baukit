@@ -92,7 +92,7 @@ async fn a_failed_middle_chunk_keeps_earlier_tickets_and_a_retry_sends_only_the_
     let app = Router::new()
         .route("/push/send", post(scripted_send))
         .route("/push/getReceipts", post(scripted_receipts))
-        .with_state(expo.clone());
+        .with_state(Arc::clone(&expo));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let endpoint = format!("http://{}/push/send", listener.local_addr()?);
     let server = tokio::spawn(async move {

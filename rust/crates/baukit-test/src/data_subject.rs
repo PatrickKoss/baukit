@@ -346,7 +346,7 @@ impl DataSubjectTargetServer {
         let (shutdown, mut receiver) = watch::channel(false);
         let router = Router::new()
             .fallback(receive)
-            .with_state((state.clone(), receiver.clone()));
+            .with_state((Arc::clone(&state), receiver.clone()));
         let task = tokio::spawn(async move {
             axum::serve(listener, router)
                 .with_graceful_shutdown(async move {
@@ -774,11 +774,12 @@ fn create(
     if let Some(reply) = replay_existing(state, kind, &client, &key, &request_hmac) {
         return reply;
     }
-    let script = state
-        .scripts
-        .get(&request.subject_reference)
-        .unwrap_or(&state.default_script)
-        .clone();
+    let script = Arc::clone(
+        state
+            .scripts
+            .get(&request.subject_reference)
+            .unwrap_or(&state.default_script),
+    );
     let (fault, delay) = transient(&script);
     if let Some(fault) = fault {
         return (fault, delay);

@@ -101,7 +101,11 @@ async fn a_hanging_key_holds_at_most_max_per_key_slots() -> Result<(), Box<dyn E
         max_per_key: NonZeroU32::new(2),
         ..worker("fairness")
     };
-    let runner = WorkerRunner::new(Arc::new(store.clone()), handler.clone(), config)?;
+    let runner = WorkerRunner::new(
+        Arc::new(store.clone()),
+        Arc::<PeerHandler>::clone(&handler),
+        config,
+    )?;
     let task = tokio::spawn(runner.run(shutdown.clone()));
     wait_until(|| handler.completed.load(Ordering::SeqCst) == JOBS_PER_PEER).await;
     assert_eq!(handler.peak_hanging.load(Ordering::SeqCst), 2);
@@ -264,8 +268,12 @@ async fn listen_wakes_an_idle_runner_within_half_a_second() -> Result<(), Box<dy
         idle_poll_max: Duration::from_secs(5),
         ..worker("listener")
     };
-    let runner =
-        WorkerRunner::new(Arc::new(store.clone()), handler.clone(), config)?.with_wakeup(wakeup);
+    let runner = WorkerRunner::new(
+        Arc::new(store.clone()),
+        Arc::<PeerHandler>::clone(&handler),
+        config,
+    )?
+    .with_wakeup(wakeup);
     let task = tokio::spawn(runner.run(shutdown.clone()));
     tokio::time::sleep(Duration::from_secs(10)).await;
     let enqueued = Instant::now();

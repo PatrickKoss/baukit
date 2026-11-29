@@ -186,7 +186,7 @@ async fn pending_erasure(
             Secret::new("worker-test-hash-key-with-at-least-32-bytes".into()),
         )?,
         IdentityRetention::Delete {
-            deleter: fake.clone(),
+            deleter: Arc::<baukit_test::FakeIdentityAccountDeleter>::clone(&fake),
             provider_id: "keycloak".into(),
             inline_timeout: Duration::from_secs(1),
             max_attempts: 3,
@@ -273,7 +273,7 @@ async fn a_postgres_pause_mid_job_neither_loses_nor_doubles_the_job() -> Result<
     let handler = Arc::new(BlockingHandler::new());
     let runner = WorkerRunner::new(
         Arc::new(store),
-        handler.clone(),
+        Arc::<BlockingHandler>::clone(&handler),
         WorkerConfig {
             worker_id: "generated-pause-test".to_owned(),
             concurrency: 2,

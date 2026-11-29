@@ -412,7 +412,7 @@ impl HubAccountPlan {
         Ok(Self {
             entitlements: Entitlements::hub(
                 product_id.clone(),
-                cache.clone(),
+                Arc::clone(&cache),
                 Arc::new(source.clone()),
             ),
             product_id,
@@ -430,8 +430,8 @@ impl HubAccountPlan {
         self.organizations = Some(HubOrganizationPlans::new(
             self.product_id.clone(),
             grants,
-            self.cache.clone(),
-            self.clock.clone(),
+            Arc::clone(&self.cache),
+            Arc::clone(&self.clock),
         ));
         self
     }
@@ -439,7 +439,7 @@ impl HubAccountPlan {
     #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn PlatformClock>) -> Self {
         if let Some(organizations) = self.organizations.as_mut() {
-            organizations.set_clock(clock.clone());
+            organizations.set_clock(Arc::clone(&clock));
         }
         self.clock = clock;
         self

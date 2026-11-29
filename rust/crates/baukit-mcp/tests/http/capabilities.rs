@@ -294,8 +294,8 @@ async fn optional_capabilities_use_the_real_router_and_scope_grants() -> Result<
     let catalog = Arc::new(support::Catalog::default());
     let recommendations = Arc::new(support::Recommendations::default());
     let services = McpServices::new(Arc::new(ConflictTool))
-        .with_resources(catalog.clone())
-        .with_prompts(recommendations.clone());
+        .with_resources(Arc::<support::Catalog>::clone(&catalog))
+        .with_prompts(Arc::<support::Recommendations>::clone(&recommendations));
     let app = router(
         config.clone(),
         verifier(&config).await?,

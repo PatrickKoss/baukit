@@ -181,7 +181,7 @@ async fn concurrent_enqueues_insert_one_active_row() -> Result<(), Box<dyn Error
     let mut tasks = Vec::new();
     for producer in 0..PRODUCERS {
         let store = store.clone();
-        let barrier = barrier.clone();
+        let barrier = Arc::clone(&barrier);
         tasks.push(tokio::spawn(async move {
             barrier.wait().await;
             store
@@ -531,7 +531,7 @@ async fn concurrent_pending_enqueues_create_one_followup_during_a_run() -> Resul
     let mut tasks = Vec::new();
     for producer in 0..PRODUCERS {
         let store = store.clone();
-        let barrier = barrier.clone();
+        let barrier = Arc::clone(&barrier);
         tasks.push(tokio::spawn(async move {
             barrier.wait().await;
             store

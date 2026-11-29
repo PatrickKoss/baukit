@@ -118,7 +118,7 @@ proptest! {
                     if matches!(tamper, Tamper::None) {
                         let expected = match first.status {
                             _ if first.amount != amount => Err(invalid_response()),
-                            ReservationStatus::Pending => Ok(first.clone()),
+                            ReservationStatus::Pending => Ok(first),
                             ReservationStatus::Expired => Err(CreditsError::ReservationExpired),
                             _ => Err(CreditsError::AlreadySettled),
                         };

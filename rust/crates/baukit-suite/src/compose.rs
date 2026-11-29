@@ -217,14 +217,14 @@ impl PostgresSuite {
     /// Protocol module with the builder's applier. Without one, inbound events are rejected.
     pub fn module(&self) -> SuiteModule {
         self.module_with_ingest(SuiteIngestService::with_optional_applier(
-            self.context.clone(),
+            Arc::clone(&self.context),
             self.applier.clone(),
         ))
     }
 
     /// Protocol module for an applier that needs the outbox, such as a repository-backed one.
     pub fn module_with(&self, applier: Arc<dyn SuiteEventApplier>) -> SuiteModule {
-        self.module_with_ingest(SuiteIngestService::new(self.context.clone(), applier))
+        self.module_with_ingest(SuiteIngestService::new(Arc::clone(&self.context), applier))
     }
 
     pub fn api(&self) -> Arc<dyn crate::services::SuiteApi> {
@@ -245,18 +245,18 @@ impl PostgresSuite {
     ) -> Arc<SuiteErasureNotificationService> {
         Arc::new(SuiteErasureNotificationService::new(
             links,
-            self.delivery.clone(),
+            Arc::<SuiteDeliveryService>::clone(&self.delivery),
         ))
     }
 
     pub fn limiter(&self) -> Arc<dyn RateLimitStore> {
-        self.limiter.clone()
+        Arc::clone(&self.limiter)
     }
 
     fn module_with_ingest(&self, ingest: SuiteIngestService) -> SuiteModule {
         SuiteModule {
-            links: SuiteLinkService::new(self.context.clone()),
-            delivery: SuiteDeliveryService::new(self.context.clone()),
+            links: SuiteLinkService::new(Arc::clone(&self.context)),
+            delivery: SuiteDeliveryService::new(Arc::clone(&self.context)),
             ingest,
         }
     }
@@ -350,9 +350,9 @@ impl PostgresSuiteBuilder {
         };
         let outbox = Arc::new(PostgresSuiteEventOutbox::new(
             pool.clone(),
-            registry.clone(),
-            settings.catalog.clone(),
-            identity.clone(),
+            Arc::clone(&registry),
+            Arc::clone(&settings.catalog),
+            Arc::clone(&identity),
             share_xp,
         ));
         let store = Arc::new(PostgresSuiteLinkStore::new(pool));
@@ -360,10 +360,10 @@ impl PostgresSuiteBuilder {
             registry,
             settings.catalog,
             SuiteDependencies {
-                store: store.clone(),
-                outbox: outbox.clone(),
+                store: Arc::<PostgresSuiteLinkStore>::clone(&store),
+                outbox: Arc::<PostgresSuiteEventOutbox>::clone(&outbox),
                 peer,
-                limiter: limiter.clone(),
+                limiter: Arc::clone(&limiter),
                 replay,
                 identities: identity,
             },
@@ -377,7 +377,7 @@ impl PostgresSuiteBuilder {
             Arc::new(PostgresSuiteErasure::new((*store).clone(), owners, product))
         });
         Ok(PostgresSuite {
-            delivery: Arc::new(SuiteDeliveryService::new(context.clone())),
+            delivery: Arc::new(SuiteDeliveryService::new(Arc::clone(&context))),
             context,
             outbox,
             store,
@@ -400,7 +400,7 @@ impl PostgresSuite {
     pub fn router(&self, api: Arc<dyn crate::services::SuiteApi>) -> axum::Router {
         crate::adapters::public_limit::limited_router(
             crate::adapters::http::SuiteHttpState { api },
-            self.limiter.clone(),
+            Arc::clone(&self.limiter),
             self.public_limit.clone(),
         )
     }
@@ -418,7 +418,11 @@ impl PostgresSuite {
         &self,
         store: Arc<dyn baukit_jobs::JobStore>,
     ) -> Result<baukit_jobs::WorkerRunner, baukit_jobs::RunnerError> {
-        self.worker_with(store, self.delivery.clone(), default_worker_config())
+        self.worker_with(
+            store,
+            Arc::<SuiteDeliveryService>::clone(&self.delivery),
+            default_worker_config(),
+        )
     }
 
     /// Worker for a product delivery runner that wraps [`PostgresSuite::delivery`].

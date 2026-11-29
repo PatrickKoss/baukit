@@ -30,7 +30,7 @@ async fn cancellation_drops_the_handler_transaction_before_recording_the_outcome
         .await?
         .job;
     let (handler, mut locked) = fixture.handler();
-    let runner = fixture.runner(handler.clone(), LONG_TIMEOUT)?;
+    let runner = fixture.runner(Arc::clone(&handler), LONG_TIMEOUT)?;
     let task = tokio::spawn(runner.run(fixture.shutdown.clone()));
 
     tokio::time::timeout(WAIT_LIMIT, async {
@@ -209,7 +209,7 @@ impl Fixture {
         job_timeout: Duration,
     ) -> Result<WorkerRunner, baukit_jobs::RunnerError> {
         WorkerRunner::new(
-            self.store.clone(),
+            Arc::<PostgresJobStore>::clone(&self.store),
             handler,
             WorkerConfig {
                 worker_id: "locked-job-worker".to_owned(),

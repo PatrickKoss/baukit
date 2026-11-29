@@ -577,7 +577,7 @@ impl PlatformEventHandler for EntitlementEventHandler {
             )
             .await?;
             return Ok(Some(Arc::new(PreparedEntitlements {
-                cache: self.cache.clone(),
+                cache: Arc::clone(&self.cache),
                 snapshot,
             })));
         }

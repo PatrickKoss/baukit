@@ -134,7 +134,7 @@ async fn policy_denials_have_safe_http_shapes_before_dispatch() -> Result<(), Bo
             verifier(&config).await?,
             McpServices::new(Arc::new(IdentityTool)),
             Arc::new(InMemoryRateLimitStore::default()),
-            policy.clone(),
+            Arc::<ProductPolicy>::clone(&policy),
         )
         .await?;
         for request in [list(), call()] {
@@ -186,7 +186,7 @@ async fn effective_scopes_filter_discovery_and_dispatch_and_map_account()
             verifier(&config).await?,
             McpServices::new(Arc::new(IdentityTool)),
             Arc::new(InMemoryRateLimitStore::default()),
-            policy.clone(),
+            Arc::<ProductPolicy>::clone(&policy),
         )
         .await?;
         let (status, _, body) = send(&app, Some(&token), list()).await?;

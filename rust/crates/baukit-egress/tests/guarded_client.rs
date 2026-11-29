@@ -407,7 +407,7 @@ async fn one_disallowed_answer_blocks_the_whole_lookup() {
 async fn a_changed_dns_answer_never_reaches_a_connection() {
     let server = LocalServer::start(response("200 OK", &[], "ok")).await;
     let resolver = CountingResolver::new(vec![vec![LOOPBACK], vec![METADATA]]);
-    let client = client(resolver.clone(), development());
+    let client = client(Arc::<CountingResolver>::clone(&resolver), development());
     let url = server.url("hooks.test", "/deliver");
 
     client
@@ -1218,7 +1218,7 @@ async fn streaming_returns_headers_and_chunks_before_the_body_finishes() {
     parts.push(b"0\r\n\r\n".to_vec());
     let server = LocalServer::start(Reply::GatedChunks {
         parts,
-        advance: advance.clone(),
+        advance: Arc::clone(&advance),
     })
     .await;
     let client = client(loopback_resolver(&["stream.test"]), development());
@@ -1403,7 +1403,7 @@ async fn streaming_uses_the_connecting_resolver_and_status_options() {
     .await;
     let resolver = CountingResolver::new(vec![vec![LOOPBACK], vec![METADATA]]);
     let client = client(
-        resolver.clone(),
+        Arc::<CountingResolver>::clone(&resolver),
         development()
             .without_circuit_breaker()
             .with_max_retry_after(Duration::from_secs(3))

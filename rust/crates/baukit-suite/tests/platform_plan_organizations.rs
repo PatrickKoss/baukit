@@ -208,7 +208,7 @@ fn alice_in_two_organizations() -> (Arc<ScriptedGrants>, Arc<ShiftedCache>, HubA
     grants.page(ALICE, None, &[STUDIO], Some("next"));
     grants.page(ALICE, Some("next"), &[AGENCY], None);
     let cache = Arc::new(ShiftedCache::default());
-    let plan = hub(grants.clone(), cache.clone());
+    let plan = hub(Arc::clone(&grants), Arc::clone(&cache));
     (grants, cache, plan)
 }
 
@@ -269,7 +269,7 @@ async fn tokens_and_workers_check_the_organization_without_a_suite_subject() {
 
     let plan: Arc<dyn AccountPlan> = Arc::new(plan);
     let token = Extension(PlanOrganization(STUDIO));
-    let (status, _, body) = gate(plan.clone(), vec![], Some(token)).await;
+    let (status, _, body) = gate(Arc::clone(&plan), vec![], Some(token)).await;
     assert_eq!(
         (status, body["organizationId"].clone()),
         (StatusCode::OK, json!(STUDIO))
@@ -364,7 +364,7 @@ async fn a_non_member_cannot_tell_whether_the_organization_exists() {
     let mut bodies = Vec::new();
     for organization in [STRANGERS, UNKNOWN] {
         let (status, _, body) = call(
-            plan.clone(),
+            Arc::clone(&plan),
             vec![(ORGANIZATION_HEADER, organization.to_string())],
         )
         .await;
@@ -424,7 +424,7 @@ async fn the_entitlement_route_serves_a_members_organization_plan() {
     let (_, _, plan) = alice_in_two_organizations();
     let plan: Arc<dyn AccountPlan> = Arc::new(plan);
     let (status, _, body) = call(
-        plan.clone(),
+        Arc::clone(&plan),
         vec![(ORGANIZATION_HEADER, AGENCY.to_string())],
     )
     .await;

@@ -886,7 +886,7 @@ mod tests {
 
     fn service() -> (Arc<MemoryStore>, ApiTokenService) {
         let store = Arc::new(MemoryStore::default());
-        let service = ApiTokenService::new(store.clone());
+        let service = ApiTokenService::new(Arc::<MemoryStore>::clone(&store));
         (store, service)
     }
 
@@ -949,9 +949,7 @@ mod tests {
             );
         }
         assert_eq!(
-            rejection
-                .clone()
-                .with_detail("a".repeat(MAX_POLICY_DETAIL_NAME_LENGTH + 1), 1),
+            rejection.with_detail("a".repeat(MAX_POLICY_DETAIL_NAME_LENGTH + 1), 1),
             Err(ApiTokenPolicyRejectionError::InvalidDetailName)
         );
     }
@@ -1038,7 +1036,7 @@ mod tests {
             assert!(generated.display_prefix().len() < generated.secret().len());
 
             let store = Arc::new(MemoryStore::default());
-            let service = ApiTokenService::with_format(store.clone(), format);
+            let service = ApiTokenService::with_format(Arc::<MemoryStore>::clone(&store), format);
             let issued = service
                 .issue(Uuid::now_v7(), NewApiToken::new("Agent"))
                 .await
@@ -1513,6 +1511,7 @@ mod tests {
         ));
     }
 
+    #[derive(Default)]
     struct RecordingFallback {
         seen: Mutex<Vec<String>>,
     }
@@ -1532,7 +1531,7 @@ mod tests {
     fn preparation_validates_without_writing_and_uses_the_service_format() {
         let store = Arc::new(MemoryStore::default());
         let service = ApiTokenService::with_format(
-            store.clone(),
+            Arc::<MemoryStore>::clone(&store),
             ApiTokenFormat::new("custom_").expect("format"),
         );
         let owner_id = Uuid::now_v7();
@@ -1620,12 +1619,11 @@ mod tests {
                 "database failure with private material {}",
                 issued.secret
             )));
-            let fallback = Arc::new(RecordingFallback {
-                seen: Mutex::new(Vec::new()),
-            });
-            let verifier = ApiTokenVerifier::new(service, fallback.clone());
+            let fallback = Arc::new(RecordingFallback::default());
+            let verifier =
+                ApiTokenVerifier::new(service, Arc::<RecordingFallback>::clone(&fallback));
             let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let writer = Captured(output.clone());
+            let writer = Captured(Arc::clone(&output));
             let subscriber = tracing_subscriber::fmt()
                 .without_time()
                 .with_ansi(false)
@@ -1651,11 +1649,9 @@ mod tests {
 
     #[tokio::test]
     async fn unmarked_credentials_fall_through_to_the_jwt_verifier() {
-        let fallback = Arc::new(RecordingFallback {
-            seen: Mutex::new(Vec::new()),
-        });
+        let fallback = Arc::new(RecordingFallback::default());
         let (_store, service) = service();
-        let verifier = ApiTokenVerifier::new(service, fallback.clone());
+        let verifier = ApiTokenVerifier::new(service, Arc::<RecordingFallback>::clone(&fallback));
 
         let principal = verifier
             .verify("eyJhbGciOiJIUzI1NiJ9.e30.signature")
@@ -1672,16 +1668,14 @@ mod tests {
 
     #[tokio::test]
     async fn marked_credentials_never_reach_the_jwt_verifier() {
-        let fallback = Arc::new(RecordingFallback {
-            seen: Mutex::new(Vec::new()),
-        });
+        let fallback = Arc::new(RecordingFallback::default());
         let (_store, service) = service();
         let owner_id = Uuid::now_v7();
         let issued = service
             .issue_at(owner_id, NewApiToken::new("Automation"), instant())
             .await
             .expect("issue token");
-        let verifier = ApiTokenVerifier::new(service, fallback.clone());
+        let verifier = ApiTokenVerifier::new(service, Arc::<RecordingFallback>::clone(&fallback));
 
         let principal = verifier.verify(&issued.secret).await.expect("verify token");
         assert_eq!(principal.subject(), owner_id.to_string());
@@ -1698,9 +1692,7 @@ mod tests {
 
     #[tokio::test]
     async fn expired_api_tokens_surface_as_expired_verification_failures() {
-        let fallback = Arc::new(RecordingFallback {
-            seen: Mutex::new(Vec::new()),
-        });
+        let fallback = Arc::new(RecordingFallback::default());
         let (_store, service) = service();
         let issued = service
             .issue_at(
@@ -1734,9 +1726,7 @@ mod tests {
             principal.subject().to_owned()
         }
 
-        let fallback = Arc::new(RecordingFallback {
-            seen: Mutex::new(Vec::new()),
-        });
+        let fallback = Arc::new(RecordingFallback::default());
         let (_store, service) = service();
         let owner_id = Uuid::now_v7();
         let live = service
@@ -1752,7 +1742,10 @@ mod tests {
             .await
             .expect("revoke token");
 
-        let auth = AuthState::new(ApiTokenVerifier::new(service, fallback.clone()));
+        let auth = AuthState::new(ApiTokenVerifier::new(
+            service,
+            Arc::<RecordingFallback>::clone(&fallback),
+        ));
         let router = Router::new()
             .route("/", get(handler))
             .with_state(auth.clone())

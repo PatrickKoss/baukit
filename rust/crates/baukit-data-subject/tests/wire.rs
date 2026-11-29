@@ -82,7 +82,7 @@ fn pending_resource_preserves_nulls_and_empty_arrays() {
 #[test]
 fn terminal_resource_and_dsse_fields_match_the_contract() {
     let envelope = json!({"payloadType":RECEIPT_PAYLOAD_TYPE, "payload":"e30=", "signatures":[{"keyid":"fixture-key-id", "sig":"AA=="}]});
-    round_trip::<DsseEnvelope>(&envelope.clone());
+    round_trip::<DsseEnvelope>(&envelope);
     round_trip::<DsseSignature>(&json!({"keyid":"fixture-key-id", "sig":"AA=="}));
     let mut resource = json!({
         "operationId":"00000000-0000-4000-8000-000000000001",

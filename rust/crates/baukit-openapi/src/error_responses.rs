@@ -162,7 +162,8 @@ impl ErrorResponseRules {
                 if !include(path, &method) {
                     continue;
                 }
-                let facts = OperationFacts::new(path, &method, operation, &document_security);
+                let facts =
+                    OperationFacts::new(path, &method, operation, document_security.as_ref());
                 self.apply_to_operation(&facts, operation);
             }
         }
@@ -191,9 +192,9 @@ impl OperationFacts {
         path: &str,
         method: &HttpMethod,
         operation: &Operation,
-        document_security: &Option<Vec<SecurityRequirement>>,
+        document_security: Option<&Vec<SecurityRequirement>>,
     ) -> Self {
-        let security = operation.security.as_ref().or(document_security.as_ref());
+        let security = operation.security.as_ref().or(document_security);
         let facts = [
             (
                 OperationCondition::Secured,
@@ -479,11 +480,11 @@ mod tests {
         });
 
         assert_eq!(
-            matched(OperationCondition::HasRequestBody, &paths.clone()),
+            matched(OperationCondition::HasRequestBody, &paths),
             pairs(&[("post", "/items")])
         );
         assert_eq!(
-            matched(OperationCondition::HasPathParameter, &paths.clone()).len(),
+            matched(OperationCondition::HasPathParameter, &paths).len(),
             6
         );
         assert_eq!(

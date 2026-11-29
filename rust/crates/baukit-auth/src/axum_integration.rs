@@ -532,7 +532,7 @@ mod tests {
         assert!(!output.contains(secret));
 
         let infrastructure = Arc::new(Mutex::new(Vec::new()));
-        let writer = Captured(infrastructure.clone());
+        let writer = Captured(Arc::clone(&infrastructure));
         let subscriber = tracing_subscriber::fmt()
             .without_time()
             .with_ansi(false)

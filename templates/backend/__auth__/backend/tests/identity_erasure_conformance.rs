@@ -122,7 +122,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
             let service = ErasureService::new(
                 self.store.clone(),
                 IdentityRetention::Delete {
-                    deleter: fake.clone(),
+                    deleter: Arc::<FakeIdentityAccountDeleter>::clone(&fake),
                     provider_id: "keycloak".into(),
                     inline_timeout: Duration::from_secs(1),
                     max_attempts: 3,
@@ -153,7 +153,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
             } else {
                 Router::new().nest(self.prefix, app)
             });
-            self.subject = subject.to_owned();
+            subject.clone_into(&mut self.subject);
             Ok(())
         })
     }
