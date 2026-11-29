@@ -19,8 +19,8 @@ pub mod retention {
     use std::{num::NonZeroU32, time::Duration};
 
     use baukit_jobs::{
-        ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError,
-        JobHandler, PostgresJobStore, RecurringJob,
+        ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler,
+        PostgresJobStore, RecurringJob,
     };
 {% if context.platform %}    use baukit_suite::platform::PostgresPlatformInbox;
 {% endif %}    use jiff::Timestamp;

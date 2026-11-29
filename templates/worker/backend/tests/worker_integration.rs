@@ -13,8 +13,8 @@ use baukit_erasure::{
     ErasureService, ErasureState, IdentityDeletionError, IdentityRetention, PostgresErasureStore,
 };
 {% endif %}use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, NewJob,
-    PostgresJobStore, WorkerConfig, WorkerRunner,
+    ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, NewJob, PostgresJobStore,
+    WorkerConfig, WorkerRunner,
 };
 use baukit_ops::TrafficGate;
 use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, ShutdownToken, build_info};
