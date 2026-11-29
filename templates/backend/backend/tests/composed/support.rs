@@ -150,7 +150,8 @@ fn unreachable_erasure(pool: sqlx::PgPool) -> Result<ErasureApi, Box<dyn Error>>
         service: baukit_erasure::ErasureService::new(
             store,
             baukit_erasure::IdentityRetention::Delete {
-                deleter: Arc::new(baukit_test::FakeIdentityAccountDeleter::default()),
+                deleter: Arc::new(baukit_test::FakeIdentityAccountDeleter::default())
+                    as Arc<dyn baukit_erasure::DynIdentityAccountDeleter>,
                 provider_id: "keycloak".into(),
                 inline_timeout: Duration::from_secs(1),
                 max_attempts: 3,

@@ -244,28 +244,26 @@ impl UserRepository for PostgresUserRepository {
 pub struct PostgresProfileErasure;
 
 impl baukit_erasure::ProductErasure for PostgresProfileErasure {
-    fn erase<'a>(
-        &'a self,
-        connection: &'a mut sqlx::PgConnection,
-        subject: &'a str,
-    ) -> baukit_erasure::ErasureFuture<'a, Result<(), sqlx::Error>> {
-        Box::pin(async move {
-{% if context.platform %}            baukit_suite::platform::PostgresEntitlementCache::forget_in_transaction(
-                subject, connection,
-            )
-            .await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-{% endif %}            sqlx::query("DELETE FROM items WHERE owner_id = $1")
-                .bind(subject)
-                .execute(&mut *connection)
-                .await?;
-            baukit_auth::browser_session::erase_subject_browser_sessions(&mut *connection, subject)
-                .await?;
-            sqlx::query("DELETE FROM user_identities WHERE subject = $1")
-                .bind(subject)
-                .execute(connection)
-                .await?;
-            Ok(())
-        })
+    async fn erase(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        subject: &str,
+    ) -> Result<(), sqlx::Error> {
+{% if context.platform %}        baukit_suite::platform::PostgresEntitlementCache::forget_in_transaction(
+            subject, connection,
+        )
+        .await
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+{% endif %}        sqlx::query("DELETE FROM items WHERE owner_id = $1")
+            .bind(subject)
+            .execute(&mut *connection)
+            .await?;
+        baukit_auth::browser_session::erase_subject_browser_sessions(&mut *connection, subject)
+            .await?;
+        sqlx::query("DELETE FROM user_identities WHERE subject = $1")
+            .bind(subject)
+            .execute(connection)
+            .await?;
+        Ok(())
     }
 }{% endif %}

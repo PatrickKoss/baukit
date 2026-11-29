@@ -173,7 +173,7 @@ async fn pending_erasure(
 ) -> Result<
     (
         Arc<baukit_test::FakeIdentityAccountDeleter>,
-        ErasureService,
+        ErasureService<Arc<baukit_test::FakeIdentityAccountDeleter>>,
         baukit_erasure::ErasureOutcome,
     ),
     Box<dyn Error>,
