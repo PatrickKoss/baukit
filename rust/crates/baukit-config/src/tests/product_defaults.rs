@@ -176,3 +176,55 @@ fn unserializable_defaults_are_a_load_error() {
         "{error}"
     );
 }
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default)]
+struct LimitedProduct {
+    invitations: crate::RateLimitScopeConfig,
+    fail_mode: crate::RateLimitFailMode,
+}
+
+impl Default for LimitedProduct {
+    fn default() -> Self {
+        Self {
+            invitations: crate::RateLimitScopeConfig {
+                enabled: true,
+                requests_per_period: 3,
+                period: std::time::Duration::from_secs(3600),
+                burst: 1,
+            },
+            fail_mode: crate::RateLimitFailMode::Closed,
+        }
+    }
+}
+
+impl Validate for LimitedProduct {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        Ok(())
+    }
+}
+
+#[test]
+fn rate_limit_sections_keep_product_defaults_under_a_partial_override() {
+    run_env_helper(
+        "product_defaults::rate_limit_sections_helper",
+        &[("PRODUCT_DEFAULTS_LIMIT__INVITATIONS__BURST", "4")],
+    );
+}
+
+#[test]
+fn rate_limit_sections_helper() {
+    if std::env::var_os("BAUKIT_CONFIG_ENV_HELPER").is_none() {
+        return;
+    }
+
+    let config = loader("product-defaults-limit")
+        .load::<LimitedProduct>()
+        .expect("env config");
+
+    let invitations = &config.product.invitations;
+    assert_eq!(invitations.burst, 4);
+    assert_eq!(invitations.requests_per_period, 3);
+    assert_eq!(invitations.period, std::time::Duration::from_secs(3600));
+    assert_eq!(config.product.fail_mode, crate::RateLimitFailMode::Closed);
+}

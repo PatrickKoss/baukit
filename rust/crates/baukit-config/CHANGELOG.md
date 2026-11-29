@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+- `RateLimitScopeConfig` and `RateLimitFailMode` derive `Serialize`, so product config sections that embed them work with `load::<T>()` without a custom `serialize_with`. `period` serializes as whole seconds, the unit it is read in.
+
 ## [0.33.0] - 2026-11-28
 
 - Breaking: `ConfigLoader::load::<T>()` requires `T: Serialize` and layers the serialized `T::default()` under the local file and the environment. Setting one key of a nested section no longer resets the section's other fields to the section type's `Default`; they keep the product's defaults. Mark secret fields `#[serde(skip_serializing)]`. `None` values and standard-section keys are left out of the default layer.

@@ -51,16 +51,38 @@ export function attemptSignal(parent: AbortSignal, timeoutMs: number | null): At
 
 const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
+let streamBodySupport:
+  { readonly responseType: typeof Response; readonly supported: boolean } | undefined;
+
+/** React Native's `Response` polyfill turns a stream body into the text "[object ReadableStream]". */
+function responseCarriesStreams(): boolean {
+  const responseType = globalThis.Response;
+  if (streamBodySupport?.responseType !== responseType) {
+    streamBodySupport = { responseType, supported: probeStreamBody(responseType) };
+  }
+  return streamBodySupport.supported;
+}
+
+function probeStreamBody(responseType: typeof Response): boolean {
+  try {
+    return new responseType(new ReadableStream()).body instanceof ReadableStream;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Returns `response` with a body that calls `release` once it is read to the end, cancelled or
- * errored. Without a stream body, or for a status that cannot carry one, `release` runs at once.
+ * errored. Without a stream body, for a status that cannot carry one, or where the global
+ * `Response` cannot hold a stream body, `release` runs at once.
  */
 export function releaseAfterBody(response: Response, release: () => void): Response {
   const body = response.body;
   if (
-    body === null ||
+    !body ||
     typeof ReadableStream === 'undefined' ||
-    NULL_BODY_STATUSES.has(response.status)
+    NULL_BODY_STATUSES.has(response.status) ||
+    !responseCarriesStreams()
   ) {
     release();
     return response;

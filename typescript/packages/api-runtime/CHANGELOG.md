@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - With `requestTimeoutMs` set, a `204`, `205` or `304` response is returned as is instead of re-wrapped. Browsers give these an empty body stream, and the `Response` constructor throws for a null-body status with a body, so 0.33.0 failed every such call (a `DELETE` answering `204`) with a network error.
+- With `requestTimeoutMs` set, a response is returned as is when the global `Response` cannot hold a stream body. React Native's `Response` polyfill stores a stream body as the text `[object ReadableStream]`, and Expo SDK 57's `expo/fetch` gives every response a stream body, so 0.33.0 broke every JSON response in those apps. Aborting the caller's signal after the headers then no longer closes the body there, as before 0.33.0.
 
 ## 0.33.0
 
