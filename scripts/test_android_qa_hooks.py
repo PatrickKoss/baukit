@@ -148,9 +148,19 @@ class AndroidQaHookTests(unittest.TestCase):
     def test_prepare_names_only_the_missing_emulator(self):
         self.prepare_start()
         self.owned()
-        result = self.run_script("android-env.sh", "prepare", BAUKIT_QA_ANDROID_EMULATORS="2")
+        (self.state / "android-serial").write_text("emulator-5556\nemulator-5558\n")
+        result = self.run_script(
+            "android-env.sh", "prepare", BAUKIT_QA_ANDROID_EMULATORS="2", GONE="emulator-5558"
+        )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("no booted Android emulator on emulator-5558;", result.stderr)
+
+    def test_prepare_uses_the_emulators_boot_started(self):
+        self.prepare_start()
+        self.owned()
+        result = self.run_script("android-env.sh", "prepare", BAUKIT_QA_ANDROID_EMULATORS="2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("qa: Android app ready on emulator-5556\n", result.stdout)
 
     def test_prepare_fails_without_the_apk(self):
         self.prepare_start()
