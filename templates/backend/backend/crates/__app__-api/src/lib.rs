@@ -17,8 +17,8 @@ use baukit_auth::{AuthState, Principal};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 {% endif %}use baukit_config::{Environment, HttpConfig};
 {% if context.auth_enabled %}use baukit_erasure::{
-    ErasureError, ErasureOutcome, ErasureService, ProductErasure, WriteFence,
-    reject_fenced_subject, with_write_fence,
+    DynIdentityAccountDeleter, DynProductErasure, ErasureError, ErasureOutcome, ErasureService,
+    WriteFence, reject_fenced_subject, with_write_fence,
 };
 {% endif %}
 use baukit_http::{
@@ -50,8 +50,8 @@ pub struct ApiState {
 
 {% if context.auth_enabled %}#[derive(Clone)]
 pub struct ErasureApi {
-    pub service: ErasureService,
-    pub product: Arc<dyn ProductErasure>,
+    pub service: ErasureService<Arc<dyn DynIdentityAccountDeleter>>,
+    pub product: Arc<dyn DynProductErasure>,
 }
 
 impl FromRef<ApiState> for AuthState {

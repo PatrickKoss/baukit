@@ -7,8 +7,8 @@ mod worker;
 
 pub use config::{DataSubjectConfig, DataSubjectError};
 pub use product::{
-    DataSubjectExportProduct, DataSubjectFuture, DataSubjectProduct, ErasureReport, ExportCategory,
-    LocalSubject,
+    DataSubjectExportProduct, DataSubjectProduct, ErasureReport, ExportCategory, LocalSubject,
+    NoExport,
 };
 pub use router::{authenticated_routes, discovery_routes};
 pub use store::PostgresDataSubjectStore;

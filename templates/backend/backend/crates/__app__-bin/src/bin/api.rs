@@ -23,7 +23,8 @@ use tokio::net::TcpListener;
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
-{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::IdentityDeletionHandler;
+{% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% endif %}use {{ context.app_crate }}_bin::ProductConfig;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::auth_verifier;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
@@ -98,7 +99,7 @@ async fn connect_pool(
 struct Backend {
     api: ApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
-{% if context.auth_enabled %}    erasure_runner: WorkerRunner<baukit_erasure::IdentityDeletionHandler>,
+{% if context.auth_enabled %}    erasure_runner: WorkerRunner<IdentityDeletionHandler>,
 {% endif %}}
 
 impl Backend {

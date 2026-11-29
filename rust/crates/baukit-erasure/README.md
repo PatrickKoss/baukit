@@ -1,7 +1,8 @@
 # baukit-erasure
 
 Erase product rows and choose whether to delete the identity provider account.
-Pass an explicit `IdentityRetention` to `ErasureService::new`.
+Pass an explicit `IdentityRetention` to `ErasureService::new`. The service is generic over
+the `IdentityAccountDeleter` it holds; retain mode names `NoAccountDeleter`.
 
 ## Identity retention
 
@@ -9,9 +10,13 @@ Use `IdentityRetention::Retain` when several apps share one provider account,
 such as a Clerk instance with satellite domains:
 
 ```rust
-# use baukit_erasure::{ErasureError, ErasureService, IdentityRetention, PostgresErasureStore};
-# fn example(store: PostgresErasureStore) -> Result<ErasureService, ErasureError> {
-let service = ErasureService::new(store, IdentityRetention::Retain)?;
+# use baukit_erasure::{
+#     ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
+# };
+# fn example(
+#     store: PostgresErasureStore,
+# ) -> Result<ErasureService<NoAccountDeleter>, ErasureError> {
+let service = ErasureService::new(store, IdentityRetention::<NoAccountDeleter>::Retain)?;
 # Ok(service)
 # }
 ```
@@ -25,17 +30,18 @@ log in again and create a fresh, empty profile. Other apps keep their shared
 account.
 
 Use `IdentityRetention::Delete` when erasure should also delete the provider
-account:
+account. Pass the deleter by value, or an `Arc` of it when the identity deletion
+handler shares it. A deleter picked at runtime fits `Arc<dyn DynIdentityAccountDeleter>`:
 
 ```rust
 # use std::{sync::Arc, time::Duration};
 # use baukit_erasure::{
-#     ErasureError, ErasureService, IdentityAccountDeleter, IdentityRetention, PostgresErasureStore,
+#     ClerkAccountDeleter, ErasureError, ErasureService, IdentityRetention, PostgresErasureStore,
 # };
 # fn example(
 #     store: PostgresErasureStore,
-#     deleter: Arc<dyn IdentityAccountDeleter>,
-# ) -> Result<ErasureService, ErasureError> {
+#     deleter: Arc<ClerkAccountDeleter>,
+# ) -> Result<ErasureService<Arc<ClerkAccountDeleter>>, ErasureError> {
 let service = ErasureService::new(
     store,
     IdentityRetention::Delete {

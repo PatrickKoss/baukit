@@ -2,8 +2,8 @@
 #![cfg(feature = "api-providers")]
 use baukit_config::Secret;
 use baukit_erasure::{
-    ApiDeletionConfig, ClerkAccountDeleter, IdentityAccountDeleter, IdentityDeletionError,
-    IdentityRetention, WorkOsAccountDeleter,
+    ApiDeletionConfig, ClerkAccountDeleter, DynIdentityAccountDeleter, IdentityAccountDeleter,
+    IdentityDeletionError, IdentityRetention, WorkOsAccountDeleter,
 };
 use std::{error::Error, sync::Arc, time::Duration};
 use wiremock::{
@@ -12,7 +12,7 @@ use wiremock::{
 };
 
 struct DeletionCase {
-    deleter: Arc<dyn IdentityAccountDeleter>,
+    deleter: Arc<dyn DynIdentityAccountDeleter>,
     endpoint: &'static str,
     collection: &'static str,
     missing_body: serde_json::Value,

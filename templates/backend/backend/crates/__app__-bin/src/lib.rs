@@ -488,11 +488,15 @@ fn requeue_limits() -> Result<RateLimits, baukit_ratelimit::QuotaError> {
     })
 }{% endif %}{% if context.auth_enabled %}
 
+pub type IdentityDeleter = Arc<dyn baukit_erasure::DynIdentityAccountDeleter>;
+pub type IdentityErasureService = baukit_erasure::ErasureService<IdentityDeleter>;
+pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<IdentityDeleter>;
+
 /// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
 /// Local stacks skip it because they run with placeholder provider secrets.
 pub fn register_identity_provider_readiness(
     readiness: &ReadinessRegistry,
-    service: baukit_erasure::ErasureService,
+    service: IdentityErasureService,
 ) -> Result<(), RegistrationError> {
     readiness.register_fn_default("identity_provider", move || {
         let service = service.clone();
@@ -509,13 +513,7 @@ pub fn identity_erasure(
     pool: sqlx::PgPool,
     auth: &AuthConfig,
     environment: baukit_config::Environment,
-) -> Result<
-    (
-        baukit_erasure::ErasureService,
-        baukit_erasure::IdentityDeletionHandler,
-    ),
-    Box<dyn std::error::Error>,
-> {
+) -> Result<(IdentityErasureService, IdentityDeletionHandler), Box<dyn std::error::Error>> {
     let local = environment == baukit_config::Environment::Local;
     let secret = |value: &Option<baukit_config::Secret<String>>, default: &str| {
         value
@@ -540,7 +538,7 @@ pub fn identity_erasure(
             allow_local_http: local,
         })
     };
-    let (provider, deleter): (&str, Arc<dyn baukit_erasure::IdentityAccountDeleter>) =
+    let (provider, deleter): (&str, Arc<dyn baukit_erasure::DynIdentityAccountDeleter>) =
         match auth.provider {
             AuthProvider::Oidc => (
                 "keycloak",

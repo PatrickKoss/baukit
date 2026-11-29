@@ -9,7 +9,8 @@ use postgres_fixture::{Product, count, database, fixture};
 
 use baukit_erasure::{
     ErasureError, ErasurePreflight, ErasureService, ErasureState, IdentityDeletionError,
-    IdentityDeletionHandler, IdentityRetention, PostgresErasureStore, reject_fenced_subject,
+    IdentityDeletionHandler, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
+    reject_fenced_subject,
 };
 use baukit_jobs::{JobStore, PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
@@ -38,7 +39,10 @@ async fn preflight_proceeds_with_read_only_connections_and_no_subject_lock()
         read_only_pool.clone(),
         baukit_config::Secret::new("test-key-with-at-least-32-bytes-of-entropy".into()),
     )?;
-    let service = ErasureService::new(read_only_store, IdentityRetention::Retain)?;
+    let service = ErasureService::new(
+        read_only_store,
+        IdentityRetention::<NoAccountDeleter>::Retain,
+    )?;
     let mut transaction = pool.begin().await?;
     store.guard_subject(&mut transaction, "alice", None).await?;
     assert_eq!(
@@ -104,7 +108,8 @@ async fn preflight_replays_each_stored_outcome_before_checking_the_fence()
 async fn preflight_conflict_precedes_receipt_decoding_and_the_subject_fence()
 -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let alice = service
         .erase("alice", None, "preflight-alice-01", &Product)
         .await?;
@@ -132,7 +137,7 @@ async fn preflight_conflict_precedes_receipt_decoding_and_the_subject_fence()
 #[ignore = "requires Docker PostgreSQL"]
 async fn erase_rechecks_replay_and_fence_after_preflight_proceeds() -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store, IdentityRetention::Retain)?;
+    let service = ErasureService::new(store, IdentityRetention::<NoAccountDeleter>::Retain)?;
     for key in ["preflight-race-key-01", "preflight-race-key-02"] {
         assert_eq!(
             service.preflight("alice", None, key).await?,
@@ -164,7 +169,8 @@ async fn erase_rechecks_replay_and_fence_after_preflight_proceeds() -> Result<()
 async fn retained_identity_completes_replays_and_fences_without_a_job() -> Result<(), Box<dyn Error>>
 {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let first = service
         .erase("alice", None, "retain-replay-key-01", &Product)
         .await?;
@@ -234,7 +240,8 @@ async fn retained_identity_completes_replays_and_fences_without_a_job() -> Resul
 async fn retained_identity_completion_failure_rolls_back_product_receipt_and_fence()
 -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     sqlx::raw_sql("CREATE FUNCTION reject_completion() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected completion failure'; END; $$; CREATE TRIGGER reject_completion BEFORE UPDATE ON erasure_operations FOR EACH ROW EXECUTE FUNCTION reject_completion();").execute(&pool).await?;
     assert!(matches!(
         service
@@ -255,7 +262,7 @@ async fn retained_identity_completion_failure_rolls_back_product_receipt_and_fen
 async fn retained_identity_validates_keys_and_subject_before_erasure() -> Result<(), Box<dyn Error>>
 {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store, IdentityRetention::Retain)?;
+    let service = ErasureService::new(store, IdentityRetention::<NoAccountDeleter>::Retain)?;
     for key in [
         "short".to_owned(),
         "a".repeat(129),
@@ -285,7 +292,7 @@ async fn retained_identity_validates_keys_and_subject_before_erasure() -> Result
 async fn retained_identity_concurrent_same_key_returns_the_same_completed_receipt()
 -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store, IdentityRetention::Retain)?;
+    let service = ErasureService::new(store, IdentityRetention::<NoAccountDeleter>::Retain)?;
     let barrier = Arc::new(tokio::sync::Barrier::new(9));
     let mut tasks = Vec::new();
     for _ in 0..8 {
@@ -645,7 +652,8 @@ async fn assert_session_checks(
     rejected: bool,
 ) -> Result<(), Box<dyn Error>> {
     assert_eq!(store.is_fenced(subject, authenticated_at).await?, rejected);
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let result = service
         .preflight(subject, authenticated_at, "preflight-fence-key-01")
         .await;
@@ -724,7 +732,8 @@ async fn all_fence_checks_require_a_later_login_and_every_operation_completed()
 async fn reonboarding_can_erase_again_and_old_keys_keep_their_receipts()
 -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let first = service
         .erase("alice", None, "first-erasure-key-01", &Product)
         .await?;
@@ -797,7 +806,8 @@ async fn reonboarding_can_erase_again_and_old_keys_keep_their_receipts()
 async fn clerk_sessions_pass_the_fence_only_with_a_sign_in_time_after_it()
 -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = database().await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service =
+        ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?;
     let operation = service
         .erase("alice", None, "clerk-fence-key-01", &Product)
         .await?;

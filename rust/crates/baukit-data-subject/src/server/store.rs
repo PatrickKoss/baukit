@@ -10,8 +10,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{
-    DataSubjectConfig, DataSubjectError, DataSubjectProduct, ERASURE_JOB_TYPE, EXPORT_JOB_TYPE,
-    FINALIZATION_JOB_TYPE, MAX_PURGE_BATCH_SIZE, config::SharedConfig,
+    DataSubjectConfig, DataSubjectError, DataSubjectExportProduct, DataSubjectProduct,
+    ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE, MAX_PURGE_BATCH_SIZE, NoExport,
+    config::SharedConfig,
 };
 use crate::{
     DiscoveryDocument, NormalizedRequest, OperationError, OperationKind, OperationResource,
@@ -19,20 +20,30 @@ use crate::{
 };
 
 /// PostgreSQL operation storage. Products apply the published migration first.
-#[derive(Clone)]
-pub struct PostgresDataSubjectStore {
+///
+/// `D` and `X` are the deleter and export product of its [`DataSubjectConfig`].
+pub struct PostgresDataSubjectStore<D, X = NoExport> {
     pub(super) pool: PgPool,
-    pub(super) config: SharedConfig,
+    pub(super) config: SharedConfig<D, X>,
 }
 
-impl PostgresDataSubjectStore {
+impl<D, X> Clone for PostgresDataSubjectStore<D, X> {
+    fn clone(&self) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            config: Arc::clone(&self.config),
+        }
+    }
+}
+
+impl<D, X> PostgresDataSubjectStore<D, X> {
     /// Validates all configuration before accepting work.
     /// The erasure service must use the same PostgreSQL database as this pool.
     ///
     /// # Errors
     ///
     /// [`DataSubjectError::Configuration`] when `config` fails validation.
-    pub fn new(pool: PgPool, config: DataSubjectConfig) -> Result<Self, DataSubjectError> {
+    pub fn new(pool: PgPool, config: DataSubjectConfig<D, X>) -> Result<Self, DataSubjectError> {
         config.validate()?;
         Ok(Self {
             pool,
@@ -76,7 +87,7 @@ impl PostgresDataSubjectStore {
         client_id: &str,
         key: &str,
         request: &NormalizedRequest,
-        product: &dyn DataSubjectProduct,
+        product: &impl DataSubjectProduct,
     ) -> Result<OperationResource, DataSubjectError> {
         self.start(client_id, key, request, product, OperationKind::Erasure)
             .await
@@ -94,7 +105,10 @@ impl PostgresDataSubjectStore {
         client_id: &str,
         key: &str,
         request: &NormalizedRequest,
-    ) -> Result<OperationResource, DataSubjectError> {
+    ) -> Result<OperationResource, DataSubjectError>
+    where
+        X: DataSubjectExportProduct,
+    {
         let product = self
             .config
             .export_product
@@ -115,7 +129,7 @@ impl PostgresDataSubjectStore {
         client_id: &str,
         key: &str,
         request: &NormalizedRequest,
-        product: &dyn DataSubjectProduct,
+        product: &impl DataSubjectProduct,
         kind: OperationKind,
     ) -> Result<OperationResource, DataSubjectError> {
         let (kind, job_type) = match kind {

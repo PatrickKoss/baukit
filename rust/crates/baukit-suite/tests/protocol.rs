@@ -2363,36 +2363,31 @@ struct ProductDeletion {
     expected_calls: usize,
 }
 impl baukit_erasure::ProductErasure for ProductDeletion {
-    fn erase<'a>(
-        &'a self,
-        connection: &'a mut sqlx::PgConnection,
-        subject: &'a str,
-    ) -> baukit_erasure::ErasureFuture<'a, Result<(), sqlx::Error>> {
-        Box::pin(async move {
-            assert_eq!(self.peer.calls(), self.expected_calls);
-            let owner = Uuid::parse_str(subject)
-                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-            let suite_rows: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM suite_links WHERE user_id=$1")
-                    .bind(owner)
-                    .fetch_one(&mut *connection)
-                    .await?;
-            assert_eq!(suite_rows, 0);
-            sqlx::query("DELETE FROM users WHERE id=$1")
+    async fn erase(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        subject: &str,
+    ) -> Result<(), sqlx::Error> {
+        assert_eq!(self.peer.calls(), self.expected_calls);
+        let owner =
+            Uuid::parse_str(subject).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        let suite_rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM suite_links WHERE user_id=$1")
                 .bind(owner)
-                .execute(connection)
+                .fetch_one(&mut *connection)
                 .await?;
-            Ok(())
-        })
+        assert_eq!(suite_rows, 0);
+        sqlx::query("DELETE FROM users WHERE id=$1")
+            .bind(owner)
+            .execute(connection)
+            .await?;
+        Ok(())
     }
 }
 struct IdentityDeletion;
 impl baukit_erasure::IdentityAccountDeleter for IdentityDeletion {
-    fn delete_account<'a>(
-        &'a self,
-        _: &'a str,
-    ) -> baukit_erasure::ErasureFuture<'a, Result<(), baukit_erasure::IdentityDeletionError>> {
-        Box::pin(async { Ok(()) })
+    async fn delete_account(&self, _: &str) -> Result<(), baukit_erasure::IdentityDeletionError> {
+        Ok(())
     }
 }
 #[tokio::test]
@@ -2511,7 +2506,9 @@ async fn use_single_connection_with_erasure_schema(db: &mut common::TestDatabase
     Ok(())
 }
 
-async fn check_suite_erasure(identity_retention: baukit_erasure::IdentityRetention) -> TestResult {
+async fn check_suite_erasure(
+    identity_retention: baukit_erasure::IdentityRetention<Arc<IdentityDeletion>>,
+) -> TestResult {
     use baukit_suite::services::erase_with_suite;
     let mut db = common::postgres_database().await?;
     use_single_connection_with_erasure_schema(&mut db).await?;

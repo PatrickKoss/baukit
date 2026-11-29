@@ -1,7 +1,7 @@
 use crate::FakeIdentityAccountDeleter;
-use baukit_erasure::{ErasureFuture, IdentityDeletionError};
+use baukit_erasure::IdentityDeletionError;
 use serde_json::Value;
-use std::{error::Error, sync::Arc};
+use std::{error::Error, future::Future, sync::Arc};
 use uuid::Uuid;
 
 /// Counts and fence state from the product's actual persistence adapter.
@@ -72,20 +72,20 @@ pub trait IdentityErasureAdapter {
         &'a mut self,
         subject: &'a str,
         fake: Arc<FakeIdentityAccountDeleter>,
-    ) -> ErasureFuture<'a, Result<(), Self::Error>>;
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'a;
     /// Sends `request` as `subject` through the product's real authenticated router.
     fn request<'a>(
         &'a self,
         subject: &'a str,
         request: IdentityErasureRequest<'a>,
-    ) -> ErasureFuture<'a, Result<IdentityErasureResponse, Self::Error>>;
+    ) -> impl Future<Output = Result<IdentityErasureResponse, Self::Error>> + Send + 'a;
     /// Executes the registered worker until the identity operation completes.
-    fn run_worker(&self) -> ErasureFuture<'_, Result<(), Self::Error>>;
+    fn run_worker(&self) -> impl Future<Output = Result<(), Self::Error>> + Send;
     /// Counts the product inventory, identity jobs, and every raw-subject location.
     fn snapshot<'a>(
         &'a self,
         subject: &'a str,
-    ) -> ErasureFuture<'a, Result<IdentityErasureSnapshot, Self::Error>>;
+    ) -> impl Future<Output = Result<IdentityErasureSnapshot, Self::Error>> + Send + 'a;
 }
 struct Client<'a, A> {
     adapter: &'a A,

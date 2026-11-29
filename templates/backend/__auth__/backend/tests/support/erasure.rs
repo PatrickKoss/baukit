@@ -33,7 +33,8 @@ pub async fn erasure_fixture() -> Result<ErasureFixture, Box<dyn Error>> {
             service: ErasureService::new(
                 store,
                 IdentityRetention::Delete {
-                    deleter: Arc::new(FakeIdentityAccountDeleter::default()),
+                    deleter: Arc::new(FakeIdentityAccountDeleter::default())
+                        as Arc<dyn baukit_erasure::DynIdentityAccountDeleter>,
                     provider_id: "keycloak".into(),
                     inline_timeout: Duration::from_secs(1),
                     max_attempts: 3,

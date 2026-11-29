@@ -1,4 +1,4 @@
-use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
+use std::{error::Error, future::Future, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -8,8 +8,8 @@ use axum::{
 use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
 use baukit_config::{Environment, HttpConfig, Secret};
 use baukit_erasure::{
-    ErasureFuture, ErasureService, ErasureState, IdentityDeletionHandler, IdentityRetention,
-    PostgresErasureStore,
+    DynIdentityAccountDeleter, ErasureService, ErasureState, IdentityDeletionHandler,
+    IdentityRetention, PostgresErasureStore,
 };
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
@@ -37,10 +37,10 @@ use {{ context.app_crate }}_services::UserService;
 const AUDIENCE: &str = "{{ context.app_name }}-backend";
 type TestError = Box<dyn Error + Send + Sync>;
 
-fn adapter_result<'a, T: Send + 'a>(
-    future: impl std::future::Future<Output = Result<T, TestError>> + Send + 'a,
-) -> ErasureFuture<'a, Result<T, std::io::Error>> {
-    Box::pin(async move { future.await.map_err(std::io::Error::other) })
+async fn adapter_result<T>(
+    future: impl Future<Output = Result<T, TestError>>,
+) -> Result<T, std::io::Error> {
+    future.await.map_err(std::io::Error::other)
 }
 
 struct EndpointAdapter {
@@ -48,7 +48,7 @@ struct EndpointAdapter {
     issuer: MockOidcServer,
     store: PostgresErasureStore,
     app: Option<Router>,
-    handler: Option<IdentityDeletionHandler>,
+    handler: Option<IdentityDeletionHandler<Arc<FakeIdentityAccountDeleter>>>,
     subject: String,
     prefix: &'static str,
 }
@@ -110,7 +110,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
         &'a mut self,
         subject: &'a str,
         fake: Arc<FakeIdentityAccountDeleter>,
-    ) -> ErasureFuture<'a, Result<(), Self::Error>> {
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'a {
         adapter_result(async move {
             let users = UserService::new(Arc::new(PostgresUserRepository::new(
                 self.pool.clone(),
@@ -122,7 +122,8 @@ impl IdentityErasureAdapter for EndpointAdapter {
             let service = ErasureService::new(
                 self.store.clone(),
                 IdentityRetention::Delete {
-                    deleter: Arc::<FakeIdentityAccountDeleter>::clone(&fake),
+                    deleter: Arc::<FakeIdentityAccountDeleter>::clone(&fake)
+                        as Arc<dyn DynIdentityAccountDeleter>,
                     provider_id: "keycloak".into(),
                     inline_timeout: Duration::from_secs(1),
                     max_attempts: 3,
@@ -161,7 +162,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
         &'a self,
         subject: &'a str,
         request: IdentityErasureRequest<'a>,
-    ) -> ErasureFuture<'a, Result<IdentityErasureResponse, Self::Error>> {
+    ) -> impl Future<Output = Result<IdentityErasureResponse, Self::Error>> + Send + 'a {
         adapter_result(self.send(
             subject,
             request.method,
@@ -172,7 +173,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
     fn snapshot<'a>(
         &'a self,
         subject: &'a str,
-    ) -> ErasureFuture<'a, Result<IdentityErasureSnapshot, Self::Error>> {
+    ) -> impl Future<Output = Result<IdentityErasureSnapshot, Self::Error>> + Send + 'a {
         adapter_result(async move {
             let (product_rows, identity_jobs): (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM user_identities WHERE subject = $1), (SELECT count(*) FROM job_outbox WHERE payload->>'subject' = $1)")
                 .bind(subject).fetch_one(&self.pool).await?;
@@ -185,7 +186,7 @@ impl IdentityErasureAdapter for EndpointAdapter {
             })
         })
     }
-    fn run_worker(&self) -> ErasureFuture<'_, Result<(), Self::Error>> {
+    fn run_worker(&self) -> impl Future<Output = Result<(), Self::Error>> + Send {
         adapter_result(async move {
             let operation: Uuid =
                 sqlx::query_scalar("SELECT id FROM erasure_operations WHERE subject_hash = $1")
@@ -420,7 +421,10 @@ async fn retaining_adapter()
     )?;
     let issuer = MockOidcServer::start().await?;
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
-    let service = ErasureService::new(store.clone(), IdentityRetention::Retain)?;
+    let service = ErasureService::new(
+        store.clone(),
+        IdentityRetention::<Arc<dyn DynIdentityAccountDeleter>>::Retain,
+    )?;
     let app = router(
         ApiState {
             items: ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone()))),

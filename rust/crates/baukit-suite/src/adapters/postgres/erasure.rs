@@ -4,7 +4,7 @@ use crate::{
     ports::{SuiteErasureLinks, SuiteStoreError},
 };
 use async_trait::async_trait;
-use baukit_erasure::{ErasureFuture, ProductErasure};
+use baukit_erasure::{DynProductErasure, ProductErasure};
 use sqlx::PgConnection;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -32,14 +32,14 @@ pub trait SuiteErasureOwnerLookup: Send + Sync {
 pub struct PostgresSuiteErasure {
     store: PostgresSuiteLinkStore,
     owners: Arc<dyn SuiteErasureOwnerLookup>,
-    product: Arc<dyn ProductErasure>,
+    product: Arc<dyn DynProductErasure>,
 }
 impl PostgresSuiteErasure {
     /// Wraps the product's deletion implementation.
     pub fn new(
         store: PostgresSuiteLinkStore,
         owners: Arc<dyn SuiteErasureOwnerLookup>,
-        product: Arc<dyn ProductErasure>,
+        product: Arc<dyn DynProductErasure>,
     ) -> Self {
         Self {
             store,
@@ -49,27 +49,21 @@ impl PostgresSuiteErasure {
     }
 }
 impl ProductErasure for PostgresSuiteErasure {
-    fn erase<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), sqlx::Error>> {
-        Box::pin(async move {
-            if let Some(owner) = self
-                .owners
-                .owner_in_transaction(connection, subject)
-                .await?
-            {
-                super::lock_owner(connection, owner)
-                    .await
-                    .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-                self.owners
-                    .lock_owner_in_transaction(connection, owner)
-                    .await?;
-                self.store.erase_owner(connection, owner).await?;
-            }
-            self.product.erase(connection, subject).await
-        })
+    async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
+        if let Some(owner) = self
+            .owners
+            .owner_in_transaction(connection, subject)
+            .await?
+        {
+            super::lock_owner(connection, owner)
+                .await
+                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            self.owners
+                .lock_owner_in_transaction(connection, owner)
+                .await?;
+            self.store.erase_owner(connection, owner).await?;
+        }
+        self.product.erase(connection, subject).await
     }
 }
 #[async_trait]

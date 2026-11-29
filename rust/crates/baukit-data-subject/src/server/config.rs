@@ -9,10 +9,13 @@ use crate::{
     ReceiptKeyStatus, ReceiptSigner, ReceiptVerifier, Scopes, Service,
 };
 
-use super::DataSubjectExportProduct;
+use super::{DataSubjectExportProduct, NoExport};
 
 /// Explicit product configuration. Secrets have no debug representation here.
-pub struct DataSubjectConfig {
+///
+/// `D` is the erasure service's identity deleter and `X` the export product, [`NoExport`]
+/// until [`Self::with_export`] sets one.
+pub struct DataSubjectConfig<D, X = NoExport> {
     /// Service identity signed into every receipt.
     pub service: Service,
     /// OAuth client IDs allowed to use authenticated routes.
@@ -27,7 +30,7 @@ pub struct DataSubjectConfig {
     pub previous_receipt_keys: Vec<ReceiptKey>,
     /// Stable secret with at least 32 bytes for domain-separated request hashes.
     pub hash_key: Secret<String>,
-    pub(super) export_product: Option<Arc<dyn DataSubjectExportProduct>>,
+    pub(super) export_product: Option<Arc<X>>,
     /// Export part retention after completion, default seven days.
     pub export_retention: SignedDuration,
     /// Operation and receipt retention, default 400 days.
@@ -37,10 +40,10 @@ pub struct DataSubjectConfig {
     /// Wait for identity deletion after local erasure, default 24 hours, at most 30 days.
     pub identity_deletion_timeout: SignedDuration,
     /// Product fence store and explicit identity retention policy, using the same database.
-    pub erasure: ErasureService,
+    pub erasure: ErasureService<D>,
 }
 
-impl DataSubjectConfig {
+impl<D> DataSubjectConfig<D> {
     /// Starts with default limits, 400-day retention and five job attempts.
     pub fn new(
         service: Service,
@@ -48,7 +51,7 @@ impl DataSubjectConfig {
         identifier_types: Vec<IdentifierType>,
         signer: ReceiptSigner,
         hash_key: Secret<String>,
-        erasure: ErasureService,
+        erasure: ErasureService<D>,
     ) -> Self {
         Self {
             service,
@@ -66,12 +69,30 @@ impl DataSubjectConfig {
             erasure,
         }
     }
+}
 
+impl<D, X> DataSubjectConfig<D, X> {
     /// Enables export discovery and routes using a product that implements the export port.
     #[must_use]
-    pub fn with_export(mut self, product: Arc<dyn DataSubjectExportProduct>) -> Self {
-        self.export_product = Some(product);
-        self
+    pub fn with_export<E: DataSubjectExportProduct>(
+        self,
+        product: Arc<E>,
+    ) -> DataSubjectConfig<D, E> {
+        DataSubjectConfig {
+            service: self.service,
+            allowed_client_ids: self.allowed_client_ids,
+            identifier_types: self.identifier_types,
+            limits: self.limits,
+            signer: self.signer,
+            previous_receipt_keys: self.previous_receipt_keys,
+            hash_key: self.hash_key,
+            export_product: Some(product),
+            export_retention: self.export_retention,
+            operation_retention: self.operation_retention,
+            max_attempts: self.max_attempts,
+            identity_deletion_timeout: self.identity_deletion_timeout,
+            erasure: self.erasure,
+        }
     }
 
     pub(super) fn validate(&self) -> Result<(), DataSubjectError> {
@@ -184,4 +205,4 @@ impl From<serde_json::Error> for DataSubjectError {
     }
 }
 
-pub(super) type SharedConfig = Arc<DataSubjectConfig>;
+pub(super) type SharedConfig<D, X> = Arc<DataSubjectConfig<D, X>>;

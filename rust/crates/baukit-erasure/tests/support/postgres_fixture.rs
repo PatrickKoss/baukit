@@ -17,7 +17,7 @@ pub async fn fixture() -> Result<
         PgPool,
         PostgresErasureStore,
         Arc<FakeIdentityAccountDeleter>,
-        ErasureService,
+        ErasureService<Arc<FakeIdentityAccountDeleter>>,
     ),
     Box<dyn Error>,
 > {

@@ -35,14 +35,18 @@ impl SuiteErasureNotifier for SuiteErasureNotificationService {
 ///
 /// The errors of [`baukit_erasure::ErasureService::preflight`] and
 /// [`baukit_erasure::ErasureService::erase`], unchanged.
-pub async fn erase_with_suite(
-    service: &baukit_erasure::ErasureService,
+pub async fn erase_with_suite<D, P>(
+    service: &baukit_erasure::ErasureService<D>,
     notifier: &dyn SuiteErasureNotifier,
     subject: &str,
     authenticated_at: Option<jiff::Timestamp>,
     key: &str,
-    product: &dyn baukit_erasure::ProductErasure,
-) -> Result<baukit_erasure::ErasureOutcome, baukit_erasure::ErasureError> {
+    product: &P,
+) -> Result<baukit_erasure::ErasureOutcome, baukit_erasure::ErasureError>
+where
+    D: baukit_erasure::IdentityAccountDeleter,
+    P: baukit_erasure::ProductErasure + ?Sized,
+{
     if let baukit_erasure::ErasurePreflight::Replay(outcome) =
         service.preflight(subject, authenticated_at, key).await?
     {

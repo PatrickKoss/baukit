@@ -1,7 +1,5 @@
 use crate::kernel::{ReplayDecision, replay_decision};
-use crate::{
-    ErasureFuture, IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError,
-};
+use crate::{IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError};
 use aws_lc_rs::hmac;
 use axum::{
     http::StatusCode,
@@ -15,7 +13,7 @@ use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 /// Time past the inline timeout before a worker may claim the identity job.
@@ -148,13 +146,44 @@ impl IntoResponse for ErasureError {
 ///
 /// Delete every owned database resource, API token, and owned job here. Do not
 /// contact external systems or commit the provided connection.
-pub trait ProductErasure: Send + Sync {
+pub trait ProductErasure: Send + Sync + 'static {
     /// Deletes the resource graph for one authenticated subject.
     fn erase<'a>(
         &'a self,
         connection: &'a mut PgConnection,
         subject: &'a str,
-    ) -> ErasureFuture<'a, Result<(), sqlx::Error>>;
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a;
+}
+
+/// Object-safe form of [`ProductErasure`] for a holder that stores
+/// `Arc<dyn DynProductErasure>`. Every product erasure implements it.
+pub trait DynProductErasure: Send + Sync + 'static {
+    /// Boxed [`ProductErasure::erase`].
+    fn erase_boxed<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+}
+
+impl<T: ProductErasure> DynProductErasure for T {
+    fn erase_boxed<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        subject: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>> {
+        Box::pin(self.erase(connection, subject))
+    }
+}
+
+impl ProductErasure for dyn DynProductErasure {
+    fn erase<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        subject: &'a str,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a {
+        self.erase_boxed(connection, subject)
+    }
 }
 /// PostgreSQL receipt and fence store. Products apply the reference migration.
 #[derive(Clone)]
@@ -438,12 +467,14 @@ pub async fn reject_fenced_subject(
     }
 }
 /// Whether product erasure also deletes the identity provider account.
+///
+/// `D` is the [`IdentityAccountDeleter`]; Retain mode names [`crate::NoAccountDeleter`].
 #[derive(Clone)]
-pub enum IdentityRetention {
+pub enum IdentityRetention<D> {
     /// Deletes the provider account through a durable job and bounded inline attempt.
     Delete {
         /// Provider-neutral account deletion implementation.
-        deleter: Arc<dyn IdentityAccountDeleter>,
+        deleter: D,
         /// Provider id matching the registered worker handler.
         provider_id: String,
         /// Whole-provider-call budget, including token acquisition.
@@ -458,11 +489,11 @@ pub enum IdentityRetention {
 }
 /// Coordinates product erasure and the chosen identity retention mode.
 #[derive(Clone)]
-pub struct ErasureService {
+pub struct ErasureService<D> {
     store: PostgresErasureStore,
-    identity_retention: IdentityRetention,
+    identity_retention: IdentityRetention<D>,
 }
-impl ErasureService {
+impl<D: IdentityAccountDeleter> ErasureService<D> {
     /// Builds a service with an explicit identity retention mode.
     /// Delete mode requires a nonempty provider id, nonzero timeout and attempts.
     ///
@@ -472,7 +503,7 @@ impl ErasureService {
     /// timeout, or zero max attempts.
     pub fn new(
         store: PostgresErasureStore,
-        identity_retention: IdentityRetention,
+        identity_retention: IdentityRetention<D>,
     ) -> Result<Self, ErasureError> {
         if let IdentityRetention::Delete {
             provider_id,
@@ -500,10 +531,19 @@ impl ErasureService {
     ///
     /// The deleter's [`IdentityDeletionError`] when its endpoint does not answer like the
     /// provider. Retain mode always succeeds.
-    pub async fn probe_identity_provider(&self) -> Result<(), IdentityDeletionError> {
-        match &self.identity_retention {
-            IdentityRetention::Delete { deleter, .. } => deleter.probe().await,
-            IdentityRetention::Retain => Ok(()),
+    /// The returned future is `Send` for every deleter, including `Arc<dyn DynIdentityAccountDeleter>`.
+    pub fn probe_identity_provider(
+        &self,
+    ) -> impl Future<Output = Result<(), IdentityDeletionError>> + Send + '_ {
+        let deleter = match &self.identity_retention {
+            IdentityRetention::Delete { deleter, .. } => Some(deleter),
+            IdentityRetention::Retain => None,
+        };
+        async move {
+            match deleter {
+                Some(deleter) => deleter.probe().await,
+                None => Ok(()),
+            }
         }
     }
     /// Fences an operator-selected subject inside the caller's transaction.
@@ -599,89 +639,87 @@ impl ErasureService {
     /// The errors of [`Self::preflight`], [`ErasureError::Database`] when product deletion or the
     /// commit fails, and [`ErasureError::Jobs`] when queueing identity deletion fails. A failed
     /// inline provider call is logged and returns the pending outcome.
-    pub async fn erase(
-        &self,
-        subject: &str,
+    /// The returned future is `Send` for every deleter, including `Arc<dyn DynIdentityAccountDeleter>`.
+    pub fn erase<'a, P: ProductErasure + ?Sized>(
+        &'a self,
+        subject: &'a str,
         authenticated_at: Option<Timestamp>,
-        key: &str,
-        product: &dyn ProductErasure,
-    ) -> Result<ErasureOutcome, ErasureError> {
-        validate_request(subject, key)?;
-        let key_hashes = self.store.hashes(KEY_DOMAIN, key);
-        let key_hash = self.store.hash(KEY_DOMAIN, key);
-        let subject_hash = self.store.subject_hash(subject);
-        let mut transaction = self.store.pool.begin().await?;
-        lock_all(&mut transaction, &key_hashes).await?;
-        let previous: Option<(Vec<u8>, Value)> = sqlx::query_as(
-            "SELECT subject_hash, response FROM erasure_operations WHERE key_hash = ANY($1)",
-        )
-        .bind(&key_hashes)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if let Some(outcome) = replay_outcome(&self.store.subject_hashes(subject), previous)? {
-            return Ok(outcome);
-        }
-        self.store
-            .guard_subject(&mut transaction, subject, authenticated_at)
+        key: &'a str,
+        product: &'a P,
+    ) -> impl Future<Output = Result<ErasureOutcome, ErasureError>> + Send + 'a {
+        let request = validate_request(subject, key);
+        async move {
+            request?;
+            let key_hashes = self.store.hashes(KEY_DOMAIN, key);
+            let key_hash = self.store.hash(KEY_DOMAIN, key);
+            let subject_hash = self.store.subject_hash(subject);
+            let mut transaction = self.store.pool.begin().await?;
+            lock_all(&mut transaction, &key_hashes).await?;
+            let previous: Option<(Vec<u8>, Value)> = sqlx::query_as(
+                "SELECT subject_hash, response FROM erasure_operations WHERE key_hash = ANY($1)",
+            )
+            .bind(&key_hashes)
+            .fetch_optional(&mut *transaction)
             .await?;
-        product.erase(&mut transaction, subject).await?;
-        let outcome = ErasureOutcome {
-            status: ErasureState::Pending,
-            operation_id: Uuid::now_v7(),
-            completed_at: None,
-        };
-        sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response) VALUES ($1, $2, $3, 'pending', $4)")
+            if let Some(outcome) = replay_outcome(&self.store.subject_hashes(subject), previous)? {
+                return Ok(outcome);
+            }
+            self.store
+                .guard_subject(&mut transaction, subject, authenticated_at)
+                .await?;
+            product.erase(&mut transaction, subject).await?;
+            let outcome = ErasureOutcome {
+                status: ErasureState::Pending,
+                operation_id: Uuid::now_v7(),
+                completed_at: None,
+            };
+            sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response) VALUES ($1, $2, $3, 'pending', $4)")
             .bind(outcome.operation_id).bind(&subject_hash).bind(key_hash).bind(serde_json::to_value(&outcome)?)
             .execute(&mut *transaction).await?;
-        sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, now()) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = now()")
+            sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, now()) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = now()")
             .bind(subject_hash)
             .execute(&mut *transaction)
             .await?;
-        let IdentityRetention::Delete {
-            deleter,
-            provider_id,
-            inline_timeout,
-            max_attempts,
-        } = &self.identity_retention
-        else {
-            let completed = self
-                .store
-                .complete(&mut transaction, outcome.operation_id)
-                .await?;
+            let IdentityRetention::Delete {
+                deleter,
+                provider_id,
+                inline_timeout,
+                max_attempts,
+            } = &self.identity_retention
+            else {
+                let completed = self
+                    .store
+                    .complete(&mut transaction, outcome.operation_id)
+                    .await?;
+                transaction.commit().await?;
+                return Ok(completed);
+            };
+            let payload = serde_json::json!({"subject": subject, "providerId": provider_id, "operationId": outcome.operation_id});
+            let job = PostgresJobStore::new(self.store.pool.clone())
+                .enqueue_in_transaction(
+                    &mut transaction,
+                    NewJob::new(IDENTITY_DELETE_JOB_TYPE, payload, *max_attempts)
+                        .idempotency_key(outcome.operation_id.to_string())
+                        .run_after(reservation_end(*inline_timeout)?),
+                )
+                .await?
+                .job;
             transaction.commit().await?;
-            return Ok(completed);
-        };
-        let payload = serde_json::json!({"subject": subject, "providerId": provider_id, "operationId": outcome.operation_id});
-        let job = PostgresJobStore::new(self.store.pool.clone())
-            .enqueue_in_transaction(
-                &mut transaction,
-                NewJob::new(IDENTITY_DELETE_JOB_TYPE, payload, *max_attempts)
-                    .idempotency_key(outcome.operation_id.to_string())
-                    .run_after(reservation_end(*inline_timeout)?),
-            )
-            .await?
-            .job;
-        transaction.commit().await?;
-        match self
-            .inline(
-                subject,
-                job.id,
-                outcome.clone(),
-                deleter.as_ref(),
-                *inline_timeout,
-            )
-            .await
-        {
-            Ok(outcome) => Ok(outcome),
-            // Acceptance is already durable. The worker also reconciles a provider
-            // success whose receipt update failed.
-            Err(error) => {
-                tracing::warn!(
-                    operation_id = %outcome.operation_id,
-                    error_class = error.class(),
-                    "inline erasure reconciliation failed",
-                );
-                Ok(outcome)
+            match self
+                .inline(subject, job.id, outcome.clone(), deleter, *inline_timeout)
+                .await
+            {
+                Ok(outcome) => Ok(outcome),
+                // Acceptance is already durable. The worker also reconciles a provider
+                // success whose receipt update failed.
+                Err(error) => {
+                    tracing::warn!(
+                        operation_id = %outcome.operation_id,
+                        error_class = error.class(),
+                        "inline erasure reconciliation failed",
+                    );
+                    Ok(outcome)
+                }
             }
         }
     }
@@ -690,7 +728,7 @@ impl ErasureService {
         subject: &str,
         job_id: Uuid,
         outcome: ErasureOutcome,
-        deleter: &dyn IdentityAccountDeleter,
+        deleter: &D,
         inline_timeout: Duration,
     ) -> Result<ErasureOutcome, ErasureError> {
         let error_class =

@@ -1,5 +1,5 @@
 #![cfg(test)]
-use baukit_erasure::{ErasureFuture, IdentityAccountDeleter, IdentityDeletionError};
+use baukit_erasure::{IdentityAccountDeleter, IdentityDeletionError};
 use baukit_test::{
     FakeIdentityAccountDeleter, IdentityErasureAdapter, IdentityErasureRequest,
     IdentityErasureResponse, IdentityErasureRoutes, IdentityErasureSnapshot,
@@ -96,68 +96,58 @@ impl FakeProduct {
 fn response(status: u16, body: Value) -> IdentityErasureResponse {
     IdentityErasureResponse { status, body }
 }
-fn ready<'a, T: Send + 'a>(value: T) -> ErasureFuture<'a, Result<T, std::io::Error>> {
-    Box::pin(async move { Ok(value) })
-}
 
 impl IdentityErasureAdapter for FakeProduct {
     type Error = std::io::Error;
-    fn seed<'a>(
-        &'a mut self,
-        subject: &'a str,
+    async fn seed(
+        &mut self,
+        subject: &str,
         fake: Arc<FakeIdentityAccountDeleter>,
-    ) -> ErasureFuture<'a, Result<(), Self::Error>> {
+    ) -> Result<(), Self::Error> {
         self.deleter = Some(fake);
         *self.state() = Product {
             subject: subject.to_owned(),
             rows: 3,
             ..Product::default()
         };
-        ready(())
+        Ok(())
     }
-    fn request<'a>(
-        &'a self,
-        subject: &'a str,
-        request: IdentityErasureRequest<'a>,
-    ) -> ErasureFuture<'a, Result<IdentityErasureResponse, Self::Error>> {
-        Box::pin(async move {
-            self.requests
-                .lock()
-                .expect("requests")
-                .push(format!("{} {}", request.method, request.path));
-            let routes = &self.routes;
-            let operation = request
-                .path
-                .strip_prefix(routes.status_path.trim_end_matches("{operation}"));
-            let erases = request.method == routes.erase_method && request.path == routes.erase_path;
-            Ok(match (request.method, request.idempotency_key) {
-                (_, Some(key)) if erases => self.erase(subject, key).await,
-                ("GET", None) if request.path == routes.resolve_path => self.resolve(subject),
-                ("GET", None) if operation.is_some_and(|id| Uuid::parse_str(id).is_ok()) => {
-                    self.status(subject, operation.unwrap_or_default())
-                }
-                _ => response(404, json!({"error": {"code": "route_not_found"}})),
-            })
-        })
-    }
-    fn run_worker(&self) -> ErasureFuture<'_, Result<(), Self::Error>> {
-        Box::pin(async move {
-            let subject = self.state().subject.clone();
-            let deleter = self.deleter.clone().expect("seeded");
-            if deleter.delete_account(&subject).await == Err(IdentityDeletionError::Retryable) {
-                return Err(std::io::Error::other("identity deletion still failing"));
+    async fn request(
+        &self,
+        subject: &str,
+        request: IdentityErasureRequest<'_>,
+    ) -> Result<IdentityErasureResponse, Self::Error> {
+        self.requests
+            .lock()
+            .expect("requests")
+            .push(format!("{} {}", request.method, request.path));
+        let routes = &self.routes;
+        let operation = request
+            .path
+            .strip_prefix(routes.status_path.trim_end_matches("{operation}"));
+        let erases = request.method == routes.erase_method && request.path == routes.erase_path;
+        Ok(match (request.method, request.idempotency_key) {
+            (_, Some(key)) if erases => self.erase(subject, key).await,
+            ("GET", None) if request.path == routes.resolve_path => self.resolve(subject),
+            ("GET", None) if operation.is_some_and(|id| Uuid::parse_str(id).is_ok()) => {
+                self.status(subject, operation.unwrap_or_default())
             }
-            self.state().completed = true;
-            Ok(())
+            _ => response(404, json!({"error": {"code": "route_not_found"}})),
         })
     }
-    fn snapshot<'a>(
-        &'a self,
-        _subject: &'a str,
-    ) -> ErasureFuture<'a, Result<IdentityErasureSnapshot, Self::Error>> {
+    async fn run_worker(&self) -> Result<(), Self::Error> {
+        let subject = self.state().subject.clone();
+        let deleter = self.deleter.clone().expect("seeded");
+        if deleter.delete_account(&subject).await == Err(IdentityDeletionError::Retryable) {
+            return Err(std::io::Error::other("identity deletion still failing"));
+        }
+        self.state().completed = true;
+        Ok(())
+    }
+    async fn snapshot(&self, _subject: &str) -> Result<IdentityErasureSnapshot, Self::Error> {
         let product = self.state();
         let jobs = u64::from(product.fenced && !product.completed);
-        ready(IdentityErasureSnapshot {
+        Ok(IdentityErasureSnapshot {
             product_rows: product.rows,
             identity_jobs: jobs,
             raw_subject_rows: product.rows + jobs,

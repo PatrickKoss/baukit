@@ -73,21 +73,24 @@ use baukit_data_subject::{
     PostgresDataSubjectStore, ReceiptSigner, Service,
     authenticated_routes, discovery_routes,
 };
-use baukit_erasure::{ErasureService, IdentityRetention, PostgresErasureStore};
+use baukit_erasure::{ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore};
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use sqlx::PgPool;
 
-fn mount(
+type Store = PostgresDataSubjectStore<NoAccountDeleter>;
+type Handler<P> = DataSubjectHandler<P, NoAccountDeleter>;
+
+fn mount<P: DataSubjectProduct>(
     pool: PgPool,
     auth: AuthState,
-    product: Arc<dyn DataSubjectProduct>,
+    product: Arc<P>,
     signer: ReceiptSigner,
     hash_key: Secret<String>,
     fence_hash_key: Secret<String>,
-) -> Result<(Router, WorkerRunner<DataSubjectHandler>, PostgresDataSubjectStore), Box<dyn std::error::Error>> {
+) -> Result<(Router, WorkerRunner<Handler<P>>, Store), Box<dyn std::error::Error>> {
     let erasure = ErasureService::new(
         PostgresErasureStore::new(pool.clone(), fence_hash_key)?,
-        IdentityRetention::Retain,
+        IdentityRetention::<NoAccountDeleter>::Retain,
     )?;
     let config = DataSubjectConfig::new(
         Service { name: "billing".into(), version: "4.2.0".into() },
@@ -180,49 +183,50 @@ constructing the store:
 ```rust
 use std::sync::Arc;
 use baukit_data_subject::{
-    DataSubjectConfig, DataSubjectExportProduct, DataSubjectFuture, ExportCategory,
-    LocalSubject,
+    DataSubjectConfig, DataSubjectExportProduct, ExportCategory, LocalSubject,
 };
+use baukit_erasure::NoAccountDeleter;
 use sqlx::PgConnection;
 # use baukit_data_subject::{DataSubjectProduct, ErasureReport, NormalizedIdentifier};
 # struct BillingProduct;
 # impl DataSubjectProduct for BillingProduct {
-#     fn resolve<'a>(
-#         &'a self,
-#         _connection: &'a mut PgConnection,
-#         _identifiers: &'a [NormalizedIdentifier],
-#     ) -> DataSubjectFuture<'a, Result<Vec<LocalSubject>, sqlx::Error>> {
-#         Box::pin(async { Ok(Vec::new()) })
+#     async fn resolve(
+#         &self,
+#         _connection: &mut PgConnection,
+#         _identifiers: &[NormalizedIdentifier],
+#     ) -> Result<Vec<LocalSubject>, sqlx::Error> {
+#         Ok(Vec::new())
 #     }
-#     fn erase<'a>(
-#         &'a self,
-#         _connection: &'a mut PgConnection,
-#         _subject: &'a LocalSubject,
-#     ) -> DataSubjectFuture<'a, Result<ErasureReport, sqlx::Error>> {
-#         Box::pin(async { Ok(ErasureReport::default()) })
+#     async fn erase(
+#         &self,
+#         _connection: &mut PgConnection,
+#         _subject: &LocalSubject,
+#     ) -> Result<ErasureReport, sqlx::Error> {
+#         Ok(ErasureReport::default())
 #     }
 # }
 
 impl DataSubjectExportProduct for BillingProduct {
-    fn export<'a>(
-        &'a self,
-        connection: &'a mut PgConnection,
-        subject: &'a LocalSubject,
-    ) -> DataSubjectFuture<'a, Result<Vec<ExportCategory>, sqlx::Error>> {
-        Box::pin(async move {
-            let records = sqlx::query_scalar::<_, serde_json::Value>(
-                "SELECT jsonb_build_object('invoiceId', id, 'total', total) \
-                 FROM invoices WHERE subject_id = $1 ORDER BY id",
-            )
-            .bind(&subject.subject_id)
-            .fetch_all(connection)
-            .await?;
-            Ok(vec![ExportCategory { name: "invoices".into(), records }])
-        })
+    async fn export(
+        &self,
+        connection: &mut PgConnection,
+        subject: &LocalSubject,
+    ) -> Result<Vec<ExportCategory>, sqlx::Error> {
+        let records = sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT jsonb_build_object('invoiceId', id, 'total', total) \
+             FROM invoices WHERE subject_id = $1 ORDER BY id",
+        )
+        .bind(&subject.subject_id)
+        .fetch_all(connection)
+        .await?;
+        Ok(vec![ExportCategory { name: "invoices".into(), records }])
     }
 }
 
-fn enable_exports(config: DataSubjectConfig, product: Arc<BillingProduct>) -> DataSubjectConfig {
+fn enable_exports(
+    config: DataSubjectConfig<NoAccountDeleter>,
+    product: Arc<BillingProduct>,
+) -> DataSubjectConfig<NoAccountDeleter, BillingProduct> {
     let mut config = config.with_export(product);
     config.limits.max_export_part_bytes = 8_388_608;
     config.export_retention = jiff::SignedDuration::from_hours(7 * 24);

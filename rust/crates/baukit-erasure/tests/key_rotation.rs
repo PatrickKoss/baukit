@@ -5,7 +5,9 @@ mod postgres_database;
 mod profiles_product;
 
 use baukit_config::Secret;
-use baukit_erasure::{ErasureError, ErasureService, IdentityRetention, PostgresErasureStore};
+use baukit_erasure::{
+    ErasureError, ErasureService, IdentityRetention, NoAccountDeleter, PostgresErasureStore,
+};
 use jiff::{SignedDuration, Timestamp};
 use std::error::Error;
 
@@ -24,7 +26,7 @@ async fn a_rotated_key_keeps_every_fence_and_receipt() -> Result<(), Box<dyn Err
     let login = Timestamp::now()
         .checked_sub(SignedDuration::from_mins(5))
         .ok();
-    let erased = ErasureService::new(old_store, IdentityRetention::Retain)?
+    let erased = ErasureService::new(old_store, IdentityRetention::<NoAccountDeleter>::Retain)?
         .erase("alice", login, ERASE_KEY, &profiles_product::Product)
         .await?;
 
@@ -43,7 +45,10 @@ async fn a_rotated_key_keeps_every_fence_and_receipt() -> Result<(), Box<dyn Err
             .await?
             .is_some()
     );
-    let service = ErasureService::new(rotating.clone(), IdentityRetention::Retain)?;
+    let service = ErasureService::new(
+        rotating.clone(),
+        IdentityRetention::<NoAccountDeleter>::Retain,
+    )?;
     let replayed = service
         .erase("alice", login, ERASE_KEY, &profiles_product::Product)
         .await?;
