@@ -143,8 +143,12 @@ async fn a_direct_listener_wakes_a_runner_that_claims_through_pgbouncer()
         idle_poll_max: Duration::from_secs(5),
         ..WorkerConfig::default()
     };
-    let runner =
-        WorkerRunner::new(Arc::new(store.clone()), handler.clone(), config)?.with_wakeup(wakeup);
+    let runner = WorkerRunner::new(
+        Arc::new(store.clone()),
+        Arc::<Counts>::clone(&handler),
+        config,
+    )?
+    .with_wakeup(wakeup);
     let task = tokio::spawn(runner.run(shutdown.clone()));
     tokio::time::sleep(SETTLE).await;
 
