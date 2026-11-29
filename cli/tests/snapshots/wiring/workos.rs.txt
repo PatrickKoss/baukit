@@ -25,6 +25,7 @@ use snapshot_app_api::ApiState;
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::ApiDependencies;
 use snapshot_app_bin::IdentityDeletionHandler;
+use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
 use snapshot_app_bin::auth_verifier;
 use snapshot_app_bin::compose_api;
@@ -96,7 +97,7 @@ async fn connect_pool(
 }
 
 struct Backend {
-    api: ApiDependencies,
+    api: ProductApiDependencies,
     pool_metrics: Option<PoolMetricsSampler>,
     erasure_runner: WorkerRunner<IdentityDeletionHandler>,
 }
@@ -233,12 +234,16 @@ use baukit_config::{BaukitConfig, Environment};
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
-use snapshot_app_api::ApiState;
 use snapshot_app_api::routes;
+use snapshot_app_api::{ApiPorts, ApiState};
 use snapshot_app_api::{finalize_with_options, http_options};
 
+use snapshot_app_postgres::PostgresItemRepository;
+use snapshot_app_postgres::PostgresProfileErasure;
+use snapshot_app_postgres::PostgresUserRepository;
 use snapshot_app_services::ItemService;
 
+use crate::IdentityDeleter;
 use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
 use crate::{ProductConfig, RateLimits, rate_limited};
 use crate::{mcp_policy, mcp_verifier};
@@ -255,12 +260,27 @@ const MCP_GET_ROUTES: [&str; 2] = [
     "/.well-known/oauth-protected-resource/mcp",
 ];
 
+/// The adapters the binary runs the API on. It only names types and has no values.
+pub enum ProductPorts {}
+
+impl ApiPorts for ProductPorts {
+    type Items = PostgresItemRepository;
+    type Users = PostgresUserRepository;
+    type IdentityDeleter = Arc<IdentityDeleter>;
+    type ProductErasure = PostgresProfileErasure;
+}
+
+/// The API state the binary serves.
+pub type ProductApiState = ApiState<ProductPorts>;
+
+/// The dependencies the binary composes the API from.
+pub type ProductApiDependencies = ApiDependencies<ProductPorts>;
+
 /// Everything [`compose_api`] needs besides configuration.
-#[derive(Clone)]
-pub struct ApiDependencies<V = ProviderVerifier> {
+pub struct ApiDependencies<P: ApiPorts, V = ProviderVerifier> {
     pub pool: PgPool,
-    pub item_service: ItemService,
-    pub api_state: ApiState,
+    pub item_service: ItemService<P::Items>,
+    pub api_state: ApiState<P>,
     pub auth: AuthState<V>,
     pub verifier: Arc<ProviderVerifier>,
     /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
@@ -280,9 +300,9 @@ pub struct ComposedApi {
 ///
 /// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid
 /// or a backing service cannot be reached.
-pub async fn compose_api<V: IdentityVerifier>(
+pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies<V>,
+    deps: &ApiDependencies<P, V>,
 ) -> Result<ComposedApi, Box<dyn Error>> {
     let rate_limit_options = RateLimitOptions::from_config(&config.rate_limit)?;
     let redis = match deps.rate_limit_store {
@@ -338,7 +358,7 @@ pub async fn compose_api<V: IdentityVerifier>(
     let mcp_services = snapshot_app_mcp::services(item_reads);
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
-        mcp_caller_verifier(config, deps).await?,
+        mcp_caller_verifier(config, &deps.verifier).await?,
         mcp_services,
         mcp_store,
         mcp_policy(&config.product.auth, &config.product.mcp)?,
@@ -370,9 +390,9 @@ fn mcp_store(
     }
 }
 
-async fn mcp_caller_verifier<V>(
+async fn mcp_caller_verifier(
     config: &BaukitConfig<ProductConfig>,
-    deps: &ApiDependencies<V>,
+    verifier: &Arc<ProviderVerifier>,
 ) -> Result<Arc<ProviderVerifier>, Box<dyn Error>> {
     if config.product.mcp.enabled {
         return mcp_verifier(
@@ -382,7 +402,7 @@ async fn mcp_caller_verifier<V>(
         )
         .await;
     }
-    Ok(Arc::clone(&deps.verifier))
+    Ok(Arc::clone(verifier))
 }
 ===== src/rate_limits.rs =====
 use std::{error::Error, time::Duration};
@@ -901,6 +921,7 @@ use std::{
 
 use axum::Router;
 use baukit_config::{Validate, ValidationError, ValidationErrors};
+use baukit_erasure::IdentityAccountDeleter;
 use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
@@ -909,7 +930,6 @@ use baukit_ops::{
 use snapshot_app_domain::InternalUser;
 use snapshot_app_domain::Item;
 use snapshot_app_ports::ItemRepository;
-use snapshot_app_ports::PortFuture;
 use snapshot_app_ports::RepositoryError;
 use snapshot_app_ports::UserRepository;
 
@@ -922,7 +942,11 @@ mod compose;
 mod config;
 mod probe;
 mod rate_limits;
-pub use compose::{ApiDependencies, ComposedApi, compose_api};
+pub use compose::{
+    ApiDependencies, ComposedApi, ProductApiDependencies, ProductApiState, ProductPorts,
+    compose_api,
+};
+
 pub use config::config_loader;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, protect_routes, rate_limited};
@@ -1091,72 +1115,54 @@ impl InMemoryItemRepository {
 }
 
 impl ItemRepository for InMemoryItemRepository {
-    fn list<'a>(&'a self, owner_id: &'a str) -> PortFuture<'a, Result<Vec<Item>, RepositoryError>> {
-        Box::pin(async move {
-            Ok(self
-                .read()
-                .values()
-                .filter(|item| item.owner_id == owner_id)
-                .cloned()
-                .collect())
-        })
+    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+        Ok(self
+            .read()
+            .values()
+            .filter(|item| item.owner_id == owner_id)
+            .cloned()
+            .collect())
     }
 
-    fn get<'a>(
-        &'a self,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> PortFuture<'a, Result<Option<Item>, RepositoryError>> {
-        Box::pin(async move {
-            Ok(self
-                .read()
-                .get(&id)
-                .filter(|item| item.owner_id == owner_id)
-                .cloned())
-        })
+    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+        Ok(self
+            .read()
+            .get(&id)
+            .filter(|item| item.owner_id == owner_id)
+            .cloned())
     }
 
-    fn create(&self, item: Item) -> PortFuture<'_, Result<Item, RepositoryError>> {
-        Box::pin(async move {
-            let mut items = self.write();
-            if items.contains_key(&item.id) {
-                return Err(RepositoryError::Conflict);
+    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
+        let mut items = self.write();
+        if items.contains_key(&item.id) {
+            return Err(RepositoryError::Conflict);
+        }
+        items.insert(item.id, item.clone());
+        Ok(item)
+    }
+
+    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
+        let mut items = self.write();
+        match items.get_mut(&item.id) {
+            Some(stored) if stored.owner_id == item.owner_id => {
+                stored.clone_from(&item);
+                Ok(Some(item))
             }
-            items.insert(item.id, item.clone());
-            Ok(item)
-        })
+            _ => Ok(None),
+        }
     }
 
-    fn update(&self, item: Item) -> PortFuture<'_, Result<Option<Item>, RepositoryError>> {
-        Box::pin(async move {
-            let mut items = self.write();
-            match items.get_mut(&item.id) {
-                Some(stored) if stored.owner_id == item.owner_id => {
-                    stored.clone_from(&item);
-                    Ok(Some(item))
-                }
-                _ => Ok(None),
-            }
-        })
+    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
+        let mut items = self.write();
+        if items.get(&id).is_some_and(|item| item.owner_id == owner_id) {
+            items.remove(&id);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
-    fn delete<'a>(
-        &'a self,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> PortFuture<'a, Result<bool, RepositoryError>> {
-        Box::pin(async move {
-            let mut items = self.write();
-            if items.get(&id).is_some_and(|item| item.owner_id == owner_id) {
-                items.remove(&id);
-                return Ok(true);
-            }
-            Ok(false)
-        })
-    }
-
-    fn ready(&self) -> PortFuture<'_, Result<(), RepositoryError>> {
-        Box::pin(async { Ok(()) })
+    async fn ready(&self) -> Result<(), RepositoryError> {
+        Ok(())
     }
 }
 
@@ -1173,24 +1179,22 @@ impl InMemoryUserRepository {
 }
 
 impl UserRepository for InMemoryUserRepository {
-    fn resolve_subject(
+    async fn resolve_subject(
         &self,
         subject: String,
         _authenticated_at: Option<jiff::Timestamp>,
-    ) -> PortFuture<'_, Result<InternalUser, RepositoryError>> {
-        Box::pin(async move {
-            let mut users = self
-                .users
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let id = *users.entry(subject.clone()).or_insert_with(Uuid::now_v7);
-            Ok(InternalUser { id, subject })
-        })
+    ) -> Result<InternalUser, RepositoryError> {
+        let mut users = self
+            .users
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let id = *users.entry(subject.clone()).or_insert_with(Uuid::now_v7);
+        Ok(InternalUser { id, subject })
     }
 }
 
-pub fn operations_router(
-    service: ItemService,
+pub fn operations_router<R: ItemRepository>(
+    service: ItemService<R>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     traffic_gate: TrafficGate,
@@ -1212,9 +1216,46 @@ pub fn operations_router(
     Ok((router, readiness))
 }
 
-pub type IdentityDeleter = Arc<dyn baukit_erasure::DynIdentityAccountDeleter>;
-pub type IdentityErasureService = baukit_erasure::ErasureService<IdentityDeleter>;
-pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<IdentityDeleter>;
+/// The identity provider's account deleter, picked from `auth.provider` at startup.
+pub enum IdentityDeleter {
+    Keycloak(baukit_erasure::KeycloakAccountDeleter),
+    Clerk(baukit_erasure::ClerkAccountDeleter),
+    WorkOs(baukit_erasure::WorkOsAccountDeleter),
+}
+
+impl IdentityDeleter {
+    fn provider_id(&self) -> &'static str {
+        match self {
+            Self::Keycloak(_) => "keycloak",
+            Self::Clerk(_) => "clerk",
+            Self::WorkOs(_) => "workos",
+        }
+    }
+}
+
+impl IdentityAccountDeleter for IdentityDeleter {
+    async fn delete_account(
+        &self,
+        subject: &str,
+    ) -> Result<(), baukit_erasure::IdentityDeletionError> {
+        match self {
+            Self::Keycloak(deleter) => deleter.delete_account(subject).await,
+            Self::Clerk(deleter) => deleter.delete_account(subject).await,
+            Self::WorkOs(deleter) => deleter.delete_account(subject).await,
+        }
+    }
+
+    async fn probe(&self) -> Result<(), baukit_erasure::IdentityDeletionError> {
+        match self {
+            Self::Keycloak(deleter) => deleter.probe().await,
+            Self::Clerk(deleter) => deleter.probe().await,
+            Self::WorkOs(deleter) => deleter.probe().await,
+        }
+    }
+}
+
+pub type IdentityErasureService = baukit_erasure::ErasureService<Arc<IdentityDeleter>>;
+pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
 
 /// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
 /// Local stacks skip it because they run with placeholder provider secrets.
@@ -1262,32 +1303,25 @@ pub fn identity_erasure(
             allow_local_http: local,
         })
     };
-    let (provider, deleter): (&str, Arc<dyn baukit_erasure::DynIdentityAccountDeleter>) =
-        match auth.provider {
-            AuthProvider::Oidc => (
-                "keycloak",
-                Arc::new(baukit_erasure::KeycloakAccountDeleter::new(
-                    baukit_erasure::KeycloakDeletionConfig {
-                        base_url: auth.identity_admin_base_url.clone(),
-                        realm: auth.identity_admin_realm.clone(),
-                        client_id: auth.audience.clone(),
-                        client_secret: secret(
-                            &auth.identity_admin_client_secret,
-                            "local-backend-secret",
-                        )?,
-                        allow_local_http: local,
-                    },
-                )?),
-            ),
-            AuthProvider::Clerk => (
-                "clerk",
-                Arc::new(baukit_erasure::ClerkAccountDeleter::new(api_config()?)?),
-            ),
-            AuthProvider::Workos => (
-                "workos",
-                Arc::new(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?),
-            ),
-        };
+    let deleter = match auth.provider {
+        AuthProvider::Oidc => IdentityDeleter::Keycloak(
+            baukit_erasure::KeycloakAccountDeleter::new(baukit_erasure::KeycloakDeletionConfig {
+                base_url: auth.identity_admin_base_url.clone(),
+                realm: auth.identity_admin_realm.clone(),
+                client_id: auth.audience.clone(),
+                client_secret: secret(&auth.identity_admin_client_secret, "local-backend-secret")?,
+                allow_local_http: local,
+            })?,
+        ),
+        AuthProvider::Clerk => {
+            IdentityDeleter::Clerk(baukit_erasure::ClerkAccountDeleter::new(api_config()?)?)
+        }
+        AuthProvider::Workos => {
+            IdentityDeleter::WorkOs(baukit_erasure::WorkOsAccountDeleter::new(api_config()?)?)
+        }
+    };
+    let provider = deleter.provider_id();
+    let deleter = Arc::new(deleter);
     let store = baukit_erasure::PostgresErasureStore::new(
         pool,
         secret(

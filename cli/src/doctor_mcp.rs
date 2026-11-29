@@ -382,6 +382,35 @@ fn wrapper_validates_config(code: &str) -> bool {
     })
 }
 
+/// Whether whitespace-free `code` has `impl ToolService for`, with or without generic parameters.
+fn implements_tool_service(code: &str) -> bool {
+    code.split("impl").skip(1).any(|rest| {
+        skip_generic_parameters(rest).is_some_and(|rest| {
+            ["ToolServicefor", "baukit_mcp::ToolServicefor"]
+                .iter()
+                .any(|symbol| rest.starts_with(symbol))
+        })
+    })
+}
+
+fn skip_generic_parameters(rest: &str) -> Option<&str> {
+    let Some(parameters) = rest.strip_prefix('<') else {
+        return Some(rest);
+    };
+    let mut depth = 1_usize;
+    for (index, character) in parameters.char_indices() {
+        match character {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return parameters.get(index + 1..);
+        }
+    }
+    None
+}
+
 /// Sources of crates that implement MCP tools, and whether any of them depends on baukit-mcp.
 fn mcp_tool_sources(
     root: &Path,
@@ -392,11 +421,7 @@ fn mcp_tool_sources(
     let mut dependency = false;
     for krate in crates {
         let code = source(root, manifest, "", &krate.sources, true)?;
-        if !krate.name.ends_with("-mcp")
-            && !["implToolServicefor", "implbaukit_mcp::ToolServicefor"]
-                .iter()
-                .any(|symbol| code.contains(symbol))
-        {
+        if !krate.name.ends_with("-mcp") && !implements_tool_service(&code) {
             continue;
         }
         tools.extend(krate.sources.iter().cloned());
@@ -452,9 +477,7 @@ pub(super) fn validate_wiring(
     );
     let tools = source(root, manifest, "mcp_tools", &tools, true)?;
     require(
-        ["implToolServicefor", "implbaukit_mcp::ToolServicefor"]
-            .iter()
-            .any(|symbol| tools.contains(symbol))
+        implements_tool_service(&tools)
             && tools.split("fntools(").skip(1).any(|method| {
                 method
                     .split_once('{')

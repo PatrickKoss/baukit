@@ -36,7 +36,7 @@ The generated `ItemReadService` demonstrates this boundary. Its sample reads
 the shared item catalog. Products with user-owned records must scope the
 service query to the verified issuer and subject.
 
-Add a `ScopedTool` to `ItemTools::definitions` with its input and output schemas,
+Add a `ScopedTool` to `tool_definitions` with its input and output schemas,
 read-only annotation, and required OAuth scopes. Add its dispatch in `call`.
 The HTTP layer requires all declared scopes before execution. `tools/list`
 omits tools the principal cannot call. Product authorization still belongs
@@ -60,7 +60,7 @@ existing output schema.
 
 The generated `services` function returns tools-only `McpServices` for the
 router's third argument. Add optional resource and prompt services there.
-`ItemTools::schema` and `tool_drift` also record empty resource and prompt
+`tools_schema` and `tool_drift` also record empty resource and prompt
 registries. When adding either service,
 include its definitions in that export and review `mcp-tools.json`.
 

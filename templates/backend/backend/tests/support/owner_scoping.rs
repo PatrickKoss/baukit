@@ -7,7 +7,7 @@ use {{ context.app_crate }}_ports::ItemRepository;
 
 /// A second owner can neither read, list, update nor delete the first owner's item.
 pub async fn assert_items_are_owner_scoped(
-    repository: &dyn ItemRepository,
+    repository: &impl ItemRepository,
 ) -> Result<(), Box<dyn Error>> {
     let item = repository
         .create(Item::new(

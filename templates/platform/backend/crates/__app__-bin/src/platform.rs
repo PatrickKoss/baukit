@@ -35,15 +35,15 @@ pub fn compose(
             &config.platform_hub,
         )?))
     };
-    compose_with(pool, config, source, Arc::new(LoggingPlatformEvents))
+    compose_with(pool, config, source, LoggingPlatformEvents)
 }
 
 /// Products supply their event port and may replace the ticket source with a refreshing credential adapter.
-pub fn compose_with<S: EntitlementSource>(
+pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
     pool: PgPool,
     config: &ProductConfig,
     source: Option<Arc<S>>,
-    events: Arc<dyn PlatformEvents>,
+    events: E,
 ) -> Result<PlatformServices<S>, Box<dyn std::error::Error>> {
     let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
     let inbox = Arc::new(PostgresPlatformInbox::new(pool));

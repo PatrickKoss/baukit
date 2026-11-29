@@ -14,6 +14,8 @@ use axum::{
 use serde_json::Value;
 use tower::ServiceExt as _;
 
+use crate::ports::InMemoryPorts;
+
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
@@ -28,6 +30,10 @@ use {{ context.app_crate }}_bin::compose_api;
 {% endif %}
 {% if context.auth_enabled %}const WEB_ORIGIN: &str = "http://localhost:5173";
 pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
+
+/// Erasure wiring the composed tests pass in, with a fake identity deleter.
+pub type TestErasureApi =
+    ErasureApi<Arc<baukit_test::FakeIdentityAccountDeleter>, PostgresProfileErasure>;
 {% endif %}pub const BODY_LIMIT: usize = 1024;
 const RESPONSE_LIMIT: usize = 1024 * 1024;
 const PERIOD: Duration = Duration::from_secs(60);
@@ -94,7 +100,7 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
 /// Composes the API against a mock issuer. `erasure` defaults to a store on an unreachable database.
 pub async fn compose(
     quota: &Quota,
-    erasure: Option<ErasureApi>,
+    erasure: Option<TestErasureApi>,
 ) -> Result<Composed, Box<dyn Error>> {
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = Arc::new(ProviderVerifier::from(
@@ -107,7 +113,7 @@ pub async fn compose(
 /// state verifies against a fresh OIDC verifier for the same issuer.
 pub async fn compose_with<V: IdentityVerifier>(
     quota: &Quota,
-    erasure: Option<ErasureApi>,
+    erasure: Option<TestErasureApi>,
     issuer: baukit_test::MockOidcServer,
     verifier: Arc<V>,
 ) -> Result<Composed, Box<dyn Error>> {
@@ -131,7 +137,7 @@ pub async fn compose_with<V: IdentityVerifier>(
     let deps = ApiDependencies {
         pool,
         item_service: items.clone(),
-        api_state: ApiState {
+        api_state: ApiState::<InMemoryPorts> {
             items,
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&state_verifier){% else %}state_verifier{% endif %}),
@@ -147,7 +153,7 @@ pub async fn compose_with<V: IdentityVerifier>(
     })
 }
 
-fn unreachable_erasure(pool: sqlx::PgPool) -> Result<ErasureApi, Box<dyn Error>> {
+fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Error>> {
     let store = baukit_erasure::PostgresErasureStore::new(
         pool,
         baukit_config::Secret::new("test-hash-key-with-at-least-32-bytes".into()),
@@ -156,8 +162,7 @@ fn unreachable_erasure(pool: sqlx::PgPool) -> Result<ErasureApi, Box<dyn Error>>
         service: baukit_erasure::ErasureService::new(
             store,
             baukit_erasure::IdentityRetention::Delete {
-                deleter: Arc::new(baukit_test::FakeIdentityAccountDeleter::default())
-                    as Arc<dyn baukit_erasure::DynIdentityAccountDeleter>,
+                deleter: Arc::new(baukit_test::FakeIdentityAccountDeleter::default()),
                 provider_id: "keycloak".into(),
                 inline_timeout: Duration::from_secs(1),
                 max_attempts: 3,
@@ -169,7 +174,7 @@ fn unreachable_erasure(pool: sqlx::PgPool) -> Result<ErasureApi, Box<dyn Error>>
 {% else %}
 pub fn compose(quota: &Quota) -> Result<Composed, Box<dyn Error>> {
     let config = config(quota);
-    let deps = ApiDependencies {
+    let deps = ApiDependencies::<InMemoryPorts> {
 {% if context.platform %}        pool: sqlx::PgPool::connect_lazy(UNREACHABLE_DATABASE)?,
 {% endif %}        item_service: ItemService::new(std::sync::Arc::new(InMemoryItemRepository::new())),
         rate_limit_store: Some(SharedRateLimitStore::new(InMemoryRateLimitStore::default())),

@@ -16,18 +16,32 @@ use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}
-#[derive(Clone)]
-pub struct ItemService {
-    repository: Arc<dyn ItemRepository>,
+pub struct ItemService<R> {
+    repository: Arc<R>,
 }
 
-{% if context.auth_enabled %}#[derive(Clone)]
-pub struct UserService {
-    repository: Arc<dyn UserRepository>,
+impl<R> Clone for ItemService<R> {
+    fn clone(&self) -> Self {
+        Self {
+            repository: Arc::clone(&self.repository),
+        }
+    }
 }
 
-impl UserService {
-    pub fn new(repository: Arc<dyn UserRepository>) -> Self {
+{% if context.auth_enabled %}pub struct UserService<R> {
+    repository: Arc<R>,
+}
+
+impl<R> Clone for UserService<R> {
+    fn clone(&self) -> Self {
+        Self {
+            repository: Arc::clone(&self.repository),
+        }
+    }
+}
+
+impl<R: UserRepository> UserService<R> {
+    pub fn new(repository: Arc<R>) -> Self {
         Self { repository }
     }
 
@@ -43,8 +57,8 @@ impl UserService {
     }
 }
 
-{% endif %}impl ItemService {
-    pub fn new(repository: Arc<dyn ItemRepository>) -> Self {
+{% endif %}impl<R: ItemRepository> ItemService<R> {
+    pub fn new(repository: Arc<R>) -> Self {
         Self { repository }
     }
 

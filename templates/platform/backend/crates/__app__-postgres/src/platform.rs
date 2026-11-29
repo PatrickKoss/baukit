@@ -1,13 +1,11 @@
-use std::sync::Arc;
-
 use baukit_suite::platform::{
     EventContext, PlatformError, PlatformEvent, PlatformEventHandler, Unprepared,
 };
 use {{ context.app_crate }}_ports::PlatformEvents;
 
-pub struct ProductPlatformHandler(pub Arc<dyn PlatformEvents>);
+pub struct ProductPlatformHandler<E>(pub E);
 
-impl PlatformEventHandler for ProductPlatformHandler {
+impl<E: PlatformEvents> PlatformEventHandler for ProductPlatformHandler<E> {
     type Prepared = Unprepared;
     async fn handle(
         &self,

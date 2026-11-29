@@ -1,6 +1,6 @@
 id: rust-boxed-future
 language: rust
-severity: hint
+severity: error
 message: Boxed future outside a Dyn* wrapper trait. Return impl Future<Output = T> + Send from the trait method instead.
 note: |
   Pin<Box<dyn Future>> (and futures' BoxFuture) allocates per call and erases the future type.
