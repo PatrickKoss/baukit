@@ -14,10 +14,16 @@ KUSTOMIZE = PLATFORM.parent.parent / ".tools/bin/kustomize"
 COMPONENT = PLATFORM / "components/network-policy/node-cidr"
 APISERVER_EGRESS = PLATFORM / "components/network-policy/apiserver-egress"
 LOCAL_COMPONENTS = PLATFORM / "overlays/local/components"
+HETZNER_COMPONENTS = PLATFORM / "overlays/hetzner/components"
+WRAPPER_OVERLAYS = [LOCAL_COMPONENTS, HETZNER_COMPONENTS]
 PLACEHOLDER = "192.0.2.0/32"
 NODE_CIDR_LABEL = "baukit.dev/node-cidr-peer"
 LIST_ENTRY = re.compile(r"^\s+- (\S+)$", re.MULTILINE)
-OVERLAYS = [PLATFORM / "overlays/everything", *sorted(LOCAL_COMPONENTS.iterdir())]
+OVERLAYS = [
+    PLATFORM / "overlays/everything",
+    *sorted(LOCAL_COMPONENTS.iterdir()),
+    *sorted(HETZNER_COMPONENTS.iterdir()),
+]
 
 
 def build(path: Path):
@@ -34,10 +40,10 @@ def bases_with_placeholder() -> list[Path]:
     ]
 
 
-def bases_wrapped_locally() -> set[Path]:
+def bases_wrapped_in(components: Path) -> set[Path]:
     entries = {
         (wrapper / entry).resolve()
-        for wrapper in LOCAL_COMPONENTS.iterdir()
+        for wrapper in components.iterdir()
         for entry in LIST_ENTRY.findall((wrapper / "kustomization.yaml").read_text())
     }
     return {entry for entry in entries if entry.is_dir()}
@@ -77,13 +83,15 @@ class NodeCidrReplacementTest(unittest.TestCase):
                 self.assertNotIn(PLACEHOLDER, result.stdout)
                 self.assertNotIn("baukit-cluster-network", result.stdout)
 
-    def test_every_placeholder_base_has_a_local_wrapper(self) -> None:
-        wrapped = bases_wrapped_locally()
-        for base in bases_with_placeholder():
-            with self.subTest(base=base.name):
-                self.assertTrue(
-                    base in wrapped, f"no overlays/local/components wrapper builds {base.name}"
-                )
+    def test_every_placeholder_base_has_a_wrapper_in_each_overlay(self) -> None:
+        bases = bases_with_placeholder()
+        self.assertIn(PLATFORM / "cert-manager", bases)
+        for components in WRAPPER_OVERLAYS:
+            wrapped = bases_wrapped_in(components)
+            label = components.relative_to(PLATFORM)
+            for base in bases:
+                with self.subTest(overlay=str(label), base=base.name):
+                    self.assertTrue(base in wrapped, f"no {label} wrapper builds {base.name}")
 
     def test_overlay_value_reaches_the_policy(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

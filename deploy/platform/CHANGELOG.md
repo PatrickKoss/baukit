@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `overlays/hetzner` wraps cert-manager, cnpg, falco, flagger, kured, kyverno, observability-stack, postgres-cluster, tailscale-operator and traefik with the node-cidr component, so a Hetzner cluster keeps API server egress instead of the fail-closed `192.0.2.0/32` placeholder. Its `reconciliation.yaml` adds the `hcloud` base and points the restore test at `hcloud-volumes-delete`. `lint/test_network_policy_node_cidr.py` now requires a hetzner wrapper next to the local one for every base with the placeholder (#32).
+
 ## [0.33.0] - 2026-11-28
 
 - The local overlay rolls the Loki gateway with `maxSurge: 0` and `maxUnavailable: 1`. The chart's required gateway anti-affinity left no room for a surge pod on the single k3d node, so every gateway image bump timed out and Flux rolled it back.
