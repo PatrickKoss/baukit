@@ -238,7 +238,8 @@ use snapshot_app_api::{ApiPorts, ApiState};
 use snapshot_app_api::{finalize_with_options, http_options};
 
 use snapshot_app_postgres::PostgresItemRepository;
-use snapshot_app_postgres::{PostgresProfileErasure, PostgresUserRepository};
+use snapshot_app_postgres::PostgresProfileErasure;
+use snapshot_app_postgres::PostgresUserRepository;
 use snapshot_app_services::ItemService;
 
 use crate::IdentityDeleter;
