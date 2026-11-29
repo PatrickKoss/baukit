@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 const DEFAULT_IPV6_PREFIX_LEN: u8 = 64;
 const MAX_IPV6_PREFIX_LEN: u8 = 128;
@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Whether request processing continues when the rate-limit store is unavailable.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RateLimitFailMode {
     /// Record the store error and allow the request to continue.
@@ -22,7 +22,7 @@ pub enum RateLimitFailMode {
 }
 
 /// Configuration for one token-bucket rate-limit scope.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RateLimitScopeConfig {
     /// Whether this scope is evaluated.
