@@ -106,80 +106,74 @@ impl<D: IdentityAccountDeleter> JobHandler for IdentityDeletionHandler<D> {
         job: &ClaimedJob,
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
-        {
-            if job.job_type != IDENTITY_DELETE_JOB_TYPE {
-                return Err(JobError::permanent("identity deletion provider mismatch"));
-            }
-            let payload = match parse_payload(&job.payload, &self.provider_id) {
-                Ok(payload) => payload,
-                Err(error) => return Err(self.reject_payload(job, error).await),
-            };
-            match self.deleter.delete_account(&payload.subject).await {
-                Ok(()) => {}
-                Err(IdentityDeletionError::Retryable) => {
-                    let error = JobError::retryable("identity deletion temporarily unavailable");
-                    if job.attempts < job.max_attempts {
-                        return Err(error);
-                    }
-                    return Err(self
-                        .fail_operation(
-                            job,
-                            payload.operation_id,
-                            error,
-                            "identity deletion attempts exhausted",
-                        )
-                        .await);
-                }
-                Err(IdentityDeletionError::Unavailable { retry_after }) => {
-                    return Err(JobError::deferred(
-                        "identity provider unavailable",
-                        retry_after,
-                    ));
-                }
-                Err(IdentityDeletionError::Permanent) => {
-                    return Err(self
-                        .fail_operation(
-                            job,
-                            payload.operation_id,
-                            JobError::permanent("identity deletion rejected permanently"),
-                            "identity deletion rejected permanently",
-                        )
-                        .await);
-                }
-            }
-            let mut transaction = self
-                .store
-                .pool()
-                .begin()
-                .await
-                .map_err(|_| JobError::retryable("erasure completion database unavailable"))?;
-            let owned = PostgresJobStore::new(self.store.pool().clone())
-                .complete_lease_in_transaction(
-                    &mut transaction,
-                    cancellation.lease(),
-                    Timestamp::now(),
-                )
-                .await
-                .map_err(|_| JobError::retryable("erasure completion job store unavailable"))?;
-            if !owned {
-                return Err(JobError::retryable("erasure completion lease lost"));
-            }
-            self.store
-                .complete(&mut transaction, payload.operation_id)
-                .await
-                .map_err(|_| JobError::retryable("erasure completion receipt unavailable"))?;
-            sqlx::query("DELETE FROM job_outbox WHERE id = $1")
-                .bind(job.id)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|_| JobError::retryable("erasure completed job cleanup unavailable"))?;
-            transaction
-                .commit()
-                .await
-                .map_err(|_| JobError::retryable("erasure completion commit unavailable"))?;
-            cancellation.mark_completed_in_transaction();
-            Ok(())
+        if job.job_type != IDENTITY_DELETE_JOB_TYPE {
+            return Err(JobError::permanent("identity deletion provider mismatch"));
         }
+        let payload = match parse_payload(&job.payload, &self.provider_id) {
+            Ok(payload) => payload,
+            Err(error) => return Err(self.reject_payload(job, error).await),
+        };
+        match self.deleter.delete_account(&payload.subject).await {
+            Ok(()) => {}
+            Err(IdentityDeletionError::Retryable) => {
+                let error = JobError::retryable("identity deletion temporarily unavailable");
+                if job.attempts < job.max_attempts {
+                    return Err(error);
+                }
+                return Err(self
+                    .fail_operation(
+                        job,
+                        payload.operation_id,
+                        error,
+                        "identity deletion attempts exhausted",
+                    )
+                    .await);
+            }
+            Err(IdentityDeletionError::Unavailable { retry_after }) => {
+                return Err(JobError::deferred(
+                    "identity provider unavailable",
+                    retry_after,
+                ));
+            }
+            Err(IdentityDeletionError::Permanent) => {
+                return Err(self
+                    .fail_operation(
+                        job,
+                        payload.operation_id,
+                        JobError::permanent("identity deletion rejected permanently"),
+                        "identity deletion rejected permanently",
+                    )
+                    .await);
+            }
+        }
+        let mut transaction = self
+            .store
+            .pool()
+            .begin()
+            .await
+            .map_err(|_| JobError::retryable("erasure completion database unavailable"))?;
+        let owned = PostgresJobStore::new(self.store.pool().clone())
+            .complete_lease_in_transaction(&mut transaction, cancellation.lease(), Timestamp::now())
+            .await
+            .map_err(|_| JobError::retryable("erasure completion job store unavailable"))?;
+        if !owned {
+            return Err(JobError::retryable("erasure completion lease lost"));
+        }
+        self.store
+            .complete(&mut transaction, payload.operation_id)
+            .await
+            .map_err(|_| JobError::retryable("erasure completion receipt unavailable"))?;
+        sqlx::query("DELETE FROM job_outbox WHERE id = $1")
+            .bind(job.id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| JobError::retryable("erasure completed job cleanup unavailable"))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|_| JobError::retryable("erasure completion commit unavailable"))?;
+        cancellation.mark_completed_in_transaction();
+        Ok(())
     }
 }
 

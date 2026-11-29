@@ -1,12 +1,9 @@
-use std::{fmt, future::Future, pin::Pin};
+use std::{fmt, future::Future};
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 
 use crate::{CategoryEntry, NormalizedIdentifier, Restriction};
-
-/// Boxed asynchronous result for product database methods.
-pub type DataSubjectFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// A product's internal subject, never a copy of a lookup identifier.
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -34,14 +31,14 @@ pub struct ErasureReport {
 }
 
 /// Product database work. Methods must not commit or call external systems.
-pub trait DataSubjectProduct: Send + Sync {
+pub trait DataSubjectProduct: Send + Sync + 'static {
     /// Resolves transient identifiers during acceptance, in the POST transaction.
     /// Return stable internal IDs, never the supplied lookup values.
     fn resolve<'a>(
         &'a self,
         connection: &'a mut PgConnection,
         identifiers: &'a [NormalizedIdentifier],
-    ) -> DataSubjectFuture<'a, Result<Vec<LocalSubject>, sqlx::Error>>;
+    ) -> impl Future<Output = Result<Vec<LocalSubject>, sqlx::Error>> + Send + 'a;
 
     /// Erases the subject's owned records in the execution transaction.
     /// A subject removed since resolution must be safe to erase again.
@@ -49,7 +46,7 @@ pub trait DataSubjectProduct: Send + Sync {
         &'a self,
         connection: &'a mut PgConnection,
         subject: &'a LocalSubject,
-    ) -> DataSubjectFuture<'a, Result<ErasureReport, sqlx::Error>>;
+    ) -> impl Future<Output = Result<ErasureReport, sqlx::Error>> + Send + 'a;
 }
 
 /// Product export support, required before exports can be enabled in configuration.
@@ -60,7 +57,39 @@ pub trait DataSubjectExportProduct: DataSubjectProduct {
         &'a self,
         connection: &'a mut PgConnection,
         subject: &'a LocalSubject,
-    ) -> DataSubjectFuture<'a, Result<Vec<ExportCategory>, sqlx::Error>>;
+    ) -> impl Future<Output = Result<Vec<ExportCategory>, sqlx::Error>> + Send + 'a;
+}
+
+/// Export product type for a configuration without exports. It has no values.
+#[derive(Clone, Copy, Debug)]
+pub enum NoExport {}
+
+impl DataSubjectProduct for NoExport {
+    async fn resolve(
+        &self,
+        _connection: &mut PgConnection,
+        _identifiers: &[NormalizedIdentifier],
+    ) -> Result<Vec<LocalSubject>, sqlx::Error> {
+        match *self {}
+    }
+
+    async fn erase(
+        &self,
+        _connection: &mut PgConnection,
+        _subject: &LocalSubject,
+    ) -> Result<ErasureReport, sqlx::Error> {
+        match *self {}
+    }
+}
+
+impl DataSubjectExportProduct for NoExport {
+    async fn export(
+        &self,
+        _connection: &mut PgConnection,
+        _subject: &LocalSubject,
+    ) -> Result<Vec<ExportCategory>, sqlx::Error> {
+        match *self {}
+    }
 }
 
 /// Product records in one named export category. Debug output omits record content.

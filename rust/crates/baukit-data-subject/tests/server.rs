@@ -807,7 +807,7 @@ async fn configuration_rejects_unsafe_keys_limits_retention_and_receipt_keys() -
                 pool.clone(),
                 Secret::new("configuration-fence-key-at-least-32-bytes".into()),
             )?,
-            IdentityRetention::Retain,
+            IdentityRetention::<baukit_erasure::NoAccountDeleter>::Retain,
         )?;
         let mut config = DataSubjectConfig::new(
             Service {

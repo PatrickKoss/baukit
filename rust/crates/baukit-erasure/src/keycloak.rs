@@ -129,34 +129,30 @@ impl KeycloakAccountDeleter {
 }
 impl IdentityAccountDeleter for KeycloakAccountDeleter {
     async fn delete_account(&self, subject: &str) -> Result<(), IdentityDeletionError> {
-        {
-            let url = user_url(
-                &self.base,
-                &["admin", "realms", &self.config.realm, "users"],
-                subject,
-            )?;
-            let request =
-                EgressRequest::new(Method::DELETE, url).with_headers(bearer(&self.token().await?)?);
-            let response = status(&self.client, request).await?;
-            if response.0 == StatusCode::UNAUTHORIZED {
-                *self.token.lock().await = None;
-                return Err(IdentityDeletionError::Retryable);
-            }
-            deletion_outcome(MissingUserDialect::Keycloak, &response)
+        let url = user_url(
+            &self.base,
+            &["admin", "realms", &self.config.realm, "users"],
+            subject,
+        )?;
+        let request =
+            EgressRequest::new(Method::DELETE, url).with_headers(bearer(&self.token().await?)?);
+        let response = status(&self.client, request).await?;
+        if response.0 == StatusCode::UNAUTHORIZED {
+            *self.token.lock().await = None;
+            return Err(IdentityDeletionError::Retryable);
         }
+        deletion_outcome(MissingUserDialect::Keycloak, &response)
     }
 
     async fn probe(&self) -> Result<(), IdentityDeletionError> {
-        {
-            let discovery = self.url(&[
-                "realms",
-                &self.config.realm,
-                ".well-known",
-                "openid-configuration",
-            ])?;
-            success(&self.client, EgressRequest::new(Method::GET, discovery)).await?;
-            self.token().await.map(|_| ())
-        }
+        let discovery = self.url(&[
+            "realms",
+            &self.config.realm,
+            ".well-known",
+            "openid-configuration",
+        ])?;
+        success(&self.client, EgressRequest::new(Method::GET, discovery)).await?;
+        self.token().await.map(|_| ())
     }
 }
 

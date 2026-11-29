@@ -34,7 +34,7 @@ async fn assert_exports_disabled_by_default() -> TestResult {
     Ok(())
 }
 
-async fn assert_export_discovery_and_auth_errors(f: &Fixture) -> TestResult {
+async fn assert_export_discovery_and_auth_errors(f: &Fixture<fixture::Product>) -> TestResult {
     let (_, _, discovery) = f
         .send(
             Request::builder()
@@ -92,7 +92,7 @@ async fn assert_export_discovery_and_auth_errors(f: &Fixture) -> TestResult {
     Ok(())
 }
 
-async fn assert_export_owner_and_kind_isolation(f: &Fixture) -> TestResult {
+async fn assert_export_owner_and_kind_isolation(f: &Fixture<fixture::Product>) -> TestResult {
     let export = f.token("privacy", "data-subject.export")?;
     let erase = f.token("privacy", "data-subject.erase")?;
     f.assert_error(
@@ -185,7 +185,7 @@ async fn export_replays_conflicts_validation_and_failed_job_reconciliation() -> 
     Ok(())
 }
 
-async fn assert_export_post_validation(f: &Fixture, token: &str) -> TestResult {
+async fn assert_export_post_validation(f: &Fixture<fixture::Product>, token: &str) -> TestResult {
     for (keys, body, status, code) in [
         (
             vec![],
@@ -228,7 +228,10 @@ async fn assert_export_post_validation(f: &Fixture, token: &str) -> TestResult {
     Ok(())
 }
 
-async fn assert_concurrent_export_replay(f: &Fixture, token: &str) -> Result<Uuid, Box<dyn Error>> {
+async fn assert_concurrent_export_replay(
+    f: &Fixture<fixture::Product>,
+    token: &str,
+) -> Result<Uuid, Box<dyn Error>> {
     let (left, right) = tokio::join!(
         post_export(
             f,
@@ -270,7 +273,10 @@ async fn assert_concurrent_export_replay(f: &Fixture, token: &str) -> Result<Uui
     Ok(first_operation_id)
 }
 
-async fn assert_failed_export_reconciliation(f: &Fixture, token: &str) -> TestResult {
+async fn assert_failed_export_reconciliation(
+    f: &Fixture<fixture::Product>,
+    token: &str,
+) -> TestResult {
     f.product.mutate_export.store(true, Ordering::SeqCst);
     f.product.fail_export.store(true, Ordering::SeqCst);
     let (_, pending) = post_export(
@@ -379,7 +385,7 @@ struct HttpExportClient {
 impl HttpExportClient {
     async fn complete_export(
         &self,
-        f: &Fixture,
+        f: &Fixture<fixture::Product>,
         discovery: &DiscoveryDocument,
         key: &str,
     ) -> Result<(OperationResource, ReceiptPayload), Box<dyn Error>> {
@@ -429,7 +435,7 @@ impl HttpExportClient {
 
     async fn download_parts(
         &self,
-        f: &Fixture,
+        f: &Fixture<fixture::Product>,
         complete: &OperationResource,
         payload: &ReceiptPayload,
     ) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
@@ -474,7 +480,7 @@ impl HttpExportClient {
 
     async fn download_part(
         &self,
-        f: &Fixture,
+        f: &Fixture<fixture::Product>,
         operation_id: Uuid,
         part: &ExportPart,
         payload: &ReceiptPayload,
@@ -660,7 +666,7 @@ async fn expired_parts_purge_in_bounded_batches_without_removing_receipts_or_oth
 }
 
 async fn assert_invalid_parts_and_part_expiry(
-    f: &Fixture,
+    f: &Fixture<fixture::Product>,
     token: &str,
     complete: &OperationResource,
 ) -> TestResult {
@@ -691,7 +697,7 @@ async fn assert_invalid_parts_and_part_expiry(
 }
 
 async fn assert_expired_parts_purge_one_per_batch(
-    f: &Fixture,
+    f: &Fixture<fixture::Product>,
     token: &str,
     complete: &OperationResource,
 ) -> TestResult {
