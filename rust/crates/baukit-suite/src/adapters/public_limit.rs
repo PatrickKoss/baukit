@@ -87,8 +87,8 @@ struct LimitState<L> {
 }
 
 /// Suite router with the IP limit applied to the unauthenticated link routes.
-pub fn limited_router<L: RateLimitStore + Clone>(
-    state: SuiteHttpState,
+pub fn limited_router<A: crate::services::SuiteApi, L: RateLimitStore + Clone>(
+    state: SuiteHttpState<A>,
     store: L,
     limit: SuitePublicRateLimit,
 ) -> Router {

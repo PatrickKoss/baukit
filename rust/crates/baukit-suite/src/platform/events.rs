@@ -248,8 +248,13 @@ impl From<PlatformEvent> for EventEnvelope {
 }
 
 /// A clock adapter avoids process-global test clocks.
-pub trait PlatformClock: Send + Sync {
+pub trait PlatformClock: Send + Sync + 'static {
     fn now(&self) -> Timestamp;
+}
+impl<T: PlatformClock + ?Sized> PlatformClock for std::sync::Arc<T> {
+    fn now(&self) -> Timestamp {
+        (**self).now()
+    }
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemPlatformClock;

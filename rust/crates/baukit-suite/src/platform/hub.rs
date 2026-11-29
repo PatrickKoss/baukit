@@ -187,7 +187,7 @@ struct TokenGrant {
     client_secret: Secret<String>,
 }
 
-type TokenCache = StaleCache<Arc<CachedToken>, Arc<dyn Clock>>;
+type TokenCache<K> = StaleCache<Arc<CachedToken>, Arc<K>>;
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -205,25 +205,49 @@ struct ErrorCode {
     code: String,
 }
 
-#[derive(Clone)]
-enum Credentials {
+enum Credentials<K> {
     Static(Secret<String>),
     ClientCredentials {
         grant: Arc<TokenGrant>,
-        cache: Arc<TokenCache>,
-        clock: Arc<dyn Clock>,
+        cache: Arc<TokenCache<K>>,
+        clock: Arc<K>,
     },
+}
+impl<K> Clone for Credentials<K> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Static(token) => Self::Static(token.clone()),
+            Self::ClientCredentials {
+                grant,
+                cache,
+                clock,
+            } => Self::ClientCredentials {
+                grant: Arc::clone(grant),
+                cache: Arc::clone(cache),
+                clock: Arc::clone(clock),
+            },
+        }
+    }
 }
 
 /// Calls `/platform/v1` with a static service token or a client-credentials
 /// token. Clones share the token cache, so one token request serves
 /// concurrent callers.
-#[derive(Clone)]
-pub struct HubClient {
+pub struct HubClient<K = SystemClock> {
     product_id: String,
     api_url: Url,
-    credentials: Credentials,
+    credentials: Credentials<K>,
     client: GuardedClient,
+}
+impl<K> Clone for HubClient<K> {
+    fn clone(&self) -> Self {
+        Self {
+            product_id: self.product_id.clone(),
+            api_url: self.api_url.clone(),
+            credentials: self.credentials.clone(),
+            client: self.client.clone(),
+        }
+    }
 }
 impl HubClient {
     /// The guarded client must capture error bodies through
@@ -240,6 +264,8 @@ impl HubClient {
     ) -> Result<Self, ValidationErrors> {
         Self::with_clock(config, product_id, client, Arc::new(SystemClock))
     }
+}
+impl<K: Clock> HubClient<K> {
     /// [`Self::new`] with the clock that drives token expiry and the token
     /// failure cooldown.
     ///
@@ -250,7 +276,7 @@ impl HubClient {
         config: &HubClientConfig,
         product_id: &str,
         client: GuardedClient,
-        clock: Arc<dyn Clock>,
+        clock: Arc<K>,
     ) -> Result<Self, ValidationErrors> {
         config.validate()?;
         let invalid =
@@ -451,7 +477,7 @@ impl HubClient {
     async fn fetch_token(
         &self,
         grant: &TokenGrant,
-        clock: &dyn Clock,
+        clock: &K,
     ) -> Result<Arc<CachedToken>, HubError> {
         let requested_at = clock.now();
         let body = url::form_urlencoded::Serializer::new(String::new())

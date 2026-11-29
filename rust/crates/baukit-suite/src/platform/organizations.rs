@@ -1,5 +1,5 @@
 use super::{HubClient, HubError};
-use async_trait::async_trait;
+use baukit_resilience::{Clock, SystemClock};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -107,21 +107,26 @@ impl From<HubError> for OrganizationError {
     }
 }
 
-#[async_trait]
-pub trait OrganizationDirectory: Send + Sync {
-    async fn summary(
+pub trait OrganizationDirectory: Send + Sync + 'static {
+    fn summary(
         &self,
         organization_id: Uuid,
-    ) -> Result<OrganizationSummary, OrganizationError>;
+    ) -> impl Future<Output = Result<OrganizationSummary, OrganizationError>> + Send;
 }
 
 /// Reads `GET /platform/v1/organizations/{id}`. Requires `organizations:read`.
-#[derive(Clone)]
-pub struct HubOrganizations {
-    hub: Arc<HubClient>,
+pub struct HubOrganizations<K = SystemClock> {
+    hub: Arc<HubClient<K>>,
 }
-impl HubOrganizations {
-    pub fn new(hub: Arc<HubClient>) -> Self {
+impl<K> Clone for HubOrganizations<K> {
+    fn clone(&self) -> Self {
+        Self {
+            hub: Arc::clone(&self.hub),
+        }
+    }
+}
+impl<K: Clock + 'static> HubOrganizations<K> {
+    pub fn new(hub: Arc<HubClient<K>>) -> Self {
         Self { hub }
     }
     fn paged_query<'a>(&'a self, cursor: Option<&'a str>) -> Vec<(&'a str, &'a str)> {
@@ -169,8 +174,7 @@ impl HubOrganizations {
             .await?)
     }
 }
-#[async_trait]
-impl OrganizationDirectory for HubOrganizations {
+impl<K: Clock + 'static> OrganizationDirectory for HubOrganizations<K> {
     async fn summary(
         &self,
         organization_id: Uuid,

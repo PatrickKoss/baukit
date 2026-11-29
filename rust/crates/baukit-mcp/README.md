@@ -113,7 +113,7 @@ are ignored. Concurrent requests from the same caller must use distinct IDs.
 Enable the optional `suite` feature and call
 `McpServices::with_suite_links(service, owners)` to add
 `list_suite_links` alongside product tools. `SuiteLinksTool::new` also accepts
-an `Arc<dyn SuiteLinksRead>` and the required `SuiteOwnerResolver` as a
+an `Arc` of any `SuiteLinksRead` type and the required `SuiteOwnerResolver` as a
 standalone `ToolService`. The feature adds
 the suite runtime dependencies; it is off by default.
 

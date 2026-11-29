@@ -113,21 +113,31 @@ pub struct IngestResult {
     pub outcome: IngestOutcome,
 }
 
-pub struct SuiteIngestService<L = SharedRateLimitStore> {
-    context: Arc<SuiteContext<L>>,
-    applier: Option<Arc<dyn SuiteEventApplier>>,
+/// The applier type of a suite that rejects every inbound event.
+pub enum NoSuiteApplier {}
+
+impl SuiteEventApplier for NoSuiteApplier {
+    async fn apply(
+        &self,
+        _: &mut sqlx::PgConnection,
+        _: SuiteApplyEvent<'_>,
+    ) -> Result<AppliedOutcome, SuiteStoreError> {
+        match *self {}
+    }
 }
-impl<L: RateLimitStore> SuiteIngestService<L> {
-    pub fn new(context: Arc<SuiteContext<L>>, applier: Arc<dyn SuiteEventApplier>) -> Self {
+
+pub struct SuiteIngestService<P: SuitePorts, A = NoSuiteApplier> {
+    context: Arc<SuiteContext<P>>,
+    applier: Option<Arc<A>>,
+}
+impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
+    pub fn new(context: Arc<SuiteContext<P>>, applier: Arc<A>) -> Self {
         Self {
             context,
             applier: Some(applier),
         }
     }
-    pub fn with_optional_applier(
-        context: Arc<SuiteContext<L>>,
-        applier: Option<Arc<dyn SuiteEventApplier>>,
-    ) -> Self {
+    pub fn with_optional_applier(context: Arc<SuiteContext<P>>, applier: Option<Arc<A>>) -> Self {
         Self { context, applier }
     }
     fn verify(

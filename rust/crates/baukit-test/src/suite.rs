@@ -108,7 +108,6 @@ impl InProcessSuitePeer {
         })
     }
 }
-#[async_trait::async_trait]
 impl SuitePeerClient for InProcessSuitePeer {
     async fn exchange(
         &self,

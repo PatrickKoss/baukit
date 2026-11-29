@@ -7,7 +7,6 @@ use crate::domain::{
 use crate::domain::{
     DeliveryAction, DeliveryState, LinkCode, LinkRequest, PreparedExchange, SuiteEvent,
 };
-use async_trait::async_trait;
 use baukit_events::{EventEnvelope, IngestOutcome, IngestOutcomeStatus};
 use jiff::Timestamp;
 #[cfg(feature = "postgres")]
@@ -154,237 +153,244 @@ pub struct LegacySecret {
 }
 
 // One transaction crosses link replacement, inbox, applier and outbox operations.
-#[async_trait]
 #[cfg(feature = "postgres")]
-pub trait SuiteLinkStore: Send + Sync {
-    async fn begin_transaction(
+pub trait SuiteLinkStore: Send + Sync + 'static {
+    fn begin_transaction(
         &self,
-    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>;
-    async fn lock_ingest_user(
+    ) -> impl Future<Output = Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>> + Send;
+    fn lock_ingest_user(
         &self,
         tx: &mut sqlx::PgConnection,
         user_id: Uuid,
-    ) -> Result<(), SuiteStoreError>;
-    async fn commit_transaction(
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    fn commit_transaction(
         &self,
         tx: sqlx::Transaction<'static, sqlx::Postgres>,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Serializes starts per owner/peer, consumes their open requests, then inserts the new one.
-    async fn create_request_in_transaction(
+    fn create_request_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         request: &LinkRequest,
         now: Timestamp,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Includes expired/consumed requests; callback lookup never consumes them.
-    async fn find_request_by_state_hash(
+    fn find_request_by_state_hash(
         &self,
         state_hash: [u8; 32],
-    ) -> Result<Option<LinkRequest>, SuiteStoreError>;
+    ) -> impl Future<Output = Result<Option<LinkRequest>, SuiteStoreError>> + Send;
     /// Locks the row, including completed requests; another owner's row returns None.
-    async fn request_for_owner_for_update(
+    fn request_for_owner_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
         request_id: Uuid,
         owner_id: Uuid,
-    ) -> Result<Option<LinkRequest>, SuiteStoreError>;
-    async fn prepare_exchange_in_transaction(
+    ) -> impl Future<Output = Result<Option<LinkRequest>, SuiteStoreError>> + Send;
+    fn prepare_exchange_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         request_id: Uuid,
         owner_id: Uuid,
         exchange: &PreparedExchange,
-    ) -> Result<(), SuiteStoreError>;
-    async fn replay_retry_after(
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    fn replay_retry_after(
         &self,
         owner_id: Uuid,
         link_id: Uuid,
         now: Timestamp,
-    ) -> Result<u64, SuiteStoreError>;
+    ) -> impl Future<Output = Result<u64, SuiteStoreError>> + Send;
     /// Consumes an unexpired open request after exchange; a non-open row is CodeInvalid.
-    async fn consume_request_in_transaction(
+    fn consume_request_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         request_id: Uuid,
         owner_id: Uuid,
         now: Timestamp,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Records the link with insertion/replay; an open or already linked request is CodeInvalid.
-    async fn record_request_link_in_transaction(
+    fn record_request_link_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         request_id: Uuid,
         owner_id: Uuid,
         link_id: Uuid,
-    ) -> Result<(), SuiteStoreError>;
-    async fn create_code_in_transaction(
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    fn create_code_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         code: &LinkCode,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Includes expired/consumed codes so domain validation can distinguish an exchange retry.
-    async fn code_for_update(
+    fn code_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
         code_hash: [u8; 32],
-    ) -> Result<Option<LinkCode>, SuiteStoreError>;
+    ) -> impl Future<Output = Result<Option<LinkCode>, SuiteStoreError>> + Send;
     /// Reads the link recorded on the locked code, including revoked links.
-    async fn link_for_code_in_transaction(
+    fn link_for_code_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         code_hash: [u8; 32],
-    ) -> Result<Option<SuiteLink>, SuiteStoreError>;
+    ) -> impl Future<Output = Result<Option<SuiteLink>, SuiteStoreError>> + Send;
     /// Consumes an open code and records its link atomically; a non-open row is CodeInvalid.
-    async fn consume_code_in_transaction(
+    fn consume_code_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         code_hash: [u8; 32],
         link_id: Uuid,
         now: Timestamp,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Locks the owner's link row; another owner's id is NotFound.
-    async fn link_for_update(
+    fn link_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
         link_id: Uuid,
-    ) -> Result<SuiteLink, SuiteStoreError>;
-    async fn active_link_for_update(
+    ) -> impl Future<Output = Result<SuiteLink, SuiteStoreError>> + Send;
+    fn active_link_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
         peer_app: &str,
-    ) -> Result<Option<SuiteLink>, SuiteStoreError>;
-    async fn insert_link_in_transaction(
+    ) -> impl Future<Output = Result<Option<SuiteLink>, SuiteStoreError>> + Send;
+    fn insert_link_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         link: &SuiteLink,
-    ) -> Result<(), SuiteStoreError>;
-    async fn revoke_in_transaction(
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    fn revoke_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
         link_id: Uuid,
         now: Timestamp,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Unscoped lookup for peer-authenticated ingest and background delivery. User-facing reads
     /// use `find_link_for_owner`.
-    async fn find_link(&self, link_id: Uuid) -> Result<Option<SuiteLink>, SuiteStoreError>;
-    async fn find_link_for_owner(
+    fn find_link(
+        &self,
+        link_id: Uuid,
+    ) -> impl Future<Output = Result<Option<SuiteLink>, SuiteStoreError>> + Send;
+    fn find_link_for_owner(
         &self,
         link_id: Uuid,
         owner_id: Uuid,
-    ) -> Result<Option<SuiteLink>, SuiteStoreError>;
-    async fn list_links(&self, owner_id: Uuid) -> Result<Vec<SuiteLink>, SuiteStoreError>;
-    async fn update_preferences(
+    ) -> impl Future<Output = Result<Option<SuiteLink>, SuiteStoreError>> + Send;
+    fn list_links(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<Vec<SuiteLink>, SuiteStoreError>> + Send;
+    fn update_preferences(
         &self,
         owner_id: Uuid,
         link_id: Uuid,
         share_xp: Option<bool>,
         reward_mode: Option<RewardMode>,
         now: Timestamp,
-    ) -> Result<SuiteLink, SuiteStoreError>;
-    async fn reenable(
+    ) -> impl Future<Output = Result<SuiteLink, SuiteStoreError>> + Send;
+    fn reenable(
         &self,
         owner_id: Uuid,
         link_id: Uuid,
         now: Timestamp,
-    ) -> Result<SuiteLink, SuiteStoreError>;
-    async fn record_delivery(
+    ) -> impl Future<Output = Result<SuiteLink, SuiteStoreError>> + Send;
+    fn record_delivery(
         &self,
         owner_id: Uuid,
         link_id: Uuid,
         action: DeliveryAction,
         now: Timestamp,
-    ) -> Result<DeliveryState, SuiteStoreError>;
+    ) -> impl Future<Output = Result<DeliveryState, SuiteStoreError>> + Send;
     /// Claims the due probe of a disabled link before the peer call. Returns
     /// `false` when no probe is due or another worker claimed it.
-    async fn claim_probe(
+    fn claim_probe(
         &self,
         owner_id: Uuid,
         link_id: Uuid,
         now: Timestamp,
-    ) -> Result<bool, SuiteStoreError>;
-    async fn complete_delivery(
+    ) -> impl Future<Output = Result<bool, SuiteStoreError>> + Send;
+    fn complete_delivery(
         &self,
         owner_id: Uuid,
         link_id: Uuid,
         lease: &DeliveryLease,
         now: Timestamp,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// `EventIdConflict` when a stored event with this id differs in payload hash,
     /// event type or occurrence time.
-    async fn inbox_in_transaction(
+    fn inbox_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         link_id: Uuid,
         event: InboxIdentity<'_>,
-    ) -> Result<InboxLookup, SuiteStoreError>;
+    ) -> impl Future<Output = Result<InboxLookup, SuiteStoreError>> + Send;
     /// Stores the outcome and updates the link's last_received_at in this transaction.
-    async fn record_inbound_in_transaction(
+    fn record_inbound_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         event: &SuiteInboundEvent,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
     /// Updates last_received_at for a protocol test without writing an inbox row.
-    async fn record_received_in_transaction(
+    fn record_received_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
         link_id: Uuid,
         received_at: Timestamp,
-    ) -> Result<(), SuiteStoreError>;
-    async fn deliveries(
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    fn deliveries(
         &self,
         owner_id: Uuid,
         link_id: Uuid,
         limit: u32,
-    ) -> Result<Vec<SuiteDeliveryRecord>, SuiteStoreError>;
-    async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError>;
+    ) -> impl Future<Output = Result<Vec<SuiteDeliveryRecord>, SuiteStoreError>> + Send;
+    fn cleanup(
+        &self,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<SuiteCleanupOutcome, SuiteStoreError>> + Send;
     /// Locks up to `limit` secrets of `kind` without a record id and with a row id above `after`,
     /// in row id order, skipping rows another transaction holds.
-    async fn legacy_secrets_in_transaction(
+    fn legacy_secrets_in_transaction(
         &self,
         _tx: &mut sqlx::PgConnection,
         _kind: LegacySecretKind,
         _after: Uuid,
         _limit: u32,
-    ) -> Result<Vec<LegacySecret>, SuiteStoreError> {
-        Ok(Vec::new())
+    ) -> impl Future<Output = Result<Vec<LegacySecret>, SuiteStoreError>> + Send {
+        async move { Ok(Vec::new()) }
     }
     /// Replaces a secret that still has no record id. Returns false when the row changed.
-    async fn reseal_secret_in_transaction(
+    fn reseal_secret_in_transaction(
         &self,
         _tx: &mut sqlx::PgConnection,
         _kind: LegacySecretKind,
         _row_id: Uuid,
         _sealed: &crate::domain::EncryptedPayload,
-    ) -> Result<bool, SuiteStoreError> {
-        Ok(false)
+    ) -> impl Future<Output = Result<bool, SuiteStoreError>> + Send {
+        async move { Ok(false) }
     }
 }
 
-#[async_trait]
 #[cfg(feature = "postgres")]
-pub trait SuiteEventOutbox: Send + Sync {
+pub trait SuiteEventOutbox: Send + Sync + 'static {
     /// Call before locking product rows to serialize domain writes with ingest and erasure.
-    async fn lock_owner_in_transaction(
+    fn lock_owner_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
-    ) -> Result<(), SuiteStoreError>;
-    async fn enqueue_in_transaction(
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    fn enqueue_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
         events: &[SuiteEvent],
-    ) -> Result<u64, SuiteStoreError>;
-    async fn enqueue_revoke_in_transaction(
+    ) -> impl Future<Output = Result<u64, SuiteStoreError>> + Send;
+    fn enqueue_revoke_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         link_id: Uuid,
-    ) -> Result<(), SuiteStoreError>;
-    async fn enqueue_replay_in_transaction(
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
+    fn enqueue_replay_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
@@ -392,14 +398,14 @@ pub trait SuiteEventOutbox: Send + Sync {
         since: Date,
         requested_at: Timestamp,
         events: &[SuiteEvent],
-    ) -> Result<u64, SuiteStoreError>;
-    async fn enqueue_test_in_transaction(
+    ) -> impl Future<Output = Result<u64, SuiteStoreError>> + Send;
+    fn enqueue_test_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
         owner_id: Uuid,
         link_id: Uuid,
         event: &SuiteEvent,
-    ) -> Result<(), SuiteStoreError>;
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -445,45 +451,43 @@ pub struct SuiteSignedCall<'a> {
     pub replay: bool,
 }
 
-#[async_trait]
-pub trait SuitePeerClient: Send + Sync {
-    async fn exchange(
+pub trait SuitePeerClient: Send + Sync + 'static {
+    fn exchange(
         &self,
         peer: &ActivePeer,
         request: &ExchangeRequest,
-    ) -> Result<ExchangeResponse, SuitePeerError>;
-    async fn revoke(
+    ) -> impl Future<Output = Result<ExchangeResponse, SuitePeerError>> + Send;
+    fn revoke(
         &self,
         peer: &ActivePeer,
         call: SuiteSignedCall<'_>,
-    ) -> Result<SuitePeerResponse, SuitePeerError>;
-    async fn deliver(
+    ) -> impl Future<Output = Result<SuitePeerResponse, SuitePeerError>> + Send;
+    fn deliver(
         &self,
         peer: &ActivePeer,
         call: SuiteSignedCall<'_>,
-    ) -> Result<SuitePeerResponse, SuitePeerError>;
+    ) -> impl Future<Output = Result<SuitePeerResponse, SuitePeerError>> + Send;
 }
 
-#[async_trait]
 /// Ingest takes the owner advisory lock, calls `lock_owner`, then locks the link.
 #[cfg(feature = "postgres")]
-pub trait SuiteEventApplier: Send + Sync {
+pub trait SuiteEventApplier: Send + Sync + 'static {
     /// Lock the product owner row here, before ingest locks suite links.
-    async fn lock_owner(
+    fn lock_owner(
         &self,
         _tx: &mut sqlx::PgConnection,
         _owner: Uuid,
-    ) -> Result<(), SuiteStoreError> {
-        Ok(())
+    ) -> impl Future<Output = Result<(), SuiteStoreError>> + Send {
+        async move { Ok(()) }
     }
     /// Return `SuiteStoreError::PayloadInvalid` for typed payload rejection.
     /// Return `AppliedOutcomeStatus::Capped` for a permanent owner cap and
     /// `SuiteStoreError::QuotaExceeded` for a quota that resets.
-    async fn apply(
+    fn apply(
         &self,
         tx: &mut sqlx::PgConnection,
         event: SuiteApplyEvent<'_>,
-    ) -> Result<AppliedOutcome, SuiteStoreError>;
+    ) -> impl Future<Output = Result<AppliedOutcome, SuiteStoreError>> + Send;
 }
 
 #[derive(Clone, Copy)]
@@ -500,19 +504,19 @@ pub struct SuiteApplyEvent<'a> {
     pub received_at: Timestamp,
 }
 
-#[async_trait]
-pub trait SuiteProfileRevoker: Send + Sync {
-    async fn revoke_before_erasure(&self, links: &[SuiteLink]);
+pub trait SuiteProfileRevoker: Send + Sync + 'static {
+    fn revoke_before_erasure(&self, links: &[SuiteLink]) -> impl Future<Output = ()> + Send;
 }
 
-#[async_trait]
-pub trait SuiteErasureLinks: Send + Sync {
-    async fn links_for_erasure(&self, subject: &str) -> Result<Vec<SuiteLink>, SuiteStoreError>;
+pub trait SuiteErasureLinks: Send + Sync + 'static {
+    fn links_for_erasure(
+        &self,
+        subject: &str,
+    ) -> impl Future<Output = Result<Vec<SuiteLink>, SuiteStoreError>> + Send;
 }
 
-#[async_trait]
-pub trait SuiteErasureNotifier: Send + Sync {
-    async fn notify_before_erasure(&self, subject: &str);
+pub trait SuiteErasureNotifier: Send + Sync + 'static {
+    fn notify_before_erasure(&self, subject: &str) -> impl Future<Output = ()> + Send;
 }
 
 #[cfg(test)]
@@ -550,28 +554,29 @@ mod tests {
 }
 
 /// Reads historical product events. Reuse the product's live event builders.
-#[async_trait]
 #[cfg(feature = "postgres")]
-pub trait SuiteReplaySource: Send + Sync {
-    async fn replay_since(
+pub trait SuiteReplaySource: Send + Sync + 'static {
+    fn replay_since(
         &self,
         connection: &mut sqlx::PgConnection,
         owner_id: Uuid,
         since: Date,
-    ) -> Result<Vec<SuiteEvent>, SuiteStoreError>;
+    ) -> impl Future<Output = Result<Vec<SuiteEvent>, SuiteStoreError>> + Send;
 }
 
 /// Looks up the product's stable outbound subject and current display name.
-#[async_trait]
 #[cfg(feature = "postgres")]
-pub trait SuiteIdentitySource: Send + Sync {
-    async fn identity(&self, owner_id: Uuid) -> Result<SuiteIdentity, SuiteStoreError>;
+pub trait SuiteIdentitySource: Send + Sync + 'static {
+    fn identity(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<SuiteIdentity, SuiteStoreError>> + Send;
     /// Uses the caller's connection during emission, without acquiring another pool connection.
-    async fn identity_in_transaction(
+    fn identity_in_transaction(
         &self,
         connection: &mut sqlx::PgConnection,
         owner_id: Uuid,
-    ) -> Result<SuiteIdentity, SuiteStoreError>;
+    ) -> impl Future<Output = Result<SuiteIdentity, SuiteStoreError>> + Send;
 }
 
 #[derive(Clone, Debug)]

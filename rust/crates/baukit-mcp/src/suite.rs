@@ -29,13 +29,13 @@ impl<T: SuiteOwnerResolver> SuiteOwnerResolver for Arc<T> {
 }
 
 /// Read-only links for the product account returned by the required owner resolver.
-pub struct SuiteLinksTool<O> {
-    service: Arc<dyn SuiteLinksRead>,
+pub struct SuiteLinksTool<L, O> {
+    service: Arc<L>,
     owners: O,
 }
 
-impl<O> SuiteLinksTool<O> {
-    pub fn new(service: Arc<dyn SuiteLinksRead>, owners: O) -> Self {
+impl<L, O> SuiteLinksTool<L, O> {
+    pub fn new(service: Arc<L>, owners: O) -> Self {
         Self { service, owners }
     }
 
@@ -45,7 +45,7 @@ impl<O> SuiteLinksTool<O> {
     }
 }
 
-impl<O: SuiteOwnerResolver> SuiteLinksTool<O> {
+impl<L: SuiteLinksRead, O: SuiteOwnerResolver> SuiteLinksTool<L, O> {
     async fn list(&self, principal: &Principal, arguments: Arguments) -> Result<Value, ToolError> {
         let owner = self.owners.resolve(principal).await?.ok_or_else(|| {
             ToolError::new("unauthenticated", "Product account identity required")
@@ -142,7 +142,7 @@ fn link_view(link: &SuiteLink) -> Value {
     })
 }
 
-impl<O: SuiteOwnerResolver> ToolService for SuiteLinksTool<O> {
+impl<L: SuiteLinksRead, O: SuiteOwnerResolver> ToolService for SuiteLinksTool<L, O> {
     fn tools(&self) -> Vec<ScopedTool> {
         vec![suite_links_definition()]
     }
@@ -166,12 +166,14 @@ impl<O: SuiteOwnerResolver> ToolService for SuiteLinksTool<O> {
 }
 
 /// Product tools followed by `list_suite_links`, built by [`McpServices::with_suite_links`].
-pub struct WithSuiteLinks<T, O> {
+pub struct WithSuiteLinks<T, L, O> {
     product: T,
-    suite: SuiteLinksTool<O>,
+    suite: SuiteLinksTool<L, O>,
 }
 
-impl<T: ToolService, O: SuiteOwnerResolver> ToolService for WithSuiteLinks<T, O> {
+impl<T: ToolService, L: SuiteLinksRead, O: SuiteOwnerResolver> ToolService
+    for WithSuiteLinks<T, L, O>
+{
     fn tools(&self) -> Vec<ScopedTool> {
         let mut tools = self.product.tools();
         tools.push(suite_links_definition());
@@ -200,11 +202,11 @@ impl<T: ToolService, O: SuiteOwnerResolver> ToolService for WithSuiteLinks<T, O>
 impl<T, R, P> McpServices<T, R, P> {
     /// Adds the opt-in `links:read` tool alongside the product's existing tools.
     #[must_use]
-    pub fn with_suite_links<O: SuiteOwnerResolver>(
+    pub fn with_suite_links<L: SuiteLinksRead, O: SuiteOwnerResolver>(
         self,
-        service: Arc<dyn SuiteLinksRead>,
+        service: Arc<L>,
         owners: O,
-    ) -> McpServices<WithSuiteLinks<T, O>, R, P> {
+    ) -> McpServices<WithSuiteLinks<T, L, O>, R, P> {
         self.map_tools(|product| WithSuiteLinks {
             product,
             suite: SuiteLinksTool::new(service, owners),

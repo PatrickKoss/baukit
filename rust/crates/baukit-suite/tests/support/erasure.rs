@@ -13,7 +13,6 @@ const NEW_KEY: &str = "suite-new-erasure-key-01";
 
 struct SubjectOwners(PgPool);
 
-#[async_trait]
 impl SuiteErasureOwnerLookup for SubjectOwners {
     async fn owner(&self, subject: &str) -> Result<Option<Uuid>, sqlx::Error> {
         sqlx::query_scalar("SELECT id FROM users WHERE subject = $1")
@@ -58,12 +57,13 @@ impl ProductErasure for SubjectDeletion {
     }
 }
 
+type SubjectErasure = PostgresSuiteErasure<SubjectOwners, SubjectDeletion>;
+
 struct RecordingNotifier {
-    inner: SuiteErasureNotificationService,
+    inner: SuiteErasureNotificationService<SubjectErasure, SuiteDeliveryService>,
     subjects: Mutex<Vec<String>>,
 }
 
-#[async_trait]
 impl SuiteErasureNotifier for RecordingNotifier {
     async fn notify_before_erasure(&self, subject: &str) {
         self.subjects
@@ -78,7 +78,7 @@ struct Fixture {
     db: common::TestDatabase,
     peer: ScriptedWebhookReceiver,
     service: ErasureService<baukit_erasure::NoAccountDeleter>,
-    adapter: Arc<PostgresSuiteErasure>,
+    adapter: Arc<SubjectErasure>,
     links: SuiteLinkService,
     notifier: RecordingNotifier,
 }
@@ -109,7 +109,7 @@ impl Fixture {
         ));
         let notifier = RecordingNotifier {
             inner: SuiteErasureNotificationService::new(
-                Arc::<PostgresSuiteErasure>::clone(&adapter),
+                Arc::<SubjectErasure>::clone(&adapter),
                 Arc::new(SuiteDeliveryService::new(Arc::clone(&context))),
             ),
             subjects: Mutex::new(Vec::new()),

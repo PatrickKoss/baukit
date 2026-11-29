@@ -1,5 +1,5 @@
 use super::{HubClient, HubError, HubRequest};
-use async_trait::async_trait;
+use baukit_resilience::{Clock, SystemClock};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -127,25 +127,81 @@ impl From<HubError> for CreditsError {
 
 /// Spends the calling product's own wallet. Products name their credit actions
 /// and keep each action's cost in product configuration, defaulting to zero.
-#[async_trait]
-pub trait Credits: Send + Sync {
+pub trait Credits: Send + Sync + 'static {
     /// A zero amount returns `CreditHold::Free` without a ledger call. Repeating
     /// a key with the same amount returns the first reservation while it is
     /// pending, and `AlreadySettled` once it was settled or released.
+    fn reserve(
+        &self,
+        suite_subject: &str,
+        amount: u64,
+        idempotency_key: &str,
+    ) -> impl Future<Output = Result<CreditHold, CreditsError>> + Send;
+    /// Charges at most the reserved amount and releases the rest.
+    fn settle(
+        &self,
+        reservation_id: Uuid,
+        actual_amount: u64,
+    ) -> impl Future<Output = Result<CreditReservation, CreditsError>> + Send;
+    fn release(
+        &self,
+        reservation_id: Uuid,
+    ) -> impl Future<Output = Result<CreditReservation, CreditsError>> + Send;
+    fn balance(
+        &self,
+        suite_subject: &str,
+    ) -> impl Future<Output = Result<CreditBalance, CreditsError>> + Send;
+}
+
+/// The credits [`super::PlatformConfig::credits`] picks: zero-cost in standalone
+/// mode, the hub wallet otherwise.
+#[derive(Clone)]
+pub enum PlatformCredits {
+    Zero(ZeroCostCredits),
+    Hub(HubCredits),
+}
+impl Credits for PlatformCredits {
     async fn reserve(
         &self,
         suite_subject: &str,
         amount: u64,
         idempotency_key: &str,
-    ) -> Result<CreditHold, CreditsError>;
-    /// Charges at most the reserved amount and releases the rest.
+    ) -> Result<CreditHold, CreditsError> {
+        match self {
+            Self::Zero(credits) => {
+                credits
+                    .reserve(suite_subject, amount, idempotency_key)
+                    .await
+            }
+            Self::Hub(credits) => {
+                credits
+                    .reserve(suite_subject, amount, idempotency_key)
+                    .await
+            }
+        }
+    }
     async fn settle(
         &self,
         reservation_id: Uuid,
         actual_amount: u64,
-    ) -> Result<CreditReservation, CreditsError>;
-    async fn release(&self, reservation_id: Uuid) -> Result<CreditReservation, CreditsError>;
-    async fn balance(&self, suite_subject: &str) -> Result<CreditBalance, CreditsError>;
+    ) -> Result<CreditReservation, CreditsError> {
+        match self {
+            Self::Zero(credits) => credits.settle(reservation_id, actual_amount).await,
+            Self::Hub(credits) => credits.settle(reservation_id, actual_amount).await,
+        }
+    }
+    async fn release(&self, reservation_id: Uuid) -> Result<CreditReservation, CreditsError> {
+        match self {
+            Self::Zero(credits) => credits.release(reservation_id).await,
+            Self::Hub(credits) => credits.release(reservation_id).await,
+        }
+    }
+    async fn balance(&self, suite_subject: &str) -> Result<CreditBalance, CreditsError> {
+        match self {
+            Self::Zero(credits) => credits.balance(suite_subject).await,
+            Self::Hub(credits) => credits.balance(suite_subject).await,
+        }
+    }
 }
 
 /// Standalone credits: every zero-cost action proceeds, and an action with a
@@ -159,7 +215,6 @@ impl ZeroCostCredits {
         Self { product_id }
     }
 }
-#[async_trait]
 impl Credits for ZeroCostCredits {
     async fn reserve(
         &self,
@@ -209,12 +264,18 @@ struct ReleaseRequest {}
 /// Hub credits through `/platform/v1/credits`. Requires the `credits:read`
 /// and `credits:spend` scopes. Responses for another wallet or subject are
 /// rejected as `HubError::InvalidResponse`.
-#[derive(Clone)]
-pub struct HubCredits {
-    hub: Arc<HubClient>,
+pub struct HubCredits<K = SystemClock> {
+    hub: Arc<HubClient<K>>,
 }
-impl HubCredits {
-    pub fn new(hub: Arc<HubClient>) -> Self {
+impl<K> Clone for HubCredits<K> {
+    fn clone(&self) -> Self {
+        Self {
+            hub: Arc::clone(&self.hub),
+        }
+    }
+}
+impl<K: Clock + 'static> HubCredits<K> {
+    pub fn new(hub: Arc<HubClient<K>>) -> Self {
         Self { hub }
     }
     fn owned(&self, reservation: CreditReservation) -> Result<CreditReservation, CreditsError> {
@@ -244,8 +305,7 @@ impl HubCredits {
         Ok(reservation)
     }
 }
-#[async_trait]
-impl Credits for HubCredits {
+impl<K: Clock + 'static> Credits for HubCredits<K> {
     async fn reserve(
         &self,
         suite_subject: &str,

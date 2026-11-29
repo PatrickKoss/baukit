@@ -233,7 +233,7 @@ labels.
    ALTER TABLE suite_links ADD CONSTRAINT suite_links_owner_fk FOREIGN KEY (user_id) REFERENCES owners(id) ON DELETE CASCADE;
    ```
 
-4. Implement these product ports with `async_trait`:
+4. Implement these product ports with plain `async fn` in the impl (no `async_trait`):
 
    ```rust,ignore
    async fn SuiteEventApplier::apply(

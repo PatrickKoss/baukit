@@ -5,7 +5,6 @@ pub use crate::{
     SUITE_RECORD_IDS_MIGRATION_SQL, SUITE_RUNTIME_MIGRATION_SQL,
     SUITE_VALIDATE_LINK_CHECKS_MIGRATION_SQL,
 };
-use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -146,7 +145,6 @@ fn replay_retry_after(last: Option<Timestamp>, now: Timestamp) -> u64 {
     .unwrap_or(0)
 }
 
-#[async_trait]
 impl SuiteLinkStore for PostgresSuiteLinkStore {
     async fn begin_transaction(&self) -> Result<SuiteTransaction, SuiteStoreError> {
         self.pool.begin().await.map_err(storage)

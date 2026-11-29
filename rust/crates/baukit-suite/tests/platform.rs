@@ -1,6 +1,5 @@
 #![cfg(test)]
 #![cfg(feature = "platform")]
-use async_trait::async_trait;
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -44,8 +43,8 @@ struct Handler {
     calls: AtomicUsize,
     fail: AtomicUsize,
 }
-#[async_trait]
 impl PlatformEventHandler for Handler {
+    type Prepared = baukit_suite::platform::Unprepared;
     async fn handle(
         &self,
         _: &PlatformEvent,
@@ -314,7 +313,7 @@ fn snapshot(revision: u64, until: i64) -> EntitlementSnapshot {
         grace_until: None,
     }
 }
-async fn erasure_conformance(cache: &dyn EntitlementCache) {
+async fn erasure_conformance(cache: &impl EntitlementCache) {
     let mut erased = snapshot(22, 10);
     erased.subject = "erased".into();
     cache.store(&erased).await.expect("expired erasure row");
@@ -341,7 +340,7 @@ async fn erasure_conformance(cache: &dyn EntitlementCache) {
     );
 }
 
-async fn cache_conformance(cache: &dyn EntitlementCache) {
+async fn cache_conformance(cache: &impl EntitlementCache) {
     assert_eq!(
         cache
             .get("suite|person-123", "hebkit", 0)
@@ -399,7 +398,7 @@ async fn cache_conformance(cache: &dyn EntitlementCache) {
     erasure_conformance(cache).await;
     organization_conformance(cache).await;
 }
-async fn organization_conformance(cache: &dyn EntitlementCache) {
+async fn organization_conformance(cache: &impl EntitlementCache) {
     let organization = organization_cache_subject(uuid::Uuid::from_u128(7));
     let mut grant = snapshot(3, 100);
     grant.subject = organization.clone();
@@ -480,7 +479,10 @@ fn config_rejects_partial_settings_and_redacts_secrets() {
     let cache = Arc::new(InMemoryEntitlementCache::default());
     assert!(
         config
-            .entitlements(Arc::<InMemoryEntitlementCache>::clone(&cache), None)
+            .entitlements(
+                Arc::<InMemoryEntitlementCache>::clone(&cache),
+                None::<Arc<NoEntitlementBackend>>,
+            )
             .is_err()
     );
     assert!(
@@ -491,7 +493,11 @@ fn config_rejects_partial_settings_and_redacts_secrets() {
             )
             .is_ok()
     );
-    assert!(PlatformConfig::default().entitlements(cache, None).is_ok());
+    assert!(
+        PlatformConfig::default()
+            .entitlements(cache, None::<Arc<NoEntitlementBackend>>)
+            .is_ok()
+    );
     assert!(!format!("{config:?}").contains("private"));
     for patch in [
         json!({"hub_issuer":""}),
@@ -522,7 +528,6 @@ struct Keys {
     calls: AtomicUsize,
     fail: AtomicUsize,
 }
-#[async_trait]
 impl TicketJwksSource for Keys {
     async fn fetch(&self) -> Result<TicketJwks, TicketError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -539,11 +544,11 @@ fn keys(fixture: &TicketFixture) -> Arc<Keys> {
         fail: AtomicUsize::new(0),
     })
 }
-fn clocked_verifier(
+fn clocked_verifier<J: TicketJwksSource>(
     fixture: &TicketFixture,
     audience: &str,
-    source: Arc<dyn TicketJwksSource>,
-) -> (TicketVerifier, Arc<ManualClock>) {
+    source: Arc<J>,
+) -> (TicketVerifier<J, Arc<ManualClock>>, Arc<ManualClock>) {
     let clock = Arc::new(ManualClock::new());
     let verifier = TicketVerifier::with_source_and_clock(
         fixture.issuer.clone(),
@@ -647,7 +652,6 @@ struct HangingKeys {
     keys: TicketJwks,
     calls: AtomicUsize,
 }
-#[async_trait]
 impl TicketJwksSource for HangingKeys {
     async fn fetch(&self) -> Result<TicketJwks, TicketError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) > 0 {
@@ -724,7 +728,6 @@ async fn guarded_jwks_fetch_uses_network_adapter_and_rejects_redirects()
 struct Pull {
     snapshot: EntitlementSnapshot,
 }
-#[async_trait]
 impl EntitlementSource for Pull {
     async fn pull(&self, _: &str, _: &str) -> Result<EntitlementSnapshot, EntitlementSourceError> {
         Ok(self.snapshot.clone())
@@ -789,8 +792,8 @@ mod postgres {
         fail: bool,
         calls: AtomicUsize,
     }
-    #[async_trait]
     impl PlatformEventHandler for StoreHandler {
+        type Prepared = baukit_suite::platform::Unprepared;
         async fn handle(
             &self,
             _: &PlatformEvent,
@@ -1033,8 +1036,8 @@ fn platform_settings_load_through_nested_environment() {
 struct BlockingHandler {
     entered: Arc<tokio::sync::Notify>,
 }
-#[async_trait]
 impl PlatformEventHandler for BlockingHandler {
+    type Prepared = baukit_suite::platform::Unprepared;
     async fn handle(
         &self,
         _: &PlatformEvent,
@@ -1050,7 +1053,7 @@ impl PlatformEventHandler for BlockingHandler {
         std::future::pending().await
     }
 }
-async fn cancellation_conformance(inbox: Arc<dyn PlatformInbox>) {
+async fn cancellation_conformance(inbox: Arc<impl PlatformInbox>) {
     let entered = Arc::new(tokio::sync::Notify::new());
     let blocking = Arc::new(BlockingHandler {
         entered: Arc::clone(&entered),
@@ -1098,7 +1101,6 @@ async fn postgres_cancelled_handler_rolls_back_cache_and_releases_event_id()
 }
 
 struct Absent;
-#[async_trait]
 impl EntitlementSource for Absent {
     async fn pull(&self, _: &str, _: &str) -> Result<EntitlementSnapshot, EntitlementSourceError> {
         Err(EntitlementSourceError::NoEntitlements)
@@ -1109,7 +1111,6 @@ struct CountingPull {
     calls: AtomicUsize,
     value: std::sync::Mutex<Result<EntitlementSnapshot, EntitlementSourceError>>,
 }
-#[async_trait]
 impl EntitlementSource for CountingPull {
     async fn pull(&self, _: &str, _: &str) -> Result<EntitlementSnapshot, EntitlementSourceError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -1415,7 +1416,6 @@ struct SlowKeys {
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
-#[async_trait]
 impl TicketJwksSource for SlowKeys {
     async fn fetch(&self) -> Result<TicketJwks, TicketError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) > 0 {
@@ -1504,7 +1504,6 @@ struct BlockingSource {
     release: tokio::sync::Notify,
 }
 #[cfg(feature = "postgres")]
-#[async_trait]
 impl EntitlementSource for BlockingSource {
     async fn pull(&self, _: &str, _: &str) -> Result<EntitlementSnapshot, EntitlementSourceError> {
         self.entered.notify_one();
@@ -1673,13 +1672,12 @@ async fn source_failure_is_retryable_and_duplicate_receipts_need_no_pull() {
 }
 
 struct SkipsPreparation;
-#[async_trait]
 impl PlatformInbox for SkipsPreparation {
-    async fn receive(
+    async fn receive<H: PlatformEventHandler>(
         &self,
         event: &PlatformEvent,
         _: [u8; 32],
-        handler: &dyn PlatformEventHandler,
+        handler: &H,
     ) -> Result<ReceiptOutcome, PlatformError> {
         handler.handle(event, &mut EventContext::detached()).await?;
         Ok(ReceiptOutcome::Applied)
@@ -1714,7 +1712,6 @@ async fn skipped_entitlement_preparation_returns_retryable_503() {
 }
 
 struct NoGrant;
-#[async_trait]
 impl EntitlementSource for NoGrant {
     async fn pull(&self, _: &str, _: &str) -> Result<EntitlementSnapshot, EntitlementSourceError> {
         Err(EntitlementSourceError::NoEntitlements)

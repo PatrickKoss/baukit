@@ -80,7 +80,6 @@ port implementations and catalog constants:
 
 ```rust
 # use std::sync::Arc;
-# use async_trait::async_trait;
 # use axum::Router;
 # use baukit_credential_vault::CredentialVaultConfig;
 # use baukit_erasure::ProductErasure;
@@ -104,7 +103,6 @@ port implementations and catalog constants:
 # struct Config { credential_vault: CredentialVaultConfig, suite: SuiteConfig }
 # struct ProductSuiteIdentitySource;
 # impl ProductSuiteIdentitySource { fn new(_pool: PgPool) -> Self { Self } }
-# #[async_trait]
 # impl SuiteIdentitySource for ProductSuiteIdentitySource {
 #     async fn identity(&self, _owner: Uuid) -> Result<SuiteIdentity, SuiteStoreError> {
 #         Err(SuiteStoreError::NotFound)
@@ -118,7 +116,6 @@ port implementations and catalog constants:
 #     }
 # }
 # struct ProductSuiteReplaySource;
-# #[async_trait]
 # impl SuiteReplaySource for ProductSuiteReplaySource {
 #     async fn replay_since(
 #         &self,
@@ -130,7 +127,6 @@ port implementations and catalog constants:
 #     }
 # }
 # struct ProductSuiteEventApplier;
-# #[async_trait]
 # impl SuiteEventApplier for ProductSuiteEventApplier {
 #     async fn apply(
 #         &self,
@@ -142,7 +138,6 @@ port implementations and catalog constants:
 # }
 # struct ProductSuiteErasureOwnerLookup;
 # impl ProductSuiteErasureOwnerLookup { fn new(_pool: PgPool) -> Self { Self } }
-# #[async_trait]
 # impl SuiteErasureOwnerLookup for ProductSuiteErasureOwnerLookup {
 #     async fn owner(&self, _subject: &str) -> Result<Option<Uuid>, sqlx::Error> {
 #         Ok(None)
