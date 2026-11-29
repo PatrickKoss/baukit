@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: `ToolService`, `ResourceService`, `PromptService`, `AuthenticationPolicy` and `SuiteOwnerResolver` return `impl Future + Send` and are implemented for `Arc<T>`. The `*Future` aliases are removed. `McpServices<T, R = NoResources, P = NoPrompts>` holds its services by value, `with_resources`, `with_prompts` and `with_suite_links` change its type, and `router` is generic over the verifier, store, policy and services. New `SelectedPolicy` enum for a runtime choice between the product policy and Keycloak introspection, and `suite_links_definition()`. See `docs/migrations/generic-ports.md`.
+
 ## [0.33.0] - 2026-11-28
 
 ### Changed

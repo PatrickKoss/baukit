@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `ReadinessCheck::check` and `FailedJobRequeue::requeue_failed` return `impl Future + Send`. `ReadinessFuture` and `jobs_admin::RequeueFuture` are removed. `requeue_failed_jobs_router<R: FailedJobRequeue>` takes `Arc<R>` instead of `Arc<dyn FailedJobRequeue>`. See `docs/migrations/generic-ports.md`.
+
 ## [0.33.0] - 2026-11-28
 
 ## [0.32.0] - 2026-11-27

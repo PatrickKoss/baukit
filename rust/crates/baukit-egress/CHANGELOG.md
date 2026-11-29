@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `Resolver` is `Send + Sync + 'static` and `resolve` returns `impl Future + Send`. `ResolveFuture` is removed. `GuardedClient::with_resolver` takes `impl Resolver` and `resolve_destination` takes `&impl Resolver`, so an `Arc<dyn Resolver>` no longer works. `Resolver` is implemented for `Arc<R>`. See `docs/migrations/generic-ports.md`.
+
 ## [0.33.0] - 2026-11-28
 
 ### Fixed
