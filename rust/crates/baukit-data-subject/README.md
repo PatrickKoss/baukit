@@ -84,7 +84,7 @@ fn mount(
     signer: ReceiptSigner,
     hash_key: Secret<String>,
     fence_hash_key: Secret<String>,
-) -> Result<(Router, WorkerRunner, PostgresDataSubjectStore), Box<dyn std::error::Error>> {
+) -> Result<(Router, WorkerRunner<DataSubjectHandler>, PostgresDataSubjectStore), Box<dyn std::error::Error>> {
     let erasure = ErasureService::new(
         PostgresErasureStore::new(pool.clone(), fence_hash_key)?,
         IdentityRetention::Retain,
