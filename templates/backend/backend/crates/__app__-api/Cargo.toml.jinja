@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 {% if context.platform %}baukit-suite = { workspace = true, features = ["platform", "postgres"] }
-async-trait.workspace = true
 baukit-egress.workspace = true
 url.workspace = true
 {% endif %}axum.workspace = true
