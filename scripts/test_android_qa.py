@@ -113,7 +113,10 @@ class AndroidQaTests(unittest.TestCase):
             "BAUKIT_QA_SKIP_BUILD": "1",
             "BAUKIT_QA_POLL_SECONDS": "0",
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
+            "BAUKIT_QA_PROC_ROOT": str(self.root / "proc"),
         }
+        (self.root / "proc").mkdir()
+        (self.root / "proc/loadavg").write_text("0.00 0.00 0.00 1/100 1\n")
         self.environment.pop("BAUKIT_QA_RENDERER_THREADS", None)
         base_avd = self.root / "avd/test-qa.avd"
         base_avd.mkdir(parents=True)
@@ -128,7 +131,7 @@ case "$*" in
     [[ "$FAILURE" != devices ]] || exit 7
     if [[ -f "$ATTACHED" ]]; then
       { echo emulator-5556; cat "$QA_STATE/android-serial" 2>/dev/null || true; } |
-        sort -u | awk '{ print $1 "\tdevice" }'
+        sort -u | grep -vxF "${GONE:-none}" | awk '{ print $1 "\tdevice" }'
     fi
     if [[ -f "$FOREIGN" ]]; then
       printf 'emulator-5700\toffline\n'
