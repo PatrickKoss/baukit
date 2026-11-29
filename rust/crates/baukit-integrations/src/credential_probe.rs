@@ -1,6 +1,6 @@
 //! Credential checks that run before a connection is stored or resumed.
 
-use std::{fmt, future::Future, pin::Pin, time::Duration};
+use std::{fmt, future::Future, time::Duration};
 
 use thiserror::Error;
 
@@ -180,19 +180,18 @@ impl CredentialProbeError {
 /// Result returned by [`CredentialProbe::probe`].
 pub type CredentialProbeResult = Result<CredentialProbeSuccess, CredentialProbeError>;
 
-/// Future returned by [`CredentialProbe::probe`].
-pub type CredentialProbeFuture<'a> =
-    Pin<Box<dyn Future<Output = CredentialProbeResult> + Send + 'a>>;
-
 /// Product adapter that checks one provider credential.
 ///
 /// Implementations own the endpoint, headers, required scopes, response
 /// parsing, and provider account model. They must use a finite request timeout,
 /// stop reading at [`MAX_CREDENTIAL_PROBE_RESPONSE_BYTES`], discard provider
 /// response text, and map the result to [`CredentialProbeError`].
-pub trait CredentialProbe: Send + Sync {
+pub trait CredentialProbe: Send + Sync + 'static {
     /// Checks `credential` and returns its opaque external account identity.
-    fn probe<'a>(&'a self, credential: &'a [u8]) -> CredentialProbeFuture<'a>;
+    fn probe<'a>(
+        &'a self,
+        credential: &'a [u8],
+    ) -> impl Future<Output = CredentialProbeResult> + Send + 'a;
 }
 
 #[cfg(test)]

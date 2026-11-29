@@ -1,21 +1,27 @@
 //! The DNS resolution port and its adapters.
 
-use std::{collections::HashMap, future::Future, net::IpAddr, pin::Pin, time::Duration};
+use std::{collections::HashMap, future::Future, net::IpAddr, sync::Arc, time::Duration};
 
 use crate::{AddressPolicy, EgressError};
-
-/// A boxed future returned by [`Resolver::resolve`].
-pub type ResolveFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send + 'a>>;
 
 /// Resolves a host name to every address it currently answers with.
 ///
 /// Implementations return all answers. The guarded client rejects the whole
 /// set when any answer is not allowed, so filtering here would hide an unsafe
 /// answer instead of rejecting it.
-pub trait Resolver: Send + Sync {
+pub trait Resolver: Send + Sync + 'static {
     /// Resolves `host`, a name without port or brackets.
-    fn resolve<'a>(&'a self, host: &'a str) -> ResolveFuture<'a>;
+    fn resolve(&self, host: &str)
+    -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send;
+}
+
+impl<R: Resolver> Resolver for Arc<R> {
+    fn resolve(
+        &self,
+        host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
+        (**self).resolve(host)
+    }
 }
 
 /// A resolver lookup that failed or found no such name.
@@ -46,13 +52,11 @@ impl ResolveError {
 pub struct SystemResolver;
 
 impl Resolver for SystemResolver {
-    fn resolve<'a>(&'a self, host: &'a str) -> ResolveFuture<'a> {
-        Box::pin(async move {
-            let answers = tokio::net::lookup_host((host, 0))
-                .await
-                .map_err(ResolveError::new)?;
-            Ok(answers.map(|address| address.ip()).collect())
-        })
+    async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, ResolveError> {
+        let answers = tokio::net::lookup_host((host, 0))
+            .await
+            .map_err(ResolveError::new)?;
+        Ok(answers.map(|address| address.ip()).collect())
     }
 }
 
@@ -89,13 +93,16 @@ impl StaticResolver {
 }
 
 impl Resolver for StaticResolver {
-    fn resolve<'a>(&'a self, host: &'a str) -> ResolveFuture<'a> {
+    fn resolve(
+        &self,
+        host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         let answers = self
             .hosts
             .get(&host.to_ascii_lowercase())
             .cloned()
             .ok_or_else(ResolveError::not_found);
-        Box::pin(async move { answers })
+        std::future::ready(answers)
     }
 }
 
@@ -117,7 +124,7 @@ impl Resolver for StaticResolver {
 /// or any answer fails the policy, [`EgressError::Timeout`] when the lookup outlasts
 /// `timeout`, and [`EgressError::Resolve`] when it fails or returns no address.
 pub async fn resolve_destination(
-    resolver: &dyn Resolver,
+    resolver: &impl Resolver,
     host: &str,
     policy: &AddressPolicy,
     timeout: Duration,

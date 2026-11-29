@@ -22,7 +22,7 @@ b56f4ab551b226928bf2c708ec5fa47ef8c86c424117750b3374010fc9d626e1  CLAUDE.md
 3e461cc0888bd25eafd6745cf8358a3be93409ed944fb1ecbf2c36a0b58d4446  backend/crates/snapshot-app-api/Cargo.toml
 550ca805a465330b84899173b5737715c5327a579028bdd4ce4b7c1f636c9d34  backend/crates/snapshot-app-api/src/lib.rs
 3c5235f3188f188029ecb53948b9d437a77ae46bd864b8f27d9b23c922b52cde  backend/crates/snapshot-app-bin/Cargo.toml
-5f2213c5e8eb1e1630a974495e3e1fb7aab5f9dbf01dd359ff14cb0e55f6b752  backend/crates/snapshot-app-bin/src/bin/api.rs
+c6aa3774ec580b5be8fdbc2ae9a45c0857d2fea6843ec03e6646e21078d379ab  backend/crates/snapshot-app-bin/src/bin/api.rs
 2abd3cb01d4321cc4067185a22af4ac8ecc01a9cc77998f96a3f59d9393dc57a  backend/crates/snapshot-app-bin/src/bin/migrate.rs
 5c76cff169307e504f0eae77e32463a45fe8278b1af010034476bd859c0d0587  backend/crates/snapshot-app-bin/src/bin/openapi.rs
 13ec45113bf26e3cc00dcc3b923cdc365815718f4d5c22a9d0ef6db0f6631e50  backend/crates/snapshot-app-bin/src/browser_session.rs

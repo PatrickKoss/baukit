@@ -3,8 +3,8 @@ use jiff::Timestamp;
 use std::{error::Error, future::pending, path::PathBuf, sync::Arc, time::Duration};
 
 use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler, JobStore as _, NewJob,
-    PostgresJobStore, WorkerConfig, WorkerRunner,
+    ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, NewJob, PostgresJobStore,
+    WorkerConfig, WorkerRunner,
 };
 use baukit_runtime::ShutdownToken;
 
@@ -127,7 +127,7 @@ impl JobHandler for LockingHandler {
         &'a self,
         job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             self.started.notify_one();
             self.lock_allowed.notified().await;
@@ -207,7 +207,7 @@ impl Fixture {
         &self,
         handler: Arc<LockingHandler>,
         job_timeout: Duration,
-    ) -> Result<WorkerRunner, baukit_jobs::RunnerError> {
+    ) -> Result<WorkerRunner<LockingHandler>, baukit_jobs::RunnerError> {
         WorkerRunner::new(
             Arc::<PostgresJobStore>::clone(&self.store),
             handler,

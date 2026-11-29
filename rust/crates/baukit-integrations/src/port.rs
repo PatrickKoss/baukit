@@ -179,20 +179,16 @@ impl WebhookIngestResult {
     }
 }
 
-/// The future returned by [`IntegrationConnector::fetch_page`].
-pub type ConnectorFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<ConnectorPage<T>, ConnectorError>> + Send + 'a>>;
-
 /// Outbound port for importing records from one external provider.
 ///
 /// The trait is the whole generic seam. Everything a provider knows, including
 /// OAuth, scopes, response models, cursor encoding, and which record duplicates
 /// which, stays inside the implementation.
 ///
-/// Implementations are held behind `Arc<dyn IntegrationConnector<Record = _>>`
-/// in a per-provider registry, so the trait stays object safe and returns boxed
-/// futures rather than using `async fn`.
-pub trait IntegrationConnector: Send + Sync {
+/// A runner generic over one connector holds it by value. A per-provider
+/// registry with several connector types holds
+/// `Arc<dyn DynIntegrationConnector<Record = _>>` instead.
+pub trait IntegrationConnector: Send + Sync + 'static {
     /// Normalized record type this connector produces.
     type Record;
 
@@ -239,7 +235,69 @@ pub trait IntegrationConnector: Send + Sync {
         &'a self,
         job: &'a ClaimedConnectorJob,
         credentials: Option<&'a [u8]>,
-    ) -> ConnectorFuture<'a, Self::Record>;
+    ) -> impl Future<Output = Result<ConnectorPage<Self::Record>, ConnectorError>> + Send + 'a;
+}
+
+/// Result of one [`IntegrationConnector::fetch_page`] call.
+pub type ConnectorPageResult<T> = Result<ConnectorPage<T>, ConnectorError>;
+
+/// Object-safe form of [`IntegrationConnector`] for a registry that mixes
+/// connector types. Every [`IntegrationConnector`] implements it.
+pub trait DynIntegrationConnector: Send + Sync + 'static {
+    /// Normalized record type this connector produces.
+    type Record;
+
+    /// See [`IntegrationConnector::provider_id`].
+    fn provider_id(&self) -> &str;
+
+    /// See [`IntegrationConnector::verify_webhook`].
+    ///
+    /// # Errors
+    ///
+    /// The connector's [`WebhookVerificationError`].
+    fn verify_webhook(
+        &self,
+        headers: &BTreeMap<String, String>,
+        body: &[u8],
+    ) -> Result<VerifiedWebhook, WebhookVerificationError>;
+
+    /// See [`IntegrationConnector::requires_credentials`].
+    fn requires_credentials(&self) -> bool;
+
+    /// See [`IntegrationConnector::fetch_page`].
+    fn fetch_page<'a>(
+        &'a self,
+        job: &'a ClaimedConnectorJob,
+        credentials: Option<&'a [u8]>,
+    ) -> Pin<Box<dyn Future<Output = ConnectorPageResult<Self::Record>> + Send + 'a>>;
+}
+
+impl<C: IntegrationConnector> DynIntegrationConnector for C {
+    type Record = C::Record;
+
+    fn provider_id(&self) -> &str {
+        IntegrationConnector::provider_id(self)
+    }
+
+    fn verify_webhook(
+        &self,
+        headers: &BTreeMap<String, String>,
+        body: &[u8],
+    ) -> Result<VerifiedWebhook, WebhookVerificationError> {
+        IntegrationConnector::verify_webhook(self, headers, body)
+    }
+
+    fn requires_credentials(&self) -> bool {
+        IntegrationConnector::requires_credentials(self)
+    }
+
+    fn fetch_page<'a>(
+        &'a self,
+        job: &'a ClaimedConnectorJob,
+        credentials: Option<&'a [u8]>,
+    ) -> Pin<Box<dyn Future<Output = ConnectorPageResult<Self::Record>> + Send + 'a>> {
+        Box::pin(IntegrationConnector::fetch_page(self, job, credentials))
+    }
 }
 
 #[cfg(test)]

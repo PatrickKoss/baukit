@@ -118,9 +118,7 @@ pub use options::{EgressOptions, EgressOptionsError, MAX_ERROR_HEADER_VALUE_BYTE
 pub use policy::{
     AddressPolicy, PrivateNetwork, PrivateNetworkError, PrivateNetworks, is_public_address,
 };
-pub use resolver::{
-    ResolveError, ResolveFuture, Resolver, StaticResolver, SystemResolver, resolve_destination,
-};
+pub use resolver::{ResolveError, Resolver, StaticResolver, SystemResolver, resolve_destination};
 
 // Compiles the README's examples so they cannot drift from the API.
 #[doc = include_str!("../README.md")]

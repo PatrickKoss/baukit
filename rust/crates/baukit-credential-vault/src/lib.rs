@@ -72,7 +72,7 @@ pub use cipher::{CredentialCipher, KEY_LENGTH, NONCE_LENGTH};
 pub use config::CredentialVaultConfig;
 pub use error::CredentialVaultError;
 pub use model::{CredentialSecrets, EncryptedCredentials, EncryptedField};
-pub use port::{CredentialVault, VaultFuture};
+pub use port::CredentialVault;
 pub use record::SealedCredentials;
 
 #[cfg(test)]

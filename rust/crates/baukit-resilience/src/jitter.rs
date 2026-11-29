@@ -15,6 +15,18 @@ pub trait JitterSource: Send {
     fn next_fraction(&mut self) -> f64;
 }
 
+impl<J: JitterSource + ?Sized> JitterSource for Box<J> {
+    fn next_fraction(&mut self) -> f64 {
+        (**self).next_fraction()
+    }
+}
+
+impl<J: JitterSource + ?Sized> JitterSource for &mut J {
+    fn next_fraction(&mut self) -> f64 {
+        (**self).next_fraction()
+    }
+}
+
 /// SplitMix64 generator. Not cryptographic, only meant to spread retries.
 #[derive(Debug, Clone)]
 pub struct SplitMixJitter {

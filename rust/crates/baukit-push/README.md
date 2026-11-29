@@ -14,9 +14,12 @@ wired into `baukit_config::BaukitConfig`.
 ## The port
 
 ```rust
-# use baukit_push::{PushFuture, PushMessage};
-pub trait PushSender: Send + Sync {
-    fn send<'a>(&'a self, batch: Vec<PushMessage>) -> PushFuture<'a>;
+# use baukit_push::{PushMessage, PushOutcome, PushSendError};
+pub trait PushSender: Send + Sync + 'static {
+    fn send(
+        &self,
+        batch: Vec<PushMessage>,
+    ) -> impl Future<Output = Result<Vec<PushOutcome>, PushSendError>> + Send;
 }
 ```
 
@@ -282,7 +285,7 @@ minutes:
 ```rust
 use std::num::NonZeroU32;
 
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler};
 use baukit_push::{
     ExpoPushSender, PendingReceiptStore, PostgresDeviceRegistry, PostgresPendingReceiptStore,
     RECEIPT_RETENTION, ReceiptPollError, poll_pending_receipts,
@@ -302,32 +305,30 @@ impl JobHandler for PollPushReceipts {
         &["push_receipts.poll"]
     }
 
-    fn handle<'a>(
-        &'a self,
-        _job: &'a ClaimedJob,
+    async fn handle(
+        &self,
+        _job: &ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
-        Box::pin(async move {
-            let now = Timestamp::now();
-            self.pending
-                .purge(now - RECEIPT_RETENTION, RECEIPT_BATCH)
-                .await
-                .map_err(|error| JobError::retryable(error.to_string()))?;
-            loop {
-                let poll = poll_pending_receipts(
-                    &self.sender,
-                    &self.pending,
-                    &self.registry,
-                    now,
-                    RECEIPT_BATCH,
-                )
-                .await
-                .map_err(job_error)?;
-                if poll.taken < u64::from(RECEIPT_BATCH.get()) {
-                    return Ok(());
-                }
+    ) -> Result<(), JobError> {
+        let now = Timestamp::now();
+        self.pending
+            .purge(now - RECEIPT_RETENTION, RECEIPT_BATCH)
+            .await
+            .map_err(|error| JobError::retryable(error.to_string()))?;
+        loop {
+            let poll = poll_pending_receipts(
+                &self.sender,
+                &self.pending,
+                &self.registry,
+                now,
+                RECEIPT_BATCH,
+            )
+            .await
+            .map_err(job_error)?;
+            if poll.taken < u64::from(RECEIPT_BATCH.get()) {
+                return Ok(());
             }
-        })
+        }
     }
 }
 

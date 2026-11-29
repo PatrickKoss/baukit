@@ -5,9 +5,7 @@ use std::{
 
 use jiff::Timestamp;
 
-use super::{
-    ConsumeOutcome, OAuthStateError, OAuthStateFuture, OAuthStateStore, PendingOAuthFlow, TokenHash,
-};
+use super::{ConsumeOutcome, OAuthStateError, OAuthStateStore, PendingOAuthFlow, TokenHash};
 
 #[derive(Default)]
 struct Records {
@@ -37,7 +35,10 @@ impl std::fmt::Debug for InMemoryOAuthStateStore {
 }
 
 impl OAuthStateStore for InMemoryOAuthStateStore {
-    fn insert(&self, flow: PendingOAuthFlow) -> OAuthStateFuture<'_, Result<(), OAuthStateError>> {
+    fn insert(
+        &self,
+        flow: PendingOAuthFlow,
+    ) -> impl Future<Output = Result<(), OAuthStateError>> + Send {
         let result = self.with_records(|records| {
             if records.pending.contains_key(&flow.state_hash)
                 || records.used.contains_key(&flow.state_hash)
@@ -47,13 +48,13 @@ impl OAuthStateStore for InMemoryOAuthStateStore {
             records.pending.insert(flow.state_hash, flow);
             Ok(())
         });
-        Box::pin(async move { result })
+        std::future::ready(result)
     }
 
     fn consume<'a>(
         &'a self,
         state_hash: &'a TokenHash,
-    ) -> OAuthStateFuture<'a, Result<ConsumeOutcome, OAuthStateError>> {
+    ) -> impl Future<Output = Result<ConsumeOutcome, OAuthStateError>> + Send + 'a {
         let outcome = self.with_records(|records| {
             if let Some(flow) = records.pending.remove(state_hash) {
                 records.used.insert(*state_hash, flow.expires_at);
@@ -64,10 +65,13 @@ impl OAuthStateStore for InMemoryOAuthStateStore {
             }
             ConsumeOutcome::Unknown
         });
-        Box::pin(async move { Ok(outcome) })
+        std::future::ready(Ok(outcome))
     }
 
-    fn purge_expired(&self, now: Timestamp) -> OAuthStateFuture<'_, Result<u64, OAuthStateError>> {
+    fn purge_expired(
+        &self,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<u64, OAuthStateError>> + Send {
         let removed = self.with_records(|records| {
             let before = records.pending.len() + records.used.len();
             records.pending.retain(|_, flow| flow.expires_at > now);
@@ -76,6 +80,6 @@ impl OAuthStateStore for InMemoryOAuthStateStore {
         });
         let removed = u64::try_from(removed)
             .map_err(|_| OAuthStateError::Store("purge count exceeds u64".into()));
-        Box::pin(async move { removed })
+        std::future::ready(removed)
     }
 }

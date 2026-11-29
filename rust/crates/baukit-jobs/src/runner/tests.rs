@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 use super::{attempt::retry_delay, *};
 use crate::{
     EnqueueOutcome, FailureDisposition, Job, JobLease, JobStatus, NewJob, QueueDepth,
-    ReleaseReason, StoreError, StoreFuture,
+    ReleaseReason, StoreError,
 };
 
 mod lifecycle;
@@ -361,11 +361,11 @@ fn test_config() -> WorkerConfig {
     }
 }
 
-fn attempt_context(
+fn attempt_context<H: JobHandler>(
     store: Arc<FakeStore>,
-    handler: Arc<dyn JobHandler>,
+    handler: Arc<H>,
     config: WorkerConfig,
-) -> Arc<AttemptContext> {
+) -> Arc<AttemptContext<H, FakeStore>> {
     Arc::new(AttemptContext {
         store,
         handler,
@@ -478,7 +478,10 @@ impl FakeStore {
 }
 
 impl JobStore for FakeStore {
-    fn enqueue(&self, job: NewJob) -> StoreFuture<'_, Result<EnqueueOutcome, StoreError>> {
+    fn enqueue(
+        &self,
+        job: NewJob,
+    ) -> impl Future<Output = Result<EnqueueOutcome, StoreError>> + Send {
         Box::pin(async move {
             let status = *lock(&self.enqueue_status);
             let stored = Job {
@@ -506,7 +509,7 @@ impl JobStore for FakeStore {
         now: jiff::Timestamp,
         _lease_for: Duration,
         max_per_key: Option<std::num::NonZeroU32>,
-    ) -> StoreFuture<'a, Result<Option<ClaimedJob>, StoreError>> {
+    ) -> impl Future<Output = Result<Option<ClaimedJob>, StoreError>> + Send {
         Box::pin(async move {
             self.take_failure()?;
             lock(&self.max_per_key_seen).push(max_per_key);
@@ -551,7 +554,7 @@ impl JobStore for FakeStore {
         &'a self,
         _lease: &'a JobLease,
         _now: jiff::Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>> {
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         Box::pin(async move {
             self.completed.fetch_add(1, Ordering::SeqCst);
             self.transition.notify_one();
@@ -566,7 +569,7 @@ impl JobStore for FakeStore {
         retry_at: jiff::Timestamp,
         _error: &'a str,
         now: jiff::Timestamp,
-    ) -> StoreFuture<'a, Result<Option<FailureDisposition>, StoreError>> {
+    ) -> impl Future<Output = Result<Option<FailureDisposition>, StoreError>> + Send {
         Box::pin(async move {
             *self
                 .recorded_retry_delay
@@ -578,7 +581,10 @@ impl JobStore for FakeStore {
         })
     }
 
-    fn cancellation_requested(&self, _job_id: Uuid) -> StoreFuture<'_, Result<bool, StoreError>> {
+    fn cancellation_requested(
+        &self,
+        _job_id: Uuid,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         Box::pin(async move {
             if self.block_cancellation_poll.load(Ordering::SeqCst) {
                 self.cancellation_poll_started.notify_one();
@@ -592,7 +598,7 @@ impl JobStore for FakeStore {
         &self,
         _job_id: Uuid,
         _now: jiff::Timestamp,
-    ) -> StoreFuture<'_, Result<bool, StoreError>> {
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         Box::pin(async { Ok(false) })
     }
 
@@ -600,7 +606,7 @@ impl JobStore for FakeStore {
         &'a self,
         _lease: &'a JobLease,
         _now: jiff::Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>> {
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         Box::pin(async move {
             self.cancelled.fetch_add(1, Ordering::SeqCst);
             self.transition.notify_one();
@@ -613,7 +619,7 @@ impl JobStore for FakeStore {
         _lease: &'a JobLease,
         _lease_for: Duration,
         _now: jiff::Timestamp,
-    ) -> StoreFuture<'a, Result<bool, StoreError>> {
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         Box::pin(async move {
             self.heartbeats.fetch_add(1, Ordering::SeqCst);
             Ok(self.lease_owned.load(Ordering::SeqCst))
@@ -626,7 +632,7 @@ impl JobStore for FakeStore {
         run_after: jiff::Timestamp,
         reason: ReleaseReason,
         now: jiff::Timestamp,
-    ) -> StoreFuture<'a, Result<Option<FailureDisposition>, StoreError>> {
+    ) -> impl Future<Output = Result<Option<FailureDisposition>, StoreError>> + Send {
         Box::pin(async move {
             self.releases
                 .lock()
@@ -644,7 +650,7 @@ impl JobStore for FakeStore {
         &'a self,
         job_types: &'a [&'a str],
         _now: jiff::Timestamp,
-    ) -> StoreFuture<'a, Result<Duration, StoreError>> {
+    ) -> impl Future<Output = Result<Duration, StoreError>> + Send {
         Box::pin(async move {
             self.take_failure()?;
             self.sampled_job_types
@@ -658,11 +664,11 @@ impl JobStore for FakeStore {
     fn queue_depth<'a>(
         &'a self,
         _job_types: &'a [&'a str],
-    ) -> StoreFuture<'a, Result<QueueDepth, StoreError>> {
+    ) -> impl Future<Output = Result<QueueDepth, StoreError>> + Send {
         Box::pin(async { Ok(QueueDepth::default()) })
     }
 
-    fn ready(&self) -> StoreFuture<'_, Result<(), StoreError>> {
+    fn ready(&self) -> impl Future<Output = Result<(), StoreError>> + Send {
         Box::pin(async { Ok(()) })
     }
 }
@@ -683,7 +689,7 @@ impl JobHandler for BlockingHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.maximum.fetch_max(active, Ordering::SeqCst);
@@ -713,7 +719,7 @@ impl JobHandler for PendingHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::pending())
     }
 }
@@ -729,7 +735,7 @@ impl JobHandler for RetryAfterHandler {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Err(JobError::retryable_after(
             "provider rate limited",
             Duration::from_secs(42),
@@ -748,7 +754,7 @@ impl JobHandler for TransactionalCompletionHandler {
         &'a self,
         _job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             assert_eq!(cancellation.worker_id(), "test-worker");
             cancellation.mark_completed_in_transaction();

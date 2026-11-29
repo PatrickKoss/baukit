@@ -17,7 +17,7 @@ const COOLDOWN: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Down;
 
-fn cache(clock: &Arc<ManualClock>) -> StaleCache<u32> {
+fn cache(clock: &Arc<ManualClock>) -> StaleCache<u32, Arc<ManualClock>> {
     StaleCache::with_clock(
         StalePolicy::new(FRESH, STALE, COOLDOWN),
         Arc::<ManualClock>::clone(clock),

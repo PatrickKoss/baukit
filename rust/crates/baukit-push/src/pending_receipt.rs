@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     DeviceRegistry, DeviceToken, PushDeliveryStatus, PushError, PushOutcome, PushReceiptSource,
-    PushStoreError, PushStoreFuture, PushTicketId,
+    PushStoreError, PushTicketId,
 };
 
 /// How long a recorded ticket waits before its first poll, and between polls.
@@ -41,7 +41,7 @@ pub struct PendingReceipt {
 /// the tickets it returns to a later due instant, so concurrent pollers take
 /// disjoint batches and a ticket that stays unsettled goes to the back of the
 /// queue instead of blocking newer ones.
-pub trait PendingReceiptStore: Send + Sync {
+pub trait PendingReceiptStore: Send + Sync + 'static {
     /// Records tickets first due at `due_at`; returns how many were new.
     ///
     /// A ticket that is already recorded is left unchanged.
@@ -49,7 +49,7 @@ pub trait PendingReceiptStore: Send + Sync {
         &self,
         receipts: Vec<PendingReceipt>,
         due_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Takes up to `limit` tickets due at or before `now`, oldest due first,
     /// and makes them due again at `retry_at`.
@@ -58,13 +58,13 @@ pub trait PendingReceiptStore: Send + Sync {
         now: Timestamp,
         retry_at: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<Vec<PendingReceipt>, PushStoreError>>;
+    ) -> impl Future<Output = Result<Vec<PendingReceipt>, PushStoreError>> + Send;
 
     /// Deletes tickets whose receipts settled; returns how many went.
     fn delete(
         &self,
         tickets: Vec<PushTicketId>,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Deletes up to `limit` tickets sent before `sent_before`; returns how many went.
     ///
@@ -74,10 +74,13 @@ pub trait PendingReceiptStore: Send + Sync {
         &self,
         sent_before: Timestamp,
         limit: NonZeroU32,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Deletes every ticket of one owner; returns how many went.
-    fn erase_owner(&self, owner_id: Uuid) -> PushStoreFuture<'_, Result<u64, PushStoreError>>;
+    fn erase_owner(
+        &self,
+        owner_id: Uuid,
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send;
 
     /// Records every [`PushDeliveryStatus::Accepted`] outcome of one send to `owner_id`.
     ///
@@ -90,12 +93,14 @@ pub trait PendingReceiptStore: Send + Sync {
         owner_id: Uuid,
         outcomes: &[PushOutcome],
         sent_at: Timestamp,
-    ) -> PushStoreFuture<'_, Result<u64, PushStoreError>> {
+    ) -> impl Future<Output = Result<u64, PushStoreError>> + Send {
         let receipts = accepted_receipts(owner_id, outcomes, sent_at);
-        if receipts.is_empty() {
-            return Box::pin(std::future::ready(Ok(0)));
+        async move {
+            if receipts.is_empty() {
+                return Ok(0);
+            }
+            self.record(receipts, sent_at + RECEIPT_POLL_DELAY).await
         }
-        self.record(receipts, sent_at + RECEIPT_POLL_DELAY)
     }
 }
 

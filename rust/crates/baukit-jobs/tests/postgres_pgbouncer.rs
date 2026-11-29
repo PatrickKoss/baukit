@@ -2,9 +2,8 @@
 use std::{error::Error, path::PathBuf, sync::Arc, time::Duration};
 
 use baukit_jobs::{
-    ClaimedJob, JOB_ENQUEUED_CHANNEL, JobCancellation, JobError, JobFuture, JobHandler,
-    JobStore as _, JobWakeup, NewJob, PostgresJobStore, WorkerConfig, WorkerRunner,
-    spawn_enqueue_listener,
+    ClaimedJob, JOB_ENQUEUED_CHANNEL, JobCancellation, JobError, JobHandler, JobStore as _,
+    JobWakeup, NewJob, PostgresJobStore, WorkerConfig, WorkerRunner, spawn_enqueue_listener,
 };
 use baukit_runtime::ShutdownToken;
 use baukit_test::{PostgresTestContainer, StartContainer as _};
@@ -118,7 +117,7 @@ impl JobHandler for Counts {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             self.0.notify_one();
             Ok(())

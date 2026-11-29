@@ -11,9 +11,9 @@ use std::{
 };
 
 use baukit_jobs::{
-    CLAIM_CANDIDATE_SQL, ClaimedJob, FixedUtcInterval, JobCancellation, JobError, JobFuture,
-    JobHandler, JobStatus, JobStore as _, JobWakeup, MAX_REQUEUE_BATCH_SIZE, NewJob,
-    PostgresJobStore, RecurringJob, StoreError, WorkerConfig, WorkerRunner, spawn_enqueue_listener,
+    CLAIM_CANDIDATE_SQL, ClaimedJob, FixedUtcInterval, JobCancellation, JobError, JobHandler,
+    JobStatus, JobStore as _, JobWakeup, MAX_REQUEUE_BATCH_SIZE, NewJob, PostgresJobStore,
+    RecurringJob, StoreError, WorkerConfig, WorkerRunner, spawn_enqueue_listener,
 };
 use baukit_runtime::ShutdownToken;
 use jiff::Timestamp;
@@ -58,7 +58,7 @@ impl JobHandler for PeerHandler {
         &'a self,
         job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             if job.concurrency_key.as_deref() == Some(HANGING_PEER) {
                 let now = self.hanging.fetch_add(1, Ordering::SeqCst) + 1;
@@ -299,7 +299,7 @@ impl JobHandler for AlwaysFails {
         &'a self,
         _job: &'a ClaimedJob,
         _cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(std::future::ready(Err(JobError::retryable("purge failed"))))
     }
 }

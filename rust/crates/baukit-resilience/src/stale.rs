@@ -5,7 +5,7 @@
 //! value never wait for another caller's fetch.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Mutex as FlightLock;
@@ -115,14 +115,14 @@ struct Slot<T> {
 }
 
 /// See the module docs.
-pub struct StaleCache<T> {
+pub struct StaleCache<T, C = SystemClock> {
     policy: StalePolicy,
-    clock: Arc<dyn Clock>,
+    clock: C,
     slot: Mutex<Slot<T>>,
     flight: FlightLock<()>,
 }
 
-impl<T> std::fmt::Debug for StaleCache<T> {
+impl<T, C> std::fmt::Debug for StaleCache<T, C> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("StaleCache")
@@ -135,12 +135,14 @@ impl<T: Clone> StaleCache<T> {
     /// An empty cache on the system clock.
     #[must_use]
     pub fn new(policy: StalePolicy) -> Self {
-        Self::with_clock(policy, Arc::new(SystemClock))
+        Self::with_clock(policy, SystemClock)
     }
+}
 
+impl<T: Clone, C: Clock> StaleCache<T, C> {
     /// An empty cache on `clock`.
     #[must_use]
-    pub fn with_clock(policy: StalePolicy, clock: Arc<dyn Clock>) -> Self {
+    pub fn with_clock(policy: StalePolicy, clock: C) -> Self {
         Self {
             policy,
             clock,

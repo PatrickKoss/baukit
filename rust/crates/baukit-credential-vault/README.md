@@ -146,7 +146,7 @@ manager's history until the backfill is confirmed complete.
 
 ```rust
 use baukit_credential_vault::{
-    CredentialSecrets, CredentialVault, CredentialVaultError, VaultFuture,
+    CredentialSecrets, CredentialVault, CredentialVaultError,
 };
 use uuid::Uuid;
 
@@ -155,39 +155,26 @@ struct PostgresCredentialVault {
 }
 
 impl CredentialVault for PostgresCredentialVault {
-    fn store<'a>(
-        &'a self,
-        owner_id: Uuid,
-        scope_id: Uuid,
-        secrets: &'a CredentialSecrets,
-    ) -> VaultFuture<'a, Result<(), CredentialVaultError>> {
-        Box::pin(async move {
-            // cipher.encrypt(scope_id, secrets), then upsert the encrypted
-            // fields joined against a scope this owner_id owns.
-            let _ = (owner_id, scope_id, secrets);
-            Ok(())
-        })
-    }
-
-    fn load(
-        &self,
-        scope_id: Uuid,
-    ) -> VaultFuture<'_, Result<CredentialSecrets, CredentialVaultError>> {
-        Box::pin(async move {
-            let _ = scope_id;
-            Err(CredentialVaultError::NotFound)
-        })
-    }
-
-    fn delete(
+    async fn store(
         &self,
         owner_id: Uuid,
         scope_id: Uuid,
-    ) -> VaultFuture<'_, Result<(), CredentialVaultError>> {
-        Box::pin(async move {
-            let _ = (owner_id, scope_id);
-            Ok(())
-        })
+        secrets: &CredentialSecrets,
+    ) -> Result<(), CredentialVaultError> {
+        // cipher.encrypt(scope_id, secrets), then upsert the encrypted
+        // fields joined against a scope this owner_id owns.
+        let _ = (owner_id, scope_id, secrets);
+        Ok(())
+    }
+
+    async fn load(&self, scope_id: Uuid) -> Result<CredentialSecrets, CredentialVaultError> {
+        let _ = scope_id;
+        Err(CredentialVaultError::NotFound)
+    }
+
+    async fn delete(&self, owner_id: Uuid, scope_id: Uuid) -> Result<(), CredentialVaultError> {
+        let _ = (owner_id, scope_id);
+        Ok(())
     }
 }
 ```

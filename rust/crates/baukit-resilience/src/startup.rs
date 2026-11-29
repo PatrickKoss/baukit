@@ -6,7 +6,7 @@
 
 use std::{error::Error, fmt, future::Future, time::Duration};
 
-use crate::{Backoff, JitterSource, SplitMixJitter};
+use crate::{Backoff, SplitMixJitter};
 use tokio::time::Instant;
 
 /// Delay bound of the first retry in [`retry_within`].
@@ -133,10 +133,7 @@ where
             });
         }
         let delay = backoff
-            .next_delay(
-                attempts.saturating_sub(1),
-                &mut jitter as &mut dyn JitterSource,
-            )
+            .next_delay(attempts.saturating_sub(1), &mut jitter)
             .min(remaining);
         on_retry(&RetryAttempt {
             dependency,

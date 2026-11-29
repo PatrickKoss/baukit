@@ -115,9 +115,8 @@ pub use pending_receipt::{
     ReceiptPollError, accepted_receipts, poll_pending_receipts,
 };
 pub use port::{
-    MAX_PUSH_TICKET_ID_LENGTH, PushDeliveryStatus, PushError, PushFuture, PushMessage, PushOutcome,
-    PushReceipt, PushReceiptFuture, PushReceiptSource, PushRejection, PushSendError, PushSender,
-    PushTicketId,
+    MAX_PUSH_TICKET_ID_LENGTH, PushDeliveryStatus, PushError, PushMessage, PushOutcome,
+    PushReceipt, PushReceiptSource, PushRejection, PushSendError, PushSender, PushTicketId,
 };
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{
@@ -128,7 +127,7 @@ pub use postgres::{
 pub use registry::{
     DEFAULT_DEVICES_PER_OWNER, DevicePlatform, DeviceRegistration, DeviceRegistry, DeviceTimeZone,
     DeviceToken, MAX_DEVICE_TIME_ZONE_LENGTH, MAX_DEVICE_TOKEN_LENGTH, PushStoreError,
-    PushStoreFuture, PushValidationError, RegisteredDevice, RegistrationOutcome, dead_tokens,
+    PushValidationError, RegisteredDevice, RegistrationOutcome, dead_tokens,
 };
 
 /// Reference PostgreSQL schema for the `sqlx-postgres` feature's `PostgresDeviceRegistry`.

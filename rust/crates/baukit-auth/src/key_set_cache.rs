@@ -134,7 +134,7 @@ struct Inner<S: KeySource> {
     source: S,
     metric_source: &'static str,
     clock: Arc<dyn Clock>,
-    cache: StaleCache<Arc<S::Set>>,
+    cache: StaleCache<Arc<S::Set>, Arc<dyn Clock>>,
     unknown_keys: Mutex<UnknownKeys>,
     refreshing: AtomicBool,
 }

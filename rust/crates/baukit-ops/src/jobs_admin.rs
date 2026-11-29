@@ -22,7 +22,7 @@
 //! # }
 //! ```
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -44,27 +44,40 @@ pub const REQUEUE_PATH: &str = "/admin/jobs/requeue";
 const BEARER_PREFIX: &str = "Bearer ";
 const STORE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A boxed future returned by [`FailedJobRequeue`].
-pub type RequeueFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Vec<Uuid>, StoreError>> + Send + 'a>>;
-
 /// Port that returns failed jobs to pending.
 pub trait FailedJobRequeue: Send + Sync + 'static {
     /// Requeues the failed jobs of `job_type` among `ids` and returns those requeued.
-    fn requeue_failed<'a>(&'a self, job_type: &'a str, ids: &'a [Uuid]) -> RequeueFuture<'a>;
+    fn requeue_failed<'a>(
+        &'a self,
+        job_type: &'a str,
+        ids: &'a [Uuid],
+    ) -> impl Future<Output = Result<Vec<Uuid>, StoreError>> + Send + 'a;
 }
 
 impl FailedJobRequeue for PostgresJobStore {
-    fn requeue_failed<'a>(&'a self, job_type: &'a str, ids: &'a [Uuid]) -> RequeueFuture<'a> {
-        Box::pin(Self::requeue_failed(self, job_type, ids))
+    fn requeue_failed<'a>(
+        &'a self,
+        job_type: &'a str,
+        ids: &'a [Uuid],
+    ) -> impl Future<Output = Result<Vec<Uuid>, StoreError>> + Send + 'a {
+        Self::requeue_failed(self, job_type, ids)
     }
 }
 
-#[derive(Clone)]
-struct RequeueState {
-    requeue: Arc<dyn FailedJobRequeue>,
+struct RequeueState<R> {
+    requeue: Arc<R>,
     job_types: &'static [&'static str],
     admin_token: Arc<Secret<String>>,
+}
+
+impl<R> Clone for RequeueState<R> {
+    fn clone(&self) -> Self {
+        Self {
+            requeue: Arc::clone(&self.requeue),
+            job_types: self.job_types,
+            admin_token: Arc::clone(&self.admin_token),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -81,13 +94,13 @@ struct RequeueResponse {
 
 /// Builds the requeue route guarded by `admin_token`. Requests for a type
 /// outside `job_types` get `400`.
-pub fn requeue_failed_jobs_router(
-    requeue: Arc<dyn FailedJobRequeue>,
+pub fn requeue_failed_jobs_router<R: FailedJobRequeue>(
+    requeue: Arc<R>,
     job_types: &'static [&'static str],
     admin_token: Secret<String>,
 ) -> Router {
     Router::new()
-        .route(REQUEUE_PATH, post(requeue_failed))
+        .route(REQUEUE_PATH, post(requeue_failed::<R>))
         .with_state(RequeueState {
             requeue,
             job_types,
@@ -107,8 +120,8 @@ fn bearer_matches(headers: &HeaderMap, expected: &Secret<String>) -> bool {
     !expected.is_empty() && bool::from(presented.as_bytes().ct_eq(expected))
 }
 
-async fn requeue_failed(
-    State(state): State<RequeueState>,
+async fn requeue_failed<R: FailedJobRequeue>(
+    State(state): State<RequeueState<R>>,
     headers: HeaderMap,
     request: Result<Json<RequeueRequest>, JsonRejection>,
 ) -> Response {
@@ -154,17 +167,19 @@ mod tests {
     }
 
     impl FailedJobRequeue for FakeRequeue {
-        fn requeue_failed<'a>(&'a self, job_type: &'a str, ids: &'a [Uuid]) -> RequeueFuture<'a> {
-            Box::pin(async move {
-                self.calls
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push((job_type.to_owned(), ids.to_vec()));
-                if ids.is_empty() {
-                    return Err(StoreError::InvalidInput("ids must not be empty".to_owned()));
-                }
-                Ok(ids.to_vec())
-            })
+        async fn requeue_failed<'a>(
+            &'a self,
+            job_type: &'a str,
+            ids: &'a [Uuid],
+        ) -> Result<Vec<Uuid>, StoreError> {
+            self.calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((job_type.to_owned(), ids.to_vec()));
+            if ids.is_empty() {
+                return Err(StoreError::InvalidInput("ids must not be empty".to_owned()));
+            }
+            Ok(ids.to_vec())
         }
     }
 
@@ -206,7 +221,8 @@ mod tests {
             Some(TOKEN),
             Some("Basic b3BzOmFkbWlu"),
         ] {
-            let (status, response) = post_with(fake.clone(), authorization, body.clone()).await;
+            let (status, response) =
+                post_with(Arc::clone(&fake), authorization, body.clone()).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{authorization:?}");
             assert_eq!(response["error"]["code"], "unauthenticated");
             assert!(!response.to_string().contains(TOKEN));
@@ -239,7 +255,7 @@ mod tests {
         let fake = Arc::new(FakeRequeue::default());
         let id = Uuid::now_v7();
         let (status, body) = post_json(
-            fake.clone(),
+            Arc::clone(&fake),
             format!(r#"{{"jobType":"email.send","ids":["{id}"]}}"#),
         )
         .await;
@@ -251,10 +267,14 @@ mod tests {
     #[tokio::test]
     async fn rejects_undeclared_types_and_bad_bodies_without_calling_the_store() {
         let fake = Arc::new(FakeRequeue::default());
-        let (status, _) =
-            post_json(fake.clone(), r#"{"jobType":"other","ids":[]}"#.to_owned()).await;
+        let (status, _) = post_json(
+            Arc::clone(&fake),
+            r#"{"jobType":"other","ids":[]}"#.to_owned(),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (status, _) = post_json(fake.clone(), r#"{"jobType":"email.send"}"#.to_owned()).await;
+        let (status, _) =
+            post_json(Arc::clone(&fake), r#"{"jobType":"email.send"}"#.to_owned()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(fake.calls.lock().expect("calls").is_empty());
     }

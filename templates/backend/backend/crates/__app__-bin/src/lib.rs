@@ -6,7 +6,7 @@ use std::{
 
 use axum::Router;
 use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, ValidationError{% endif %}, ValidationErrors};
-{% if context.worker %}use baukit_jobs::{WorkerConfig, WorkerRunner};
+{% if context.worker %}use baukit_jobs::{JobHandler, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
@@ -413,8 +413,8 @@ impl UserRepository for InMemoryUserRepository {
     Ok((router, readiness))
 }{% if context.worker %}
 
-pub fn worker_operations_router(
-    runner: WorkerRunner,
+pub fn worker_operations_router<H: JobHandler>(
+    runner: WorkerRunner<H>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
     traffic_gate: TrafficGate,
@@ -454,9 +454,9 @@ const REQUEUE_BURST: u64 = 0;
 /// # Errors
 ///
 /// Returns an error when the requeue quota is invalid.
-pub fn mount_requeue_route(
+pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
     operations: Router,
-    requeue: std::sync::Arc<dyn baukit_ops::jobs_admin::FailedJobRequeue>,
+    requeue: std::sync::Arc<R>,
     job_types: &'static [&'static str],
     admin_token: Option<&baukit_config::Secret<String>>,
 ) -> Result<Router, baukit_ratelimit::QuotaError> {

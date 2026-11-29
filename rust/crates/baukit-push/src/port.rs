@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    pin::Pin,
     time::Duration,
 };
 
@@ -298,39 +297,36 @@ impl PushSendError {
     }
 }
 
-/// The future returned by [`PushSender::send`].
-pub type PushFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Vec<PushOutcome>, PushSendError>> + Send + 'a>>;
-
 /// Outbound port for delivering notifications to devices.
 ///
 /// Implementations split a batch into provider-sized chunks themselves. The
 /// returned outcomes cover every message in the batch, in no guaranteed order;
 /// match them to messages by token. A failing chunk ends the send with a
 /// [`PushSendError`] that keeps the outcomes of the chunks before it.
-pub trait PushSender: Send + Sync {
+pub trait PushSender: Send + Sync + 'static {
     /// Delivers a batch of notifications and reports the outcome of each.
     ///
     /// # Errors
     ///
     /// [`PushSendError`] when a provider request fails; its `outcomes` must still
     /// be recorded and only its `unsent` messages retried.
-    fn send<'a>(&'a self, batch: Vec<PushMessage>) -> PushFuture<'a>;
+    fn send(
+        &self,
+        batch: Vec<PushMessage>,
+    ) -> impl Future<Output = Result<Vec<PushOutcome>, PushSendError>> + Send;
 }
-
-/// The future returned by [`PushReceiptSource::receipts`].
-pub type PushReceiptFuture<'a> = Pin<
-    Box<dyn Future<Output = Result<HashMap<PushTicketId, PushReceipt>, PushError>> + Send + 'a>,
->;
 
 /// Outbound port for reading the receipts of accepted notifications.
 ///
 /// Implementations split the IDs into provider-sized requests themselves.
-pub trait PushReceiptSource: Send + Sync {
+pub trait PushReceiptSource: Send + Sync + 'static {
     /// Fetches the settled receipts for the given tickets.
     ///
     /// A ticket the provider has not settled yet is absent from the map.
-    fn receipts<'a>(&'a self, tickets: Vec<PushTicketId>) -> PushReceiptFuture<'a>;
+    fn receipts(
+        &self,
+        tickets: Vec<PushTicketId>,
+    ) -> impl Future<Output = Result<HashMap<PushTicketId, PushReceipt>, PushError>> + Send;
 }
 
 #[cfg(test)]

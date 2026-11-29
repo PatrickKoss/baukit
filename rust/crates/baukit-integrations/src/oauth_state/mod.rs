@@ -16,7 +16,7 @@ pub mod axum;
 pub mod postgres;
 
 use jiff::SignedDuration;
-use std::{fmt, future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use aws_lc_rs::rand::SystemRandom;
 use jiff::Timestamp;
@@ -30,9 +30,6 @@ pub use token::{
 
 /// Lifetime of a pending flow and of the binding cookie.
 pub const DEFAULT_OAUTH_STATE_TTL: Duration = Duration::from_secs(600);
-
-/// Boxed future returned by [`OAuthStateStore`].
-pub type OAuthStateFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Why a flow could not start or complete. Each callback failure is its own variant.
 #[derive(Debug, Error)]
@@ -107,13 +104,16 @@ pub enum ConsumeOutcome {
 }
 
 /// Port for pending flows.
-pub trait OAuthStateStore: Send + Sync {
+pub trait OAuthStateStore: Send + Sync + 'static {
     /// Stores a new pending flow.
     ///
     /// # Errors
     ///
     /// [`OAuthStateError::Store`] when the backend fails.
-    fn insert(&self, flow: PendingOAuthFlow) -> OAuthStateFuture<'_, Result<(), OAuthStateError>>;
+    fn insert(
+        &self,
+        flow: PendingOAuthFlow,
+    ) -> impl Future<Output = Result<(), OAuthStateError>> + Send;
 
     /// Removes the flow and returns it. Exactly one concurrent caller gets
     /// [`ConsumeOutcome::Consumed`]; later callers see [`ConsumeOutcome::AlreadyUsed`]
@@ -125,14 +125,17 @@ pub trait OAuthStateStore: Send + Sync {
     fn consume<'a>(
         &'a self,
         state_hash: &'a TokenHash,
-    ) -> OAuthStateFuture<'a, Result<ConsumeOutcome, OAuthStateError>>;
+    ) -> impl Future<Output = Result<ConsumeOutcome, OAuthStateError>> + Send + 'a;
 
     /// Drops pending flows and used markers that expired before `now`.
     ///
     /// # Errors
     ///
     /// [`OAuthStateError::Store`] when the backend fails.
-    fn purge_expired(&self, now: Timestamp) -> OAuthStateFuture<'_, Result<u64, OAuthStateError>>;
+    fn purge_expired(
+        &self,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<u64, OAuthStateError>> + Send;
 }
 
 /// Whether the provider takes a PKCE challenge.
@@ -194,17 +197,26 @@ pub struct CompletedOAuthFlow {
 }
 
 /// Starts and completes flows against an [`OAuthStateStore`].
-#[derive(Clone)]
-pub struct OAuthStateService {
-    store: Arc<dyn OAuthStateStore>,
+pub struct OAuthStateService<S> {
+    store: Arc<S>,
     random: SystemRandom,
     ttl: Duration,
 }
 
-impl OAuthStateService {
+impl<S> Clone for OAuthStateService<S> {
+    fn clone(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            random: self.random.clone(),
+            ttl: self.ttl,
+        }
+    }
+}
+
+impl<S: OAuthStateStore> OAuthStateService<S> {
     /// Service with [`DEFAULT_OAUTH_STATE_TTL`].
     #[must_use]
-    pub fn new(store: Arc<dyn OAuthStateStore>) -> Self {
+    pub fn new(store: Arc<S>) -> Self {
         Self {
             store,
             random: SystemRandom::new(),
@@ -313,7 +325,7 @@ impl OAuthStateService {
     }
 }
 
-impl fmt::Debug for OAuthStateService {
+impl<S> fmt::Debug for OAuthStateService<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OAuthStateService")

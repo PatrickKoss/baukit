@@ -13,7 +13,7 @@ use std::{
 use axum::http::StatusCode;
 use baukit_egress::{
     AddressPolicy, DestinationRejection, EgressError, EgressOptions, EgressOptionsError,
-    EgressRequest, GuardedClient, PrivateNetworks, ResolveFuture, Resolver, ResponseBody,
+    EgressRequest, GuardedClient, PrivateNetworks, ResolveError, Resolver, ResponseBody,
     StaticResolver, validate_destination,
 };
 use baukit_http::RetryClass;
@@ -221,7 +221,10 @@ impl CountingResolver {
 }
 
 impl Resolver for CountingResolver {
-    fn resolve<'a>(&'a self, _host: &'a str) -> ResolveFuture<'a> {
+    fn resolve(
+        &self,
+        _host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         let answers = self
             .answers
@@ -239,7 +242,10 @@ impl Resolver for CountingResolver {
 struct PendingResolver;
 
 impl Resolver for PendingResolver {
-    fn resolve<'a>(&'a self, _host: &'a str) -> ResolveFuture<'a> {
+    fn resolve(
+        &self,
+        _host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         Box::pin(std::future::pending())
     }
 }
@@ -248,7 +254,7 @@ fn development() -> EgressOptions {
     EgressOptions::default().with_policy(AddressPolicy::AllowLoopback)
 }
 
-fn client(resolver: Arc<dyn Resolver>, options: EgressOptions) -> GuardedClient {
+fn client(resolver: impl Resolver, options: EgressOptions) -> GuardedClient {
     GuardedClient::with_resolver("test", resolver, options).expect("guarded client should build")
 }
 

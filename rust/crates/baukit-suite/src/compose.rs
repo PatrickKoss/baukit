@@ -406,6 +406,11 @@ impl PostgresSuite {
     }
 }
 
+/// The suite delivery worker on job store `J`.
+#[cfg(feature = "jobs")]
+pub type SuiteWorker<J = baukit_jobs::PostgresJobStore> =
+    baukit_jobs::WorkerRunner<crate::adapters::jobs::SuiteJobHandler, J>;
+
 #[cfg(feature = "jobs")]
 impl PostgresSuite {
     /// Delivery worker on `SUITE_QUEUE` with four slots, 30 s to 6 h retry
@@ -414,10 +419,10 @@ impl PostgresSuite {
     /// # Errors
     ///
     /// Same as [`Self::worker_with`] with the default worker config.
-    pub fn worker(
+    pub fn worker<J: baukit_jobs::JobStore>(
         &self,
-        store: Arc<dyn baukit_jobs::JobStore>,
-    ) -> Result<baukit_jobs::WorkerRunner, baukit_jobs::RunnerError> {
+        store: Arc<J>,
+    ) -> Result<SuiteWorker<J>, baukit_jobs::RunnerError> {
         self.worker_with(
             store,
             Arc::<SuiteDeliveryService>::clone(&self.delivery),
@@ -435,12 +440,12 @@ impl PostgresSuite {
     /// # Errors
     ///
     /// `RunnerError::InvalidConfig` when `config` is invalid for the suite job types.
-    pub fn worker_with(
+    pub fn worker_with<J: baukit_jobs::JobStore>(
         &self,
-        store: Arc<dyn baukit_jobs::JobStore>,
+        store: Arc<J>,
         delivery: Arc<dyn crate::services::SuiteDeliveryRunner>,
         config: baukit_jobs::WorkerConfig,
-    ) -> Result<baukit_jobs::WorkerRunner, baukit_jobs::RunnerError> {
+    ) -> Result<SuiteWorker<J>, baukit_jobs::RunnerError> {
         baukit_jobs::WorkerRunner::new(
             store,
             Arc::new(crate::adapters::jobs::SuiteJobHandler::new(delivery)),

@@ -12,8 +12,8 @@ use std::{
 };
 
 use baukit_integrations::{
-    ClaimedConnectorJob, ConnectorError, ConnectorFuture, ConnectorPage, IntegrationConnector,
-    RetryClass, VerifiedWebhook, WebhookVerificationError,
+    ClaimedConnectorJob, ConnectorError, ConnectorPage, IntegrationConnector, RetryClass,
+    VerifiedWebhook, WebhookVerificationError,
 };
 use serde_json::{Value, json};
 
@@ -277,22 +277,20 @@ impl IntegrationConnector for FakeConnector {
         false
     }
 
-    fn fetch_page<'a>(
+    async fn fetch_page<'a>(
         &'a self,
         job: &'a ClaimedConnectorJob,
         _credentials: Option<&'a [u8]>,
-    ) -> ConnectorFuture<'a, Self::Record> {
-        Box::pin(async move {
-            let mut page = self.next_response()?;
-            if page.next_cursor.is_none() {
-                page.next_cursor = job
-                    .payload
-                    .get("next_cursor")
-                    .filter(|cursor| !cursor.is_null())
-                    .cloned();
-            }
-            Ok(page)
-        })
+    ) -> Result<ConnectorPage<Self::Record>, ConnectorError> {
+        let mut page = self.next_response()?;
+        if page.next_cursor.is_none() {
+            page.next_cursor = job
+                .payload
+                .get("next_cursor")
+                .filter(|cursor| !cursor.is_null())
+                .cloned();
+        }
+        Ok(page)
     }
 }
 

@@ -8,8 +8,8 @@ use std::{
 use tokio::sync::Mutex;
 
 use crate::{
-    DeviceToken, PushDeliveryStatus, PushError, PushFuture, PushMessage, PushOutcome, PushReceipt,
-    PushReceiptFuture, PushReceiptSource, PushRejection, PushSendError, PushSender, PushTicketId,
+    DeviceToken, PushDeliveryStatus, PushError, PushMessage, PushOutcome, PushReceipt,
+    PushReceiptSource, PushRejection, PushSendError, PushSender, PushTicketId,
 };
 
 #[derive(Default)]
@@ -135,44 +135,43 @@ impl FakePushSender {
 }
 
 impl PushSender for FakePushSender {
-    fn send<'a>(&'a self, batch: Vec<PushMessage>) -> PushFuture<'a> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            if let Some(failure) = state.failure.clone() {
-                return Err(PushSendError::before_any(failure, batch));
-            }
-            let outcomes = batch
-                .iter()
-                .map(|message| PushOutcome {
-                    token: message.token.clone(),
-                    status: state.status(&message.token),
-                })
-                .collect::<Vec<_>>();
-            state.batches.push(batch);
-            state.outcomes.extend(outcomes.clone());
-            Ok(outcomes)
-        })
+    async fn send(&self, batch: Vec<PushMessage>) -> Result<Vec<PushOutcome>, PushSendError> {
+        let mut state = self.state.lock().await;
+        if let Some(failure) = state.failure.clone() {
+            return Err(PushSendError::before_any(failure, batch));
+        }
+        let outcomes = batch
+            .iter()
+            .map(|message| PushOutcome {
+                token: message.token.clone(),
+                status: state.status(&message.token),
+            })
+            .collect::<Vec<_>>();
+        state.batches.push(batch);
+        state.outcomes.extend(outcomes.clone());
+        Ok(outcomes)
     }
 }
 
 impl PushReceiptSource for FakePushSender {
-    fn receipts<'a>(&'a self, tickets: Vec<PushTicketId>) -> PushReceiptFuture<'a> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            if let Some(failure) = state.failure.clone() {
-                return Err(failure);
-            }
-            let settled = tickets
-                .iter()
-                .filter_map(|ticket| {
-                    let token = state.tickets.get(ticket)?;
-                    let receipt = state.receipts.get(token)?;
-                    Some((ticket.clone(), receipt.clone()))
-                })
-                .collect();
-            state.receipt_requests.push(tickets);
-            Ok(settled)
-        })
+    async fn receipts(
+        &self,
+        tickets: Vec<PushTicketId>,
+    ) -> Result<HashMap<PushTicketId, PushReceipt>, PushError> {
+        let mut state = self.state.lock().await;
+        if let Some(failure) = state.failure.clone() {
+            return Err(failure);
+        }
+        let settled = tickets
+            .iter()
+            .filter_map(|ticket| {
+                let token = state.tickets.get(ticket)?;
+                let receipt = state.receipts.get(token)?;
+                Some((ticket.clone(), receipt.clone()))
+            })
+            .collect();
+        state.receipt_requests.push(tickets);
+        Ok(settled)
     }
 }
 

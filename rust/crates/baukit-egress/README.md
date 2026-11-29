@@ -310,16 +310,21 @@ out, the status and retry class are preserved and the captured body is `None`.
 ## Resolver port
 
 ```rust
-# use baukit_egress::ResolveFuture;
-pub trait Resolver: Send + Sync {
-    fn resolve<'a>(&'a self, host: &'a str) -> ResolveFuture<'a>;
+# use std::{future::Future, net::IpAddr};
+# use baukit_egress::ResolveError;
+pub trait Resolver: Send + Sync + 'static {
+    fn resolve(
+        &self,
+        host: &str,
+    ) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send;
 }
 ```
 
 `SystemResolver` calls the operating system through Tokio. `StaticResolver`
 maps fixed names to fixed answers for tests and for pinned internal
-destinations. `GuardedClient::with_resolver` takes any implementation, for
-example one backed by a DNS library with its own cache.
+destinations. `GuardedClient::with_resolver` takes any implementation by value, for
+example one backed by a DNS library with its own cache. An `Arc<R>` is a
+`Resolver` too, so a test can keep a handle to the resolver it passes in.
 
 ## Errors
 

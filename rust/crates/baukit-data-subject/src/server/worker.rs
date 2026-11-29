@@ -5,9 +5,7 @@ use std::{
 };
 
 use baukit_erasure::ErasureState;
-use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler, NewJob, PostgresJobStore,
-};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, NewJob, PostgresJobStore};
 use jiff::{RoundMode, SignedDuration, Timestamp, TimestampRound, Unit};
 use serde::Deserialize;
 use sqlx::{Acquire, PgConnection, Postgres, Transaction};
@@ -369,7 +367,7 @@ impl JobHandler for DataSubjectHandler {
         &'a self,
         job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             let (id, subjects, check_count) = match job.job_type.as_str() {
                 ERASURE_JOB_TYPE | EXPORT_JOB_TYPE => {

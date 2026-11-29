@@ -1,7 +1,7 @@
 use crate::{
     IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError, PostgresErasureStore,
 };
-use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobFuture, JobHandler, PostgresJobStore};
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
 use jiff::Timestamp;
 
 use serde::Deserialize;
@@ -110,7 +110,7 @@ impl JobHandler for IdentityDeletionHandler {
         &'a self,
         job: &'a ClaimedJob,
         cancellation: JobCancellation,
-    ) -> JobFuture<'a, Result<(), JobError>> {
+    ) -> impl Future<Output = Result<(), JobError>> + Send {
         Box::pin(async move {
             if job.job_type != IDENTITY_DELETE_JOB_TYPE {
                 return Err(JobError::permanent("identity deletion provider mismatch"));
