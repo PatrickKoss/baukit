@@ -9,7 +9,7 @@ use std::{
 
 use baukit_egress::{
     AddressPolicy, AllowedEndpoint, DestinationRejection, EgressError, EgressOptions,
-    EgressRequest, EndpointOrigin, GuardedClient, PrivateNetworks, ResolveFuture, Resolver,
+    EgressRequest, EndpointOrigin, GuardedClient, PrivateNetworks, ResolveError, Resolver,
     resolve_destination, validate_destination,
 };
 use tokio::{
@@ -133,7 +133,7 @@ impl ChangingResolver {
     }
 }
 impl Resolver for ChangingResolver {
-    fn resolve<'a>(&'a self, _: &'a str) -> ResolveFuture<'a> {
+    fn resolve(&self, _: &str) -> impl Future<Output = Result<Vec<IpAddr>, ResolveError>> + Send {
         Box::pin(async {
             Ok(self
                 .0

@@ -232,7 +232,7 @@ impl GuardedClient {
         destination: impl Into<Cow<'static, str>>,
         options: EgressOptions,
     ) -> Result<Self, EgressClientError> {
-        Self::with_resolver(destination, Arc::new(SystemResolver), options)
+        Self::with_resolver(destination, SystemResolver, options)
     }
 
     /// Builds a client that resolves through `resolver`.
@@ -243,9 +243,10 @@ impl GuardedClient {
     /// for example when the TLS backend fails to initialize.
     pub fn with_resolver(
         destination: impl Into<Cow<'static, str>>,
-        resolver: Arc<dyn Resolver>,
+        resolver: impl Resolver,
         options: EgressOptions,
     ) -> Result<Self, EgressClientError> {
+        let resolver = Arc::new(resolver);
         let https = build_client(Arc::clone(&resolver), &options, Transport::Https)?;
         let plain_http = options
             .policy()
@@ -546,8 +547,8 @@ enum Transport {
     clippy::disallowed_methods,
     reason = "the guarded client is the one place that builds a raw reqwest client; it pins DNS to checked answers and disables redirects and proxies"
 )]
-fn build_client(
-    resolver: Arc<dyn Resolver>,
+fn build_client<R: Resolver>(
+    resolver: Arc<R>,
     options: &EgressOptions,
     transport: Transport,
 ) -> Result<reqwest::Client, EgressClientError> {
@@ -570,14 +571,14 @@ fn build_client(
         .map_err(EgressClientError)
 }
 
-struct PinnedResolver {
-    resolver: Arc<dyn Resolver>,
+struct PinnedResolver<R> {
+    resolver: Arc<R>,
     policy: AddressPolicy,
     timeout: Duration,
     transport: Transport,
 }
 
-impl Resolve for PinnedResolver {
+impl<R: Resolver> Resolve for PinnedResolver<R> {
     fn resolve(&self, name: Name) -> Resolving {
         let resolver = Arc::clone(&self.resolver);
         let policy = self.policy.clone();
