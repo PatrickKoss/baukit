@@ -332,12 +332,10 @@ impl fmt::Debug for TrackedRouter {
     }
 }
 
-type RouterFuture = Pin<Box<dyn Future<Output = Result<Response<Body>, Infallible>> + Send>>;
-
 impl Service<Request<Incoming>> for TrackedRouter {
     type Response = Response<Body>;
     type Error = Infallible;
-    type Future = RouterFuture;
+    type Future = Pin<Box<dyn Future<Output = Result<Response<Body>, Infallible>> + Send>>;
 
     fn poll_ready(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Service::<Request>::poll_ready(&mut self.router, context)
