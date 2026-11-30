@@ -614,6 +614,12 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   `unique-ingress-host-and-path` clash; admission catches both. Open for later waves: a mounted
   secret-file source in baukit-config instead of env `secretKeyRef`, and a `tenant-standard`
   PriorityClass in the cluster (`priorityClassName` defaults to empty, so nothing references it yet).
+- TV-0, TV-3 and TV-4 (tla) under D7: the converter (`scripts/trace_to_tla.py`), the inverted
+  `TraceIncomplete` invariant with `CHECK_DEADLOCK FALSE`, and the cursor register reproduce all 9
+  expected verdicts on 1.7.4. Sent back once more: a state key with a typo and a wrong value was
+  accepted, because `Logged` treats a missing key as free. Each event must declare its key sets. Also
+  fixed on the integration branch: `test_gate_dependencies` assumed every vector generator is a cargo
+  command, which the TV-1 Python generator broke; my TV-1 recheck had not run scripts-tests.
 
 ## Sources
 
