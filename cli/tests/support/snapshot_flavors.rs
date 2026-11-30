@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use baukit_cli::{AuthProvider, Component, Components, NewOptions, QualityProfile};
+use baukit_cli::{
+    AuthProvider, Component, Components, NewOptions, QualityProfile, security_txt::CivilDate,
+};
 
 type ConfigureFlavor = fn(&mut NewOptions);
 
@@ -74,6 +76,7 @@ pub fn snapshot_flavors(parent: &Path) -> impl Iterator<Item = (&'static str, Ne
             baukit_path: None,
             port_offset: 0,
             quality: QualityProfile::Standard,
+            issued_on: CivilDate::new(2026, 1, 15).ok(),
         };
         configure(&mut options);
         (flavor, options)

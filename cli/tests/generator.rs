@@ -7,7 +7,7 @@ use std::{
 
 use baukit_cli::{
     AuthProvider, Component, Components, NewOptions, OpenApiCompatibility, QualityProfile, doctor,
-    generate_new,
+    generate_new, security_txt::CivilDate,
 };
 #[path = "support/snapshot_flavors.rs"]
 mod snapshot_flavors;
@@ -37,6 +37,7 @@ fn options(parent: &Path, name: &str) -> NewOptions {
         baukit_path: None,
         port_offset: 0,
         quality: QualityProfile::Standard,
+        issued_on: CivilDate::new(2026, 1, 15).ok(),
     }
 }
 
@@ -55,6 +56,7 @@ fn frontend_options(parent: &Path, name: &str, mobile: bool, web: bool) -> NewOp
         baukit_path: None,
         port_offset: 0,
         quality: QualityProfile::Standard,
+        issued_on: CivilDate::new(2026, 1, 15).ok(),
     }
 }
 

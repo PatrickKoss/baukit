@@ -31,6 +31,7 @@ mod config;
 {% if context.platform %}pub mod platform;
 {% endif %}mod probe;
 mod rate_limits;
+mod security_txt;
 pub use compose::{
     ApiDependencies, ComposedApi, ProductApiDependencies, ProductApiState, ProductPorts,
     compose_api,
@@ -39,6 +40,7 @@ pub use compose::{
 pub use config::config_loader;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};
+pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
 mod identity;
