@@ -15,6 +15,7 @@ HANG_WATCHDOG_SECONDS = 120
 FIRST_TEST_CONSOLE_PORT = 5600
 LAST_EMULATOR_CONSOLE_PORT = 5682
 PORTS_PER_EMULATOR = 2
+DEVICE_BROKER_PREFIXES = ("BAUKIT_QA_DEVICE_", "PRUEFSTAND_")
 
 
 def port_in_use(port: int) -> bool:
@@ -99,7 +100,11 @@ class AndroidQaTests(unittest.TestCase):
         self.events = self.root / "events"
         self.attached = self.root / "attached"
         self.environment = {
-            **os.environ,
+            **{
+                name: value
+                for name, value in os.environ.items()
+                if not name.startswith(DEVICE_BROKER_PREFIXES)
+            },
             "PATH": f"{self.tools}:{os.environ['PATH']}",
             "ANDROID_HOME": str(self.sdk),
             "ANDROID_SDK_ROOT": str(self.sdk),
