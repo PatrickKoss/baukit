@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Breaking: `IdentityVerifier`, `ApiTokenStore`, `KeySource`, `SessionStore` and `BrowserSessionRateLimiter` return `impl Future + Send`, and their future aliases are removed. A config-selected provider is the new `ProviderVerifier` enum, and a mixed list holds `Box<dyn DynIdentityVerifier>`. `AuthState<V>`, `ApiTokenService<S>`, `ApiTokenVerifier<S, F>`, `KeySetCache<S, C = SystemClock>` and `BrowserSessionState<L, S, P, C>` take their ports as type parameters. The `Principal` extractor reads state through the new `HasAuthState` trait instead of `FromRef<S> for AuthState`. See `docs/migrations/generic-ports.md`.

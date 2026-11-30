@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Breaking: `JobStore` and `JobHandler::handle` return `impl Future + Send`, and `StoreFuture` and `JobFuture` are removed. Implement them with `async fn`. `WorkerRunner<H, S = PostgresJobStore>::new` takes `Arc<S>` and `Arc<H>` instead of `Arc<dyn ..>`, and `RecurringJob::enqueue_initial` takes `&impl JobStore`. See `docs/migrations/generic-ports.md`.

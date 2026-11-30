@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Falco's `Baukit exec into protected platform namespace` no longer fires on the Kyverno chart's helm test pods. Flux runs them after each kyverno upgrade, and the kyverno-monitoring values ConfigMap starts one. A test pod that started while Falco started looked like an exec, which failed e2e `falco/no-warning-events-outside-the-triggers` in CI run 46258494368. The exception matches the `test` container of `ghcr.io/kyverno/readiness-checker` in `kyverno` and the five `readiness-check check-http` command lines that chart 3.10.0 renders with the platform's values.

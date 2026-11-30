@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## 0.34.1
+
+- With `requestTimeoutMs` set, the runtime returns the transport's own `Response` again instead of re-wrapping its body. The wrapper made Chromium cancel some requests after the whole body had arrived (`net::ERR_ABORTED` instead of a finished load), so Playwright's `response.finished()` never resolved. The attempt signal is now `AbortSignal.any([caller, timeout])`, so aborting the caller's signal after the headers still closes an SSE or streaming body. The timeout still stops at the headers. Without `AbortSignal.any` (React Native, older runtimes) the caller's abort reaches the transport only until the headers arrive, as in 0.32.0.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.34.1 train.
+- Updated dependencies
+  - @baukit/type-guards@0.34.1
+
 ## 0.34.0
 
 - With `requestTimeoutMs` set, a `204`, `205` or `304` response is returned as is instead of re-wrapped. Browsers give these an empty body stream, and the `Response` constructor throws for a null-body status with a body, so 0.33.0 failed every such call (a `DELETE` answering `204`) with a network error.

@@ -4,6 +4,8 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Breaking: `RateLimitStore`, `AmountBudgetStore` and `AmountBudget` return `impl Future + Send` and are implemented for `Arc<T>`. `RateLimitFuture` and `RequestAndAmountRateLimitStore` are removed. `SharedRateLimitStore` is an enum over the in-memory and Redis stores and no longer wraps a custom store. `StoreBrowserSessionRateLimiter<S = SharedRateLimitStore>` holds its store by value. `BudgetClock` gains `'static`. See `docs/migrations/generic-ports.md`.

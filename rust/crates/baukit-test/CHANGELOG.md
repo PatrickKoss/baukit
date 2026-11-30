@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-11-29
+
 ## [0.34.0] - 2026-11-29
 
 - Breaking: `IdentityErasureAdapter` methods return `impl Future + Send` instead of `ErasureFuture`, and `InMemoryApiTokenStore::with_service()` returns `ApiTokenService<Self>`. See `docs/migrations/generic-ports.md`.
