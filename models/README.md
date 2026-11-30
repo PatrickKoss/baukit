@@ -51,6 +51,62 @@ java -XX:+UseParallelGC -cp ~/.local/share/tla/tla2tools.jar tlc2.TLC -workers 4
   -config JobLease_current.cfg JobLease.tla
 ```
 
+## Trace validation
+
+A model says what the protocol may do. A trace says what one run of the real code did. Trace validation
+asks TLC whether that run is one of the model's behaviors. The code writes one NDJSON line per protocol
+step, and a trace spec per model maps each line to the model action with the logged arguments. The
+technique follows Cirstea, Kuppe, Loillier and Merz (2024).
+
+| Path | What it is |
+|---|---|
+| `lib/BaukitTrace.tla` | Shared module: reads the file in `$TRACE` with `ndJsonDeserialize`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `TraceView`, `TraceTermination` and `TraceAccepted` |
+| `<Name>/<Name>Trace.tla`, `<Name>Trace.cfg` | The trace spec: extends the model, instantiates `BaukitTrace WITH traceVars <- vars`, maps each event to its action |
+| `<Name>/traces/*.ndjson` | Golden traces. `*_rejected.ndjson` must be rejected, every other `*.ndjson` accepted |
+| `smoke/EWD998Chan/` | The tlaplus/Examples EWD998 trace example, vendored as a smoke test of the jars ([README](smoke/EWD998Chan/README.md)) |
+
+The `_rejected` files play the role `_current.cfg` plays for models: they prove the trace spec can fail.
+
+Each line takes two TLC steps. The first is silent: the model may take one action the code cannot log,
+such as lease expiry, or stutter. The second must match the line at the cursor. A behavior that matched
+n lines is therefore 2n+1 states deep, and `TraceAccepted` reads acceptance from TLC's diameter.
+
+The `<Name>Trace.cfg` sets `SPECIFICATION TraceSpec`, `CONSTRAINT TraceTermination`, `VIEW TraceView`,
+`POSTCONDITION TraceAccepted` and `CHECK_DEADLOCK FALSE`, plus the model's constants.
+
+### Trace line schema v1
+
+One JSON object per line, keys in this order, no whitespace:
+
+```json
+{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w1/s2","event":"Claim","args":{"attempt":2,"worker":"w1"},"state":{"attempt":2,"locked_by":"w1","status":"running"}}
+```
+
+`seq` counts lines in the file from 1, `clock` is a Lamport clock, `node` names the emitter. Cross-process
+traces add a `vc` object (node to integer). Keys inside `args` and `state` are sorted. Values are strings,
+integers, booleans, arrays and objects; there is no null and no float, and an absent value is an absent
+key. A `state` key the line omits leaves that model variable unconstrained.
+
+### Running
+
+```sh
+sh models/trace-check.sh                              # every golden trace
+sh models/trace-check.sh models/JobLease/traces       # one directory
+sh models/trace-check.sh path/to/run-42.ndjson        # one file
+```
+
+The script runs one TLC per file with `-workers 1` and the depth-first queue
+(`-Dtlc2.tool.queue.IStateQueue=StateDeque`), `$TRACE_CHECK_JOBS` files at a time (default 4) through
+`xargs -P`, each under a `$TRACE_CHECK_TIMEOUT` second budget (default 120, GNU `timeout`). The classpath
+is `$TLA2TOOLS_JAR` and `$COMMUNITY_MODULES_JAR` (defaults `.tools/bin/tla2tools` and
+`.tools/bin/community-modules`, installed by `scripts/install-deploy-tools.sh --only tla2tools` and
+`--only community-modules`) plus `models/lib`. The trace spec needs tla2tools 1.8.0: the pinned
+CommunityModules build does not load on 1.7.4, and 1.7.4 does not know `CHECK_DEADLOCK` in a config.
+
+For a trace that is rejected but should be accepted, the script prints the first line no behavior could
+match, then reruns TLC until the cursor reaches that line and prints the matching prefix that
+`-dumpTrace json` writes. The script exits non-zero if any file gets the wrong verdict.
+
 ## Pairing with code
 
 A model is only as good as its match with the code. Every model README lists the code each action stands
