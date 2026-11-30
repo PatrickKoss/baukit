@@ -718,7 +718,7 @@ esac
 
 
 class TeardownTests(unittest.TestCase):
-    def gate_process(self, root, steps, environment=None, settings_text=""):
+    def gate_process(self, root, steps, environment=None, settings_text="", **options):
         script = root / "steps.sh"
         script.write_text(TEARDOWN_SCRIPT)
         settings = root / "settings.toml"
@@ -746,13 +746,18 @@ class TeardownTests(unittest.TestCase):
                 "BAUKIT_GATE_ADMISSION": "off",
                 "STEPS": "\n".join(steps),
                 "RAN": str(root / "ran"),
+                "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS": "2",
                 **(environment or {}),
             },
+            **options,
         )
 
     def ran(self, root):
         path = root / "ran"
         return path.read_text().splitlines() if path.exists() else []
+
+    def assert_all_gone(self, pids):
+        assert_all_gone(self, pids)
 
     def pids(self, root):
         path = root / "ran.pids"
@@ -847,9 +852,7 @@ class TeardownTests(unittest.TestCase):
             ran = self.ran(root)
             self.assertEqual(ran.count("ran android-stop"), 1, output)
             self.assertNotIn("ran after", ran)
-            for pid in self.pids(root):
-                with self.assertRaises(ProcessLookupError, msg=f"pid {pid} still runs"):
-                    os.kill(pid, 0)
+            self.assert_all_gone(self.pids(root))
 
     def test_sigterm_while_e2e_waits_stops_once_and_never_starts_e2e(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -879,9 +882,62 @@ class TeardownTests(unittest.TestCase):
             ran = self.ran(root)
             self.assertNotIn("ran android-e2e", ran)
             self.assertEqual(ran.count("ran android-stop"), 1, output)
-            for pid in self.pids(root):
-                with self.assertRaises(ProcessLookupError, msg=f"pid {pid} still runs"):
-                    os.kill(pid, 0)
+            self.assert_all_gone(self.pids(root))
+
+    def test_sigkill_to_the_gate_group_ends_every_step(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root,
+                [
+                    "android-boot mobile - selected -",
+                    "android-e2e mobile android-boot selected -",
+                    "long other - selected -",
+                ],
+                {"E2E_SECONDS": "60", "LONG_SECONDS": "60", "BAUKIT_GATE_EMULATOR_CORES": "1"},
+                start_new_session=True,
+            )
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and len(self.pids(root)) < 4:
+                time.sleep(0.05)
+            self.assertEqual(len(self.pids(root)), 4, self.ran(root))
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate(timeout=10)
+            self.assert_all_gone(self.pids(root))
+
+
+def assert_all_gone(test, pids):
+    """Allow init a moment to reap orphans before calling a pid alive."""
+    deadline = time.monotonic() + 5
+    alive = set(pids)
+    while alive and time.monotonic() < deadline:
+        alive = {pid for pid in alive if running(pid)}
+        time.sleep(0.05)
+    test.assertEqual(alive, set(), "step processes still run")
+
+
+def running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return pid in gate.live_parents()
+
+
+class ProcessTreeTests(unittest.TestCase):
+    def test_end_process_trees_kills_grandchildren_that_ignore_sigterm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pids = Path(directory) / "pids"
+            inner = f"trap '' TERM; sleep 60 & echo $$ $! >> {pids}; wait"
+            shell = subprocess.Popen(["sh", "-c", f'sh -c "{inner}" & wait'])
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not (pids.exists() and pids.read_text()):
+                time.sleep(0.05)
+            started = time.monotonic()
+            gate.end_process_trees([shell.pid], 1)
+            shell.wait(timeout=5)
+            self.assertLess(time.monotonic() - started, 5)
+            assert_all_gone(self, [shell.pid, *(int(pid) for pid in pids.read_text().split())])
 
 
 class RunnerTests(unittest.TestCase):

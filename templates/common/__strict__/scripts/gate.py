@@ -77,8 +77,9 @@ FAILURE_TAIL_LINES = 40
 HOST_LOG = "host.log"
 NOT_RUN = "not run"
 INTERRUPTED = "interrupted"
-# Seconds a step process group gets after SIGTERM before SIGKILL, and lanes get to wind down.
-KILL_GRACE_SECONDS = 5
+# Seconds a step's process tree gets after SIGTERM before SIGKILL, and lanes get to wind down.
+INTERRUPT_GRACE_SECONDS = 30
+INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
 CANCEL_POLL_SECONDS = 0.2
 FAST_LANE = "fast"
 FAST_LANE_FAILED = f"{NOT_RUN} (fast lane failed)"
@@ -1043,7 +1044,6 @@ class Runner:
                     stdout=output,
                     stderr=subprocess.STDOUT,
                     env=environment,
-                    start_new_session=True,
                 )
                 self.processes[step.name] = process
                 self.launched.add(step.name)
@@ -1055,22 +1055,14 @@ class Runner:
             self.completed.add(step.name)
         return returncode
 
-    def cancel(self) -> None:
-        """Stop starting steps, then end every running step's process group."""
+    def cancel(self, grace: float) -> None:
+        """Stop starting steps, then end every running step's process tree."""
         with self.lock:
             self.cancelled.set()
             running = dict(self.processes)
             self.killed.update(running)
         self.budget.cancel()
-        for process in running.values():
-            signal_group(process, signal.SIGTERM)
-        deadline = time.monotonic() + KILL_GRACE_SECONDS
-        for process in running.values():
-            try:
-                process.wait(max(0.0, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                signal_group(process, signal.SIGKILL)
-                process.wait()
+        end_process_trees([process.pid for process in running.values()], grace)
 
     def pending_teardowns(self) -> list[tuple[str, str]]:
         with self.lock:
@@ -1118,9 +1110,10 @@ class Runner:
                 thread.join()
         except KeyboardInterrupt:
             print("gate: interrupted; stopping running steps", flush=True)
-            self.cancel()
+            grace = interrupt_grace(self.environment)
+            self.cancel(grace)
             for thread in threads:
-                thread.join(KILL_GRACE_SECONDS)
+                thread.join(grace)
             raise
         finally:
             self.tear_down()
@@ -1139,9 +1132,54 @@ class Runner:
         return failures
 
 
-def signal_group(process: subprocess.Popen, signum: int) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signum)
+def interrupt_grace(environment: dict[str, str]) -> float:
+    try:
+        return max(0.0, float(environment[INTERRUPT_GRACE_VARIABLE]))
+    except (KeyError, ValueError):
+        return INTERRUPT_GRACE_SECONDS
+
+
+def live_parents() -> dict[int, int]:
+    """Map each live, non-zombie pid to its parent pid."""
+    listing = run_process(
+        ["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True
+    ).stdout
+    parents = {}
+    for line in listing.splitlines():
+        pid, parent, state, *_ = [*line.split(), "", "", ""]
+        if state and not state.startswith("Z"):
+            parents[int(pid)] = int(parent)
+    return parents
+
+
+def tree_of(roots: list[int], parents: dict[int, int]) -> set[int]:
+    tree = {root for root in roots if root in parents}
+    grown = True
+    while grown:
+        children = {pid for pid, parent in parents.items() if parent in tree} - tree
+        tree |= children
+        grown = bool(children)
+    return tree
+
+
+def signal_all(pids: set[int], signum: int) -> None:
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signum)
+
+
+def end_process_trees(roots: list[int], grace: float) -> None:
+    """SIGTERM every process under the roots, then SIGKILL what outlives the grace."""
+    tree = tree_of(roots, live_parents())
+    signal_all(tree, signal.SIGTERM)
+    late = tree_of(list(tree), live_parents()) - tree
+    signal_all(late, signal.SIGTERM)
+    tree |= late
+    deadline = time.monotonic() + grace
+    while tree and time.monotonic() < deadline:
+        time.sleep(CANCEL_POLL_SECONDS)
+        tree &= set(live_parents())
+    signal_all(tree, signal.SIGKILL)
 
 
 def raise_interrupt(_signum: int, _frame: object) -> None:
