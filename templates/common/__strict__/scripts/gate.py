@@ -80,6 +80,7 @@ INTERRUPTED = "interrupted"
 # Seconds a step's process tree gets after SIGTERM before SIGKILL, and lanes get to wind down.
 INTERRUPT_GRACE_SECONDS = 30
 INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
+# Also how often the main thread wakes: a signal that hits a lane thread runs its handler only then.
 CANCEL_POLL_SECONDS = 0.2
 FAST_LANE = "fast"
 FAST_LANE_FAILED = f"{NOT_RUN} (fast lane failed)"
@@ -1107,7 +1108,8 @@ class Runner:
             for thread in threads:
                 thread.start()
             for thread in threads:
-                thread.join()
+                while thread.is_alive():
+                    thread.join(CANCEL_POLL_SECONDS)
         except KeyboardInterrupt:
             print("gate: interrupted; stopping running steps", flush=True)
             grace = interrupt_grace(self.environment)
