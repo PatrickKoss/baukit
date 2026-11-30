@@ -1,0 +1,10 @@
+# RFC 9116 security contact for {{ context.app_name }}. `baukit check security-txt` fails 30 days
+# before Expires; `baukit check security-txt --update` renews it. Reporting rules: SECURITY.md.
+# Once SECURITY.md is published on a page, add `Policy: https://<host>/<path>` with its URL.
+Contact: mailto:security@{{ context.gitops.domain }}
+Expires: {{ context.security_txt_expires }}
+Preferred-Languages: en, de
+{% for canonical in canonicals %}Canonical: {{ canonical }}
+{% else -%}# This origin has no host in deploy/gitops yet. Add one `Canonical: https://<host>/.well-known/security.txt`
+# line for every host that serves this file.
+{% endfor -%}

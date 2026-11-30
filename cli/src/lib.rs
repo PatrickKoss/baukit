@@ -29,6 +29,7 @@ mod manifest;
 mod openapi_client;
 mod ports;
 mod release_age;
+pub mod security_txt;
 mod ts_aliases;
 
 pub use ports::{PortDeclaration, PortMapping};

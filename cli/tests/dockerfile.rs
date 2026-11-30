@@ -20,6 +20,7 @@ fn product(parent: &Path) -> Result<PathBuf> {
         baukit_path: None,
         port_offset: 0,
         quality: QualityProfile::Standard,
+        issued_on: None,
     })
 }
 
