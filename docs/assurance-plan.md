@@ -639,6 +639,10 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   so killing the group still stops everything. The first version put steps in their own sessions with
   a 5 s grace; I sent it back. Snapshots re-blessed; the gate template and Android QA hook tests pass
   (40). All 0.35.0 inputs are now in.
+- Found by the peer's leitbild gate and confirmed in the template: `test_android.py` passes broker
+  settings from the gate env to its unit tests, and `lease_devices` leaves its `pruefstand lease`
+  client running after SIGTERM, so a late lease is never released. 4 leases and 6 clients had to be
+  cleaned up by hand. Fix (task/as-lease) goes into 0.35.0 before the full gate.
 
 ## Sources
 
