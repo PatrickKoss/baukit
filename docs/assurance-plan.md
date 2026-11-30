@@ -484,7 +484,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] TV-2 crate `baukit-trace`
 - [~] TV-3 (tla) `models/lib/BaukitTrace.tla`, JobLease trace spec
 - [~] TV-4 (tla) `models/trace-check.sh`
-- [~] OB-1 (ob1) trace context across jobs, events, suite and egress
+- [x] OB-1 trace context across jobs, events, suite and egress
 - [x] CP-3 release SBOM and VEX
 - [x] CP-5 `SECURITY.md`, `security.txt`, incident runbook
 - [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
@@ -588,6 +588,22 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   CommunityModules pin and replace the downloaded EWD998 smoke with a self-written one. Carried to
   TV-5: the JobLease model's `Owns` lacks the `cancel_requested_at IS NULL` condition that `finish_on`
   has, and `request_cancellation*` and both sweeps need `RETURNING` to emit trace state.
+- Merged OB-1 (ob1). TraceContext and the request id scope live in baukit-telemetry. Jobs store the
+  enqueuing context in `job_outbox.trace_context` (baukit-jobs migration 0009, template migration
+  0016, so a new platform product gets its platform migration as 0017). Each run opens a new `job
+  {kind}` root span linked to the enqueuer. The events envelope takes an optional, validated
+  `traceparent` (Rust and TypeScript, with vectors), and egress overwrites caller-set trace headers.
+  The agent ran the Docker tests of the eight touched crates, 721 of 721 under the lock. Carried to
+  OB-6: a job run is a new trace linked to the request, so the end-to-end check follows the span link
+  instead of expecting one trace id.
+- Took two branches from the peer session platform-infra-8a into 0.35.0: F-52 (Traefik
+  `externalTrafficPolicy: Local` and no trusted forwarded headers, with the e2e step
+  `client-ip-preserved`) and the template `android-boot` gate step, which rejects unknown `--step`
+  names with exit 2. Fixed after the merge: `gate_step_handlers.rs` now passes the CP-5 field
+  `issued_on`. CLI nextest 509 passed. The peer is adding an emulator teardown for runs where
+  android-boot ran and android-e2e did not finish; it merges before the release. Migration note for
+  products: eigenruhe, hebkit, schlauzug and tiefgang keep their own `list_steps` and must add the
+  android-boot line, or `baukit doctor` fails.
 
 ## Sources
 
