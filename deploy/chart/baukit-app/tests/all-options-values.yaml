@@ -22,7 +22,6 @@ api:
   image:
     tag: 1.4.2
   podDisruptionBudget:
-    enabled: true
     minAvailable: 1
   env:
     - name: API_CACHE_DIR
@@ -57,7 +56,6 @@ worker:
   image:
     digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   podDisruptionBudget:
-    enabled: true
     maxUnavailable: 50%
   env:
     - name: TMPDIR
@@ -96,7 +94,8 @@ migration:
       value: "30"
   volumes:
     - name: migration-state
-      emptyDir: {}
+      emptyDir:
+        sizeLimit: 16Mi
   volumeMounts:
     - name: migration-state
       mountPath: /var/run/migration

@@ -16,8 +16,9 @@ metadata:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "redis") | nindent 4 }}
 spec:
   replicas: 1
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   strategy:
-    type: Recreate
+    {{- include "baukit-app.rollingUpdate" (dict "root" . "process" "redis" "strategy" (dict "maxUnavailable" 0 "maxSurge" 1)) | nindent 4 }}
   selector:
     matchLabels:
       {{- include "baukit-app.processSelectorLabels" (dict "root" . "process" "redis") | nindent 6 }}
@@ -34,6 +35,7 @@ spec:
         {{- end }}
     spec:
       {{- include "baukit-app.podIdentity" (dict "root" . "process" "redis") | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.redis.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
@@ -56,6 +58,9 @@ spec:
               drop:
                 - ALL
             readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
           command:
             - redis-server
           args:
@@ -67,6 +72,14 @@ spec:
             - name: redis
               containerPort: 6379
               protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - redis-cli
+                - ping
+            periodSeconds: {{ .Values.redis.startupProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.redis.startupProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.redis.startupProbe.failureThreshold }}
           livenessProbe:
             exec:
               command:
@@ -85,8 +98,12 @@ spec:
             periodSeconds: {{ .Values.redis.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.redis.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.redis.readinessProbe.failureThreshold }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ include "baukit-app.preStopSeconds" (dict "name" "redis" "values" .Values.redis) }}
           resources:
-            {{- toYaml .Values.redis.resources | nindent 12 }}
+            {{- include "baukit-app.resources" (dict "name" "redis" "resources" .Values.redis.resources) | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /data
@@ -94,9 +111,11 @@ spec:
               mountPath: /tmp
       volumes:
         - name: data
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.redis.emptyDirSizeLimit }}
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.redis.emptyDirSizeLimit }}
 {{- else }}
 apiVersion: apps/v1
 kind: StatefulSet
@@ -108,6 +127,7 @@ spec:
   serviceName: {{ include "baukit-app.redisName" . }}-headless
   replicas: {{ $replicas }}
   podManagementPolicy: Parallel
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   selector:
     matchLabels:
       {{- include "baukit-app.processSelectorLabels" (dict "root" . "process" "redis") | nindent 6 }}
@@ -124,6 +144,7 @@ spec:
         {{- end }}
     spec:
       {{- include "baukit-app.podIdentity" (dict "root" . "process" "redis") | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.redis.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
@@ -146,6 +167,9 @@ spec:
               drop:
                 - ALL
             readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
           command:
             - /bin/sh
             - -ec
@@ -161,6 +185,14 @@ spec:
             - name: redis
               containerPort: 6379
               protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - redis-cli
+                - ping
+            periodSeconds: {{ .Values.redis.startupProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.redis.startupProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.redis.startupProbe.failureThreshold }}
           livenessProbe:
             exec:
               command:
@@ -179,8 +211,12 @@ spec:
             periodSeconds: {{ .Values.redis.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.redis.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.redis.readinessProbe.failureThreshold }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ include "baukit-app.preStopSeconds" (dict "name" "redis" "values" .Values.redis) }}
           resources:
-            {{- toYaml .Values.redis.resources | nindent 12 }}
+            {{- include "baukit-app.resources" (dict "name" "redis" "resources" .Values.redis.resources) | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /data
@@ -195,6 +231,9 @@ spec:
               drop:
                 - ALL
             readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
           command:
             - /bin/sh
             - -ec
@@ -216,6 +255,16 @@ spec:
             - name: sentinel
               containerPort: 26379
               protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - redis-cli
+                - -p
+                - "26379"
+                - ping
+            periodSeconds: {{ .Values.redis.startupProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.redis.startupProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.redis.startupProbe.failureThreshold }}
           livenessProbe:
             exec:
               command:
@@ -238,8 +287,12 @@ spec:
             periodSeconds: {{ .Values.redis.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.redis.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.redis.readinessProbe.failureThreshold }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ include "baukit-app.preStopSeconds" (dict "name" "redis" "values" .Values.redis) }}
           resources:
-            {{- toYaml .Values.redis.resources | nindent 12 }}
+            {{- include "baukit-app.resources" (dict "name" "redis" "resources" .Values.redis.resources) | nindent 12 }}
           volumeMounts:
             - name: sentinel-config
               mountPath: /sentinel
@@ -247,10 +300,23 @@ spec:
               mountPath: /tmp
       volumes:
         - name: data
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.redis.emptyDirSizeLimit }}
         - name: sentinel-config
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.redis.emptyDirSizeLimit }}
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.redis.emptyDirSizeLimit }}
+      {{- include "baukit-app.topologySpread" (dict "root" . "process" "redis") | nindent 6 }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "baukit-app.processSelectorLabels" (dict "root" . "process" "redis") | nindent 20 }}
 {{- end }}
 {{- end }}

@@ -110,12 +110,16 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `containerSecurityContext.allowPrivilegeEscalation` | `false` | Prevent privilege escalation. |
 | `containerSecurityContext.readOnlyRootFilesystem` | `true` | Make each process root filesystem read-only. |
 | `containerSecurityContext.capabilities.drop` | `[ALL]` | Linux capabilities dropped from every process. |
+| `containerSecurityContext.runAsNonRoot` / `seccompProfile.type` | `true` / `RuntimeDefault` | Repeat the pod fields on every container, so a namespace label change cannot loosen them. |
 | `serviceAccount.create` | `true` | Create a ServiceAccount for the release; every pod uses it. It is a `pre-install,pre-upgrade` hook so the migration Job can use it, so `helm uninstall` leaves it behind. |
 | `serviceAccount.name` | `""` | ServiceAccount name. Empty uses the release full name; required when `create` is false. |
 | `serviceAccount.annotations` | `{}` | Annotations on the created ServiceAccount. |
 | `serviceAccount.automountToken` | `false` | Mount the service-account token into pods. |
-| `topologySpread.enabled` | `true` | Add a topology spread constraint to the API, worker and web pods. |
-| `topologySpread.maxSkew` / `topologyKey` / `whenUnsatisfiable` | `1` / `kubernetes.io/hostname` / `ScheduleAnyway` | Spread settings. The default is soft and never blocks scheduling. |
+| `topologySpread.maxSkew` / `whenUnsatisfiable` | `1` / `ScheduleAnyway` | Spread on `kubernetes.io/hostname` for every replicated process. `ScheduleAnyway` never blocks scheduling on one node; multi-node overlays set `DoNotSchedule`. There is no switch to turn the spread off. |
+| `revisionHistoryLimit` | `3` | Old ReplicaSets kept per Deployment and StatefulSet; at most 5. |
+| `priorityClassName` | `""` | Priority class on every pod. Empty sets none. |
+| `allowedPriorityClasses` | `[]` | Classes `priorityClassName` may name; any other name fails rendering. |
+| `tmpVolume.sizeLimit` | `64Mi` | `sizeLimit` of the `/tmp` `emptyDir` in every chart container. |
 | `config.envPrefix` | `""` | Explicit application config prefix; empty derives it from `product`. |
 | `config.otlpEndpoint` | `""` | Value for `OTEL_EXPORTER_OTLP_ENDPOINT`; omitted when empty. |
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
@@ -124,7 +128,7 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `platform.receiverSecretRef.key` | `receiver-secret` | Secret key injected as `<APP>__PLATFORM__RECEIVER_SECRET`. |
 | `platform.receiverSecretRef.previousKey` | `""` | Optional previous secret key injected as `<APP>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. |
 
-Every application pod also mounts an `emptyDir` at `/tmp`, so libraries that write temp files keep working with a read-only root filesystem. Do not add a `tmp` volume or a `/tmp` mount in values: the render fails, because it would duplicate the chart's own.
+Every application pod also mounts a sized `emptyDir` at `/tmp`, so libraries that write temp files keep working with a read-only root filesystem. Do not add a `tmp` volume or a `/tmp` mount in values: the render fails, because it would duplicate the chart's own. An `emptyDir` in `*.volumes` without `sizeLimit` fails rendering too.
 
 The pod and container security-context maps can be replaced when an image needs a numeric `runAsUser`, writable volume mounts, or another seccomp policy; weakening them should be a deliberate product decision.
 
@@ -144,18 +148,17 @@ The pod and container security-context maps can be replaced when an image needs 
 | `api.ports.http` / `api.ports.ops` | `8080` / `9090` | Public API and private operations listener ports. |
 | `api.terminationGracePeriodSeconds` | `45` | Pod grace period. `SHUTDOWN__DRAIN_TIMEOUT` is this value minus `api.preStopSleepSeconds` minus 5 s for the telemetry flush and exit, 35 s by default. Rendering fails when nothing is left for the drain. |
 | `api.preStopSleepSeconds` | `5` | `preStop` sleep that keeps the API serving while endpoints drop. |
-| `api.strategy.maxUnavailable` / `api.strategy.maxSurge` | `0` / `1` | RollingUpdate availability controls. |
-| `api.resources.requests.cpu` / `memory` | `50m` / `64Mi` | Initial API resource requests. |
-| `api.resources.limits.cpu` / `memory` | `250m` / `128Mi` | Initial API resource limits. |
-| `api.startupProbe.enabled` | `true` | Probe ops `/healthz` until the process starts, before liveness takes over. |
+| `api.strategy.maxUnavailable` / `api.strategy.maxSurge` | `0` / `1` | RollingUpdate availability controls. A `maxUnavailable` of `100%` or at least the replica count fails rendering. `worker.strategy` and `web.strategy` work the same way. |
+| `api.resources.requests.cpu` / `memory` / `ephemeral-storage` | `50m` / `128Mi` / `64Mi` | Requests. |
+| `api.resources.limits.memory` / `ephemeral-storage` | `128Mi` / `256Mi` | Limits. Memory must equal the request and a CPU limit fails the schema. |
+| `api.startupProbe.enabled` | `true` | Probe ops `/healthz` until the process starts, before liveness takes over. Turning it off while `api.livenessProbe.enabled` is on fails rendering. |
 | `api.startupProbe.periodSeconds` / `timeoutSeconds` / `failureThreshold` | `5` / `2` / `30` | Startup timing; the default allows 150 s to boot. |
 | `api.livenessProbe.enabled` | `true` | Enable ops `/healthz` liveness probing. |
 | `api.livenessProbe.initialDelaySeconds` / `periodSeconds` / `timeoutSeconds` / `failureThreshold` | `5` / `10` / `2` / `3` | Liveness timing and failure threshold. |
 | `api.readinessProbe.enabled` | `true` | Enable ops `/readyz` readiness probing. |
 | `api.readinessProbe.initialDelaySeconds` / `periodSeconds` / `timeoutSeconds` / `failureThreshold` | `2` / `5` / `4` / `3` | Readiness timing and failure threshold. The 4 s timeout sits above the 2 s readiness check, so a slow database reports not ready instead of timing out the probe. |
 | `api.nodeSelector` / `api.affinity` / `api.tolerations` | `{}` / `{}` / `[]` | API scheduling controls. |
-| `api.podDisruptionBudget.enabled` | `true` | Create a `policy/v1` PodDisruptionBudget for the API pods when `api.replicas > 1` or autoscaling is on. |
-| `api.podDisruptionBudget.minAvailable` / `maxUnavailable` | `""` / `""` | Set at most one, as an integer or a percentage such as `50%`. Neither means `maxUnavailable: 1`; both fail rendering. |
+| `api.podDisruptionBudget.minAvailable` / `maxUnavailable` | `""` / `""` | The API always gets a `policy/v1` PodDisruptionBudget with `unhealthyPodEvictionPolicy: AlwaysAllow` when `api.replicas > 1` or the HPA's `maxReplicas > 1`. Set at most one field, as an integer or a percentage such as `50%`. Neither means `maxUnavailable: 1`; both fail rendering, and so do a `minAvailable` at or above the replica count (the HPA minimum under autoscaling) and a `maxUnavailable` of zero. |
 
 ### Worker and release Jobs
 
@@ -170,9 +173,10 @@ The pod and container security-context maps can be replaced when an image needs 
 | `worker.networkPolicy.additionalEgress` | `[]` | Egress rules added only for worker pods. |
 | `worker.redis.enabled` | `false` | Opt in to give the worker the backing Redis the API gets: URL, key namespace, client label and network path. |
 | `worker.ops.enabled` / `worker.ops.port` | `true` / `9090` | Enable the worker ops listener, probes, and private ops Service. |
-| `worker.terminationGracePeriodSeconds` | `60` | Worker pod grace period. `SHUTDOWN__DRAIN_TIMEOUT` is this value minus 15 s, which leaves time to release leases and flush telemetry before SIGKILL. Must exceed 15. |
-| `worker.resources.requests.cpu` / `memory` | `50m` / `64Mi` | Initial worker requests. |
-| `worker.resources.limits.cpu` / `memory` | `250m` / `128Mi` | Initial worker limits. |
+| `worker.terminationGracePeriodSeconds` | `60` | Worker pod grace period. `SHUTDOWN__DRAIN_TIMEOUT` is this value minus `worker.preStopSleepSeconds` (with ops on) minus 15 s, 40 s by default, which leaves time to release leases and flush telemetry before SIGKILL. Rendering fails when nothing is left for the drain. |
+| `worker.preStopSleepSeconds` | `5` | `preStop` sleep while the worker ops endpoints drop. Only with `worker.ops.enabled`. |
+| `worker.resources.requests.cpu` / `memory` / `ephemeral-storage` | `50m` / `128Mi` / `64Mi` | Requests. |
+| `worker.resources.limits.memory` / `ephemeral-storage` | `128Mi` / `256Mi` | Limits. Memory must equal the request and a CPU limit fails the schema. |
 | `worker.startupProbe.enabled` | `true` | Probe ops `/healthz` until the process starts, before liveness takes over. |
 | `worker.startupProbe.periodSeconds` / `timeoutSeconds` / `failureThreshold` | `5` / `2` / `30` | Startup timing; the default allows 150 s to boot. |
 | `worker.livenessProbe.enabled` | `true` | Probe worker `/healthz` when worker ops is enabled. |
@@ -180,8 +184,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `worker.readinessProbe.enabled` | `true` | Probe worker `/readyz` when worker ops is enabled. |
 | `worker.readinessProbe.initialDelaySeconds` / `periodSeconds` / `timeoutSeconds` / `failureThreshold` | `2` / `5` / `4` / `3` | Worker readiness settings. |
 | `worker.nodeSelector` / `worker.affinity` / `worker.tolerations` | `{}` / `{}` / `[]` | Worker scheduling controls. |
-| `worker.podDisruptionBudget.enabled` | `true` | Create a PodDisruptionBudget for the worker pods when the worker is enabled with `worker.replicas > 1`. |
-| `worker.podDisruptionBudget.minAvailable` / `maxUnavailable` | `""` / `""` | Set at most one, as for the API budget. |
+| `worker.podDisruptionBudget.minAvailable` / `maxUnavailable` | `""` / `""` | The worker gets a budget when it runs with `worker.replicas > 1`. Set at most one field, as for the API budget. |
 | `migration.enabled` | `true` | Create the `pre-install,pre-upgrade` migration hook Job. |
 | `migration.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-migrate` / `""` / `""` / `IfNotPresent` | Migrator-only image settings. |
 | `migration.command` / `migration.args` | `[/app/migrate]` / `[]` | Migrator entrypoint and arguments. |
@@ -190,8 +193,8 @@ The pod and container security-context maps can be replaced when an image needs 
 | `migration.networkPolicy.additionalEgress` | `[]` | Egress rules selecting migration pods. On an initial Helm install, hook ordering may require namespace-level policy to already admit migration dependencies. |
 | `migration.backoffLimit` / `migration.activeDeadlineSeconds` | `2` / `600` | Migration retry and deadline bounds. |
 | `migration.ttlSecondsAfterFinished` | `86400` | Delete a finished migration Job after a day. |
-| `migration.resources.requests.cpu` / `memory` | `50m` / `64Mi` | Migration requests. |
-| `migration.resources.limits.cpu` / `memory` | `250m` / `128Mi` | Migration limits. |
+| `migration.resources.requests.cpu` / `memory` / `ephemeral-storage` | `50m` / `128Mi` / `64Mi` | Requests. |
+| `migration.resources.limits.memory` / `ephemeral-storage` | `128Mi` / `256Mi` | Limits. Memory must equal the request and a CPU limit fails the schema. |
 | `seed.enabled` / `seed.allowProduction` | `false` / `false` | Enable post-release seeding; production also requires an explicit safety override. |
 | `seed.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/example/minimal-seed` / `""` / `""` / `IfNotPresent` | Seed-only image settings. |
 | `seed.command` / `seed.args` | `[/app/seed]` / `[]` | Seed entrypoint and arguments. |
@@ -200,10 +203,10 @@ The pod and container security-context maps can be replaced when an image needs 
 | `seed.networkPolicy.additionalEgress` | `[]` | Egress rules added only for seed pods. |
 | `seed.backoffLimit` / `seed.activeDeadlineSeconds` | `1` / `600` | Seed retry and deadline bounds. |
 | `seed.ttlSecondsAfterFinished` | `86400` | Delete a finished seed Job after a day. |
-| `seed.resources.requests.cpu` / `memory` | `50m` / `64Mi` | Seed requests. |
-| `seed.resources.limits.cpu` / `memory` | `250m` / `128Mi` | Seed limits. |
+| `seed.resources.requests.cpu` / `memory` / `ephemeral-storage` | `50m` / `128Mi` / `64Mi` | Requests. |
+| `seed.resources.limits.memory` / `ephemeral-storage` | `128Mi` / `256Mi` | Limits. Memory must equal the request and a CPU limit fails the schema. |
 
-A budget limits voluntary evictions such as node drains. It does not stop a rolling update, which `api.strategy` controls. A single replica gets no budget, because any budget on one pod either blocks every drain or protects nothing. With two replicas, `minAvailable: 1` lets a drain evict one pod at a time. A `minAvailable` equal to the replica count blocks every drain, so leave room below it. The API budget works with the HPA because it counts the pods that currently match its selector.
+A budget limits voluntary evictions such as node drains. It does not stop a rolling update, which `api.strategy` controls. A single replica gets no budget and no spread, because any budget on one pod either blocks every drain or protects nothing. A replicated process always gets both, and values cannot drop them. Sentinel Redis (three or more replicas) gets a budget with `maxUnavailable: 1`, the hostname spread and a preferred pod anti-affinity. With two replicas, `minAvailable: 1` lets a drain evict one pod at a time. A `minAvailable` equal to the replica count blocks every drain, so leave room below it. The API budget works with the HPA because it counts the pods that currently match its selector.
 
 Migration uses `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`, so completed release Jobs do not accumulate while failed Jobs remain inspectable. Seed uses a `post-install,post-upgrade` hook and refuses to render in production unless both seed flags are explicitly true.
 
@@ -214,8 +217,11 @@ Migration uses `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`
 | `redis.enabled` | `false` | Create non-persistent Redis for expendable product state. |
 | `redis.replicas` | `1` | `1` creates a Deployment; odd values `>= 3` create Redis + Sentinel pods in a StatefulSet. `2` and even values fail rendering. |
 | `redis.image.repository` / `tag` / `digest` / `pullPolicy` | `redis` / `8.10.3-alpine` / `sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3` / `IfNotPresent` | Redis image settings; the default pins an exact Redis 8 Alpine patch release by digest, and the rendered image is `redis:8.10.3-alpine@<digest>`. |
-| `redis.resources.requests.cpu` / `memory` | `10m` / `16Mi` | Minimal Redis resource requests for expendable rate-limit state. |
-| `redis.resources.limits.cpu` / `memory` | `100m` / `64Mi` | Redis resource limits. |
+| `redis.resources.requests.cpu` / `memory` / `ephemeral-storage` | `10m` / `64Mi` / `32Mi` | Redis requests. |
+| `redis.resources.limits.memory` / `ephemeral-storage` | `64Mi` / `128Mi` | Redis limits; memory equals the request and there is no CPU limit. |
+| `redis.terminationGracePeriodSeconds` / `preStopSleepSeconds` | `30` / `5` | Grace period and the `preStop` sleep while Service endpoints drop; the sleep must stay below the grace. |
+| `redis.emptyDirSizeLimit` | `32Mi` | `sizeLimit` of each Redis and Sentinel `emptyDir`. |
+| `redis.startupProbe.*` | `2s` period, `2s` timeout, `30` failures | `redis-cli ping` startup probe in front of liveness. |
 | `redis.livenessProbe.*` | `5s` initial delay, `10s` period, `2s` timeout, `3` failures | `redis-cli ping` liveness settings. |
 | `redis.readinessProbe.*` | `2s` initial delay, `5s` period, `2s` timeout, `3` failures | `redis-cli ping` readiness settings. |
 
@@ -317,9 +323,39 @@ issuer. Serve web and API on one registrable domain (ADR 0006 section 8).
 |---|---:|---|
 | `web.terminationGracePeriodSeconds` | `30` | nginx pod grace period. |
 | `web.preStopSleepSeconds` | `5` | `preStop` sleep that keeps nginx serving while endpoints drop. Must be lower than the grace period. |
-| `web.startupProbe.enabled` / `periodSeconds` / `timeoutSeconds` / `failureThreshold` | `true` / `2` / `2` / `15` | `/healthz` startup probe. |
-| `web.podDisruptionBudget.enabled` | `true` | Create a PodDisruptionBudget for the web pods when `web.replicas > 1`. |
-| `web.podDisruptionBudget.minAvailable` / `maxUnavailable` | `""` / `""` | Set at most one, as for the API budget. |
+| `web.startupProbe.enabled` / `periodSeconds` / `timeoutSeconds` / `failureThreshold` | `true` / `2` / `2` / `15` | `/healthz` startup probe. Turning it off needs `web.livenessProbe.enabled=false`. |
+| `web.livenessProbe.*` / `web.readinessProbe.*` | `10s` / `5s` period, `2s` timeout, `3` failures | `/healthz` liveness and readiness; the periods differ so the two probes are never identical. |
+| `web.cacheSizeLimit` | `64Mi` | `sizeLimit` of the nginx cache `emptyDir`. |
+| `web.resources` | `10m` CPU, `64Mi` memory, `32Mi`/`128Mi` ephemeral storage | Memory limit equals the request; no CPU limit. |
+| `web.podDisruptionBudget.minAvailable` / `maxUnavailable` | `""` / `""` | The web gets a budget when `web.replicas > 1`. Set at most one field, as for the API budget. |
+
+## Workload rules
+
+Every render meets the workload rules the Kyverno security and reliability policies check (KY-S
+and KY-R in `docs/assurance-plan.md`):
+
+- Each container has a read-only root filesystem, repeats `runAsNonRoot` and the seccomp profile
+  from the pod, drops all capabilities, listens on ports from 1024 up, requests and limits
+  `ephemeral-storage`, sets the memory limit equal to the request and has no CPU limit.
+- Each `emptyDir` has a `sizeLimit`.
+- A container with a liveness probe has a startup probe, and liveness differs from readiness.
+- Pods behind a Service sleep in `preStop`, and the grace period covers that sleep plus the drain
+  deadline the chart passes as `<PREFIX>__SHUTDOWN__DRAIN_TIMEOUT` (35 s for the API, 40 s for
+  the worker by default) plus the shutdown slack after it.
+- Deployments and StatefulSets keep at most 5 revisions and never roll every pod at once. Jobs set
+  `backoffLimit` and `ttlSecondsAfterFinished`.
+- One replica is always allowed. A replicated process (more than one replica, or the API HPA with
+  `maxReplicas > 1`) always gets a budget and a hostname spread, and an HPA-targeted Deployment
+  leaves `replicas` unset.
+
+One rule is open. The runtime reads secrets from environment variables, so the browser-session
+keyring, the platform receiver secrets and the dedicated or direct Postgres URLs still arrive
+through `secretKeyRef`, and `config.existingSecretRefs` through `envFrom`. The default values
+render none of them.
+
+`ci/` holds the values profiles the policy checks render: `replicas-1`, `replicas-3`, `hpa` and
+`all-options`. `scripts/test_chart_policy_profiles.py` checks the rules above against the default
+values and every profile.
 
 ## Local validation
 
@@ -328,6 +364,7 @@ helm lint --strict . -f tests/images-values.yaml
 helm template default . -f tests/images-values.yaml
 helm template example . -f ../examples/minimal-api-values.yaml
 helm template all-options . -f tests/all-options-values.yaml
+for profile in ci/*.yaml; do helm template ci . -f "$profile" >/dev/null; done
 python3 -m unittest discover -s ../../../scripts -p 'test_chart_*.py'
 ```
 
