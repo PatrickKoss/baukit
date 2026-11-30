@@ -628,6 +628,10 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   docs-links exit 0. Trace checking joins the gate in TV-6. Carried to 1.8.0: add `-noGenerateSpecTE`
   to `models/check.sh`. Carried to TV-5: the `Owns` gap and `RETURNING` on the cancellation and sweep
   statements.
+- All 0.35.0 work is merged on `task/assurance` (44572da0). Workspace checks are green: rust fmt and
+  clippy, rust nextest 1386 passed (Docker-gated tests left to the full gate), CLI fmt and clippy, CLI
+  nextest 509 passed, baukit-check, ts-install and scripts-tests. Waiting for the peer's reworked gate
+  teardown branch (process-tree kill, 30 s grace), then the release train.
 
 ## Sources
 
