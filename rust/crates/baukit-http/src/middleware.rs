@@ -286,9 +286,9 @@ async fn request_lifecycle(
     request
         .extensions_mut()
         .insert(options.json_rejection_codes.clone());
-    CURRENT_REQUEST_ID
-        .scope(request_id, lifecycle_inner(options, gate, request, next))
-        .await
+    let scoped_id = request_id.to_string();
+    let inner = CURRENT_REQUEST_ID.scope(request_id, lifecycle_inner(options, gate, request, next));
+    baukit_telemetry::scope_request_id(scoped_id, inner).await
 }
 
 async fn lifecycle_inner(

@@ -145,6 +145,17 @@ class AndroidQaHookTests(unittest.TestCase):
         self.assertIn("--step android-boot", result.stderr)
         self.assertFalse(any("install -r" in event for event in self.events_list()))
 
+    def test_check_passes_on_booted_emulators_and_fails_fast_otherwise(self):
+        self.prepare_start()
+        failed = self.run_script("android-env.sh", "check")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("--step android-boot", failed.stderr)
+        self.owned()
+        self.events.unlink(missing_ok=True)
+        passed = self.run_script("android-env.sh", "check")
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertEqual(self.events_list(), ["adb devices"])
+
     def test_prepare_names_only_the_missing_emulator(self):
         self.prepare_start()
         self.owned()
@@ -208,7 +219,7 @@ class AndroidQaHookTests(unittest.TestCase):
     def test_usage_lists_every_action(self):
         result = self.run_script("android-env.sh", "restart")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("[start|boot|prepare|reverse DEVICE|stop]", result.stderr)
+        self.assertIn("[start|boot|check|prepare|reverse DEVICE|stop]", result.stderr)
 
     def test_gpu_mode_is_selectable_and_validated(self):
         self.prepare_start()

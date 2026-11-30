@@ -16,6 +16,8 @@ Rust half.
 | `EVENT_SCHEMA_VERSION`, `MAX_EVENT_AGE_SECONDS`, `MAX_EVENT_CLOCK_SKEW_SECONDS` and the other `MAX_*` limits | The contract's numbers.                                                                     |
 
 The fields are `eventId`, `type`, `userId`, `occurredAt`, `sourceApp`, `schemaVersion` and `payload`.
+The optional `traceparent` carries the W3C trace context of the span that emitted the event. It must
+be a version `00` value in lowercase hex with non-zero ids; an envelope without it parses as before.
 `validateEventEnvelope` returns one of these codes, checked in this order:
 
 | Code                       | When                                                                  |

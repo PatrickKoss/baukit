@@ -7,6 +7,9 @@ metadata:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "worker") | nindent 4 }}
 spec:
   replicas: {{ .Values.worker.replicas }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  strategy:
+    {{- include "baukit-app.rollingUpdate" (dict "root" . "process" "worker" "strategy" .Values.worker.strategy) | nindent 4 }}
   selector:
     matchLabels:
       {{- include "baukit-app.workloadSelectorLabels" (dict "root" . "process" "worker") | nindent 6 }}
@@ -23,6 +26,9 @@ spec:
         {{- . | nindent 8 }}
         {{- end }}
     spec:
+      {{- if .Values.worker.ops.enabled }}
+      {{- include "baukit-app.assertStartupProbe" (dict "name" "worker" "values" .Values.worker) }}
+      {{- end }}
       {{- include "baukit-app.podIdentity" (dict "root" . "process" "worker") | nindent 6 }}
       terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
       securityContext:
@@ -89,8 +95,14 @@ spec:
             timeoutSeconds: {{ .Values.worker.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.worker.readinessProbe.failureThreshold }}
           {{- end }}
+          {{- if .Values.worker.ops.enabled }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.worker.preStopSleepSeconds }}
+          {{- end }}
           resources:
-            {{- toYaml .Values.worker.resources | nindent 12 }}
+            {{- include "baukit-app.resources" (dict "name" "worker" "resources" .Values.worker.resources) | nindent 12 }}
           volumeMounts:
             {{- include "baukit-app.assertNoTmpOverride" (dict "process" "worker" "volumes" .Values.worker.volumes "volumeMounts" .Values.worker.volumeMounts) }}
             {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}
@@ -102,8 +114,8 @@ spec:
         {{- with .Values.worker.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if .Values.topologySpread.enabled }}
-      {{- include "baukit-app.topologySpread" (dict "root" . "process" "worker") | nindent 6 }}
+      {{- with include "baukit-app.topologySpread" (dict "root" . "process" "worker") }}
+      {{- . | nindent 6 }}
       {{- end }}
       {{- with .Values.worker.nodeSelector }}
       nodeSelector:

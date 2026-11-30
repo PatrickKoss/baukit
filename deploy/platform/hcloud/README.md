@@ -13,7 +13,9 @@ The CCM is present for provider node metadata. Its Load Balancer controller is
 off (`HCLOUD_LOAD_BALANCERS_ENABLED=false`): the Traefik `LoadBalancer` Service
 is answered by k3s ServiceLB on the node, and a managed Hetzner Load Balancer
 would be a second, billed answer to the same Service. Remove that variable
-only together with disabling ServiceLB.
+only together with disabling ServiceLB, and turn on PROXY protocol as the
+[Traefik README](../traefik/README.md#client-ip) describes, or every request
+reaches Traefik from the load balancer's address.
 
 The base manages no Namespace object. `kube-system` belongs to k3s, and a
 Flux-managed copy would be pruned (deleted) when the base is removed. CSI-backed Hetzner Volumes are the useful storage part

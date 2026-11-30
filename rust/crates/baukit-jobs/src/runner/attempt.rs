@@ -1,9 +1,11 @@
 use std::{sync::Arc, time::Duration};
 
 use baukit_resilience::Backoff;
+use baukit_telemetry::TraceContext;
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
+use tracing::{Instrument as _, Span, field::Empty};
 use uuid::Uuid;
 
 use crate::{
@@ -51,7 +53,39 @@ impl From<StoreError> for Unsettled {
     }
 }
 
+/// Runs one claimed job inside its `job {kind}` span, a new trace root linked
+/// to the enqueuing span, with the enqueuing request id back in scope.
 pub(super) async fn process_claimed_job<H: JobHandler, S: JobStore>(
+    context: Arc<AttemptContext<H, S>>,
+    job: ClaimedJob,
+) -> Result<(), RunnerError> {
+    let trace_context = job.trace_context.clone().unwrap_or_default();
+    let span = job_span(&job, &trace_context);
+    let attempt = process_in_span(context, job).instrument(span);
+    match trace_context.request_id {
+        Some(request_id) => baukit_telemetry::scope_request_id(request_id, attempt).await,
+        None => attempt.await,
+    }
+}
+
+fn job_span(job: &ClaimedJob, trace_context: &TraceContext) -> Span {
+    let span = tracing::info_span!(
+        parent: None,
+        "job",
+        otel.name = %format!("job {}", job.job_type),
+        job_kind = %job.job_type,
+        job_id = %job.id,
+        job_attempt = job.attempts,
+        request_id = Empty,
+    );
+    if let Some(request_id) = &trace_context.request_id {
+        span.record("request_id", request_id.as_str());
+    }
+    trace_context.link(&span);
+    span
+}
+
+async fn process_in_span<H: JobHandler, S: JobStore>(
     context: Arc<AttemptContext<H, S>>,
     job: ClaimedJob,
 ) -> Result<(), RunnerError> {

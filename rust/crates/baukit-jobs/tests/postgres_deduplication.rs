@@ -6,7 +6,7 @@ use baukit_jobs::{
     FailureDisposition, JobLease, JobStatus, JobStore as _, NewJob, POSTGRES_MIGRATION_0002_SQL,
     POSTGRES_MIGRATION_0003_SQL, POSTGRES_MIGRATION_0004_SQL, POSTGRES_MIGRATION_0005_SQL,
     POSTGRES_MIGRATION_0006_SQL, POSTGRES_MIGRATION_0007_SQL, POSTGRES_MIGRATION_0008_SQL,
-    POSTGRES_MIGRATION_SQL, PostgresJobStore,
+    POSTGRES_MIGRATION_0009_SQL, POSTGRES_MIGRATION_SQL, PostgresJobStore,
 };
 use jiff::SignedDuration;
 use serde_json::json;
@@ -403,6 +403,7 @@ async fn forward_migration_preserves_legacy_keys_and_keeps_modes_independent()
         POSTGRES_MIGRATION_0006_SQL,
         POSTGRES_MIGRATION_0007_SQL,
         POSTGRES_MIGRATION_0008_SQL,
+        POSTGRES_MIGRATION_0009_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }

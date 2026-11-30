@@ -108,7 +108,7 @@ class SecurityContextTest(unittest.TestCase):
         for process, workload in workloads(render()).items():
             with self.subTest(process=process):
                 volumes = {v["name"]: v for v in pod_spec(workload)["volumes"]}
-                self.assertEqual(volumes["tmp"], {"name": "tmp", "emptyDir": {}})
+                self.assertEqual(volumes["tmp"], {"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}})
                 mounts = {
                     m["name"]: m["mountPath"] for m in containers(workload)[0]["volumeMounts"]
                 }
@@ -124,9 +124,19 @@ class LifecycleTest(unittest.TestCase):
                 self.assertEqual(probe["httpGet"], {"path": "/healthz", "port": "ops"})
                 self.assertEqual(probe["failureThreshold"], 30)
 
-    def test_startup_probe_can_be_disabled(self) -> None:
-        api = workloads(render("--set", "api.startupProbe.enabled=false"))["api"]
+    def test_startup_probe_goes_only_with_the_liveness_probe(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "api.startupProbe.enabled=false needs"):
+            render("--set", "api.startupProbe.enabled=false")
+        api = workloads(
+            render(
+                "--set",
+                "api.startupProbe.enabled=false",
+                "--set",
+                "api.livenessProbe.enabled=false",
+            )
+        )["api"]
         self.assertNotIn("startupProbe", containers(api)[0])
+        self.assertNotIn("livenessProbe", containers(api)[0])
 
     def test_api_sleeps_before_stop_and_drains_in_the_rest_of_the_grace_period(self) -> None:
         api = containers(workloads(render())["api"])[0]
@@ -140,8 +150,8 @@ class LifecycleTest(unittest.TestCase):
         ):
             render("--set", "api.preStopSleepSeconds=40")
 
-    def test_serving_processes_spread_softly_across_nodes(self) -> None:
-        found = workloads(render())
+    def test_replicated_processes_spread_softly_across_nodes(self) -> None:
+        found = workloads(render("--set", "web.replicas=2"))
         for process in ["api", "worker", "web"]:
             with self.subTest(process=process):
                 [constraint] = pod_spec(found[process])["topologySpreadConstraints"]
@@ -156,9 +166,15 @@ class LifecycleTest(unittest.TestCase):
         for process in ["migrate", "seed"]:
             self.assertNotIn("topologySpreadConstraints", pod_spec(found[process]))
 
-    def test_spread_can_be_disabled(self) -> None:
-        api = workloads(render("--set", "topologySpread.enabled=false"))["api"]
-        self.assertNotIn("topologySpreadConstraints", pod_spec(api))
+    def test_single_replica_processes_render_no_spread(self) -> None:
+        found = workloads(render("--set", "api.replicas=1", "--set", "worker.replicas=1"))
+        for process in ["api", "worker", "web"]:
+            with self.subTest(process=process):
+                self.assertNotIn("topologySpreadConstraints", pod_spec(found[process]))
+
+    def test_spread_cannot_be_switched_off(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "additional properties 'enabled'"):
+            render("--set", "topologySpread.enabled=false")
 
     def test_release_jobs_expire(self) -> None:
         found = workloads(render())

@@ -223,6 +223,13 @@ entries a client wrote to the left of it are never read. A value larger than the
 real number of appending proxies lets a client choose its own bucket. Write down
 which proxies the number counts next to the setting.
 
+Behind the platform Traefik the count is 1. Traefik's Service uses
+`externalTrafficPolicy: Local`, so Traefik sees the real client address, drops
+any `X-Forwarded-For` the client sent and appends that address as the only
+entry. A managed load balancer in front of Traefik keeps the count at 1 only
+with PROXY protocol; see
+[the Traefik base](../../deploy/platform/traefik/README.md#client-ip).
+
 The IP scope reads `ConnectInfo<SocketAddr>`. `baukit-runtime` listeners provide
 it. A custom server must use
 `into_make_service_with_connect_info::<SocketAddr>()`, otherwise requests get a

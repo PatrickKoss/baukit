@@ -63,10 +63,16 @@ class DrainBudgetTest(unittest.TestCase):
             with self.subTest(grace=grace), self.assertRaisesRegex(AssertionError, "must exceed"):
                 render(f"api.terminationGracePeriodSeconds={grace}", "api.preStopSleepSeconds=5")
 
-    def test_worker_drains_fifteen_seconds_before_the_grace_ends(self) -> None:
+    def test_worker_drains_until_fifteen_seconds_before_the_grace_ends(self) -> None:
         worker = deployment(render(), "worker")
         self.assertEqual(worker["spec"]["template"]["spec"]["terminationGracePeriodSeconds"], 60)
-        self.assertEqual(env(worker)[f"{PREFIX}__SHUTDOWN__DRAIN_TIMEOUT"], "45")
+        self.assertEqual(container(worker)["lifecycle"]["preStop"], {"sleep": {"seconds": 5}})
+        self.assertEqual(env(worker)[f"{PREFIX}__SHUTDOWN__DRAIN_TIMEOUT"], "40")
+
+    def test_worker_without_ops_skips_the_pre_stop_sleep(self) -> None:
+        worker = deployment(render("worker.ops.enabled=false"), "worker")
+        self.assertNotIn("lifecycle", container(worker))
+        self.assertNotIn(f"{PREFIX}__SHUTDOWN__DRAIN_TIMEOUT", env(worker))
 
     def test_worker_grace_without_room_for_the_reserve_is_rejected(self) -> None:
         with self.assertRaisesRegex(AssertionError, "terminationGracePeriodSeconds"):
@@ -88,9 +94,17 @@ class WebLifecycleTest(unittest.TestCase):
         self.assertEqual(nginx["lifecycle"]["preStop"], {"sleep": {"seconds": 5}})
         self.assertEqual(nginx["startupProbe"]["httpGet"], {"path": "/healthz", "port": "http"})
 
-    def test_web_startup_probe_can_be_disabled(self) -> None:
-        web = deployment(render("web.startupProbe.enabled=false"), "web")
+    def test_web_startup_probe_goes_only_with_the_liveness_probe(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "web.startupProbe.enabled=false needs"):
+            render("web.startupProbe.enabled=false")
+        web = deployment(
+            render("web.startupProbe.enabled=false", "web.livenessProbe.enabled=false"), "web"
+        )
         self.assertNotIn("startupProbe", container(web))
+
+    def test_web_liveness_and_readiness_probes_differ(self) -> None:
+        nginx = container(deployment(render(), "web"))
+        self.assertNotEqual(nginx["livenessProbe"], nginx["readinessProbe"])
 
     def test_web_pre_stop_must_stay_below_the_grace_period(self) -> None:
         with self.assertRaisesRegex(AssertionError, "web.preStopSleepSeconds"):

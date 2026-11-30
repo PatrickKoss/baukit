@@ -1,13 +1,32 @@
-{{- range $process := list "api" "worker" "web" }}
+{{- range $process := list "api" "worker" "web" "redis" }}
+{{- $context := dict "root" $ "process" $process }}
+{{- $running := eq $process "api" }}
+{{- $budget := dict }}
+{{- if eq $process "redis" }}
+{{- $running = include "baukit-app.redisEnabled" $ }}
+{{- else }}
 {{- $workload := index $.Values $process }}
-{{- $budget := $workload.podDisruptionBudget }}
-{{- $running := or (eq $process "api") $workload.enabled }}
-{{- $scaled := or (gt (int $workload.replicas) 1) (and (eq $process "api") $.Values.autoscaling.enabled) }}
-{{- if and $budget.enabled $running $scaled }}
-{{- $hasMin := not (eq (toString $budget.minAvailable) "") }}
-{{- $hasMax := not (eq (toString $budget.maxUnavailable) "") }}
-{{- if and $hasMin $hasMax }}
+{{- $budget = $workload.podDisruptionBudget }}
+{{- $running = or $running $workload.enabled }}
+{{- end }}
+{{- if and $running (include "baukit-app.replicated" $context) }}
+{{- $minAvailable := toString (get $budget "minAvailable") }}
+{{- $maxUnavailable := toString (get $budget "maxUnavailable") }}
+{{- if and $minAvailable $maxUnavailable }}
 {{- fail (printf "%s.podDisruptionBudget sets both minAvailable and maxUnavailable; set only one" $process) }}
+{{- end }}
+{{- $pods := int (include "baukit-app.podCount" $context) }}
+{{- if $minAvailable }}
+{{- $percent := include "baukit-app.percentOf" $minAvailable }}
+{{- if or (and $percent (ge (int $percent) 100)) (and (not $percent) (ge (int $minAvailable) $pods)) }}
+{{- fail (printf "%s.podDisruptionBudget.minAvailable (%s) must stay below the %d pods it guards, or no node can drain" $process $minAvailable $pods) }}
+{{- end }}
+{{- end }}
+{{- if $maxUnavailable }}
+{{- $percent := include "baukit-app.percentOf" $maxUnavailable }}
+{{- if or (and $percent (le (int $percent) 0)) (and (not $percent) (le (int $maxUnavailable) 0)) }}
+{{- fail (printf "%s.podDisruptionBudget.maxUnavailable (%s) must be above zero, or no node can drain" $process $maxUnavailable) }}
+{{- end }}
 {{- end }}
 ---
 apiVersion: policy/v1
@@ -15,17 +34,18 @@ kind: PodDisruptionBudget
 metadata:
   name: {{ include "baukit-app.fullname" $ }}-{{ $process }}
   labels:
-    {{- include "baukit-app.processLabels" (dict "root" $ "process" $process) | nindent 4 }}
+    {{- include "baukit-app.processLabels" $context | nindent 4 }}
 spec:
-  {{- if $hasMin }}
-  minAvailable: {{ include "baukit-app.intOrPercent" $budget.minAvailable }}
-  {{- else if $hasMax }}
-  maxUnavailable: {{ include "baukit-app.intOrPercent" $budget.maxUnavailable }}
+  {{- if $minAvailable }}
+  minAvailable: {{ include "baukit-app.intOrPercent" (get $budget "minAvailable") }}
+  {{- else if $maxUnavailable }}
+  maxUnavailable: {{ include "baukit-app.intOrPercent" (get $budget "maxUnavailable") }}
   {{- else }}
   maxUnavailable: 1
   {{- end }}
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
-      {{- include "baukit-app.processSelectorLabels" (dict "root" $ "process" $process) | nindent 6 }}
+      {{- include "baukit-app.processSelectorLabels" $context | nindent 6 }}
 {{- end }}
 {{- end }}

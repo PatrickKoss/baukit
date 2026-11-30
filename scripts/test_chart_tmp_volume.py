@@ -12,7 +12,7 @@ CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
 IMAGES = CHART / "tests/images-values.yaml"
 TMP_VOLUME = {"name": "tmp", "emptyDir": {}}
 TMP_MOUNT_VALUES = CHART / "tests/tmp-mount-values.yaml"
-CACHE_VOLUME = {"name": "cache", "emptyDir": {}}
+CACHE_VOLUME = {"name": "cache", "emptyDir": {"sizeLimit": "16Mi"}}
 CACHE_MOUNT = {"name": "cache", "mountPath": "/var/cache/app"}
 
 
@@ -41,6 +41,20 @@ class TmpVolumeChartTest(unittest.TestCase):
                 self.assertIn(
                     f"{process}.volumes must not define a volume named tmp", result.stderr
                 )
+
+    def test_an_unsized_values_empty_dir_fails_for_every_process(self) -> None:
+        unsized = {"name": "cache", "emptyDir": {}}
+        for process in ("api", "worker", "seed", "migration"):
+            with self.subTest(process=process):
+                result = self.render(self.process_values(process, volumes=[unsized]))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{process}.volumes[cache].emptyDir needs a sizeLimit", result.stderr)
+
+    def test_the_chart_tmp_volume_is_sized(self) -> None:
+        result = self.render({"tmpVolume": {"sizeLimit": "8Mi"}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sizeLimit: 8Mi", result.stdout)
+        self.assertNotIn("emptyDir: {}", result.stdout)
 
     def test_a_values_tmp_mount_fails(self) -> None:
         result = self.render({}, TMP_MOUNT_VALUES)

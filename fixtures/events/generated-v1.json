@@ -892,6 +892,234 @@
     {
       "envelope": {
         "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": true
+      },
+      "name": "traceparent sampled"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": true
+      },
+      "name": "traceparent unsampled"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent uppercase hex"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent zero trace id"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent zero parent id"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent version 01"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e473-00f067aa0ba902b7-01",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent short trace id"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-00",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent extra part"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\n",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent trailing newline"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": "",
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent empty"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": null,
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": true
+      },
+      "name": "traceparent null"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
+        "occurredAt": "2026-08-24T10:00:00Z",
+        "payload": {
+          "durationMinutes": 42
+        },
+        "schemaVersion": 1,
+        "sourceApp": "hebkit",
+        "traceparent": 1,
+        "type": "hebkit.workout.completed",
+        "userId": "oidc-subject-1"
+      },
+      "expected": {
+        "code": null,
+        "parses": false
+      },
+      "name": "traceparent number"
+    },
+    {
+      "envelope": {
+        "eventId": "0198f3a2-7c1e-7d42-9a31-2b9f0c9a1d77",
         "extra": true,
         "occurredAt": "2026-08-24T10:00:00Z",
         "payload": {

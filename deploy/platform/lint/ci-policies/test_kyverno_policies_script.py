@@ -6,6 +6,7 @@ from pathlib import Path
 
 import run_cluster_policies as rcl
 from test_run_cluster_policies import ALLOWLIST, POLICIES
+from test_traefik_route_context import CRDS as TRAEFIK_CRDS
 
 SCRIPT = rcl.REPO_ROOT / "scripts/kyverno-policies.sh"
 TENANT_POLICY = "restrict-image-registries-tenants"
@@ -30,8 +31,11 @@ class ApplyModeTest(unittest.TestCase):
         self.rendered.mkdir()
         policies = [path.read_text() for path in sorted(POLICIES.glob("*.yaml"))]
         (self.rendered / "base-kyverno-policies.yaml").write_text(
-            "\n---\n".join([*policies, ALLOWLIST])
+            "\n---\n".join([*policies, ALLOWLIST + "    docker.io/\n"])
         )
+        # The ci/ profiles run the Redis image from docker.io, which the overlays allow.
+        # ci-all-options renders an IngressRoute, which kyverno parses only with its CRD.
+        (self.rendered / "chart-traefik-crds.yaml").write_text("---\n".join(TRAEFIK_CRDS))
         self.bad_values = root / "bad.yaml"
         self.bad_values.write_text(BAD_VALUES)
         self.report = root / "report.json"

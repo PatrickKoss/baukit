@@ -20,6 +20,7 @@ baukit-config.workspace = true
 baukit-core = { workspace = true, features = ["pagination"] }
 baukit-openapi.workspace = true
 baukit-resilience = { workspace = true, features = ["task-deadline"] }
+baukit-telemetry = { workspace = true, default-features = false }
 metrics.workspace = true
 opentelemetry.workspace = true
 serde.workspace = true

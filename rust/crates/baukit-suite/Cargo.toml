@@ -19,7 +19,7 @@ default = []
 postgres = ["dep:sqlx", "dep:jiff-sqlx", "dep:baukit-jobs", "dep:baukit-erasure", "dep:metrics", "dep:tracing"]
 http = ["runtime", "dep:axum", "dep:utoipa", "dep:baukit-http"]
 jobs = ["runtime"]
-runtime = ["postgres", "dep:baukit-core", "dep:baukit-credential-vault", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
+runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
 delivery = ["runtime", "dep:baukit-egress", "dep:reqwest"]
 platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep:baukit-egress", "dep:reqwest", "dep:tokio", "dep:aws-lc-rs", "dep:baukit-auth", "dep:baukit-resilience"]
 
@@ -37,6 +37,7 @@ baukit-events.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-ratelimit = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true }
+baukit-telemetry = { workspace = true, default-features = false, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
 metrics = { workspace = true, optional = true }
@@ -61,6 +62,8 @@ baukit-core = { path = "../baukit-core", features = ["webhook-signature"] }
 baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform"] }
 baukit-test = { path = "../baukit-test", features = ["suite"] }
 baukit-runtime = { path = "../baukit-runtime" }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
+tracing.workspace = true
 baukit-resilience = { path = "../baukit-resilience", features = ["test-support"] }
 tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }

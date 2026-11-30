@@ -139,3 +139,35 @@ describe('Rust-generated envelope corpus', () => {
     );
   });
 });
+
+describe('traceparent', () => {
+  const traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+  const base = {
+    eventId: 'evt-1',
+    type: 'orders.order.placed',
+    userId: 'user-1',
+    occurredAt: '2026-01-01T12:00:00Z',
+    sourceApp: 'orders',
+    schemaVersion: 1,
+    payload: {},
+  };
+
+  it('parses an envelope without it', () => {
+    const parsed = EventEnvelopeSchema.parse(base);
+    expect(parsed.traceparent).toBeUndefined();
+  });
+
+  it('round-trips an envelope with it', () => {
+    const parsed = EventEnvelopeSchema.parse({ ...base, traceparent });
+    expect(EventEnvelopeSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual({
+      ...base,
+      traceparent,
+    });
+  });
+
+  it('rejects a malformed value', () => {
+    expect(
+      EventEnvelopeSchema.safeParse({ ...base, traceparent: 'not-a-traceparent' }).success,
+    ).toBe(false);
+  });
+});

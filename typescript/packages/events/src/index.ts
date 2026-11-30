@@ -11,6 +11,7 @@ export const MAX_EVENT_CLOCK_SKEW_SECONDS = 5 * 60;
 const PAYLOAD_KEY_PATTERN = /^[a-z][a-zA-Z0-9]{0,63}$/u;
 const SOURCE_APP_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 const EVENT_TYPE_SEGMENT_PATTERN = /^[a-z][a-z0-9_]*$/u;
+const TRACEPARENT_PATTERN = /^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$/u;
 const UTC_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,3})?Z$/u;
 const NEXT_LINE = '\u0085';
 const MILLISECONDS_PER_SECOND = 1_000;
@@ -60,6 +61,7 @@ export const EventEnvelopeSchema = z.strictObject({
     .int()
     .refine((value): boolean => value === EVENT_SCHEMA_VERSION, 'event_schema_unsupported'),
   payload: EventPayloadSchema,
+  traceparent: z.string().refine(matchesWhole(TRACEPARENT_PATTERN)).nullish(),
 });
 
 export type EventEnvelope = z.infer<typeof EventEnvelopeSchema>;
