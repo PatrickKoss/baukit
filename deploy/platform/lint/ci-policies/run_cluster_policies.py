@@ -51,6 +51,20 @@ CONTAINER_KEYS = ("containers", "initContainers")
 # cover the offline rules.
 REGISTRY_POLICIES = {"verify-baukit-images"}
 TENANT_COMPONENT = PLATFORM / "components/tenant/kustomization.yaml"
+ROUTE_KINDS = frozenset({"Ingress", "IngressRoute", "IngressRouteTCP"})
+# Offline, resource.List errors on a kind with no object in the context file, and a list over all
+# namespaces ("") returns only objects without a namespace (KY-0). route_context adds a route
+# without routes for each missing kind, and copies Traefik routes from namespaces that are not
+# tenants with an empty namespace, so restrict-tenant-traefik-routes sees them as foreign. Tenant
+# routes keep their namespace: an emptied copy would clash with its own original.
+# kind: (apiVersion, CRD that must be known, or None for a built-in kind)
+LISTED_ROUTE_KINDS = {
+    "Ingress": ("networking.k8s.io/v1", None),
+    "IngressRoute": ("traefik.io/v1alpha1", "ingressroutes.traefik.io"),
+    "IngressRouteTCP": ("traefik.io/v1alpha1", "ingressroutetcps.traefik.io"),
+}
+TRAEFIK_ROUTE_KINDS = frozenset({"IngressRoute", "IngressRouteTCP"})
+TENANT_LABEL = "baukit.dev/tenant"
 ALLOWLIST = ("kyverno", "baukit-registry-allowlist")
 POLICY_KINDS = {
     "ValidatingPolicy",
@@ -229,7 +243,7 @@ def tenant_labels(component: Path) -> dict[str, str]:
             for obj in parse_text(patch.get("patch", "")):
                 if obj.get("kind") == "Namespace":
                     labels.update((obj.get("metadata") or {}).get("labels") or {})
-    if labels.get("baukit.dev/tenant") != "true":
+    if labels.get(TENANT_LABEL) != "true":
         raise StageError(f"{component} does not label the tenant namespace")
     return labels
 
@@ -346,10 +360,10 @@ def collect_inputs(
         for obj in cluster
         if obj.get("kind") == "ConfigMap" and (namespace_of(obj), name_of(obj)) == ALLOWLIST
     )
-    ingresses = unique(
-        obj for universe in universes for obj in universe.objects if obj.get("kind") == "Ingress"
+    routes = unique(
+        obj for universe in universes for obj in universe.objects if obj.get("kind") in ROUTE_KINDS
     )
-    context = allowlist + ingresses
+    context = allowlist + route_context(routes, crds, namespaces)
     if not policies:
         raise StageError(f"{rendered}: no rendered in-cluster Kyverno policy")
     if not allowlist:
@@ -368,6 +382,34 @@ def unique(objects: Iterable[dict]) -> list[dict]:
 
 def json_documents(objects: Iterable[dict]) -> str:
     return "".join(f"---\n{json.dumps(obj, sort_keys=True)}\n" for obj in objects)
+
+
+def route_context(
+    routes: list[dict], crds: list[str], namespaces: dict[str, dict[str, str]]
+) -> list[dict]:
+    present = {obj.get("kind") for obj in routes}
+    listed = [
+        {**obj, "metadata": {**obj["metadata"], "namespace": ""}}
+        for obj in routes
+        if obj.get("kind") in TRAEFIK_ROUTE_KINDS
+        and not is_tenant(namespaces.get(namespace_of(obj)) or {})
+    ]
+    known = {match.group(1) for crd in crds if (match := CRD_NAME.search(crd))}
+    stand_ins = [
+        {
+            "apiVersion": api_version,
+            "kind": kind,
+            "metadata": {"name": "empty-list", "namespace": ""},
+            "spec": {} if crd is None else {"routes": []},
+        }
+        for kind, (api_version, crd) in LISTED_ROUTE_KINDS.items()
+        if kind not in present and (crd is None or crd in known)
+    ]
+    return routes + listed + stand_ins
+
+
+def is_tenant(labels: dict[str, str]) -> bool:
+    return labels.get(TENANT_LABEL) == "true"
 
 
 def write_inputs(inputs: Inputs, work: Path) -> dict[str, Path]:

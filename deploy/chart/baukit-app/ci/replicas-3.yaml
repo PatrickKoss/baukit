@@ -1,0 +1,25 @@
+# Three pods per process: every one gets a PDB and a hostname spread (D4).
+product: ci-replicas-3
+api:
+  replicas: 3
+  image:
+    tag: 1.0.0
+worker:
+  enabled: true
+  replicas: 3
+  image:
+    tag: 1.0.0
+migration:
+  image:
+    tag: 1.0.0
+web:
+  enabled: true
+  replicas: 3
+  image:
+    tag: 1.0.0
+  contentSecurityPolicy: "default-src 'self'"
+backing:
+  redis:
+    mode: dedicated
+redis:
+  replicas: 3

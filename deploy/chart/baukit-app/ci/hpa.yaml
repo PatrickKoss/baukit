@@ -1,0 +1,13 @@
+# The API under an HPA that may scale from one pod: the Deployment leaves replicas unset and the
+# API still gets its PDB and spread, because maxReplicas is above one.
+product: ci-hpa
+api:
+  image:
+    tag: 1.0.0
+migration:
+  image:
+    tag: 1.0.0
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 4

@@ -47,9 +47,57 @@ class PodDisruptionBudgetChartTest(unittest.TestCase):
         budgets = self.budgets("autoscaling.enabled=true")
         self.assertEqual(list(budgets), [f"{RELEASE}-baukit-app-api"])
 
-    def test_disabled_budget_stays_off(self) -> None:
-        budgets = self.budgets("api.replicas=3", "api.podDisruptionBudget.enabled=false")
+    def test_a_replicated_budget_cannot_be_switched_off(self) -> None:
+        result = self.render("api.replicas=3", "api.podDisruptionBudget.enabled=false")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("additional properties 'enabled'", result.stderr)
+
+    def test_budgets_evict_unhealthy_pods(self) -> None:
+        budgets = self.budgets("worker.enabled=true", "api.replicas=3", "worker.replicas=3")
+        self.assertEqual(len(budgets), 2)
+        for budget in budgets.values():
+            self.assertIn("  unhealthyPodEvictionPolicy: AlwaysAllow\n", budget)
+
+    def test_an_hpa_from_one_replica_still_gets_a_budget(self) -> None:
+        budgets = self.budgets("autoscaling.enabled=true", "autoscaling.minReplicas=1")
+        self.assertEqual(list(budgets), [f"{RELEASE}-baukit-app-api"])
+
+    def test_an_hpa_capped_at_one_replica_gets_none(self) -> None:
+        budgets = self.budgets(
+            "autoscaling.enabled=true", "autoscaling.minReplicas=1", "autoscaling.maxReplicas=1"
+        )
         self.assertEqual(budgets, {})
+
+    def test_sentinel_redis_gets_a_budget(self) -> None:
+        self.assertEqual(self.budgets("redis.enabled=true"), {})
+        budgets = self.budgets("redis.enabled=true", "redis.replicas=3")
+        self.assertEqual(list(budgets), [f"{RELEASE}-baukit-app-redis"])
+        self.assertIn("  maxUnavailable: 1\n", next(iter(budgets.values())))
+
+    def test_budgets_that_block_every_drain_fail(self) -> None:
+        cases = {
+            "api.podDisruptionBudget.minAvailable=3": "minAvailable (3) must stay below the 3 pods",
+            "api.podDisruptionBudget.minAvailable=100%": "minAvailable (100%) must stay below",
+            "api.podDisruptionBudget.maxUnavailable=0": "maxUnavailable (0) must be above zero",
+            "api.podDisruptionBudget.maxUnavailable=0%": "maxUnavailable (0%) must be above zero",
+        }
+        for setting, message in cases.items():
+            with self.subTest(setting=setting):
+                result = self.render("api.replicas=3", setting)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+        self.assertEqual(
+            len(self.budgets("api.replicas=3", "api.podDisruptionBudget.minAvailable=2")), 1
+        )
+
+    def test_hpa_budget_is_checked_against_the_minimum(self) -> None:
+        result = self.render(
+            "autoscaling.enabled=true",
+            "autoscaling.minReplicas=2",
+            "api.podDisruptionBudget.minAvailable=2",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must stay below the 2 pods", result.stderr)
 
     def test_api_budget_selects_the_api_pods(self) -> None:
         budgets = self.budgets("api.replicas=2", "api.podDisruptionBudget.minAvailable=1")
@@ -148,7 +196,7 @@ class PodDisruptionBudgetChartTest(unittest.TestCase):
     def test_readme_documents_the_values(self) -> None:
         readme = (CHART / "README.md").read_text()
         for process in ["api", "worker", "web"]:
-            self.assertIn(f"`{process}.podDisruptionBudget.enabled`", readme)
+            self.assertIn(f"`{process}.podDisruptionBudget.minAvailable`", readme)
 
 
 if __name__ == "__main__":

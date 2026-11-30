@@ -39,10 +39,23 @@
       "type": "object",
       "properties": {
         "requests": {
-          "type": "object"
+          "type": "object",
+          "required": [
+            "memory",
+            "ephemeral-storage"
+          ]
         },
         "limits": {
-          "type": "object"
+          "type": "object",
+          "required": [
+            "memory",
+            "ephemeral-storage"
+          ],
+          "not": {
+            "required": [
+              "cpu"
+            ]
+          }
         },
         "claims": {
           "type": "array",
@@ -124,9 +137,6 @@
     "pdb": {
       "type": "object",
       "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
         "minAvailable": {
           "anyOf": [
             {
@@ -360,16 +370,9 @@
     "topologySpread": {
       "type": "object",
       "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
         "maxSkew": {
           "type": "integer",
           "minimum": 1
-        },
-        "topologyKey": {
-          "type": "string",
-          "minLength": 1
         },
         "whenUnsatisfiable": {
           "enum": [
@@ -378,6 +381,34 @@
           ]
         }
       },
+      "additionalProperties": false
+    },
+    "revisionHistoryLimit": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "allowedPriorityClasses": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "tmpVolume": {
+      "type": "object",
+      "properties": {
+        "sizeLimit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sizeLimit"
+      ],
       "additionalProperties": false
     },
     "config": {
@@ -547,12 +578,12 @@
           "properties": {
             "http": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 1024,
               "maximum": 65535
             },
             "ops": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 1024,
               "maximum": 65535
             }
           },
@@ -675,7 +706,7 @@
             },
             "port": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 1024,
               "maximum": 65535
             }
           },
@@ -685,6 +716,40 @@
           "type": "integer",
           "minimum": 16,
           "description": "The worker drains for this value minus 15 seconds."
+        },
+        "preStopSleepSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "strategy": {
+          "type": "object",
+          "properties": {
+            "maxUnavailable": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^([0-9]+%?)?$"
+                }
+              ]
+            },
+            "maxSurge": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^([0-9]+%?)?$"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "startupProbe": {
           "$ref": "#/$defs/startupProbe"
@@ -743,6 +808,21 @@
         },
         "resources": {
           "$ref": "#/$defs/resources"
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "preStopSleepSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "emptyDirSizeLimit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startupProbe": {
+          "$ref": "#/$defs/redisProbe"
         },
         "livenessProbe": {
           "$ref": "#/$defs/redisProbe"
@@ -1235,7 +1315,7 @@
         },
         "port": {
           "type": "integer",
-          "minimum": 1,
+          "minimum": 1024,
           "maximum": 65535
         },
         "terminationGracePeriodSeconds": {
@@ -1246,8 +1326,48 @@
           "type": "integer",
           "minimum": 0
         },
+        "strategy": {
+          "type": "object",
+          "properties": {
+            "maxUnavailable": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^([0-9]+%?)?$"
+                }
+              ]
+            },
+            "maxSurge": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^([0-9]+%?)?$"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
         "startupProbe": {
           "$ref": "#/$defs/startupProbe"
+        },
+        "livenessProbe": {
+          "$ref": "#/$defs/probe"
+        },
+        "readinessProbe": {
+          "$ref": "#/$defs/probe"
+        },
+        "cacheSizeLimit": {
+          "type": "string",
+          "minLength": 1
         },
         "podDisruptionBudget": {
           "$ref": "#/$defs/pdb"

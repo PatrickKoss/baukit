@@ -1,0 +1,24 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: resource-list-siblings
+spec:
+  validationActions: [Audit]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments]
+  variables:
+    - name: pdbs
+      expression: dyn(resource.List("policy/v1", "poddisruptionbudgets", object.metadata.namespace).items)
+    - name: labels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: covered
+      expression: >-
+        variables.pdbs.exists(p, p.spec.selector.matchLabels.all(k,
+          k in variables.labels && variables.labels[k] == p.spec.selector.matchLabels[k]))
+  validations:
+    - expression: object.spec.?replicas.orValue(1) <= 1 || variables.covered
+      message: replicated Deployment has no PDB
