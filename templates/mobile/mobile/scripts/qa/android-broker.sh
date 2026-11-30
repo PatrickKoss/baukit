@@ -2,14 +2,19 @@
 # Sourced by android-env.sh. With BAUKIT_QA_DEVICE_BROKER set to a pruefstand URL, the QA
 # environment leases emulators from the broker instead of booting local AVDs. With
 # BAUKIT_QA_DEVICE_PORT_FORWARD set to a kube context, the lease runs in the background with
-# --port-forward and releases its leases when it gets SIGTERM.
+# --port-forward and releases its leases when it gets SIGTERM. A watchdog sends the lease client
+# SIGTERM when the owner exits, or when this script dies before the lease completed.
 
 broker_leases="${state_dir:?}/android-leases"
 broker_heartbeat_pid="${state_dir:?}/android-heartbeat.pid"
 forward_pid="${state_dir:?}/android-forward.pid"
 forward_output="${state_dir:?}/android-forward.out"
 forward_log="${state_dir:?}/android-forward.log"
-forward_watchdog_pid="${state_dir:?}/android-forward-watchdog.pid"
+lease_watchdog_pid="${state_dir:?}/android-lease-watchdog.pid"
+lease_pending="${state_dir:?}/android-lease.pending"
+lease_output="${state_dir:?}/android-lease.out"
+lease_client_pid=""
+lease_stop_seconds=5
 forward_poll_seconds=1
 forward_watchdog_seconds=2
 forward_release_seconds=60
@@ -54,7 +59,7 @@ duration_seconds() {
 }
 
 await_process_exit() {
-  local deadline=$((SECONDS + forward_release_seconds))
+  local deadline=$((SECONDS + ${2:-$forward_release_seconds}))
   while process_alive "$1"; do
     ((SECONDS < deadline)) || return 1
     sleep "$forward_poll_seconds"
@@ -76,7 +81,6 @@ stop_forwarding_lease() {
     echo "qa: the forwarding pruefstand lease released its devices"
   fi
   rm -f "$forward_pid"
-  kill_pid_file "$forward_watchdog_pid"
 }
 
 release_by_broker() {
@@ -92,6 +96,7 @@ release_by_broker() {
 
 release_leased_devices() {
   stop_broker_heartbeat
+  rm -f "$lease_pending"
   if [[ -f "$broker_leases" ]]; then
     local serial
     while read -r serial _; do
@@ -100,17 +105,59 @@ release_leased_devices() {
   fi
   if [[ -f "$forward_pid" ]]; then
     stop_forwarding_lease || return
-  else
-    [[ -f "$broker_leases" ]] || return 0
+  elif [[ -f "$broker_leases" ]]; then
     release_by_broker || return
   fi
+  kill_pid_file "$lease_watchdog_pid"
   rm -f "$broker_leases"
+}
+
+record_leases() {
+  local line serial id
+  : >"$broker_leases"
+  while read -r line; do
+    serial="$(sed -n 's/.*ANDROID_SERIAL=\([^ ]*\).*/\1/p' <<<"$line")"
+    id="$(sed -n 's/.*LEASE_ID=\([^ ]*\).*/\1/p' <<<"$line")"
+    [[ -n "$serial" && -n "$id" ]] || continue
+    printf '%s %s\n' "$serial" "$id" >>"$broker_leases"
+  done <"$1"
+}
+
+start_lease_client() {
+  : >"$lease_output"
+  (
+    close_inherited_fds
+    PRUEFSTAND_URL="$BAUKIT_QA_DEVICE_BROKER" exec pruefstand lease "$@"
+  ) </dev/null >"$lease_output" &
+  lease_client_pid="$!"
+}
+
+await_lease_client() {
+  local status=0
+  wait "$lease_client_pid" || status=$?
+  record_leases "$lease_output"
+  lease_client_pid=""
+  kill_pid_file "$lease_watchdog_pid"
+  return "$status"
+}
+
+stop_lease_client() {
+  [[ -n "$lease_client_pid" ]] || return 0
+  if process_alive "$lease_client_pid"; then
+    kill -TERM "$lease_client_pid" 2>/dev/null || true
+    await_process_exit "$lease_client_pid" "$lease_stop_seconds" || kill -KILL "$lease_client_pid" 2>/dev/null || true
+  fi
+  wait "$lease_client_pid" 2>/dev/null || true
+  lease_client_pid=""
+  record_leases "$lease_output"
+  kill_pid_file "$lease_watchdog_pid"
 }
 
 release_leases_on_failure() {
   local status=$?
   trap - EXIT
   ((status == 0)) && return 0
+  stop_lease_client || true
   release_leased_devices || true
   rm -f "$state_dir/android-serial"
   exit "$status"
@@ -131,17 +178,20 @@ start_broker_heartbeat() {
   printf '%s\n' "$!" >"$broker_heartbeat_pid"
 }
 
-start_owner_watchdog() {
-  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" lease
-  lease="$(<"$forward_pid")"
+start_lease_watchdog() {
+  local owner="${BAUKIT_QA_DEVICE_OWNER_PID:-$PPID}" lease="$1" script="$$"
+  : >"$lease_pending"
   (
     close_inherited_fds
     while kill -0 "$lease" 2>/dev/null; do
-      kill -0 "$owner" 2>/dev/null || { kill -TERM "$lease" 2>/dev/null; exit; }
+      if ! kill -0 "$owner" 2>/dev/null || { [[ -f "$lease_pending" ]] && ! process_alive "$script"; }; then
+        kill -TERM "$lease" 2>/dev/null
+        exit
+      fi
       sleep "$forward_watchdog_seconds"
     done
   ) </dev/null >>"$state_dir/android-heartbeat.log" 2>&1 &
-  printf '%s\n' "$!" >"$forward_watchdog_pid"
+  printf '%s\n' "$!" >"$lease_watchdog_pid"
 }
 
 start_forwarding_lease() {
@@ -176,7 +226,7 @@ await_forwarded_serials() {
 }
 
 lease_devices() {
-  local output status=0 line serial id leased=0
+  local status=0 leased=0
   local -a extra flags
   read -ra extra <<<"${BAUKIT_QA_DEVICE_BROKER_ARGS:-}"
   mkdir -p "$state_dir"
@@ -188,29 +238,32 @@ lease_devices() {
     --wait "${BAUKIT_QA_DEVICE_LEASE_WAIT:-10m}"
     "${extra[@]}"
   )
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   if broker_port_forward; then
     start_forwarding_lease "${flags[@]}"
+    start_lease_watchdog "$(<"$forward_pid")"
     await_forwarded_serials || status=$?
-    output="$(<"$forward_output")"
   else
-    output="$(broker_cli lease "${flags[@]}")" || status=$?
+    start_lease_client "${flags[@]}"
+    start_lease_watchdog "$lease_client_pid"
+    await_lease_client || status=$?
   fi
+  trap - INT TERM
   if ((status == 3)); then
     echo "qa: the device broker had no $emulator_count free emulators within ${BAUKIT_QA_DEVICE_LEASE_WAIT:-10m}" >&2
     broker_port_forward && echo "qa: BAUKIT_QA_DEVICE_PORT_FORWARD=$BAUKIT_QA_DEVICE_PORT_FORWARD leased through kubectl port-forward" >&2
     exit 3
   fi
   ((status == 0)) || { echo "qa: pruefstand lease failed with status $status" >&2; exit "$status"; }
-  : >"$broker_leases"
+  if broker_port_forward; then
+    record_leases "$forward_output"
+  fi
   serials=()
-  while read -r line; do
-    serial="$(sed -n 's/.*ANDROID_SERIAL=\([^ ]*\).*/\1/p' <<<"$line")"
-    id="$(sed -n 's/.*LEASE_ID=\([^ ]*\).*/\1/p' <<<"$line")"
-    [[ -n "$serial" && -n "$id" ]] || continue
-    printf '%s %s\n' "$serial" "$id" >>"$broker_leases"
+  while read -r serial _; do
     serials+=("$serial")
     leased=$((leased + 1))
-  done <<<"$output"
+  done <"$broker_leases"
   ((leased == emulator_count)) || {
     echo "qa: pruefstand lease returned $leased devices, expected $emulator_count" >&2
     exit 1
@@ -218,13 +271,10 @@ lease_devices() {
   serial="${serials[0]}"
   printf '%s\n' "${serials[@]}" >"$state_dir/android-serial"
   echo "qa: leased ${serials[*]} from the device broker"
-  if broker_port_forward; then
-    start_owner_watchdog
-  else
-    start_broker_heartbeat || exit
-  fi
-  for line in "${serials[@]}"; do
-    adb_checked connect "$line" || exit
-    await_emulator "$line"
+  broker_port_forward || start_broker_heartbeat || exit
+  for serial in "${serials[@]}"; do
+    adb_checked connect "$serial" || exit
+    await_emulator "$serial"
   done
+  rm -f "$lease_pending"
 }
