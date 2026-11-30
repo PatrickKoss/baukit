@@ -718,11 +718,11 @@ esac
 
 
 class TeardownTests(unittest.TestCase):
-    def gate_process(self, root, steps, environment=None):
+    def gate_process(self, root, steps, environment=None, settings_text=""):
         script = root / "steps.sh"
         script.write_text(TEARDOWN_SCRIPT)
         settings = root / "settings.toml"
-        settings.write_text("")
+        settings.write_text(settings_text)
         return subprocess.Popen(
             [
                 sys.executable,
@@ -851,7 +851,7 @@ class TeardownTests(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError, msg=f"pid {pid} still runs"):
                     os.kill(pid, 0)
 
-    def test_sigterm_between_boot_and_e2e_exits_promptly_and_stops_once(self):
+    def test_sigterm_while_e2e_waits_stops_once_and_never_starts_e2e(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = self.gate_process(
@@ -862,19 +862,26 @@ class TeardownTests(unittest.TestCase):
                     "long other - selected -",
                 ],
                 {"LONG_SECONDS": "60"},
+                '[quality.waits_for]\nandroid-e2e = ["long"]\n',
             )
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline and not (
-                "ran android-boot" in self.ran(root) and self.pids(root)
-            ):
-                time.sleep(0.05)
-            time.sleep(0.5)
+            lines = []
+            for line in process.stdout:
+                lines.append(line)
+                if "android-e2e waits for long" in line:
+                    break
+            self.assertIn("android-e2e waits for long", "".join(lines))
             signalled = time.monotonic()
             process.send_signal(signal.SIGTERM)
-            output, _ = process.communicate(timeout=60)
+            rest, _ = process.communicate(timeout=60)
+            output = "".join(lines) + rest
             self.assertLess(time.monotonic() - signalled, 15, output)
             self.assertEqual(process.returncode, gate.INTERRUPTED_EXIT, output)
-            self.assertEqual(self.ran(root).count("ran android-stop"), 1, output)
+            ran = self.ran(root)
+            self.assertNotIn("ran android-e2e", ran)
+            self.assertEqual(ran.count("ran android-stop"), 1, output)
+            for pid in self.pids(root):
+                with self.assertRaises(ProcessLookupError, msg=f"pid {pid} still runs"):
+                    os.kill(pid, 0)
 
 
 class RunnerTests(unittest.TestCase):
