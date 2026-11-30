@@ -98,7 +98,8 @@ Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `s
 1. builds each process image,
 2. pushes `<registry>/<app>-<process>:<sha12>`,
 3. signs each image by digest with cosign,
-4. commits the `<sha12>@sha256:<digest>` pins to `deploy/gitops/testing/release.yaml`.
+4. attests a CycloneDX SBOM (`trivy image`) and an OpenVEX document onto each digest with `cosign attest --type cyclonedx` and `--type openvex`, signed with the same key,
+5. commits the `<sha12>@sha256:<digest>` pins to `deploy/gitops/testing/release.yaml`.
 
 Flux picks up the commit and upgrades the testing HelmRelease.
 
@@ -112,6 +113,12 @@ scripts/promote.sh --dry-run
 ```
 
 The dry run prints the commands without building, pushing or signing.
+
+`scripts/generate-vex.py` writes the VEX document from `osv-scanner.toml` and `backend/deny.toml`. Each accepted advisory becomes an `affected` statement with its reason and `ignoreUntil` date. An expired or undated ignore stops the release, dry runs included. Check an image's attestations with:
+
+```sh
+cosign verify-attestation --key deploy/cosign.pub --insecure-ignore-tlog=true --type cyclonedx <image>@<digest>
+```
 
 ## Repository setup
 

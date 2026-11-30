@@ -386,6 +386,7 @@ mod tests {
             baukit_path: None,
             port_offset: 0,
             quality: QualityProfile::Strict,
+            issued_on: None,
         })?;
         let full = manifest(&root)?;
         let mut trimmed = full.files.clone();

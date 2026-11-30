@@ -1,0 +1,27 @@
+[package]
+name = "baukit-trace"
+description = "Trace event emitter for TLA+ trace validation in tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[features]
+# Turns trace_event! into a real emission. Without it the macro expands to nothing.
+trace-validation = []
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true }

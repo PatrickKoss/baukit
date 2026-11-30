@@ -191,7 +191,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `--root` | Directory to check. Default `.`. |
 | `--verbose` | Also prints hint-level `patterns` matches. |
 | `--fix` | `agent-docs` writes the managed `CLAUDE.md` block and the `AGENTS.md` symlink. |
-| `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. |
+| `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. `security-txt` sets `Expires` 364 days from today. |
 
 ### Rules
 
@@ -206,6 +206,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. Without the manifest it prints a note and passes. |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `security` | Production wiring skips a control. See below. |
+| `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 
 `security` reads non-test Rust, YAML and TOML files. It reports:
 

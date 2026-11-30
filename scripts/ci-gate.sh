@@ -31,6 +31,7 @@ metric-names fast - always -
 observability-tests fast - always -
 observability-rules fast - always -
 platform-validate fast - always -
+kyverno-policies kyverno - selected -
 platform-images images - selected -
 media-grants fast - always -
 scripts-tests fast ts-install always -
@@ -130,6 +131,10 @@ step_observability_rules() {
 step_platform_validate() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl
   ./deploy/platform/validate.sh
+}
+step_kyverno_policies() {
+  scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno
+  sh scripts/kyverno-policies.sh all
 }
 step_platform_e2e() {
   scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize

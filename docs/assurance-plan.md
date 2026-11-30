@@ -459,6 +459,7 @@ Decided on 2026-11-30.
 | D3 | The baukit standard targets all frameworks in the CP table. |
 | D4 | One replica is always allowed, and local and dev run with one. A workload with `replicas > 1`, or an HPA with `maxReplicas > 1`, must have a PDB and topology spread (KY-R4, KY-R5). |
 | D5 | `baukit-trace` and `baukit-audit` are new crates. Both are opt-in units under ADR 0007, and `baukit-trace` stays out of production dependency trees. |
+| D6 | No third-party code or binaries are copied into baukit or hosted by us (2026-11-30). tla2tools 1.8.0 is pinned only if upstream offers an immutable artifact; otherwise TV-0 stays on 1.7.4 without the depth-first queue until 1.8.0 ships. The EWD998 smoke files are downloaded at a pinned commit and checked by sha256, not vendored. `BaukitTrace.tla` is written in our own words. |
 
 ## Progress
 
@@ -472,19 +473,19 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 
 ### 0.35.0
 
-- [ ] KL-1 `scripts/kyverno-policies.sh` test, apply, all
-- [ ] KL-2 `make policies`, `make policies-test`, mise tasks
-- [ ] KL-4 gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
-- [ ] KY-0 spike: CEL `resource.List` over sibling resources in `kyverno apply`
-- [ ] KY-1 `baukit-app` chart passes the new policies with every values profile
-- [ ] TV-0 tla2tools 1.8.0 and CommunityModules pins, EWD998 smoke test
-- [ ] TV-1 trace event schema v1 and vectors
-- [ ] TV-2 crate `baukit-trace`
-- [ ] TV-3 `models/lib/BaukitTrace.tla`, JobLease trace spec
-- [ ] TV-4 `models/trace-check.sh`
-- [ ] OB-1 trace context across jobs, events, suite and egress
-- [ ] CP-3 release SBOM and VEX
-- [ ] CP-5 `SECURITY.md`, `security.txt`, incident runbook
+- [~] KL-1 (kl) `scripts/kyverno-policies.sh` test, apply, all
+- [~] KL-2 (kl) `make policies`, `make policies-test`, mise tasks
+- [~] KL-4 (kl) gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
+- [~] KY-0 (ky) spike: CEL `resource.List` over sibling resources in `kyverno apply`
+- [~] KY-1 (ky) `baukit-app` chart passes the new policies with every values profile
+- [~] TV-0 (tla) tla2tools 1.8.0 and CommunityModules pins, EWD998 smoke test
+- [x] TV-1 trace event schema v1 and vectors
+- [x] TV-2 crate `baukit-trace`
+- [~] TV-3 (tla) `models/lib/BaukitTrace.tla`, JobLease trace spec
+- [~] TV-4 (tla) `models/trace-check.sh`
+- [~] OB-1 (ob1) trace context across jobs, events, suite and egress
+- [x] CP-3 release SBOM and VEX
+- [~] CP-5 (cvd) `SECURITY.md`, `security.txt`, incident runbook
 - [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
 
 ### 0.36.0
@@ -544,6 +545,26 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 
 - 2026-11-30 Orchestration started. Integration branch `task/assurance` from `50b556e7`. Wave 1 is the
   0.35.0 set, split into seven agents with disjoint files.
+- 2026-11-30 Wave 1 running: agents kl, ky, tla, trace, ob1, sbom, cvd. Heavy runs are coordinated with
+  the peer session platform-infra-8a, which queues four product gates under `all_locks` for about two
+  hours. While hebkit's gate runs, the file `~/.cache/baukit-orchestrator/assurance/pause-heavy`
+  holds back the agents' Docker tests. This plan's own full gates queue behind the peer on
+  `all_locks`.
+- 2026-11-30 Merged TV-1 and TV-2 (trace). Rechecked: baukit-trace tests 18/18 with the feature off
+  and on, clippy clean, version coherence (23 crates), regenerated vectors unchanged. Carried to
+  TV-E2: the sink stamps `seq` itself, so a Postgres `nextval` sequence needs a new entry point.
+  Carried to TV-5: add the `[workspace.dependencies]` entry with baukit-jobs.
+- 2026-11-30 D6 decided by the user: no third-party code or binaries copied into baukit or hosted by
+  us. Sent to the tla agent.
+- 2026-11-30 Merged CP-3 (sbom). Rechecked: `scripts/sbom.sh` writes three CycloneDX SBOMs and an
+  OpenVEX document in about 1 s, the VEX tests pass, and the template attest path reuses the existing
+  key and verify flags. Accepted advisories get `affected` with an action statement, never
+  `not_affected`. Not proven until the first real run: the `gh release upload` step in baukit's
+  release and the template's GHCR attest.
+- 2026-11-30 CP-5 (cvd) sent back. The default `Policy` URL points at nothing, `Canonical` must name
+  every origin that serves the file (the API serves it too), every commit must compile, and the web
+  build must prove the static copy. The deadline table matches CRA Art. 14 and 71(2), GDPR Art. 33 and
+  34, and BSIG section 32.
 
 ## Sources
 

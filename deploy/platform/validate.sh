@@ -619,9 +619,9 @@ fi
 
 printf '==> in-cluster kyverno policies\n'
 policies_started=$SECONDS
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/ci-policies/run_cluster_policies.py" \
-  --rendered "$rendered_dir" --crds "$flux_manifest" \
-  --report "$repo_root/.ci-gate/platform-kyverno-policies.txt"; then
+if ! sh "$repo_root/scripts/kyverno-policies.sh" all --rendered "$rendered_dir" --scope all \
+  --crds "$flux_manifest" --report "$repo_root/.ci-gate/platform-kyverno-policies.txt" \
+  --policy-report "$repo_root/.ci-gate/platform-kyverno-policy-report.json"; then
   status=1
 fi
 printf 'In-cluster kyverno policies took %ds.\n' "$((SECONDS - policies_started))"

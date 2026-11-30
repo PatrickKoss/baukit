@@ -10,7 +10,13 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
-COPIED = ["scripts", "deploy/gitops", "deploy/cosign-signing-config.json"]
+COPIED = [
+    "scripts",
+    "deploy/gitops",
+    "deploy/cosign-signing-config.json",
+    "osv-scanner.toml",
+    "backend/deny.toml",
+]
 TESTING = "deploy/gitops/testing/release.yaml"
 PRODUCTION = "deploy/gitops/production/release.yaml"
 
@@ -74,6 +80,9 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.assertEqual(tag(self.root, TESTING), source)
         self.assertIn("cosign sign", release.stderr)
         self.assertIn("--target api", release.stderr)
+        self.assertIn("--type cyclonedx", release.stderr)
+        self.assertIn("--type openvex", release.stderr)
+        self.assertIn("trivy image", release.stderr)
         self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
         refused = self.script("promote.sh", "0" * 12)

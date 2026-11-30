@@ -27,3 +27,7 @@ command = ["cargo", "run", "--locked", "--manifest-path", "rust/Cargo.toml", "-p
 [[generator]]
 output = "fixtures/sync/hlc-generated-v1.json"
 command = ["cargo", "run", "--locked", "--manifest-path", "rust/Cargo.toml", "-p", "baukit-sync", "--example", "gen_vectors"]
+
+[[generator]]
+output = "fixtures/trace/generated-v1.json"
+command = ["python3", "fixtures/trace/generate.py"]

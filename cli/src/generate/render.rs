@@ -13,7 +13,7 @@ use crate::{
     WEB_TEMPLATE, WORKER_TEMPLATE, components::Components, dockerfile::render_dockerfile,
     generate::NewOptions, generate::manifest_source::render_manifest,
     generate::template_files::add_template_files_manifest, manifest::AuthProvider,
-    manifest::Manifest,
+    manifest::Manifest, security_txt::api_canonicals,
 };
 
 /// Template variables for the selected auth provider.
@@ -118,6 +118,8 @@ pub(crate) struct TemplateContext {
     pub(crate) gitops: GitopsContext,
     /// `[postgres] owner_create_role` from `baukit.toml`.
     pub(crate) postgres_owner_create_role: bool,
+    /// RFC 9116 `Expires` for every rendered `security.txt`.
+    pub(crate) security_txt_expires: String,
 }
 
 /// `[gitops]` from `baukit.toml`, resolved for the `deploy/gitops` templates.
@@ -212,6 +214,7 @@ pub(crate) fn render_product(
         renderer.component(&PLATFORM_TEMPLATE)?;
         add_platform_files(context, &mut renderer.rendered)?;
     }
+    add_security_txt(&renderer.environment, context, &mut renderer.rendered)?;
     let mut rendered = renderer.rendered;
     let source = render_manifest(context, options);
     if components.backend() {
@@ -259,6 +262,39 @@ fn with_agent_rules(guide: &str) -> Result<String> {
         &empty_block,
         &format!("{AGENT_RULES_START}{AGENT_RULES}{AGENT_RULES_END}"),
     ))
+}
+
+const SECURITY_TXT_TEMPLATE: &str = include_str!("../../../templates/security/security.txt.jinja");
+const WELL_KNOWN_SECURITY_TXT: &str = "public/.well-known/security.txt";
+
+/// Writes `security.txt` for each public origin: the web build, the Expo web export when it is
+/// the only web client, and the API, which serves the file from its binary crate.
+fn add_security_txt(
+    environment: &Environment<'_>,
+    context: &TemplateContext,
+    rendered: &mut RenderedFiles,
+) -> Result<()> {
+    let components = context.components;
+    let mut files = Vec::new();
+    if components.web() {
+        files.push((format!("web/{WELL_KNOWN_SECURITY_TXT}"), Vec::new()));
+    } else if components.mobile() && components.pwa() {
+        files.push((format!("mobile/{WELL_KNOWN_SECURITY_TXT}"), Vec::new()));
+    }
+    if components.backend() {
+        files.push((
+            format!("backend/crates/{}-bin/src/security.txt", context.app_name),
+            api_canonicals(&context.app_name, &context.gitops.domain),
+        ));
+    }
+    for (path, canonicals) in files {
+        let text = environment.render_str(
+            SECURITY_TXT_TEMPLATE,
+            context! { context => context, canonicals => canonicals },
+        )?;
+        rendered.insert(PathBuf::from(path), text.into_bytes());
+    }
+    Ok(())
 }
 
 /// The Expo web export builds its PWA worker with the web template's scripts.
@@ -588,6 +624,7 @@ mod generator_tests {
                 realm: "cache-test".to_owned(),
             },
             postgres_owner_create_role: false,
+            security_txt_expires: "2027-01-01T00:00:00Z".to_owned(),
         })
     }
 }

@@ -51,6 +51,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-resilience`](../../rust/crates/baukit-resilience/README.md) | Circuit breaker, jittered backoff, deadlines and a stale-on-error cache. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-ratelimit`](../../rust/crates/baukit-ratelimit/README.md) | Redis token buckets keyed by identity or client IP. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-test`](../../rust/crates/baukit-test/README.md) | Docker PostgreSQL, Redis and Keycloak fixtures, a mock OIDC issuer and conformance suites. | [Backend](backend.md) |
+| [`baukit-trace`](../../rust/crates/baukit-trace/README.md) | Trace events for TLA+ trace validation, written by tests and absent from production builds. | [Quality gates](quality-gates.md) |
 
 ## TypeScript packages
 

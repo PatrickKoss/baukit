@@ -30,6 +30,7 @@ use crate::{
     manifest::{AuthProvider, Manifest, QualityProfile},
     openapi_client::{command_exists, run_checked},
     ports::{self, PortConfiguration},
+    security_txt::{CivilDate, expires_value},
 };
 
 #[derive(Clone, Debug)]
@@ -44,6 +45,8 @@ pub struct NewOptions {
     pub baukit_path: Option<PathBuf>,
     pub port_offset: u32,
     pub quality: QualityProfile,
+    /// The date `security.txt` counts its `Expires` from; `None` reads the system clock.
+    pub issued_on: Option<CivilDate>,
 }
 
 /// Generates a product from the templates and returns its root directory.
@@ -220,6 +223,7 @@ fn template_context(
         gitops: gitops_context(options, manifest)?,
         postgres_owner_create_role: manifest
             .is_some_and(|manifest| manifest.postgres.owner_create_role),
+        security_txt_expires: expires_value(options.issued_on.map_or_else(CivilDate::today, Ok)?),
     })
 }
 

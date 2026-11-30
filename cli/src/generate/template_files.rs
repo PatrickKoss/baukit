@@ -59,6 +59,7 @@ pub(crate) fn render_matching(root: &Path, filter: &GlobSet) -> Result<BTreeMap<
         baukit_path: None,
         port_offset: manifest.port_offset,
         quality: manifest.quality.profile,
+        issued_on: None,
     };
     Ok(render_for_destination(&options, root)?
         .into_iter()
