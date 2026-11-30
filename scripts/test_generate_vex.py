@@ -77,7 +77,8 @@ class GenerateVexTest(unittest.TestCase):
         )
         deny = self.write(
             "deny.toml",
-            '[advisories]\nignore = [{ id = "RUSTSEC-2026-0001", reason = "reached through bar" }]\n',
+            "[advisories]\n"
+            'ignore = [{ id = "RUSTSEC-2026-0001", reason = "reached through bar" }]\n',
         )
         code, document = self.run_main("--osv", str(osv), "--deny", str(deny))
         self.assertEqual(code, 0)
@@ -94,7 +95,8 @@ class GenerateVexTest(unittest.TestCase):
     def test_expired_ignore_fails(self) -> None:
         osv = self.write(
             "osv.toml",
-            '[[IgnoredVulns]]\nid = "GHSA-aaaa-bbbb-cccc"\nignoreUntil = 2026-11-30\nreason = "old"\n',
+            "[[IgnoredVulns]]\n"
+            'id = "GHSA-aaaa-bbbb-cccc"\nignoreUntil = 2026-11-30\nreason = "old"\n',
         )
         with self.assertRaisesRegex(generate_vex.IgnoreError, "GHSA-aaaa-bbbb-cccc expired"):
             generate_vex.collect([osv], [], generate_vex.dt.date(2026, 12, 1))
