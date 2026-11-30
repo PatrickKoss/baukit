@@ -47,6 +47,7 @@ CONTAINER_KEYS = ("containers", "initContainers")
 # cover the offline rules.
 REGISTRY_POLICIES = {"verify-baukit-images"}
 TENANT_COMPONENT = PLATFORM / "components/tenant/kustomization.yaml"
+ROUTE_KINDS = frozenset({"Ingress", "IngressRoute", "IngressRouteTCP"})
 ALLOWLIST = ("kyverno", "baukit-registry-allowlist")
 POLICY_KINDS = {
     "ValidatingPolicy",
@@ -318,10 +319,10 @@ def collect_inputs(
         for obj in cluster
         if obj.get("kind") == "ConfigMap" and (namespace_of(obj), name_of(obj)) == ALLOWLIST
     )
-    ingresses = unique(
-        obj for universe in universes for obj in universe.objects if obj.get("kind") == "Ingress"
+    routes = unique(
+        obj for universe in universes for obj in universe.objects if obj.get("kind") in ROUTE_KINDS
     )
-    context = allowlist + ingresses
+    context = allowlist + routes
     if not policies:
         raise StageError(f"{rendered}: no rendered in-cluster Kyverno policy")
     if not allowlist:
