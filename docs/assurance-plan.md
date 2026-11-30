@@ -472,19 +472,19 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 
 ### 0.35.0
 
-- [ ] KL-1 `scripts/kyverno-policies.sh` test, apply, all
-- [ ] KL-2 `make policies`, `make policies-test`, mise tasks
-- [ ] KL-4 gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
-- [ ] KY-0 spike: CEL `resource.List` over sibling resources in `kyverno apply`
-- [ ] KY-1 `baukit-app` chart passes the new policies with every values profile
-- [ ] TV-0 tla2tools 1.8.0 and CommunityModules pins, EWD998 smoke test
-- [ ] TV-1 trace event schema v1 and vectors
-- [ ] TV-2 crate `baukit-trace`
-- [ ] TV-3 `models/lib/BaukitTrace.tla`, JobLease trace spec
-- [ ] TV-4 `models/trace-check.sh`
-- [ ] OB-1 trace context across jobs, events, suite and egress
-- [ ] CP-3 release SBOM and VEX
-- [ ] CP-5 `SECURITY.md`, `security.txt`, incident runbook
+- [~] KL-1 (kl) `scripts/kyverno-policies.sh` test, apply, all
+- [~] KL-2 (kl) `make policies`, `make policies-test`, mise tasks
+- [~] KL-4 (kl) gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
+- [~] KY-0 (ky) spike: CEL `resource.List` over sibling resources in `kyverno apply`
+- [~] KY-1 (ky) `baukit-app` chart passes the new policies with every values profile
+- [~] TV-0 (tla) tla2tools 1.8.0 and CommunityModules pins, EWD998 smoke test
+- [x] TV-1 trace event schema v1 and vectors
+- [x] TV-2 crate `baukit-trace`
+- [~] TV-3 (tla) `models/lib/BaukitTrace.tla`, JobLease trace spec
+- [~] TV-4 (tla) `models/trace-check.sh`
+- [~] OB-1 (ob1) trace context across jobs, events, suite and egress
+- [~] CP-3 (sbom) release SBOM and VEX
+- [~] CP-5 (cvd) `SECURITY.md`, `security.txt`, incident runbook
 - [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
 
 ### 0.36.0
@@ -544,6 +544,15 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 
 - 2026-11-30 Orchestration started. Integration branch `task/assurance` from `50b556e7`. Wave 1 is the
   0.35.0 set, split into seven agents with disjoint files.
+- 2026-11-30 Wave 1 running: agents kl, ky, tla, trace, ob1, sbom, cvd. Heavy runs are coordinated with
+  the peer session platform-infra-8a, which queues four product gates under `all_locks` for about two
+  hours. While hebkit's gate runs, the file `~/.cache/baukit-orchestrator/assurance/pause-heavy`
+  holds back the agents' Docker tests. This plan's own full gates queue behind the peer on
+  `all_locks`.
+- 2026-11-30 Merged TV-1 and TV-2 (trace). Rechecked: baukit-trace tests 18/18 with the feature off
+  and on, clippy clean, version coherence (23 crates), regenerated vectors unchanged. Carried to
+  TV-E2: the sink stamps `seq` itself, so a Postgres `nextval` sequence needs a new entry point.
+  Carried to TV-5: add the `[workspace.dependencies]` entry with baukit-jobs.
 
 ## Sources
 
