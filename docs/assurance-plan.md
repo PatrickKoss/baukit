@@ -479,11 +479,11 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] KL-4 gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
 - [x] KY-0 spike: CEL `resource.List` over sibling resources in `kyverno apply`
 - [x] KY-1 `baukit-app` chart passes the new policies with every values profile
-- [~] TV-0 (tla) tla2tools 1.7.4 per D7, self-written smoke test
+- [x] TV-0 tla2tools 1.7.4 per D7, self-written smoke test
 - [x] TV-1 trace event schema v1 and vectors
 - [x] TV-2 crate `baukit-trace`
-- [~] TV-3 (tla) `models/lib/BaukitTrace.tla`, JobLease trace spec
-- [~] TV-4 (tla) `models/trace-check.sh`
+- [x] TV-3 `models/lib/BaukitTrace.tla`, JobLease trace spec
+- [x] TV-4 `models/trace-check.sh`
 - [x] OB-1 trace context across jobs, events, suite and egress
 - [x] CP-3 release SBOM and VEX
 - [x] CP-5 `SECURITY.md`, `security.txt`, incident runbook
@@ -620,6 +620,14 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   accepted, because `Logged` treats a missing key as free. Each event must declare its key sets. Also
   fixed on the integration branch: `test_gate_dependencies` assumed every vector generator is a cargo
   command, which the TV-1 Python generator broke; my TV-1 recheck had not run scripts-tests.
+- Merged TV-0, TV-3 and TV-4 (tla) after the second rework. Each trace spec declares per-event `args`
+  and `state` key sets. An unknown event, an extra key or a missing `args` key gives a separate
+  `invalid at line N` verdict (`*_invalid_at_<N>` goldens) before model checking starts. My own
+  probes, a misspelled args key and a wrong value under a correct key, come back invalid at line 2 and
+  rejected at line 2. The 13 goldens pass. On the integrated tree, models, python-lint, shell-lint and
+  docs-links exit 0. Trace checking joins the gate in TV-6. Carried to 1.8.0: add `-noGenerateSpecTE`
+  to `models/check.sh`. Carried to TV-5: the `Owns` gap and `RETURNING` on the cancellation and sweep
+  statements.
 
 ## Sources
 
