@@ -643,6 +643,13 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   settings from the gate env to its unit tests, and `lease_devices` leaves its `pruefstand lease`
   client running after SIGTERM, so a late lease is never released. 4 leases and 6 clients had to be
   cleaned up by hand. Fix (task/as-lease) goes into 0.35.0 before the full gate.
+- Merged task/as-lease. The template QA tests strip `BAUKIT_QA_DEVICE_*` and `PRUEFSTAND_*` from the
+  inherited env. The lease client runs in the background in both modes. The owner watchdog starts
+  right after the client spawns, so a SIGKILL of android-env.sh during `lease --wait` still TERMs the
+  client (new test, which fails against the old script). INT/TERM exit through the release trap.
+  Checked by me: the diff; the CLI native-QA test and scripts broker/qa tests with broker variables
+  exported; the snapshot hash. Known limit: a SIGKILL between the plain client printing its leases and
+  the script recording them leaves those leases to the TTL.
 
 ## Sources
 
