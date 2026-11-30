@@ -96,6 +96,20 @@ validation, release-note aggregation, and the GitHub release. Selecting the
 bump, updating/reviewing the compatibility matrix, merging the PR, and pushing
 the post-merge tag remain deliberate maintainer actions.
 
+## SBOM and VEX
+
+The tag workflow attaches four files to every GitHub release: a CycloneDX SBOM for each of
+`rust/`, `cli/` and `typescript/` (`baukit-<workspace>.cdx.json`) and `baukit.openvex.json`.
+`scripts/sbom.sh` writes them with the trivy pinned in `deploy/tools.toml`, and `make sbom` runs it
+locally into `.ci-gate/sbom/`.
+
+`scripts/generate-vex.py` builds the OpenVEX document from the accepted advisories. Every
+`[[IgnoredVulns]]` entry in `osv-scanner.toml` becomes one `affected` statement whose action
+statement holds the reason and the `ignoreUntil` date. A cargo-deny ignore has no date field, so
+it takes the date of the osv-scanner entry with the same id. The generator fails, and with it the
+release, on an expired entry, an entry without `ignoreUntil`, or a deny ignore with no dated
+osv-scanner twin. Renew or drop the ignore, then tag again.
+
 ## Consume a train from Git
 
 Rust products normally depend on the published crates. To pin the Git tag
