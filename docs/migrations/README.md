@@ -3,6 +3,16 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.34 to the next release
+
+1. Add `baukit-jobs` `0009_baukit_jobs_trace_context.sql` after `0008` and apply it before deploying
+   the new binary. It adds the nullable `job_outbox.trace_context` column, so it is expand-only and an
+   older binary keeps running against it. The auth and worker templates ship it as
+   `0016_baukit_jobs_trace_context.sql`.
+2. Add `trace_context: None` to `baukit_jobs::Job` struct literals and `traceparent: None` to
+   `baukit_events::EventEnvelope` struct literals that do not end in `..`. `NewJob::new` fills the new
+   `NewJob::trace_context` field, so code that builds jobs through it does not change.
+
 ## Upgrading 0.33 to 0.34
 
 There are no SQL migrations.
