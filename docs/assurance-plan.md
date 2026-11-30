@@ -460,6 +460,7 @@ Decided on 2026-11-30.
 | D4 | One replica is always allowed, and local and dev run with one. A workload with `replicas > 1`, or an HPA with `maxReplicas > 1`, must have a PDB and topology spread (KY-R4, KY-R5). |
 | D5 | `baukit-trace` and `baukit-audit` are new crates. Both are opt-in units under ADR 0007, and `baukit-trace` stays out of production dependency trees. |
 | D6 | No third-party code or binaries are copied into baukit or hosted by us (2026-11-30). tla2tools 1.8.0 is pinned only if upstream offers an immutable artifact; otherwise TV-0 stays on 1.7.4 without the depth-first queue until 1.8.0 ships. The EWD998 smoke files are downloaded at a pinned commit and checked by sha256, not vendored. `BaukitTrace.tla` is written in our own words. |
+| D7 | Trace validation runs on the stable tla2tools 1.7.4 (2026-11-30). Upstream has no immutable 1.8.0 artifact: its CI re-uploads the GitHub v1.8.0 asset on every master build, and Maven Central only has a thin snapshot. `models/trace-check.sh` turns each NDJSON trace into a generated TLA+ module with our own converter, so no CommunityModules, no `POSTCONDITION`, and no third-party example downloaded at check time. A move to `ndJsonDeserialize` waits for the 1.8.0 release. |
 
 ## Progress
 
@@ -473,19 +474,19 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 
 ### 0.35.0
 
-- [~] KL-1 (kl) `scripts/kyverno-policies.sh` test, apply, all
-- [~] KL-2 (kl) `make policies`, `make policies-test`, mise tasks
-- [~] KL-4 (kl) gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
+- [x] KL-1 `scripts/kyverno-policies.sh` test, apply, all
+- [x] KL-2 `make policies`, `make policies-test`, mise tasks
+- [x] KL-4 gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
 - [~] KY-0 (ky) spike: CEL `resource.List` over sibling resources in `kyverno apply`
 - [~] KY-1 (ky) `baukit-app` chart passes the new policies with every values profile
-- [~] TV-0 (tla) tla2tools 1.8.0 and CommunityModules pins, EWD998 smoke test
+- [~] TV-0 (tla) tla2tools 1.7.4 per D7, self-written smoke test
 - [x] TV-1 trace event schema v1 and vectors
 - [x] TV-2 crate `baukit-trace`
 - [~] TV-3 (tla) `models/lib/BaukitTrace.tla`, JobLease trace spec
 - [~] TV-4 (tla) `models/trace-check.sh`
 - [~] OB-1 (ob1) trace context across jobs, events, suite and egress
 - [x] CP-3 release SBOM and VEX
-- [~] CP-5 (cvd) `SECURITY.md`, `security.txt`, incident runbook
+- [x] CP-5 `SECURITY.md`, `security.txt`, incident runbook
 - [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
 
 ### 0.36.0
@@ -565,6 +566,28 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   every origin that serves the file (the API serves it too), every commit must compile, and the web
   build must prove the static copy. The deadline table matches CRA Art. 14 and 71(2), GDPR Art. 33 and
   34, and BSIG section 32.
+- Merged KL-1, KL-2 and KL-4 (kl). Rechecked: `scripts/kyverno-policies.sh all` exit 0, the
+  ci-policies and ci-gate tests pass (82) with the pinned tools on PATH as validate.sh sets it, and
+  `--render-to` exits before the policy stage, so the two scripts cannot recurse. Steps
+  kyverno-policies, workflows, shell-lint and docs-links are green. A policy-only change also selects
+  platform-e2e and platform-images, because globs add up and deploy/platform/** maps there; that is
+  intended. CLAUDE.md names the new step. python-lint was red on files the merged CP-3 brought in (two
+  long lines and an unformatted generate-vex.py plus its template copy); fixed on the integration
+  branch, snapshots re-blessed.
+- Merged CP-5 (cvd) after the rework. Generated files carry no `Policy` line until the owner publishes
+  one. The API copy names both API hosts in `Canonical`, and `baukit check security-txt` fails when
+  either is missing. Web and PWA copies have no `Canonical` (optional in RFC 9116) because no
+  generated value names those hosts. The agent proved the static copies with a real web `pnpm build`
+  and an Expo web export. Rechecked after the merge: CLI clippy clean, CLI nextest 507 passed,
+  snapshots re-blessed.
+- KY-0 and KY-1 (ky) sent back. A trial merge with KL fails the kyverno-policies step:
+  `restrict-tenant-traefik-routes` errors on the all-options profile because the offline run has no
+  IngressRouteTCP to list. The CPU limit drop in require-container-resources follows KY-R3.
+- D7 decided by the orchestrator under the D1 delegation: trace validation stays on tla2tools 1.7.4
+  with our own NDJSON-to-TLA+ converter. Sent TV-0, TV-3 and TV-4 (tla) back to build it, drop the
+  CommunityModules pin and replace the downloaded EWD998 smoke with a self-written one. Carried to
+  TV-5: the JobLease model's `Owns` lacks the `cancel_requested_at IS NULL` condition that `finish_on`
+  has, and `request_cancellation*` and both sweeps need `RETURNING` to emit trace state.
 
 ## Sources
 
