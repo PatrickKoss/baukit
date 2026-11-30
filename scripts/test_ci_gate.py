@@ -12,6 +12,8 @@ GATE_SCRIPT = ROOT / "scripts/ci-gate.sh"
 FIXTURE_SCRIPT = ROOT / "scripts/generated-fixture-gate.sh"
 GATE_PY = ROOT / "templates/common/__strict__/scripts/gate.py"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+# Deploy tool steps that run in a CI job of their own, named after the step.
+OWN_DEPLOY_JOBS = ("platform-e2e", "kyverno-policies")
 
 
 def load_gate():
@@ -88,6 +90,7 @@ class CiGateTests(unittest.TestCase):
             "platform_validate": ("deploy/platform/validate.sh", "deploy/platform/e2e/run.sh"),
             "observability_rules": ("deploy/observability/lint/check-rules.sh",),
             "platform_images": ("scripts/platform-images.sh",),
+            "kyverno_policies": ("scripts/kyverno-policies.sh", "deploy/platform/validate.sh"),
         }
         for step, scripts in cases.items():
             with self.subTest(step=step):
@@ -156,6 +159,36 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("platform-e2e", planned("deploy/chart/baukit-app/values.yaml"))
         self.assertNotIn("platform-e2e", planned("rust/crates/baukit-core/src/lib.rs"))
 
+    def test_policy_changes_select_the_kyverno_lane_but_no_build_lane(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        affected = settings["quality"]["affected"]
+        shared = gate.shared_paths(settings)
+        steps = listed_steps()
+
+        def planned(path):
+            selection = gate.select([path], affected, shared)
+            return {
+                item.step.lane
+                for item in gate.plan(steps, selection)
+                if item.step.mode == "selected"
+            }
+
+        build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "mcp", "android"}
+        for path in (
+            "deploy/platform/kyverno-policies/policies/require-probes.yaml",
+            "deploy/platform/lint/ci-policies/run_cluster_policies.py",
+        ):
+            with self.subTest(path=path):
+                lanes = planned(path)
+                self.assertIn("kyverno", lanes)
+                self.assertFalse(lanes & build_lanes, lanes)
+        self.assertIn(
+            "platform-e2e", planned("deploy/platform/kyverno-policies/kustomization.yaml")
+        )
+        self.assertIn("kyverno", planned("deploy/chart/baukit-app/values.yaml"))
+        self.assertNotIn("kyverno", planned("rust/crates/baukit-core/src/lib.rs"))
+
     def test_ci_matrix_covers_the_same_flavors(self):
         matrix = re.findall(r"^\s+- flavor: (\S+)$", CI_WORKFLOW.read_text(), re.MULTILINE)
         self.assertCountEqual(matrix, fixture_script_flavors())
@@ -164,13 +197,15 @@ class CiGateTests(unittest.TestCase):
         steps = deploy_tool_steps()
         self.assertTrue({"platform-validate", "observability-rules", "platform-e2e"} <= steps)
         jobs = workflow_jobs()
-        self.assertCountEqual(job_steps(jobs["platform"]), steps - {"platform-e2e"})
-        self.assertEqual(job_steps(jobs["platform-e2e"]), ["platform-e2e"])
+        own_jobs = set(OWN_DEPLOY_JOBS)
+        self.assertCountEqual(job_steps(jobs["platform"]), steps - own_jobs)
+        for step in own_jobs:
+            self.assertEqual(job_steps(jobs[step]), [step])
 
     def test_deploy_tool_steps_run_in_no_other_job(self):
         steps = deploy_tool_steps()
         for name, body in workflow_jobs().items():
-            if name in ("platform", "platform-e2e"):
+            if name in ("platform", *OWN_DEPLOY_JOBS):
                 continue
             with self.subTest(job=name):
                 self.assertFalse(steps & set(job_steps(body)))
@@ -180,7 +215,7 @@ class CiGateTests(unittest.TestCase):
             "key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-"
             "${{ hashFiles('deploy/tools.toml') }}"
         )
-        for name in ("platform", "platform-e2e"):
+        for name in ("platform", *OWN_DEPLOY_JOBS):
             with self.subTest(job=name):
                 body = workflow_jobs()[name]
                 self.assertIn("path: .tools\n", body)
