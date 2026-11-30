@@ -1,0 +1,7 @@
+{"v":1,"model":"JobLease","seq":1,"clock":1,"node":"w1/s1","event":"Claim","args":{"attempt":1,"worker":"w1"},"state":{"attempt":1,"locked_by":"w1","status":"running"}}
+{"v":1,"model":"JobLease","seq":2,"clock":2,"node":"w1/s1","event":"Fail","args":{"attempt":1,"owned":true,"retry":true,"worker":"w1"},"state":{"status":"pending"}}
+{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w2/s3","event":"Claim","args":{"attempt":2,"worker":"w2"},"state":{"attempt":2,"locked_by":"w2","status":"running"}}
+{"v":1,"model":"JobLease","seq":4,"clock":4,"node":"w1/s2","event":"Claim","args":{"attempt":3,"worker":"w1"},"state":{"attempt":3,"locked_by":"w1","status":"running"}}
+{"v":1,"model":"JobLease","seq":5,"clock":5,"node":"w2/s3","event":"Complete","args":{"attempt":2,"owned":false,"worker":"w2"},"state":{}}
+{"v":1,"model":"JobLease","seq":6,"clock":6,"node":"w1/s2","event":"Complete","args":{"attempt":3,"owned":true,"worker":"w1"},"state":{"status":"succeeded"}}
+{"v":1,"model":"JobLease","seq":7,"clock":7,"node":"w1/s2","event":"Complete","args":{"attempt":3,"owned":true,"worker":"w1"},"state":{"status":"succeeded"}}

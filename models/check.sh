@@ -2,7 +2,9 @@
 # Model-checks every TLA+ model under models/.
 #   models/<Name>/<Name>.cfg          must pass (fixed design)
 #   models/<Name>/<Name>*_current.cfg must report a violation (today's code)
-# Other .cfg files (for example residual/*.cfg) are not run.
+# Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
+# lib/ (shared trace modules) and smoke/ (the trace-check smoke spec) hold no
+# models; models/trace-check.sh runs the trace specs.
 # Usage: models/check.sh [Name ...]
 set -eu
 
@@ -65,7 +67,11 @@ check_model() {
 
 if [ "$#" -eq 0 ]; then
     for dir in "$root"/*/; do
-        check_model "$(basename "$dir")"
+        name=$(basename "$dir")
+        case $name in
+            lib | smoke) continue ;;
+        esac
+        check_model "$name"
     done
 else
     for spec in "$@"; do
