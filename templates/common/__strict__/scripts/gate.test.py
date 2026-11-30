@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import signal
 import subprocess
 import sys
@@ -703,8 +704,14 @@ if [ "$1" = --list-steps ]; then
   printf '%s\\n' "$STEPS"; exit 0
 fi
 echo "ran $2" >> "$RAN"
+pause() {
+  sleep "$1" &
+  echo "$$ $!" >> "$RAN.pids"
+  wait "$!"
+}
 case "$2" in
-  android-e2e) sleep "${E2E_SECONDS:-0}" ;;
+  android-e2e) pause "${E2E_SECONDS:-0}" ;;
+  long) pause "${LONG_SECONDS:-0}" ;;
   broken) exit 3 ;;
 esac
 """
@@ -746,6 +753,10 @@ class TeardownTests(unittest.TestCase):
     def ran(self, root):
         path = root / "ran"
         return path.read_text().splitlines() if path.exists() else []
+
+    def pids(self, root):
+        path = root / "ran.pids"
+        return [int(pid) for pid in path.read_text().split()] if path.exists() else []
 
     def run_gate(self, steps):
         with tempfile.TemporaryDirectory() as directory:
@@ -810,7 +821,7 @@ class TeardownTests(unittest.TestCase):
             self.assertEqual(runner.run(), [])
             self.assertEqual(ran.read_text().splitlines(), ["ran android-boot", "ran android-stop"])
 
-    def test_sigterm_after_boot_stops_the_emulators(self):
+    def test_sigterm_ends_running_steps_and_stops_the_emulators_once(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = self.gate_process(
@@ -818,16 +829,51 @@ class TeardownTests(unittest.TestCase):
                 [
                     "android-boot mobile - selected -",
                     "android-e2e mobile android-boot selected -",
+                    "long other - selected -",
+                    "after other long selected -",
                 ],
-                {"E2E_SECONDS": "3"},
+                {"E2E_SECONDS": "60", "LONG_SECONDS": "60", "BAUKIT_GATE_EMULATOR_CORES": "1"},
             )
             deadline = time.monotonic() + 30
-            while "ran android-e2e" not in self.ran(root) and time.monotonic() < deadline:
+            while time.monotonic() < deadline and len(self.pids(root)) < 4:
                 time.sleep(0.05)
+            self.assertEqual(len(self.pids(root)), 4, self.ran(root))
+            signalled = time.monotonic()
             process.send_signal(signal.SIGTERM)
             output, _ = process.communicate(timeout=60)
+            self.assertLess(time.monotonic() - signalled, 15, output)
             self.assertEqual(process.returncode, gate.INTERRUPTED_EXIT, output)
             self.assertIn("gate: interrupted", output)
+            ran = self.ran(root)
+            self.assertEqual(ran.count("ran android-stop"), 1, output)
+            self.assertNotIn("ran after", ran)
+            for pid in self.pids(root):
+                with self.assertRaises(ProcessLookupError, msg=f"pid {pid} still runs"):
+                    os.kill(pid, 0)
+
+    def test_sigterm_between_boot_and_e2e_exits_promptly_and_stops_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root,
+                [
+                    "android-boot mobile - selected -",
+                    "android-e2e mobile android-boot selected -",
+                    "long other - selected -",
+                ],
+                {"LONG_SECONDS": "60"},
+            )
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not (
+                "ran android-boot" in self.ran(root) and self.pids(root)
+            ):
+                time.sleep(0.05)
+            time.sleep(0.5)
+            signalled = time.monotonic()
+            process.send_signal(signal.SIGTERM)
+            output, _ = process.communicate(timeout=60)
+            self.assertLess(time.monotonic() - signalled, 15, output)
+            self.assertEqual(process.returncode, gate.INTERRUPTED_EXIT, output)
             self.assertEqual(self.ran(root).count("ran android-stop"), 1, output)
 
 
