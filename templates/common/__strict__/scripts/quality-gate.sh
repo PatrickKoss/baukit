@@ -701,6 +701,10 @@ step_android_boot() {
   BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh boot
 }
 
+step_android_stop() {
+  bash mobile/scripts/qa/android-env.sh stop
+}
+
 step_android_e2e() {
   status=0
   bash mobile/scripts/qa/android-env.sh check || status=$?

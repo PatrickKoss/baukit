@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -68,6 +69,9 @@ CORES_PER_EMULATOR = 2
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("backend", "fuzz", "images")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
+INTERRUPTED_EXIT = 130
+# Starting step -> (step that stops the resource itself, unlisted step that stops it otherwise).
+TEARDOWNS = {"android-boot": ("android-e2e", "android-stop")}
 FAILURE_TAIL_LINES = 40
 HOST_LOG = "host.log"
 NOT_RUN = "not run"
@@ -691,6 +695,8 @@ class Runner:
         self.names = {item.step.name for item in planned}
         self.done = {item.step.name: threading.Event() for item in planned}
         self.status: dict[str, str] = {}
+        self.launched: set[str] = set()
+        self.completed: set[str] = set()
         self.timings: dict[str, int] = {}
         self.lane_seconds: dict[str, int] = {}
         self.lock = threading.Lock()
@@ -962,6 +968,7 @@ class Runner:
         started_at = time.time()
         with self.lock:
             self.queued[step.name] = round(started - self.asked.get(step.name, started))
+            self.launched.add(step.name)
         try:
             with log.open("a") as output:
                 output.write(f"\n==> {step.name} ({cores} cores)\n")
@@ -976,6 +983,8 @@ class Runner:
         finally:
             if drawn:
                 self.release_cores(step, cores)
+        with self.lock:
+            self.completed.add(step.name)
         seconds = round(time.monotonic() - started)
         passed = result.returncode == 0
         self.record(
@@ -994,6 +1003,33 @@ class Runner:
         print("\n".join(f"  {line}" for line in tail), flush=True)
         return False
 
+    def pending_teardowns(self) -> list[tuple[str, str]]:
+        with self.lock:
+            return [
+                (starter, teardown)
+                for starter, (owner, teardown) in TEARDOWNS.items()
+                if starter in self.launched and owner not in self.completed
+            ]
+
+    def tear_down(self) -> None:
+        log = self.log_directory / "teardown.log"
+        for starter, teardown in self.pending_teardowns():
+            print(f"gate: {starter} ran without its follow-up; running {teardown}", flush=True)
+            with log.open("a") as output:
+                output.write(f"\n==> {teardown}\n")
+                output.flush()
+                result = run_process(
+                    [*self.command, teardown],
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    env=self.environment,
+                    check=False,
+                )
+            if result.returncode != 0:
+                print(
+                    f"gate: {teardown} failed with exit {result.returncode}; log {log}", flush=True
+                )
+
     def host_detail(self, step: Step, started_at: float) -> str:
         if self.sampler is None or is_light(step, self.light):
             return ""
@@ -1006,10 +1042,13 @@ class Runner:
             threading.Thread(target=self.run_lane, args=(lane, steps), name=lane)
             for lane, steps in self.lanes().items()
         ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+        try:
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            self.tear_down()
         failures = []
         for lane, steps in self.lanes().items():
             broken = [
@@ -1023,6 +1062,20 @@ class Runner:
             for lane, seconds in self.lane_seconds.items():
                 output.write(f"lane:{lane} {seconds}\n")
         return failures
+
+
+def raise_interrupt(_signum: int, _frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def run_interruptible(runner: Runner) -> list[str] | None:
+    """Run the gate and return None after SIGINT or SIGTERM, once the teardown steps ran."""
+    signal.signal(signal.SIGTERM, raise_interrupt)
+    try:
+        return run_sampled(runner)
+    except KeyboardInterrupt:
+        print("gate: interrupted", flush=True)
+        return None
 
 
 def run_sampled(runner: Runner) -> list[str]:
@@ -1435,14 +1488,15 @@ def run_command(arguments: argparse.Namespace) -> int:
         light=light,
         sharing=sharing,
     )
-    failures = run_sampled(runner)
+    failures = run_interruptible(runner)
+    if failures is None:
+        return INTERRUPTED_EXIT
     wall = round(time.monotonic() - started)
     with runner.timings_file.open("a") as output:
         output.write(f"total {wall}\n")
-    lane_steps = {lane: [step.name for step in steps] for lane, steps in runner.lanes().items()}
     report = budget_report(
         runner.timings,
-        lane_steps,
+        {lane: [step.name for step in steps] for lane, steps in runner.lanes().items()},
         runner.lane_seconds,
         wall,
         BudgetLimit(budget_minutes(settings, mode), mode),
