@@ -2101,6 +2101,7 @@ mod common {
             baukit_jobs::POSTGRES_MIGRATION_0006_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0007_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
+            baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
             SUITE_MIGRATION_SQL,
             SUITE_RUNTIME_MIGRATION_SQL,
         ] {
@@ -2732,12 +2733,20 @@ async fn assert_stale_delivery_attempt_cannot_complete(
     Ok(())
 }
 
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() -> TestResult {
-    use baukit_test::suite::{InProcessSuitePeer, fixture};
-    assert_eq!(fixture("peers.json"), Some(PEERS));
-    assert!(fixture("missing.json").is_none());
+/// Two in-process apps, `alpha` and `beta`, each mounted as the other's peer, with one link.
+struct InProcessPair {
+    db: common::TestDatabase,
+    a_owner: Uuid,
+    b_owner: Uuid,
+    a_context: Arc<SuiteContext>,
+    a_api: Arc<SuiteModule<Applier>>,
+    b_api: Arc<SuiteModule<Applier>>,
+    b_applier: Arc<Applier>,
+    link: SuiteLink,
+}
+
+async fn in_process_pair() -> Result<InProcessPair, Box<dyn Error>> {
+    use baukit_test::suite::InProcessSuitePeer;
     let db = common::postgres_database().await?;
     let a_owner = user(&db.pool, "in-process-a").await?;
     let b_owner = user(&db.pool, "in-process-b").await?;
@@ -2773,6 +2782,34 @@ async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() 
     let a = common::app_with_suite(&db.pool, Arc::clone(&a_api));
     let b = common::app_with_suite(&db.pool, Arc::clone(&b_api));
     let link = link_in_process(&a, &b, a_owner, b_owner, &a_api).await?;
+    Ok(InProcessPair {
+        db,
+        a_owner,
+        b_owner,
+        a_context,
+        a_api,
+        b_api,
+        b_applier,
+        link,
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() -> TestResult {
+    use baukit_test::suite::fixture;
+    assert_eq!(fixture("peers.json"), Some(PEERS));
+    assert!(fixture("missing.json").is_none());
+    let InProcessPair {
+        db,
+        a_owner,
+        b_owner,
+        a_context,
+        a_api,
+        b_api,
+        b_applier,
+        link,
+    } = in_process_pair().await?;
     let remote = b_api.get(b_owner, link.remote_link_id).await?.link;
     assert_eq!(secret(&link), secret(&remote));
     let event = activity(15, Some(4));
@@ -2806,6 +2843,55 @@ async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() 
         b_api.get(b_owner, remote.id).await?.link.status,
         LinkStatus::Revoked
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn delivery_carries_its_traceparent_and_ingest_links_to_it() -> TestResult {
+    use baukit_telemetry::{
+        OpenTelemetrySpanExt as _, opentelemetry::trace::TraceContextExt as _,
+        testing::TraceCapture,
+    };
+    use tracing::Instrument as _;
+    let capture = TraceCapture::install();
+    let pair = in_process_pair().await?;
+    let delivery = SuiteDeliveryService::new(Arc::clone(&pair.a_context));
+    let job = |minutes| {
+        SuiteDeliverJobV1::new(
+            pair.link.id,
+            activity(minutes, None).envelope(&pair.a_owner.to_string(), "alpha"),
+            false,
+        )
+    };
+
+    let span = tracing::info_span!("suite.deliver");
+    let delivery_trace = span.context().span().span_context().trace_id();
+    let traced = delivery
+        .deliver(job(5), Timestamp::now())
+        .instrument(span)
+        .await?;
+    let untraced = delivery.deliver(job(6), Timestamp::now()).await?;
+    assert_eq!(traced, DeliveryAction::Delivered);
+    assert_eq!(untraced, DeliveryAction::Delivered);
+
+    let ingests: Vec<_> = capture
+        .finished_spans()
+        .into_iter()
+        .filter(|span| span.name == "suite ingest")
+        .collect();
+    let links: Vec<Vec<_>> = ingests
+        .iter()
+        .map(|span| {
+            span.links
+                .iter()
+                .map(|link| link.span_context.trace_id())
+                .collect()
+        })
+        .collect();
+    assert_eq!(links, [vec![delivery_trace], vec![]]);
+    assert_eq!(pair.b_applier.calls.lock().expect("calls").len(), 2);
+    drop(pair.db);
     Ok(())
 }
 

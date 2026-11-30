@@ -589,6 +589,7 @@ impl SuiteEvent {
             source_app: source_app.to_owned(),
             schema_version: EVENT_SCHEMA_VERSION,
             payload: self.payload.clone(),
+            traceparent: None,
         }
     }
     pub fn envelope_for_link(
