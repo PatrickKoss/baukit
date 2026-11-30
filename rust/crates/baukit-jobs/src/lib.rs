@@ -10,8 +10,8 @@
 //! Products must copy [`POSTGRES_MIGRATION_SQL`],
 //! [`POSTGRES_MIGRATION_0002_SQL`], [`POSTGRES_MIGRATION_0003_SQL`],
 //! [`POSTGRES_MIGRATION_0004_SQL`], [`POSTGRES_MIGRATION_0005_SQL`],
-//! [`POSTGRES_MIGRATION_0006_SQL`], [`POSTGRES_MIGRATION_0007_SQL`], and
-//! [`POSTGRES_MIGRATION_0008_SQL`] into their own ordered SQLx migrations.
+//! [`POSTGRES_MIGRATION_0006_SQL`], [`POSTGRES_MIGRATION_0007_SQL`],
+//! [`POSTGRES_MIGRATION_0008_SQL`], and [`POSTGRES_MIGRATION_0009_SQL`] into their own ordered SQLx migrations.
 //! The crate never runs migrations at process startup. Use
 //! [`PostgresJobStore::enqueue_in_transaction`] when a domain write and its
 //! job need to commit atomically. Likewise, a handler which writes PostgreSQL can
@@ -140,6 +140,14 @@ pub const POSTGRES_MIGRATION_0007_SQL: &str =
 /// runs it outside a transaction and the index builds concurrently.
 pub const POSTGRES_MIGRATION_0008_SQL: &str =
     include_str!("../migrations/0008_baukit_jobs_running_key_index.sql");
+
+/// Adds `trace_context`, the trace context [`NewJob`] captures at enqueue.
+///
+/// Apply this SQL as a new product-owned migration after
+/// [`POSTGRES_MIGRATION_0008_SQL`] before running this version. Every enqueue
+/// writes the column and every claim reads it.
+pub const POSTGRES_MIGRATION_0009_SQL: &str =
+    include_str!("../migrations/0009_baukit_jobs_trace_context.sql");
 
 // Compiles the README's examples so they cannot drift from the API.
 #[doc = include_str!("../README.md")]

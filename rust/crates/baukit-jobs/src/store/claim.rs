@@ -26,7 +26,7 @@ const LIVE_LEASES_FOR_KEY_SQL: &str = "SELECT count(*) FROM job_outbox WHERE con
 
 const TRY_KEY_LOCK_SQL: &str = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))";
 
-const TAKE_SQL: &str = "UPDATE job_outbox AS job SET status = 'running', pending_dedupe_key = NULL, attempts = job.attempts + 1, locked_by = $2, locked_until = $3, last_error = NULL, failure_reason = NULL, updated_at = $1 WHERE job.id = $4 RETURNING job.id, job.job_type, job.payload, job.status, job.attempts, job.max_attempts, job.run_after, job.locked_by, job.locked_until, job.idempotency_key, job.dedupe_key, job.pending_dedupe_key, job.last_error, job.failure_reason, job.cancel_requested_at, job.deferrals, job.concurrency_key, job.created_at, job.updated_at";
+const TAKE_SQL: &str = "UPDATE job_outbox AS job SET status = 'running', pending_dedupe_key = NULL, attempts = job.attempts + 1, locked_by = $2, locked_until = $3, last_error = NULL, failure_reason = NULL, updated_at = $1 WHERE job.id = $4 RETURNING job.id, job.job_type, job.payload, job.status, job.attempts, job.max_attempts, job.run_after, job.locked_by, job.locked_until, job.idempotency_key, job.dedupe_key, job.pending_dedupe_key, job.last_error, job.failure_reason, job.cancel_requested_at, job.deferrals, job.concurrency_key, job.trace_context, job.created_at, job.updated_at";
 
 pub(super) struct ClaimRequest<'a> {
     pub(super) worker_id: &'a str,
