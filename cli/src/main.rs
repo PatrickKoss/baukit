@@ -106,6 +106,7 @@ fn new_product(command: NewCommand) -> Result<Vec<String>> {
         baukit_path: command.baukit_path,
         port_offset: command.port_offset,
         quality: command.quality,
+        issued_on: None,
     })?;
     Ok(vec![format!("generated {}", destination.display())])
 }

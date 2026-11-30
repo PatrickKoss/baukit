@@ -119,5 +119,9 @@ migrations = 30
 # cli/src/check/observability/promql.rs include_str!s the metric-name linter.
 "deploy/observability/lint/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "deploy/observability-platform/**" = ["platform-e2e"]
-"deploy/chart/**" = ["platform-e2e", "platform-images", "fixtures"]
+"deploy/chart/**" = ["platform-e2e", "platform-images", "fixtures", "kyverno-policies"]
+# Matching globs add up, so these policy paths also get deploy/platform/**'s lanes: platform-e2e
+# enforces the policies at admission.
+"deploy/platform/kyverno-policies/**" = ["kyverno-policies"]
+"deploy/platform/lint/ci-policies/**" = ["kyverno-policies"]
 "deploy/media-grants/**" = []

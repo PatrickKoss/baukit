@@ -25,6 +25,7 @@ fn options(parent: &Path) -> NewOptions {
         baukit_path: Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust")),
         port_offset: 0,
         quality: QualityProfile::Standard,
+        issued_on: None,
     }
 }
 

@@ -80,17 +80,25 @@ or a ClusterRole by name. `../lint/budget.toml` holds their count, which may onl
 
 ## Tests
 
-Each policy has `tests/<name>/kyverno-test.yaml` with at least one passing and one failing resource:
+Each policy has `tests/<name>/kyverno-test.yaml` with at least one passing and one failing resource.
+Run the suites and the offline apply before anything deploys:
 
 ```bash
-kyverno test deploy/platform/kyverno-policies/tests/
+make policies        # or: mise run policies, sh scripts/kyverno-policies.sh all
+make policies-test   # the kyverno test suites only
 ```
 
-`validate.sh` runs these suites and applies the policies to every render; see
-`../lint/ci-policies/README.md`.
+`scripts/kyverno-policies.sh` takes the kyverno and helm pins from `deploy/tools.toml`; install them
+with `scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno` (the apply
+mode renders the platform with `validate.sh --render-to`). `test` runs `kyverno test` on this
+directory and on `../lint/ci-policies/tests/`. `apply` renders `baukit-app` with every values
+profile and applies the cluster policy set and the Pod Security chart policies; see
+`../lint/ci-policies/README.md`. The gate step `kyverno-policies` and the CI job of the same name
+run `all`, and `validate.sh` calls the script for its policy part over every platform render.
 
 Expected `skip` results do not bite: the CLI reports an excluded resource as matching any
-expectation. The pass and fail rows do.
+expectation. The script therefore counts the expected rows and fails a suite that has no `fail`
+row, and a validating policy that has none in its suite.
 
 ## Cross-resource rules offline
 

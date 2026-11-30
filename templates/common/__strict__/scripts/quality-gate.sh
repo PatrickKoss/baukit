@@ -226,7 +226,7 @@ step_baukit_doctor() {
 step_baukit_check() {
   use_baukit_root
   run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns observability template-files fuzz-lockfile security --root .
+    check agent-docs file-size suppressions lints patterns observability template-files fuzz-lockfile security security-txt --root .
 }
 
 step_workflow_lint() {

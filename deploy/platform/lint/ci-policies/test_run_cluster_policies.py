@@ -347,6 +347,45 @@ class AppProfileTest(unittest.TestCase):
         for values in rcl.APP_PROFILES.values():
             self.assertTrue(values.is_file(), values)
 
+    def test_ci_profiles_join_the_fixed_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ci = Path(tmp)
+            (ci / "replicated.yaml").write_text("api: {replicas: 3}\n")
+            (ci / "notes.txt").write_text("not a values file\n")
+            profiles = rcl.app_profiles(ci)
+        self.assertEqual(profiles["ci-replicated"], ci / "replicated.yaml")
+        self.assertEqual(set(profiles) - {"ci-replicated"}, set(rcl.APP_PROFILES))
+
+    def test_missing_ci_directory_keeps_the_fixed_profiles(self) -> None:
+        self.assertEqual(rcl.app_profiles(Path("/nonexistent/ci")), rcl.APP_PROFILES)
+
+    def test_app_universe_carries_the_tenant_namespace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rendered = Path(tmp)
+            (rendered / "base-kyverno-policies.yaml").write_text(
+                policies_with("require-container-resources", "Deny") + "\n---\n" + ALLOWLIST
+            )
+
+            def helm(command: list[str]) -> tuple[int, str]:
+                self.assertEqual(command[:2], ["helm", "template"])
+                return 0, POD_WITH_LIMITS
+
+            inputs = rcl.collect_inputs(
+                rendered, {"demo": Path("values.yaml")}, [], helm, app_only=True
+            )
+        self.assertEqual([universe.name for universe in inputs.universes], ["app-demo"])
+        namespace, pod = inputs.universes[0].objects
+        self.assertEqual(namespace["kind"], "Namespace")
+        self.assertEqual(namespace["metadata"]["name"], rcl.APP_NAMESPACE)
+        self.assertEqual(namespace["metadata"]["labels"]["baukit.dev/tenant"], "true")
+        self.assertEqual(pod["metadata"]["namespace"], rcl.APP_NAMESPACE)
+
+    def test_named_values_need_a_name_and_a_file(self) -> None:
+        self.assertEqual(rcl.named_values("bad=x.yaml"), ("bad", Path("x.yaml")))
+        for spec in ("bad", "=x.yaml", "bad="):
+            with self.subTest(spec=spec), self.assertRaises(rcl.argparse.ArgumentTypeError):
+                rcl.named_values(spec)
+
     def test_tenant_component_labels_the_namespace(self) -> None:
         labels = rcl.tenant_labels(rcl.TENANT_COMPONENT)
         self.assertEqual(labels["baukit.dev/tenant"], "true")

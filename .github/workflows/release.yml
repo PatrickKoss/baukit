@@ -190,6 +190,17 @@ jobs:
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
+      - name: Install the pinned trivy
+        run: scripts/install-deploy-tools.sh --only trivy
+
+      - name: Write the SBOMs and the VEX document
+        run: scripts/sbom.sh --out "$RUNNER_TEMP/sbom" --version "$GITHUB_REF_NAME"
+
+      - name: Attach the SBOMs and the VEX document to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/sbom/*.json --clobber
+
   build-crates:
     name: Package and verify crates
     if: github.event_name == 'push'

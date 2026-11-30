@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by release.sh and promote.sh. Signs and verifies images with the product cosign key.
+# Sourced by release.sh and promote.sh. Signs, attests and verifies images with the product cosign key.
 # CI passes the key in COSIGN_PRIVATE_KEY and its password in COSIGN_PASSWORD. Set COSIGN_KEY to a
 # key reference (a path or env://NAME) to sign from elsewhere.
 
@@ -62,4 +62,34 @@ sign_image() {
     "${image%:*}@${digest}" >&2
   verify_image "${image%:*}@${digest}"
   printf '%s@%s\n' "${image##*:}" "$digest"
+}
+
+# Prints the package URL of <repository>@<digest> for the VEX statements.
+image_purl() {
+  local repository=${1%@*} digest=${1#*@}
+  printf 'pkg:oci/%s@%s?repository_url=%s\n' "${repository##*/}" "${digest/:/%3A}" "$repository"
+}
+
+# Attaches a CycloneDX SBOM and an OpenVEX document of the accepted advisories to
+# <repository>@<digest>, signed with the product key. Writes both files into <directory>.
+attest_image() {
+  local reference=$1 directory=$2 name sbom vex
+  name=${reference%@*}
+  name=${name##*/}
+  sbom="$directory/$name.cdx.json"
+  vex="$directory/$name.openvex.json"
+  local vex_sources=(--osv "$signing_root/osv-scanner.toml")
+  [[ ! -f $signing_root/backend/deny.toml ]] || vex_sources+=(--deny "$signing_root/backend/deny.toml")
+  run trivy image --quiet --format cyclonedx --output "$sbom" "$reference"
+  python3 "$signing_root/scripts/generate-vex.py" "${vex_sources[@]}" \
+    --product "$(image_purl "$reference")" --author "${app:-product} release" --output "$vex"
+  run cosign attest --yes --key "$signing_key" --signing-config "$signing_config" \
+    --type cyclonedx --predicate "$sbom" "$reference" >&2
+  run cosign attest --yes --key "$signing_key" --signing-config "$signing_config" \
+    --type openvex --predicate "$vex" "$reference" >&2
+  local type
+  for type in cyclonedx openvex; do
+    run cosign verify-attestation --key "$signing_public_key" --insecure-ignore-tlog=true \
+      --type "$type" "$reference" >/dev/null
+  done
 }

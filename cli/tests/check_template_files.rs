@@ -32,6 +32,7 @@ fn fresh_product_passes_and_an_edited_script_fails_until_updated() -> Result<()>
         baukit_path: None,
         port_offset: 0,
         quality: QualityProfile::Strict,
+        issued_on: None,
     })?;
     let manifest = fs::read_to_string(root.join(".baukit/template-files.toml"))?;
     for owned in [
@@ -87,6 +88,7 @@ fn stale_template_version_pin_fails_even_after_update() -> Result<()> {
         baukit_path: None,
         port_offset: 0,
         quality: QualityProfile::Strict,
+        issued_on: None,
     })?;
     let gate = root.join("scripts/quality-gate.sh");
     let current = format!("cached_baukit_checkout v{TEMPLATE_VERSION}");

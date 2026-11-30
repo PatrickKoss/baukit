@@ -56,7 +56,7 @@ run them yourself with `cargo +nightly fuzz run --fuzz-dir backend/fuzz item_bod
 
 ### `baukit check` rules
 
-CI runs `baukit check ... patterns ... fuzz-lockfile security --root .`, which reads
+CI runs `baukit check ... patterns ... fuzz-lockfile security security-txt --root .`, which reads
 `baukit-check.toml`.
 
 - `patterns` runs the ast-grep rules in `lint/ast-grep/rules`. Rules with severity `error` fail
@@ -68,10 +68,41 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security --root .`, which r
   `baukit_ratelimit::layers(`, when `opsService.type` in any YAML file is not `ClusterIP`, and
   when a config lists a `null` CORS origin or a plain `http` one outside a file whose path
   contains `local`.
+- `security-txt` checks every RFC 9116 `security.txt`. It fails when `Contact` or `Expires` is
+  missing, when `Expires` has passed, is within 30 days or is more than a year ahead (RFC 9116
+  section 2.5.5), and when a product whose `baukit.toml` enables `backend`, `web` or `pwa` has no
+  `security.txt` at all.
 
 The owner-in-WHERE rule, `rust-sql-unscoped-by-id`, has severity `hint`. `baukit check` prints it
 only with `--verbose` and never fails on it. The cross-tenant suite is the check that catches a
 query filtered by id alone.
+
+### Vulnerability disclosure
+
+`baukit new` writes `SECURITY.md` (reporting channel, response targets, supported versions) and
+`docs/incident-response.md`, which puts the CRA Article 14, GDPR Article 33 and 34 and BSIG
+section 32 deadlines side by side with a report template for each. It also writes one
+`security.txt` per public origin:
+
+| Flavor | File | Served at |
+|---|---|---|
+| web | `web/public/.well-known/security.txt` | the Vite build copies it into `dist/`, nginx serves it |
+| mobile with PWA and no web app | `mobile/public/.well-known/security.txt` | the Expo web export copies it into `dist/` |
+| backend | `backend/crates/<app>-bin/src/security.txt` | `GET /.well-known/security.txt`, compiled into the API and merged inside the rate limiter |
+
+`Contact` is `security@` at the `[gitops] domain`; change it before go-live if that mailbox does
+not exist. RFC 9116 section 2.5.2 wants `Canonical` to list every URI a copy is served from. The
+API copy lists `https://<app>-testing.<domain>/.well-known/security.txt` and
+`https://<app>.<domain>/.well-known/security.txt`, the two hosts `deploy/gitops` routes to the API,
+and `security-txt` fails when the API copy misses either one. The web and PWA copies have no
+`Canonical`, because no generated file names their host; add one line per host when you deploy
+them. There is no `Policy` line until you publish `SECURITY.md` on a page; then add
+`Policy: <its URL>` to every copy. The check treats `Policy` as optional.
+`Expires` is 364 days after the day `baukit new` ran. The files are product-owned, so
+`template-files` does not hash them and a template upgrade never rewrites them. To renew, run
+`baukit check security-txt --update`, which sets `Expires` 364 days from today in every
+`security.txt` in the repository, and redeploy. Do it when the check starts failing 30 days ahead,
+or as part of each baukit upgrade.
 
 ### Supply chain and workflows
 
