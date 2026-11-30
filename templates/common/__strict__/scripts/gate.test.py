@@ -405,9 +405,11 @@ class CoreBudgetTests(unittest.TestCase):
         self.assertEqual(budget.acquire(4), 1)
 
     def test_emulator_steps_come_from_the_settings(self):
-        self.assertEqual(gate.emulator_steps({}, {}), frozenset({"android-e2e"}))
+        self.assertEqual(gate.emulator_steps({}, {}), frozenset({"android-boot", "android-e2e"}))
         configured = {"quality": {"emulator_steps": ["native-android"], "emulator_cores": 8}}
-        self.assertEqual(gate.emulator_steps(configured, {}), {"android-e2e", "native-android"})
+        self.assertEqual(
+            gate.emulator_steps(configured, {}), {"android-boot", "android-e2e", "native-android"}
+        )
         broker = {"BAUKIT_QA_DEVICE_BROKER": "https://pruefstand.example"}
         self.assertEqual(gate.emulator_steps(configured, broker), frozenset())
         self.assertEqual(gate.emulator_cores(configured, {}), 8)
@@ -625,6 +627,18 @@ class WaitsForTests(unittest.TestCase):
 
     def test_android_e2e_waits_for_the_compile_and_image_lanes_by_default(self):
         self.assertEqual(self.waits(), {"android-e2e": ("rust-clippy", "rust-tests", "images")})
+
+    def test_android_boot_waits_like_android_e2e(self):
+        steps = gate.parse_steps(
+            "rust-clippy backend - always -\n"
+            "android-build mobile - selected -\n"
+            "android-boot mobile android-build selected -\n"
+            "android-e2e mobile android-boot selected -\n"
+        )
+        self.assertEqual(
+            self.waits(steps=steps),
+            {"android-boot": ("rust-clippy",), "android-e2e": ("rust-clippy",)},
+        )
 
     def test_settings_replace_a_default_and_add_steps(self):
         settings = {"quality": {"waits_for": {"android-e2e": [], "playwright": ["backend"]}}}

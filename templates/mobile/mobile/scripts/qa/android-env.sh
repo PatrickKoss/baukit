@@ -141,7 +141,7 @@ if [[ "$action" == stop ]]; then
   echo "qa: Android environment stopped"
   exit 0
 fi
-[[ "$action" =~ ^(start|boot|prepare|reverse)$ ]] || { echo "usage: $0 [start|boot|prepare|reverse DEVICE|stop]" >&2; exit 2; }
+[[ "$action" =~ ^(start|boot|check|prepare|reverse)$ ]] || { echo "usage: $0 [start|boot|check|prepare|reverse DEVICE|stop]" >&2; exit 2; }
 sdk_configured() { [[ -n "$sdk_root" ]] && { broker_enabled || [[ -n "$avd_home" ]]; }; }
 sdk_complete() { [[ -x "$adb" ]] && { broker_enabled || [[ -x "$emulator" ]]; }; }
 sdk_configured || {
@@ -256,6 +256,15 @@ require_booted_emulators() {
   [[ -n "${missing[*]:-}" ]] || return 0
   echo "qa: no booted Android emulator on ${missing[*]}; run 'sh scripts/quality-gate.sh --step android-boot' (or 'bash mobile/scripts/qa/android-env.sh boot') first" >&2
   exit 1
+}
+
+booted_serials() {
+  if broker_enabled; then
+    mapfile -t serials <"$state_dir/android-serial"
+    return
+  fi
+  [[ ! -s "$state_dir/android-serial" ]] || mapfile -t serials < <(grep -v '^$' "$state_dir/android-serial")
+  require_booted_emulators
 }
 
 reject_foreign_emulators() {
@@ -564,13 +573,11 @@ case "$action" in
     acquire_devices
     echo "qa: Android emulators booted on ${serials[*]}"
     ;;
+  check)
+    booted_serials
+    ;;
   prepare)
-    if broker_enabled; then
-      mapfile -t serials <"$state_dir/android-serial"
-    else
-      [[ ! -s "$state_dir/android-serial" ]] || mapfile -t serials < <(grep -v '^$' "$state_dir/android-serial")
-      require_booted_emulators
-    fi
+    booted_serials
     prepare_android
     ;;
   reverse)
