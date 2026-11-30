@@ -34,9 +34,12 @@ REQUIRED_TOOLS = {
     "yamllint",
     "kubectl",
     "tla2tools",
+    "community-modules",
 }
 REQUIRED_PLATFORMS = {"linux-amd64", "linux-arm64", "darwin-arm64"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
+# Semantic versions, or the yyyymmddHHMM tags tlaplus/CommunityModules releases under.
+MANIFEST_VERSION = r"^(?:[0-9]+\.[0-9]+\.[0-9]+|[0-9]{12})$"
 VERSION_TOKEN = r"v?(?P<version>[0-9][0-9A-Za-z.+-]*)"
 
 
@@ -319,7 +322,7 @@ class ManifestTest(unittest.TestCase):
         self.assertTrue(set(self.manifest["platforms"]) >= REQUIRED_PLATFORMS)
         for name, tool in tools.items():
             with self.subTest(tool=name):
-                self.assertRegex(tool["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
+                self.assertRegex(tool["version"], MANIFEST_VERSION)
                 if "requirements" in tool:
                     self.assertTrue(all("--hash=sha256:" in line for line in tool["requirements"]))
                     continue

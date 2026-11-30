@@ -110,6 +110,14 @@ version = "1.7.4"
 url = "https://github.com/tlaplus/tlaplus/releases/download/v{version}/tla2tools.jar"
 sha256 = { linux-amd64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", linux-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", darwin-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88" }
 
+# Json, IOUtils and VectorClocks for the TLA+ trace specs (models/trace-check.sh). The dated asset name
+# never gets re-uploaded, unlike the undated CommunityModules-deps.jar of the same release. It installs as
+# .tools/bin/community-modules (a jar) and goes on the TLC classpath next to tla2tools.
+[tools.community-modules]
+version = "202611191749"
+url = "https://github.com/tlaplus/CommunityModules/releases/download/{version}/CommunityModules-deps-{version}.jar"
+sha256 = { linux-amd64 = "5ca48222f7d137accbbae1e632ccfee14d786a2ad16ee31fe27fc540ee2dd8ba", linux-arm64 = "5ca48222f7d137accbbae1e632ccfee14d786a2ad16ee31fe27fc540ee2dd8ba", darwin-arm64 = "5ca48222f7d137accbbae1e632ccfee14d786a2ad16ee31fe27fc540ee2dd8ba" }
+
 # Images run by validators, pinned by digest.
 [images]
 prometheus = "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
