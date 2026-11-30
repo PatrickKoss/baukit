@@ -477,8 +477,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] KL-1 `scripts/kyverno-policies.sh` test, apply, all
 - [x] KL-2 `make policies`, `make policies-test`, mise tasks
 - [x] KL-4 gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
-- [~] KY-0 (ky) spike: CEL `resource.List` over sibling resources in `kyverno apply`
-- [~] KY-1 (ky) `baukit-app` chart passes the new policies with every values profile
+- [x] KY-0 spike: CEL `resource.List` over sibling resources in `kyverno apply`
+- [x] KY-1 `baukit-app` chart passes the new policies with every values profile
 - [~] TV-0 (tla) tla2tools 1.7.4 per D7, self-written smoke test
 - [x] TV-1 trace event schema v1 and vectors
 - [x] TV-2 crate `baukit-trace`
@@ -604,6 +604,16 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   android-boot ran and android-e2e did not finish; it merges before the release. Migration note for
   products: eigenruhe, hebkit, schlauzug and tiefgang keep their own `list_steps` and must add the
   android-boot line, or `baukit doctor` fails.
+- Merged KY-0 and KY-1 (ky) after the rework. KY-0 found two limits of offline `kyverno apply`:
+  `resource.List` errors on a kind with no object in the context, and a list over all namespaces
+  returns only objects without a namespace. `run_cluster_policies.py` now adds an empty stand-in for
+  each missing route kind and copies non-tenant Traefik routes with an empty namespace. The policies
+  themselves are unchanged. The chart meets the KY-S and KY-R rules by default, and a property test
+  runs every values profile. On the integrated tree, kyverno-policies and python-lint exit 0. Carried
+  to KL-3: offline runs still miss clashes between two tenant namespaces and every
+  `unique-ingress-host-and-path` clash; admission catches both. Open for later waves: a mounted
+  secret-file source in baukit-config instead of env `secretKeyRef`, and a `tenant-standard`
+  PriorityClass in the cluster (`priorityClassName` defaults to empty, so nothing references it yet).
 
 ## Sources
 
