@@ -484,7 +484,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [~] TV-3 (tla) `models/lib/BaukitTrace.tla`, JobLease trace spec
 - [~] TV-4 (tla) `models/trace-check.sh`
 - [~] OB-1 (ob1) trace context across jobs, events, suite and egress
-- [~] CP-3 (sbom) release SBOM and VEX
+- [x] CP-3 release SBOM and VEX
 - [~] CP-5 (cvd) `SECURITY.md`, `security.txt`, incident runbook
 - [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
 
