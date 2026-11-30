@@ -632,6 +632,13 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   clippy, rust nextest 1386 passed (Docker-gated tests left to the full gate), CLI fmt and clippy, CLI
   nextest 509 passed, baukit-check, ts-install and scripts-tests. Waiting for the peer's reworked gate
   teardown branch (process-tree kill, 30 s grace), then the release train.
+- Merged the peer's gate teardown (through 10c8bd31). android-stop runs once whenever android-boot
+  started and android-e2e did not finish: cached, deselected, blocked or interrupted. On SIGINT or
+  SIGTERM the gate stops starting steps and sends SIGTERM to each running step's process tree, then
+  SIGKILL after 30 s (`BAUKIT_GATE_INTERRUPT_GRACE_SECONDS`). Steps stay in the gate's process group,
+  so killing the group still stops everything. The first version put steps in their own sessions with
+  a 5 s grace; I sent it back. Snapshots re-blessed; the gate template and Android QA hook tests pass
+  (40). All 0.35.0 inputs are now in.
 
 ## Sources
 
