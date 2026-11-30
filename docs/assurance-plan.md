@@ -459,6 +459,7 @@ Decided on 2026-11-30.
 | D3 | The baukit standard targets all frameworks in the CP table. |
 | D4 | One replica is always allowed, and local and dev run with one. A workload with `replicas > 1`, or an HPA with `maxReplicas > 1`, must have a PDB and topology spread (KY-R4, KY-R5). |
 | D5 | `baukit-trace` and `baukit-audit` are new crates. Both are opt-in units under ADR 0007, and `baukit-trace` stays out of production dependency trees. |
+| D6 | No third-party code or binaries are copied into baukit or hosted by us (2026-11-30). tla2tools 1.8.0 is pinned only if upstream offers an immutable artifact; otherwise TV-0 stays on 1.7.4 without the depth-first queue until 1.8.0 ships. The EWD998 smoke files are downloaded at a pinned commit and checked by sha256, not vendored. `BaukitTrace.tla` is written in our own words. |
 
 ## Progress
 
