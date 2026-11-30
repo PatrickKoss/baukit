@@ -10,7 +10,7 @@ results:
   - isValidatingPolicy: true
     policy: require-container-resources
     kind: Pod
-    resources: [bounded]
+    resources: [bounded, no-cpu-limit]
     result: pass
   - isValidatingPolicy: true
     policy: require-container-resources

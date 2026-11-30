@@ -26,11 +26,11 @@ spec:
       expression: >-
         variables.containers.filter(c,
           !has(c.resources) ||
-          !(['cpu', 'memory'].all(r,
-            r in c.resources.?requests.orValue({}) && r in c.resources.?limits.orValue({}))))
+          !(['cpu', 'memory'].all(r, r in c.resources.?requests.orValue({})) &&
+            'memory' in c.resources.?limits.orValue({})))
         .map(c, c.name)
   validations:
     - expression: size(variables.missing) == 0
       messageExpression: >-
         'Containers ' + variables.missing.join(', ') +
-        ' need resources.requests and resources.limits for both cpu and memory. Set them in the chart values or the Pod spec.'
+        ' need resources.requests for cpu and memory and resources.limits for memory. Set them in the chart values or the Pod spec.'
