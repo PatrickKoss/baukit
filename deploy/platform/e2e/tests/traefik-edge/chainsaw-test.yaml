@@ -8,7 +8,9 @@ spec:
     The Traefik edge refuses TLS 1.1, serves TLS 1.2 and 1.3, redirects plain HTTP to HTTPS, adds the
     security headers on websecure and logs requests without their query string. A route without its
     own secret on a `*.localhost` host gets the TLSStore default certificate, and an SNI no
-    certificate covers is refused.
+    certificate covers is refused. Two containers on the k3d network, so two source addresses, call
+    the Traefik LoadBalancer address on the node, and whoami sees each container's own address in
+    X-Forwarded-For, not a node address, with the client-sent X-Forwarded-For dropped.
   namespaceTemplate:
     metadata:
       labels:
@@ -208,3 +210,37 @@ spec:
               fi
               grep -q 'alert' "$dir/strict.out" || { echo 'other.example was not refused by the server' >&2; cat "$dir/strict.out" >&2; exit 1; }
               echo 'SNI other.example refused'
+    - name: client-ip-preserved
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              set -eu
+              network=k3d-${BAUKIT_E2E_CLUSTER:-baukit-platform-e2e}
+              host=edge.baukit.test
+              spoofed=203.0.113.7
+              lb=$(kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+              [ -n "$lb" ] || { echo 'traefik Service has no LoadBalancer address' >&2; exit 1; }
+              nodes=$(kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}')
+              # Both clients run at once, so Docker cannot hand the second one the address the first released.
+              clients="$NAMESPACE-client-a $NAMESPACE-client-b"
+              trap 'docker rm -f $clients >/dev/null 2>&1 || true' EXIT
+              for client in $clients; do
+                docker run -d --name "$client" --network "$network" --entrypoint sleep localhost/baukit-e2e/echo:local 170 >/dev/null
+              done
+              seen=
+              for client in $clients; do
+                source=$(docker exec "$client" hostname -i | tr -d ' ')
+                body=$(docker exec "$client" curl -ksSf --retry 10 --retry-delay 2 --retry-all-errors \
+                  --resolve "$host:443:$lb" -H "X-Forwarded-For: $spoofed" "https://$host/")
+                xff=$(printf '%s\n' "$body" | tr -d '\r' | sed -n 's/^X-Forwarded-For: //p')
+                echo "$client: source $source, backend X-Forwarded-For $xff"
+                [ "$xff" = "$source" ] || { echo "backend saw '$xff', not the client $source" >&2; printf '%s\n' "$body" >&2; exit 1; }
+                if printf '%s\n' "$nodes" | grep -Fqx "$xff"; then
+                  echo "backend saw node address $xff" >&2; exit 1
+                fi
+                seen="$seen $xff"
+              done
+              distinct=$(printf '%s' "$seen" | tr ' ' '\n' | sed '/^$/d' | sort -u | wc -l)
+              [ "$distinct" -eq 2 ] || { echo "backend saw$seen, want two distinct client addresses" >&2; exit 1; }
+              echo "backend saw two distinct client addresses:$seen"
