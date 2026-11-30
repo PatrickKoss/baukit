@@ -130,9 +130,7 @@ def document(
     entries: list[AcceptedAdvisory], products: list[str], author: str, timestamp: str
 ) -> dict:
     statements = [statement(entry, products, timestamp) for entry in entries]
-    digest = hashlib.sha256(
-        json.dumps([products, statements], sort_keys=True).encode()
-    ).hexdigest()
+    digest = hashlib.sha256(json.dumps([products, statements], sort_keys=True).encode()).hexdigest()
     return {
         "@context": OPENVEX_CONTEXT,
         "@id": f"https://openvex.dev/docs/public/vex-{digest}",
