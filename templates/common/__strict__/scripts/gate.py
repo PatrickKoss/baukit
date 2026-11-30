@@ -13,11 +13,13 @@ calls `<script> --step <name>` for each selected step.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -58,7 +60,7 @@ from gate_results import (
     run_git,
 )
 from gate_results import settings_error as cache_settings_error
-from process_runner import run_process
+from process_runner import run_process, start_process
 
 MODES = ("always", "selected", "affected")
 DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
@@ -68,9 +70,18 @@ CORES_PER_EMULATOR = 2
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("backend", "fuzz", "images")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
+INTERRUPTED_EXIT = 130
+# Starting step -> (step that stops the resource itself, unlisted step that stops it otherwise).
+TEARDOWNS = {"android-boot": ("android-e2e", "android-stop")}
 FAILURE_TAIL_LINES = 40
 HOST_LOG = "host.log"
 NOT_RUN = "not run"
+INTERRUPTED = "interrupted"
+# Seconds a step's process tree gets after SIGTERM before SIGKILL, and lanes get to wind down.
+INTERRUPT_GRACE_SECONDS = 30
+INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
+# Also how often the main thread wakes: a signal that hits a lane thread runs its handler only then.
+CANCEL_POLL_SECONDS = 0.2
 FAST_LANE = "fast"
 FAST_LANE_FAILED = f"{NOT_RUN} (fast lane failed)"
 LIGHT_LANES = frozenset({FAST_LANE})
@@ -353,6 +364,12 @@ class CoreBudget:
         self.minimums: dict[str, int] = {}
         self.held_for_minimums = 0
         self.condition = threading.Condition()
+        self.cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        with self.condition:
+            self.cancelled.set()
+            self.condition.notify_all()
 
     def reserve(self, cores: int) -> None:
         """Hold cores back from other steps while an emulator step waits for its reserve."""
@@ -402,8 +419,8 @@ class CoreBudget:
             def usable() -> int:
                 return self.free if emulator else self.free - self.held_back(minimum_step)
 
-            self.condition.wait_for(lambda: usable() >= minimum)
-            granted = min(want, usable())
+            self.condition.wait_for(lambda: usable() >= minimum or self.cancelled.is_set())
+            granted = max(0, min(want, usable()))
             self.free -= granted
             return granted
 
@@ -691,6 +708,11 @@ class Runner:
         self.names = {item.step.name for item in planned}
         self.done = {item.step.name: threading.Event() for item in planned}
         self.status: dict[str, str] = {}
+        self.launched: set[str] = set()
+        self.completed: set[str] = set()
+        self.cancelled = threading.Event()
+        self.processes: dict[str, subprocess.Popen] = {}
+        self.killed: set[str] = set()
         self.timings: dict[str, int] = {}
         self.lane_seconds: dict[str, int] = {}
         self.lock = threading.Lock()
@@ -762,11 +784,19 @@ class Runner:
         scratch.write_text("".join(f"{key} {value}\n" for key, value in self.history.items()))
         os.replace(scratch, self.history_file)
 
+    def wait_done(self, name: str) -> bool:
+        """Wait for a step to end; False once the gate is cancelled first."""
+        while not self.done[name].wait(CANCEL_POLL_SECONDS):
+            if self.cancelled.is_set():
+                return False
+        return True
+
     def blocked_by(self, step: Step) -> str | None:
         for dependency in step.after:
             if dependency not in self.names:
                 continue
-            self.done[dependency].wait()
+            if not self.wait_done(dependency):
+                return INTERRUPTED
             if self.status[dependency] != "passed":
                 return dependency
         return None
@@ -778,7 +808,8 @@ class Runner:
         print(f"gate: [{lane}] {step.name} waits for {', '.join(busy)} to finish", flush=True)
         started = time.monotonic()
         for name in busy:
-            self.done[name].wait()
+            if not self.wait_done(name):
+                return
         print(
             f"gate: [{lane}] {step.name} stopped waiting after "
             f"{round(time.monotonic() - started)} s",
@@ -793,7 +824,9 @@ class Runner:
     def skip_after_fast_failure(self, lane: str, step: Step) -> bool:
         if lane == FAST_LANE or not self.step_resources(step):
             return False
-        self.fast_done.wait()
+        while not self.fast_done.wait(CANCEL_POLL_SECONDS):
+            if self.cancelled.is_set():
+                return False
         if self.fast_passed:
             return False
         print(f"gate: [{lane}] {step.name} {FAST_LANE_FAILED}", flush=True)
@@ -832,6 +865,11 @@ class Runner:
             if step.name in self.cached:
                 self.pass_from_cache(lane, step)
                 continue
+            if self.cancelled.is_set():
+                self.status[step.name] = INTERRUPTED
+                self.done[step.name].set()
+                failed = True
+                continue
             if failed:
                 self.status[step.name] = NOT_RUN
                 self.done[step.name].set()
@@ -840,6 +878,11 @@ class Runner:
                 failed = True
                 continue
             dependency = self.blocked_by(step)
+            if dependency == INTERRUPTED:
+                self.status[step.name] = INTERRUPTED
+                self.done[step.name].set()
+                failed = True
+                continue
             if dependency is not None:
                 print(
                     f"gate: [{lane}] {step.name} not run because {dependency} did not pass",
@@ -960,39 +1003,94 @@ class Runner:
         )
         started = time.monotonic()
         started_at = time.time()
-        with self.lock:
-            self.queued[step.name] = round(started - self.asked.get(step.name, started))
         try:
-            with log.open("a") as output:
-                output.write(f"\n==> {step.name} ({cores} cores)\n")
-                output.flush()
-                result = run_process(
-                    [*self.command, step.name],
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                    env=environment,
-                    check=False,
-                )
+            returncode = self.run_step_process(step, environment, log, cores)
         finally:
             if drawn:
                 self.release_cores(step, cores)
         seconds = round(time.monotonic() - started)
-        passed = result.returncode == 0
-        self.record(
-            step.name, seconds, "passed" if passed else f"failed with exit {result.returncode}"
-        )
+        if returncode is None:
+            self.record(step.name, seconds, INTERRUPTED)
+            return False
+        passed = returncode == 0
+        self.record(step.name, seconds, "passed" if passed else f"failed with exit {returncode}")
         if passed:
             print(f"gate: [{lane}] {step.name} passed in {seconds} s", flush=True)
             self.remember_pass(step, seconds, log)
             return True
         print(
-            f"gate: [{lane}] {step.name} failed with exit {result.returncode} "
+            f"gate: [{lane}] {step.name} failed with exit {returncode} "
             f"in {seconds} s; log {log}{self.host_detail(step, started_at)}",
             flush=True,
         )
         tail = log.read_text(errors="replace").splitlines()[-FAILURE_TAIL_LINES:]
         print("\n".join(f"  {line}" for line in tail), flush=True)
         return False
+
+    def run_step_process(
+        self, step: Step, environment: dict[str, str], log: Path, cores: int
+    ) -> int | None:
+        """Run the step in its own process group; None when the gate was cancelled."""
+        with log.open("a") as output:
+            output.write(f"\n==> {step.name} ({cores} cores)\n")
+            output.flush()
+            with self.lock:
+                if self.cancelled.is_set():
+                    return None
+                self.queued[step.name] = round(
+                    time.monotonic() - self.asked.get(step.name, time.monotonic())
+                )
+                process = start_process(
+                    [*self.command, step.name],
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    env=environment,
+                )
+                self.processes[step.name] = process
+                self.launched.add(step.name)
+            returncode = process.wait()
+        with self.lock:
+            del self.processes[step.name]
+            if step.name in self.killed:
+                return None
+            self.completed.add(step.name)
+        return returncode
+
+    def cancel(self, grace: float) -> None:
+        """Stop starting steps, then end every running step's process tree."""
+        with self.lock:
+            self.cancelled.set()
+            running = dict(self.processes)
+            self.killed.update(running)
+        self.budget.cancel()
+        end_process_trees([process.pid for process in running.values()], grace)
+
+    def pending_teardowns(self) -> list[tuple[str, str]]:
+        with self.lock:
+            return [
+                (starter, teardown)
+                for starter, (owner, teardown) in TEARDOWNS.items()
+                if starter in self.launched and owner not in self.completed
+            ]
+
+    def tear_down(self) -> None:
+        log = self.log_directory / "teardown.log"
+        for starter, teardown in self.pending_teardowns():
+            print(f"gate: {starter} ran without its follow-up; running {teardown}", flush=True)
+            with log.open("a") as output:
+                output.write(f"\n==> {teardown}\n")
+                output.flush()
+                result = run_process(
+                    [*self.command, teardown],
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    env=self.environment,
+                    check=False,
+                )
+            if result.returncode != 0:
+                print(
+                    f"gate: {teardown} failed with exit {result.returncode}; log {log}", flush=True
+                )
 
     def host_detail(self, step: Step, started_at: float) -> str:
         if self.sampler is None or is_light(step, self.light):
@@ -1003,13 +1101,24 @@ class Runner:
     def run(self) -> list[str]:
         self.timings_file.write_text("")
         threads = [
-            threading.Thread(target=self.run_lane, args=(lane, steps), name=lane)
+            threading.Thread(target=self.run_lane, args=(lane, steps), name=lane, daemon=True)
             for lane, steps in self.lanes().items()
         ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+        try:
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                while thread.is_alive():
+                    thread.join(CANCEL_POLL_SECONDS)
+        except KeyboardInterrupt:
+            print("gate: interrupted; stopping running steps", flush=True)
+            grace = interrupt_grace(self.environment)
+            self.cancel(grace)
+            for thread in threads:
+                thread.join(grace)
+            raise
+        finally:
+            self.tear_down()
         failures = []
         for lane, steps in self.lanes().items():
             broken = [
@@ -1023,6 +1132,70 @@ class Runner:
             for lane, seconds in self.lane_seconds.items():
                 output.write(f"lane:{lane} {seconds}\n")
         return failures
+
+
+def interrupt_grace(environment: dict[str, str]) -> float:
+    try:
+        return max(0.0, float(environment[INTERRUPT_GRACE_VARIABLE]))
+    except (KeyError, ValueError):
+        return INTERRUPT_GRACE_SECONDS
+
+
+def live_parents() -> dict[int, int]:
+    """Map each live, non-zombie pid to its parent pid."""
+    listing = run_process(
+        ["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True
+    ).stdout
+    parents = {}
+    for line in listing.splitlines():
+        pid, parent, state, *_ = [*line.split(), "", "", ""]
+        if state and not state.startswith("Z"):
+            parents[int(pid)] = int(parent)
+    return parents
+
+
+def tree_of(roots: list[int], parents: dict[int, int]) -> set[int]:
+    tree = {root for root in roots if root in parents}
+    grown = True
+    while grown:
+        children = {pid for pid, parent in parents.items() if parent in tree} - tree
+        tree |= children
+        grown = bool(children)
+    return tree
+
+
+def signal_all(pids: set[int], signum: int) -> None:
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signum)
+
+
+def end_process_trees(roots: list[int], grace: float) -> None:
+    """SIGTERM every process under the roots, then SIGKILL what outlives the grace."""
+    tree = tree_of(roots, live_parents())
+    signal_all(tree, signal.SIGTERM)
+    late = tree_of(list(tree), live_parents()) - tree
+    signal_all(late, signal.SIGTERM)
+    tree |= late
+    deadline = time.monotonic() + grace
+    while tree and time.monotonic() < deadline:
+        time.sleep(CANCEL_POLL_SECONDS)
+        tree &= set(live_parents())
+    signal_all(tree, signal.SIGKILL)
+
+
+def raise_interrupt(_signum: int, _frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def run_interruptible(runner: Runner) -> list[str] | None:
+    """Run the gate and return None after SIGINT or SIGTERM, once the teardown steps ran."""
+    signal.signal(signal.SIGTERM, raise_interrupt)
+    try:
+        return run_sampled(runner)
+    except KeyboardInterrupt:
+        print("gate: interrupted", flush=True)
+        return None
 
 
 def run_sampled(runner: Runner) -> list[str]:
@@ -1435,14 +1608,15 @@ def run_command(arguments: argparse.Namespace) -> int:
         light=light,
         sharing=sharing,
     )
-    failures = run_sampled(runner)
+    failures = run_interruptible(runner)
+    if failures is None:
+        return INTERRUPTED_EXIT
     wall = round(time.monotonic() - started)
     with runner.timings_file.open("a") as output:
         output.write(f"total {wall}\n")
-    lane_steps = {lane: [step.name for step in steps] for lane, steps in runner.lanes().items()}
     report = budget_report(
         runner.timings,
-        lane_steps,
+        {lane: [step.name for step in steps] for lane, steps in runner.lanes().items()},
         runner.lane_seconds,
         wall,
         BudgetLimit(budget_minutes(settings, mode), mode),

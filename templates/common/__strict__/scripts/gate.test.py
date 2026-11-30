@@ -1,9 +1,12 @@
 import importlib.util
+import os
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -12,6 +15,7 @@ spec = importlib.util.spec_from_file_location("gate", SCRIPT)
 gate = importlib.util.module_from_spec(spec)
 sys.modules["gate"] = gate
 spec.loader.exec_module(gate)
+gate_results = sys.modules["gate_results"]
 
 STEPS = gate.parse_steps(
     textwrap.dedent("""
@@ -693,6 +697,247 @@ class WaitsForTests(unittest.TestCase):
         self.assertEqual(runner.budget.reserved, 0)
         runner.record("rust-tests", 5, "passed")
         self.assertEqual(runner.budget.reserved, 8)
+
+
+TEARDOWN_SCRIPT = """\
+if [ "$1" = --list-steps ]; then
+  printf '%s\\n' "$STEPS"; exit 0
+fi
+echo "ran $2" >> "$RAN"
+pause() {
+  sleep "$1" &
+  echo "$$ $!" >> "$RAN.pids"
+  wait "$!"
+}
+case "$2" in
+  android-e2e) pause "${E2E_SECONDS:-0}" ;;
+  long) pause "${LONG_SECONDS:-0}" ;;
+  broken) exit 3 ;;
+esac
+"""
+
+
+class TeardownTests(unittest.TestCase):
+    def gate_process(self, root, steps, environment=None, settings_text="", **options):
+        script = root / "steps.sh"
+        script.write_text(TEARDOWN_SCRIPT)
+        settings = root / "settings.toml"
+        settings.write_text(settings_text)
+        return subprocess.Popen(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {script}",
+                "--settings",
+                str(settings),
+                "--log-dir",
+                str(root / "logs"),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "BAUKIT_GATE_CORES": "4",
+                "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                "BAUKIT_GATE_CACHE": "off",
+                "BAUKIT_GATE_ADMISSION": "off",
+                "STEPS": "\n".join(steps),
+                "RAN": str(root / "ran"),
+                "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS": "2",
+                **(environment or {}),
+            },
+            **options,
+        )
+
+    def ran(self, root):
+        path = root / "ran"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def assert_all_gone(self, pids):
+        assert_all_gone(self, pids)
+
+    def pids(self, root):
+        path = root / "ran.pids"
+        return [int(pid) for pid in path.read_text().split()] if path.exists() else []
+
+    def run_gate(self, steps):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(root, steps)
+            output, _ = process.communicate(timeout=60)
+            return output, self.ran(root)
+
+    def test_boot_with_e2e_blocked_runs_the_stop_once(self):
+        output, ran = self.run_gate(
+            [
+                "broken fast - always -",
+                "android-boot mobile - selected -",
+                "android-e2e mobile android-boot,broken selected -",
+            ]
+        )
+        self.assertIn("ran android-boot", ran)
+        self.assertNotIn("ran android-e2e", ran)
+        self.assertEqual(ran.count("ran android-stop"), 1, output)
+        self.assertIn("android-boot ran without its follow-up; running android-stop", output)
+
+    def test_boot_without_e2e_planned_runs_the_stop(self):
+        _, ran = self.run_gate(["android-boot mobile - selected -"])
+        self.assertEqual(ran, ["ran android-boot", "ran android-stop"])
+
+    def test_e2e_that_ran_stops_itself_and_the_gate_never_stops_again(self):
+        for failing in (False, True):
+            with self.subTest(failing=failing):
+                e2e = "android-e2e mobile android-boot selected -"
+                steps = ["android-boot mobile - selected -", e2e]
+                if failing:
+                    steps = [
+                        "android-boot mobile - selected -",
+                        "broken mobile android-boot selected -",
+                        "android-e2e other android-boot selected -",
+                    ]
+                _, ran = self.run_gate(steps)
+                self.assertIn("ran android-e2e", ran)
+                self.assertEqual(ran.count("ran android-stop"), 0)
+
+    def test_no_stop_when_boot_is_not_planned(self):
+        _, ran = self.run_gate(["android-e2e mobile - selected -"])
+        self.assertEqual(ran, ["ran android-e2e"])
+
+    def test_boot_with_e2e_cached_runs_the_stop(self):
+        step = gate.Step("android-boot", "mobile", (), "selected", frozenset({"android-boot"}))
+        cached = gate.Step(
+            "android-e2e", "mobile", ("android-boot",), "selected", frozenset({"android-e2e"})
+        )
+        entry = gate_results.Entry("android-e2e", "key", "0" * 40, 0.0, 1, "log")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ran = root / "ran"
+            command = ["sh", "-c", f'echo "ran $0" >> {ran}']
+            context = gate.RunContext(
+                command, root, {}, cached=gate.CachedRun(None, {"android-e2e": entry})
+            )
+            runner = gate.Runner(
+                [gate.PlannedStep(step, "full gate"), gate.PlannedStep(cached, "full gate")],
+                context,
+            )
+            self.assertEqual(runner.run(), [])
+            self.assertEqual(ran.read_text().splitlines(), ["ran android-boot", "ran android-stop"])
+
+    def test_sigterm_ends_running_steps_and_stops_the_emulators_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root,
+                [
+                    "android-boot mobile - selected -",
+                    "android-e2e mobile android-boot selected -",
+                    "long other - selected -",
+                    "after other long selected -",
+                ],
+                {"E2E_SECONDS": "60", "LONG_SECONDS": "60", "BAUKIT_GATE_EMULATOR_CORES": "1"},
+            )
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and len(self.pids(root)) < 4:
+                time.sleep(0.05)
+            self.assertEqual(len(self.pids(root)), 4, self.ran(root))
+            signalled = time.monotonic()
+            process.send_signal(signal.SIGTERM)
+            output, _ = process.communicate(timeout=60)
+            self.assertLess(time.monotonic() - signalled, 15, output)
+            self.assertEqual(process.returncode, gate.INTERRUPTED_EXIT, output)
+            self.assertIn("gate: interrupted", output)
+            ran = self.ran(root)
+            self.assertEqual(ran.count("ran android-stop"), 1, output)
+            self.assertNotIn("ran after", ran)
+            self.assert_all_gone(self.pids(root))
+
+    def test_sigterm_while_e2e_waits_stops_once_and_never_starts_e2e(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root,
+                [
+                    "android-boot mobile - selected -",
+                    "android-e2e mobile android-boot selected -",
+                    "long other - selected -",
+                ],
+                {"LONG_SECONDS": "60"},
+                '[quality.waits_for]\nandroid-e2e = ["long"]\n',
+            )
+            lines = []
+            for line in process.stdout:
+                lines.append(line)
+                if "android-e2e waits for long" in line:
+                    break
+            self.assertIn("android-e2e waits for long", "".join(lines))
+            signalled = time.monotonic()
+            process.send_signal(signal.SIGTERM)
+            rest, _ = process.communicate(timeout=60)
+            output = "".join(lines) + rest
+            self.assertLess(time.monotonic() - signalled, 15, output)
+            self.assertEqual(process.returncode, gate.INTERRUPTED_EXIT, output)
+            ran = self.ran(root)
+            self.assertNotIn("ran android-e2e", ran)
+            self.assertEqual(ran.count("ran android-stop"), 1, output)
+            self.assert_all_gone(self.pids(root))
+
+    def test_sigkill_to_the_gate_group_ends_every_step(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root,
+                [
+                    "android-boot mobile - selected -",
+                    "android-e2e mobile android-boot selected -",
+                    "long other - selected -",
+                ],
+                {"E2E_SECONDS": "60", "LONG_SECONDS": "60", "BAUKIT_GATE_EMULATOR_CORES": "1"},
+                start_new_session=True,
+            )
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and len(self.pids(root)) < 4:
+                time.sleep(0.05)
+            self.assertEqual(len(self.pids(root)), 4, self.ran(root))
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate(timeout=10)
+            self.assert_all_gone(self.pids(root))
+
+
+def assert_all_gone(test, pids):
+    """Allow init a moment to reap orphans before calling a pid alive."""
+    deadline = time.monotonic() + 5
+    alive = set(pids)
+    while alive and time.monotonic() < deadline:
+        alive = {pid for pid in alive if running(pid)}
+        time.sleep(0.05)
+    test.assertEqual(alive, set(), "step processes still run")
+
+
+def running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return pid in gate.live_parents()
+
+
+class ProcessTreeTests(unittest.TestCase):
+    def test_end_process_trees_kills_grandchildren_that_ignore_sigterm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pids = Path(directory) / "pids"
+            inner = f"trap '' TERM; sleep 60 & echo $$ $! >> {pids}; wait"
+            shell = subprocess.Popen(["sh", "-c", f'sh -c "{inner}" & wait'])
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not (pids.exists() and pids.read_text()):
+                time.sleep(0.05)
+            started = time.monotonic()
+            gate.end_process_trees([shell.pid], 1)
+            shell.wait(timeout=5)
+            self.assertLess(time.monotonic() - started, 5)
+            assert_all_gone(self, [shell.pid, *(int(pid) for pid in pids.read_text().split())])
 
 
 class RunnerTests(unittest.TestCase):
