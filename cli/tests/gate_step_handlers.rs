@@ -19,6 +19,7 @@ fn strict_options(
         baukit_path: None,
         port_offset: 0,
         quality: QualityProfile::Strict,
+        issued_on: None,
     }
 }
 
