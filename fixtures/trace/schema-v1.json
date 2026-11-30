@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/PatrickKoss/baukit/fixtures/trace/schema-v1.json",
+  "title": "Baukit trace event v1",
+  "description": "One NDJSON line of a trace that TLC checks against a TLA+ model. Keys appear in the order v, model, seq, clock, vc, node, event, args, state; keys inside vc, args and state are sorted by byte value. The line has no whitespace outside strings. JSON Schema cannot express the order; generated-v1.json pins it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "model", "seq", "clock", "node", "event", "args", "state"],
+  "properties": {
+    "v": { "const": 1 },
+    "model": { "$ref": "#/$defs/name" },
+    "seq": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+    "clock": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+    "vc": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9223372036854775807
+      }
+    },
+    "node": { "type": "string", "minLength": 1 },
+    "event": { "$ref": "#/$defs/name" },
+    "args": { "$ref": "#/$defs/map" },
+    "state": { "$ref": "#/$defs/map" }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+    "key": { "type": "string", "pattern": "^[!#-\\[\\]-~]+$" },
+    "map": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": { "$ref": "#/$defs/value" }
+    },
+    "value": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 },
+        { "type": "boolean" },
+        { "type": "array", "items": { "$ref": "#/$defs/value" } },
+        { "$ref": "#/$defs/map" }
+      ]
+    }
+  }
+}

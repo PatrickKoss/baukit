@@ -7,6 +7,8 @@ members = [
   "crates/baukit-data-subject",
   "crates/baukit-egress",
   "crates/baukit-resilience",
+  "crates/baukit-trace",
+  "crates/baukit-trace/consumer-recipe",
   "crates/baukit-events",
   "crates/baukit-erasure",
   "crates/baukit-runtime",

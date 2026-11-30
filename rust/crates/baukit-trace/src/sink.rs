@@ -1,0 +1,251 @@
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::future::Future;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use crate::clock::{LamportClock, SeqCounter};
+use crate::encode::{encode_line, is_name};
+use crate::error::TraceError;
+use crate::record::TraceRecord;
+
+/// Environment variable that names the trace output directory.
+pub const TRACE_DIR_ENV: &str = "BAUKIT_TRACE_DIR";
+
+/// Port for writing trace events.
+///
+/// `emit` never fails for the caller, so instrumented code needs no error
+/// path. The first failure is kept, later events are dropped, and `finish`
+/// returns it so the test fails instead of handing TLC a truncated trace.
+pub trait TraceSink {
+    fn emit(&self, record: TraceRecord) -> impl Future<Output = ()> + Send;
+
+    /// Merges a Lamport timestamp received from another process.
+    fn observe_clock(&self, remote: u64) -> impl Future<Output = ()> + Send;
+
+    /// Returns the first error since the sink was created.
+    fn finish(&self) -> impl Future<Output = Result<(), TraceError>> + Send;
+}
+
+impl<T: TraceSink + Sync> TraceSink for &T {
+    fn emit(&self, record: TraceRecord) -> impl Future<Output = ()> + Send {
+        (**self).emit(record)
+    }
+
+    fn observe_clock(&self, remote: u64) -> impl Future<Output = ()> + Send {
+        (**self).observe_clock(remote)
+    }
+
+    fn finish(&self) -> impl Future<Output = Result<(), TraceError>> + Send {
+        (**self).finish()
+    }
+}
+
+/// Names one traced test run. The file sink writes `<model>/<test>-<seed>.ndjson`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceRun {
+    test: String,
+    seed: u64,
+}
+
+impl TraceRun {
+    /// # Errors
+    /// Returns [`TraceError::InvalidName`] unless `test` is non-empty ASCII
+    /// letters, digits, `_` and `-`.
+    pub fn new(test: &str, seed: u64) -> Result<Self, TraceError> {
+        let valid = !test.is_empty()
+            && test
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !valid {
+            return Err(TraceError::InvalidName {
+                field: "test",
+                value: test.to_owned(),
+            });
+        }
+        Ok(Self {
+            test: test.to_owned(),
+            seed,
+        })
+    }
+
+    #[must_use]
+    pub fn file_path(&self, dir: &Path, model: &str) -> PathBuf {
+        dir.join(model)
+            .join(format!("{}-{}.ndjson", self.test, self.seed))
+    }
+}
+
+/// Drops every event.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoopTraceSink;
+
+impl TraceSink for NoopTraceSink {
+    async fn emit(&self, _record: TraceRecord) {}
+
+    async fn observe_clock(&self, _remote: u64) {}
+
+    async fn finish(&self) -> Result<(), TraceError> {
+        Ok(())
+    }
+}
+
+/// Writes one NDJSON file per model under a directory. Writes are small and
+/// synchronous; the sink is meant for tests, never for production code paths.
+#[derive(Debug)]
+pub struct NdjsonFileSink {
+    dir: PathBuf,
+    run: TraceRun,
+    state: Mutex<FileSinkState>,
+}
+
+#[derive(Debug, Default)]
+struct FileSinkState {
+    clock: LamportClock,
+    files: HashMap<String, OpenTrace>,
+    error: Option<TraceError>,
+}
+
+#[derive(Debug)]
+struct OpenTrace {
+    file: File,
+    seq: SeqCounter,
+}
+
+impl NdjsonFileSink {
+    #[must_use]
+    pub fn new(dir: &Path, run: TraceRun) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            run,
+            state: Mutex::new(FileSinkState::default()),
+        }
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, FileSinkState>, TraceError> {
+        self.state.lock().map_err(|_| TraceError::Poisoned)
+    }
+
+    fn write(&self, state: &mut FileSinkState, record: &TraceRecord) -> Result<(), TraceError> {
+        if !is_name(&record.model) {
+            return Err(TraceError::InvalidName {
+                field: "model",
+                value: record.model.clone(),
+            });
+        }
+        let clock = state.clock.tick()?;
+        let trace = match state.files.entry(record.model.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(OpenTrace {
+                file: create(&self.run.file_path(&self.dir, &record.model))?,
+                seq: SeqCounter::new(),
+            }),
+        };
+        let seq = trace.seq.next_seq()?;
+        let mut line = encode_line(seq, clock, record)?;
+        line.push('\n');
+        trace
+            .file
+            .write_all(line.as_bytes())
+            .map_err(|source| io_error(&self.run.file_path(&self.dir, &record.model), source))
+    }
+
+    fn record_error(state: &mut FileSinkState, error: TraceError) {
+        if state.error.is_none() {
+            state.error = Some(error);
+        }
+    }
+}
+
+fn create(path: &Path) -> Result<File, TraceError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
+    }
+    File::create(path).map_err(|source| io_error(path, source))
+}
+
+fn io_error(path: &Path, source: std::io::Error) -> TraceError {
+    TraceError::Io {
+        path: path.display().to_string(),
+        source,
+    }
+}
+
+impl TraceSink for NdjsonFileSink {
+    async fn emit(&self, record: TraceRecord) {
+        let Ok(mut state) = self.lock() else { return };
+        if state.error.is_some() {
+            return;
+        }
+        if let Err(error) = self.write(&mut state, &record) {
+            Self::record_error(&mut state, error);
+        }
+    }
+
+    async fn observe_clock(&self, remote: u64) {
+        let Ok(mut state) = self.lock() else { return };
+        if let Err(error) = state.clock.observe(remote) {
+            Self::record_error(&mut state, error);
+        }
+    }
+
+    async fn finish(&self) -> Result<(), TraceError> {
+        let mut state = self.lock()?;
+        state.error.take().map_or(Ok(()), Err)
+    }
+}
+
+/// The sink a test picked at runtime. The default drops every event.
+#[derive(Debug)]
+pub enum SelectedTraceSink {
+    Noop(NoopTraceSink),
+    File(NdjsonFileSink),
+}
+
+impl Default for SelectedTraceSink {
+    fn default() -> Self {
+        Self::Noop(NoopTraceSink)
+    }
+}
+
+impl SelectedTraceSink {
+    /// A file sink under `BAUKIT_TRACE_DIR` when it is set and not empty, else a no-op sink.
+    #[must_use]
+    pub fn from_env(run: TraceRun) -> Self {
+        Self::from_dir(std::env::var_os(TRACE_DIR_ENV).as_deref(), run)
+    }
+
+    /// A file sink under `dir` when it is given and not empty, else a no-op sink.
+    #[must_use]
+    pub fn from_dir(dir: Option<&OsStr>, run: TraceRun) -> Self {
+        match dir {
+            Some(dir) if !dir.is_empty() => Self::File(NdjsonFileSink::new(Path::new(dir), run)),
+            _ => Self::Noop(NoopTraceSink),
+        }
+    }
+}
+
+impl TraceSink for SelectedTraceSink {
+    async fn emit(&self, record: TraceRecord) {
+        match self {
+            Self::Noop(sink) => sink.emit(record).await,
+            Self::File(sink) => sink.emit(record).await,
+        }
+    }
+
+    async fn observe_clock(&self, remote: u64) {
+        match self {
+            Self::Noop(sink) => sink.observe_clock(remote).await,
+            Self::File(sink) => sink.observe_clock(remote).await,
+        }
+    }
+
+    async fn finish(&self) -> Result<(), TraceError> {
+        match self {
+            Self::Noop(sink) => sink.finish().await,
+            Self::File(sink) => sink.finish().await,
+        }
+    }
+}

@@ -155,7 +155,7 @@ Crates must go up in dependency order, because each one's internal
 `version = "=X.Y.Z"` requirements must already resolve on the registry:
 
 ```text
-baukit-core, baukit-events, baukit-openapi, baukit-sync, baukit-config,
+baukit-core, baukit-events, baukit-openapi, baukit-sync, baukit-trace, baukit-config,
 baukit-runtime, baukit-telemetry, baukit-credential-vault, baukit-resilience,
 baukit-http, baukit-egress, baukit-jobs, baukit-ops, baukit-auth, baukit-erasure,
 baukit-data-subject, baukit-integrations,
