@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+## 0.35.0
+
 - The envelope schema accepts an optional `traceparent` and rejects one that is not a W3C version 00 traceparent.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.35.0 train.
 
 ## 0.34.1
 

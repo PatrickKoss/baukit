@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-01
+
 - The Traefik Service sets `externalTrafficPolicy: Local`. With `Cluster`, ServiceLB and kube-proxy SNATed every connection to a pod or node address, so Traefik's limit middlewares and every product's IP rate limit (`trusted_proxy_hops: 1`) put all clients of a node in one bucket. `ports.web` and `ports.websecure` now state `forwardedHeaders.trustedIPs: []`, so a client-sent `X-Forwarded-For` never reaches a backend. e2e `traefik-edge` gains step `client-ip-preserved`: two containers on the k3d network call the LoadBalancer address, and whoami must see each one's own address. The Traefik README documents the PROXY protocol setup an overlay needs in front of a managed load balancer (F-52).
 
 ## [0.34.1] - 2026-11-29

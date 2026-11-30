@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-01
+
 - Breaking: `topologySpread.enabled`, `topologySpread.topologyKey` and `*.podDisruptionBudget.enabled` are gone. A replicated process (more than one replica, or the API HPA with `maxReplicas > 1`) always gets a PodDisruptionBudget and a `kubernetes.io/hostname` spread; one replica gets neither. Budgets set `unhealthyPodEvictionPolicy: AlwaysAllow`, and a `minAvailable` at or above the replica count or a `maxUnavailable` of zero fails rendering.
 - Breaking: CPU limits are gone, memory limits equal memory requests (API, worker, Jobs 128Mi; web and Redis 64Mi), and every container requests and limits `ephemeral-storage`. The schema rejects `limits.cpu` and requires memory and `ephemeral-storage` in both maps.
 - Every `emptyDir` has a `sizeLimit` (`tmpVolume.sizeLimit`, `web.cacheSizeLimit`, `redis.emptyDirSizeLimit`); an `emptyDir` in `*.volumes` without one fails rendering.

@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-01
+
 - Breaking: add `migrations/0009_baukit_jobs_trace_context.sql` and `POSTGRES_MIGRATION_0009_SQL`, which add the nullable `job_outbox.trace_context` column. `NewJob::new` captures the current `traceparent`, `tracestate` and request id into the new `NewJob::trace_context` field, and `Job` gains `trace_context`. The runner runs each attempt in a new root span named `job {kind}` that links to the captured context and puts `request_id` back in scope.
 
 ## [0.34.1] - 2026-11-29

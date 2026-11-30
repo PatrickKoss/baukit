@@ -4,6 +4,8 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-01
+
 ## [0.34.1] - 2026-11-29
 
 ## [0.34.0] - 2026-11-29
