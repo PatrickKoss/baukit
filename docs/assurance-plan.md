@@ -554,6 +554,17 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   and on, clippy clean, version coherence (23 crates), regenerated vectors unchanged. Carried to
   TV-E2: the sink stamps `seq` itself, so a Postgres `nextval` sequence needs a new entry point.
   Carried to TV-5: add the `[workspace.dependencies]` entry with baukit-jobs.
+- 2026-11-30 D6 decided by the user: no third-party code or binaries copied into baukit or hosted by
+  us. Sent to the tla agent.
+- 2026-11-30 Merged CP-3 (sbom). Rechecked: `scripts/sbom.sh` writes three CycloneDX SBOMs and an
+  OpenVEX document in about 1 s, the VEX tests pass, and the template attest path reuses the existing
+  key and verify flags. Accepted advisories get `affected` with an action statement, never
+  `not_affected`. Not proven until the first real run: the `gh release upload` step in baukit's
+  release and the template's GHCR attest.
+- 2026-11-30 CP-5 (cvd) sent back. The default `Policy` URL points at nothing, `Canonical` must name
+  every origin that serves the file (the API serves it too), every commit must compile, and the web
+  build must prove the static copy. The deadline table matches CRA Art. 14 and 71(2), GDPR Art. 33 and
+  34, and BSIG section 32.
 
 ## Sources
 
