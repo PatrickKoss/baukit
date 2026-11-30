@@ -479,7 +479,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] KL-4 gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
 - [~] KY-0 (ky) spike: CEL `resource.List` over sibling resources in `kyverno apply`
 - [~] KY-1 (ky) `baukit-app` chart passes the new policies with every values profile
-- [~] TV-0 (tla) tla2tools 1.8.0 and CommunityModules pins, EWD998 smoke test
+- [~] TV-0 (tla) tla2tools 1.7.4 per D7, self-written smoke test
 - [x] TV-1 trace event schema v1 and vectors
 - [x] TV-2 crate `baukit-trace`
 - [~] TV-3 (tla) `models/lib/BaukitTrace.tla`, JobLease trace spec
