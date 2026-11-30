@@ -92,6 +92,19 @@ kyverno test deploy/platform/kyverno-policies/tests/
 Expected `skip` results do not bite: the CLI reports an excluded resource as matching any
 expectation. The pass and fail rows do.
 
+## Cross-resource rules offline
+
+`kyverno apply` (CLI 1.20.0) does not let CEL `resource.List` see objects passed with
+`--resource`. A `ValidatingPolicy` that lists PodDisruptionBudgets errors with
+`poddisruptionbudgets.policy resource not found` on every Deployment in the run. Passing the same
+render again in a `--context-file` (a `cli.kyverno.io/v1alpha1` `Context`) makes the list work: the
+Deployment with a matching PDB passes and the one without fails. A rule that pairs two objects
+from one render, such as a PDB for a replicated workload, therefore needs the render in the
+context file, as `run_cluster_policies.py` already does for Ingresses.
+`../lint/ci-policies/test_resource_list_siblings.py` pins both answers with the policy and
+resources in `../lint/ci-policies/resource-list-siblings/`, so a CLI upgrade that changes either
+fails `platform-validate`.
+
 `verify-baukit-images` checks signatures against the public key in the ConfigMap
 `kyverno/baukit-image-signing-key` (key `cosign.pub`), which the cluster overlay owns like the
 registry allowlist. Signatures are key-based cosign bundles without a Rekor entry. Kyverno pulls them
