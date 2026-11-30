@@ -28,7 +28,7 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-baukit-telemetry = { workspace = true, features = ["test-support"] }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 metrics-exporter-prometheus.workspace = true
 metrics-util.workspace = true
 rcgen = { version = "0.14.7", default-features = false, features = ["aws_lc_rs", "pem"] }

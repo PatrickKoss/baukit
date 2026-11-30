@@ -36,7 +36,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-baukit-telemetry = { workspace = true, features = ["test-support"] }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 metrics-exporter-prometheus.workspace = true
 metrics-util.workspace = true
