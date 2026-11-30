@@ -119,8 +119,9 @@ metadata.
 
 `.github/workflows/release.yml` runs `scripts/release.sh` on every push to `main` outside
 `deploy/gitops/`. It builds the `api`, `migrate`{% if context.worker %} and `worker`{% endif %} images, pushes
-`{{ context.gitops.registry }}/{{ context.app_name }}-<process>:<sha12>`, signs each by digest with cosign and
-commits the `<sha12>@sha256:<digest>` pins to `testing/release.yaml`.
+`{{ context.gitops.registry }}/{{ context.app_name }}-<process>:<sha12>`, signs each by digest with cosign,
+attests a CycloneDX SBOM and an OpenVEX document of the accepted advisories onto each digest with
+`cosign attest`, and commits the `<sha12>@sha256:<digest>` pins to `testing/release.yaml`.
 {% if context.gitops.lab_registry %}With `lab_registry` set in `[gitops]`, the release then copies each image and its signature by digest with `cosign copy` to
 `{{ context.gitops.lab_registry }}/{{ context.app_name }}-<process>:<sha12>`. The digest does not change, so
 the pins and signatures hold in both registries. Both overlays pull from the lab registry, so they

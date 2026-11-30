@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds, pushes and signs the backend images for HEAD, then pins them in deploy/gitops/testing.
+# Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM and an OpenVEX
+# document onto each digest, then pins them in deploy/gitops/testing.
 # Usage: scripts/release.sh [--dry-run]
 # A dry run builds and pushes nothing, invents digests and keeps the pin commit local.
 set -euo pipefail
@@ -20,10 +21,11 @@ release_file=deploy/gitops/testing/release.yaml
 source "$repo_root/scripts/image-signing.sh"
 # shellcheck source=scripts/gitops-git.sh
 source "$repo_root/scripts/gitops-git.sh"
-trap gitops_cleanup_key EXIT
+attestations=$(mktemp -d)
+trap 'gitops_cleanup_key; rm -rf "$attestations"' EXIT
 
 required=(git python3)
-[[ $dry_run == true ]] || required+=(cosign docker)
+[[ $dry_run == true ]] || required+=(cosign docker trivy)
 for command_name in "${required[@]}"; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'required command not found: %s\n' "$command_name" >&2
@@ -60,12 +62,13 @@ for process in "${processes[@]}"; do
     --file "$repo_root/backend/Dockerfile" --target "$process" \
     --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
     --tag "$image" --push "$repo_root"
-{% if context.gitops.lab_registry %}  pin=$(sign_image "$image")
-  # cosign copy keeps the digest, so the signature and the pin stay valid in the lab registry.
+  pin=$(sign_image "$image")
+  attest_image "${image%:*}@${pin#*@}" "$attestations"
+{% if context.gitops.lab_registry %}  # cosign copy keeps the digest, so the signature and the pin stay valid in the lab registry.
   run cosign copy --force "${image%:*}@${pin#*@}" "${lab_registry}/${app}-${process}:${tag}" >&2
   verify_image "${lab_registry}/${app}-${process}@${pin#*@}"
   pins+=("${process}=${pin}")
-{% else %}  pins+=("${process}=$(sign_image "$image")")
+{% else %}  pins+=("${process}=${pin}")
 {% endif %}done
 
 python3 "$repo_root/scripts/gitops-pins.py" set "$repo_root/$release_file" "${pins[@]}"
