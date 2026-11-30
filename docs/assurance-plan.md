@@ -1,0 +1,578 @@
+# Assurance plan: trace validation, operability, compliance, policy hardening
+
+Status: proposed, 2026-11-30. Base: `main` at `50b556e7` (v0.34.1).
+
+This plan has five workstreams. Each ends in a `baukit check` rule, a gate step or a template change, so
+the 13 products get it by bumping baukit rather than by copying files.
+
+| ID | Workstream | Ends in |
+|---|---|---|
+| TV | TLA+ trace validation: the code emits traces, TLC checks them against the models | gate step `model-traces`, `baukit models` CLI, product `models/` scaffold |
+| OB | Operability contract: logs, metrics and traces at fixed places, enforced | `baukit check` rule `operability`, `baukit-test` conformance helpers, runtime fixes in crates |
+| CP | Compliance baseline: control catalog, evidence, missing controls | `compliance/` catalog, `baukit evidence`, new crate `baukit-audit`, templates |
+| KY | Kyverno hardening: more security and reliability policies | policies in `deploy/platform/kyverno-policies/`, chart fixes |
+| KL | Kyverno evaluated locally before anything deploys | `make policies`, mise task `policies`, gate step `kyverno-policies`, `baukit policy check` |
+
+Decisions D1 to D5 were taken on 2026-11-30 and are folded into the tasks. The order I recommend is KL,
+then TV-1 to TV-4 and OB-1 to OB-3 in parallel, then KY, then CP. KL is
+small and makes KY cheap to iterate. CP is the largest, and its first slice (SBOM, CVD, incident timers)
+has a legal deadline that already passed, so it starts early even though most of it comes last.
+
+## What exists today
+
+I read the repo before planning. These facts shape the tasks below.
+
+- `models/` has eight TLA+ models (M-01 to M-08). `models/check.sh` runs TLC on `<Name>.cfg` (must pass)
+  and `<Name>*_current.cfg` (must report a violation). Each model is paired with a random state-machine
+  test that drives the real code with the same actions, for example
+  `rust/crates/baukit-jobs/tests/postgres_state_machine.rs` (P-10, JobLease). Nothing connects a run of
+  that test to the model. The pairing is a README table.
+- `deploy/tools.toml` pins `tla2tools` 1.7.4. That release lacks the depth-first state queue
+  (`StateDeque`) that trace validation uses to stay fast. It ships only on the 1.8.0 line, which is still
+  a pre-release.
+- None of the 13 products (`bauvisite`, `eigenruhe`, `hebkit`, `heldengang`, `kassensturz`,
+  `laufbefund`, `leitbild`, `lesezeichen`, `pruefstand`, `redemut`, `schlauzug`, `schluesselbund`,
+  `tiefgang`) has a `models/` directory.
+- `docs/platform/telemetry-spec.md` and ADR 0029 fix metric names, log fields and trace propagation.
+  `baukit-http` sets `x-request-id`, extracts `traceparent` and records HTTP metrics. Instrumentation
+  outside HTTP is uneven:
+
+  | Crate | spans | log calls | metric calls | trace context carried |
+  |---|---|---|---|---|
+  | `baukit-jobs` | 0 | 13 | 18 | no, `job_outbox` has no trace column |
+  | `baukit-egress` | 3 | 4 | 8 | span yes, outbound `traceparent` not injected |
+  | `baukit-suite` | 0 | 14 | 12 | no |
+  | `baukit-events` | 0 | 0 | 0 | envelope has no trace field |
+  | `baukit-sync` | 0 | 0 | 0 | no |
+  | `baukit-erasure` | 0 | 5 | 0 | no |
+  | `baukit-data-subject`, `-credential-vault`, `-integrations`, `-resilience` | 0 | 0 | 0 | no |
+
+  A request that enqueues a job therefore loses its trace at the outbox, and a third-party call made
+  from that job starts a new trace at the provider.
+- The TypeScript side has no client telemetry. `@baukit/api-runtime` accepts a `traceparentProvider`,
+  and no template wires one. Web and mobile templates capture no unhandled errors.
+- `baukit check` (ADR 0013) already runs ast-grep rules from `lint/ast-grep/rules/`. It is the place for
+  the operability linter.
+- Kyverno 1.20 CEL policies live in `deploy/platform/kyverno-policies/`: 24 `ValidatingPolicy`, one
+  `ImageValidatingPolicy` and one `GeneratingPolicy`, each with a `kyverno test` suite. The upstream PSS
+  `restricted` chart runs in Audit. `deploy/tools.toml` pins the kyverno CLI 1.20.0 and chainsaw 0.2.15.
+- Offline evaluation exists but is buried. `deploy/platform/validate.sh` calls
+  `lint/ci-policies/run_cluster_policies.py` after rendering every base and overlay, so the only way to
+  check a policy change is the whole `platform-validate` step. `mise.toml` has no `[tasks]`.
+- Products render `baukit-app` from a baukit checkout (`BAUKIT_ROOT`) with their `deploy/values.yaml`.
+  No product runs Kyverno against its own values.
+- Compliance building blocks present: owner-scoped SQL rules, `baukit-erasure`, `baukit-data-subject`,
+  consent gating in `@baukit/analytics-core`, cosign-signed images, PSA `restricted`, a Postgres restore
+  test with a staleness alert, `docs/threat-model.md`. Absent: SBOM, VEX, `security.txt` and a CVD
+  policy, build provenance, a tamper-evident audit log, Global Privacy Control, iOS privacy manifests,
+  a control catalog.
+
+## TV: TLA+ trace validation
+
+### How the bridge works
+
+A model says what the protocol may do. Trace validation checks that one run of the real code is one of
+those behaviors. The code writes one NDJSON line per protocol step: the event name, its arguments and
+the part of the state it can observe. A small trace spec per model reads that file and, at each line,
+requires the matching model action to fire with the logged values. Variables the log omits stay
+nondeterministic, so TLC searches for any model state that fits. If no behavior matches the whole file,
+TLC reports the first line it could not explain. That line is either a code bug or a place where the
+model no longer describes the code. Either one is a finding.
+
+This is the technique from Cirstea, Kuppe, Loillier and Merz (2024), used on etcd raft and on Microsoft
+CCF. Their experience gives three rules this plan follows. Log state, not only event names: the paper's
+2PC case went from 91 states to a timeout when the log carried events alone. Log at the point where the
+effect becomes visible, usually the transaction commit. Expect the trace spec to cost more than the
+logging. CCF spent about a day on logging and two engineer-months on the trace spec, so start with the
+smallest model.
+
+Baukit has an advantage CCF lacked. The paired state-machine tests already drive the real Postgres
+stores with the model's actions and fixed seeds. They become the trace producers, so there is no new
+scenario driver to write.
+
+### Tasks
+
+| ID | Task | Files | Done when |
+|---|---|---|---|
+| TV-0 | Toolchain. Pin a tla2tools 1.8.0 build by sha256 (decision D1: a dated exception to the newest-stable rule, recorded in the `deploy/tools.toml` comment, to be replaced by the 1.8.0 release when it ships). It brings the depth-first queue (`-Dtlc2.tool.queue.IStateQueue=StateDeque`) that keeps trace checks fast. Pin `CommunityModules-deps.jar` (Json, IOUtils, VectorClocks) to a dated release. Run the tracevalidation `TraceSpec` template and the tlaplus/Examples `EWD998ChanTrace` as the smoke test. The eight existing models must keep their verdicts on 1.8.0. | `deploy/tools.toml`, `models/README.md` | EWD998 trace accepted and its mutated copy rejected by the pinned jars; `make models` unchanged |
+| TV-1 | Trace event schema v1, one JSON object per line: `{"v":1,"model":"JobLease","seq":n,"clock":c,"node":"w1/s2","event":"Claim","args":{...},"state":{...}}`. `clock` is a Lamport clock; cross-process tests add `vc` (vector clock) for the `VectorClocks` module. Commit vectors that both emitters must reproduce byte for byte. | `fixtures/trace/schema-v1.json`, `fixtures/trace/generated-v1.json`, `scripts/vector-generators.toml` | `make vectors-check` covers the trace vectors |
+| TV-2 | Rust emitter. New crate `baukit-trace` with a `TraceSink` port, an NDJSON file adapter and a no-op adapter, chosen by an enum (`SelectedTraceSink`) per the dispatch rules. A `trace_event!` macro compiles to nothing unless the crate feature `trace-validation` is on, so production builds carry no cost. The test sets `BAUKIT_TRACE_DIR`; the sink writes `<dir>/<model>/<test>-<seed>.ndjson`. | `rust/crates/baukit-trace/` | unit tests against the TV-1 vectors; `cargo tree -e features` shows the feature off in the generated backend |
+| TV-3 | Shared TLA+ module `models/lib/BaukitTrace.tla`, adapted from `tracevalidation/templates/TraceSpec.tla`. It reads `IOEnv.TRACE` with `ndJsonDeserialize`, keeps a line cursor `l`, and defines `IsEvent(e)`, `TraceView == <<vars, l>>` and `TraceAccepted`. Each model gets `<Name>Trace.tla` (extends the model and the library, maps each event to its action) and `<Name>Trace.cfg` (`POSTCONDITION TraceAccepted`, `VIEW TraceView`, `CHECK_DEADLOCK FALSE`). | `models/lib/`, `models/<Name>/` | JobLease trace spec accepts a hand-written trace and rejects a trace with a completion by a stale attempt |
+| TV-4 | Runner. `models/trace-check.sh` runs one TLC per trace file, `-workers 1`, files in parallel through `xargs -P`, with a per-file time budget. On failure it prints the first unmatched line and reruns with `-dumpTrace json` for the counterexample. Naming mirrors `_current.cfg`: `models/<Name>/traces/*.ndjson` must be accepted, `traces/*_rejected.ndjson` must be rejected, which proves the trace spec can fail. | `models/trace-check.sh`, `models/README.md` | the golden accepted and rejected traces give the expected verdicts |
+| TV-5 | JobLease end to end. Add `trace_event!` at the commit of claim, complete, fail, cancel, expire and sweep in `baukit-jobs` store code, plus the lease state each event can see (status, attempt, locked_by, locked_until). P-10 runs with the feature on and writes its eight seeds. | `rust/crates/baukit-jobs/src/store/`, `tests/postgres_state_machine.rs`, `models/JobLease/` | all eight seeds validate; reverting the F-05 fix makes a trace rejected |
+| TV-6 | Gate step `model-traces`. It runs the paired tests with `--features trace-validation -- --include-ignored`, then `trace-check.sh` on the fresh traces and the golden ones. `scripts/ci-gate.toml` maps it to the same paths as `models`. Budget under 5 minutes. | `scripts/ci-gate.sh`, `scripts/ci-gate.toml`, `.github/workflows/ci.yml`, `Makefile` (`make model-traces`) | step green locally and in CI; `--plan` selects it for a `baukit-jobs` change |
+| TV-7 | Remaining Rust models in order of test readiness: SyncPull (P-11), ErasureSaga (P-14), MembershipCache (P-15), BffSessionFamily (C-07), SuiteLink and SuiteInbox. Each needs its trace spec, emission points and seeds. ErasureSaga and SuiteInbox span processes, so they use vector clocks and `CausalOrder`. | per model | each model's README maps every event to an action and names the emission point |
+| TV-8 | TypeScript emitter `@baukit/trace-validation` (dev dependency only) with the same schema, checked against the TV-1 vectors. First user: ClientAccountSwitch (M-07) through its vitest state-machine test (C-02). | `typescript/packages/trace-validation/` | C-02 traces validate in `model-traces` |
+| TV-9 | Drift rule in `baukit check`: a model with a `<Name>Trace.tla` must have a test that writes traces for it, and every event name in the trace spec must appear in a `trace_event!` call. A renamed event in code then fails the check before TLC runs. | `cli/src/check/models.rs` | `cli/tests/check_models.rs` covers the missing test and the orphan event |
+| TV-10 | Reverse direction, optional. `tlc -simulate` writes random model behaviors; a Rust driver replays them against the real store and compares state after each step. This finds code paths the random test never picks. Use quint-connect's `switch!` driver design as the reference, not as a dependency. Do not adopt `tla-connect` (0.0.4, five stars). | `rust/crates/baukit-jobs/tests/` | one model replays 1,000 simulated behaviors |
+
+### Local end-to-end proof
+
+The tasks above validate traces from one test process talking to Postgres. That proves the store code
+matches the model. It does not prove the deployed system does, where an API process enqueues, several
+worker processes race for leases, a container dies mid-job and a suite peer delivers events. The second
+level runs the existing e2e suites with a trace-enabled build and validates what every process wrote.
+All of it runs on the workstation with Docker and the pinned TLC jar, and the gate runs it like any other
+step. Nothing needs a hosted service.
+
+Existing suites to reuse:
+
+- Product e2e suites (`e2e/docker-compose.e2e.yml` plus Playwright in `eigenruhe`, `tiefgang`,
+  `lesezeichen` and others): api, worker, migrate, Postgres, Redis, Keycloak and the web app. `eigenruhe`
+  and `tiefgang` also run a suite peer. These exercise JobLease, SyncPull, BffSessionFamily, SuiteLink,
+  SuiteInbox, ErasureSaga (account deletion flows) and ClientAccountSwitch (in the browser).
+- Baukit's `make platform-fixture-gate` and `make mcp-fixture-gate`, which boot generated backends with
+  web clients, real Keycloak and the daily worker purge.
+- `make platform-e2e` suites `postgres-failover`, `node-drain` and `api-disruption`. Today they run
+  against an nginx echo, not a baukit backend.
+
+| ID | Task | Done when |
+|---|---|---|
+| TV-E1 | Trace-enabled images. The backend Dockerfile takes a build argument that turns on `trace-validation`. The e2e compose file builds api and worker with it and mounts a shared `traces` volume at `BAUKIT_TRACE_DIR`. Release images never carry it: the process refuses to start with the feature on when `deployment.environment.name` is `staging` or `production`, and `baukit check` fails a release Dockerfile that sets the argument. | e2e images write traces; a production-environment start with the feature fails |
+| TV-E2 | Ordering across processes. Events that commit in Postgres take their sequence number from `nextval('baukit_trace_seq')` inside the same statement that holds the row lock, so conflicting events are ordered the way Postgres serialized them. Events outside the database (browser, suite delivery over HTTP) carry a Lamport clock in a `tracestate` entry and in the job row's `trace_context` (OB-1), and the receiver advances its clock. Each line records both. | a two-worker test produces a merged trace TLC accepts |
+| TV-E3 | Merge and split. `baukit models trace --collect <dir>` merges every process's file, orders by sequence and clock, and splits by model and entity (one file per job id for JobLease, per account for ErasureSaga, per device pair for ClientAccountSwitch). Short files keep TLC fast; etcd reports non-linear slowdown past about 3000 events per file. | a full e2e run validates in under 2 minutes |
+| TV-E4 | Product e2e hook. Playwright `global-teardown.ts` calls `baukit models trace --collect` after the suite. A failed trace fails the e2e run and prints the first unmatched line with its model action. | one product e2e run validates JobLease, BffSessionFamily and SyncPull traces |
+| TV-E5 | Fault scenarios. Add e2e cases that create the interleavings the models care about: `docker compose kill worker` while a job holds a lease (expiry and sweep), two workers on one queue, Postgres restart mid-sync, a suite peer that goes away during delivery, account deletion while a second device syncs. | each scenario's trace validates, and each `_current.cfg` bug, reverted into the code, is caught by its scenario |
+| TV-E6 | Baukit-side e2e. `platform-fixture-gate` runs its generated backends with the trace build and validates after the run. `platform-e2e` gets a generated fixture backend in place of the echo for `postgres-failover` and `node-drain`; the traces come out of the pods through a PVC, after which the cluster is deleted as today. This proves the protocols across a real CNPG failover. | `platform-e2e` validates JobLease and SyncPull traces across a failover |
+
+### Products
+
+Products get validated traces for the baukit crates they use (jobs, sync, erasure, suite) without doing
+anything, because baukit's gate already checks those protocols. Product work is only for protocols the
+product adds itself.
+
+1. `baukit new` and `baukit upgrade` create `models/README.md` with the naming convention and the
+   empty mapping table. The TLA+ library `BaukitTrace.tla` is not copied. The CLI embeds it, like the
+   templates.
+2. New subcommands `baukit models check` and `baukit models trace` replace copies of `check.sh` and
+   `trace-check.sh`. They install the pinned jars by sha256 into `.tools/`, using the `deploy/tools.toml`
+   schema, so a baukit bump also bumps TLC.
+3. The product gate gets a `models` step that does nothing until `models/` holds a model. The product's
+   e2e step validates traces after every run (TV-E4), which covers the baukit protocols from day one.
+4. Each product lists candidate protocols in its threat model: any flow that spans transactions,
+   processes or devices and retries. Typical ones are purchase reconciliation with RevenueCat, webhook
+   handling with retries, multi-device sync conflict rules and suite delivery handlers.
+5. A new agent skill `baukit-model` explains how to write a model, its `_current.cfg`, its trace spec and
+   its emission points, using JobLease as the worked example.
+
+## OB: operability contract and linter
+
+### Where instrumentation is required
+
+The aim is one debugging path for every incident. Start from an alert or a user report with a request
+id, find the trace, follow it through every process and dependency, and read the structured log lines
+on each span. These are the places where that path breaks today or can break later.
+
+| Place | Logs | Metrics | Traces | Enforced by |
+|---|---|---|---|---|
+| HTTP and MCP entry points | one access line per request with `request_id`, `trace_id`, route template, status, latency; one error line per 5xx with the error chain | spec 2.1 and 2.6 | server span `{METHOD} {route}`, `traceparent` extracted | `baukit-http` middleware (exists); OB-6 conformance test proves it per route |
+| MCP tools | one line per tool call with tool name and outcome | `mcp_tool_calls_total{tool,outcome}`, `mcp_tool_duration_seconds{tool}` (new) | span per tool call | `baukit-mcp` (OB-2) |
+| Use cases (services layer) | none by default, errors are logged once at the boundary | product metrics where the domain needs them | one span per public service method | ast-grep rule OB-L3 |
+| Outbound adapters (Postgres, Redis, object storage) | error line with the operation name | `db_*` exists; add `redis_command_duration_seconds{command}` | span per port method, `db.operation.name` attribute | ast-grep rule OB-L2 |
+| Outbound HTTP (IdP, providers, push, suite peers) | error line with destination and outcome | spec 2.9 (exists) | client span plus injected `traceparent` | `baukit-egress` (OB-1 adds injection) |
+| Job enqueue | none | `worker_jobs_enqueued_total{job_kind}` (new) | the enqueuing span's context stored with the row | `baukit-jobs` (OB-1) |
+| Job run and recurring jobs | start and end lines with `job_kind`, `job_id`, attempt, outcome | spec 2.4 (exists) | span `job {kind}` linked to the enqueuing trace | `baukit-jobs` (OB-1) |
+| Events, outbox, suite delivery | delivery outcome lines | spec 2.11 (exists) | `traceparent` in the event envelope, consumer span linked | `baukit-events`, `baukit-suite` (OB-1) |
+| Spawned tasks | inherited | none | the spawning span carried into the task | ast-grep rule OB-L4 |
+| Background loops | heartbeat line on failure | `<product>_loop_last_success_timestamp_seconds{loop}` | span per iteration | ast-grep rule OB-L5 |
+| Sync push and pull | conflict and rejection lines | `sync_pull_rows_total`, `sync_push_mutations_total{outcome}`, `sync_conflicts_total{table}` (new) | span per push and pull | `baukit-sync` (OB-2) |
+| Auth and admission decisions | denial lines with reason code, never the token | `auth_decisions_total{outcome,reason}` (new), rate limit metrics (exist) | span attributes `enduser.authenticated` and decision | `baukit-auth` (OB-2) |
+| Erasure and data subject requests | step lines with request id and table | `erasure_steps_total{step,outcome}`, `data_subject_requests_total{kind,outcome}` (new) | span per saga step | `baukit-erasure`, `baukit-data-subject` (OB-2); feeds the audit log (CP-4) |
+| Credential vault | access lines with record kind, never the value | `credential_vault_operations_total{op,outcome}` (new) | span per operation | `baukit-credential-vault` (OB-2) |
+| Startup, config, shutdown | effective config with secrets redacted, listener addresses, drain start and end | `build_info` (exists), `process_start_time_seconds` (exists) | flush on shutdown (exists) | `baukit-runtime` (OB-2) |
+| Readiness per dependency | failed check with dependency name | `readiness_check_status{check}` (new) | none | `baukit-ops` (OB-2); `baukit doctor` checks that every manifest dependency has a check |
+| Web and mobile clients | unhandled errors, failed API calls with `request_id` from the response | API call outcome per route template, Web Vitals, sync queue depth, offline seconds | `traceparent` on every API call, client span for the call | OB-4, OB-5, ESLint rules OB-L8 and OB-L9 |
+
+### Runtime tasks
+
+These make the right thing automatic. A product that uses the baukit boundary types gets the
+instrumentation without writing it.
+
+| ID | Task | Done when |
+|---|---|---|
+| OB-1 | Trace context across async boundaries. Migration adds `trace_context JSONB` to `job_outbox` (with `traceparent`, `tracestate`, `request_id`); `NewJob` captures the current context; the runner opens `job {kind}` with a span link to it and puts `request_id` back into scope. `baukit-events` envelope gets an optional `traceparent`; `baukit-suite` sets it on delivery and links it on ingest. `baukit-egress` injects `traceparent` with the global propagator. | a conformance test sees one trace id from HTTP request through job run to the outbound call (OB-6) |
+| OB-2 | Fill the empty crates: spans and the new metrics in the table above for `baukit-sync`, `-erasure`, `-data-subject`, `-credential-vault`, `-auth`, `-mcp`, `-ops`, `-runtime`. Add each metric to section 2 of the telemetry spec and to `SPEC_METRICS`. | `check-metric-names.py` passes; each crate has a test asserting its metric families exist |
+| OB-3 | Debug controls on the operations listener: `PUT /ops/log-level` (reload the `tracing` filter, revert after a TTL), histogram exemplars carrying `trace_id`, and Grafana data links from Loki `trace_id` to traces. The ops listener stays `ClusterIP` and authenticated as today. | an e2e test raises the level for one target and sees it revert |
+| OB-4 | `@baukit/telemetry-web` and `@baukit/telemetry-native`. They capture unhandled errors (`error`, `unhandledrejection`, a root React error boundary, `ErrorUtils` on React Native), wire `traceparentProvider` into `api-runtime`, and send OTLP over HTTP to a relay route on the API. The relay sits behind the rate limiter, caps payload size and strips anything outside an attribute allowlist. Nothing is written to device storage. Payloads follow the level split below. | template web and mobile apps report a thrown error that arrives in Loki with `trace_id`; a test proves the default level sends only the allowlisted attributes |
+| OB-5 | Wire OB-4 into the web and mobile templates and the generated fixture. | all fixture flavors green |
+
+### What each log level may carry
+
+Logging too much is a liability under GDPR and TDDDG section 25. Every field has a minimum level, and
+anything that could carry personal data or details read from the user's device sits at `debug` or
+lower. Production runs at `info` for the server and `error` for clients, so those fields never leave
+the process unless someone raises the level.
+
+| Level | Server may log | Client may send |
+|---|---|---|
+| `error`, `warn`, `info` (default) | event name, error type and code, route template, job kind, ids that are not personal (`request_id`, `trace_id`, `job_id`), outcome, durations, counts | error type, component name, route template, app version and build, `trace_id`, `request_id` from the failed response |
+| `debug` | error message text, pseudonymous owner id, table and column names, provider status details | error message, stack trace with query strings stripped, last navigation steps as route templates |
+| `trace` | nothing beyond `debug`; request and response bodies stay forbidden at every level | none |
+
+Server levels go up per target through `PUT /ops/log-level`, and the change reverts after its TTL
+(OB-3). A client only reaches `debug` for a support session the user starts, and that switch also
+expires. Email addresses, tokens, cookies, IP addresses, user agents, device identifiers and free text
+the user typed are never logged at any level.
+
+### Linter rules
+
+A new `baukit check` rule, `operability`, runs these. The ast-grep rules live in `lint/ast-grep/rules/`
+like the existing ones. Every rule gets a failing and a passing case in `cli/tests/check_operability.rs`.
+Products run the same rules in their gate.
+
+| ID | Rule | How |
+|---|---|---|
+| OB-L1 | Log calls use structured fields; no interpolated values in the message (`info!("user {}", id)` fails, `info!(user_id = %id, "...")` passes) | ast-grep on `tracing` macros with format arguments |
+| OB-L2 | Every method of an adapter impl in an `*-postgres` or `adapters` module has `#[tracing::instrument(skip_all, err)]` | ast-grep on `impl ... for ...` blocks in adapter paths |
+| OB-L3 | Every public method of a service impl has `#[tracing::instrument(skip_all, err)]` and a span name equal to the method | ast-grep on `*-services` crates |
+| OB-L4 | `tokio::spawn` and `JoinSet::spawn` arguments end in `.instrument(..)` or `.in_current_span()` | ast-grep |
+| OB-L5 | A `loop` that awaits `sleep` or `interval.tick` outside baukit crates must go through `baukit-jobs` recurring jobs or `baukit_runtime::supervised_loop` (new, records the heartbeat metric) | ast-grep |
+| OB-L6 | Metric label values are string literals or a `.as_str()` / `.as_label()` call on an enum; metric names outside the spec carry the product prefix and appear in the product allowlist | ast-grep plus the existing metric-name catalog |
+| OB-L7 | Field names `email`, `token`, `password`, `authorization`, `cookie`, `secret` never appear in `tracing` macros | ast-grep with the spec section 3 scrub list |
+| OB-L8 | TypeScript app code does not call `fetch` directly; it uses the `api-runtime` client that carries `traceparent` | ast-grep, mirrors `rust-raw-http-client` |
+| OB-L9 | No `console.*` in app code outside the telemetry packages | `@baukit/eslint-config` `no-console` at error |
+| OB-L10 | The domain crate has no `tracing` dependency; errors are logged once, at the HTTP or job boundary | Cargo manifest check in `operability` |
+| OB-L11 | Every alert in `deploy/observability*` has a `runbook_url` that resolves to a file, and every product metric in the allowlist is used by a dashboard or alert | extends `check-metric-names.py` |
+| OB-L12 | Debug-only fields (`error.message`, `owner_id`, `stack`, `provider_detail` and the rest of the `debug` row above) appear only in `debug!` and `trace!` macros on the server and only in the `debug` payload builder on the client; `ip`, `user_agent` and `device_id` appear nowhere | ast-grep for Rust and TypeScript, field list kept in `lint/log-fields.toml` |
+
+Static rules cannot prove that a span reaches the collector, so the runtime is checked as well.
+
+### Conformance tests
+
+| ID | Helper in `baukit-test` | Asserts |
+|---|---|---|
+| OB-6 | `assert_trace_continuity` | one trace id across request, job enqueue, job run and egress call, using the in-memory OTel exporter |
+| OB-7 | `assert_route_observability` | for every route in the OpenAPI document: span name, `route` label equals the template, `request_id` in the access line, error line with `trace_id` on a forced 5xx |
+| OB-8 | `assert_log_hygiene` | every captured JSON line has the spec section 3 fields; no value matches an email, bearer or JWT pattern |
+| OB-9 | `assert_job_observability` | every registered job kind emits `worker_job_runs_total` and a `job {kind}` span |
+| OB-10 | `assert_dependency_readiness` | stopping each dependency container fails readiness with the named check |
+
+The generated backend calls all five in `tests/conformance.rs`, next to the existing
+`health_and_metrics_conform_to_baukit`.
+
+## CP: compliance baseline
+
+### What to aim for
+
+Baukit cannot certify a product. A certificate belongs to an organization and its ISMS. What baukit can
+do is make the technical controls default, generate the evidence an auditor asks for, and hand each
+product a control matrix that is already mostly filled in. Most frameworks ask for the same dozen
+engineering controls, so one control catalog maps to all of them.
+
+The baukit standard targets every framework below (decision D3). The catalog maps each control to all of
+them, so a product that wants a certificate starts from a filled matrix and adds only its organizational
+part. Each audit still needs an auditor, an ISMS owner and an observation period, which no code replaces.
+
+| Framework | Kind | What baukit adds beyond the shared controls |
+|---|---|---|
+| GDPR, BDSG, TDDDG section 25 | law | CP-7, CP-8, CP-10, the log level split in OB |
+| Cyber Resilience Act | law; reporting since 11 Sep 2026, full from 11 Dec 2027; Expo apps and the backends they need are in scope per Commission guidance of 27 Jul 2026 | CP-3, CP-5, CP-6, support period metadata |
+| NIS2 (BSIG sections 30, 32, 38) | law for entities with 50+ staff or EUR 10M+ turnover, passed down by contract otherwise | section 30 measures as defaults, CP-5 timers |
+| European Accessibility Act, BFSG | law since 28 Jun 2025 for consumer services | CP-11 |
+| EU AI Act, Data Act, DORA (as ICT third party) | law | CP-14, CP-10, CP-19 |
+| ISO/IEC 27001:2022, 27017, 27018 | certification | the full catalog; 27018 adds subprocessor disclosure and return of customer data (CP-7, CP-10) |
+| ISO/IEC 27701:2025 | certification, transition until Oct 2028 | CP-7 record of processing, CP-8 |
+| ISO 22301 | certification | CP-15 |
+| ISO/IEC 42001 | certification, AI products | CP-14, AI inventory in CP-7 |
+| SOC 2 Type II (all five trust services criteria) | attestation, 3 to 12 month observation | CP-13 continuous evidence |
+| BSI C5:2026 | attestation; C5:2020 reportedly not accepted from about June 2027 | CP-16 |
+| BSI IT-Grundschutz++ | certification from 2027 | the OSCAL output of CP-1 |
+| TISAX (VDA ISA 6) | assessment | CP-17 |
+| BSI TR-03161 parts 1 to 3, DiGA criteria | certification for health apps | CP-18 |
+| HIPAA Security Rule | law for US health data | CP-19, PHI class in CP-7 |
+| PCI DSS 4.0.1 SAQ A | self-assessment, hosted payment only | CP-20 |
+| CCPA regulations and other US state laws | law; risk assessments since 1 Jan 2026, ADMT from 1 Jan 2027 | CP-8 (GPC), CP-14 |
+| OWASP ASVS 5.0 L2 and L3, MASVS 2 | verification baseline | CP-2 checklist; L3 where TR-03161 needs it |
+| SLSA 1.2 Build L3, OpenSSF Scorecard, CIS Kubernetes Benchmark | engineering baselines | CP-6, Scorecard gate step, KY and a kube-bench run in `platform-e2e` |
+
+FedRAMP and EUCS stay out: FedRAMP needs a US federal sponsor and EUCS is stalled in the revision of the
+Cybersecurity Act.
+
+### Control catalog
+
+| ID | Task | Done when |
+|---|---|---|
+| CP-1 | `compliance/controls.toml`: baukit controls `BK-nn`, each with a statement, the frameworks it maps to (every framework in the table above, by clause) and `enforced_by` (gate step, test, policy or template file). Generate an OSCAL component definition from it; BSI Grundschutz++ is OSCAL, so the same file serves there. | `baukit check compliance` fails when an `enforced_by` reference does not exist |
+| CP-2 | Generated documents from the catalog: the Article 32 TOM document (technische und organisatorische Massnahmen) that German customers ask for in every DPA, a SOC 2 and ISO 27001 control matrix, and an ASVS 5.0 L2 checklist. Product-specific controls are added in the product's own `compliance/controls.toml`. | `baukit compliance render` writes Markdown and OSCAL JSON; fixture output is snapshot-tested |
+
+### Controls to build, by deadline
+
+| ID | Control | Frameworks | Work |
+|---|---|---|---|
+| CP-3 | Release SBOM and VEX | CRA (mandatory), ISO 8.8, SOC 2 CC7, BSIG section 30 | CycloneDX for Cargo, pnpm and each image (trivy is already pinned); OpenVEX for accepted advisories, generated from the dated osv and deny ignores; attach both to the image with `cosign attest` |
+| CP-4 | Tamper-evident audit log, new crate `baukit-audit` | ISO 8.15, SOC 2 CC6 and CC7, C5, PCI 10, TR-03161 | append-only Postgres table with a per-tenant hash chain; events for login, role change, API token create and revoke, export, erasure, admin actions and config change; a recurring job verifies the chain and alerts on a break; owner-scoped reads; retention per data class |
+| CP-5 | Vulnerability disclosure and incident timers | CRA (24h and 72h to ENISA), GDPR Art. 33 (72h), BSIG section 32 (24h, 72h, one month) | `SECURITY.md` and `/.well-known/security.txt` in templates with an `Expires` field that `baukit check` keeps in the future; one incident runbook with the three clocks side by side and the report templates |
+| CP-6 | Build provenance | CRA, SLSA, ISO 5.21 | in-toto provenance signed with the existing cosign key on release; an `ImageValidatingPolicy` attestation check (KY-S9) |
+| CP-7 | Data inventory | GDPR Art. 30, ISO 27701, app stores | `data-inventory.toml` classifies every column of every migration table (`baukit check` parses the migrations and fails on an unclassified column); from it generate the record of processing activities, iOS `PrivacyInfo.xcprivacy`, Play Data Safety answers and the subprocessor list from egress destinations; a test asserts every personal column is covered by erasure and export |
+| CP-8 | Consent record and Global Privacy Control | TDDDG section 25, GDPR Art. 7, CCPA, state laws | server-side consent store with purpose, policy version and timestamp; `analytics-core` honours `Sec-GPC` and `navigator.globalPrivacyControl`; the exemption list is configuration, because the Digital Omnibus may move cookie consent into GDPR Art. 88a |
+| CP-9 | Restore drill evidence | GDPR Art. 32(1)(c), ISO 8.13, SOC 2 A1, ISO 22301 | the platform restore test writes a signed result record per run; `baukit evidence` collects it |
+| CP-10 | Data portability and switching | GDPR Art. 20, Data Act (switching charges banned from 12 Jan 2027), DORA exit | tenant export in a documented JSON format through `baukit-data-subject`, with a format version |
+| CP-11 | Accessibility evidence | EAA and BFSG (since 28 Jun 2025), EN 301 549 | axe checks in the web template's Playwright suite, React Native accessibility lint, accessibility statement template |
+| CP-12 | Mobile store requirements | Apple 5.1.1(v), privacy manifests, Play deletion link | in-app and web account deletion wired to erasure; privacy manifest from CP-7 |
+| CP-13 | Evidence bundle | SOC 2 Type II, ISO 27001 audits | `baukit evidence --release vX` collects SBOM, VEX, provenance, gate summary, policy reports, restore drill records and the control matrix into one signed archive per release |
+| CP-14 | AI transparency, only for products with AI features | AI Act Art. 50 (grace ends 2 Dec 2026), ISO 42001, CCPA ADMT (1 Jan 2027) | disclosure component, content provenance metadata, AI interaction log through `baukit-audit` |
+| CP-15 | Business continuity | ISO 22301, SOC 2 A1, C5 BCM, BSIG section 30 | RTO and RPO per product in `baukit.toml`; the restore drill (CP-9) and `postgres-failover` e2e prove them and write evidence; DR runbook template |
+| CP-16 | C5:2026 customer criteria | C5 | the criteria C5 assigns to the cloud customer, answered once in `docs/compliance/c5-customer-criteria.md`; post-quantum readiness noted per crypto use in the catalog |
+| CP-17 | TISAX prototype protection | VDA ISA | data class `confidential-prototype` in CP-7 with stricter access logging through `baukit-audit`; the rest of TISAX maps to ISO 27001 |
+| CP-18 | TR-03161 for health apps | TR-03161, DiGAV | MASVS L2 checks in the mobile template (no sensitive data in logs or backups, secure store only, TLS without user trust anchors), EU-only egress enforced by the egress allowlist, version-tied release evidence since the certificate binds a version |
+| CP-19 | Contract templates | DORA Art. 28 to 30, HIPAA BAA, GDPR Art. 28 | DPA with TOM annex from CP-2, DORA exit and audit-rights annex, BAA template; stored as templates, signed per customer |
+| CP-20 | Payment page integrity | PCI DSS SAQ A eligibility | strict CSP with SRI from `@baukit/csp` on every page that embeds a payment iframe, a script inventory, CSP violation reports into Loki |
+
+Organizational controls stay with each product owner: ISMS scope, risk register, supplier contracts,
+training, access reviews, management approval under BSIG section 38. The templates can hold empty
+skeletons for them, but no check can make them true.
+
+### Products
+
+`baukit new` adds `compliance/controls.toml` (product additions only), `data-inventory.toml`,
+`SECURITY.md` and `security.txt`. `baukit check compliance` runs in the product gate. A product starts
+with every baukit control inherited and only writes rows for what it adds. Rollout follows the deadline
+order: CP-3 and CP-5 first, CP-7 and CP-8 next, the rest with the release that ships them.
+
+## KY: Kyverno hardening
+
+All new policies are `policies.kyverno.io/v1` CEL types. Kyverno 1.20 no longer enforces `ClusterPolicy`.
+Upstream sources: `kyverno/policies` `main` (Apache-2.0, CEL samples; its audit grades several samples
+"partial", so read each before copying), Polaris, kube-score and kube-linter (check lists only). Do not
+copy code from `nirmata/kyverno-policies`. It is AGPL-3.0.
+
+Each policy follows the current pattern: Audit everywhere and Deny in tenant namespaces as two policies
+with complementary selectors where needed, a `kyverno test` suite with a pass and a fail resource, and an
+exception only with a `baukit.dev/reason` annotation, counted in `lint/budget.toml`.
+
+### Security policies
+
+The PSS `restricted` set already covers `runAsNonRoot`, `allowPrivilegeEscalation`, dropped
+capabilities, seccomp, host namespaces and host paths, in Audit cluster-wide, with PSA enforcing in
+tenants. These are the gaps.
+
+| ID | Policy | Mode | Upstream |
+|---|---|---|---|
+| KY-S1 | `require-readonly-rootfs`: every container sets `readOnlyRootFilesystem: true` | Deny in tenants | `best-practices-vpol/require-ro-rootfs` |
+| KY-S2 | `require-explicit-security-context`: the pod and every container set the PSS fields explicitly, not by PSA defaulting, so a namespace label change cannot loosen them | Deny in tenants | custom |
+| KY-S3 | `disallow-secrets-in-env`: no `secretKeyRef` in `env`; secrets come from mounted files | Audit first | `other-vpol/disallow-secrets-from-env-vars` |
+| KY-S4 | `require-ingress-tls`: every Ingress host has a TLS entry; no wildcard hosts in tenants | Deny | `other-vpol/require-ingress-https`, `restrict-ingress-wildcard` |
+| KY-S5 | `restrict-rbac-escalation`: no `escalate`, `bind` or `impersonate` verbs, no `nodes/proxy`, no `secrets` list or watch outside system namespaces | Deny | `other-vpol/restrict-escalation-verbs-roles`, `restrict-clusterrole-nodesproxy`, `restrict-secret-role-verbs` |
+| KY-S6 | `deny-legacy-sa-token-secrets`: no `kubernetes.io/service-account-token` Secrets | Deny | `other-vpol/deny-secret-service-account-token-type` |
+| KY-S7 | `block-ephemeral-containers` in production tenants | Deny | `other-vpol/block-ephemeral-containers` |
+| KY-S8 | `require-workload-netpol`: every tenant workload is selected by an allow NetworkPolicy besides the generated default deny | Audit in cluster, enforced offline (KL-3) | custom; the upstream validator is graded missing |
+| KY-S9 | `verify-baukit-provenance`: extend `verify-baukit-images` to require the CP-6 attestation | Deny | `other-ivpol/verify-image-slsa` |
+| KY-S10 | `restrict-privileged-ports`: no containerPort below 1024 in tenants | Deny | kube-linter `privileged-ports` |
+
+### Reliability policies
+
+| ID | Policy | Mode | Upstream |
+|---|---|---|---|
+| KY-R1 | `require-emptydir-sizelimit`: every `emptyDir` sets `sizeLimit` | Deny in tenants | custom one-liner, `object.spec.?volumes.orValue([]).all(v, !has(v.emptyDir) \|\| has(v.emptyDir.sizeLimit))` |
+| KY-R2 | `require-ephemeral-storage`: containers request and limit `ephemeral-storage` | Deny in tenants | `other-vpol/require-emptydir-requests-limits` (fix its `orValue` defect) |
+| KY-R3 | `require-memory-limit-equals-request` and no CPU limit, per the resource budgets contract | Audit | `other-vpol/memory-requests-equal-limits`, `forbid-cpu-limits` |
+| KY-R4 | `require-pdb-for-replicated`: a replicated Deployment or StatefulSet (`replicas > 1`, or targeted by an HPA with `maxReplicas > 1`) is selected by a PDB; single-replica workloads need none | Audit in cluster, enforced offline (KL-3) | legacy `require-pdb` on `release-1.19`, rewrite with `resource.List` |
+| KY-R5 | `require-topology-spread`: replicated workloads set `topologySpreadConstraints` on `kubernetes.io/hostname`, plus zone once there is more than one zone; single-replica workloads are skipped | Deny in tenants | `other-vpol/topologyspreadconstraints-policy` (restore its `failurePolicy: Ignore`) |
+| KY-R6 | `validate-pdb`: `minAvailable` below replicas, `maxUnavailable` above zero, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny | `other-vpol/pdb-maxunavailable`, Polaris `pdbDisruptionsIsZero`, kube-linter `pdb-unhealthy-pod-eviction-policy` |
+| KY-R7 | `validate-hpa`: a workload targeted by an HPA leaves `replicas` unset; `minReplicas` may be 1 | Deny in tenants | Polaris `hpaMinAvailability`, kube-score |
+| KY-R8 | `require-startup-probe` for containers with a liveness probe, and liveness differs from readiness | Deny in tenants | `other-vpol/ensure-probes-different`; startup part custom |
+| KY-R9 | `require-graceful-shutdown`: `terminationGracePeriodSeconds` at least the drain deadline plus a margin, and a `preStop` sleep on pods behind a Service | Deny in tenants | custom |
+| KY-R10 | `require-priorityclass` from an allowed list | Audit, Deny in production | `other-vpol/require-pod-priorityclassname` |
+| KY-R11 | `validate-rollout`: `revisionHistoryLimit` at most 5; `maxUnavailable` not 100%; selector labels match the template | Deny | kube-linter `no-rolling-update-strategy`, kube-score selector check |
+| KY-R12 | `validate-jobs`: Jobs set `ttlSecondsAfterFinished` and `backoffLimit`; CronJobs set `concurrencyPolicy` and `startingDeadlineSeconds` | Deny in tenants | `other-mpol/add-ttl-jobs` as reference |
+| KY-R13 | `prevent-bare-pods` in tenants | Deny | `other-vpol/prevent-bare-pods` |
+| KY-R14 | `require-pod-antiaffinity` for replicated StatefulSets (Postgres and Redis pods outside CNPG) | Audit | kube-score `deployment-has-host-podantiaffinity` |
+One replica is always allowed (D4). Local and dev environments run every workload with one replica, and
+no policy asks for more. A workload counts as replicated when `replicas > 1`, or when an HPA targets it
+with `maxReplicas > 1`. Only replicated workloads fall under KY-R4 (PDB), KY-R5 (topology spread) and
+KY-R14 (anti-affinity). Hostname spread uses `whenUnsatisfiable: ScheduleAnyway` on the single-node k3d
+platform and `DoNotSchedule` in overlays with three or more nodes.
+
+### Cross-resource rules and apply order
+
+KY-R4 and KY-S8 look at a second object. In the cluster they use `resource.List` in a CEL variable with
+background scanning off, and they stay in Audit. A Deny there fails whenever Flux applies the workload
+before its PDB or NetworkPolicy. They are enforced where the whole bundle is visible: offline, over the
+complete render (KL-3). Kyverno PR 15846 gave the CLI an in-memory client built from all `--resource`
+objects. It was written for the legacy `apiCall` path. KY-0 proves whether CEL `resource.List` sees
+sibling objects in 1.20 before KL-3 relies on it.
+
+### Tasks
+
+| ID | Task | Done when |
+|---|---|---|
+| KY-0 | Spike: does `kyverno apply` resolve CEL `resource.List` against sibling resources from the same render? If not, KL-3 checks the pairs with a small Python checker over the rendered bundle, as the `dangling-*` checks in kube-linter do. | a test proves one behavior or the other |
+| KY-1 | Fix `baukit-app` first so the chart passes every new policy with default and all-options values: `readOnlyRootFilesystem`, `emptyDir.sizeLimit`, ephemeral storage, startup probes, `preStop` and PDB eviction policy. The default stays `replicas: 1`. When a workload is replicated, the chart always renders its PDB and topology spread; today `topologySpread.enabled: false` can drop the spread for a replicated workload. | `helm template` passes KL-2 with every values profile, including one with `replicas: 1` and one with `replicas: 3` |
+| KY-2 | Add the security policies KY-S1 to KY-S10 with tests | `make policies` green |
+| KY-3 | Add the reliability policies KY-R1 to KY-R14 with tests | `make policies` green |
+| KY-4 | Platform components: run each new policy in Audit against the rendered platform bases, read the PolicyReports in k3d, and fix the base or add a reasoned exception. The exception budget may not grow without a reason that names the invariant. | `make platform-e2e` green; budget diff reviewed |
+| KY-5 | Chainsaw e2e for admission Deny of the new tenant policies on k3d, including the generated defaults | chainsaw suite in `platform-e2e` |
+| KY-6 | Switch Audit to Deny for the policies marked Deny once the platform and every product render pass | all 13 products pass `baukit policy check` |
+
+## KL: Kyverno locally, before anything deploys
+
+### Tasks
+
+| ID | Task | Done when |
+|---|---|---|
+| KL-1 | `scripts/kyverno-policies.sh` with three modes. `test` runs `kyverno test` on `deploy/platform/kyverno-policies/tests/` and `deploy/platform/lint/ci-policies/tests/` with `--require-tests` and `--detailed-results`. `apply` renders `baukit-app` with every values profile and applies the cluster policy set plus the PSS chart policies. `all` runs both. It uses `baukit_use_tools` for the kyverno and helm pins in `deploy/tools.toml`, so there is one pin and no second copy in mise. | `sh scripts/kyverno-policies.sh all` finishes in under 60 s on a warm `.tools/` |
+| KL-2 | Make and mise entries. `make policies` (all), `make policies-test` (test only). `mise.toml` gets `[tasks.policies]` running `sh scripts/kyverno-policies.sh all` and `[tasks."policies:test"]`, so `mise run policies` works without make. | both entry points run the same script |
+| KL-3 | Bundle checks over a full render: the cross-resource rules (PDB for replicated workloads, NetworkPolicy per workload, Service and HPA selectors that match a workload) run in Deny over the whole rendered bundle, using the KY-0 result | a render with a replicated Deployment and no PDB fails locally |
+| KL-4 | Gate step `kyverno-policies`, its own lane in `scripts/ci-gate.toml`, mapped to `deploy/platform/kyverno-policies/**`, `deploy/platform/lint/ci-policies/**` and `deploy/chart/**`, and a CI job that calls `scripts/ci-gate.sh --step kyverno-policies`. `validate.sh` calls the same script for its policy part instead of keeping its own copy. | `--plan` selects only this step for a policy-only change; `platform-validate` still covers renders of the platform bases |
+| KL-5 | `baukit policy check` for products. The CLI embeds the policy set, like it embeds templates. It renders `baukit-app` from `BAUKIT_ROOT` with the product's `deploy/values.yaml` and each overlay under `deploy/gitops/`, then runs `kyverno apply` and the KL-3 bundle checks. The product gate and `baukit check` call it. | every product gate runs it; a product values change that removes the PDB fails locally |
+| KL-6 | Policy reports as evidence: `--policy-report` output in JSON lands in `.ci-gate/` and in the CP-13 evidence bundle | the evidence archive contains a policy report per release |
+
+Expected `skip` results do not fail in the Kyverno CLI, as the existing README notes. KL-1 therefore
+counts pass and fail rows per suite and fails when a suite has no fail row.
+
+## Rollout to products
+
+Every workstream reaches products the same way, through a baukit release and the product's next bump.
+
+1. The release carries the new `baukit check` rules, CLI subcommands (`models`, `policy check`,
+   `compliance render`, `evidence`) and template files.
+2. `baukit upgrade` adds the new template files: `models/README.md`, `compliance/controls.toml`,
+   `data-inventory.toml`, `SECURITY.md`, `security.txt`, conformance test calls, the telemetry packages
+   in web and mobile.
+3. The product gate picks up the new steps through the template's `scripts/ci-gate.sh`.
+4. Violations get fixed in the bump wave, not suppressed. There are no baselines and no budget raises,
+   in line with the existing no-linter-workaround rule. The order that keeps waves small is KL and KY,
+   then OB linter rules, then CP-7 (data inventory), because CP-7 touches every table.
+5. Bump waves use at most three agents at a time and run Docker tests only under the heavy-run slots.
+
+## Sequencing
+
+| Release | Contents |
+|---|---|
+| 0.35.0 | KL-1 to KL-4, KY-0, KY-1, TV-0 to TV-4, OB-1, CP-3, CP-5 |
+| 0.36.0 | KY-2, KY-3, KL-3, KL-5, TV-5, TV-6, TV-E1 to TV-E3, OB-2, OB-L1 to OB-L7, OB-6 to OB-10, CP-1, CP-6 |
+| 0.37.0 | OB-3 to OB-5, OB-L8 to OB-L12, TV-7, TV-9, TV-E4, TV-E5, CP-2, CP-4, CP-7, CP-8, CP-15 |
+| 0.38.0 | KY-4 to KY-6, TV-8, TV-E6, CP-9 to CP-13, CP-16 to CP-20, product `models` and `compliance` scaffolds |
+| later | TV-10, CP-14, product-specific models |
+
+Each release goes through the full gate, the generated-fixture gate in all flavors, and the product bump
+wave before the next release starts.
+
+## Decisions
+
+Decided on 2026-11-30.
+
+| ID | Decision |
+|---|---|
+| D1 | tla2tools 1.8.0 is allowed as a dated exception to the newest-stable pin rule, pinned by sha256 and replaced by the 1.8.0 release once it ships (TV-0). |
+| D2 | Log as little as possible. Anything that could raise TDDDG section 25 or GDPR questions (message text, stacks, pseudonymous ids) moves to `debug`, which production does not run by default. See the level table in OB and lint rule OB-L12. |
+| D3 | The baukit standard targets all frameworks in the CP table. |
+| D4 | One replica is always allowed, and local and dev run with one. A workload with `replicas > 1`, or an HPA with `maxReplicas > 1`, must have a PDB and topology spread (KY-R4, KY-R5). |
+| D5 | `baukit-trace` and `baukit-audit` are new crates. Both are opt-in units under ADR 0007, and `baukit-trace` stays out of production dependency trees. |
+
+## Progress
+
+Claude orchestrates this plan. Implementers are Opus 5.5 subagents at effort low, at most eight at once,
+each in its own worktree (`baukit-worktrees/as-<name>`, branch `task/as-<name>`) cut from the
+integration branch `task/assurance` (worktree `baukit-worktrees/as-int`). No handback is merged before
+the orchestrator has read the diff, rerun the acceptance check and looked for shortcuts. Briefs and
+reports live in `~/.cache/baukit-orchestrator/assurance/`.
+
+Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/assurance` and verified.
+
+### 0.35.0
+
+- [ ] KL-1 `scripts/kyverno-policies.sh` test, apply, all
+- [ ] KL-2 `make policies`, `make policies-test`, mise tasks
+- [ ] KL-4 gate step `kyverno-policies`, CI job, `validate.sh` reuses the script
+- [ ] KY-0 spike: CEL `resource.List` over sibling resources in `kyverno apply`
+- [ ] KY-1 `baukit-app` chart passes the new policies with every values profile
+- [ ] TV-0 tla2tools 1.8.0 and CommunityModules pins, EWD998 smoke test
+- [ ] TV-1 trace event schema v1 and vectors
+- [ ] TV-2 crate `baukit-trace`
+- [ ] TV-3 `models/lib/BaukitTrace.tla`, JobLease trace spec
+- [ ] TV-4 `models/trace-check.sh`
+- [ ] OB-1 trace context across jobs, events, suite and egress
+- [ ] CP-3 release SBOM and VEX
+- [ ] CP-5 `SECURITY.md`, `security.txt`, incident runbook
+- [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
+
+### 0.36.0
+
+- [ ] KY-2 security policies KY-S1 to KY-S10
+- [ ] KY-3 reliability policies KY-R1 to KY-R14
+- [ ] KL-3 bundle checks over a full render
+- [ ] KL-5 `baukit policy check`
+- [ ] TV-5 JobLease end to end
+- [ ] TV-6 gate step `model-traces`
+- [ ] TV-E1 trace-enabled images
+- [ ] TV-E2 ordering across processes
+- [ ] TV-E3 `baukit models trace --collect`
+- [ ] OB-2 instrument the empty crates
+- [ ] OB-L1 to OB-L7 operability linter rules
+- [ ] OB-6 to OB-10 conformance helpers
+- [ ] CP-1 control catalog and OSCAL
+- [ ] CP-6 build provenance
+- [ ] release 0.36.0
+
+### 0.37.0
+
+- [ ] OB-3 debug controls on the ops listener
+- [ ] OB-4 `@baukit/telemetry-web`, `@baukit/telemetry-native`
+- [ ] OB-5 wire telemetry into templates and fixtures
+- [ ] OB-L8 to OB-L12
+- [ ] TV-7 remaining Rust models
+- [ ] TV-9 drift rule in `baukit check`
+- [ ] TV-E4 product e2e hook
+- [ ] TV-E5 fault scenarios
+- [ ] CP-2 generated compliance documents
+- [ ] CP-4 crate `baukit-audit`
+- [ ] CP-7 data inventory
+- [ ] CP-8 consent record and GPC
+- [ ] CP-15 business continuity
+- [ ] release 0.37.0
+
+### 0.38.0
+
+- [ ] KY-4 platform components under the new policies
+- [ ] KY-5 chainsaw admission e2e
+- [ ] KY-6 Audit to Deny
+- [ ] TV-8 TypeScript emitter
+- [ ] TV-E6 baukit-side e2e traces
+- [ ] CP-9 to CP-13
+- [ ] CP-16 to CP-20
+- [ ] product `models` and `compliance` scaffolds
+- [ ] release 0.38.0
+
+### Later
+
+- [ ] TV-10 reverse direction replay
+- [ ] CP-14 AI transparency
+- [ ] product-specific models
+
+### Log
+
+- 2026-11-30 Orchestration started. Integration branch `task/assurance` from `50b556e7`. Wave 1 is the
+  0.35.0 set, split into seven agents with disjoint files.
+
+## Sources
+
+- Cirstea, Kuppe, Loillier, Merz, Validating traces of distributed programs against TLA+ specifications:
+  https://arxiv.org/abs/2404.16075
+- TLC trace validation notes: https://docs.tlapl.us/using:tlc:trace_validation
+- Trace spec template and tools: https://github.com/tracevalidation/trace_validation_tools
+- Worked example: https://github.com/tlaplus/Examples/blob/master/specifications/ewd998/EWD998ChanTrace.tla
+- etcd raft trace validation: https://github.com/etcd-io/raft/tree/main/tla
+- CCF smart casual verification: https://arxiv.org/abs/2406.17455 (CCF moved its models to Lean in
+  November 2026; the trace emission stayed)
+- MongoDB conformance checking retrospective:
+  https://www.mongodb.com/company/blog/engineering/conformance-checking-at-mongodb-testing-our-code-matches-our-tla-specs
+- quint-connect: https://github.com/informalsystems/quint-connect
+- Kyverno 1.20 release: https://github.com/kyverno/kyverno/releases/tag/v1.20.0
+- Kyverno CEL migration guide: https://kyverno.io/docs/guides/migration-to-cel/
+- Kyverno CEL libraries (`resource.List`): https://kyverno.io/docs/policy-types/cel-libraries/
+- Kyverno CLI apply and test: https://kyverno.io/docs/kyverno-cli/reference/kyverno_apply/,
+  https://kyverno.io/docs/kyverno-cli/reference/kyverno_test/
+- Offline lookups from rendered resources: https://github.com/kyverno/kyverno/pull/15846
+- Policy libraries: https://github.com/kyverno/policies, https://github.com/FairwindsOps/polaris,
+  https://github.com/zegl/kube-score/blob/master/README_CHECKS.md,
+  https://github.com/stackrox/kube-linter/blob/main/docs/generated/checks.md
+- CRA reporting: https://www.enisa.europa.eu/news/the-cra-single-reporting-platform-is-launched; scope
+  guidance: https://eur-lex.europa.eu/eli/C/2026/6013
+- BSIG (NIS2 implementation): https://www.gesetze-im-internet.de/bsig_2025/
+- BSI C5:2026: https://heise.de/-11247658
+- ISO/IEC 27701:2025: https://www.dnv.com/news/2025/iso-iec-27701-standard-update-release/
+- Data Act switching charges: https://www.bundesnetzagentur.de/SharedDocs/A_Z_Glossar_DataAct_ENG/S/switching-charge.html
+- CCPA regulations: https://www.cppa.ca.gov/announcements/2025/20250923.html
+- OWASP ASVS 5.0: https://github.com/OWASP/ASVS
+- SLSA 1.2: https://slsa.dev/spec/v1.2/whats-new
