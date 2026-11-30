@@ -89,8 +89,10 @@ accepts the trace, so this gap hides instead of failing. TV-5 should add the con
 | `traces/retry_then_reclaim.ndjson` | accepted | a retry, a claim by `w2`, a reclaim by `w1` after a silent expiry, the stale `w2` write refused |
 | `traces/cancel_running.ndjson` | accepted | a cancel request on a running job, then the holder cancels |
 | `traces/sweep_after_expiry.ndjson` | accepted | a cancel request, expiry, the sweep cancels, the late holder is refused |
-| `traces/stale_attempt_completes_rejected.ndjson` | rejected | F-05: attempt 1 completes after the same worker id reclaimed the job as attempt 2 |
-| `traces/claim_skips_attempt_rejected.ndjson` | rejected | the first claim logs attempt 2 |
+| `traces/retry_then_reclaim_truncated.ndjson` | accepted | the first four lines of `retry_then_reclaim`: a valid prefix is a valid trace |
+| `traces/retry_then_reclaim_extra_line_rejected_at_7.ndjson` | rejected at 7 | `retry_then_reclaim` plus a second owned completion: one bad trailing line rejects the file |
+| `traces/stale_attempt_completes_rejected_at_3.ndjson` | rejected at 3 | F-05: attempt 1 completes after the same worker id reclaimed the job as attempt 2 |
+| `traces/claim_skips_attempt_rejected_at_1.ndjson` | rejected at 1 | the first claim logs attempt 2 |
 
 With `Design = "current"` the F-05 trace is accepted, which shows the rejection comes from the attempt
 number in the owned-lease predicate.

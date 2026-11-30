@@ -4,68 +4,46 @@
    Programs Against TLA+ Specifications" (2024). Reference, not copied:
    templates/TraceSpec.tla in github.com/tracevalidation/trace_validation_tools.
 
-   A trace spec instantiates this module with its own variables:
-       VARIABLES l, ticked
+   models/trace-check.sh converts the NDJSON trace into the generated module
+   TraceData (scripts/trace_to_tla.py), which defines TraceLog. A trace spec
+   instantiates this module with its own variables:
+       VARIABLE l
        INSTANCE BaukitTrace WITH traceVars <- vars
 
-   Every trace line takes two TLC steps. The first is silent: the model may
-   take one action the code does not log (lease expiry, for example) or
-   stutter. The second must match the line at the cursor  l  . Both steps
-   always happen, so a behavior that matched n lines is 2n+1 states deep and
-   the postcondition can read acceptance from the diameter. *)
-EXTENDS Naturals, Sequences, TLC, Json, IOUtils
+   Acceptance is an inverted invariant. TraceIncomplete is violated exactly
+   when some behavior moved the cursor past the last line, so TLC reporting
+   that violation means the whole trace was matched. If TLC finds no
+   violation, no behavior consumed the trace and the trace is rejected. *)
+EXTENDS Naturals, Sequences, TLC, TraceData
 
 VARIABLES
     l,          \* cursor: index of the next trace line to match
-    ticked,     \* TRUE once the silent step before line l was taken
     traceVars   \* the model's variables, substituted by the trace spec
 
-TracePath ==
-    IF "TRACE" \in DOMAIN IOEnv THEN IOEnv.TRACE ELSE "trace.ndjson"
+logline == TraceLog[l]
 
-Trace == ndJsonDeserialize(TracePath)
-
-logline == Trace[l]
-
-TraceCursorInit == l = 1 /\ ticked = FALSE
+TraceCursorInit == l = 1 /\ TLCSet(1, 0)
 
 \* The line at the cursor carries event e. The caller conjoins the action.
 IsEvent(e) ==
-    /\ l \in 1..Len(Trace)
-    /\ ticked
-    /\ logline.v = 1
+    /\ l \in 1..Len(TraceLog)
     /\ logline.event = e
     /\ l' = l + 1
-    /\ ticked' = FALSE
 
-\* The silent step before each line: A, an action the code does not log, or
-\* a stutter of the model variables.
-Silent(A) ==
-    /\ l \in 1..Len(Trace)
-    /\ ~ticked
-    /\ ticked' = TRUE
-    /\ UNCHANGED l
-    /\ A \/ UNCHANGED traceVars
+\* An action the code does not log. It leaves the cursor where it is.
+Silent(A) == A /\ UNCHANGED l
 
 \* Logged key k of record r, if present, equals v.
 Logged(r, k, v) == k \in DOMAIN r => r[k] = v
 
-TraceView == <<traceVars, l, ticked>>
+\* Violated once the whole trace is matched: the acceptance signal.
+TraceIncomplete == l # Len(TraceLog) + 1
 
-\* Stops TLC once a behavior has matched every line (with the depth-first
-\* queue, -Dtlc2.tool.queue.IStateQueue=StateDeque, that is usually early).
-TraceTermination == l = Len(Trace) + 1 => TLCSet("exit", TRUE)
+\* Register 1 holds the furthest cursor seen so far (TraceCursorInit resets
+\* it). Each new maximum prints one "trace cursor" line, so the last one names
+\* the first line no behavior matched (or Len + 1 when the trace was accepted).
 
-\* Invariant for diagnosis: violated once the cursor reaches the line given in
-\* the TRACE_STOP_AT environment variable, so TLC prints (and -dumpTrace
-\* writes) a behavior that matched every line before it.
-TraceCursorBeforeStop ==
-    "TRACE_STOP_AT" \in DOMAIN IOEnv => ToString(l) # IOEnv.TRACE_STOP_AT
-
-TraceAccepted ==
-    LET d == TLCGet("stats").diameter
-        line == (d - 1) \div 2 + 1
-    IN IF d = 2 * Len(Trace) + 1 THEN TRUE
-       ELSE Print(<<"Failed matching the trace to (a prefix of) a behavior at line",
-                    line, Trace[line]>>, FALSE)
+TraceProgress ==
+    l > TLCGet(1) => /\ TLCSet(1, l)
+                     /\ PrintT(<<"trace cursor", l>>)
 ==============================================================================

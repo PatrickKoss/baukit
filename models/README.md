@@ -60,19 +60,36 @@ technique follows Cirstea, Kuppe, Loillier and Merz (2024).
 
 | Path | What it is |
 |---|---|
-| `lib/BaukitTrace.tla` | Shared module: reads the file in `$TRACE` with `ndJsonDeserialize`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `TraceView`, `TraceTermination` and `TraceAccepted` |
+| `../scripts/trace_to_tla.py` | Converter: turns one NDJSON trace into a generated `TraceData` module that defines `TraceLog`, the trace as a tuple of records |
+| `lib/BaukitTrace.tla` | Shared module: extends `TraceData`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `TraceIncomplete` and `TraceProgress` |
 | `<Name>/<Name>Trace.tla`, `<Name>Trace.cfg` | The trace spec: extends the model, instantiates `BaukitTrace WITH traceVars <- vars`, maps each event to its action |
-| `<Name>/traces/*.ndjson` | Golden traces. `*_rejected.ndjson` must be rejected, every other `*.ndjson` accepted |
-| `smoke/EWD998Chan.sources` | sha256 pins for the tlaplus/Examples EWD998 trace example (commit `1648ea47`) and tlapm's `TLAPS.tla`. `trace-check.sh` downloads them into `.tools/trace-smoke/EWD998Chan/`, checks each digest and writes a `_rejected` copy with line 3 changed, as a smoke test of the jars |
+| `<Name>/traces/*.ndjson` | Golden traces. `*_rejected_at_<N>.ndjson` must be rejected with line N as the first unmatched line, every other `*.ndjson` accepted |
+| `smoke/Counter/` | A tiny counter model with one accepted and one rejected trace, as a smoke test of the converter, the library and TLC |
 
-The `_rejected` files play the role `_current.cfg` plays for models: they prove the trace spec can fail.
+The `_rejected_at_<N>` files play the role `_current.cfg` plays for models: they prove the trace spec can
+fail, and at the right line.
 
-Each line takes two TLC steps. The first is silent: the model may take one action the code cannot log,
-such as lease expiry, or stutter. The second must match the line at the cursor. A behavior that matched
-n lines is therefore 2n+1 states deep, and `TraceAccepted` reads acceptance from TLC's diameter.
+Objects become functions from key strings to values, so `r.key` and `r["key"]` both work, also for keys
+such as `a-b` that are not TLA+ identifiers. TLA+ strings hold only printable ASCII plus tab, newline,
+return and form feed, so the converter writes every other character as `\uXXXX` (UTF-16, as in JSON) and
+doubles each backslash. A model compares strings in that form, which is why traces should log plain ASCII
+ids. The converter rejects null, floats, duplicate keys, empty lines and any `v` other than 1, naming the
+line. TLC integers are 32-bit, so values outside that range convert but fail in TLC.
 
-The `<Name>Trace.cfg` sets `SPECIFICATION TraceSpec`, `CONSTRAINT TraceTermination`, `VIEW TraceView`,
-`POSTCONDITION TraceAccepted` and `CHECK_DEADLOCK FALSE`, plus the model's constants.
+Each step either matches the line at the cursor and moves the cursor, or takes a silent action the code
+cannot log, such as lease expiry, and leaves the cursor where it is.
+
+Acceptance is an inverted invariant, because 1.7.4 has no `POSTCONDITION`. `TraceIncomplete` is violated
+exactly when a behavior moved the cursor past the last line, so TLC reporting that violation (exit code
+non-zero) means the whole trace was matched, and `trace-check.sh` reports it as accepted. A clean TLC run
+("No error has been found") means no behavior got there, and the trace is rejected. A prefix match never
+counts: one extra line no behavior can match makes the whole file rejected.
+
+`TraceProgress`, the cfg's `CONSTRAINT`, prints `<<"trace cursor", n>>` each time the cursor reaches a new
+furthest line. On a rejected trace the last value is the first unmatched line.
+
+The `<Name>Trace.cfg` sets `SPECIFICATION TraceSpec`, `CONSTRAINT TraceProgress`, `INVARIANT
+TraceIncomplete` and `CHECK_DEADLOCK FALSE`, plus the model's constants.
 
 ### Trace line schema v1
 
@@ -95,21 +112,14 @@ sh models/trace-check.sh models/JobLease/traces       # one directory
 sh models/trace-check.sh path/to/run-42.ndjson        # one file
 ```
 
-The script runs one TLC per file with `-workers 1` and the depth-first queue
-(`-Dtlc2.tool.queue.IStateQueue=StateDeque`), `$TRACE_CHECK_JOBS` files at a time (default 4) through
-`xargs -P`, each under a `$TRACE_CHECK_TIMEOUT` second budget (default 120, GNU `timeout`). The classpath
-is `$TLA2TOOLS_JAR` and `$COMMUNITY_MODULES_JAR` (defaults `.tools/bin/tla2tools` and
-`.tools/bin/community-modules`, installed by `scripts/install-deploy-tools.sh --only tla2tools` and
-`--only community-modules`) plus `models/lib`. The depth-first queue flag is passed only when the jar has
-`tlc2/tool/queue/StateDeque.class`.
+For each file the script runs `python3 -I scripts/trace_to_tla.py` into a scratch directory from
+`mktemp -d`, so no generated module lands in the repo, then one TLC with `-workers 1`. The classpath is
+`$TLA2TOOLS_JAR` (default `.tools/bin/tla2tools`, installed by `scripts/install-deploy-tools.sh --only
+tla2tools`), `models/lib` and the scratch directory. `$TRACE_CHECK_JOBS` files run at a time (default 4)
+through `xargs -P`, each under a `$TRACE_CHECK_TIMEOUT` second budget (default 120, GNU `timeout`).
 
-The pinned tla2tools 1.7.4 cannot run trace specs yet: it has no `POSTCONDITION` or `VIEW` in configs, and
-no CommunityModules release loads on it (`NoClassDefFoundError: tlc2/value/impl/KSubsetValue`). Until the
-1.8.0 release ships, run the script with `TLA2TOOLS_JAR` pointing at a 1.8.0 build.
-
-For a trace that is rejected but should be accepted, the script prints the first line no behavior could
-match, then reruns TLC until the cursor reaches that line and prints the matching prefix that
-`-dumpTrace json` writes. The script exits non-zero if any file gets the wrong verdict.
+The script prints one `ok` or `FAIL` line per file. For a rejected trace that should be accepted it prints
+the first unmatched line. It exits non-zero if any file gets the wrong verdict or fails to convert.
 
 ## Pairing with code
 

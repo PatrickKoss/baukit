@@ -1,136 +1,97 @@
 #!/bin/sh
 # Validates NDJSON traces against the TLA+ trace specs.
-#   models/<Name>/traces/*.ndjson            must be accepted
-#   models/<Name>/traces/*_rejected.ndjson   must be rejected
-# The EWD998Chan smoke test from tlaplus/Examples (pinned in
-# models/smoke/EWD998Chan.sources) is downloaded into $tools/trace-smoke and
-# follows the same rule; its _rejected copy changes line 3. Each trace runs
-# models/<Name>/<Name>Trace.tla with <Name>Trace.cfg in its own TLC
-# (-workers 1, depth-first queue); the files run in parallel.
+#   models/<Name>/traces/*.ndjson                  must be accepted
+#   models/<Name>/traces/*_rejected_at_<N>.ndjson  must be rejected, with
+#                                                  line N the first unmatched
+# models/smoke/<Name>/traces follow the same rule. Each trace is converted by
+# scripts/trace_to_tla.py into a TraceData module in a scratch directory, then
+# models/<Name>/<Name>Trace.tla runs with <Name>Trace.cfg in its own TLC
+# (-workers 1); the files run in parallel.
+#
+# The verdict is inverted: the cfg's INVARIANT TraceIncomplete is violated
+# only when a behavior matched every line, so a violation means accepted and
+# "No error has been found" means rejected. TraceProgress prints the cursor
+# each time it reaches a new line; the last value is the first unmatched line.
 # Usage: models/trace-check.sh [trace.ndjson | traces-dir ...]
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$root")
-tools=${BAUKIT_TOOLS_DIR:-$repo/.tools}
-jar=${TLA2TOOLS_JAR:-$tools/bin/tla2tools}
-modules=${COMMUNITY_MODULES_JAR:-$tools/bin/community-modules}
-smoke=$tools/trace-smoke
+jar=${TLA2TOOLS_JAR:-$repo/.tools/bin/tla2tools}
+jar=$(cd "$(dirname "$jar")" && pwd)/$(basename "$jar")
 budget=${TRACE_CHECK_TIMEOUT:-120}
 jobs=${TRACE_CHECK_JOBS:-4}
+
+expected_verdict() {
+    case $1 in
+        *_rejected_at_*.ndjson)
+            line=${1##*_rejected_at_}
+            line=${line%.ndjson}
+            case $line in
+                '' | *[!0-9]*) printf 'error\n' ;;
+                *) printf 'rejected at line %s\n' "$line" ;;
+            esac
+            ;;
+        *_rejected*.ndjson) printf 'error\n' ;;
+        *) printf 'accepted\n' ;;
+    esac
+}
+
+verdict_of() {
+    status=$1
+    log=$2
+    if [ "$status" -eq 124 ]; then
+        printf 'timeout after %ss\n' "$budget"
+    elif [ "$status" -ne 0 ] && grep -q 'Invariant TraceIncomplete is violated' "$log"; then
+        printf 'accepted\n'
+    elif [ "$status" -eq 0 ] && grep -q 'No error has been found' "$log"; then
+        line=$(sed -n 's/^<<"trace cursor", \([0-9][0-9]*\)>>$/\1/p' "$log" | tail -n 1)
+        printf 'rejected at line %s\n' "${line:-?}"
+    else
+        printf 'error\n'
+    fi
+}
 
 check_one() {
     trace=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
     dir=$(dirname "$(dirname "$trace")")
-    name=$(basename "$dir")
-    spec=${name}Trace
-    case $(basename "$trace") in
-        *_rejected.ndjson) expect=rejected ;;
-        *) expect=accepted ;;
-    esac
+    spec=$(basename "$dir")Trace
+    expect=$(expected_verdict "$(basename "$trace")")
     label=${trace#"$root"/}
-    label=${label#"$smoke"/}
     if [ ! -f "$dir/$spec.tla" ] || [ ! -f "$dir/$spec.cfg" ]; then
         printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$label" "$spec" "$spec"
         return 1
     fi
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
+    if ! python3 -I "$repo/scripts/trace_to_tla.py" "$trace" "$scratch/generated" 2>"$scratch/convert.log"; then
+        printf 'FAIL  %s: %s\n' "$label" "$(cat "$scratch/convert.log")"
+        return 1
+    fi
     log=$scratch/tlc.log
     status=0
-    run_tlc "$dir" "$spec" "$spec.cfg" "$trace" "$scratch/states" >"$log" 2>&1 || status=$?
-    verdict=error
-    if [ "$status" -eq 0 ] && grep -q 'No error has been found' "$log"; then
-        verdict=accepted
-    elif grep -q "Postcondition TraceAccepted .* is false" "$log"; then
-        verdict=rejected
-    elif [ "$status" -eq 124 ]; then
-        verdict="timeout after ${budget}s"
-    fi
+    # TLC copies modules found on the classpath into java.io.tmpdir; a shared
+    # /tmp lets parallel runs read each other's TraceData.
+    mkdir "$scratch/tmp"
+    (
+        cd "$dir"
+        timeout "$budget" java -XX:+UseParallelGC "-Djava.io.tmpdir=$scratch/tmp" -cp "$jar:$root/lib:$scratch/generated" \
+            tlc2.TLC -workers 1 -cleanup -metadir "$scratch/states" -config "$spec.cfg" "$spec.tla"
+    ) >"$log" 2>&1 || status=$?
+    verdict=$(verdict_of "$status" "$log")
     if [ "$verdict" = "$expect" ]; then
         printf 'ok    %s (%s)\n' "$label" "$verdict"
         return 0
     fi
     printf 'FAIL  %s: expected %s, got %s\n' "$label" "$expect" "$verdict"
-    if [ "$verdict" = rejected ]; then
-        report_rejection "$dir" "$spec" "$trace" "$scratch" "$log"
-    else
-        tail -n 40 "$log"
-    fi
-    return 1
-}
-
-queue_flag() {
-    if unzip -l "$jar" 2>/dev/null | grep -q 'tlc2/tool/queue/StateDeque.class'; then
-        printf '%s\n' -Dtlc2.tool.queue.IStateQueue=StateDeque
-    else
-        printf '%s\n' -Dbaukit.trace.queue=breadth-first
-    fi
-}
-
-# Downloads the files in models/smoke/<Name>.sources and checks each sha256.
-fetch_smoke() {
-    for sources in "$root"/smoke/*.sources; do
-        name=$(basename "$sources" .sources)
-        dest=$smoke/$name
-        mkdir -p "$dest/traces"
-        grep -v '^#' "$sources" | while read -r digest file url; do
-            if ! printf '%s  %s\n' "$digest" "$dest/$file" | sha256sum -c --status 2>/dev/null; then
-                curl -fsSL -o "$dest/$file" "$url"
-                printf '%s  %s\n' "$digest" "$dest/$file" | sha256sum -c --status || {
-                    printf 'FAIL  %s: sha256 mismatch for %s\n' "$name" "$url" >&2
-                    rm -f "$dest/$file"
-                    exit 1
-                }
-            fi
-        done
-    done
-    sed '3s/"rcv":4,"msg":{"type":"pl"}/"rcv":3,"msg":{"type":"pl"}/' \
-        "$smoke/EWD998Chan/traces/EWD998ChanTrace.ndjson" \
-        >"$smoke/EWD998Chan/traces/EWD998ChanTrace_rejected.ndjson"
-}
-
-# run_tlc DIR SPEC CONFIG TRACE METADIR [TLC option ...]
-run_tlc() {
-    dir=$1
-    spec=$2
-    config=$3
-    trace=$4
-    metadir=$5
-    shift 5
-    (
-        cd "$dir"
-        TRACE=$trace JSON=$trace timeout "$budget" java -XX:+UseParallelGC \
-            "$(queue_flag)" \
-            -cp "$jar:$modules:$root/lib" tlc2.TLC -workers 1 -cleanup -noGenerateSpecTE \
-            -metadir "$metadir" "$@" -config "$config" "$spec.tla"
-    )
-}
-
-# Prints the first trace line no behavior could match. For specs built on
-# models/lib/BaukitTrace.tla it then reruns TLC until the cursor reaches that
-# line and prints the matching prefix that -dumpTrace json wrote.
-report_rejection() {
-    dir=$1
-    spec=$2
-    trace=$3
-    scratch=$4
-    log=$5
-    sed -n '/Failed matching/,/^Error:/p' "$log"
-    line=$(tr '\n' ' ' <"$log" | sed -n 's/.*Failed matching[^,]* at line", *\([0-9][0-9]*\),.*/\1/p')
-    case $line in
-        '' | *[!0-9]*) return 0 ;;
+    case $verdict in
+        rejected*)
+            line=${verdict##* }
+            printf 'first unmatched line %s: %s\n' "$line" "$(sed -n "${line}p" "$trace")"
+            ;;
+        *) tail -n 40 "$log" ;;
     esac
-    printf 'first unmatched line %s: %s\n' "$line" "$(sed -n "${line}p" "$trace")"
-    cat "$dir/$spec.cfg" >"$scratch/stop.cfg"
-    printf '\nINVARIANT\n    TraceCursorBeforeStop\n' >>"$scratch/stop.cfg"
-    TRACE_STOP_AT=$line run_tlc "$dir" "$spec" "$scratch/stop.cfg" "$trace" "$scratch/dump-states" \
-        -dumpTrace json "$scratch/counterexample.json" >/dev/null 2>&1 || true
-    if [ -s "$scratch/counterexample.json" ]; then
-        printf 'counterexample (-dumpTrace json):\n'
-        cat "$scratch/counterexample.json"
-        printf '\n'
-    fi
+    return 1
 }
 
 if [ "${1:-}" = --one ]; then
@@ -140,8 +101,7 @@ fi
 
 list_traces() {
     if [ "$#" -eq 0 ]; then
-        fetch_smoke
-        set -- "$root"/*/traces "$smoke"/*/traces
+        set -- "$root"/*/traces "$root"/smoke/*/traces
     fi
     for target in "$@"; do
         if [ -d "$target" ]; then

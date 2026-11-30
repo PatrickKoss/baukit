@@ -6,7 +6,7 @@
    See README.md for the event table. *)
 EXTENDS JobLease
 
-VARIABLES l, ticked
+VARIABLE l
 
 INSTANCE BaukitTrace WITH traceVars <- vars
 
@@ -76,5 +76,5 @@ TraceNext ==
 
 TraceInit == Init /\ TraceCursorInit
 
-TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l, ticked>>
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
 ==============================================================================

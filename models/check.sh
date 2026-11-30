@@ -3,7 +3,7 @@
 #   models/<Name>/<Name>.cfg          must pass (fixed design)
 #   models/<Name>/<Name>*_current.cfg must report a violation (today's code)
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
-# lib/ (shared trace modules) and smoke/ (vendored trace smoke test) hold no
+# lib/ (shared trace modules) and smoke/ (the trace-check smoke spec) hold no
 # models; models/trace-check.sh runs the trace specs.
 # Usage: models/check.sh [Name ...]
 set -eu
