@@ -18,7 +18,7 @@ results:
     policy: restrict-tenant-traefik-routes
     kind: IngressRoute
     resources: [taken-route-host, taken-ingress-host, upper-case-host, spaced-host, quoted-host,
-      trailing-dot-host, v2-multi-host, host-header, lowercase-matcher, host-regexp]
+      trailing-dot-host, taken-tcp-host, v2-multi-host, host-header, lowercase-matcher, host-regexp]
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
