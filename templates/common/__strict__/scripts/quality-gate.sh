@@ -728,11 +728,12 @@ case "${1:-}" in
     ;;
   --step)
     [ "$#" -eq 2 ] || usage
-    list_steps | awk -v step="$2" '$1 == step { found = 1 } END { exit !found }' || {
-      echo "gate: unknown step $2; 'sh scripts/quality-gate.sh --list-steps' lists the steps" >&2
+    step_function="step_$(printf %s "$2" | tr - _)"
+    command -v "$step_function" >/dev/null 2>&1 || {
+      echo "gate: unknown step $2; no $step_function in scripts/quality-gate.sh or scripts/quality-gate.local.sh" >&2
       exit 2
     }
-    "step_$(printf %s "$2" | tr - _)"
+    "$step_function"
     ;;
   "" | --affected | --plan | --no-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
