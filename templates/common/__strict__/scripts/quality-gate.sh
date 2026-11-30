@@ -178,7 +178,8 @@ mobile-unit mobile expo-doctor selected -
 {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-unit selected -
 {% endif %}ios-check mobile mobile-unit selected -
 android-build mobile ios-check selected -
-android-e2e mobile android-build selected -
+android-boot mobile android-build selected android-e2e
+android-e2e mobile android-boot selected -
 {% endif %}STEPS
   if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
     echo "full-stack-e2e stack - selected -"
@@ -696,9 +697,19 @@ step_android_build() {
   BAUKIT_QA_ASSEMBLE_DEBUG=1 BAUKIT_QA_GRADLE_WORKERS="$workers" bash mobile/scripts/qa/build-android.sh
 }
 
+step_android_boot() {
+  BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh boot
+}
+
 step_android_e2e() {
   status=0
-  BAUKIT_QA_SKIP_BUILD=1 BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh start || status=$?
+  bash mobile/scripts/qa/android-env.sh check || status=$?
+  if [ "$status" -eq 0 ]; then
+    bash mobile/scripts/qa/services.sh start || status=$?
+  fi
+  if [ "$status" -eq 0 ]; then
+    BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android-env.sh prepare || status=$?
+  fi
   if [ "$status" -eq 0 ]; then
     bash mobile/scripts/qa/run-maestro.sh android || status=$?
   fi
@@ -717,6 +728,10 @@ case "${1:-}" in
     ;;
   --step)
     [ "$#" -eq 2 ] || usage
+    list_steps | awk -v step="$2" '$1 == step { found = 1 } END { exit !found }' || {
+      echo "gate: unknown step $2; 'sh scripts/quality-gate.sh --list-steps' lists the steps" >&2
+      exit 2
+    }
     "step_$(printf %s "$2" | tr - _)"
     ;;
   "" | --affected | --plan | --no-cache)

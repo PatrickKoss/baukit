@@ -369,6 +369,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             "mobile-unit",
             "ios-check",
             "android-build",
+            "android-boot",
             "android-e2e",
         ]);
         if !capabilities.components.web() {
