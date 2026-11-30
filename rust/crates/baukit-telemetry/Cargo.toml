@@ -17,7 +17,9 @@ workspace = true
 [features]
 default = ["tokio-metrics"]
 # Exports stable Tokio runtime metrics; needs no `tokio_unstable` cfg.
-tokio-metrics = ["dep:tokio"]
+tokio-metrics = []
+# Exposes `testing::TraceCapture`, an in-memory span and log capture for tests.
+test-support = ["opentelemetry_sdk/testing"]
 
 [dependencies]
 baukit-core.workspace = true
@@ -28,14 +30,16 @@ opentelemetry.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
 regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt"] }
 tracing.workspace = true
 tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+baukit-telemetry = { path = ".", features = ["test-support"] }
 metrics-util.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }

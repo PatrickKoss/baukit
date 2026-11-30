@@ -377,3 +377,9 @@ so keep it that way when you add fields.
 Error bodies may contain personal data. `EgressError`'s `Display` never includes the body.
 `ErrorBody`'s `Debug` shows only its length, truncation flag, and problem code, and
 `EgressError`'s `Debug` uses that representation. Log the problem code instead of the bytes.
+
+## Trace propagation
+
+`GuardedClient` sets `traceparent` and `tracestate` on every request from its
+`egress.request` span through the global propagator, so the provider sees the
+caller's trace. Any value the caller put in the request headers is replaced.

@@ -783,6 +783,7 @@ fn fake_job(sequence: usize) -> Job {
         cancel_requested_at: None,
         deferrals: 0,
         concurrency_key: None,
+        trace_context: None,
         created_at: now,
         updated_at: now,
     }

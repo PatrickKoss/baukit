@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+- Every outbound request carries `traceparent` and `tracestate` for its `egress.request` span, replacing any the caller set.
+
 ## [0.34.1] - 2026-11-29
 
 ## [0.34.0] - 2026-11-29

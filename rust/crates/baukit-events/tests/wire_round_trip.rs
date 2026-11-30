@@ -12,6 +12,7 @@ fn envelope_at(occurred_at: Timestamp) -> EventEnvelope {
         source_app: "alpha".into(),
         schema_version: EVENT_SCHEMA_VERSION,
         payload: Map::new(),
+        traceparent: None,
     }
 }
 
@@ -47,4 +48,37 @@ fn a_wire_instant_envelope_equals_its_parsed_json() {
         serde_json::from_value::<EventEnvelope>(wire).expect("parse"),
         envelope
     );
+}
+
+const TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+#[test]
+fn an_envelope_without_traceparent_omits_the_field() {
+    let wire = serde_json::to_value(envelope_at(Timestamp::UNIX_EPOCH)).expect("serialize");
+
+    assert!(wire.get("traceparent").is_none());
+    let parsed: EventEnvelope = serde_json::from_value(wire).expect("own output parses");
+    assert_eq!(parsed.traceparent, None);
+}
+
+#[test]
+fn an_envelope_with_traceparent_round_trips() {
+    let envelope = EventEnvelope {
+        traceparent: Some(TRACEPARENT.to_owned()),
+        ..envelope_at(Timestamp::UNIX_EPOCH)
+    };
+    let wire = serde_json::to_value(&envelope).expect("serialize");
+
+    assert_eq!(wire["traceparent"], json!(TRACEPARENT));
+    let parsed: EventEnvelope = serde_json::from_value(wire).expect("own output parses");
+    assert_eq!(parsed, envelope);
+}
+
+#[test]
+fn a_malformed_traceparent_does_not_parse() {
+    let mut wire = serde_json::to_value(envelope_at(Timestamp::UNIX_EPOCH)).expect("serialize");
+    wire["traceparent"] = json!("00-not-a-trace-01");
+
+    let error = serde_json::from_value::<EventEnvelope>(wire).expect_err("rejected");
+    assert!(error.to_string().contains("invalid traceparent"), "{error}");
 }

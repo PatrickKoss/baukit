@@ -16,8 +16,9 @@ Copy `migrations/0001_baukit_jobs.sql`,
 `migrations/0004_baukit_jobs_active_deduplication.sql`,
 `migrations/0005_baukit_jobs_deferrals.sql`,
 `migrations/0006_baukit_jobs_concurrency_key.sql`,
-`migrations/0007_baukit_jobs_validate_checks.sql`, and
-`migrations/0008_baukit_jobs_running_key_index.sql` into the product's own
+`migrations/0007_baukit_jobs_validate_checks.sql`,
+`migrations/0008_baukit_jobs_running_key_index.sql`, and
+`migrations/0009_baukit_jobs_trace_context.sql` into the product's own
 migrations in that order. `0008` starts with `-- no-transaction`, so sqlx runs
 it outside a transaction and builds the index concurrently. Do not point a production service at this crate
 directory and do not run schema changes during application startup. A product
@@ -480,3 +481,14 @@ their kind is also passed to `retain_kinds`.
 
 Transactions passed to the store's transaction methods stay owned by the
 caller. These methods do not start or commit a transaction.
+
+## Trace context
+
+`NewJob::new` captures the current span's W3C `traceparent` and `tracestate`
+through the global propagator, plus the request id that `baukit-http` scopes,
+and the store writes them to `job_outbox.trace_context`. The runner runs each
+attempt in a span named `job {kind}`. That span starts a new trace and carries
+a span link to the enqueuing span, so a retry hours later does not stretch the
+request's trace. It also records `request_id`, so the job's log lines carry the
+request id of the call that enqueued it. Rows without a captured context store
+`NULL` and run without a link.

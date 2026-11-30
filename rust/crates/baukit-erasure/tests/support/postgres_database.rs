@@ -17,6 +17,7 @@ pub async fn database()
         baukit_jobs::POSTGRES_MIGRATION_0006_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0007_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
+        baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
         POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
         baukit_erasure::POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL,

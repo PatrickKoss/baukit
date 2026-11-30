@@ -4,6 +4,8 @@ All notable changes to `baukit-events` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `EventEnvelope` gains an optional `traceparent`. Parsing rejects a value that is not a W3C version 00 traceparent with `EventShapeError::Traceparent`. Envelopes without the field parse as before.
+
 ## [0.34.1] - 2026-11-29
 
 ## [0.34.0] - 2026-11-29

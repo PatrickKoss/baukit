@@ -3,6 +3,7 @@ use baukit_core::webhook_signature::verify_webhook_hmac_sha256;
 use crate::domain::SUITE_SIGNATURE_V2_HEADER;
 use baukit_events::{EventEnvelope, IngestOutcomeStatus};
 use sha2::{Digest as _, Sha256};
+use tracing::Instrument as _;
 
 use super::*;
 use crate::adapters::postgres::SuiteTransaction;
@@ -205,7 +206,8 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         body: Vec<u8>,
         now: Timestamp,
     ) -> Result<IngestResult, SuiteServiceError> {
-        let result = self.ingest_inner(id, h, body, now).await;
+        let span = tracing::info_span!("suite.ingest", otel.name = "suite ingest");
+        let result = self.ingest_inner(id, h, body, now).instrument(span).await;
         if let Err(error) = &result {
             ingest_metric(if matches!(error, SuiteServiceError::SignatureInvalid) {
                 "unauthorized"
@@ -228,6 +230,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
         if envelope.event_id != h.delivery_id {
             return Err(SuiteServiceError::PayloadInvalid);
         }
+        link_sender_trace(&envelope);
         validate_inbound(&self.context.catalog, &envelope, &link, now, h.replay)?;
         let (mut tx, mut link) = self.lock_link(id, link.user_id).await?;
         self.verify(&link, &h, &body, now)?;
@@ -422,6 +425,15 @@ impl IngestResult {
             },
         }
     }
+}
+
+/// Links the ingest span to the sender's delivery span; the event runs in this trace.
+fn link_sender_trace(envelope: &EventEnvelope) {
+    let sender = baukit_telemetry::TraceContext {
+        traceparent: envelope.traceparent.clone(),
+        ..baukit_telemetry::TraceContext::default()
+    };
+    sender.link(&tracing::Span::current());
 }
 
 fn payload_hash(envelope: &EventEnvelope) -> Result<[u8; 32], SuiteServiceError> {

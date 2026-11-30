@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The envelope schema accepts an optional `traceparent` and rejects one that is not a W3C version 00 traceparent.
+
 ## 0.34.1
 
 ### Patch Changes

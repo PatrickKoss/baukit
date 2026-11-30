@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::http::{HeaderMap, HeaderName, Method, StatusCode, header::CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use baukit_http::{RetryHeaderOptions, classify_http_status_with_options};
 use baukit_resilience::{Outcome, deadline};
 use reqwest::{
@@ -409,7 +409,7 @@ impl GuardedClient {
         let started = Instant::now();
         let sent = client
             .request(request.method, request.url)
-            .headers(request.headers)
+            .headers(with_trace_headers(request.headers))
             .body(request.body)
             .timeout(timeout)
             .send()
@@ -478,6 +478,16 @@ impl GuardedClient {
             .as_ref()
             .ok_or(EgressError::Destination(DestinationRejection::Scheme))
     }
+}
+
+/// Sets `traceparent` and `tracestate` for the current span, replacing any the caller set.
+fn with_trace_headers(mut headers: HeaderMap) -> HeaderMap {
+    for (name, value) in baukit_telemetry::current_trace_headers() {
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            headers.insert(name, value);
+        }
+    }
+    headers
 }
 
 fn allowlisted_headers(source: &HeaderMap, names: &[HeaderName]) -> HeaderMap {
