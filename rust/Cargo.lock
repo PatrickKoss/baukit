@@ -810,6 +810,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "baukit-trace"
+version = "0.34.1"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "baukit-trace-consumer-recipe"
+version = "0.34.1"
+dependencies = [
+ "baukit-trace",
+ "tempfile",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
