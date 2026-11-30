@@ -1,9 +1,8 @@
 ----------------------------- MODULE BaukitTrace -----------------------------
-(* Trace validation library for the baukit models, adapted from
-   templates/TraceSpec.tla in tracevalidation/trace_validation_tools
-   (MIT License, Copyright (c) 2023 lbinria), which follows Cirstea, Kuppe,
-   Loillier and Merz, "Validating Traces of Distributed Programs Against TLA+
-   Specifications" (2024).
+(* Trace validation library for the baukit models. It follows the technique
+   of Cirstea, Kuppe, Loillier and Merz, "Validating Traces of Distributed
+   Programs Against TLA+ Specifications" (2024). Reference, not copied:
+   templates/TraceSpec.tla in github.com/tracevalidation/trace_validation_tools.
 
    A trace spec instantiates this module with its own variables:
        VARIABLES l, ticked

@@ -103,7 +103,9 @@ requirements = [
 ]
 
 # TLC for the models gate step. v1.7.4 is the last stable release; v1.8.0 is a pre-release whose jar is
-# re-uploaded in place. One platform-independent jar, so every platform has the same digest.
+# re-uploaded in place by every master build (same digest as the `rolling` asset), and the Maven Central
+# snapshot jar lacks its bundled dependencies (javax.mail), so no immutable 1.8.0 build exists upstream
+# (checked 2026-11-30). models/trace-check.sh needs 1.8.0; replace this pin with the 1.8.0 release when it ships. One platform-independent jar, so every platform has the same digest.
 # It installs as .tools/bin/tla2tools (still a jar) and runs with `java -cp`.
 [tools.tla2tools]
 version = "1.7.4"

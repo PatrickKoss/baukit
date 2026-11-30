@@ -63,7 +63,7 @@ technique follows Cirstea, Kuppe, Loillier and Merz (2024).
 | `lib/BaukitTrace.tla` | Shared module: reads the file in `$TRACE` with `ndJsonDeserialize`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `TraceView`, `TraceTermination` and `TraceAccepted` |
 | `<Name>/<Name>Trace.tla`, `<Name>Trace.cfg` | The trace spec: extends the model, instantiates `BaukitTrace WITH traceVars <- vars`, maps each event to its action |
 | `<Name>/traces/*.ndjson` | Golden traces. `*_rejected.ndjson` must be rejected, every other `*.ndjson` accepted |
-| `smoke/EWD998Chan/` | The tlaplus/Examples EWD998 trace example, vendored as a smoke test of the jars ([README](smoke/EWD998Chan/README.md)) |
+| `smoke/EWD998Chan.sources` | sha256 pins for the tlaplus/Examples EWD998 trace example (commit `1648ea47`) and tlapm's `TLAPS.tla`. `trace-check.sh` downloads them into `.tools/trace-smoke/EWD998Chan/`, checks each digest and writes a `_rejected` copy with line 3 changed, as a smoke test of the jars |
 
 The `_rejected` files play the role `_current.cfg` plays for models: they prove the trace spec can fail.
 
@@ -100,8 +100,12 @@ The script runs one TLC per file with `-workers 1` and the depth-first queue
 `xargs -P`, each under a `$TRACE_CHECK_TIMEOUT` second budget (default 120, GNU `timeout`). The classpath
 is `$TLA2TOOLS_JAR` and `$COMMUNITY_MODULES_JAR` (defaults `.tools/bin/tla2tools` and
 `.tools/bin/community-modules`, installed by `scripts/install-deploy-tools.sh --only tla2tools` and
-`--only community-modules`) plus `models/lib`. The trace spec needs tla2tools 1.8.0: the pinned
-CommunityModules build does not load on 1.7.4, and 1.7.4 does not know `CHECK_DEADLOCK` in a config.
+`--only community-modules`) plus `models/lib`. The depth-first queue flag is passed only when the jar has
+`tlc2/tool/queue/StateDeque.class`.
+
+The pinned tla2tools 1.7.4 cannot run trace specs yet: it has no `POSTCONDITION` or `VIEW` in configs, and
+no CommunityModules release loads on it (`NoClassDefFoundError: tlc2/value/impl/KSubsetValue`). Until the
+1.8.0 release ships, run the script with `TLA2TOOLS_JAR` pointing at a 1.8.0 build.
 
 For a trace that is rejected but should be accepted, the script prints the first line no behavior could
 match, then reruns TLC until the cursor reaches that line and prints the matching prefix that

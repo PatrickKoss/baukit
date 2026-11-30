@@ -2,7 +2,9 @@
 # Validates NDJSON traces against the TLA+ trace specs.
 #   models/<Name>/traces/*.ndjson            must be accepted
 #   models/<Name>/traces/*_rejected.ndjson   must be rejected
-# models/smoke/<Name>/traces/ follows the same rule. Each trace runs
+# The EWD998Chan smoke test from tlaplus/Examples (pinned in
+# models/smoke/EWD998Chan.sources) is downloaded into $tools/trace-smoke and
+# follows the same rule; its _rejected copy changes line 3. Each trace runs
 # models/<Name>/<Name>Trace.tla with <Name>Trace.cfg in its own TLC
 # (-workers 1, depth-first queue); the files run in parallel.
 # Usage: models/trace-check.sh [trace.ndjson | traces-dir ...]
@@ -13,6 +15,7 @@ repo=$(dirname "$root")
 tools=${BAUKIT_TOOLS_DIR:-$repo/.tools}
 jar=${TLA2TOOLS_JAR:-$tools/bin/tla2tools}
 modules=${COMMUNITY_MODULES_JAR:-$tools/bin/community-modules}
+smoke=$tools/trace-smoke
 budget=${TRACE_CHECK_TIMEOUT:-120}
 jobs=${TRACE_CHECK_JOBS:-4}
 
@@ -26,6 +29,7 @@ check_one() {
         *) expect=accepted ;;
     esac
     label=${trace#"$root"/}
+    label=${label#"$smoke"/}
     if [ ! -f "$dir/$spec.tla" ] || [ ! -f "$dir/$spec.cfg" ]; then
         printf 'FAIL  %s: missing %s.tla or %s.cfg\n' "$label" "$spec" "$spec"
         return 1
@@ -56,6 +60,36 @@ check_one() {
     return 1
 }
 
+queue_flag() {
+    if unzip -l "$jar" 2>/dev/null | grep -q 'tlc2/tool/queue/StateDeque.class'; then
+        printf '%s\n' -Dtlc2.tool.queue.IStateQueue=StateDeque
+    else
+        printf '%s\n' -Dbaukit.trace.queue=breadth-first
+    fi
+}
+
+# Downloads the files in models/smoke/<Name>.sources and checks each sha256.
+fetch_smoke() {
+    for sources in "$root"/smoke/*.sources; do
+        name=$(basename "$sources" .sources)
+        dest=$smoke/$name
+        mkdir -p "$dest/traces"
+        grep -v '^#' "$sources" | while read -r digest file url; do
+            if ! printf '%s  %s\n' "$digest" "$dest/$file" | sha256sum -c --status 2>/dev/null; then
+                curl -fsSL -o "$dest/$file" "$url"
+                printf '%s  %s\n' "$digest" "$dest/$file" | sha256sum -c --status || {
+                    printf 'FAIL  %s: sha256 mismatch for %s\n' "$name" "$url" >&2
+                    rm -f "$dest/$file"
+                    exit 1
+                }
+            fi
+        done
+    done
+    sed '3s/"rcv":4,"msg":{"type":"pl"}/"rcv":3,"msg":{"type":"pl"}/' \
+        "$smoke/EWD998Chan/traces/EWD998ChanTrace.ndjson" \
+        >"$smoke/EWD998Chan/traces/EWD998ChanTrace_rejected.ndjson"
+}
+
 # run_tlc DIR SPEC CONFIG TRACE METADIR [TLC option ...]
 run_tlc() {
     dir=$1
@@ -67,7 +101,7 @@ run_tlc() {
     (
         cd "$dir"
         TRACE=$trace JSON=$trace timeout "$budget" java -XX:+UseParallelGC \
-            -Dtlc2.tool.queue.IStateQueue=StateDeque \
+            "$(queue_flag)" \
             -cp "$jar:$modules:$root/lib" tlc2.TLC -workers 1 -cleanup -noGenerateSpecTE \
             -metadir "$metadir" "$@" -config "$config" "$spec.tla"
     )
@@ -106,7 +140,8 @@ fi
 
 list_traces() {
     if [ "$#" -eq 0 ]; then
-        set -- "$root"/*/traces "$root"/smoke/*/traces
+        fetch_smoke
+        set -- "$root"/*/traces "$smoke"/*/traces
     fi
     for target in "$@"; do
         if [ -d "$target" ]; then
