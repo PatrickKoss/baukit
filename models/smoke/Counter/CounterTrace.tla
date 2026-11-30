@@ -5,7 +5,9 @@ EXTENDS Counter
 
 VARIABLE l
 
-INSTANCE BaukitTrace WITH traceVars <- x
+INSTANCE BaukitTrace WITH traceVars <- x, Schema <- [Inc |-> [args |-> {}, state |-> {"x"}]]
+
+ASSUME TraceSchemaValid
 
 IsInc ==
     /\ IsEvent("Inc")

@@ -8,7 +8,20 @@ EXTENDS JobLease
 
 VARIABLE l
 
-INSTANCE BaukitTrace WITH traceVars <- vars
+Lease == {"attempt", "owned", "worker"}
+Owned == {"status"}
+
+TraceSchema ==
+    [Claim |-> [args |-> {"attempt", "worker"}, state |-> {"attempt", "locked_by", "status"}],
+     Complete |-> [args |-> Lease, state |-> Owned],
+     Fail |-> [args |-> Lease \cup {"retry"}, state |-> Owned],
+     Cancel |-> [args |-> Lease, state |-> Owned],
+     RequestCancel |-> [args |-> {}, state |-> {"cancel_requested", "status"}],
+     Sweep |-> [args |-> {}, state |-> {"status"}]]
+
+INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
+
+ASSUME TraceSchemaValid
 
 \* The slot that holds the logged lease: it belongs to the logged worker and
 \* runs the logged attempt.

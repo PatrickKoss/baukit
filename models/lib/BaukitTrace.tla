@@ -16,6 +16,8 @@
    violation, no behavior consumed the trace and the trace is rejected. *)
 EXTENDS Naturals, Sequences, TLC, TraceData
 
+CONSTANT Schema
+
 VARIABLES
     l,          \* cursor: index of the next trace line to match
     traceVars   \* the model's variables, substituted by the trace spec
@@ -35,6 +37,27 @@ Silent(A) == A /\ UNCHANGED l
 
 \* Logged key k of record r, if present, equals v.
 Logged(r, k, v) == k \in DOMAIN r => r[k] = v
+
+\* "" when line i fits Schema, otherwise what is wrong with it.
+LineProblem(i) ==
+    LET e == TraceLog[i]
+    IN  IF e.event \notin DOMAIN Schema
+            THEN "unknown event " \o e.event
+        ELSE IF DOMAIN e.args \ Schema[e.event].args # {}
+            THEN "unknown args keys " \o ToString(DOMAIN e.args \ Schema[e.event].args)
+        ELSE IF Schema[e.event].args \ DOMAIN e.args # {}
+            THEN "missing args keys " \o ToString(Schema[e.event].args \ DOMAIN e.args)
+        ELSE IF DOMAIN e.state \ Schema[e.event].state # {}
+            THEN "unknown state keys " \o ToString(DOMAIN e.state \ Schema[e.event].state)
+        ELSE ""
+
+\* Checked before model checking. A misspelled key would otherwise switch its
+\* Logged check off, so the first bad line stops TLC with a printed
+\* <<"trace schema error", line, problem>>.
+TraceSchemaValid ==
+    \A i \in 1..Len(TraceLog) :
+        \/ LineProblem(i) = ""
+        \/ PrintT(<<"trace schema error", i, LineProblem(i)>>) /\ FALSE
 
 \* Violated once the whole trace is matched: the acceptance signal.
 TraceIncomplete == l # Len(TraceLog) + 1

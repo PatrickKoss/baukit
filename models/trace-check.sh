@@ -3,6 +3,9 @@
 #   models/<Name>/traces/*.ndjson                  must be accepted
 #   models/<Name>/traces/*_rejected_at_<N>.ndjson  must be rejected, with
 #                                                  line N the first unmatched
+#   models/<Name>/traces/*_invalid_at_<N>.ndjson   must fail the event schema
+#                                                  (ASSUME TraceSchemaValid)
+#                                                  first at line N
 # models/smoke/<Name>/traces follow the same rule. Each trace is converted by
 # scripts/trace_to_tla.py into a TraceData module in a scratch directory, then
 # models/<Name>/<Name>Trace.tla runs with <Name>Trace.cfg in its own TLC
@@ -32,7 +35,15 @@ expected_verdict() {
                 *) printf 'rejected at line %s\n' "$line" ;;
             esac
             ;;
-        *_rejected*.ndjson) printf 'error\n' ;;
+        *_invalid_at_*.ndjson)
+            line=${1##*_invalid_at_}
+            line=${line%.ndjson}
+            case $line in
+                '' | *[!0-9]*) printf 'error\n' ;;
+                *) printf 'invalid at line %s\n' "$line" ;;
+            esac
+            ;;
+        *_rejected* | *_invalid*) printf 'error\n' ;;
         *) printf 'accepted\n' ;;
     esac
 }
@@ -40,8 +51,11 @@ expected_verdict() {
 verdict_of() {
     status=$1
     log=$2
+    schema=$(sed -n 's/^<<"trace schema error", \([0-9][0-9]*\), .*/\1/p' "$log" | head -n 1)
     if [ "$status" -eq 124 ]; then
         printf 'timeout after %ss\n' "$budget"
+    elif [ -n "$schema" ] && [ "$status" -ne 0 ]; then
+        printf 'invalid at line %s\n' "$schema"
     elif [ "$status" -ne 0 ] && grep -q 'Invariant TraceIncomplete is violated' "$log"; then
         printf 'accepted\n'
     elif [ "$status" -eq 0 ] && grep -q 'No error has been found' "$log"; then
@@ -79,15 +93,17 @@ check_one() {
             tlc2.TLC -workers 1 -cleanup -metadir "$scratch/states" -config "$spec.cfg" "$spec.tla"
     ) >"$log" 2>&1 || status=$?
     verdict=$(verdict_of "$status" "$log")
+    problem=$(sed -n 's/^<<"trace schema error", [0-9]*, "\(.*\)">>$/: \1/p' "$log" | head -n 1)
+    problem=$(printf '%s' "$problem" | sed 's/\\"/"/g')
     if [ "$verdict" = "$expect" ]; then
-        printf 'ok    %s (%s)\n' "$label" "$verdict"
+        printf 'ok    %s (%s%s)\n' "$label" "$verdict" "$problem"
         return 0
     fi
-    printf 'FAIL  %s: expected %s, got %s\n' "$label" "$expect" "$verdict"
+    printf 'FAIL  %s: expected %s, got %s%s\n' "$label" "$expect" "$verdict" "$problem"
     case $verdict in
-        rejected*)
+        rejected* | invalid*)
             line=${verdict##* }
-            printf 'first unmatched line %s: %s\n' "$line" "$(sed -n "${line}p" "$trace")"
+            printf 'line %s: %s\n' "$line" "$(sed -n "${line}p" "$trace")"
             ;;
         *) tail -n 40 "$log" ;;
     esac

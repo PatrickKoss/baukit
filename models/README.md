@@ -63,7 +63,7 @@ technique follows Cirstea, Kuppe, Loillier and Merz (2024).
 | `../scripts/trace_to_tla.py` | Converter: turns one NDJSON trace into a generated `TraceData` module that defines `TraceLog`, the trace as a tuple of records |
 | `lib/BaukitTrace.tla` | Shared module: extends `TraceData`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `TraceIncomplete` and `TraceProgress` |
 | `<Name>/<Name>Trace.tla`, `<Name>Trace.cfg` | The trace spec: extends the model, instantiates `BaukitTrace WITH traceVars <- vars`, maps each event to its action |
-| `<Name>/traces/*.ndjson` | Golden traces. `*_rejected_at_<N>.ndjson` must be rejected with line N as the first unmatched line, every other `*.ndjson` accepted |
+| `<Name>/traces/*.ndjson` | Golden traces. `*_rejected_at_<N>.ndjson` must be rejected with line N as the first unmatched line, `*_invalid_at_<N>.ndjson` must fail the event schema first at line N, every other `*.ndjson` accepted |
 | `smoke/Counter/` | A tiny counter model with one accepted and one rejected trace, as a smoke test of the converter, the library and TLC |
 
 The `_rejected_at_<N>` files play the role `_current.cfg` plays for models: they prove the trace spec can
@@ -84,6 +84,13 @@ exactly when a behavior moved the cursor past the last line, so TLC reporting th
 non-zero) means the whole trace was matched, and `trace-check.sh` reports it as accepted. A clean TLC run
 ("No error has been found") means no behavior got there, and the trace is rejected. A prefix match never
 counts: one extra line no behavior can match makes the whole file rejected.
+
+Each trace spec passes `Schema <- TraceSchema`, which maps every event to `[args |-> keys, state |->
+keys]`, and states `ASSUME TraceSchemaValid`. A line with an unknown event, an `args` or `state` key
+outside its event's set, or a missing `args` key stops TLC before model checking and prints
+`<<"trace schema error", n, problem>>`. trace-check.sh reports that as `invalid at line n`, not as a
+rejection. Without this check a misspelled state key would turn its `Logged` comparison off, and the
+line would match anything.
 
 `TraceProgress`, the cfg's `CONSTRAINT`, prints `<<"trace cursor", n>>` each time the cursor reaches a new
 furthest line. On a rejected trace the last value is the first unmatched line.
@@ -119,7 +126,7 @@ tla2tools`), `models/lib` and the scratch directory. `$TRACE_CHECK_JOBS` files r
 through `xargs -P`, each under a `$TRACE_CHECK_TIMEOUT` second budget (default 120, GNU `timeout`).
 
 The script prints one `ok` or `FAIL` line per file. For a rejected trace that should be accepted it prints
-the first unmatched line. It exits non-zero if any file gets the wrong verdict or fails to convert.
+the offending line. It exits non-zero if any file gets the wrong verdict or fails to convert.
 
 ## Pairing with code
 

@@ -29,7 +29,7 @@ PRINTABLE = range(0x20, 0x7F)
 BMP_LIMIT = 0x10000
 I64_MIN = -(2**63)
 I64_MAX = 2**63 - 1
-KEY_CHARS = re.compile(r'^[!#-\[\]-~]+$')
+KEY_CHARS = re.compile(r"^[!#-\[\]-~]+$")
 
 
 class TraceError(ValueError):
@@ -84,7 +84,8 @@ def tla_record(record: dict[str, object], line: int) -> str:
         return '[k \\in {} |-> ""]'
     bad = [key for key in record if not KEY_CHARS.match(key)]
     if bad:
-        raise TraceError(line, f"invalid keys {bad}: use printable ASCII without space, quote or backslash")
+        rule = "printable ASCII without space, quote or backslash"
+        raise TraceError(line, f"invalid keys {bad}: use {rule}")
     pairs = (f"{tla_string(key)} :> {tla_value(item, line)}" for key, item in record.items())
     return "(" + " @@ ".join(pairs) + ")"
 

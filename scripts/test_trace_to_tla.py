@@ -3,11 +3,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
+
+from process_runner import run_process
 
 SCRIPT = Path(__file__).with_name("trace_to_tla.py")
 VECTORS = Path(__file__).resolve().parents[1] / "fixtures" / "trace" / "generated-v1.json"
@@ -18,7 +20,9 @@ SPEC.loader.exec_module(trace_to_tla)
 
 TLA_UNESCAPES = {'"': '"', "\\": "\\", "t": "\t", "n": "\n", "r": "\r", "f": "\f"}
 TLA_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
-LINE = '{"v":1,"model":"JobLease","seq":1,"clock":1,"node":"w1","event":"Claim","args":%s,"state":{}}'
+LINE = (
+    '{"v":1,"model":"JobLease","seq":1,"clock":1,"node":"w1","event":"Claim","args":%s,"state":{}}'
+)
 
 
 def vectors() -> dict[str, list[dict[str, object]]]:
@@ -30,7 +34,7 @@ def line_from_input(record: dict[str, object]) -> str:
 
 
 def read_tla_literal(body: str) -> str:
-    """What TLC reads from a TLA+ string literal body, decoded back to the trace string."""
+    """Decode a TLA+ string literal body the way TLC reads it, then back to the trace string."""
     value = re.sub(r"\\(.)", lambda match: TLA_UNESCAPES[match.group(1)], body)
     return json.JSONDecoder(strict=False).decode('"' + value.replace('"', '\\"') + '"')
 
@@ -95,14 +99,16 @@ class ConvertTest(unittest.TestCase):
 
     def test_values(self) -> None:
         module = trace_to_tla.convert([LINE % '{"a-b":[true,-1,{}],"n":[]}'])
-        self.assertIn('"args" :> ("a-b" :> <<TRUE, -1, [k \\in {} |-> ""]>> @@ "n" :> <<>>)', module)
+        self.assertIn(
+            '"args" :> ("a-b" :> <<TRUE, -1, [k \\in {} |-> ""]>> @@ "n" :> <<>>)', module
+        )
 
 
 class CliTest(unittest.TestCase):
-    def run_cli(self, text: str, out: Path) -> subprocess.CompletedProcess[str]:
+    def run_cli(self, text: str, out: Path) -> CompletedProcess[str]:
         trace = out / "t.ndjson"
         trace.write_text(text, encoding="utf-8")
-        return subprocess.run(
+        return run_process(
             [sys.executable, "-I", str(SCRIPT), str(trace), str(out / "gen"), "Data"],
             capture_output=True,
             text=True,

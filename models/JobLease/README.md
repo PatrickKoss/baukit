@@ -53,6 +53,9 @@ Each event is emitted once its statement has committed, with what the statement 
 adds the emission points named here. `owned` is the store's answer to the owned-lease predicate: one row
 updated (or returned) is `true`, none is `false`.
 
+`TraceSchema` in `JobLeaseTrace.tla` enforces these key sets: every `args` key listed is required, a
+`state` key may be left out, and any other key makes the line `invalid` (see ../README.md).
+
 | Event | Model action | Emit in (`rust/crates/baukit-jobs/src/`) | `args` | `state` |
 |---|---|---|---|---|
 | `Claim` | `Claim(s)` | `store/claim.rs` `claim_on`, from the `TAKE_SQL` row it returns | `attempt`, `worker` | `attempt`, `locked_by`, `status` (`running`) |
@@ -93,6 +96,9 @@ accepts the trace, so this gap hides instead of failing. TV-5 should add the con
 | `traces/retry_then_reclaim_extra_line_rejected_at_7.ndjson` | rejected at 7 | `retry_then_reclaim` plus a second owned completion: one bad trailing line rejects the file |
 | `traces/stale_attempt_completes_rejected_at_3.ndjson` | rejected at 3 | F-05: attempt 1 completes after the same worker id reclaimed the job as attempt 2 |
 | `traces/claim_skips_attempt_rejected_at_1.ndjson` | rejected at 1 | the first claim logs attempt 2 |
+| `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `retry_then_reclaim` with `stauts` for `status` |
+| `traces/unknown_args_key_invalid_at_1.ndjson` | invalid at 1 | a Claim with an extra `node` arg |
+| `traces/missing_owned_invalid_at_3.ndjson` | invalid at 3 | a Cancel without the required `owned` arg |
 
 With `Design = "current"` the F-05 trace is accepted, which shows the rejection comes from the attempt
 number in the owned-lease predicate.
