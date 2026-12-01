@@ -1,0 +1,45 @@
+id: ob-spawn-span
+language: rust
+severity: error
+message: "Spawned future without the caller's span. End the argument in .instrument(span) or .in_current_span() (tracing::Instrument)."
+note: "OB-L4. A spawned task starts with no span, so its logs and child spans lose the request_id and trace_id and drop out of the trace."
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  any:
+    - pattern: tokio::spawn($FUTURE)
+    - pattern: tokio::task::spawn($FUTURE)
+    - pattern: task::spawn($FUTURE)
+    - pattern: tokio::task::spawn_local($FUTURE)
+    - pattern: $SET.spawn($FUTURE)
+    - pattern: $SET.spawn_local($FUTURE)
+    - all:
+        - pattern: spawn($FUTURE)
+        - inside:
+            kind: source_file
+            stopBy: end
+            has:
+              kind: use_declaration
+              regex: 'tokio::(task::)?(\{[^}]*\b)?spawn\b'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'
+constraints:
+  FUTURE:
+    not:
+      any:
+        - kind: closure_expression
+        - pattern: $INNER.instrument($$$)
+        - pattern: $INNER.in_current_span()

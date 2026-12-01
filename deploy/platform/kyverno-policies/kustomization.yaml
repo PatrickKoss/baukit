@@ -29,4 +29,14 @@ resources:
   - policies/restrict-wildcard-rbac.yaml
   - policies/unique-ingress-host-and-path.yaml
   - policies/verify-baukit-images.yaml
+  - policies/block-ephemeral-containers.yaml
+  - policies/deny-legacy-sa-token-secrets.yaml
+  - policies/disallow-secrets-in-env.yaml
+  - policies/require-explicit-security-context.yaml
+  - policies/require-ingress-tls.yaml
+  - policies/require-readonly-rootfs.yaml
+  - policies/require-workload-netpol.yaml
+  - policies/restrict-privileged-ports.yaml
+  - policies/restrict-rbac-escalation.yaml
+  - policies/restrict-secret-list-rbac.yaml
   - exceptions

@@ -7,6 +7,7 @@ use baukit_suite::platform::{EventContext, PlatformError, PlatformEvent, Platfor
 pub struct LoggingPlatformEvents;
 
 impl PlatformEvents for LoggingPlatformEvents {
+    #[tracing::instrument(skip_all, err)]
     async fn handle(
         &self,
         event: &PlatformEvent,

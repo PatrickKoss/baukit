@@ -16,7 +16,8 @@ use baukit_runtime::{
     serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
-
+{% if context.auth_enabled %}use tracing::Instrument as _;
+{% endif %}
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
@@ -229,13 +230,14 @@ async fn serve(
     );
 {% if context.auth_enabled %}    let erasure_shutdown = shutdown.clone();
     let erasure_runner = backend.erasure_runner;
-    let erasure_task = tokio::spawn(async move {
+    let erasure = async move {
         let result = erasure_runner.run(erasure_shutdown.clone()).await;
         if result.is_err() {
             erasure_shutdown.trigger();
         }
         result
-    });
+    };
+    let erasure_task = tokio::spawn(erasure.in_current_span());
 {% endif %}    let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,

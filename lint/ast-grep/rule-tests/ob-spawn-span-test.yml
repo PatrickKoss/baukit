@@ -1,0 +1,27 @@
+id: ob-spawn-span
+valid:
+  - |
+    fn f() { tokio::spawn(async move { work().await }.in_current_span()); }
+  - |
+    fn f() { tokio::spawn(work(a).instrument(span)); }
+  - |
+    fn f() { set.spawn(process(job).in_current_span()); }
+  - |
+    fn f() { std::thread::spawn(move || run()); }
+  - |
+    fn f() { let child = command.spawn(); }
+  - |
+    fn f() { tokio::task::spawn_blocking(move || hash()); }
+  - |
+    #[cfg(test)]
+    mod tests { fn f() { tokio::spawn(work()); } }
+invalid:
+  - |
+    fn f() { tokio::spawn(async move { work().await }); }
+  - |
+    fn f() { tokio::task::spawn(work(a)); }
+  - |
+    fn f() { running.spawn(process(job)); }
+  - |
+    use tokio::spawn;
+    fn f() { spawn(work()); }

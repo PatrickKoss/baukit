@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM and an OpenVEX
-# document onto each digest, then pins them in deploy/gitops/testing.
+# Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM, an OpenVEX
+# document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing.
 # Usage: scripts/release.sh [--dry-run]
 # A dry run builds and pushes nothing, invents digests and keeps the pin commit local.
 set -euo pipefail
@@ -63,7 +63,7 @@ for process in "${processes[@]}"; do
     --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
     --tag "$image" --push "$repo_root"
   pin=$(sign_image "$image")
-  attest_image "${image%:*}@${pin#*@}" "$attestations"
+  attest_image "${image%:*}@${pin#*@}" "$attestations" "$process"
 {% if context.gitops.lab_registry %}  # cosign copy keeps the digest, so the signature and the pin stay valid in the lab registry.
   run cosign copy --force "${image%:*}@${pin#*@}" "${lab_registry}/${app}-${process}:${tag}" >&2
   verify_image "${lab_registry}/${app}-${process}@${pin#*@}"

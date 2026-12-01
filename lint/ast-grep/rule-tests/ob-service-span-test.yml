@@ -1,0 +1,33 @@
+id: ob-service-span
+valid:
+  - |
+    impl<R: ItemRepository> ItemService<R> {
+        pub fn new(repository: Arc<R>) -> Self { Self { repository } }
+        #[tracing::instrument(skip_all, err)]
+        pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }
+        async fn helper(&self) -> Result<(), ServiceError> { Ok(()) }
+        pub(crate) async fn internal(&self) -> Result<(), ServiceError> { Ok(()) }
+    }
+  - |
+    impl PlatformEvents for LoggingPlatformEvents {
+        #[tracing::instrument(skip_all, err)]
+        async fn handle(&self, event: &PlatformEvent) -> Result<(), PlatformError> { Ok(()) }
+    }
+  - |
+    impl Service { #[tracing::instrument(skip_all)] pub async fn tick(&self) {} }
+invalid:
+  - |
+    impl<R: ItemRepository> ItemService<R> {
+        pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }
+    }
+  - |
+    impl<R: ItemRepository> ItemService<R> {
+        #[tracing::instrument(skip_all, err, name = "items.list")]
+        pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }
+    }
+  - |
+    impl PlatformEvents for LoggingPlatformEvents {
+        async fn handle(&self, event: &PlatformEvent) -> Result<(), PlatformError> { Ok(()) }
+    }
+  - |
+    impl Service { #[tracing::instrument(skip_all, fields(x))] pub fn run(&self) -> impl Future<Output = Result<(), E>> + Send { async { Ok(()) } } }

@@ -158,3 +158,6 @@ web:
     enabled: true
     hosts:
       - host: web.example.com
+    tls:
+      - hosts: [web.example.com]
+        secretName: web-example-tls

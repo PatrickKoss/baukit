@@ -1,0 +1,61 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-rbac-escalation
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Restrict RBAC escalation rights
+    policies.kyverno.io/severity: high
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [roles, clusterroles]
+  variables:
+    - name: exempt
+      expression: >-
+        object.metadata.?namespace.orValue("") in
+          ["kube-system", "kube-public", "kube-node-lease", "kyverno", "flux-system"] ||
+        object.metadata.name.startsWith("system:") ||
+        object.metadata.name in ["cluster-admin", "admin", "edit", "view"]
+    - name: rules
+      expression: object.?rules.orValue([])
+    - name: escalating
+      expression: >-
+        variables.rules.filter(r, r.?verbs.orValue([]).exists(v, v in ["escalate", "bind", "impersonate"]))
+    - name: nodeProxy
+      expression: >-
+        variables.rules.filter(r,
+          r.?apiGroups.orValue([]).exists(g, g in ["", "*"]) &&
+          r.?resources.orValue([]).exists(s, s in ["nodes/proxy", "nodes/*"]))
+    - name: tenant
+      expression: >-
+        namespaceObject != null &&
+        namespaceObject.metadata.?labels[?"baukit.dev/tenant"].orValue("") == "true"
+    - name: secretReaders
+      expression: >-
+        variables.rules.filter(r,
+          r.?apiGroups.orValue([]).exists(g, g in ["", "*"]) &&
+          r.?resources.orValue([]).exists(s, s == "secrets") &&
+          r.?verbs.orValue([]).exists(v, v in ["list", "watch"]))
+  validations:
+    - expression: variables.exempt || size(variables.escalating) == 0
+      message: >-
+        Roles may not grant the escalate, bind or impersonate verbs. They let the holder grant
+        itself rights it does not have. Bind an existing role from a platform-owned binding instead.
+    - expression: variables.exempt || size(variables.nodeProxy) == 0
+      message: >-
+        Roles may not grant nodes/proxy. It reaches the kubelet API, which runs commands in any pod
+        on the node.
+    - expression: "!variables.tenant || size(variables.secretReaders) == 0"
+      message: >-
+        Tenant Roles may not list or watch secrets, which returns every Secret's value. Grant get with
+        resourceNames on the Secrets the component reads.

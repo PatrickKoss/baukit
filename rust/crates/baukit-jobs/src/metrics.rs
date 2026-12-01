@@ -1,16 +1,52 @@
 use std::time::Duration;
 
-use baukit_telemetry::metrics;
+use baukit_telemetry::{MetricLabel, metrics};
 
 use crate::QueueDepth;
 
-pub(crate) const SUCCESS: &str = "success";
-pub(crate) const FAILURE: &str = "failure";
-pub(crate) const RETRY: &str = "retry";
-pub(crate) const CANCELLED: &str = "cancelled";
-const PREREGISTERED_OUTCOMES: [&str; 4] = [SUCCESS, FAILURE, RETRY, CANCELLED];
 const UNKNOWN_JOB: &str = "unknown";
-const DEPTH_STATUSES: [&str; 3] = ["pending", "running", "failed"];
+
+/// How an attempt settled, the `outcome` label of `worker_job_runs_total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Success,
+    Failure,
+    Retry,
+    Cancelled,
+}
+
+impl Outcome {
+    const ALL: [Self; 4] = [Self::Success, Self::Failure, Self::Retry, Self::Cancelled];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+            Self::Retry => "retry",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// The `status` label of `worker_queue_depth`.
+#[derive(Debug, Clone, Copy)]
+enum DepthStatus {
+    Pending,
+    Running,
+    Failed,
+}
+
+impl DepthStatus {
+    const ALL: [Self; 3] = [Self::Pending, Self::Running, Self::Failed];
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Failed => "failed",
+        }
+    }
+}
 
 pub(crate) fn initialize(job_types: &'static [&'static str], queue: &'static str) {
     metrics::describe_counter!("worker_job_runs_total", "Completed worker job attempts");
@@ -33,61 +69,82 @@ pub(crate) fn initialize(job_types: &'static [&'static str], queue: &'static str
     metrics::describe_counter!("worker_job_deferrals_total", "Deferred job outcomes");
 
     for job in job_types.iter().copied().chain([UNKNOWN_JOB]) {
-        for outcome in PREREGISTERED_OUTCOMES {
-            metrics::counter!("worker_job_runs_total", "job_kind" => job, "outcome" => outcome)
-                .absolute(0);
+        let job = MetricLabel::fixed(job);
+        for outcome in Outcome::ALL {
+            metrics::counter!(
+                "worker_job_runs_total",
+                "job_kind" => job.as_label(),
+                "outcome" => outcome.as_str()
+            )
+            .absolute(0);
         }
-        let _histogram = metrics::histogram!("worker_job_duration_seconds", "job_kind" => job);
-        metrics::counter!("worker_job_deferrals_total", "job_kind" => job).absolute(0);
+        let _histogram =
+            metrics::histogram!("worker_job_duration_seconds", "job_kind" => job.as_label());
+        metrics::counter!("worker_job_deferrals_total", "job_kind" => job.as_label()).absolute(0);
     }
-    metrics::gauge!("worker_queue_oldest_age_seconds", "queue" => queue).set(0.0);
+    let queue_label = MetricLabel::fixed(queue);
+    metrics::gauge!("worker_queue_oldest_age_seconds", "queue" => queue_label.as_label()).set(0.0);
     set_queue_depth(queue, QueueDepth::default());
-    metrics::counter!("worker_lease_expired_total", "queue" => queue).absolute(0);
+    metrics::counter!("worker_lease_expired_total", "queue" => queue_label.as_label()).absolute(0);
 }
 
 pub(crate) fn set_queue_depth(queue: &'static str, depth: QueueDepth) {
     let counts = [depth.pending, depth.running, depth.failed];
-    for (status, count) in DEPTH_STATUSES.into_iter().zip(counts) {
-        metrics::gauge!("worker_queue_depth", "queue" => queue, "status" => status)
-            .set(gauge_value(count));
+    let queue = MetricLabel::fixed(queue);
+    for (status, count) in DepthStatus::ALL.into_iter().zip(counts) {
+        metrics::gauge!(
+            "worker_queue_depth",
+            "queue" => queue.as_label(),
+            "status" => status.as_str()
+        )
+        .set(gauge_value(count));
     }
 }
 
 pub(crate) fn record_lease_expired(queue: &'static str) {
-    metrics::counter!("worker_lease_expired_total", "queue" => queue).increment(1);
+    let queue = MetricLabel::fixed(queue);
+    metrics::counter!("worker_lease_expired_total", "queue" => queue.as_label()).increment(1);
 }
 
 pub(crate) fn record_deferral(job_type: &str, known_job_types: &'static [&'static str]) {
     let job = known_label(job_type, known_job_types);
-    metrics::counter!("worker_job_deferrals_total", "job_kind" => job).increment(1);
+    metrics::counter!("worker_job_deferrals_total", "job_kind" => job.as_label()).increment(1);
 }
 
 fn gauge_value(count: u64) -> f64 {
     u32::try_from(count).map_or(f64::from(u32::MAX), f64::from)
 }
 
-fn known_label(job_type: &str, known_job_types: &'static [&'static str]) -> &'static str {
-    known_job_types
-        .iter()
-        .copied()
-        .find(|known| *known == job_type)
-        .unwrap_or(UNKNOWN_JOB)
+fn known_label(job_type: &str, known_job_types: &'static [&'static str]) -> MetricLabel {
+    MetricLabel::fixed(
+        known_job_types
+            .iter()
+            .copied()
+            .find(|known| *known == job_type)
+            .unwrap_or(UNKNOWN_JOB),
+    )
 }
 
 pub(crate) fn set_queue_age(queue: &'static str, age: Duration) {
-    metrics::gauge!("worker_queue_oldest_age_seconds", "queue" => queue).set(age.as_secs_f64());
+    let queue = MetricLabel::fixed(queue);
+    metrics::gauge!("worker_queue_oldest_age_seconds", "queue" => queue.as_label())
+        .set(age.as_secs_f64());
 }
 
 pub(crate) fn record(
     job_type: &str,
     known_job_types: &'static [&'static str],
-    outcome: &'static str,
+    outcome: Outcome,
     duration: Duration,
 ) {
     let job = known_label(job_type, known_job_types);
-    metrics::counter!("worker_job_runs_total", "job_kind" => job, "outcome" => outcome)
-        .increment(1);
-    metrics::histogram!("worker_job_duration_seconds", "job_kind" => job)
+    metrics::counter!(
+        "worker_job_runs_total",
+        "job_kind" => job.as_label(),
+        "outcome" => outcome.as_str()
+    )
+    .increment(1);
+    metrics::histogram!("worker_job_duration_seconds", "job_kind" => job.as_label())
         .record(duration.as_secs_f64());
 }
 
@@ -140,7 +197,7 @@ mod tests {
         }
         assert_eq!(
             outcomes,
-            BTreeSet::from(PREREGISTERED_OUTCOMES.map(str::to_owned))
+            BTreeSet::from(["success", "failure", "retry", "cancelled"].map(str::to_owned))
         );
         assert!(saw_empty_histogram);
         assert!(saw_queue_gauge);

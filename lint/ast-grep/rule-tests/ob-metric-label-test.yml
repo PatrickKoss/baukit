@@ -1,0 +1,26 @@
+id: ob-metric-label
+valid:
+  - |
+    fn f() { counter!("jobs_total", "outcome" => "success").increment(1); }
+  - |
+    fn f() { metrics::counter!(JOBS_TOTAL, "outcome" => outcome.as_str()).increment(1); }
+  - |
+    fn f() { gauge!("queue_depth", "queue" => self.queue.as_label(), "status" => STATUS).set(1.0); }
+  - |
+    fn f() { histogram!("duration_seconds").record(1.0); }
+  - |
+    #[cfg(test)]
+    mod tests { fn f() { counter!("x_total", "k" => v.clone()).increment(1); } }
+invalid:
+  - |
+    fn f() { counter!("jobs_total", "outcome" => outcome).increment(1); }
+  - |
+    fn f() { metrics::counter!("x_total", "route" => route.clone()).increment(1); }
+  - |
+    fn f() { gauge!("x", "kind" => kind.as_str().to_owned()).set(1.0); }
+  - |
+    fn f() { histogram!("x", "user" => format!("{id}")).record(1.0); }
+  - |
+    fn f() { counter!("x_total", "status" => status.as_u16().to_string()).increment(1); }
+  - |
+    fn f() { counter!("x_total", "ok" => "fine", "id" => &id).increment(1); }

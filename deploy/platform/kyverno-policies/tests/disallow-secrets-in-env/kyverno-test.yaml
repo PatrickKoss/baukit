@@ -1,0 +1,25 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: disallow-secrets-in-env
+policies:
+- ../../policies/disallow-secrets-in-env.yaml
+resources:
+- resources.yaml
+clusterResources:
+- cluster-resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: disallow-secrets-in-env
+  kind: Pod
+  resources:
+  - mounted-secret
+  result: pass
+- isValidatingPolicy: true
+  policy: disallow-secrets-in-env
+  kind: Pod
+  resources:
+  - secret-env
+  - secret-envfrom
+  - secret-env-init
+  result: fail

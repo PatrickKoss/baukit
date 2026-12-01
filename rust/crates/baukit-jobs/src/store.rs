@@ -4,6 +4,7 @@ use std::{future::Future, num::NonZeroU32, time::Duration};
 use jiff::Timestamp;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::{
@@ -739,7 +740,9 @@ fn owned_job_types(job_types: &[&str]) -> Vec<String> {
 async fn owned_operation<T: Send + 'static>(
     operation: impl Future<Output = Result<T, StoreError>> + Send + 'static,
 ) -> Result<T, StoreError> {
-    tokio::spawn(operation).await.map_err(StoreError::Task)?
+    tokio::spawn(operation.in_current_span())
+        .await
+        .map_err(StoreError::Task)?
 }
 
 async fn request_cancellation_by_key_on(
