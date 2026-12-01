@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-02
+
 ## [0.36.0] - 2026-12-01
 
 - The request middleware writes one `request completed` access line per request with the method, the

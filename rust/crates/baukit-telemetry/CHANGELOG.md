@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-02
+
 ## [0.36.0] - 2026-12-01
 
 - New `trace-validation` feature. `init` fails with `TelemetryError::TraceValidationInRelease` in staging and production when it is on, so a trace build never serves real traffic.

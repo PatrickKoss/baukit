@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-02
+
 - Add `McpConfig::user_requests_per_minute`. When set, every request also spends a per-minute bucket keyed by the resolved product user, so a user reached through several identities, API tokens or OAuth clients has one limit. Unset keeps the per-identity bucket only.
 
 ## [0.36.0] - 2026-12-01

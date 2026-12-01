@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-02
+
+- `baukit check operability` no longer reports OB-L5 for actors, sessions and listeners that await a channel, stream, socket or `try_recv` beside a timer, for bounded waits and retries, or for code under `tools/`, `test-support/`, `*-load/`, `*-cli/` and `xtask/`. Loops that only tick or sleep until shutdown still need `baukit_runtime::supervised_loop` or a recurring job.
+- `baukit check policy` reads product deploy layouts: an umbrella `deploy/Chart.yaml` renders baukit-app from its dependency alias, keys of a `deploy/<key>-chart/` directory are skipped, and other top-level keys that belong to a sibling chart go into `baukit-check.toml` as `[policy] sibling-values = ["<key>"]`. `baukit policy check --resources FILE` checks a dump of live objects.
+{% if context.mcp %}- `McpConfig::user_requests_per_minute` adds a per-user bucket after the authentication policy maps the caller. It is off by default. A struct that mirrors `McpConfig` with `#[serde(remote = ...)]` must add the field.
+{% endif %}
 ## [0.36.0] - 2026-12-01
 
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.
