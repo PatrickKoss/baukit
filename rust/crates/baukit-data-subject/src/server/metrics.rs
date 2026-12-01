@@ -68,7 +68,7 @@ pub(crate) fn describe() {
     for kind in RequestKind::ALL {
         for outcome in RequestOutcome::ALL {
             metrics::counter!(DATA_SUBJECT_REQUESTS_TOTAL, "kind" => kind.as_str(), "outcome" => outcome.as_str())
-                .absolute(0);
+                .increment(0);
         }
     }
 }
@@ -106,12 +106,6 @@ pub(super) fn record_intake(
 fn record(kind: RequestKind, outcome: RequestOutcome) {
     metrics::counter!(DATA_SUBJECT_REQUESTS_TOTAL, "kind" => kind.as_str(), "outcome" => outcome.as_str())
         .increment(1);
-}
-
-/// Runs [`describe`] once per process.
-pub(crate) fn describe_once() {
-    static DESCRIBED: std::sync::Once = std::sync::Once::new();
-    DESCRIBED.call_once(describe);
 }
 
 #[cfg(test)]

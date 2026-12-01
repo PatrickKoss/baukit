@@ -156,7 +156,7 @@ fn initialize_pool_metrics() {
     );
     metrics::describe_counter!(ACQUIRE_TIMEOUTS, "Timed-out SQLx pool acquisitions");
     let _acquire_duration = metrics::histogram!(ACQUIRE_DURATION);
-    metrics::counter!(ACQUIRE_TIMEOUTS).absolute(0);
+    metrics::counter!(ACQUIRE_TIMEOUTS).increment(0);
 }
 
 #[cfg(test)]

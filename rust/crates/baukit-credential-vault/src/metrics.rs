@@ -74,7 +74,7 @@ pub(crate) fn describe() {
     for op in Operation::ALL {
         for outcome in Outcome::CIPHER {
             metrics::counter!(CREDENTIAL_VAULT_OPERATIONS_TOTAL, "op" => op.as_str(), "outcome" => outcome.as_str())
-                .absolute(0);
+                .increment(0);
         }
     }
 }
@@ -101,10 +101,4 @@ pub(crate) fn observe<T>(
         );
     }
     result
-}
-
-/// Runs [`describe`] once per process.
-pub(crate) fn describe_once() {
-    static DESCRIBED: std::sync::Once = std::sync::Once::new();
-    DESCRIBED.call_once(describe);
 }

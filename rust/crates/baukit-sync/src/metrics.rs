@@ -43,13 +43,13 @@ impl PushOutcome {
 /// Registers every sync metric family at zero so dashboards see them before the first push.
 pub fn describe() {
     metrics::describe_counter!(SYNC_PULL_ROWS_TOTAL, "Rows returned by sync pull pages");
-    metrics::counter!(SYNC_PULL_ROWS_TOTAL).absolute(0);
+    metrics::counter!(SYNC_PULL_ROWS_TOTAL).increment(0);
     metrics::describe_counter!(
         SYNC_PUSH_MUTATIONS_TOTAL,
         "Pushed sync mutations by outcome"
     );
     for outcome in PushOutcome::ALL {
-        metrics::counter!(SYNC_PUSH_MUTATIONS_TOTAL, "outcome" => outcome.as_str()).absolute(0);
+        metrics::counter!(SYNC_PUSH_MUTATIONS_TOTAL, "outcome" => outcome.as_str()).increment(0);
     }
     metrics::describe_counter!(SYNC_CONFLICTS_TOTAL, "Sync push conflicts by table");
 }

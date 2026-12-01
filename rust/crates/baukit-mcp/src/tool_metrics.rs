@@ -46,12 +46,12 @@ pub(crate) fn register(definitions: &[ScopedTool]) {
     for definition in definitions {
         for outcome in ToolOutcome::KNOWN_TOOL {
             metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => tool_label(definition).as_label(), "outcome" => outcome.as_str())
-                .absolute(0);
+                .increment(0);
         }
         let _registered = metrics::histogram!(MCP_TOOL_DURATION_SECONDS, "tool" => tool_label(definition).as_label());
     }
     metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => UNKNOWN_TOOL, "outcome" => ToolOutcome::Unknown.as_str())
-        .absolute(0);
+        .increment(0);
 }
 
 /// Catalog names are bounded by the catalog the server was built with.

@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.
+
 - Add the `readiness_check_status{check}` gauge and a `warn` line per failed readiness check, with the error text at `debug`. `tracing` is no longer optional.
 
 ## [0.35.1] - 2026-12-01

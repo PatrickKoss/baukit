@@ -181,7 +181,7 @@ const MCP_REQUEST_DURATION_SECONDS: &str = "mcp_request_duration_seconds";
 ///
 /// The counter series carries no `status`, so it never invents a response code.
 fn register_request_families() {
-    metrics::counter!(MCP_REQUESTS_TOTAL).absolute(0);
+    metrics::counter!(MCP_REQUESTS_TOTAL).increment(0);
     let _registered = metrics::histogram!(MCP_REQUEST_DURATION_SECONDS);
 }
 

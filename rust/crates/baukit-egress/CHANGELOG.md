@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

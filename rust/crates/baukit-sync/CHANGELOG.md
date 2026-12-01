@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.
+
 - Add `sync_pull_rows_total`, `sync_push_mutations_total{outcome}` and `sync_conflicts_total{table}`. `merge_pull_page` counts pulled rows, the new `metrics::record_push_mutation` counts pushed mutations by `SyncTable` and `PushOutcome`, and `metrics::describe` registers the families at zero. `open_pull_window`, the purge functions and the revision functions run in spans.
 
 ## [0.35.1] - 2026-12-01

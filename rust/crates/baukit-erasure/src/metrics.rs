@@ -63,7 +63,7 @@ pub(crate) fn describe() {
     for step in Step::ALL {
         for outcome in Outcome::ALL {
             metrics::counter!(ERASURE_STEPS_TOTAL, "step" => step.as_str(), "outcome" => outcome.as_str())
-                .absolute(0);
+                .increment(0);
         }
     }
 }
@@ -114,12 +114,6 @@ pub(crate) fn record_job(
     };
     record(Step::IdentityJob, outcome);
     result
-}
-
-/// Runs [`describe`] once per process.
-pub(crate) fn describe_once() {
-    static DESCRIBED: std::sync::Once = std::sync::Once::new();
-    DESCRIBED.call_once(describe);
 }
 
 #[cfg(test)]

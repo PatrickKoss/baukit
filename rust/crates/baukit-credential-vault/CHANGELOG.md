@@ -4,7 +4,9 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
-- Add `credential_vault_operations_total{op,outcome}` and a span per cipher operation. The first `CredentialCipher::parse` registers the series at zero.
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.
+
+- Add `credential_vault_operations_total{op,outcome}` and a span per cipher operation. Every `CredentialCipher::parse` registers the series at zero.
 
 ## [0.35.1] - 2026-12-01
 

@@ -32,7 +32,7 @@ pub(crate) fn register_request_families(destination: &Destination) {
         EGRESS_REQUEST_DURATION_SECONDS,
         "Time to the outbound response headers in seconds"
     );
-    metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.as_label()).absolute(0);
+    metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.as_label()).increment(0);
     let _registered = metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.as_label());
 }
 

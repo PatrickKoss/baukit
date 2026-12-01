@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-- Add `erasure_steps_total{step,outcome}` with an `erasure step` span and log line per saga step. The first `PostgresErasureStore` registers every pair at zero.
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.
+
+- Add `erasure_steps_total{step,outcome}` with an `erasure step` span and log line per saga step. Every `PostgresErasureStore` registers every pair at zero.
 
 ## [0.35.1] - 2026-12-01
 

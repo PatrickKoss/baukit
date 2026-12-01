@@ -28,7 +28,7 @@ impl<V: IdentityVerifier> AuthState<V> {
     /// Creates extractor state from any identity-verifier adapter.
     #[must_use]
     pub fn new(verifier: V) -> Self {
-        crate::decision_metrics::describe_once();
+        crate::decision_metrics::describe();
         Self {
             verifier: Arc::new(verifier),
         }
@@ -37,7 +37,7 @@ impl<V: IdentityVerifier> AuthState<V> {
     /// Creates extractor state from an already shared verifier adapter.
     #[must_use]
     pub fn from_shared(verifier: Arc<V>) -> Self {
-        crate::decision_metrics::describe_once();
+        crate::decision_metrics::describe();
         Self { verifier }
     }
 
