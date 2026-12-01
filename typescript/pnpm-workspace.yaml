@@ -11,6 +11,10 @@ peerDependencyRules:
     eslint-plugin-jsx-a11y>eslint: '10'
 overrides:
   glob@13: 14.0.7
-  minimatch@10: 11.0.1
+  minimatch@10: 11.0.9
+  minimatch@11: 11.0.9
+  terser@5: 5.51.4
+  ws@7: 7.5.14
+  ws@8: 8.23.1
 catalog:
   fast-check: ^4.11.0
