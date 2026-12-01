@@ -2849,7 +2849,7 @@ async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() 
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn delivery_carries_its_traceparent_and_ingest_links_to_it() -> TestResult {
+async fn every_delivery_carries_a_traceparent_and_ingest_links_to_it() -> TestResult {
     use baukit_telemetry::{
         OpenTelemetrySpanExt as _, opentelemetry::trace::TraceContextExt as _,
         testing::TraceCapture,
@@ -2890,7 +2890,14 @@ async fn delivery_carries_its_traceparent_and_ingest_links_to_it() -> TestResult
                 .collect()
         })
         .collect();
-    assert_eq!(links, [vec![delivery_trace], vec![]]);
+    let [traced_links, own_links] = links.as_slice() else {
+        panic!("expected two ingest spans, got {links:?}");
+    };
+    assert_eq!(traced_links, &[delivery_trace]);
+    let [own_trace] = own_links.as_slice() else {
+        panic!("a delivery without a caller span still opens its own trace, got {own_links:?}");
+    };
+    assert_ne!(*own_trace, delivery_trace);
     assert_eq!(pair.b_applier.calls.lock().expect("calls").len(), 2);
     drop(pair.db);
     Ok(())
