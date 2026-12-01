@@ -32,7 +32,7 @@ spec:
       expression: object.spec.?priorityClassName.orValue("")
     - name: platformProxy
       expression: >-
-        object.metadata.?labels.orValue({})[?"app.kubernetes.io/name"].orValue("") ==
+        object.?metadata.?labels.orValue({})[?"app.kubernetes.io/name"].orValue("") ==
         "tenant-metrics-proxy"
     - name: allowed
       expression: "variables.platformProxy ? ['platform-standard'] : ['tenant-standard']"

@@ -28,7 +28,7 @@ spec:
     - name: allowed
       expression: >-
         ['platform-critical', 'platform-standard', 'tenant-standard'] +
-        (object.metadata.?namespace.orValue("") == "kube-system" ?
+        (object.?metadata.?namespace.orValue(request.namespace) == "kube-system" ?
           ['system-cluster-critical', 'system-node-critical'] : [])
   validations:
     - expression: variables.priorityClass in variables.allowed
