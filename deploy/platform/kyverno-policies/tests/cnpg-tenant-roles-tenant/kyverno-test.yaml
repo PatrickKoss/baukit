@@ -1,26 +1,23 @@
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: cnpg-instance-role
+  name: cnpg-tenant-roles-tenant
 policies:
 - ../../policies/restrict-rbac-escalation.yaml
 exceptions:
-- ../../exceptions/cnpg-instance-role.yaml
+- ../../exceptions/cnpg-tenant-roles.yaml
 resources:
-- resources.yaml
+- ../cnpg-tenant-roles/resources.yaml
 userinfo: userinfo.yaml
-variables: values.yaml
+variables: ../cnpg-tenant-roles/values.yaml
 results:
 - isValidatingPolicy: true
   policy: restrict-rbac-escalation
   kind: Role
   resources:
   - db
-  result: skip
-- isValidatingPolicy: true
-  policy: restrict-rbac-escalation
-  kind: Role
-  resources:
   - db-list
   - unowned
+  - db-barman-cloud
+  - db2-barman-cloud
   result: fail

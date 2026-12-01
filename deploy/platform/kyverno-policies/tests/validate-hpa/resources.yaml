@@ -57,6 +57,31 @@ spec:
       containers:
         - {name: api, image: ghcr.io/example/shop:1.0.0}
 ---
+# In the cluster: a create through Update (Helm, kubectl create) owns the replicas the API server
+# defaulted, which is not a pinned count.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: created-by-helm
+  namespace: shop
+  managedFields:
+    - manager: helm-controller
+      operation: Update
+      apiVersion: apps/v1
+      fieldsType: FieldsV1
+      fieldsV1:
+        f:spec:
+          f:replicas: {}
+          f:selector: {}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: created-by-helm}}
+  template:
+    metadata: {labels: {app: created-by-helm}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
 # In the cluster: replicas was defaulted, and only the HPA sets it through the scale subresource.
 apiVersion: apps/v1
 kind: Deployment

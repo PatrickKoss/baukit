@@ -3,7 +3,7 @@ kind: Kustomization
 resources:
   - alloy.yaml
   - cnpg-barman-plugin-volume.yaml
-  - cnpg-instance-role.yaml
+  - cnpg-tenant-roles.yaml
   - cnpg-tenant-jobs.yaml
   - cnpg-tenant-pods.yaml
   - falco.yaml

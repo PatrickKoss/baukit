@@ -105,3 +105,49 @@ rules:
     resources: [secrets]
     verbs: [get, watch]
     resourceNames: [db-app]
+---
+# The Role plugin-barman-cloud 0.16.0 builds in internal/cnpgi/operator/specs/role.go for Cluster db
+# with ObjectStore db-backups, owned through specs.SetControllerReference.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db-barman-cloud
+  namespace: shop
+  labels:
+    barmancloud.cnpg.io/cluster: db
+  ownerReferences:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db
+      uid: 00000000-0000-0000-0000-000000000001
+      controller: true
+rules:
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [get, watch, list]
+    resourceNames: [db-backups]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores/status]
+    verbs: [update]
+    resourceNames: [db-backups]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, watch, list]
+    resourceNames: [db-backup-credentials]
+---
+# Shaped like the plugin's Role, but with no resourceNames on secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db2-barman-cloud
+  namespace: shop
+  ownerReferences:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db2
+      uid: 00000000-0000-0000-0000-000000000003
+      controller: true
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, watch, list]

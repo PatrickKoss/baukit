@@ -12,7 +12,7 @@ results:
   - isValidatingPolicy: true
     policy: validate-hpa
     kind: Deployment
-    resources: [scaled, unscaled, scaled-by-hpa]
+    resources: [scaled, unscaled, scaled-by-hpa, created-by-helm]
     result: pass
   - isValidatingPolicy: true
     policy: validate-hpa

@@ -1,0 +1,43 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: cnpg-tenant-roles
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      Two operators create a Role per CNPG Cluster that reads that Cluster's Secrets by
+      resourceNames. CloudNativePG 1.30.2 (pkg/specs/roles.go CreateRole) names it after the
+      Cluster and grants get and watch, so the instance manager reloads certificates and passwords
+      without a restart. plugin-barman-cloud 0.16.0 (internal/cnpgi/operator/specs/role.go
+      BuildRoleRules) names it <cluster>-barman-cloud and grants get, watch and list on the
+      ObjectStore credential Secrets. Only a Role its operator's service account creates, owned by
+      that Cluster, whose secrets rules all carry resourceNames and those verbs, and that holds no
+      escalate, bind, impersonate, wildcard or nodes rights, qualifies.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: restrict-rbac-escalation
+  matchConditions:
+    - name: cnpg-role
+      expression: >-
+        object.kind == "Role" &&
+        object.metadata.?ownerReferences.orValue([]).exists(o,
+          o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1" && o.?controller.orValue(false) &&
+          (
+            (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" &&
+              o.name == object.metadata.name &&
+              object.?rules.orValue([]).all(r,
+                !r.?resources.orValue([]).exists(s, s == "secrets") ||
+                r.?verbs.orValue([]).all(v, v in ["get", "watch"]))) ||
+            (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:plugin-barman-cloud" &&
+              o.name + "-barman-cloud" == object.metadata.name &&
+              object.?rules.orValue([]).all(r,
+                !r.?resources.orValue([]).exists(s, s == "secrets") ||
+                r.?verbs.orValue([]).all(v, v in ["get", "watch", "list"])))
+          )) &&
+        object.?rules.orValue([]).all(r,
+          !r.?verbs.orValue([]).exists(v, v in ["escalate", "bind", "impersonate", "*"]) &&
+          !r.?resources.orValue([]).exists(s, s == "*" || s.startsWith("nodes")) &&
+          (!r.?resources.orValue([]).exists(s, s == "secrets") || size(r.?resourceNames.orValue([])) > 0))

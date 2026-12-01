@@ -7,6 +7,6 @@
 #     a Job's ttlSecondsAfterFinished or backoffLimit.
 # 17: cnpg-barman-plugin-volume exempts the barman-cloud plugin's "plugins" emptyDir from
 #     require-emptydir-sizelimit; plugin 0.16.0 has no sizeLimit setting for it.
-# 18: cnpg-instance-role lets the CNPG operator create each Cluster's instance-manager Role, which
-#     watches the Cluster's own Secrets by resourceNames (CNPG 1.30.2 pkg/specs/roles.go).
+# 18: cnpg-tenant-roles lets the CNPG operator and plugin-barman-cloud create each Cluster's Role,
+#     which reads that Cluster's Secrets by resourceNames (CNPG roles.go, plugin specs/role.go).
 policy_exceptions = 18
