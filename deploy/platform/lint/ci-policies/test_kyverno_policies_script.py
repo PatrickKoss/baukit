@@ -21,6 +21,14 @@ migration: {{image: {{tag: 1.0.0}}}}
 seed: {{image: {{tag: 1.0.0}}}}
 web: {{image: {{tag: 1.0.0}}}}
 """
+NO_NETPOL_VALUES = """\
+api: {image: {tag: 1.0.0}}
+worker: {image: {tag: 1.0.0}}
+migration: {image: {tag: 1.0.0}}
+seed: {image: {tag: 1.0.0}}
+web: {image: {tag: 1.0.0}}
+networkPolicy: {enabled: false}
+"""
 
 
 class ApplyModeTest(unittest.TestCase):
@@ -38,6 +46,8 @@ class ApplyModeTest(unittest.TestCase):
         (self.rendered / "chart-traefik-crds.yaml").write_text("---\n".join(TRAEFIK_CRDS))
         self.bad_values = root / "bad.yaml"
         self.bad_values.write_text(BAD_VALUES)
+        self.no_netpol_values = root / "no-netpol.yaml"
+        self.no_netpol_values.write_text(NO_NETPOL_VALUES)
         self.report = root / "report.json"
 
     def tearDown(self) -> None:
@@ -72,6 +82,18 @@ class ApplyModeTest(unittest.TestCase):
         self.assertEqual(len(errors), 1, output)
         self.assertIn(f"{TENANT_POLICY}: Deployment/{rcl.APP_NAMESPACE}/", errors[0])
         self.assertIn(FOREIGN_IMAGE, errors[0])
+
+    def test_render_without_network_policies_fails_the_bundle_checks(self) -> None:
+        code, output = self.apply("--app-values", f"no-netpol={self.no_netpol_values}")
+        self.assertEqual(code, 1, output)
+        errors = [
+            line
+            for line in output.splitlines()
+            if line.startswith("ERROR: bundle-app-no-netpol: bundle-workload-netpol: ")
+        ]
+        self.assertTrue(errors, output)
+        self.assertTrue(any("Deployment/product/" in line for line in errors), output)
+        self.assertNotIn("ERROR: app-default", output)
 
     def test_unknown_mode_is_a_usage_error(self) -> None:
         code, output = rcl.run_ci_policies.run_command(["sh", str(SCRIPT), "lint"])

@@ -28,6 +28,7 @@ mod generate;
 mod identity;
 mod manifest;
 mod openapi_client;
+pub mod policy;
 mod ports;
 mod release_age;
 pub mod security_txt;
