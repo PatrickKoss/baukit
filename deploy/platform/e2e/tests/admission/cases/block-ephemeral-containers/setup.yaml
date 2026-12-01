@@ -54,7 +54,7 @@ spec:
           image: localhost/baukit-e2e/echo:local@sha256:0000000000000000000000000000000000000000000000000000000000000000
           resources:
             requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
-            limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: 50m, memory: 16Mi, ephemeral-storage: 64Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -69,3 +69,18 @@ spec:
           lifecycle:
             preStop:
               sleep: {seconds: 5}
+---
+# Selects the target, so require-workload-netpol has an allow policy beside the generated ones.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: admission-ephemeral-target
+  namespace: e2e-production
+spec:
+  podSelector:
+    matchLabels:
+      app: admission-ephemeral-target
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8080}

@@ -42,3 +42,10 @@ spec:
         scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: scaled-by-hpa}
         minReplicas: 1
         maxReplicas: 4
+    - apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: created-by-helm, namespace: shop}
+      spec:
+        scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: created-by-helm}
+        minReplicas: 1
+        maxReplicas: 4

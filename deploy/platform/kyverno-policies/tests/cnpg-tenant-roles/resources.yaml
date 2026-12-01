@@ -1,0 +1,153 @@
+# The Role CNPG 1.30.2 builds in pkg/specs/roles.go CreateRole for Cluster db in namespace shop,
+# owned through SetInheritedDataAndOwnership (utils.SetAsOwnedBy, controller true).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db
+  namespace: shop
+  labels:
+    app.kubernetes.io/managed-by: cloudnative-pg
+    cnpg.io/cluster: db
+  ownerReferences:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db
+      uid: 00000000-0000-0000-0000-000000000001
+      controller: true
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, watch]
+    resourceNames: [db]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, watch]
+    resourceNames: [db-app, db-ca, db-replication, db-server]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch]
+    resourceNames: [db]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters/status]
+    verbs: [get, patch, update, watch]
+    resourceNames: [db]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [backups]
+    verbs: [list, get, delete]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [backups/status]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [databases]
+    verbs: [get, update, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [databases/status]
+    verbs: [get, patch, update]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [publications]
+    verbs: [get, update, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [publications/status]
+    verbs: [get, patch, update]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [subscriptions]
+    verbs: [get, update, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [subscriptions/status]
+    verbs: [get, patch, update]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, update]
+    resourceNames: [db]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [failoverquorums]
+    verbs: [get, list, watch]
+    resourceNames: [db]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [failoverquorums/status]
+    verbs: [get, patch, update, watch]
+    resourceNames: [db]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [databaseroles]
+    verbs: [get, update, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [databaseroles/status]
+    verbs: [get, patch, update]
+---
+# Owned by a Cluster, but lists every Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db-list
+  namespace: shop
+  ownerReferences:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db-list
+      uid: 00000000-0000-0000-0000-000000000002
+      controller: true
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+---
+# Watches named Secrets but has no Cluster owner.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: unowned
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, watch]
+    resourceNames: [db-app]
+---
+# The Role plugin-barman-cloud 0.16.0 builds in internal/cnpgi/operator/specs/role.go for Cluster db
+# with ObjectStore db-backups, owned through specs.SetControllerReference.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db-barman-cloud
+  namespace: shop
+  labels:
+    barmancloud.cnpg.io/cluster: db
+  ownerReferences:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db
+      uid: 00000000-0000-0000-0000-000000000001
+      controller: true
+rules:
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [get, watch, list]
+    resourceNames: [db-backups]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores/status]
+    verbs: [update]
+    resourceNames: [db-backups]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, watch, list]
+    resourceNames: [db-backup-credentials]
+---
+# Shaped like the plugin's Role, but with no resourceNames on secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db2-barman-cloud
+  namespace: shop
+  ownerReferences:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db2
+      uid: 00000000-0000-0000-0000-000000000003
+      controller: true
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, watch, list]

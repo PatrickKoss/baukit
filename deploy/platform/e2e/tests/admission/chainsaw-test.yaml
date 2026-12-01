@@ -34,7 +34,13 @@ spec:
                 if [ -f "$dir/subresource" ]; then
                   verb=replace
                   set -- "$@" "--subresource=$(cat "$dir/subresource")"
-                  kubectl wait --for=create --timeout=60s -f "$dir/admit.yaml" >/dev/null
+                  # kubectl wait -f reads the object first and fails NotFound, so poll until the controller creates it.
+                  tries=30
+                  until kubectl get -f "$dir/admit.yaml" >/dev/null 2>&1; do
+                    tries=$((tries - 1))
+                    [ "$tries" -gt 0 ] || { echo "$policy: subresource target never appeared"; exit 1; }
+                    sleep 2
+                  done
                 fi
                 if output=$(kubectl "$verb" "$@" --dry-run=server -f "$dir/deny.yaml" 2>&1); then
                   echo "$policy: violating manifest was admitted"

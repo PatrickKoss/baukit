@@ -44,7 +44,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
 | `validate-pdb` | tenant PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
 | `validate-pdb-platform` | PDBs outside tenants: the same checks as `validate-pdb` | Audit until KY-4 |
-| `validate-hpa` | tenant HPAs and the workloads they target: no `spec.replicas` owned outside the scale subresource, `minReplicas` at least 1 | Deny |
+| `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource, `minReplicas` at least 1 | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
 | `require-priorityclass` | all Pods: a platform class, `tenant-standard`, or a system class in `kube-system` | Audit |
@@ -83,9 +83,10 @@ stricter once the second object exists: a workload applied before its HPA or Ser
 and checked again on its next update.
 
 The API server sets `spec.replicas` to 1 before admission, so `validate-hpa` cannot tell an omitted
-field from an explicit one by value. In the cluster it reads `metadata.managedFields`: a manager
-other than the `scale` subresource that owns `f:spec.f:replicas` is a violation. A rendered manifest
-has no field owners, so offline the field must be absent.
+field from an explicit one by value. A create through an Update manager (Helm, `kubectl create`)
+owns the defaulted value too. In the cluster a server-side apply that owns `f:spec.f:replicas` is a
+violation, and so is an update of the main resource that changes `spec.replicas`; only the `scale`
+subresource may. A rendered manifest has no field owners, so offline the field must be absent.
 
 `require-priorityclass-production` lets only the platform's `tenant-metrics-proxy` run at
 `platform-standard` in a tenant. A tenant cannot create objects with that name or label
@@ -125,6 +126,7 @@ or a ClusterRole by name. `../lint/budget.toml` holds their count, which may onl
 | `node-exporter` | node-exporter DaemonSet | host metrics need the host network, PID namespace and filesystems |
 | `cnpg-tenant-pods` | CNPG instance and job pods in tenant namespaces | the instance manager uses the mounted service account token and the operator leaves `automountServiceAccountToken` unset; only pods the CNPG operator or the Job controller creates, whose service account is named after their `cnpg.io/cluster`, qualify |
 | `cnpg-tenant-jobs` | CNPG Jobs in tenant namespaces, `validate-jobs` only | CloudNativePG 1.30.2 has no Cluster field for a Job's `ttlSecondsAfterFinished` or `backoffLimit` and deletes the Jobs itself; only Jobs the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualify |
+| `cnpg-tenant-roles` | Per-Cluster Roles from the CNPG operator and plugin-barman-cloud, `restrict-rbac-escalation` only | CloudNativePG 1.30.2 (`pkg/specs/roles.go`) lets each instance manager `get` and `watch` its Cluster's Secrets to reload certificates and passwords; plugin-barman-cloud 0.16.0 (`specs/role.go`) grants `get`, `watch` and `list` on the ObjectStore credentials. Both name the Secrets in `resourceNames`; the Role must be owned by the Cluster and created by that operator's service account |
 | `cnpg-barman-plugin-volume` | CNPG pods and Jobs, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
 | `prometheus-operator-rbac`, `flagger-rbac`, `kyverno-migrate-rbac` | chart ClusterRoles | upstream RBAC with `*` verbs or resources, see each reason |
 

@@ -1,4 +1,5 @@
-# The HPA makes admission-autoscaled replicated and owns its replicas, so only the scale subresource may set them.
+# The HPA targets admission-autoscaled. The Deployment exists first, so deny.yaml is an update that
+# changes the replicas the HPA owns and admit.yaml an update that leaves them alone.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -16,3 +17,53 @@ spec:
       resource:
         name: cpu
         target: {type: Utilization, averageUtilization: 80}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admission-autoscaled
+  namespace: e2e-tenant
+  labels:
+    app.kubernetes.io/name: admission
+    app.kubernetes.io/part-of: e2e-admission
+    baukit.dev/process: api
+spec:
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: admission-autoscaled
+  template:
+    metadata:
+      labels:
+        app: admission-autoscaled
+    spec:
+      automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: admission-autoscaled
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: localhost/baukit-e2e/echo:local
+          resources:
+            requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}
+          livenessProbe:
+            httpGet: {path: /live, port: 8080}
+          startupProbe:
+            httpGet: {path: /live, port: 8080}
