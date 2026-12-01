@@ -26,9 +26,11 @@ if (import.meta.main) {
   const outDir = process.argv[2] ?? 'dist';
   const findings = await findUnhashedInlineScripts(outDir);
   if (findings.length > 0) {
-    console.error(`Inline scripts without a matching ${POLICY_FILE} hash:\n${findings.join('\n')}`);
+    process.stderr.write(
+      `Inline scripts without a matching ${POLICY_FILE} hash:\n${findings.join('\n')}\n`,
+    );
     process.exitCode = 1;
   } else {
-    console.log(`Every inline script in ${outDir} has a ${POLICY_FILE} hash.`);
+    process.stdout.write(`Every inline script in ${outDir} has a ${POLICY_FILE} hash.\n`);
   }
 }

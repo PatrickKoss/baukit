@@ -1,0 +1,25 @@
+id: ob-ts-debug-field
+valid:
+  - |
+    export function buildDebugAttributes(error: Error): Attributes {
+      return { 'error.message': error.message, stack: error.stack ?? '' };
+    }
+  - |
+    export const buildDebugAttributes = (error: Error) => ({ errorMessage: error.message });
+  - |
+    span.setAttributes({ 'error.type': error.name, route });
+  - |
+    const row = { ownerId: owner, stack: [] };
+  - |
+    span.setAttribute('http.route', route);
+invalid:
+  - |
+    span.setAttributes({ 'error.message': error.message });
+  - |
+    const attributes = { stack: error.stack };
+  - |
+    logger.emit({ body: 'failed', attributes: { ownerId } });
+  - |
+    span.setAttribute('owner_id', owner);
+  - |
+    function errorAttributes(error: Error) { return { errorMessage: error.message }; }

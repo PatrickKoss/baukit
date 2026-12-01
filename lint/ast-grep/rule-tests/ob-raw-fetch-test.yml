@@ -1,0 +1,27 @@
+id: ob-raw-fetch
+valid:
+  - |
+    const response = await api.fetch('/items');
+  - |
+    export async function listItems(fetch: FetchImplementation = apiFetch) {
+      return fetch('/items');
+    }
+  - |
+    const track = (fetch: FetchImplementation) => async (input: string) => fetch(input);
+  - |
+    async function load({ fetch }: Ports) { return fetch('/items'); }
+  - |
+    type Transport = typeof globalThis.fetch;
+  - |
+    const response = await options.fetch(url);
+invalid:
+  - |
+    const response = await fetch('/items');
+  - |
+    export async function listItems() { return fetch('/items'); }
+  - |
+    const response = await globalThis.fetch('/items');
+  - |
+    const response = await window.fetch('/items', { method: 'POST' });
+  - |
+    const transport = globalThis.fetch.bind(globalThis);

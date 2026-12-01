@@ -282,7 +282,8 @@ step_metric_names() {
   use_baukit_root
   python3 "$baukit_root/deploy/observability/lint/check-metric-names.py" \
     --observability-root deploy/observability \
-    --allowlist deploy/observability/product-metrics.txt
+    --allowlist deploy/observability/product-metrics.txt \
+    --runbooks docs/runbooks --require-used
 }
 
 step_full_stack_e2e() {

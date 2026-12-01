@@ -340,3 +340,201 @@ fn patterns_and_operability_report_their_own_rules_only() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn ob_l8_flags_global_fetch_in_app_code_and_exempts_transport_packages() -> Result<()> {
+    let app = r"export async function load(): Promise<Response> {
+  return fetch('/items');
+}
+export const transport = globalThis.fetch.bind(globalThis);
+export async function listItems(fetch: FetchImplementation = apiFetch): Promise<Response> {
+  return fetch('/items');
+}
+export type Transport = typeof globalThis.fetch;
+";
+    let (code, findings) = operability(&[
+        ("web/src/api.ts", app),
+        ("mobile/src/screens/list.tsx", app),
+        ("typescript/packages/api-runtime/src/fetch.ts", app),
+        ("typescript/packages/telemetry-web/src/export.ts", app),
+        ("typescript/packages/pwa-web/src/sw.ts", app),
+        ("typescript/packages/auth-web/src/oidc-client.ts", app),
+        ("web/src/api.test.ts", app),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "mobile/src/screens/list.tsx:2: ob-raw-fetch",
+            "mobile/src/screens/list.tsx:4: ob-raw-fetch",
+            "web/src/api.ts:2: ob-raw-fetch",
+            "web/src/api.ts:4: ob-raw-fetch",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l10_rejects_tracing_in_domain_crates_only() -> Result<()> {
+    let manifest = r#"[package]
+name = "shop-domain"
+version = "0.1.0"
+
+[dependencies]
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tracing-subscriber = "0.3"
+"#;
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-domain/Cargo.toml", manifest),
+        ("rust/crates/baukit-core/Cargo.toml", manifest),
+        ("backend/crates/shop-services/Cargo.toml", manifest),
+        ("rust/crates/baukit-http/Cargo.toml", manifest),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-domain/Cargo.toml:7: ob-domain-tracing",
+            "rust/crates/baukit-core/Cargo.toml:7: ob-domain-tracing",
+        ]
+    );
+
+    let (code, findings) = operability(&[(
+        "backend/crates/shop-domain/Cargo.toml",
+        "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n\n[dependencies]\nthiserror.workspace = true\n\n[dev-dependencies]\ntracing-subscriber = \"0.3\"\n",
+    )])?;
+    ensure!(code == CLEAN_EXIT, "{findings:?}");
+    Ok(())
+}
+
+#[test]
+fn ob_l12_keeps_debug_fields_at_debug_and_never_fields_out_of_rust_logs() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "backend/src/items.rs",
+        r#"fn log(owner: &str, error: &Error, addr: IpAddr) {
+    debug!(owner_id = %owner, error.message = %error, "item load failed");
+    info!(item_id = %id, "item loaded");
+    error!(owner_id = %owner, "item load failed");
+    warn!(error.message = %error, "item load failed");
+    debug!(ip = %addr, "request seen");
+    trace!(%user_agent, "request seen");
+}
+"#,
+    )])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/src/items.rs:4: ob-log-debug-field",
+            "backend/src/items.rs:5: ob-log-debug-field",
+            "backend/src/items.rs:6: ob-log-never-field",
+            "backend/src/items.rs:7: ob-log-never-field",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l12_keeps_debug_fields_inside_build_debug_attributes_on_the_client() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "typescript/packages/telemetry-web/src/attributes.ts",
+        r"export function buildDebugAttributes(error: Error): Attributes {
+  return { 'error.message': error.message, stack: error.stack ?? '' };
+}
+export function buildErrorAttributes(error: Error): Attributes {
+  return { 'error.type': error.name, stack: error.stack ?? '' };
+}
+export function report(span: Span, error: Error): void {
+  span.setAttributes({ 'error.type': error.name, userAgent: navigator.userAgent });
+}
+const clock = { deviceId: 'device-a', ownerId: 'owner-a' };
+",
+    )])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "typescript/packages/telemetry-web/src/attributes.ts:5: ob-ts-debug-field",
+            "typescript/packages/telemetry-web/src/attributes.ts:8: ob-ts-never-field",
+        ]
+    );
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct LogFields {
+    debug: FieldList,
+    never: FieldList,
+}
+
+#[derive(serde::Deserialize)]
+struct FieldList {
+    fields: Vec<String>,
+}
+
+fn log_fields() -> Result<LogFields> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lint/log-fields.toml");
+    Ok(toml::from_str(&fs::read_to_string(path)?)?)
+}
+
+/// snake_case to camelCase, the spelling TypeScript code uses for the same field.
+fn camel_case(field: &str) -> String {
+    let mut parts = field.split('_');
+    let head = parts.next().unwrap_or_default().to_owned();
+    parts.fold(head, |mut camel, part| {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            camel.extend(first.to_uppercase());
+            camel.push_str(chars.as_str());
+        }
+        camel
+    })
+}
+
+/// Every name in `lint/log-fields.toml` is caught by the rules, so the list and the rules agree.
+#[test]
+fn ob_l12_rules_cover_every_field_in_the_log_fields_list() -> Result<()> {
+    let LogFields { debug, never } = log_fields()?;
+    let mut files = Vec::new();
+    let mut expected = Vec::new();
+    for (index, field) in debug.fields.iter().chain(&never.fields).enumerate() {
+        let is_debug = index < debug.fields.len();
+        let (rust_rule, ts_rule) = if is_debug {
+            ("ob-log-debug-field", "ob-ts-debug-field")
+        } else {
+            ("ob-log-never-field", "ob-ts-never-field")
+        };
+        let level = if is_debug { "info" } else { "debug" };
+        let rust = format!("backend/src/f{index:02}.rs");
+        files.push((
+            rust.clone(),
+            format!("fn f() {{\n    {level}!({field} = %value, \"seen\");\n}}\n"),
+        ));
+        expected.push(format!("{rust}:2: {rust_rule}"));
+        let mut keys = vec![format!("'{field}'")];
+        if !field.contains('.') && field.contains('_') {
+            keys.push(camel_case(field));
+        }
+        for (variant, key) in keys.iter().enumerate() {
+            let ts = format!("web/src/f{index:02}_{variant}.ts");
+            files.push((
+                ts.clone(),
+                format!("export function report(span: Span): void {{\n  span.setAttributes({{ {key}: value }});\n}}\n"),
+            ));
+            expected.push(format!("{ts}:2: {ts_rule}"));
+        }
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .collect();
+    let (code, mut findings) = operability(&borrowed)?;
+    assert_eq!(code, FINDINGS_EXIT);
+    findings.sort();
+    expected.sort();
+    assert_eq!(findings, expected);
+    Ok(())
+}

@@ -1,0 +1,81 @@
+id: ob-ts-never-field
+language: tsx
+severity: error
+message: "IP address, user agent or device id in a client telemetry payload. Never send them, at any level."
+note: "OB-L12. They identify a person or a device, which GDPR and TDDDG section 25 cover. The names come from lint/log-fields.toml [never]."
+ignores:
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.spec.ts"
+  - "**/*.spec.tsx"
+  - "**/__tests__/**"
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/e2e/**"
+  - "**/test-utils/**"
+  - "**/test-support/**"
+  - "**/testing/**"
+utils:
+  telemetry-attributes:
+    any:
+      # an object passed to a span, log or error-report call
+      - inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: '(setAttributes|addEvent|recordException|startSpan|startActiveSpan|emit|captureException|captureMessage|reportError)$'
+      # an object bound to a name that ends in `attributes`
+      - inside:
+          stopBy: end
+          kind: variable_declarator
+          has:
+            field: name
+            regex: '(?i)attributes$'
+      - inside:
+          stopBy: end
+          kind: pair
+          has:
+            field: key
+            regex: '(?i)attributes$'
+      # an object built in a function whose name ends in `Attributes`
+      - inside:
+          stopBy: end
+          any:
+            - kind: function_declaration
+            - kind: method_definition
+          has:
+            field: name
+            regex: 'Attributes$'
+rule:
+  any:
+    # `{ name: v }` and `{ 'name': v }` in an attribute object
+    - all:
+        - any:
+            - kind: property_identifier
+            - kind: string
+        - regex: '^[\x27"]?(ip|client_ip|clientIp|client\.address|user_agent|userAgent|user_agent\.original|device_id|deviceId|device\.id)[\x27"]?$'
+        - inside:
+            kind: pair
+            field: key
+            inside:
+              kind: object
+              matches: telemetry-attributes
+    # the `{ name }` shorthand
+    - all:
+        - kind: shorthand_property_identifier
+        - regex: '^(ip|client_ip|clientIp|client\.address|user_agent|userAgent|user_agent\.original|device_id|deviceId|device\.id)$'
+        - inside:
+            kind: object
+            matches: telemetry-attributes
+    # `span.setAttribute('name', v)`
+    - all:
+        - kind: string
+        - regex: '^[\x27"](ip|client_ip|clientIp|client\.address|user_agent|userAgent|user_agent\.original|device_id|deviceId|device\.id)[\x27"]$'
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: 'setAttribute$'

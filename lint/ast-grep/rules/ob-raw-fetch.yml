@@ -1,0 +1,57 @@
+id: ob-raw-fetch
+language: tsx
+severity: error
+message: "Global fetch in app code. Call the API through the @baukit/api-runtime client (createApiRuntime, createApiClient) or take a FetchImplementation parameter."
+note: "OB-L8. The api-runtime client sets traceparent, the request id and the retry policy on every call, so the request joins the server trace. A global fetch call skips all of it. Only the packages that implement a transport call the global: api-runtime, telemetry-*, pwa-web (service worker) and the auth-* identity provider clients."
+ignores:
+  - "**/packages/api-runtime/**"
+  - "**/packages/telemetry-*/**"
+  - "**/packages/pwa-web/**"
+  - "**/packages/auth-web/**"
+  - "**/packages/auth-node/**"
+  - "**/packages/auth-native/**"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.spec.ts"
+  - "**/*.spec.tsx"
+  - "**/__tests__/**"
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/e2e/**"
+  - "**/test-utils/**"
+  - "**/test-support/**"
+  - "**/testing/**"
+rule:
+  any:
+    # a call to the global, unless an enclosing function takes `fetch` as a parameter
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            regex: '^fetch$'
+        - not:
+            inside:
+              stopBy: end
+              any:
+                - kind: function_declaration
+                - kind: function_expression
+                - kind: arrow_function
+                - kind: method_definition
+              has:
+                field: parameters
+                stopBy: end
+                regex: '^fetch$'
+    # `globalThis.fetch`, `window.fetch`, `self.fetch` read as a value
+    - all:
+        - kind: member_expression
+        - has:
+            field: object
+            regex: '^(globalThis|window|self)$'
+        - has:
+            field: property
+            regex: '^fetch$'
+        - not:
+            inside:
+              stopBy: end
+              kind: type_query

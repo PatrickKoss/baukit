@@ -1,0 +1,160 @@
+id: ob-log-never-field
+snapshots:
+  "#[tracing::instrument(level = \"debug\", skip_all, fields(client_ip = %ip))]\nfn f(ip: IpAddr) {}\n":
+    labels:
+    - source: client_ip
+      style: primary
+      start: 56
+      end: 65
+    - source: "#[tracing::instrument(level = \"debug\", skip_all, fields(client_ip = %ip))]"
+      style: secondary
+      start: 0
+      end: 74
+    - source: fields
+      style: secondary
+      start: 49
+      end: 55
+    - source: (client_ip = %ip)
+      style: secondary
+      start: 55
+      end: 72
+    - source: "="
+      style: secondary
+      start: 66
+      end: 67
+  "fn f() { debug!(device_id, \"clock advanced\"); }\n":
+    labels:
+    - source: device_id
+      style: primary
+      start: 16
+      end: 25
+    - source: debug!(device_id, "clock advanced")
+      style: secondary
+      start: 9
+      end: 44
+    - source: (device_id, "clock advanced")
+      style: secondary
+      start: 15
+      end: 44
+    - source: (
+      style: secondary
+      start: 15
+      end: 16
+    - source: ","
+      style: secondary
+      start: 25
+      end: 26
+  "fn f() { info!(ip = %addr, \"request completed\"); }\n":
+    labels:
+    - source: ip
+      style: primary
+      start: 15
+      end: 17
+    - source: info!(ip = %addr, "request completed")
+      style: secondary
+      start: 9
+      end: 47
+    - source: (ip = %addr, "request completed")
+      style: secondary
+      start: 14
+      end: 47
+    - source: "="
+      style: secondary
+      start: 18
+      end: 19
+  "fn f() { info!(user_agent.original = %ua, \"accepted\"); }\n":
+    labels:
+    - source: original
+      style: primary
+      start: 26
+      end: 34
+    - source: info!(user_agent.original = %ua, "accepted")
+      style: secondary
+      start: 9
+      end: 53
+    - source: (user_agent.original = %ua, "accepted")
+      style: secondary
+      start: 14
+      end: 53
+    - source: "="
+      style: secondary
+      start: 35
+      end: 36
+    - source: user_agent
+      style: secondary
+      start: 15
+      end: 25
+    - source: '.'
+      style: secondary
+      start: 25
+      end: 26
+  "fn f() { let s = trace_span!(\"sync\", device.id = %d); }\n":
+    labels:
+    - source: id
+      style: primary
+      start: 44
+      end: 46
+    - source: trace_span!("sync", device.id = %d)
+      style: secondary
+      start: 17
+      end: 52
+    - source: ("sync", device.id = %d)
+      style: secondary
+      start: 28
+      end: 52
+    - source: "="
+      style: secondary
+      start: 47
+      end: 48
+    - source: device
+      style: secondary
+      start: 37
+      end: 43
+    - source: '.'
+      style: secondary
+      start: 43
+      end: 44
+  "fn f() { trace!(%user_agent, \"client seen\"); }\n":
+    labels:
+    - source: user_agent
+      style: primary
+      start: 17
+      end: 27
+    - source: trace!(%user_agent, "client seen")
+      style: secondary
+      start: 9
+      end: 43
+    - source: (%user_agent, "client seen")
+      style: secondary
+      start: 15
+      end: 43
+    - source: "%"
+      style: secondary
+      start: 16
+      end: 17
+  "fn f() { tracing::info!(client.address = %addr, \"accepted\"); }\n":
+    labels:
+    - source: address
+      style: primary
+      start: 31
+      end: 38
+    - source: tracing::info!(client.address = %addr, "accepted")
+      style: secondary
+      start: 9
+      end: 59
+    - source: (client.address = %addr, "accepted")
+      style: secondary
+      start: 23
+      end: 59
+    - source: "="
+      style: secondary
+      start: 39
+      end: 40
+    - source: client
+      style: secondary
+      start: 24
+      end: 30
+    - source: '.'
+      style: secondary
+      start: 30
+      end: 31

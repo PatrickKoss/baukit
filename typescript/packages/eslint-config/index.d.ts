@@ -11,6 +11,7 @@ export interface ScriptConfigOptions extends ConfigOptions {
 export declare const sourceFiles: string[];
 export declare const testFiles: string[];
 export declare const scriptFiles: string[];
+export declare const consoleSinkFiles: string[];
 export declare const baseRules: Linter.RulesRecord;
 export declare const testRelaxedRules: Linter.RulesRecord;
 export declare function base(options?: ConfigOptions): Linter.Config[];

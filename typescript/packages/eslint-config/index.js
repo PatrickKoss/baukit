@@ -7,6 +7,8 @@ import tseslint from 'typescript-eslint';
 export const sourceFiles = ['**/*.{ts,tsx,mts,cts}'];
 export const testFiles = ['**/*.test.{ts,tsx}', '**/__tests__/**'];
 export const scriptFiles = ['**/*.{js,mjs,cjs}'];
+/** The telemetry packages write to the console as their last-resort sink (OB-L9). */
+export const consoleSinkFiles = ['**/packages/telemetry-*/**'];
 
 const MAX_FUNCTION_LINES = 80;
 const MAX_FILE_LINES = 500;
@@ -31,6 +33,7 @@ export const baseRules = {
   '@typescript-eslint/strict-boolean-expressions': 'error',
   '@typescript-eslint/explicit-module-boundary-types': 'error',
   '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+  'no-console': 'error',
 };
 
 /** Size limits that do not fit test suites, which group many cases in one `describe`. */
@@ -68,6 +71,7 @@ export function base({ files = sourceFiles } = {}) {
     { files, rules: baseRules },
     ...directiveConfigs(files),
     { files: testFiles, rules: testRelaxedRules },
+    { files: consoleSinkFiles, rules: { 'no-console': 'off' } },
   ];
 }
 
@@ -76,9 +80,12 @@ export function react({ files = sourceFiles } = {}) {
   return [...base({ files }), { ...reactHooks.configs.flat.recommended, files }];
 }
 
+/** Scripts are command-line tools, so they may print to the console. */
 const scriptRules = {
   ...Object.fromEntries(
-    Object.entries(baseRules).filter(([rule]) => !rule.startsWith('@typescript-eslint/')),
+    Object.entries(baseRules).filter(
+      ([rule]) => !rule.startsWith('@typescript-eslint/') && rule !== 'no-console',
+    ),
   ),
   'no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
 };
