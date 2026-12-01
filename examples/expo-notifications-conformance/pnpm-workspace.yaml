@@ -11,4 +11,4 @@ overrides:
   terser@^5: ^5.51.4
   ws@^7: ^7.5.14
   ws@^8: ^8.23.1
-  node-forge@^1: ^1.4.1
+  node-forge@^1: ^1.4.4
