@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-pdb-for-replicated
+policies:
+  - ../../policies/require-pdb-for-replicated.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-pdb-for-replicated
+    kind: Deployment
+    resources: [single, covered, pinned]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-pdb-for-replicated
+    kind: StatefulSet
+    resources: [covered-by-expression]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-pdb-for-replicated
+    kind: Deployment
+    resources: [uncovered, scaled, other-namespace-pdb]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-pdb-for-replicated
+    kind: Deployment
+    resources: [platform-uncovered]
+    result: skip

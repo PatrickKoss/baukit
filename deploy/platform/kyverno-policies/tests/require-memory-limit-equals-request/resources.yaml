@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: equal, namespace: platform}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {memory: 128Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: equal-units, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {memory: 1Gi}
+        limits: {memory: 1024Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: higher-limit, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {memory: 128Mi}
+        limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: no-limit, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {memory: 128Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: cpu-limit, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {cpu: 500m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: init-unequal, namespace: shop}
+spec:
+  initContainers:
+    - name: migrate
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {memory: 64Mi}
+        limits: {memory: 128Mi}
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {memory: 128Mi}
+        limits: {memory: 128Mi}

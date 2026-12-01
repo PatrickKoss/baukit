@@ -1,0 +1,40 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-ephemeral-storage
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require ephemeral-storage requests and limits in tenants
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      The scheduler places pods by their ephemeral-storage request, and the kubelet evicts a pod
+      that writes past its limit instead of letting it fill the node.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: missing
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([]))
+          .filter(c,
+            !('ephemeral-storage' in c.?resources.?requests.orValue({})) ||
+            !('ephemeral-storage' in c.?resources.?limits.orValue({})))
+          .map(c, c.name)
+  validations:
+    - expression: size(variables.missing) == 0
+      messageExpression: >-
+        "Containers " + variables.missing.join(", ") +
+        " need resources.requests and resources.limits for ephemeral-storage."

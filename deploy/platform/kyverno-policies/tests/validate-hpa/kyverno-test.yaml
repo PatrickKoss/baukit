@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate-hpa
+policies:
+  - ../../policies/validate-hpa.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: validate-hpa
+    kind: Deployment
+    resources: [scaled, unscaled, scaled-by-hpa]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-hpa
+    kind: HorizontalPodAutoscaler
+    resources: [single-minimum, default-minimum]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-hpa
+    kind: Deployment
+    resources: [pinned-replicas, applied-by-flux]
+    result: fail
+  - isValidatingPolicy: true
+    policy: validate-hpa
+    kind: HorizontalPodAutoscaler
+    resources: [zero-minimum, inverted]
+    result: fail

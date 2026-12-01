@@ -17,3 +17,14 @@ metadata:
 value: 100000
 globalDefault: false
 description: Shared platform services that should precede application workloads.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: tenant-standard
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+value: 10000
+globalDefault: false
+preemptionPolicy: Never
+description: Product workloads in tenant namespaces. Ranks below every platform class and preempts nothing.

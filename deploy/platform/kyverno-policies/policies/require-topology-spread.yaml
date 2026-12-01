@@ -1,0 +1,57 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-topology-spread
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require a hostname topology spread for replicated tenant workloads
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A replicated Deployment or StatefulSet (replicas above one, or an HPA with maxReplicas above
+      one) spreads its pods over kubernetes.io/hostname with a labelSelector that selects them.
+      ScheduleAnyway is accepted, since the local platform has one node. Zones are not required
+      while the cluster has a single zone. An HPA applied after its workload is not seen, so the
+      policy admits the workload then and ignores lookup errors.
+spec:
+  validationActions:
+    - Deny
+  failurePolicy: Ignore
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: labels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: autoscaled
+      expression: >-
+        dyn(resource.List("autoscaling/v2", "horizontalpodautoscalers",
+            object.metadata.?namespace.orValue("")).items)
+          .exists(h,
+            h.spec.scaleTargetRef.kind == object.kind &&
+            h.spec.scaleTargetRef.name == object.metadata.name &&
+            h.spec.maxReplicas > 1)
+    - name: replicated
+      expression: object.spec.?replicas.orValue(1) > 1 || variables.autoscaled
+    - name: spread
+      expression: >-
+        object.spec.template.spec.?topologySpreadConstraints.orValue([]).exists(t,
+          t.topologyKey == "kubernetes.io/hostname" &&
+          t.?labelSelector.?matchLabels.orValue({}).all(k,
+            k in variables.labels && variables.labels[k] == t.labelSelector.matchLabels[k]) &&
+          size(t.?labelSelector.?matchLabels.orValue({})) > 0)
+  validations:
+    - expression: "!variables.replicated || variables.spread"
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " runs more than one pod. Add a " +
+        "topologySpreadConstraint on kubernetes.io/hostname whose labelSelector.matchLabels " +
+        "select its pods (ScheduleAnyway on one node, DoNotSchedule on three or more)."

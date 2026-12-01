@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Generated backends call the five baukit-test operability helpers from `tests/conformance.rs`. A worker product without the platform now gets `baukit-egress` in its workspace dependencies, for the outbound call in the job trace test.
+- The `postgres-dedicated` gitops component's CNPG Cluster sets `ephemeralVolumesSizeLimit` (shm 64Mi, temporaryData 256Mi) and ephemeral-storage requests and limits, and its ObjectStore sidecar sets ephemeral-storage too, so tenant namespaces admit it under `require-emptydir-sizelimit` and `require-ephemeral-storage`.
 
 ## [0.35.1] - 2026-12-01
 

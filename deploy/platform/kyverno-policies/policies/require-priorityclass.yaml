@@ -1,0 +1,37 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-priorityclass
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require an allowed PriorityClass
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Reports pods without a PriorityClass from the platform list. kube-system may also use the
+      built-in system classes. require-priorityclass-production denies production tenant pods.
+spec:
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: priorityClass
+      expression: object.spec.?priorityClassName.orValue("")
+    - name: allowed
+      expression: >-
+        ['platform-critical', 'platform-standard', 'tenant-standard'] +
+        (object.?metadata.?namespace.orValue(request.namespace) == "kube-system" ?
+          ['system-cluster-critical', 'system-node-critical'] : [])
+  validations:
+    - expression: variables.priorityClass in variables.allowed
+      messageExpression: >-
+        "priorityClassName '" + variables.priorityClass + "' is not one of " +
+        variables.allowed.join(", ") + "."

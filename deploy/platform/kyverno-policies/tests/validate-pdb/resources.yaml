@@ -1,0 +1,117 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: max-one, namespace: shop}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: max-percent, namespace: shop}
+spec:
+  maxUnavailable: 25%
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: min-below, namespace: shop}
+spec:
+  minAvailable: 2
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: min-percent, namespace: shop}
+spec:
+  minAvailable: 50%
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: max-zero, namespace: shop}
+spec:
+  maxUnavailable: 0
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: max-zero-percent, namespace: shop}
+spec:
+  maxUnavailable: 0%
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: min-all-percent, namespace: shop}
+spec:
+  minAvailable: 100%
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: min-equals-replicas, namespace: shop}
+spec:
+  minAvailable: 3
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: min-sts, namespace: shop}
+spec:
+  minAvailable: 2
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: redis}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: if-healthy, namespace: shop}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: IfHealthyBudget
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: no-eviction-policy, namespace: shop}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: min-below-hpa, namespace: shop}
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: scaled}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: min-hpa-minimum, namespace: shop}
+spec:
+  minAvailable: 2
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: scaled}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: platform-if-healthy, namespace: platform}
+spec:
+  maxUnavailable: 0
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: platform-always-allow, namespace: platform}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: traefik}}

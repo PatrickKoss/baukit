@@ -40,21 +40,31 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /healthz
               port: http
           livenessProbe:
-            httpGet:
-              path: /healthz
+            tcpSocket:
               port: http
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           resources:
             requests:
               cpu: 10m
               memory: 16Mi
+              ephemeral-storage: 16Mi
             limits:
               cpu: 100m
               memory: 64Mi
+              ephemeral-storage: 64Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

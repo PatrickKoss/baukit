@@ -48,6 +48,10 @@ class FakeRunner:
         args = command[1:]
         if args[0] == "exec":
             return self.done(self.exec(args[-1]))
+        job_selector = [arg for arg in args if arg.startswith(f"{probe.JOB_NAME_LABEL}=")]
+        if args[:2] == ["get", "pods"] and job_selector:
+            job = job_selector[0].partition("=")[2]
+            return self.done(json.dumps({"items": [{"metadata": {"name": job}}]}))
         if args[:3] == ["get", "pods", "-A"]:
             sharers = self.sharers.pop(0) if self.sharers else []
             return self.done(json.dumps({"items": sharers}))
@@ -221,9 +225,10 @@ class RunRowTests(unittest.TestCase):
         self.assertEqual(outcome.status, "PASS")
         self.assertTrue(runner.ran("pod/other-1"))
 
-    def test_the_probe_pod_is_deleted_after_an_error(self):
+    def test_the_probe_job_is_deleted_after_an_error(self):
         runner = FakeRunner(endpoints=False)
         self.run_row(runner, row("deny"))
+        self.assertEqual(runner.commands[-1][1:3], ["delete", "job"])
         self.assertIn("--wait=false", runner.commands[-1])
 
 
@@ -296,8 +301,10 @@ class HelperTests(unittest.TestCase):
             probe.classify(1, "nc: bad address 'x'")
 
     def test_the_probe_pod_is_restricted_and_never_an_endpoint(self):
-        manifest = probe.pod_manifest(row(), POD)
+        job = probe.job_manifest(row(), POD)
+        manifest = job["spec"]["template"]
         container = manifest["spec"]["containers"][0]
+        self.assertEqual(job["spec"]["backoffLimit"], 0)
         self.assertEqual(manifest["metadata"]["labels"], {"app": "x", probe.PROBE_LABEL: "true"})
         self.assertTrue(manifest["spec"]["securityContext"]["runAsNonRoot"])
         self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]})

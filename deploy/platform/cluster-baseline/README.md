@@ -3,7 +3,9 @@
 This base creates the `platform-system` namespace and the non-default
 `platform-critical` and `platform-standard` PriorityClasses. Every other base
 sets one of them on each pod it renders, and the `priority-class` convention
-rule fails a pod without one. k3s runs CoreDNS, local-path-provisioner and
+rule fails a pod without one. It also creates `tenant-standard`, the class
+`baukit-app` sets on product pods. It ranks below both platform classes and
+never preempts. k3s runs CoreDNS, local-path-provisioner and
 metrics-server in `kube-system` with its own `system-cluster-critical` class,
 which ranks above both.
 

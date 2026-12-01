@@ -1,0 +1,21 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-priorityclass
+policies:
+  - ../../policies/require-priorityclass.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-priorityclass
+    kind: Pod
+    resources: [platform-pod, tenant-pod, kube-system-pod]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-priorityclass
+    kind: Pod
+    resources: [no-class, foreign-class, system-class-outside-kube-system]
+    result: fail
