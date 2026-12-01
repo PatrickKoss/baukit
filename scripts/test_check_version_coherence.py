@@ -251,7 +251,8 @@ class PackagingTests(unittest.TestCase):
                     '[dependencies]\nbaukit-trace = { path = "..", optional = true }\n'
                 ),
                 "rust/crates/b/Cargo.toml": (
-                    '[target.\'cfg(unix)\'.build-dependencies]\nbaukit-core = { path = "../core" }\n'
+                    "[target.'cfg(unix)'.build-dependencies]\n"
+                    'baukit-core = { path = "../core" }\n'
                 ),
             }
         )
