@@ -712,6 +712,12 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
     `trace` profile exists only for worker products without auth or platform (TV-E4).
     `enqueue_in_transaction` emits Enqueue before commit, so a rollback leaves a harmless phantom.
   - baukit-jobs `listen_wakes_an_idle_runner_within_half_a_second` failed once under load.
+  - platform-e2e on 85c0f564 failed 3 suites. `restrict-rbac-escalation` denied the per-Cluster Roles
+    from CNPG 1.30.2 and plugin-barman-cloud 0.16.0, now admitted by `cnpg-tenant-roles` (budget 18).
+    `validate-hpa` denied every Helm-created HPA target, because the API server's defaulted
+    spec.replicas belongs to the Update manager; it now denies server-side apply ownership or an update
+    that changes the field. kyverno apply cannot see managedFields or oldObject, so this class of rule
+    is only tested in the cluster.
 
 ## Sources
 
