@@ -41,6 +41,11 @@ name = { category = "user-content", personal = true }
 created_at = { category = "operational", personal = false }
 ```
 
+An existing product without the file runs `baukit compliance inventory init`. It writes
+`data-inventory.toml` with every migrated table and column commented out and unclassified, so
+`baukit check data-inventory` fails on each column until someone fills it in. It refuses to
+overwrite an existing file.
+
 A column can override the table's `purpose`, `retention` and `legal_basis`. Categories are
 `identifier`, `operational`, `user-id`, `name`, `email`, `phone`, `user-content`,
 `pseudonymous`, `credential`, `device-id`, `purchase`, `location` and `health`. Every category
@@ -71,7 +76,9 @@ fails when:
 
 The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
 `RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It ignores indexes, constraints, comments,
-functions, triggers, grants and data statements. Anything else, such as `CREATE POLICY` or a `DO`
+functions, triggers, roles, grants, row level security and policies, views (materialized ones
+too, since their columns come from classified tables), temporary tables and data statements,
+including `WITH` queries. Anything else, such as `CREATE FOREIGN TABLE` or a `DO`
 block that adds a column, fails with the file and the statement's first words. Rewrite the
 migration in a form the reader follows rather than working around the error.
 

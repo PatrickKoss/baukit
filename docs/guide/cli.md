@@ -36,6 +36,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders. |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 | `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
+| `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
 | `baukit models trace --collect DIR` | Merges the trace files of every process under `DIR`, splits them per model and entity, and checks each part with `models/trace-check.sh`. |
 
 `new`, `doctor`, `generate` and `compliance` exit 0 on success and 1 on any error. `check` and

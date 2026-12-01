@@ -1,5 +1,5 @@
-# ISO/IEC 27001:2022 Annex A control identifiers, with short names written for this list. The
-# control text is in the standard; the names here only help find the row.
+# ISO/IEC 27001:2022 Annex A control identifiers with their titles. The control text is in the
+# standard.
 
 source = "https://www.iso.org/standard/27001"
 

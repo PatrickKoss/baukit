@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- `data-inventory.toml` classifies every column the migrations create, with purpose, retention, legal basis, erasure and export per table, and lists the egress destinations. `baukit check data-inventory` keeps it current; the CI workflow{% if context.quality_strict %} and `scripts/quality-gate.sh`{% endif %} add `data-inventory` to the `baukit check` rule list. Copy the file from a fresh `baukit new` with the same flags, replace `[processing]` with the real controller and contact, then add the line to a forked workflow.
+- `data-inventory.toml` classifies every column the migrations create, with purpose, retention, legal basis, erasure and export per table, and lists the egress destinations. `baukit check data-inventory` keeps it current; the CI workflow{% if context.quality_strict %} and `scripts/quality-gate.sh`{% endif %} add `data-inventory` to the `baukit check` rule list. Run `baukit compliance inventory init` to list your own tables and columns, or copy the file from a fresh `baukit new` with the same flags, then classify each column, replace `[processing]` with the real controller and contact, then add the line to a forked workflow.
 {% if context.mobile %}- `mobile/privacy-manifest.json` holds the iOS privacy manifest that `mobile/app.config.ts` passes as `ios.privacyManifests`. Run `baukit compliance render` to write it, then add the import and the `privacyManifests` line to a forked `app.config.ts`.
 {% endif %}- `baukit compliance render` writes the TOM document, control matrix, ASVS checklist and record of processing to `compliance/generated/`. Add product controls in `compliance/controls.toml` with your own id prefix.
 

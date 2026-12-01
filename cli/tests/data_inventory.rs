@@ -106,15 +106,15 @@ fn an_unsupported_statement_names_the_file_and_statement() -> anyhow::Result<()>
     let parent = tempfile::tempdir()?;
     let root = platform_product(parent.path())?;
     fs::write(
-        root.join("backend/migrations/9001_policy.sql"),
-        "CREATE POLICY owner_only ON items USING (true);\n",
+        root.join("backend/migrations/9001_foreign.sql"),
+        "CREATE FOREIGN TABLE remote_items (id UUID) SERVER archive;\n",
     )?;
     let problems = messages(&root)?;
     assert_eq!(problems.len(), 1);
     assert!(
         problems.iter().all(
-            |problem| problem.starts_with("backend/migrations/9001_policy.sql")
-                && problem.contains("unsupported statement `CREATE POLICY")
+            |problem| problem.starts_with("backend/migrations/9001_foreign.sql")
+                && problem.contains("unsupported statement `CREATE FOREIGN TABLE")
         ),
         "{problems:?}"
     );
@@ -312,4 +312,32 @@ fn read_flat(directory: &Path) -> anyhow::Result<Vec<(String, String)>> {
     }
     files.sort();
     Ok(files)
+}
+
+#[test]
+fn inventory_init_lists_every_column_unclassified_and_never_overwrites() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    assert!(inventory::init(&root).is_err());
+    fs::remove_file(root.join("data-inventory.toml"))?;
+    inventory::init(&root)?;
+    let written = fs::read_to_string(root.join("data-inventory.toml"))?;
+    assert!(written.contains(
+        "# [tables.items.columns]\n# created_at = { category = \"\", personal = true }\n# id ="
+    ));
+    let problems = messages(&root)?;
+    assert!(problems.contains(
+        &"data-inventory.toml: items.owner_id from backend/migrations is not classified".to_owned()
+    ));
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("platform_entitlement_cache.subject"))
+    );
+    assert!(inventory::init(&root).is_err());
+    assert_eq!(
+        fs::read_to_string(root.join("data-inventory.toml"))?,
+        written
+    );
+    Ok(())
 }

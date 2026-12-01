@@ -112,6 +112,22 @@ pub enum ComplianceCommand {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Work with data-inventory.toml.
+    Inventory {
+        #[command(subcommand)]
+        command: InventoryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum InventoryCommand {
+    /// Write data-inventory.toml listing every migrated table and column, unclassified, so
+    /// `baukit check data-inventory` fails on each until it is filled in. Never overwrites.
+    Init {
+        /// Product root.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]

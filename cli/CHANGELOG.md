@@ -4,6 +4,7 @@
 
 - New `baukit compliance render` writes the Article 32 TOM document with German headings, a SOC 2 and ISO/IEC 27001:2022 control matrix, an ASVS 5.0 level 2 checklist and the OSCAL component definition. A product's `compliance/controls.toml` without a `[catalog]` table adds its controls to the baukit catalog. Clauses no control maps to show as open. With a `data-inventory.toml` it also writes the record of processing, the subprocessor list, the Play Data safety answers, `PrivacyInfo.xcprivacy` and `mobile/privacy-manifest.json`.
 - New `baukit check` rule `data-inventory` reads the migrations and fails on an unclassified or stale column, a migration statement it does not follow, a personal table without erasure or export coverage, an unlisted egress destination and a stale mobile privacy manifest.
+- New `baukit compliance inventory init` writes an unclassified `data-inventory.toml` from the migrations and never overwrites one.
 - The control catalog maps controls to ISO/IEC 27001:2022 Annex A and SOC 2. Control ids may use any upper-case prefix, so products can add `APP-01`.
 
 ## [0.36.0] - 2026-12-01

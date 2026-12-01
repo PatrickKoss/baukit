@@ -23,7 +23,9 @@ impl std::fmt::Display for SqlError {
     }
 }
 
-/// Statements that never add, rename or drop a table column.
+/// Statements that never add, rename or drop a table column. Views, materialized ones included,
+/// are left out of the inventory: every column they show comes from a classified table. A `WITH`
+/// statement is a query or DML, which PostgreSQL never lets carry DDL.
 const NEUTRAL: &[&[&str]] = &[
     &["CREATE", "INDEX"],
     &["CREATE", "UNIQUE", "INDEX"],
@@ -37,7 +39,10 @@ const NEUTRAL: &[&[&str]] = &[
     &["CREATE", "OR", "REPLACE", "PROCEDURE"],
     &["DROP", "FUNCTION"],
     &["DROP", "PROCEDURE"],
+    &["ALTER", "FUNCTION"],
+    &["ALTER", "PROCEDURE"],
     &["CREATE", "TRIGGER"],
+    &["CREATE", "CONSTRAINT", "TRIGGER"],
     &["CREATE", "OR", "REPLACE", "TRIGGER"],
     &["DROP", "TRIGGER"],
     &["CREATE", "SEQUENCE"],
@@ -50,7 +55,18 @@ const NEUTRAL: &[&[&str]] = &[
     &["CREATE", "VIEW"],
     &["CREATE", "OR", "REPLACE", "VIEW"],
     &["DROP", "VIEW"],
+    &["ALTER", "VIEW"],
+    &["ALTER", "MATERIALIZED", "VIEW"],
+    &["CREATE", "MATERIALIZED", "VIEW"],
+    &["REFRESH", "MATERIALIZED", "VIEW"],
+    &["DROP", "MATERIALIZED", "VIEW"],
     &["CREATE", "SCHEMA"],
+    &["CREATE", "POLICY"],
+    &["ALTER", "POLICY"],
+    &["DROP", "POLICY"],
+    &["CREATE", "ROLE"],
+    &["ALTER", "ROLE"],
+    &["DROP", "ROLE"],
     &["GRANT"],
     &["REVOKE"],
     &["SET"],
@@ -59,6 +75,7 @@ const NEUTRAL: &[&[&str]] = &[
     &["UPDATE"],
     &["DELETE"],
     &["SELECT"],
+    &["WITH"],
     &["ANALYZE"],
     &["BEGIN"],
     &["COMMIT"],
@@ -103,6 +120,9 @@ fn apply_statement(schema: &mut Schema, statement: &str) -> Result<(), String> {
     }
     if starts(&["DROP", "TABLE"]) {
         return drop_tables(schema, &words);
+    }
+    if starts(&["CREATE", "TEMP", "TABLE"]) || starts(&["CREATE", "TEMPORARY", "TABLE"]) {
+        return Ok(());
     }
     if starts(&["DO"]) {
         return check_do_block(statement);
@@ -206,6 +226,8 @@ fn alter_action(schema: &mut Schema, table: &str, action: &str) -> Result<(), St
         | ("DROP", "CONSTRAINT")
         | ("RENAME", "CONSTRAINT")
         | ("ALTER", _)
+        | ("FORCE", "ROW")
+        | ("NO", "FORCE")
         | ("VALIDATE" | "OWNER" | "ENABLE" | "DISABLE" | "REPLICA" | "CLUSTER", _)
         | ("SET" | "RESET", _) => Ok(()),
         ("ADD", _) => {
@@ -260,8 +282,13 @@ fn drop_tables(schema: &mut Schema, statement_words: &[String]) -> Result<(), St
     Ok(())
 }
 
+/// A `DO` block may drop a temporary table it created itself; that never touches the schema.
 fn check_do_block(statement: &str) -> Result<(), String> {
-    let upper = statement.to_uppercase();
+    let mut upper = statement.to_uppercase();
+    for temporary in temporary_tables(&upper) {
+        upper = upper.replace(&format!("DROP TABLE {temporary}"), "");
+        upper = upper.replace(&format!("DROP TABLE IF EXISTS {temporary}"), "");
+    }
     match DO_BLOCK_CHANGES
         .iter()
         .find(|change| upper.contains(*change))
@@ -271,6 +298,18 @@ fn check_do_block(statement: &str) -> Result<(), String> {
         )),
         None => Ok(()),
     }
+}
+
+/// Names of the tables a statement creates with `CREATE TEMP TABLE` or `CREATE TEMPORARY TABLE`.
+fn temporary_tables(upper: &str) -> Vec<String> {
+    let words: Vec<&str> = upper.split_whitespace().collect();
+    words
+        .windows(4)
+        .filter(|window| matches!(window, ["CREATE", "TEMP" | "TEMPORARY", "TABLE", _]))
+        .filter_map(|window| window.get(3))
+        .filter(|name| !matches!(**name, "IF"))
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 /// Drops leading keywords in `keywords`, in any order, case-insensitively.
@@ -334,8 +373,8 @@ fn split_top_level(text: &str, separator: char) -> Vec<String> {
             (Some(open), _) if character == open => quote = None,
             (Some(_), _) => {}
             (None, '\'' | '"') => quote = Some(character),
-            (None, '(') => depth += 1,
-            (None, ')') => depth = depth.saturating_sub(1),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth = depth.saturating_sub(1),
             (None, _) if character == separator && depth == 0 => {
                 parts.push(std::mem::take(&mut current));
                 continue;
@@ -490,12 +529,12 @@ mod tests {
 
     #[test]
     fn an_unknown_statement_fails_with_its_name() {
-        let error = schema("CREATE MATERIALIZED VIEW v AS SELECT 1;").err();
+        let error = schema("CREATE FOREIGN TABLE remote (id INT) SERVER s;").err();
         assert_eq!(
             error,
             Some(SqlError {
                 statement: 1,
-                message: "unsupported statement `CREATE MATERIALIZED VIEW`".to_owned()
+                message: "unsupported statement `CREATE FOREIGN TABLE`".to_owned()
             })
         );
     }
@@ -514,5 +553,67 @@ mod tests {
     #[test]
     fn renaming_a_missing_column_fails() {
         assert!(schema("CREATE TABLE t (a INT); ALTER TABLE t RENAME COLUMN b TO c;").is_err());
+    }
+
+    #[test]
+    fn row_security_policies_roles_and_function_settings_leave_columns_alone()
+    -> Result<(), SqlError> {
+        let applied = schema(
+            "CREATE TABLE accounts (id UUID, tenant TEXT);\n\
+             ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;\n\
+             ALTER TABLE accounts FORCE ROW LEVEL SECURITY;\n\
+             ALTER TABLE accounts NO FORCE ROW LEVEL SECURITY;\n\
+             ALTER TABLE accounts OWNER TO app_owner;\n\
+             CREATE ROLE reporting NOLOGIN;\n\
+             CREATE POLICY same_tenant ON accounts USING (tenant = current_setting('app.tenant'));\n\
+             ALTER POLICY same_tenant ON accounts TO reporting;\n\
+             DROP POLICY same_tenant ON accounts;\n\
+             ALTER FUNCTION touch() SET search_path = pg_catalog;\n\
+             CREATE CONSTRAINT TRIGGER balanced AFTER INSERT ON accounts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION touch();",
+        )?;
+        assert_eq!(columns(&applied, "accounts"), ["id", "tenant"]);
+        Ok(())
+    }
+
+    #[test]
+    fn views_and_queries_with_common_table_expressions_are_not_tables() -> Result<(), SqlError> {
+        let applied = schema(
+            "CREATE TABLE readings (taken_at TIMESTAMPTZ, value INT);\n\
+             CREATE MATERIALIZED VIEW hourly WITH (timescaledb.continuous) AS SELECT taken_at, avg(value) FROM readings GROUP BY 1;\n\
+             ALTER VIEW hourly RENAME TO hourly_avg;\n\
+             REFRESH MATERIALIZED VIEW hourly_avg;\n\
+             WITH stale AS (DELETE FROM readings WHERE value < 0 RETURNING taken_at) SELECT count(*) FROM stale;",
+        )?;
+        assert_eq!(applied.keys().collect::<Vec<_>>(), ["readings"]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_array_default_does_not_split_the_column_definition() -> Result<(), SqlError> {
+        let applied = schema(
+            "CREATE TABLE keys (id INT);\nALTER TABLE keys ADD COLUMN scopes TEXT[] NOT NULL DEFAULT ARRAY['read', 'write']::TEXT[], ADD COLUMN note TEXT;",
+        )?;
+        assert_eq!(columns(&applied, "keys"), ["id", "note", "scopes"]);
+        Ok(())
+    }
+
+    #[test]
+    fn temporary_tables_stay_out_of_the_schema() -> Result<(), SqlError> {
+        let applied = schema(
+            "CREATE TABLE orgs (id INT);\n\
+             CREATE TEMP TABLE doomed ON COMMIT DROP AS SELECT id FROM orgs;\n\
+             DO $$ BEGIN CREATE TEMPORARY TABLE guards ON COMMIT DROP AS SELECT 1; DROP TABLE guards; END $$;",
+        )?;
+        assert_eq!(applied.keys().collect::<Vec<_>>(), ["orgs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_do_block_dropping_a_real_table_or_adding_a_column_still_fails() {
+        assert!(schema("CREATE TABLE t (a INT); DO $$ BEGIN DROP TABLE t; END $$;").is_err());
+        assert!(
+            schema("CREATE TABLE t (a INT); DO $$ BEGIN EXECUTE format('ALTER TABLE %I ADD COLUMN b INT', 't'); END $$;")
+                .is_err()
+        );
     }
 }
