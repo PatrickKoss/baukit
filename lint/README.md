@@ -185,6 +185,10 @@ type-ignore = 0
 nosec = 0
 shellcheck-disable = 0
 nolint = 0
+
+# Top-level deploy/values.yaml keys that feed another chart, not baukit-app.
+[policy]
+sibling-values = ["suite"]
 ```
 
 Each key and the reason its form needs:

@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - `ob-loop-heartbeat` (OB-L5) no longer flags a loop that also awaits an event source (`.recv()`, a stream or websocket `.next()`, `.changed()`, `.accept()`, `.read(..)`, `.notified()`, `.join_next()`), so per-game actors and websocket sessions with a ping tick pass. It also passes bounded waits: a loop inside `timeout(..)`, a loop that breaks or returns with a result, and a `while` on a deadline, attempt counter or awaited state. `try_recv`, `recv_async` and `recv_timeout` count as events; `.changed()` on a shutdown or stop watch does not. It skips `*-load`, `load`, `xtask`, `tools`, `test-support` and `*-cli` directories.
+- `baukit check policy` handles product deploy layouts. An umbrella `deploy/Chart.yaml` renders baukit-app from the values under its dependency's alias. Top-level `deploy/values.yaml` keys of a `deploy/<key>-chart/` directory or of `[policy] sibling-values` in `baukit-check.toml` stay out of the baukit-app render, while any other unknown key still fails the schema. A gitops overlay that renders no baukit-app HelmRelease gets a note instead of an error (FX-8).
+- New `baukit policy check --resources FILE` checks a dump of live objects, a YAML stream or a `kubectl get -o yaml` List, one namespace at a time (FX-9).
 
 ## [0.36.0] - 2026-12-01
 
