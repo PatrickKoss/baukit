@@ -8,6 +8,7 @@
 - The auth and worker templates add `0017_baukit_jobs_trace_seq.sql`, so new platform products get `backend/migrations/0018_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
 
 - Generated backends call the five baukit-test operability helpers from `tests/conformance.rs`. A worker product without the platform now gets `baukit-egress` in its workspace dependencies, for the outbound call in the job trace test.
+- The `postgres-dedicated` gitops component's CNPG Cluster sets `ephemeralVolumesSizeLimit` (shm 64Mi, temporaryData 256Mi) and ephemeral-storage requests and limits, and its ObjectStore sidecar sets ephemeral-storage too, so tenant namespaces admit it under `require-emptydir-sizelimit` and `require-ephemeral-storage`.
 
 ## [0.35.1] - 2026-12-01
 

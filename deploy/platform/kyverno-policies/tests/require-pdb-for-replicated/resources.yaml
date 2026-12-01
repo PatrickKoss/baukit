@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: single, namespace: shop}
+spec:
+  selector: {matchLabels: {app: shop, process: worker}}
+  template:
+    metadata: {labels: {app: shop, process: worker}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: covered, namespace: shop}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: shop, process: api}}
+  template:
+    metadata: {labels: {app: shop, process: api}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: pinned, namespace: shop}
+spec:
+  selector: {matchLabels: {app: shop, process: pinned}}
+  template:
+    metadata: {labels: {app: shop, process: pinned}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: covered-by-expression, namespace: shop}
+spec:
+  replicas: 3
+  serviceName: redis
+  selector: {matchLabels: {app: shop, process: redis}}
+  template:
+    metadata: {labels: {app: shop, process: redis}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: uncovered, namespace: shop}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: shop, process: web}}
+  template:
+    metadata: {labels: {app: shop, process: web}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: scaled, namespace: shop}
+spec:
+  selector: {matchLabels: {app: shop, process: scaled}}
+  template:
+    metadata: {labels: {app: shop, process: scaled}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: other-namespace-pdb, namespace: shop}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: shop, process: worker}}
+  template:
+    metadata: {labels: {app: shop, process: worker}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: platform-uncovered, namespace: platform}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: shop, process: web}}
+  template:
+    metadata: {labels: {app: shop, process: web}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}

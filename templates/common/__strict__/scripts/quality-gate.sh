@@ -226,8 +226,12 @@ step_baukit_doctor() {
 
 step_baukit_check() {
   use_baukit_root
-  run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt --root .
+  deploy_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
+  if [ -f deploy/values.yaml ]; then
+    BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
+  fi
+  PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \
+    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy --root .
 }
 
 step_workflow_lint() {

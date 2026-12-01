@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-priorityclass-production
+policies:
+  - ../../policies/require-priorityclass-production.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-priorityclass-production
+    kind: Pod
+    resources: [tenant-pod, metrics-proxy]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-priorityclass-production
+    kind: Pod
+    resources: [no-class, platform-class]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-priorityclass-production
+    kind: Deployment
+    resources: [no-class-deploy]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-priorityclass-production
+    kind: Pod
+    resources: [dev-no-class]
+    result: skip

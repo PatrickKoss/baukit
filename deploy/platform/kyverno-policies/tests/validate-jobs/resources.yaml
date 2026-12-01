@@ -1,0 +1,109 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: bounded-job, namespace: shop}
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: no-ttl, namespace: shop}
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: no-backoff, namespace: shop}
+spec:
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: platform-job, namespace: platform}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: bounded-cron, namespace: shop}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 600
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: allow-concurrency, namespace: shop}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Allow
+  startingDeadlineSeconds: 120
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 600
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: no-deadline, namespace: shop}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Replace
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 600
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - {name: task, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: template-no-ttl, namespace: shop}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - {name: task, image: ghcr.io/example/shop:1.0.0}

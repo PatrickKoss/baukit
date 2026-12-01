@@ -117,8 +117,8 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `serviceAccount.automountToken` | `false` | Mount the service-account token into pods. |
 | `topologySpread.maxSkew` / `whenUnsatisfiable` | `1` / `ScheduleAnyway` | Spread on `kubernetes.io/hostname` for every replicated process. `ScheduleAnyway` never blocks scheduling on one node; multi-node overlays set `DoNotSchedule`. There is no switch to turn the spread off. |
 | `revisionHistoryLimit` | `3` | Old ReplicaSets kept per Deployment and StatefulSet; at most 5. |
-| `priorityClassName` | `""` | Priority class on every pod. Empty sets none. |
-| `allowedPriorityClasses` | `[]` | Classes `priorityClassName` may name; any other name fails rendering. |
+| `priorityClassName` | `tenant-standard` | Priority class on every pod. Empty sets none, which `require-priorityclass-production` denies in production tenants. |
+| `allowedPriorityClasses` | `[tenant-standard]` | Classes `priorityClassName` may name; any other name fails rendering. |
 | `tmpVolume.sizeLimit` | `64Mi` | `sizeLimit` of the `/tmp` `emptyDir` in every chart container. |
 | `config.envPrefix` | `""` | Explicit application config prefix; empty derives it from `product`. |
 | `config.otlpEndpoint` | `""` | Value for `OTEL_EXPORTER_OTLP_ENDPOINT`; omitted when empty. |

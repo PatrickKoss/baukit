@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: tenant-pod, namespace: shop}
+spec:
+  priorityClassName: tenant-standard
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: metrics-proxy
+  namespace: shop
+  labels: {app.kubernetes.io/name: tenant-metrics-proxy}
+spec:
+  priorityClassName: platform-standard
+  containers:
+    - {name: proxy, image: quay.io/prometheuscommunity/prom-label-proxy:v0.16.2}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: no-class, namespace: shop}
+spec:
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: platform-class, namespace: shop}
+spec:
+  priorityClassName: platform-critical
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: no-class-deploy, namespace: shop}
+spec:
+  selector: {matchLabels: {app: shop}}
+  template:
+    metadata: {labels: {app: shop}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: dev-no-class, namespace: shop-dev}
+spec:
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}

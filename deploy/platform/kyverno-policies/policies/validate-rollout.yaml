@@ -1,0 +1,66 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: validate-rollout
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Rollouts that keep pods serving
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Deployments, StatefulSets and DaemonSets keep at most 5 old revisions and select pods by
+      labels their template carries. A Deployment rolls out with RollingUpdate, and its
+      maxUnavailable stays below 100% and below a replica count above one, so a rollout never
+      takes every pod down.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: history
+      expression: object.spec.?revisionHistoryLimit.orValue(10)
+    - name: labels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: selector
+      expression: object.spec.?selector.?matchLabels.orValue({})
+    - name: isDeployment
+      expression: object.kind == "Deployment"
+    - name: strategy
+      expression: >-
+        variables.isDeployment ? object.spec.?strategy.?type.orValue("RollingUpdate") : "RollingUpdate"
+    - name: maxUnavailable
+      expression: >-
+        variables.isDeployment ?
+          dyn(object.spec.?strategy.?rollingUpdate.?maxUnavailable.orValue("25%")) : dyn(0)
+    - name: replicas
+      expression: object.spec.?replicas.orValue(1)
+    - name: takesAll
+      expression: >-
+        type(variables.maxUnavailable) == string ?
+          variables.maxUnavailable.matches('^0*(100|[1-9][0-9]{2,})%$') :
+          variables.replicas > 1 && int(variables.maxUnavailable) >= variables.replicas
+  validations:
+    - expression: variables.history <= 5
+      messageExpression: >-
+        "revisionHistoryLimit is " + string(variables.history) +
+        " (10 when unset). Keep at most 5 old revisions."
+    - expression: >-
+        variables.selector.all(k, k in variables.labels && variables.labels[k] == variables.selector[k])
+      message: spec.selector.matchLabels must match labels on the pod template.
+    - expression: variables.strategy == "RollingUpdate"
+      message: Use the RollingUpdate strategy, so a rollout keeps pods serving.
+    - expression: "!variables.takesAll"
+      messageExpression: >-
+        "maxUnavailable " + string(variables.maxUnavailable) +
+        " takes every pod down during a rollout. Keep it below the replica count."

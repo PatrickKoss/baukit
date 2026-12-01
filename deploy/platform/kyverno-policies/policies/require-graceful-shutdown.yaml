@@ -1,0 +1,70 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-graceful-shutdown
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Graceful shutdown for tenant workloads
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      The baukit runtime drains for terminationGracePeriodSeconds minus the preStop sleep minus its
+      flush reserve. The grace period must cover the longest preStop sleep plus a 15 second drain
+      and a 5 second margin. Containers with ports in pods that a Service selects sleep in preStop,
+      so endpoints drop before the process stops accepting connections. A Service applied after
+      its workload is not seen at admission; the offline bundle check sees both.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: drainSeconds
+      expression: "15"
+    - name: marginSeconds
+      expression: "5"
+    - name: pod
+      expression: object.spec.template.spec
+    - name: labels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: sleeps
+      expression: >-
+        variables.pod.containers.map(c, int(c.?lifecycle.?preStop.?sleep.?seconds.orValue(0)))
+    - name: longestSleep
+      expression: >-
+        variables.sleeps.exists(s, s > 0) ?
+          variables.sleeps.filter(s, variables.sleeps.all(o, s >= o))[0] : 0
+    - name: grace
+      expression: int(variables.pod.?terminationGracePeriodSeconds.orValue(30))
+    - name: served
+      expression: >-
+        dyn(resource.List("v1", "services", object.metadata.?namespace.orValue("")).items)
+          .exists(s, size(s.spec.?selector.orValue({})) > 0 &&
+            s.spec.selector.all(k, k in variables.labels && variables.labels[k] == s.spec.selector[k]))
+    - name: unslept
+      expression: >-
+        variables.pod.containers
+          .filter(c, size(c.?ports.orValue([])) > 0 &&
+            int(c.?lifecycle.?preStop.?sleep.?seconds.orValue(0)) <= 0)
+          .map(c, c.name)
+  validations:
+    - expression: >-
+        variables.grace >= variables.longestSleep + variables.drainSeconds + variables.marginSeconds
+      messageExpression: >-
+        "terminationGracePeriodSeconds " + string(variables.grace) + " must be at least the " +
+        "preStop sleep (" + string(variables.longestSleep) + ") plus " +
+        string(variables.drainSeconds + variables.marginSeconds) + " seconds to drain."
+    - expression: "!variables.served || size(variables.unslept) == 0"
+      messageExpression: >-
+        "A Service selects these pods, so containers " + variables.unslept.join(", ") +
+        " need lifecycle.preStop.sleep.seconds above zero to keep serving while endpoints drop."

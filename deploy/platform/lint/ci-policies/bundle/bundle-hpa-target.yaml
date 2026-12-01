@@ -1,0 +1,28 @@
+# A HorizontalPodAutoscaler targets a Deployment or StatefulSet in the same render. Runs offline
+# over a whole render.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: bundle-hpa-target
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [autoscaling]
+        apiVersions: [v2]
+        operations: [CREATE, UPDATE]
+        resources: [horizontalpodautoscalers]
+  variables:
+    - name: target
+      expression: object.spec.scaleTargetRef
+    - name: workloads
+      expression: >-
+        dyn(resource.List("apps/v1", "deployments", object.metadata.namespace).items)
+        + dyn(resource.List("apps/v1", "statefulsets", object.metadata.namespace).items)
+  validations:
+    - expression: >-
+        variables.workloads.exists(w, w.kind == variables.target.kind
+          && w.metadata.name == variables.target.name)
+      messageExpression: >-
+        "HorizontalPodAutoscaler " + object.metadata.name + " targets " + variables.target.kind
+        + " " + variables.target.name + ", which the render does not contain"

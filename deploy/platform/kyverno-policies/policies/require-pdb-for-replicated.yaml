@@ -1,0 +1,60 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-pdb-for-replicated
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require a PodDisruptionBudget for replicated tenant workloads
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A Deployment or StatefulSet is replicated when it sets replicas above one or an HPA targets it
+      with maxReplicas above one. A replicated workload needs a PodDisruptionBudget in its
+      namespace whose selector matches its pod template, so a node drain keeps some pods serving.
+      One replica needs none. The rule reads a second object, so it stays in Audit with background
+      scanning off: Flux may apply the workload before its PDB. The offline bundle check enforces it.
+spec:
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: namespace
+      expression: object.metadata.?namespace.orValue("")
+    - name: labels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: autoscaled
+      expression: >-
+        dyn(resource.List("autoscaling/v2", "horizontalpodautoscalers", variables.namespace).items)
+          .exists(h,
+            h.spec.scaleTargetRef.kind == object.kind &&
+            h.spec.scaleTargetRef.name == object.metadata.name &&
+            h.spec.maxReplicas > 1)
+    - name: replicated
+      expression: object.spec.?replicas.orValue(1) > 1 || variables.autoscaled
+    - name: covered
+      expression: >-
+        dyn(resource.List("policy/v1", "poddisruptionbudgets", variables.namespace).items)
+          .exists(p, has(p.spec.selector) &&
+            p.spec.selector.?matchLabels.orValue({}).all(k,
+              k in variables.labels && variables.labels[k] == p.spec.selector.matchLabels[k]) &&
+            p.spec.selector.?matchExpressions.orValue([]).all(e,
+              e.operator == "In" ? (e.key in variables.labels && variables.labels[e.key] in e.values) :
+              e.operator == "NotIn" ? !(e.key in variables.labels && variables.labels[e.key] in e.values) :
+              e.operator == "Exists" ? e.key in variables.labels :
+              !(e.key in variables.labels)))
+  validations:
+    - expression: "!variables.replicated || variables.covered"
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " runs more than one pod but no " +
+        "PodDisruptionBudget in its namespace selects its pods. Add one with maxUnavailable: 1."

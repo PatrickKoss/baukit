@@ -6,10 +6,12 @@ use baukit_cli::{
     check::{CheckOptions, CheckRequest, run_check},
     cli::{
         CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, ModelsCommand, NewCommand,
+        PolicyCheckCommand, PolicyCommand,
     },
     compliance::write_oscal,
     doctor, generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
     models::{CollectRequest, collect},
+    policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
 };
 use clap::Parser;
@@ -23,6 +25,9 @@ fn main() -> ExitCode {
         Commands::New(command) => report(new_product(command)),
         Commands::Doctor => report(doctor_report()),
         Commands::Generate { command } => report(generate(&command)),
+        Commands::Policy {
+            command: PolicyCommand::Check(command),
+        } => policy_check(&command),
         Commands::Compliance {
             command: ComplianceCommand::Oscal { root, check },
         } => report(write_oscal(&root, check).map(|line| vec![line])),
@@ -43,8 +48,21 @@ fn trace_collect(dir: PathBuf, models: PathBuf, out: Option<PathBuf>) -> ExitCod
         name.push(".split");
         PathBuf::from(name)
     });
-    verdict(
+    findings_report(
         collect(&CollectRequest { dir, models, out }).map(|report| (report.lines, report.failed)),
+    )
+}
+
+fn policy_check(command: &PolicyCheckCommand) -> ExitCode {
+    let request = PolicyCheckRequest {
+        root: command.root.clone(),
+        baukit_root: command
+            .baukit_root
+            .clone()
+            .or_else(|| env::var_os("BAUKIT_ROOT").map(PathBuf::from)),
+    };
+    findings_report(
+        run_policy_check(&request, &ProcessTools).map(|report| (report.lines, report.failed)),
     )
 }
 
@@ -58,15 +76,15 @@ fn check(command: &CheckCommand) -> ExitCode {
             update: command.update,
         },
     };
-    verdict(run_check(&request).map(|report| (report.lines, report.failed)))
+    findings_report(run_check(&request).map(|report| (report.lines, report.failed)))
 }
 
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
-    reason = "CLI user output: `baukit check` and `baukit models trace` print findings and map them to their exit codes"
+    reason = "CLI user output: `baukit check` `baukit policy check` and `baukit models trace` print findings and map them to their exit codes"
 )]
-fn verdict(outcome: Result<(Vec<String>, bool)>) -> ExitCode {
+fn findings_report(outcome: Result<(Vec<String>, bool)>) -> ExitCode {
     match outcome {
         Ok((lines, failed)) => {
             for line in &lines {

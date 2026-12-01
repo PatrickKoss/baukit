@@ -6,7 +6,7 @@ metadata:
 spec:
   description: >-
     A single-instance CNPG cluster in e2e-tenant loses its primary pod. The operator recreates the
-    instance on the same PVC, and a client pod that runs a query every second sees it fail and then
+    instance on the same PVC, and a client Job pod that runs a query every second sees it fail and then
     succeed again without the client restarting. The suite uses its own cluster so the shared
     postgres-cluster keeps serving the other suites, and one instance because a real switchover
     needs a second instance (another 192Mi request and a base backup) on a cluster sized for one.
@@ -47,9 +47,12 @@ spec:
                   initdb:
                     database: app
                     owner: app
+                ephemeralVolumesSizeLimit:
+                  shm: 64Mi
+                  temporaryData: 256Mi
                 resources:
-                  requests: {cpu: 50m, memory: 192Mi}
-                  limits: {cpu: 300m, memory: 384Mi}
+                  requests: {cpu: 50m, memory: 192Mi, ephemeral-storage: 64Mi}
+                  limits: {cpu: 300m, memory: 384Mi, ephemeral-storage: 512Mi}
                 storage:
                   size: 1Gi
               ---
@@ -120,59 +123,68 @@ spec:
               kubectl -n "$ns" wait cluster/"$name" --for=condition=Ready --timeout=8m
 
               kubectl -n "$ns" apply -f - <<YAML
-              apiVersion: v1
-              kind: Pod
+              apiVersion: batch/v1
+              kind: Job
               metadata:
                 name: $client
                 labels:
                   app.kubernetes.io/name: $client
+                  app.kubernetes.io/part-of: e2e
+                  baukit.dev/process: probe
               spec:
-                restartPolicy: Never
+                backoffLimit: 0
                 activeDeadlineSeconds: 600
-                automountServiceAccountToken: false
-                enableServiceLinks: false
-                terminationGracePeriodSeconds: 0
-                securityContext:
-                  runAsNonRoot: true
-                  runAsUser: 26
-                  runAsGroup: 26
-                  seccompProfile: {type: RuntimeDefault}
-                containers:
-                  - name: psql
-                    image: $image
-                    command: [bash, -c]
-                    args:
-                      - |
-                        while :; do
-                          if out="\$(psql -XtAq -v ON_ERROR_STOP=1 -c 'select 1' 2>&1)"; then
-                            echo "\$(date +%T) ok"
-                          else
-                            echo "\$(date +%T) fail: \$(printf %s "\$out" | head -c 200)"
-                          fi
-                          sleep 1
-                        done
-                    env:
-                      - {name: PGHOST, value: $name-rw}
-                      - {name: PGDATABASE, value: app}
-                      - {name: PGSSLMODE, value: require}
-                      - {name: PGCONNECT_TIMEOUT, value: "2"}
-                      - name: PGUSER
-                        valueFrom: {secretKeyRef: {name: $name-app, key: username}}
-                      - name: PGPASSWORD
-                        valueFrom: {secretKeyRef: {name: $name-app, key: password}}
-                    resources:
-                      requests: {cpu: 10m, memory: 32Mi}
-                      limits: {cpu: 200m, memory: 128Mi}
+                ttlSecondsAfterFinished: 600
+                template:
+                  metadata:
+                    labels:
+                      app.kubernetes.io/name: $client
+                  spec:
+                    restartPolicy: Never
+                    automountServiceAccountToken: false
+                    enableServiceLinks: false
+                    terminationGracePeriodSeconds: 0
                     securityContext:
-                      allowPrivilegeEscalation: false
-                      readOnlyRootFilesystem: true
-                      capabilities: {drop: [ALL]}
+                      runAsNonRoot: true
+                      runAsUser: 26
+                      runAsGroup: 26
+                      seccompProfile: {type: RuntimeDefault}
+                    containers:
+                      - name: psql
+                        image: $image
+                        command: [bash, -c]
+                        args:
+                          - |
+                            while :; do
+                              if out="\$(psql -XtAq -v ON_ERROR_STOP=1 -c 'select 1' 2>&1)"; then
+                                echo "\$(date +%T) ok"
+                              else
+                                echo "\$(date +%T) fail: \$(printf %s "\$out" | head -c 200)"
+                              fi
+                              sleep 1
+                            done
+                        env:
+                          - {name: PGHOST, value: $name-rw}
+                          - {name: PGDATABASE, value: app}
+                          - {name: PGSSLMODE, value: require}
+                          - {name: PGCONNECT_TIMEOUT, value: "2"}
+                          - name: PGUSER
+                            valueFrom: {secretKeyRef: {name: $name-app, key: username}}
+                          - name: PGPASSWORD
+                            valueFrom: {secretKeyRef: {name: $name-app, key: password}}
+                        resources:
+                          requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+                          limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi}
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          capabilities: {drop: [ALL]}
               YAML
 
-              oks() { kubectl -n "$ns" logs "$client" 2>/dev/null | grep -c ' ok$' || true; }
+              oks() { kubectl -n "$ns" logs job/"$client" 2>/dev/null | grep -c ' ok$' || true; }
               deadline=$(($(date +%s) + 120))
               until [ "$(oks)" -gt 0 ]; do
-                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the client never reached the primary' >&2; kubectl -n "$ns" logs "$client" >&2 || true; exit 1; }
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the client never reached the primary' >&2; kubectl -n "$ns" logs job/"$client" >&2 || true; exit 1; }
                 sleep 2
               done
 
@@ -192,11 +204,11 @@ spec:
 
               settled=$(oks)
               until [ "$(oks)" -gt "$settled" ]; do
-                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the client did not reconnect to the new primary' >&2; kubectl -n "$ns" logs "$client" >&2; exit 1; }
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'the client did not reconnect to the new primary' >&2; kubectl -n "$ns" logs job/"$client" >&2; exit 1; }
                 sleep 2
               done
-              kubectl -n "$ns" logs "$client" | tail -n 40
-              kubectl -n "$ns" get pod "$client" -o jsonpath='{.status.phase} {.status.containerStatuses[0].restartCount}' |
+              kubectl -n "$ns" logs job/"$client" | tail -n 40
+              kubectl -n "$ns" get pod -l batch.kubernetes.io/job-name="$client" -o jsonpath='{range .items[*]}{.status.phase} {.status.containerStatuses[0].restartCount}{"\n"}{end}' |
                 grep -qx 'Running 0' || { echo 'the client pod did not keep running' >&2; exit 1; }
               echo 'the client reconnected to the recreated primary without restarting'
       catch:
@@ -204,11 +216,11 @@ spec:
             content: |
               kubectl -n e2e-tenant get cluster,pods -o wide
               kubectl -n e2e-tenant describe cluster e2e-failover | tail -40
-              kubectl -n e2e-tenant logs e2e-failover-client --tail=60
+              kubectl -n e2e-tenant logs job/e2e-failover-client --tail=60
       finally:
         - script:
             timeout: 5m
             content: |
-              kubectl -n e2e-tenant delete pod e2e-failover-client --ignore-not-found --wait=false
+              kubectl -n e2e-tenant delete job e2e-failover-client --ignore-not-found --wait=false --cascade=foreground
               kubectl -n e2e-tenant delete cluster e2e-failover --ignore-not-found --wait=true --timeout=4m
               kubectl -n e2e-tenant delete networkpolicy e2e-failover e2e-failover-client --ignore-not-found

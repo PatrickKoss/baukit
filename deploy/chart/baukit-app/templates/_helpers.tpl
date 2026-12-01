@@ -243,12 +243,12 @@ true
 {{- end -}}
 {{- end }}
 
-{{/* RollingUpdate strategy that never takes every pod down: (dict "root" $ "process" <name> "strategy" <values>). */}}
+{{/* RollingUpdate strategy that never takes every pod down of a process with pods: (dict "root" $ "process" <name> "strategy" <values>). */}}
 {{- define "baukit-app.rollingUpdate" -}}
 {{- $unavailable := toString .strategy.maxUnavailable -}}
 {{- $percent := include "baukit-app.percentOf" $unavailable -}}
 {{- $pods := int (include "baukit-app.podCount" .) -}}
-{{- if or (and $percent (ge (int $percent) 100)) (and (not $percent) (ge (int $unavailable) $pods)) -}}
+{{- if and (gt $pods 0) (or (and $percent (ge (int $percent) 100)) (and (not $percent) (ge (int $unavailable) $pods))) -}}
 {{- fail (printf "%s.strategy.maxUnavailable (%s) would take every pod down; keep it below the replica count" .process $unavailable) -}}
 {{- end -}}
 type: RollingUpdate

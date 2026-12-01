@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: started, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      startupProbe: {httpGet: {path: /live, port: 8080}, failureThreshold: 30}
+      livenessProbe: {httpGet: {path: /live, port: 8080}}
+      readinessProbe: {httpGet: {path: /ready, port: 8080}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: no-liveness, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      readinessProbe: {httpGet: {path: /ready, port: 8080}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: unstarted, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      livenessProbe: {httpGet: {path: /live, port: 8080}}
+      readinessProbe: {httpGet: {path: /ready, port: 8080}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: same-probes, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      startupProbe: {httpGet: {path: /health, port: 8080}}
+      livenessProbe: {httpGet: {path: /health, port: 8080}}
+      readinessProbe: {httpGet: {path: /health, port: 8080}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: unstarted-deploy, namespace: shop}
+spec:
+  selector: {matchLabels: {app: shop}}
+  template:
+    metadata: {labels: {app: shop}}
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/example/shop:1.0.0
+          livenessProbe: {httpGet: {path: /live, port: 8080}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: platform-unstarted, namespace: platform}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      livenessProbe: {httpGet: {path: /live, port: 8080}}

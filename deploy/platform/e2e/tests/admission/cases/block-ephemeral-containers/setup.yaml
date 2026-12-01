@@ -19,28 +19,53 @@ metadata:
   namespace: e2e-production
 automountServiceAccountToken: false
 ---
-# A real Pod, so the ephemeralcontainers subresource has an object to update. It never starts.
-apiVersion: v1
-kind: Pod
+# A StatefulSet, so the target Pod has a controller and a fixed name for the ephemeralcontainers
+# subresource. Its Pod never starts.
+apiVersion: apps/v1
+kind: StatefulSet
 metadata:
   name: admission-ephemeral-target
   namespace: e2e-production
+  labels:
+    app.kubernetes.io/name: admission
+    app.kubernetes.io/part-of: e2e-admission
+    baukit.dev/process: api
 spec:
-  serviceAccountName: admission
-  automountServiceAccountToken: false
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 101
-    seccompProfile:
-      type: RuntimeDefault
-  containers:
-    - name: app
-      image: localhost/baukit-e2e/echo:local@sha256:0000000000000000000000000000000000000000000000000000000000000000
-      resources:
-        requests: {cpu: 10m, memory: 16Mi}
-        limits: {cpu: 50m, memory: 32Mi}
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: admission-ephemeral-target
+  template:
+    metadata:
+      labels:
+        app: admission-ephemeral-target
+    spec:
+      serviceAccountName: admission
+      automountServiceAccountToken: false
+      priorityClassName: tenant-standard
       securityContext:
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities:
-          drop: [ALL]
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: localhost/baukit-e2e/echo:local@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          resources:
+            requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}
+          livenessProbe:
+            httpGet: {path: /live, port: 8080}
+          startupProbe:
+            httpGet: {path: /live, port: 8080}
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}

@@ -400,7 +400,7 @@ sibling objects in 1.20 before KL-3 relies on it.
 | KY-1 | Fix `baukit-app` first so the chart passes every new policy with default and all-options values: `readOnlyRootFilesystem`, `emptyDir.sizeLimit`, ephemeral storage, startup probes, `preStop` and PDB eviction policy. The default stays `replicas: 1`. When a workload is replicated, the chart always renders its PDB and topology spread; today `topologySpread.enabled: false` can drop the spread for a replicated workload. | `helm template` passes KL-2 with every values profile, including one with `replicas: 1` and one with `replicas: 3` |
 | KY-2 | Add the security policies KY-S1 to KY-S10 with tests | `make policies` green |
 | KY-3 | Add the reliability policies KY-R1 to KY-R14 with tests | `make policies` green |
-| KY-4 | Platform components: run each new policy in Audit against the rendered platform bases, read the PolicyReports in k3d, and fix the base or add a reasoned exception. The exception budget may not grow without a reason that names the invariant. | `make platform-e2e` green; budget diff reviewed |
+| KY-4 | Platform components: run each new policy in Audit against the rendered platform bases, read the PolicyReports in k3d, and fix the base or add a reasoned exception. The exception budget may not grow without a reason that names the invariant. Known from KY-3: `validate-pdb-platform` (Audit) reports the four Kyverno controller PDBs, Traefik's and the CNPG pooler `postgres/postgres-cluster-pooler-rw` for a missing `unhealthyPodEvictionPolicy: AlwaysAllow`; once they pass, merge it into `validate-pdb` as a cluster-wide Deny. | `make platform-e2e` green; budget diff reviewed |
 | KY-5 | Chainsaw e2e for admission Deny of the new tenant policies on k3d, including the generated defaults | chainsaw suite in `platform-e2e` |
 | KY-6 | Switch Audit to Deny for the policies marked Deny once the platform and every product render pass | all 13 products pass `baukit policy check` |
 
@@ -493,9 +493,9 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 ### 0.36.0
 
 - [x] KY-2 security policies KY-S1 to KY-S10 (merged; KY-S6 uses the projected Prometheus token, live check in platform-e2e)
-- [ ] KY-3 reliability policies KY-R1 to KY-R14
-- [ ] KL-3 bundle checks over a full render
-- [ ] KL-5 `baukit policy check`
+- [x] KY-3 reliability policies KY-R1 to KY-R14 (merged 80d072a6; CNPG exceptions raise the budget to 17 with named fields; live check in platform-e2e)
+- [x] KL-3 bundle checks over a full render (merged 08d88dac)
+- [x] KL-5 `baukit policy check` (merged; `policy` rule in `baukit check`, run by every generated product CI and the strict gate; Deny fails, Audit reports)
 - [x] TV-5 JobLease end to end (merged; per-job projection over multi-job P-10, F-05 golden `p10_seed2_stale_complete_rejected_at_50`)
 - [x] TV-6 gate step `model-traces` (merged; 51 s on as-int)
 - [ ] TV-E1 trace-enabled images

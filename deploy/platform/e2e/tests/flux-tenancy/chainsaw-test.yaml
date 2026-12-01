@@ -294,6 +294,7 @@ spec:
                   app.kubernetes.io/part-of: e2e-flux-tenancy
                   baukit.dev/process: api
               spec:
+                revisionHistoryLimit: 3
                 selector:
                   matchLabels:
                     baukit.dev/workload: labelled
@@ -316,13 +317,18 @@ spec:
                           - name: http
                             containerPort: 8080
                         resources:
-                          requests: {cpu: 10m, memory: 16Mi}
-                          limits: {cpu: 50m, memory: 32Mi}
+                          requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+                          limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
                         securityContext:
                           allowPrivilegeEscalation: false
                           readOnlyRootFilesystem: true
                           capabilities:
                             drop: [ALL]
+                        lifecycle:
+                          preStop:
+                            sleep: {seconds: 5}
+                        startupProbe:
+                          httpGet: {path: /live, port: http}
                         readinessProbe:
                           httpGet: {path: /ready, port: http}
                         livenessProbe:

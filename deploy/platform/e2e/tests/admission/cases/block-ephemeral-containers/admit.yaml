@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: admission-ephemeral-target
+  name: admission-ephemeral-target-0
   namespace: e2e-production
 spec:
   serviceAccountName: admission

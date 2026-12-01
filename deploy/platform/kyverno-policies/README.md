@@ -37,6 +37,22 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `protect-tenant-metrics-proxy` | tenant objects named `tenant-metrics-proxy*` or labelled `app.kubernetes.io/name=tenant-metrics-proxy`, exec, attach and ephemeral containers on its pods; only platform Flux, `system:masters`, nodes and kube-system controllers | Deny |
 | `verify-baukit-images` | tenant Pods with `ghcr.io/patrickkoss/*` images: digest pin and a cosign signature from the product key | Deny |
 | `generate-tenant-defaults` | tenant Namespaces | generates, synchronized |
+| `require-emptydir-sizelimit` | tenant Pods: every `emptyDir` sets `sizeLimit` | Deny |
+| `require-ephemeral-storage` | tenant Pods: every container requests and limits `ephemeral-storage` | Deny |
+| `require-memory-limit-equals-request` | all Pods: memory limit equals the request, no CPU limit | Audit |
+| `require-pdb-for-replicated` | replicated tenant Deployments and StatefulSets: a PDB selects their pods | Audit, background off |
+| `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
+| `validate-pdb` | tenant PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
+| `validate-pdb-platform` | PDBs outside tenants: the same checks as `validate-pdb` | Audit until KY-4 |
+| `validate-hpa` | tenant HPAs and the workloads they target: no `spec.replicas` owned outside the scale subresource, `minReplicas` at least 1 | Deny |
+| `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
+| `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
+| `require-priorityclass` | all Pods: a platform class, `tenant-standard`, or a system class in `kube-system` | Audit |
+| `require-priorityclass-production` | Pods in production tenants: `tenant-standard` (`platform-standard` only for `tenant-metrics-proxy`) | Deny |
+| `validate-rollout` | tenant Deployments, StatefulSets, DaemonSets: `revisionHistoryLimit` at most 5, selector matches the template, RollingUpdate that never takes every pod down | Deny |
+| `validate-jobs` | tenant Jobs and CronJobs: `ttlSecondsAfterFinished`, `backoffLimit`, `startingDeadlineSeconds`, `concurrencyPolicy` Forbid or Replace | Deny |
+| `prevent-bare-pods` | tenant Pods without a controller owner (autogen off) | Deny |
+| `require-pod-antiaffinity` | replicated StatefulSets: a hostname anti-affinity term that selects their pods | Audit, background off |
 | `require-readonly-rootfs` | tenant Pods: every container and initContainer sets `readOnlyRootFilesystem: true` | Deny |
 | `require-explicit-security-context` | tenant Pods: the pod sets `runAsNonRoot: true` and a `RuntimeDefault` or `Localhost` seccomp profile; every container sets `allowPrivilegeEscalation: false` and drops `ALL`, and none sets `privileged`, `runAsNonRoot: false`, `runAsUser: 0` or `Unconfined` | Deny |
 | `disallow-secrets-in-env` | all Pods: no `secretKeyRef` in `env`, no `secretRef` in `envFrom` | Audit |
@@ -50,6 +66,30 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 
 `ValidatingPolicy` has one `validationActions` list per policy, so "Audit everywhere, Deny in
 tenants" is two policies with complementary namespace selectors.
+
+## Reliability policies
+
+One replica is always allowed. A Deployment or StatefulSet counts as replicated when it sets
+`replicas` above one or an HPA in its namespace targets it with `maxReplicas` above one. Only
+replicated workloads need a PDB, a hostname spread or, for a StatefulSet, anti-affinity. The spread
+accepts `ScheduleAnyway`, since the local platform has one node, and does not ask for a zone spread
+while the cluster has one zone.
+
+Several rules read a second object with `resource.List`: the HPA that makes a workload replicated,
+the PDB, the Service in front of a pod, and the workloads a PDB selects. Flux may apply the workload
+before that object. `require-pdb-for-replicated` would then deny a correct release, so it stays in
+Audit with background scanning off; the offline bundle check enforces it. The Deny rules only grow
+stricter once the second object exists: a workload applied before its HPA or Service is admitted
+and checked again on its next update.
+
+The API server sets `spec.replicas` to 1 before admission, so `validate-hpa` cannot tell an omitted
+field from an explicit one by value. In the cluster it reads `metadata.managedFields`: a manager
+other than the `scale` subresource that owns `f:spec.f:replicas` is a violation. A rendered manifest
+has no field owners, so offline the field must be absent.
+
+`require-priorityclass-production` lets only the platform's `tenant-metrics-proxy` run at
+`platform-standard` in a tenant. A tenant cannot create objects with that name or label
+(`protect-tenant-metrics-proxy`).
 
 `require-psa-labels` allows `privileged` only for `kube-system`, `observability-agents`, `kured` and
 `falco`, and requires `restricted` on tenant namespaces.
@@ -84,9 +124,13 @@ or a ClusterRole by name. `../lint/budget.toml` holds their count, which may onl
 | `alloy` | Alloy DaemonSet | it reads root-owned logs under `/var/log/pods` |
 | `node-exporter` | node-exporter DaemonSet | host metrics need the host network, PID namespace and filesystems |
 | `cnpg-tenant-pods` | CNPG instance and job pods in tenant namespaces | the instance manager uses the mounted service account token and the operator leaves `automountServiceAccountToken` unset; only pods the CNPG operator or the Job controller creates, whose service account is named after their `cnpg.io/cluster`, qualify |
+| `cnpg-tenant-jobs` | CNPG Jobs in tenant namespaces, `validate-jobs` only | CloudNativePG 1.30.2 has no Cluster field for a Job's `ttlSecondsAfterFinished` or `backoffLimit` and deletes the Jobs itself; only Jobs the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualify |
+| `cnpg-barman-plugin-volume` | CNPG pods and Jobs, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
 | `prometheus-operator-rbac`, `flagger-rbac`, `kyverno-migrate-rbac` | chart ClusterRoles | upstream RBAC with `*` verbs or resources, see each reason |
 
-`tests/policy-exceptions` proves that an exception lifts only its own workload.
+`tests/policy-exceptions` proves that an exception lifts only its own workload;
+`tests/cnpg-operator-exceptions` and `tests/cnpg-operator-exceptions-tenant` do the same for the
+CNPG exceptions, as the operator and as a tenant.
 
 ## Tests
 
@@ -123,10 +167,21 @@ without a namespace when the render has none, so the list does not error.
 render again in a `--context-file` (a `cli.kyverno.io/v1alpha1` `Context`) makes the list work: the
 Deployment with a matching PDB passes and the one without fails. A rule that pairs two objects
 from one render, such as a PDB for a replicated workload, therefore needs the render in the
-context file, as `run_cluster_policies.py` already does for Ingresses.
+context file, as `run_cluster_policies.py` already does for Ingresses. It also adds every rendered
+Deployment, StatefulSet, HPA, PDB and Service with its namespace, and an empty stand-in for each of
+those kinds that no render has, so the reliability policies can list them;
+`test_sibling_context.py` covers it.
 `../lint/ci-policies/test_resource_list_siblings.py` pins both answers with the policy and
 resources in `../lint/ci-policies/resource-list-siblings/`, so a CLI upgrade that changes either
 fails `platform-validate`.
+
+The bundle checks in `../lint/ci-policies/bundle/` build on that. They enforce the cross-resource
+rules over one whole render, where Flux apply order cannot get in the way: a PodDisruptionBudget for
+every replicated Deployment or StatefulSet (D4: `replicas > 1`, or an HPA with `maxReplicas > 1`),
+a NetworkPolicy with an ingress or egress rule for every workload besides the default deny, and
+Service and HPA selectors that match a workload. `make policies` runs them over every `baukit-app`
+profile, and `baukit policy check` runs them over a product's values and overlays. The
+`../lint/ci-policies/README.md` section on bundle checks describes the context they need.
 
 `verify-baukit-images` checks signatures against the public key in the ConfigMap
 `kyverno/baukit-image-signing-key` (key `cosign.pub`), which the cluster overlay owns like the

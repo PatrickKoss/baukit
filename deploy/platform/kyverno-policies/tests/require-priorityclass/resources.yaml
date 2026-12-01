@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: platform-pod, namespace: platform}
+spec:
+  priorityClassName: platform-critical
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: tenant-pod, namespace: shop}
+spec:
+  priorityClassName: tenant-standard
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: no-class, namespace: platform}
+spec:
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: foreign-class, namespace: shop}
+spec:
+  priorityClassName: system-cluster-critical
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: kube-system-pod, namespace: kube-system}
+spec:
+  priorityClassName: system-node-critical
+  containers:
+    - {name: agent, image: ghcr.io/example/agent:1.0.0}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: system-class-outside-kube-system, namespace: platform}
+spec:
+  priorityClassName: system-cluster-critical
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}

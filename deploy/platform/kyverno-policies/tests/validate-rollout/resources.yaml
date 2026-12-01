@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rolling, namespace: shop}
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1, maxSurge: 1}}
+  selector: {matchLabels: {app: rolling}}
+  template:
+    metadata: {labels: {app: rolling}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: single-surge, namespace: shop}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: single-surge}}
+  template:
+    metadata: {labels: {app: single-surge}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: default-history, namespace: shop}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: default-history}}
+  template:
+    metadata: {labels: {app: default-history}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: recreate, namespace: shop}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: recreate}}
+  template:
+    metadata: {labels: {app: recreate}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: all-unavailable, namespace: shop}
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 100%}}
+  selector: {matchLabels: {app: all-unavailable}}
+  template:
+    metadata: {labels: {app: all-unavailable}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: every-pod, namespace: shop}
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 3}}
+  selector: {matchLabels: {app: every-pod}}
+  template:
+    metadata: {labels: {app: every-pod}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: platform-default, namespace: platform}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: platform-default}}
+  template:
+    metadata: {labels: {app: platform-default}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: bounded-sts, namespace: shop}
+spec:
+  revisionHistoryLimit: 5
+  serviceName: bounded-sts
+  selector: {matchLabels: {app: bounded-sts}}
+  template:
+    metadata: {labels: {app: bounded-sts, extra: label}}
+    spec:
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: long-history-sts, namespace: shop}
+spec:
+  revisionHistoryLimit: 6
+  serviceName: long-history-sts
+  selector: {matchLabels: {app: long-history-sts}}
+  template:
+    metadata: {labels: {app: long-history-sts}}
+    spec:
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mismatched-selector, namespace: shop}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector: {matchLabels: {app: shop, process: api}}
+  template:
+    metadata: {labels: {app: shop}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}

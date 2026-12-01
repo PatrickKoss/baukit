@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-graceful-shutdown
+policies:
+  - ../../policies/require-graceful-shutdown.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-graceful-shutdown
+    kind: Deployment
+    resources: [served, unserved-worker, default-grace-worker]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-graceful-shutdown
+    kind: Deployment
+    resources: [served-no-prestop, short-grace, sleep-eats-grace]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-graceful-shutdown
+    kind: StatefulSet
+    resources: [served-sts-no-prestop]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-graceful-shutdown
+    kind: Deployment
+    resources: [platform-short-grace]
+    result: skip

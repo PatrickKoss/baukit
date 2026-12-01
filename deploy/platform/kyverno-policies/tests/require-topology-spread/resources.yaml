@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: single, namespace: shop}
+spec:
+  selector: {matchLabels: {app: single}}
+  template:
+    metadata: {labels: {app: single, version: v1}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: spread, namespace: shop}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: spread}}
+  template:
+    metadata: {labels: {app: spread, version: v1}}
+    spec:
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: spread}}}
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: spread-schedule-anyway, namespace: shop}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: spread-schedule-anyway}}
+  template:
+    metadata: {labels: {app: spread-schedule-anyway, version: v1}}
+    spec:
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: spread-schedule-anyway}}}
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: spread-sts, namespace: shop}
+spec:
+  replicas: 3
+  serviceName: spread-sts
+  selector: {matchLabels: {app: spread-sts}}
+  template:
+    metadata: {labels: {app: spread-sts, version: v1}}
+    spec:
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: spread-sts}}}
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: unspread, namespace: shop}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: unspread}}
+  template:
+    metadata: {labels: {app: unspread, version: v1}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: zone-only, namespace: shop}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: zone-only}}
+  template:
+    metadata: {labels: {app: zone-only, version: v1}}
+    spec:
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: zone-only}}}
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: scaled, namespace: shop}
+spec:
+  selector: {matchLabels: {app: scaled}}
+  template:
+    metadata: {labels: {app: scaled, version: v1}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: foreign-selector, namespace: shop}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: foreign-selector}}
+  template:
+    metadata: {labels: {app: foreign-selector, version: v1}}
+    spec:
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: other}}}
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: platform-unspread, namespace: platform}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: platform-unspread}}
+  template:
+    metadata: {labels: {app: platform-unspread, version: v1}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}

@@ -327,10 +327,11 @@ class ProfilesTest(unittest.TestCase):
                     self.assertEqual(constraint["whenUnsatisfiable"], "DoNotSchedule")
 
     def test_every_pod_gets_the_allowed_priority_class(self) -> None:
-        for doc in render(PROFILES["all-options"]):
-            if doc["kind"] in WORKLOADS:
-                with self.subTest(workload=name(doc)):
-                    self.assertEqual(pod_spec(doc)["priorityClassName"], "tenant-standard")
+        for profile in ("default", "all-options"):
+            for doc in render(PROFILES[profile]):
+                if doc["kind"] in WORKLOADS:
+                    with self.subTest(profile=profile, workload=name(doc)):
+                        self.assertEqual(pod_spec(doc)["priorityClassName"], "tenant-standard")
 
 
 class CheckerBitesTest(unittest.TestCase):
@@ -456,6 +457,15 @@ class ChartRefusesTest(unittest.TestCase):
             pod_spec(next(d for d in docs if d["kind"] == "Deployment"))["priorityClassName"],
             "tenant-low",
         )
+
+    def test_a_process_scaled_to_zero_accepts_any_max_unavailable(self) -> None:
+        for unavailable in ("0", "1", "100%"):
+            with self.subTest(unavailable=unavailable):
+                docs = render(
+                    IMAGES, "api.replicas=0", f"api.strategy.maxUnavailable={unavailable}"
+                )
+                deployment = next(d for d in docs if d["kind"] == "Deployment")
+                self.assertEqual(deployment["spec"]["replicas"], 0)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,8 @@
 # Evaluates the Kyverno policies offline before anything deploys.
 #   test   kyverno test on the in-cluster and CI policy suites; a suite must expect a fail
 #   apply  renders the platform and every baukit-app values profile, then kyverno apply with the
-#          cluster policy set and the pod security chart policies
+#          cluster policy set and the pod security chart policies, and the bundle checks in
+#          deploy/platform/lint/ci-policies/bundle/ over each profile
 #   all    both
 # apply passes extra arguments to run_cluster_policies.py. With --rendered DIR it reuses that
 # platform render instead of rendering one; validate.sh calls it so with --scope all.

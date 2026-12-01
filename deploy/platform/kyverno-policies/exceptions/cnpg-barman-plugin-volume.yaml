@@ -1,0 +1,34 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: cnpg-barman-plugin-volume
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      plugin-barman-cloud 0.16.0 adds the emptyDir "plugins" (internal/cnpgi/operator/lifecycle.go)
+      to every instance pod and recovery Job of a Cluster that uses it, with no sizeLimit and no
+      setting in the Cluster or ObjectStore spec for one. It holds only the plugin's unix socket.
+      The Cluster's own emptyDirs take ephemeralVolumesSizeLimit, so every other emptyDir must still
+      set a sizeLimit. Only pods and Jobs the operator or the Job controller create for a CNPG Cluster
+      qualify. Kyverno autogen evaluates a Job with object.spec set to its pod template spec.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: require-emptydir-sizelimit
+  matchConditions:
+    - name: cnpg-workload
+      expression: >-
+        object.metadata.?labels[?"cnpg.io/cluster"].orValue("") != "" &&
+        (
+          (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" &&
+            object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1")) ||
+          (object.kind == "Pod" &&
+            string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:kube-system:job-controller" &&
+            object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") != "")
+        )
+    - name: only-the-plugin-volume-is-unbounded
+      expression: >-
+        object.spec.?volumes.orValue([]).all(v,
+          !has(v.emptyDir) || has(v.emptyDir.sizeLimit) || v.name == "plugins")

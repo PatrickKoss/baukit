@@ -1,0 +1,58 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-pod-antiaffinity
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Pod anti-affinity for replicated StatefulSets
+    policies.kyverno.io/severity: low
+    policies.kyverno.io/description: >-
+      A replicated StatefulSet (replicas above one, or an HPA with maxReplicas above one), such as
+      a Redis or Postgres outside CNPG, keeps its members on different nodes with a
+      podAntiAffinity term on kubernetes.io/hostname whose labelSelector selects its pods. One
+      replica needs none. CNPG pods are created by the operator, not a StatefulSet.
+spec:
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [statefulsets]
+  variables:
+    - name: labels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: autoscaled
+      expression: >-
+        dyn(resource.List("autoscaling/v2", "horizontalpodautoscalers",
+            object.metadata.?namespace.orValue("")).items)
+          .exists(h,
+            h.spec.scaleTargetRef.kind == object.kind &&
+            h.spec.scaleTargetRef.name == object.metadata.name &&
+            h.spec.maxReplicas > 1)
+    - name: replicated
+      expression: object.spec.?replicas.orValue(1) > 1 || variables.autoscaled
+    - name: antiAffinity
+      expression: object.spec.template.spec.?affinity.?podAntiAffinity.orValue({})
+    - name: terms
+      expression: >-
+        variables.antiAffinity.?requiredDuringSchedulingIgnoredDuringExecution.orValue([]) +
+        variables.antiAffinity.?preferredDuringSchedulingIgnoredDuringExecution.orValue([])
+          .map(w, w.podAffinityTerm)
+    - name: separated
+      expression: >-
+        variables.terms.exists(t,
+          t.topologyKey == "kubernetes.io/hostname" &&
+          size(t.?labelSelector.?matchLabels.orValue({})) > 0 &&
+          t.labelSelector.matchLabels.all(k,
+            k in variables.labels && variables.labels[k] == t.labelSelector.matchLabels[k]))
+  validations:
+    - expression: "!variables.replicated || variables.separated"
+      messageExpression: >-
+        "StatefulSet " + object.metadata.name + " runs more than one pod. Add a podAntiAffinity " +
+        "term on kubernetes.io/hostname whose labelSelector.matchLabels select its pods."
