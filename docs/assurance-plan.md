@@ -614,10 +614,10 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] CP-15 business continuity
 - [ ] FX-1 gate: every cargo step sets `RUSTC_WRAPPER`; `rust-msrv` builds with the global kache wrapper and leaves read-only outputs later sccache steps cannot overwrite
 - [ ] FX-2 template `android-env.sh`: android-boot trusts the gate's emulator reservation instead of host load at boot time (hebkit booted one emulator, schlauzug waited 1500 s)
-- [ ] FX-3 baukit-jobs `process_claimed_job`: one await with an optional request-id scope, and a test that bounds the future's size against the handler's
-- [ ] FX-4 `baukit check template-files`: compare template-owned files against the render, and `--update` refuses to record a hash that differs from it
+- [x] FX-3 baukit-jobs `process_claimed_job`: one await with an optional request-id scope, and a test that bounds the future's size against the handler's (merged 1f1341c2; scope_request_id returns the scope future too; 67 KB for a 65 KB handler, was 135 KB)
+- [x] FX-4 `baukit check template-files`: compare template-owned files against the render, and `--update` refuses to record a hash that differs from it (merged 1f1341c2)
 - [ ] FX-5 template `osv-scanner.toml`: render RUSTSEC-2026-0543 only for flavors that reach it
-- [ ] FX-6 baukit-test watchdog: bound container create, pull and inspect so a stalled Docker daemon fails fast with a named step
+- [x] FX-6 baukit-test watchdog: bound container create, pull and inspect so a stalled Docker daemon fails fast with a named step (merged 1f1341c2; testcontainers runs create, start and wait in one call, so a stall there reports as create)
 - [ ] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7
 - [ ] FX-8 `baukit check policy` handles product deploy layouts: an umbrella `deploy/Chart.yaml` with an aliased baukit-app dependency (leitbild), top-level values for sibling charts (heldengang `suite:`, bauvisite `executor:` and `inventory:`), and a gitops overlay that renders no baukit-app HelmRelease (pruefstand deploys through `deploy/k8s`), which gets a note instead of an error
 - [ ] FX-9 `baukit policy check --resources <file>` evaluates the bundle against a dump of live objects, so platform bumps can preflight live tenants (`kyverno apply --cluster` evaluates zero ValidatingPolicy rules)
@@ -899,3 +899,5 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   never copied; the mobile-pwa-auth fixture's osv config carries an unused RUSTSEC-2026-0543 ignore.
 
 2026-12-01, 0.37.0 wave 1 started. Eight agents in `as-*` worktrees cut from 59f21df9: `ob3` (OB-3), `ob4` (OB-4, OB-5), `obl2` (OB-L8 to OB-L12), `tv7` (TV-7, TV-9), `cpdoc` (CP-2, CP-7), `audit` (CP-4), `fxgate` (FX-1, FX-2, FX-5, FX-7) and `fxcode` (FX-3, FX-4, FX-6). Wave 2 holds CP-8, CP-15, TV-E4 and TV-E5: TV-E4 validates the traces TV-7 adds, and CP-15's restore-drill evidence waits for CP-9 in 0.38.0, so in 0.37.0 it covers the `baukit.toml` targets, the failover evidence and the DR runbook. The client debug payload builder is named `buildDebugAttributes`, so OB-L12 and OB-4 agree on it.
+
+2026-12-02, FX merge note. 1f1341c2 is the merge of `task/as-fxcode` although its subject reads like a docs commit: a script committed the conflicted merge with conflict markers in `cli/CHANGELOG.md`, and 9503123c removed them. No other file was affected.
