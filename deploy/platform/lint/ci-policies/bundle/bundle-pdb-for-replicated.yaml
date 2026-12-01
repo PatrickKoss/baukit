@@ -1,0 +1,40 @@
+# A replicated workload (replicas > 1, or targeted by an HPA with maxReplicas > 1) is selected by a
+# PodDisruptionBudget (D4, KY-R4). Runs offline over a whole render, which the context file carries.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: bundle-pdb-for-replicated
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets]
+  variables:
+    - name: labels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: autoscaled
+      expression: >-
+        dyn(resource.List("autoscaling/v2", "horizontalpodautoscalers", object.metadata.namespace).items)
+        .exists(h, h.spec.scaleTargetRef.kind == object.kind
+          && h.spec.scaleTargetRef.name == object.metadata.name && h.spec.maxReplicas > 1)
+    - name: replicated
+      expression: object.spec.?replicas.orValue(1) > 1 || variables.autoscaled
+    - name: covered
+      expression: >-
+        dyn(resource.List("policy/v1", "poddisruptionbudgets", object.metadata.namespace).items)
+        .exists(p, has(p.spec.selector)
+          && p.spec.selector.?matchLabels.orValue({}).all(k,
+            k in variables.labels && variables.labels[k] == p.spec.selector.matchLabels[k])
+          && p.spec.selector.?matchExpressions.orValue([]).all(e,
+            e.operator == "In" ? (e.key in variables.labels && variables.labels[e.key] in e.values)
+            : e.operator == "NotIn" ? !(e.key in variables.labels && variables.labels[e.key] in e.values)
+            : e.operator == "Exists" ? e.key in variables.labels
+            : !(e.key in variables.labels)))
+  validations:
+    - expression: "!variables.replicated || variables.covered"
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " runs more than one replica but no
+        PodDisruptionBudget in the render selects its pods"

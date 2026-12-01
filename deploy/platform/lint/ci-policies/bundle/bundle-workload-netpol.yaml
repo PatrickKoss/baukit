@@ -1,0 +1,41 @@
+# Every workload is selected by a NetworkPolicy that allows traffic, besides the default deny the
+# platform generates for each tenant namespace (KY-S8). Runs offline over a whole render.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: bundle-workload-netpol
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+  variables:
+    - name: template
+      expression: >-
+        object.kind == "CronJob" ? object.spec.jobTemplate.spec.template : object.spec.template
+    - name: labels
+      expression: variables.template.metadata.?labels.orValue({})
+    - name: allowed
+      expression: >-
+        dyn(resource.List("networking.k8s.io/v1", "networkpolicies", object.metadata.namespace).items)
+        .exists(n, has(n.spec.podSelector)
+          && (size(n.spec.?ingress.orValue([])) > 0 || size(n.spec.?egress.orValue([])) > 0)
+          && n.spec.podSelector.?matchLabels.orValue({}).all(k,
+            k in variables.labels && variables.labels[k] == n.spec.podSelector.matchLabels[k])
+          && n.spec.podSelector.?matchExpressions.orValue([]).all(e,
+            e.operator == "In" ? (e.key in variables.labels && variables.labels[e.key] in e.values)
+            : e.operator == "NotIn" ? !(e.key in variables.labels && variables.labels[e.key] in e.values)
+            : e.operator == "Exists" ? e.key in variables.labels
+            : !(e.key in variables.labels)))
+  validations:
+    - expression: variables.allowed
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " is selected by no NetworkPolicy with an
+        ingress or egress rule, so the namespace default deny cuts all its traffic"

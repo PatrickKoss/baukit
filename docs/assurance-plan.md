@@ -494,8 +494,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 
 - [x] KY-2 security policies KY-S1 to KY-S10 (merged; KY-S6 uses the projected Prometheus token, live check in platform-e2e)
 - [ ] KY-3 reliability policies KY-R1 to KY-R14
-- [ ] KL-3 bundle checks over a full render
-- [ ] KL-5 `baukit policy check`
+- [x] KL-3 bundle checks over a full render (merged 08d88dac)
+- [x] KL-5 `baukit policy check` (merged; `policy` rule in `baukit check`, run by every generated product CI and the strict gate; Deny fails, Audit reports)
 - [x] TV-5 JobLease end to end (merged; per-job projection over multi-job P-10, F-05 golden `p10_seed2_stale_complete_rejected_at_50`)
 - [x] TV-6 gate step `model-traces` (merged; 51 s on as-int)
 - [ ] TV-E1 trace-enabled images
@@ -503,7 +503,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] TV-E3 `baukit models trace --collect`
 - [x] OB-2 instrument the empty crates (merged; constructors register zero series once, `supervised_loop`, startup and listener lines in the templates)
 - [x] OB-L1 to OB-L7 operability linter rules (merged 04e041aa; `baukit check operability`; OB-L5 points at `supervised_loop` from OB-2)
-- [ ] OB-6 to OB-10 conformance helpers
+- [x] OB-6 to OB-10 conformance helpers (merged; generated `tests/conformance.rs`, one access line per request)
 - [x] CP-1 control catalog and OSCAL (merged aa31eeb7; frameworks without verified clauses listed in the log)
 - [x] CP-6 build provenance (merged aa31eeb7)
 - [ ] release 0.36.0

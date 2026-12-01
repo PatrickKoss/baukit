@@ -13,11 +13,14 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 PREDICATE_TYPE = "https://slsa.dev/provenance/v1"
-BUILD_TYPE = "https://github.com/PatrickKoss/baukit/blob/main/docs/guide/deploying.md#build-provenance"
+BUILD_TYPE = (
+    "https://github.com/PatrickKoss/baukit/blob/main/docs/guide/deploying.md#build-provenance"
+)
 LOCAL_BUILDER = "urn:baukit:builder:local"
 DIGEST = re.compile(r"^sha256:([0-9a-f]{64})$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -38,15 +41,16 @@ def builder(environment: Mapping[str, str]) -> tuple[str, str | None]:
     return f"{server}/{workflow}", invocation
 
 
-def predicate(
-    *,
-    image: str,
-    process: str,
-    repository: str,
-    commit: str,
-    environment: Mapping[str, str],
-    started: datetime,
-) -> dict:
+@dataclass(frozen=True)
+class Build:
+    image: str
+    process: str
+    repository: str
+    commit: str
+
+
+def predicate(build: Build, environment: Mapping[str, str], started: datetime) -> dict:
+    image, process, repository, commit = build.image, build.process, build.repository, build.commit
     repository_name, _, digest = image.partition("@")
     match = DIGEST.match(digest)
     if not repository_name or match is None:
@@ -71,9 +75,7 @@ def predicate(
         "runDetails": {
             "builder": {"id": builder_id},
             "metadata": metadata,
-            "byproducts": [
-                {"name": "image", "uri": image, "digest": {"sha256": match.group(1)}}
-            ],
+            "byproducts": [{"name": "image", "uri": image, "digest": {"sha256": match.group(1)}}],
         },
     }
 
@@ -87,14 +89,13 @@ def main(argv: list[str], environment: Mapping[str, str]) -> int:
     parser.add_argument("--output", required=True, type=Path)
     arguments = parser.parse_args(argv)
     try:
-        document = predicate(
+        build = Build(
             image=arguments.image,
             process=arguments.process,
             repository=arguments.repository,
             commit=arguments.commit,
-            environment=environment,
-            started=datetime.now(UTC),
         )
+        document = predicate(build, environment, datetime.now(UTC))
     except ValueError as error:
         print(f"generate-provenance: {error}", file=sys.stderr)
         return 2

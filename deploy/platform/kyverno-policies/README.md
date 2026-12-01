@@ -175,6 +175,14 @@ those kinds that no render has, so the reliability policies can list them;
 resources in `../lint/ci-policies/resource-list-siblings/`, so a CLI upgrade that changes either
 fails `platform-validate`.
 
+The bundle checks in `../lint/ci-policies/bundle/` build on that. They enforce the cross-resource
+rules over one whole render, where Flux apply order cannot get in the way: a PodDisruptionBudget for
+every replicated Deployment or StatefulSet (D4: `replicas > 1`, or an HPA with `maxReplicas > 1`),
+a NetworkPolicy with an ingress or egress rule for every workload besides the default deny, and
+Service and HPA selectors that match a workload. `make policies` runs them over every `baukit-app`
+profile, and `baukit policy check` runs them over a product's values and overlays. The
+`../lint/ci-policies/README.md` section on bundle checks describes the context they need.
+
 `verify-baukit-images` checks signatures against the public key in the ConfigMap
 `kyverno/baukit-image-signing-key` (key `cosign.pub`), which the cluster overlay owns like the
 registry allowlist. Signatures are key-based cosign bundles without a Rekor entry. Kyverno pulls them

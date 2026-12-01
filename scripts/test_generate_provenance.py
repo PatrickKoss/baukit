@@ -1,10 +1,11 @@
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from process_runner import run_process
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "templates/backend/scripts/generate-provenance.py"
@@ -52,7 +53,7 @@ class GenerateProvenanceTest(unittest.TestCase):
         command = [sys.executable, str(SCRIPT)]
         for flag, value in arguments.items():
             command += [flag, value]
-        return subprocess.run(
+        return run_process(
             command,
             env=scrubbed_environment(environment),
             capture_output=True,

@@ -217,6 +217,11 @@ context on an outbound request, which is what keeps one trace intact across serv
 named by route template rather than by concrete path, so `/widgets/{id}` is one span name instead of
 one per widget.
 
+When a request finishes, the middleware writes one `request completed` line at `info` with the
+method, the `route` template, the status and `duration_seconds`. The line sits inside the request
+span, so the JSON log format adds `request_id`, `trace_id` and `span_id`. It never holds the
+concrete path, the query or a header.
+
 ## Metrics
 
 The crate records `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`

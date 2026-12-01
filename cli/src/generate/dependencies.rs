@@ -112,7 +112,10 @@ fn baukit_crates(options: &NewOptions) -> Vec<&'static str> {
         names.push("baukit-mcp");
     }
     if components.platform() {
-        names.extend(["baukit-suite", "baukit-egress"]);
+        names.push("baukit-suite");
+    }
+    if components.platform() || components.worker() {
+        names.push("baukit-egress");
     }
     names
 }
