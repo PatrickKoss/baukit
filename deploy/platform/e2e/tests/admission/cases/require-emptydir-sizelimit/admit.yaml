@@ -27,6 +27,7 @@ spec:
         limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
       securityContext:
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
         capabilities:
           drop: [ALL]
       readinessProbe:

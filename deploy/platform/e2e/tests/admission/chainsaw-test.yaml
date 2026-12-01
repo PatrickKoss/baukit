@@ -9,7 +9,7 @@ spec:
     and admits its compliant one. Each cases/<policy>/ holds deny.yaml, admit.yaml, an optional
     setup.yaml that is created first, an optional file as naming the user both manifests are
     sent as, and an optional file subresource naming the Pod subresource both manifests replace
-    (ephemeralcontainers, on a Pod the setup creates). Manifests go through server-side dry run, so only setup objects
+    (ephemeralcontainers, on a Pod the setup's controller creates, waited for first). Manifests go through server-side dry run, so only setup objects
     persist, and those are deleted at the end. test_admission_cases.py checks that the case
     directories match the Deny policies.
   timeouts:
@@ -34,6 +34,7 @@ spec:
                 if [ -f "$dir/subresource" ]; then
                   verb=replace
                   set -- "$@" "--subresource=$(cat "$dir/subresource")"
+                  kubectl wait --for=create --timeout=60s -f "$dir/admit.yaml" >/dev/null
                 fi
                 if output=$(kubectl "$verb" "$@" --dry-run=server -f "$dir/deny.yaml" 2>&1); then
                   echo "$policy: violating manifest was admitted"
