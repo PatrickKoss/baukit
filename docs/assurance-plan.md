@@ -650,6 +650,15 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   Checked by me: the diff; the CLI native-QA test and scripts broker/qa tests with broker variables
   exported; the snapshot hash. Known limit: a SIGKILL between the plain client printing its leases and
   the script recording them leaves those leases to the TTL.
+- Release prep 5d2bdc79 (`release-train.sh minor`; it first refused because OB-1 had made
+  baukit-telemetry a versioned dev-dependency, fixed in 319c3bf7). The full gate on 5d2bdc79 passed
+  every lane except rust. One test, baukit-test `container_cleanup` watchdog, timed out at host load
+  87 and then passed 3 of 3 runs in about 2 s at low load. rust-check, suite-features and
+  examples-test passed. rust-msrv failed: Cargo 1.95 rejects `default-features = false` on an
+  inherited dependency whose workspace entry keeps the defaults. ee3a7e07 moves it to the workspace
+  entry, and jobs and ops ask for `tokio-metrics`. MSRV, clippy (default and all features) and 513
+  tests in the touched crates pass. `cargo tree -e features` shows the same enabled features before
+  and after, with and without `--all-features`, so the other lanes did not need a rerun.
 
 ## Sources
 
