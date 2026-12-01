@@ -595,7 +595,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] OB-6 to OB-10 conformance helpers (merged; generated `tests/conformance.rs`, one access line per request)
 - [x] CP-1 control catalog and OSCAL (merged aa31eeb7; frameworks without verified clauses listed in the log)
 - [x] CP-6 build provenance (merged aa31eeb7)
-- [ ] release 0.36.0
+- [x] release 0.36.0 (PR #51, merge `ef6c508b`, tag `v0.36.0`; 23 crates and 27 npm packages published 2026-12-01)
 
 ### 0.37.0
 
@@ -872,3 +872,19 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - CCPA regulations: https://www.cppa.ca.gov/announcements/2025/20250923.html
 - OWASP ASVS 5.0: https://github.com/OWASP/ASVS
 - SLSA 1.2: https://slsa.dev/spec/v1.2/whats-new
+- 2026-12-01 Released 0.36.0. After the full gate on `9334fa7b`, these went in before the tag:
+  the template `gate.py` joins only the lane threads that started (a SIGTERM between two
+  `Thread.start` calls raised `RuntimeError`; regression test `InterruptDuringStartTests`); the
+  two-worker JobLease trace test waits on a barrier until both workers have claimed; OpenSSL
+  CVE-2026-124709 (template web and e2e echo images run `apk upgrade libssl3 libcrypto3`, 14 pulled
+  images listed until 2026-12-31); the npm overrides minimatch 11.0.9, ws 7.5.14/8.23.1, terser
+  5.51.4 and node-forge 1.4.4 for five GHSA IDs in our lockfiles and the generated ones (11.0.10 was
+  under the 24 h `minimumReleaseAge`); CVE-2026-85393 listed for the PostHog image. The affected
+  re-gate was red only on read-only kache outputs in `cli/target`; the failed steps passed on rerun.
+  Hosted CI needed three runs: corrupt GitHub release downloads (ast-grep checksum, cosign bundle)
+  cleared on rerun. Carried to 0.37.0 (in `followups.md`): `rust-msrv` builds with the global kache
+  wrapper and leaves read-only files that later sccache steps cannot overwrite; android-boot reads
+  host load before the other lanes finish and boots one emulator (peer reports from hebkit and
+  schlauzug); `process_claimed_job` awaits the attempt in both match arms and doubles the future;
+  `baukit check template-files --update` records on-disk hashes and skips owned files the product
+  never copied; the mobile-pwa-auth fixture's osv config carries an unused RUSTSEC-2026-0543 ignore.
