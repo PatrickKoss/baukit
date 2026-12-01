@@ -4,6 +4,10 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+- New `log-level` feature with `log_level::log_level_router`. It serves `PUT /ops/log-level` on the operations listener: a bearer admin token, a body of at most 1 KiB naming `filter` directives and an optional `ttlSeconds` (default 300, at most 3600). The directives go on top of the configured filter and revert when the TTL ends or the next `PUT` replaces them. The change is logged once at INFO with the principal and filter, never the token.
+- `OpsRouter::with_exemplars` serves `/metrics` as OpenMetrics with `trace_id` exemplars on the duration histogram buckets when the scraper sends `Accept: application/openmetrics-text`. Other scrapers still get the Prometheus text format.
+- The `jobs_admin` bearer check moved to a shared private module; its behaviour is unchanged.
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.

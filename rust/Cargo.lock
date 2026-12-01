@@ -611,6 +611,7 @@ dependencies = [
  "baukit-core",
  "baukit-http",
  "baukit-jobs",
+ "baukit-ops",
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
@@ -622,6 +623,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
