@@ -68,7 +68,7 @@ pub enum ModelsCommand {
         /// The models/ directory with the trace specs and trace-check.sh.
         #[arg(long, default_value = "models")]
         models: PathBuf,
-        /// Where the split files go; emptied first. Default: <collect>.split next to it.
+        /// Where the split files go; emptied first. Default: `<collect>.split` next to it.
         #[arg(long)]
         out: Option<PathBuf>,
     },

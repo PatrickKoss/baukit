@@ -263,6 +263,7 @@ dependencies = [
  "baukit-http",
  "baukit-openapi",
  "baukit-resilience",
+ "baukit-telemetry",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -313,8 +314,10 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "baukit-config",
+ "metrics",
  "serde",
  "thiserror",
+ "tracing",
  "uuid",
  "zeroize",
 ]
@@ -363,6 +366,7 @@ dependencies = [
  "baukit-jobs",
  "jiff 1.0.0",
  "jiff-sqlx",
+ "metrics",
  "serde",
  "serde_json",
  "sqlx",
@@ -485,6 +489,7 @@ dependencies = [
  "baukit-config",
  "baukit-egress",
  "baukit-ratelimit",
+ "baukit-telemetry",
  "http",
  "metrics",
  "rmcp",
@@ -517,6 +522,7 @@ dependencies = [
  "baukit-telemetry",
  "serde",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -547,6 +553,7 @@ dependencies = [
  "baukit-config",
  "baukit-http",
  "baukit-resilience",
+ "baukit-telemetry",
  "metrics",
  "redis",
  "thiserror",
@@ -567,8 +574,10 @@ version = "0.35.1"
 dependencies = [
  "axum",
  "baukit-core",
+ "baukit-telemetry",
  "hyper",
  "hyper-util",
+ "metrics",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -606,8 +615,10 @@ dependencies = [
 name = "baukit-sync"
 version = "0.35.1"
 dependencies = [
+ "metrics",
  "serde",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

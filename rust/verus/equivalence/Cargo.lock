@@ -195,6 +195,7 @@ dependencies = [
  "baukit-http",
  "baukit-openapi",
  "baukit-resilience",
+ "baukit-telemetry",
  "jiff",
  "metrics",
  "reqwest",
@@ -295,6 +296,7 @@ dependencies = [
  "baukit-config",
  "baukit-http",
  "baukit-resilience",
+ "baukit-telemetry",
  "metrics",
  "redis",
  "thiserror",
@@ -315,9 +317,11 @@ version = "0.35.1"
 dependencies = [
  "jiff",
  "jiff-sqlx",
+ "metrics",
  "serde",
  "sqlx",
  "thiserror",
+ "tracing",
  "uuid",
 ]
 
