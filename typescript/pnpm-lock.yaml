@@ -169,7 +169,7 @@ catalogs:
       version: 4.11.0
 
 overrides:
-  glob@13: 14.0.2
+  glob@13: 14.0.7
   minimatch@10: 11.0.1
 
 importers:
@@ -3460,8 +3460,8 @@ packages:
   glob-to-regexp@0.4.1:
     resolution: {integrity: sha512-lkX1HJXwyMcprw/5YUZc2s7DrpAiHB21/V+E1rHUrVNokkvB6bqMzT0VfV6/86ZNabt1k14YOIaT7nDvOX3Iiw==}
 
-  glob@14.0.2:
-    resolution: {integrity: sha512-vfMgTR2djMHPUchsJMLpZlYQvtjVL+mHpEr5wPpoCbQs2vr/FBNK+3Gnl9Ara1DSs4Aeg4eG9HiADb5/rkY/ZA==}
+  glob@14.0.7:
+    resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
     engines: {node: 18 || 20 || >=22}
 
   glob@7.2.3:
@@ -6529,7 +6529,7 @@ snapshots:
       expo-server: 57.0.3
       fetch-nodeshim: 0.4.10
       getenv: 2.0.0
-      glob: 14.0.2
+      glob: 14.0.7
       lan-network: 0.2.1
       multitars: 1.0.2
       node-forge: 1.4.3
@@ -6580,7 +6580,7 @@ snapshots:
       chalk: 4.1.2
       debug: 4.4.3(supports-color@8.1.1)
       getenv: 2.0.0
-      glob: 14.0.2
+      glob: 14.0.7
       semver: 7.8.5
       slugify: 1.6.9
       xcode: 3.0.1
@@ -6599,7 +6599,7 @@ snapshots:
       '@expo/require-utils': 57.0.7(supports-color@8.1.1)(typescript@6.0.3)
       deepmerge: 4.3.1
       getenv: 2.0.0
-      glob: 14.0.2
+      glob: 14.0.7
       resolve-workspace-root: 2.0.1
       semver: 7.8.5
       slugify: 1.6.9
@@ -6653,7 +6653,7 @@ snapshots:
       chalk: 4.1.2
       debug: 4.4.3(supports-color@8.1.1)
       getenv: 2.0.0
-      glob: 14.0.2
+      glob: 14.0.7
       ignore: 5.3.2
       minimatch: 11.0.1
       resolve-from: 5.0.0
@@ -6720,7 +6720,7 @@ snapshots:
       chalk: 4.1.2
       debug: 4.4.3(supports-color@8.1.1)
       getenv: 2.0.0
-      glob: 14.0.2
+      glob: 14.0.7
       hermes-parser: 0.36.1
       jsc-safe-url: 0.2.4
       lightningcss: 1.33.0
@@ -9020,7 +9020,7 @@ snapshots:
 
   glob-to-regexp@0.4.1: {}
 
-  glob@14.0.2:
+  glob@14.0.7:
     dependencies:
       minimatch: 11.0.5
       minipass: 7.1.3

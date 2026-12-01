@@ -6,6 +6,6 @@ allowBuilds:
   core-js: false
 
 overrides:
-  glob@13: 14.0.2
+  glob@13: 14.0.7
   minimatch@10: 11.0.1
 {{ context.baukit_pnpm_overrides }}
