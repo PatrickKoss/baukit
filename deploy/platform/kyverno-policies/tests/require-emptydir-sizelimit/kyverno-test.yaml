@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-emptydir-sizelimit
+policies:
+  - ../../policies/require-emptydir-sizelimit.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-emptydir-sizelimit
+    kind: Pod
+    resources: [bounded]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-emptydir-sizelimit
+    kind: Pod
+    resources: [unbounded]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-emptydir-sizelimit
+    kind: Deployment
+    resources: [unbounded-deploy]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-emptydir-sizelimit
+    kind: Pod
+    resources: [platform-unbounded]
+    result: skip

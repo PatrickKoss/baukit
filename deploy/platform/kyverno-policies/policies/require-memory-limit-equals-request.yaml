@@ -1,0 +1,48 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-memory-limit-equals-request
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Memory limit equals the request, and no CPU limit
+    policies.kyverno.io/severity: low
+    policies.kyverno.io/description: >-
+      The resource budgets contract: a memory limit above the request lets a pod be OOM-killed
+      under node pressure it did not cause, and a CPU limit throttles latency-bound processes
+      while the node has idle CPU.
+spec:
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: containers
+      expression: object.spec.containers + object.spec.?initContainers.orValue([])
+    - name: unequal
+      expression: >-
+        variables.containers.filter(c,
+          !('memory' in c.?resources.?requests.orValue({})) ||
+          !('memory' in c.?resources.?limits.orValue({})) ||
+          quantity(string(c.resources.requests['memory'])).compareTo(
+            quantity(string(c.resources.limits['memory']))) != 0)
+        .map(c, c.name)
+    - name: cpuLimited
+      expression: >-
+        variables.containers.filter(c, 'cpu' in c.?resources.?limits.orValue({})).map(c, c.name)
+  validations:
+    - expression: size(variables.unequal) == 0
+      messageExpression: >-
+        "Containers " + variables.unequal.join(", ") +
+        " need a memory limit equal to their memory request."
+    - expression: size(variables.cpuLimited) == 0
+      messageExpression: >-
+        "Containers " + variables.cpuLimited.join(", ") +
+        " set a CPU limit. Request CPU and leave the limit unset."

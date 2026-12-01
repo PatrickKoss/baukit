@@ -1,0 +1,21 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-pod-antiaffinity
+policies:
+  - ../../policies/require-pod-antiaffinity.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-pod-antiaffinity
+    kind: StatefulSet
+    resources: [single, required, preferred, platform-separated]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-pod-antiaffinity
+    kind: StatefulSet
+    resources: [together, zone-only, scaled, foreign-selector]
+    result: fail

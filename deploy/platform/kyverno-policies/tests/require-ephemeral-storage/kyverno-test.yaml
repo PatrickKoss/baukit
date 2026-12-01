@@ -1,0 +1,26 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-ephemeral-storage
+policies:
+  - ../../policies/require-ephemeral-storage.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-ephemeral-storage
+    kind: Pod
+    resources: [bounded]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-ephemeral-storage
+    kind: Pod
+    resources: [missing-limit, init-missing]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-ephemeral-storage
+    kind: Pod
+    resources: [platform-missing]
+    result: skip

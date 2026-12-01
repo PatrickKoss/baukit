@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: bounded, namespace: shop}
+spec:
+  initContainers:
+    - name: migrate
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {ephemeral-storage: 64Mi}
+        limits: {ephemeral-storage: 128Mi}
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {cpu: 50m, ephemeral-storage: 64Mi}
+        limits: {ephemeral-storage: 128Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: missing-limit, namespace: shop}
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {ephemeral-storage: 64Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: init-missing, namespace: shop}
+spec:
+  initContainers:
+    - {name: migrate, image: ghcr.io/example/shop:1.0.0}
+  containers:
+    - name: api
+      image: ghcr.io/example/shop:1.0.0
+      resources:
+        requests: {ephemeral-storage: 64Mi}
+        limits: {ephemeral-storage: 128Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: platform-missing, namespace: platform}
+spec:
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}

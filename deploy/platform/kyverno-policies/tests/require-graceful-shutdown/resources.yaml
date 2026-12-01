@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: served, namespace: shop}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api, version: v1}}
+    spec:
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          ports: [{name: http, containerPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: unserved-worker, namespace: shop}
+spec:
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker, version: v1}}
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: default-grace-worker, namespace: shop}
+spec:
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker, version: v1}}
+    spec:
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: served-no-prestop, namespace: shop}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api, version: v1}}
+    spec:
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: short-grace, namespace: shop}
+spec:
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker, version: v1}}
+    spec:
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: sleep-eats-grace, namespace: shop}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api, version: v1}}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0
+          lifecycle: {preStop: {sleep: {seconds: 15}}}
+          ports: [{name: http, containerPort: 8080}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: served-sts-no-prestop, namespace: shop}
+spec:
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api, version: v1}}
+    spec:
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: platform-short-grace, namespace: platform}
+spec:
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker, version: v1}}
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: main
+          image: ghcr.io/example/shop:1.0.0

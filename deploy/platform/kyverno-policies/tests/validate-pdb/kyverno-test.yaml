@@ -1,0 +1,26 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate-pdb
+policies:
+  - ../../policies/validate-pdb.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: validate-pdb
+    kind: PodDisruptionBudget
+    resources: [max-one, max-percent, min-below, min-percent, min-below-hpa]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-pdb
+    kind: PodDisruptionBudget
+    resources: [max-zero, max-zero-percent, min-all-percent, min-equals-replicas, min-sts, no-eviction-policy, if-healthy, min-hpa-minimum]
+    result: fail
+  - isValidatingPolicy: true
+    policy: validate-pdb
+    kind: PodDisruptionBudget
+    resources: [platform-if-healthy]
+    result: skip

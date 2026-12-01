@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-topology-spread
+policies:
+  - ../../policies/require-topology-spread.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-topology-spread
+    kind: Deployment
+    resources: [single, spread, spread-schedule-anyway]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-topology-spread
+    kind: StatefulSet
+    resources: [spread-sts]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-topology-spread
+    kind: Deployment
+    resources: [unspread, zone-only, scaled, foreign-selector]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-topology-spread
+    kind: Deployment
+    resources: [platform-unspread]
+    result: skip

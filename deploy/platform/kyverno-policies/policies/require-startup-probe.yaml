@@ -1,0 +1,47 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-startup-probe
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Startup probes and distinct liveness probes in tenants
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A container with a liveness probe needs a startup probe, or a slow start gets restarted
+      before it serves. Its liveness probe must differ from its readiness probe, or an overloaded
+      pod is restarted instead of taken out of the Service.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: live
+      expression: object.spec.containers.filter(c, has(c.livenessProbe))
+    - name: unstarted
+      expression: variables.live.filter(c, !has(c.startupProbe)).map(c, c.name)
+    - name: sameProbes
+      expression: >-
+        variables.live.filter(c, has(c.readinessProbe) && c.readinessProbe == c.livenessProbe)
+          .map(c, c.name)
+  validations:
+    - expression: size(variables.unstarted) == 0
+      messageExpression: >-
+        "Containers " + variables.unstarted.join(", ") +
+        " have a livenessProbe but no startupProbe. Add one that allows for the slowest start."
+    - expression: size(variables.sameProbes) == 0
+      messageExpression: >-
+        "Containers " + variables.sameProbes.join(", ") +
+        " use the same livenessProbe and readinessProbe. Point liveness at a check that only " +
+        "fails when a restart helps."

@@ -1,0 +1,36 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate-jobs
+policies:
+  - ../../policies/validate-jobs.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: Job
+    resources: [bounded-job]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: CronJob
+    resources: [bounded-cron]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: Job
+    resources: [no-ttl, no-backoff]
+    result: fail
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: CronJob
+    resources: [allow-concurrency, no-deadline, template-no-ttl]
+    result: fail
+  - isValidatingPolicy: true
+    policy: validate-jobs
+    kind: Job
+    resources: [platform-job]
+    result: skip

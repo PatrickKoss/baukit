@@ -1,0 +1,36 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate-rollout
+policies:
+  - ../../policies/validate-rollout.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: validate-rollout
+    kind: Deployment
+    resources: [rolling, single-surge]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-rollout
+    kind: StatefulSet
+    resources: [bounded-sts]
+    result: pass
+  - isValidatingPolicy: true
+    policy: validate-rollout
+    kind: Deployment
+    resources: [default-history, recreate, all-unavailable, every-pod, mismatched-selector]
+    result: fail
+  - isValidatingPolicy: true
+    policy: validate-rollout
+    kind: StatefulSet
+    resources: [long-history-sts]
+    result: fail
+  - isValidatingPolicy: true
+    policy: validate-rollout
+    kind: Deployment
+    resources: [platform-default]
+    result: skip

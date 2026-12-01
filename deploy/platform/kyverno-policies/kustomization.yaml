@@ -29,4 +29,19 @@ resources:
   - policies/restrict-wildcard-rbac.yaml
   - policies/unique-ingress-host-and-path.yaml
   - policies/verify-baukit-images.yaml
+  - policies/prevent-bare-pods.yaml
+  - policies/require-emptydir-sizelimit.yaml
+  - policies/require-ephemeral-storage.yaml
+  - policies/require-graceful-shutdown.yaml
+  - policies/require-memory-limit-equals-request.yaml
+  - policies/require-pdb-for-replicated.yaml
+  - policies/require-pod-antiaffinity.yaml
+  - policies/require-priorityclass.yaml
+  - policies/require-priorityclass-production.yaml
+  - policies/require-startup-probe.yaml
+  - policies/require-topology-spread.yaml
+  - policies/validate-hpa.yaml
+  - policies/validate-jobs.yaml
+  - policies/validate-pdb.yaml
+  - policies/validate-rollout.yaml
   - exceptions

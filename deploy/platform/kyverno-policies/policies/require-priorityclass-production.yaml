@@ -1,0 +1,43 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-priorityclass-production
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require an allowed PriorityClass in production tenants
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Pods in production tenants run at tenant-standard, so they are scheduled before
+      unprioritized pods and preempt nothing on the platform. Only the platform's tenant-
+      metrics-proxy runs at platform-standard there.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+        baukit.dev/environment: production
+  variables:
+    - name: priorityClass
+      expression: object.spec.?priorityClassName.orValue("")
+    - name: platformProxy
+      expression: >-
+        object.metadata.?labels.orValue({})[?"app.kubernetes.io/name"].orValue("") ==
+        "tenant-metrics-proxy"
+    - name: allowed
+      expression: "variables.platformProxy ? ['platform-standard'] : ['tenant-standard']"
+  validations:
+    - expression: variables.priorityClass in variables.allowed
+      messageExpression: >-
+        "priorityClassName '" + variables.priorityClass + "' is not allowed here. Production " +
+        "tenant pods set " + variables.allowed.join(", ") + "."
