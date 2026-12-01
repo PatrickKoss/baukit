@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 use crate::{ClaimedJob, StoreError};
 
+use super::trace::{TraceSeq, trace_seq_column};
+
 use super::row_to_job;
 use super::trace::lease_state_columns;
 
@@ -33,7 +35,10 @@ const LIVE_LEASES_FOR_KEY_SQL: &str = "SELECT count(*) FROM job_outbox WHERE con
 
 const TRY_KEY_LOCK_SQL: &str = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))";
 
-const TAKE_SQL: &str = "UPDATE job_outbox AS job SET status = 'running', pending_dedupe_key = NULL, attempts = job.attempts + 1, locked_by = $2, locked_until = $3, last_error = NULL, failure_reason = NULL, updated_at = $1 WHERE job.id = $4 RETURNING job.id, job.job_type, job.payload, job.status, job.attempts, job.max_attempts, job.run_after, job.locked_by, job.locked_until, job.idempotency_key, job.dedupe_key, job.pending_dedupe_key, job.last_error, job.failure_reason, job.cancel_requested_at, job.deferrals, job.concurrency_key, job.trace_context, job.created_at, job.updated_at";
+const TAKE_SQL: &str = concat!(
+    "UPDATE job_outbox AS job SET status = 'running', pending_dedupe_key = NULL, attempts = job.attempts + 1, locked_by = $2, locked_until = $3, last_error = NULL, failure_reason = NULL, updated_at = $1 WHERE job.id = $4 RETURNING job.id, job.job_type, job.payload, job.status, job.attempts, job.max_attempts, job.run_after, job.locked_by, job.locked_until, job.idempotency_key, job.dedupe_key, job.pending_dedupe_key, job.last_error, job.failure_reason, job.cancel_requested_at, job.deferrals, job.concurrency_key, job.trace_context, job.created_at, job.updated_at",
+    trace_seq_column!()
+);
 
 pub(super) struct ClaimRequest<'a> {
     pub(super) worker_id: &'a str,
@@ -46,7 +51,7 @@ pub(super) struct ClaimRequest<'a> {
 /// What one claim changed: the rows the expiry sweeps finished, then the claimed job.
 pub(super) struct ClaimOutcome {
     pub(super) swept: Vec<PgRow>,
-    pub(super) claimed: Option<ClaimedJob>,
+    pub(super) claimed: Option<(ClaimedJob, TraceSeq)>,
 }
 
 /// Runs the claim inside the caller's transaction. Rows locked while probing
@@ -71,7 +76,7 @@ pub(super) async fn claim_on(
 async fn take_first_admitted(
     connection: &mut PgConnection,
     request: &ClaimRequest<'_>,
-) -> Result<Option<ClaimedJob>, StoreError> {
+) -> Result<Option<(ClaimedJob, TraceSeq)>, StoreError> {
     let limit = request.max_per_key.map(limit_param).transpose()?;
     let mut skipped: Vec<Uuid> = Vec::new();
     while skipped.len() < MAX_KEY_PROBES {
@@ -140,7 +145,7 @@ async fn take(
     connection: &mut PgConnection,
     request: &ClaimRequest<'_>,
     id: Uuid,
-) -> Result<ClaimedJob, StoreError> {
+) -> Result<(ClaimedJob, TraceSeq), StoreError> {
     let row = sqlx::query(TAKE_SQL)
         .bind(request.now.to_sqlx())
         .bind(request.worker_id)
@@ -148,5 +153,5 @@ async fn take(
         .bind(id)
         .fetch_one(connection)
         .await?;
-    row_to_job(&row)
+    Ok((row_to_job(&row)?, TraceSeq::of(&row)?))
 }
