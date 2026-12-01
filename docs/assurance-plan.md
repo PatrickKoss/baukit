@@ -2,7 +2,7 @@
 
 Status: proposed, 2026-11-30. Base: `main` at `50b556e7` (v0.34.1).
 
-This plan has five workstreams. Each ends in a `baukit check` rule, a gate step or a template change, so
+This plan has six workstreams. Each ends in a `baukit check` rule, a gate step or a template change, so
 the 13 products get it by bumping baukit rather than by copying files.
 
 | ID | Workstream | Ends in |
@@ -12,6 +12,7 @@ the 13 products get it by bumping baukit rather than by copying files.
 | CP | Compliance baseline: control catalog, evidence, missing controls | `compliance/` catalog, `baukit evidence`, new crate `baukit-audit`, templates |
 | KY | Kyverno hardening: more security and reliability policies | policies in `deploy/platform/kyverno-policies/`, chart fixes |
 | KL | Kyverno evaluated locally before anything deploys | `make policies`, mise task `policies`, gate step `kyverno-policies`, `baukit policy check` |
+| PV | Product verification: products prove their own critical kernels, and only those | agent skill `baukit-critical-proofs`, `baukit check` rule `proofs`, declared-mutant runner, strict-profile `kani` lane |
 
 Decisions D1 to D5 were taken on 2026-11-30 and are folded into the tasks. The order I recommend is KL,
 then TV-1 to TV-4 and OB-1 to OB-3 in parallel, then KY, then CP. KL is
@@ -420,6 +421,93 @@ sibling objects in 1.20 before KL-3 relies on it.
 Expected `skip` results do not fail in the Kyverno CLI, as the existing README notes. KL-1 therefore
 counts pass and fail rows per suite and fails when a suite has no fail row.
 
+## PV: product verification for critical code
+
+baukit proves its own risky kernels. It has 31 Kani harnesses (K-01 to K-24), three Verus twins (V-01 to
+V-03) pinned to production by `rust/verus/equivalence`, 19 fuzz targets with per-target budgets, eight
+TLA+ models and the P-xx state-machine proptests. ADR 0027 assigns one tool per property class. Products
+get little of this: the strict profile's fuzz lane with one `item_body` target, one proptest example
+(`router_proptest.rs`), and a how-to in `docs/guide/security.md` that only describes baukit's own
+proofs. No template has a Kani harness, a Kani or Verus pin, or a proof step, and no skill tells an agent
+which product code deserves any of it. ADR 0027 also admits that nothing checks whether a new kernel gets
+the tool its class calls for.
+
+The goal is that each product proves the few functions where a bug is silent and expensive, and nothing
+else. Proofs on CRUD handlers or glue code cost gate minutes and maintenance and catch nothing a unit test
+wouldn't. Most product candidates will end in proptest or fuzz. Kani covers arithmetic and panic freedom,
+and Verus stays rare.
+
+### Selection procedure
+
+The skill makes an agent apply these steps in order.
+
+1. List candidates of these kinds only: money and quota arithmetic, authorization and tenant-isolation
+   decisions, state machines and idempotency keys, parsers of untrusted bytes, token and signature
+   handling, ordering across processes, and erasure completeness.
+2. Keep a candidate only if a wrong answer is silent and costly: lost money, a cross-tenant read, a
+   double apply, a panic an attacker can trigger, data that survives erasure. If an ordinary test would
+   catch the same bug loudly, drop it.
+3. Extract a pure kernel: plain inputs, no clock read, no I/O, no lock, as ADR 0027 requires. If that
+   isn't possible, the job is a refactor first.
+4. Pick the cheapest tool that gives real assurance.
+
+| Code | Tool |
+|---|---|
+| Rules, quotas, idempotency, state transitions | proptest on the kernel against an oracle or a round trip, with edge-biased strategies like the equivalence crate's |
+| Parsers of untrusted bytes, token decoding | cargo-fuzz target with a line in `budgets.txt` |
+| Integer arithmetic on money or quotas, panic freedom within bounds | Kani harness with a `Bounds:` line |
+| Small loop-free kernel that must hold over traces of any length | Verus twin plus an equivalence crate, last resort |
+| Protocol across transactions, processes or devices | TLA+ model and trace validation, via the TV products work and the `baukit-model` skill |
+| Tenant isolation in SQL | none of these; the second-principal denial test from the agent rules already covers it |
+
+Not on the list: CRUD handlers, DTO mapping, adapters, config loading, UI components, and anything that
+only calls a baukit kernel. Products inherit the proofs of `baukit-ratelimit`, `-sync`, `-auth`, `-jobs`
+and `-egress`. A product proof that wraps one of those is waste.
+
+### Budget and headers
+
+- Per product at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models. The caps live
+  in baukit's check defaults. A product cannot raise them in its own config; a higher cap is a baukit
+  change with a reason that names the threat.
+- The product's proof lane stays under 5 minutes on a pull request: 60 s per Kani harness, 20 to 30 s per
+  fuzz target. Longer runs go to a nightly job. For scale, baukit's own kani step takes 565 s for 31
+  harnesses.
+- Every harness, twin, fuzz target and property test that claims a P-, K-, V- or F- id carries a doc
+  header with the id, the invariant in one sentence, `Guards: crate::path::fn`, `Bounds:` where it
+  applies, and at least one `Mutant:` line. The threat-model row names that id, and the
+  `baukit-threat-model` skill gets a "proved by" column.
+
+### Keeping proofs honest
+
+A proof that no longer touches production code, or that passes whatever the code does, is worse than none
+because it looks like assurance.
+
+- `Guards:` must resolve to an existing function, and a Kani harness must call that function, not a copy.
+- Each Verus twin needs an equivalence test against production, as `rust/verus/equivalence` does.
+- Declared mutants. Each `Mutant:` line names a file and one textual change, for example
+  `saturating_sub -> wrapping_sub`. A runner applies each mutant in a scratch copy, reruns only that
+  proof, and fails if the proof still passes. Declared mutants are cheaper and more deterministic than
+  mutating everything, and they show the proof bites. baukit has no mutation check today; the only
+  "perturb it once" step is a manual line in `baukit-mirrored-domain-logic`.
+- Vacuity guard: every Kani harness has a `kani::cover!` that must be reached, so an `assume` cannot rule
+  out every input.
+
+### Tasks
+
+| ID | Task | Done when |
+|---|---|---|
+| PV-0 | Update ADR 0027: products follow the same tool-per-class rule within the PV caps; fix the stale 60 s fuzz budget (budgets.txt says 30 s, 20 s for targets that plateau) | ADR merged; `docs/verification.md` links it |
+| PV-1 | Extend `scripts/list-proofs.py` to parse `Guards:` and `Mutant:` and dogfood both on every baukit K-, V- and P- id | `list-proofs.py --check` fails on a baukit harness without `Guards:` or `Mutant:` |
+| PV-2 | Declared-mutant runner `scripts/proof-mutants.py` for baukit: applies each `Mutant:` in a scratch copy, runs the one proof (kani harness, proptest, equivalence test), fails when a mutant survives; `kani::cover!` in every harness. Nightly step `proof-mutants`, and on PRs that touch a guarded file through `--affected` | every K- and V- id has a mutant that the runner kills, and a deliberately weakened harness fails the step |
+| PV-3 | Agent skill `baukit-critical-proofs` in the style of `baukit-security-testing`: when to use, the selection procedure and tool table, extract the kernel, write the property with its header, prove it bites, register in the gate, verify, do not. It links `baukit-threat-model`, `baukit-security-testing` and `baukit-model`. Row in `docs/guide/agent-skills.md`; `docs/guide/security.md` gets a product how-to with a worked Kani and proptest example | an agent run of the skill on one product picks candidates that match the procedure, and the skill passes the agent-docs check |
+| PV-4 | `baukit check` rule `proofs` for baukit and products: headers present, `Guards:` resolves to a `fn` (syn walk), the harness body calls it, caps respected, each twin has an equivalence test, a proof lane exists when a `#[kani::proof]` exists. It does not run provers | a fixture with a stale `Guards:`, a harness that calls a copy, and a ninth harness each fail the rule |
+| PV-5 | Template scaffold in the strict profile: a `kani` lane in `quality-gate.sh` that does nothing until a `cfg(kani)` exists, installs the pinned kani-verifier into `.tools/` on first use (not in the default `mise install`), and takes the `cargo kani setup` flock like baukit's gate; one example harness on a template kernel with `Guards:`, `Bounds:` and `Mutant:`; `proof-mutants` as a product step; a nightly workflow template with longer fuzz and full Kani budgets | the generated fixture is green in every flavor with the example harness, and `baukit upgrade` adds the files to an existing product |
+| PV-6 | Verus for products stays documentation only: the skill explains the twin and equivalence layout and points at `rust/verus`. No scaffold until a product has a kernel that needs it | skill section reviewed |
+| PV-7 | Product rollout: in the bump wave each product runs the skill once, records its candidates and verdicts in `docs/threat-model.md` (including "none, because ..."), and writes the proofs it keeps within the caps. Most should end in proptest and fuzz | every product's threat model has the verification section, and its gate passes `baukit check proofs` and the proof lane |
+
+PV-1 and PV-2 are baukit-only and small, so they can move into an earlier release if a wave has room.
+PV-3 to PV-5 ship together, because the skill refers to the check rule and the scaffold.
+
 ## Rollout to products
 
 Every workstream reaches products the same way, through a baukit release and the product's next bump.
@@ -443,7 +531,8 @@ Every workstream reaches products the same way, through a baukit release and the
 | 0.36.0 | KY-2, KY-3, KL-3, KL-5, TV-5, TV-6, TV-E1 to TV-E3, OB-2, OB-L1 to OB-L7, OB-6 to OB-10, CP-1, CP-6 |
 | 0.37.0 | OB-3 to OB-5, OB-L8 to OB-L12, TV-7, TV-9, TV-E4, TV-E5, CP-2, CP-4, CP-7, CP-8, CP-15 |
 | 0.38.0 | KY-4 to KY-6, TV-8, TV-E6, CP-9 to CP-13, CP-16 to CP-20, product `models` and `compliance` scaffolds |
-| later | TV-10, CP-14, product-specific models |
+| 0.39.0 | PV-0 to PV-6, then PV-7 in the bump wave |
+| later | TV-10, CP-14, product-specific models, Verus scaffold for products if one needs it |
 
 Each release goes through the full gate, the generated-fixture gate in all flavors, and the product bump
 wave before the next release starts.
@@ -536,6 +625,18 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] CP-16 to CP-20
 - [ ] product `models` and `compliance` scaffolds
 - [ ] release 0.38.0
+
+### 0.39.0
+
+- [ ] PV-0 ADR 0027 for products
+- [ ] PV-1 `Guards:` and `Mutant:` headers in baukit
+- [ ] PV-2 declared-mutant runner and `kani::cover!`
+- [ ] PV-3 skill `baukit-critical-proofs`
+- [ ] PV-4 `baukit check` rule `proofs`
+- [ ] PV-5 strict-profile `kani` lane and example harness
+- [ ] PV-6 Verus guidance in the skill
+- [ ] release 0.39.0
+- [ ] PV-7 product rollout
 
 ### Later
 
@@ -718,6 +819,10 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
     spec.replicas belongs to the Update manager; it now denies server-side apply ownership or an update
     that changes the field. kyverno apply cannot see managedFields or oldObject, so this class of rule
     is only tested in the cluster.
+- 2026-12-01 Added workstream PV at the user's request: products write their own Kani, Verus and
+  property tests, but only for critical kernels, guided by a new skill. Three read-only research agents
+  covered baukit's own tooling, what adopters get today, and selection criteria; the orchestrator checked
+  their claims against the repo. Scheduled as 0.39.0.
 
 ## Sources
 
