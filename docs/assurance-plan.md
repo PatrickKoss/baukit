@@ -602,7 +602,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] OB-3 debug controls on the ops listener
 - [ ] OB-4 `@baukit/telemetry-web`, `@baukit/telemetry-native`
 - [ ] OB-5 wire telemetry into templates and fixtures
-- [ ] OB-L8 to OB-L12
+- [x] OB-L8 to OB-L12 (merged 45d8b78a; `no-console` at error, metric lint `--runbooks`/`--require-used`, `lint/log-fields.toml` with Rust and TS field rules; integration gate pending)
 - [ ] TV-7 remaining Rust models
 - [ ] TV-9 drift rule in `baukit check`
 - [ ] TV-E4 product e2e hook
