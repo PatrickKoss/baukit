@@ -5,6 +5,7 @@ All notable changes to `baukit-telemetry` are documented here.
 ## [Unreleased]
 
 - New `trace-validation` feature. `init` fails with `TelemetryError::TraceValidationInRelease` in staging and production when it is on, so a trace build never serves real traffic.
+- `testing::TraceCapture` now records spans whose callsites another test thread hit first. tracing-core cached `never` for them while the capture was the only registered dispatcher.
 
 ## [0.35.1] - 2026-12-01
 
