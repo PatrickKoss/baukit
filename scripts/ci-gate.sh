@@ -295,7 +295,7 @@ step_model_traces() {
     BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
       --features trace-validation --test "${pair#*:}" -- --include-ignored
   done
-  TLA2TOOLS_JAR="$jar" sh models/trace-check.sh "$traces"/*
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
   TLA2TOOLS_JAR="$jar" sh models/trace-check.sh
 }
 step_migrations() {

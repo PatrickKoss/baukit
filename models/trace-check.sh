@@ -116,18 +116,21 @@ check_projected() {
             accepted) continue ;;
             rejected\ at\ line\ [0-9]* | invalid\ at\ line\ [0-9]*)
                 line=$(sed -n "${verdict##* }p" "$work.lines")
-                [ -n "$line" ] || line=?
-                verdict="${verdict% *} $line"
+                if [ -n "$line" ]; then
+                    verdict="${verdict% *} $line"
+                else
+                    verdict=error line=0
+                fi
                 ;;
-            *) first=0 line=0 ;;
+            *) line=0 ;;
         esac
-        if [ -z "$first" ] || [ "$line" = ? ] || [ "$line" -lt "$first" ]; then
+        if [ -z "$first" ] || [ "$line" -lt "$first" ]; then
             first=$line
             printf '%s\n' "$verdict" >"$scratch/verdict"
             cp "$work/problem" "$scratch/problem"
             [ ! -f "$work/tlc.log" ] || cp "$work/tlc.log" "$scratch/tlc.log"
         fi
-        [ "$first" != 0 ] && [ "$first" != ? ] || break
+        [ "$first" -ne 0 ] || break
     done
 }
 
