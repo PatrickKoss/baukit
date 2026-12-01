@@ -2,13 +2,10 @@
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - `baukit check operability` runs OB-L8 to OB-L12. `ob-raw-fetch` fails a global `fetch` in TypeScript outside the transport packages. `ob-domain-tracing` fails a `tracing` dependency in a `*-domain` crate or `baukit-core`. `ob-log-debug-field`, `ob-log-never-field`, `ob-ts-debug-field` and `ob-ts-never-field` keep the debug-only fields of `lint/log-fields.toml` at `debug` on the server and inside `buildDebugAttributes` on the client, and keep IP addresses, user agents and device ids out of logs and telemetry.
 - The web template's `csp/check-build.ts` writes to `process.stdout` and `process.stderr`, since `no-console` is now an error.
 - `check-metric-names.py --runbooks DIR` requires a `runbook_url` that resolves to a file in the repository on every alert, and `--require-used` fails an allowlist metric that no dashboard or alert uses (OB-L11). It also lints product `rules/`. The product quality gate passes both flags.
-=======
 - `baukit check template-files` renders the template-owned files when the product's `template_version` equals the CLI's. A rendered file missing on disk, or a tracked file that differs from the render, is an error, so a product that never copied a new owned file or kept a stale copy fails. `--update` refuses to record such a file: it keeps the old row and names the file. Products on an older template version keep the old comparison against recorded hashes.
->>>>>>> task/as-fxcode
 
 ## [0.36.0] - 2026-12-01
 
