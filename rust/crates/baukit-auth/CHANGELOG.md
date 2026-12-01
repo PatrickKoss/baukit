@@ -4,7 +4,9 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
-- Add `auth_decisions_total{outcome,reason}`, an `authenticate` span with `enduser.authenticated` and `auth.decision`, an `info` denial line with the reason code, and `AuthRejection::reason`. The first `AuthState` registers every decision at zero. Breaking: `AuthState::from_shared` is no longer `const`.
+- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+
+- Add `auth_decisions_total{outcome,reason}`, an `authenticate` span with `enduser.authenticated` and `auth.decision`, an `info` denial line with the reason code, and `AuthRejection::reason`. Every `AuthState` registers every decision at zero. Breaking: `AuthState::from_shared` is no longer `const`.
 
 ## [0.35.1] - 2026-12-01
 

@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

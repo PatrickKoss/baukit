@@ -63,7 +63,7 @@ pub(crate) fn describe() {
     for step in Step::ALL {
         for outcome in Outcome::ALL {
             metrics::counter!(ERASURE_STEPS_TOTAL, "step" => step.as_str(), "outcome" => outcome.as_str())
-                .absolute(0);
+                .increment(0);
         }
     }
 }
@@ -116,12 +116,6 @@ pub(crate) fn record_job(
     result
 }
 
-/// Runs [`describe`] once per process.
-pub(crate) fn describe_once() {
-    static DESCRIBED: std::sync::Once = std::sync::Once::new();
-    DESCRIBED.call_once(describe);
-}
-
 #[cfg(test)]
 mod tests {
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -156,5 +150,30 @@ mod tests {
         assert_eq!(get("identity_job/retry"), Some(1));
         assert_eq!(get("identity_job/failure"), Some(1));
         assert_eq!(get("identity_inline/success"), Some(0));
+    }
+
+    #[test]
+    fn registering_again_keeps_recorded_counts() {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            describe();
+            let _ = record_result::<(), ()>(Step::ProductErase, Ok(()));
+            describe();
+        });
+        let total: u64 = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| match value {
+                metrics_util::debugging::DebugValue::Counter(count)
+                    if key.key().name() == ERASURE_STEPS_TOTAL =>
+                {
+                    Some(count)
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(total, 1);
     }
 }

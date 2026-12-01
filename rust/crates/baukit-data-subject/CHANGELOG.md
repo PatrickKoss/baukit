@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-- Add `data_subject_requests_total{kind,outcome}` with a `data subject request` span and an intake log line. The first `PostgresDataSubjectStore::new` registers every pair at zero.
+- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+
+- Add `data_subject_requests_total{kind,outcome}` with a `data subject request` span and an intake log line. Every `PostgresDataSubjectStore::new` registers every pair at zero.
 
 ## [0.35.1] - 2026-12-01
 

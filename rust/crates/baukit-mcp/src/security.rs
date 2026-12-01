@@ -181,7 +181,7 @@ const MCP_REQUEST_DURATION_SECONDS: &str = "mcp_request_duration_seconds";
 ///
 /// The counter series carries no `status`, so it never invents a response code.
 fn register_request_families() {
-    metrics::counter!(MCP_REQUESTS_TOTAL).absolute(0);
+    metrics::counter!(MCP_REQUESTS_TOTAL).increment(0);
     let _registered = metrics::histogram!(MCP_REQUEST_DURATION_SECONDS);
 }
 
@@ -573,5 +573,30 @@ mod tests {
         headers.remove(header::ORIGIN);
         headers.append(header::HOST, HeaderValue::from_static("mcp.example:443"));
         assert!(!allowed(&headers, &config));
+    }
+
+    #[test]
+    fn registering_again_keeps_recorded_counts() {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            register_request_families();
+            metrics::counter!(MCP_REQUESTS_TOTAL).increment(1);
+            register_request_families();
+        });
+        let total: u64 = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| match value {
+                metrics_util::debugging::DebugValue::Counter(count)
+                    if key.key().name() == MCP_REQUESTS_TOTAL =>
+                {
+                    Some(count)
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(total, 1);
     }
 }

@@ -614,6 +614,7 @@ dependencies = [
  "baukit-telemetry",
  "baukit-test",
  "metrics-exporter-prometheus",
+ "metrics-util",
  "serde",
  "serde_json",
  "sqlx",

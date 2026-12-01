@@ -76,16 +76,16 @@ pub(crate) fn initialize(job_types: &'static [&'static str], queue: &'static str
                 "job_kind" => job.as_label(),
                 "outcome" => outcome.as_str()
             )
-            .absolute(0);
+            .increment(0);
         }
         let _histogram =
             metrics::histogram!("worker_job_duration_seconds", "job_kind" => job.as_label());
-        metrics::counter!("worker_job_deferrals_total", "job_kind" => job.as_label()).absolute(0);
+        metrics::counter!("worker_job_deferrals_total", "job_kind" => job.as_label()).increment(0);
     }
     let queue_label = MetricLabel::fixed(queue);
     metrics::gauge!("worker_queue_oldest_age_seconds", "queue" => queue_label.as_label()).set(0.0);
     set_queue_depth(queue, QueueDepth::default());
-    metrics::counter!("worker_lease_expired_total", "queue" => queue_label.as_label()).absolute(0);
+    metrics::counter!("worker_lease_expired_total", "queue" => queue_label.as_label()).increment(0);
 }
 
 pub(crate) fn set_queue_depth(queue: &'static str, depth: QueueDepth) {
@@ -201,5 +201,30 @@ mod tests {
         );
         assert!(saw_empty_histogram);
         assert!(saw_queue_gauge);
+    }
+
+    #[test]
+    fn registering_again_keeps_recorded_counts() {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            initialize(&["job"], "queue");
+            record_lease_expired("queue");
+            initialize(&["job"], "queue");
+        });
+        let total: u64 = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| match value {
+                metrics_util::debugging::DebugValue::Counter(count)
+                    if key.key().name() == "worker_lease_expired_total" =>
+                {
+                    Some(count)
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(total, 1);
     }
 }

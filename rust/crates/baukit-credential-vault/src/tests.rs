@@ -400,3 +400,16 @@ fn parsing_a_keyring_registers_every_operation_at_zero() {
         .count();
     assert_eq!(zeros, 16);
 }
+
+#[test]
+fn parsing_a_keyring_again_keeps_recorded_counts() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    metrics::with_local_recorder(&recorder, || {
+        let cipher = single_key_cipher(1, 7);
+        cipher.encrypt(Uuid::now_v7(), &secrets()).expect("encrypt");
+        drop(single_key_cipher(1, 7));
+    });
+    let snapshot = snapshotter.snapshot().into_vec();
+    assert_eq!(operation_count(&snapshot, "encrypt", "success"), Some(1));
+}

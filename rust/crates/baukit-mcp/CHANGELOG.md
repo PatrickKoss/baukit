@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+
 - Add `mcp_tool_calls_total{tool,outcome}` and `mcp_tool_duration_seconds{tool}`, an `mcp tool` span and one log line per tool call.
 
 ## [0.35.1] - 2026-12-01

@@ -46,12 +46,12 @@ pub(crate) fn register(definitions: &[ScopedTool]) {
     for definition in definitions {
         for outcome in ToolOutcome::KNOWN_TOOL {
             metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => tool_label(definition).as_label(), "outcome" => outcome.as_str())
-                .absolute(0);
+                .increment(0);
         }
         let _registered = metrics::histogram!(MCP_TOOL_DURATION_SECONDS, "tool" => tool_label(definition).as_label());
     }
     metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => UNKNOWN_TOOL, "outcome" => ToolOutcome::Unknown.as_str())
-        .absolute(0);
+        .increment(0);
 }
 
 /// Catalog names are bounded by the catalog the server was built with.
@@ -138,5 +138,30 @@ mod tests {
             ]
         );
         assert_eq!(durations, vec![("read_account".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn registering_again_keeps_recorded_counts() {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            register(&[]);
+            record_unknown();
+            register(&[]);
+        });
+        let total: u64 = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| match value {
+                metrics_util::debugging::DebugValue::Counter(count)
+                    if key.key().name() == MCP_TOOL_CALLS_TOTAL =>
+                {
+                    Some(count)
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(total, 1);
     }
 }

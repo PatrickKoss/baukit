@@ -32,7 +32,7 @@ pub(crate) fn register_request_families(destination: &Destination) {
         EGRESS_REQUEST_DURATION_SECONDS,
         "Time to the outbound response headers in seconds"
     );
-    metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.as_label()).absolute(0);
+    metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.as_label()).increment(0);
     let _registered = metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.as_label());
 }
 
@@ -101,5 +101,36 @@ const fn outcome_label(error: &EgressError) -> &'static str {
             RetryClass::Revoked => "revoked",
             RetryClass::Permanent => "permanent",
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registering_again_keeps_recorded_counts() {
+        let destination = MetricLabel::fixed("api");
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            register_request_families(&destination);
+            record_request(&destination, Ok(StatusCode::OK));
+            register_request_families(&destination);
+        });
+        let total: u64 = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| match value {
+                metrics_util::debugging::DebugValue::Counter(count)
+                    if key.key().name() == EGRESS_REQUESTS_TOTAL =>
+                {
+                    Some(count)
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(total, 1);
     }
 }

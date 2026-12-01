@@ -68,7 +68,7 @@ pub(crate) fn describe() {
     for kind in RequestKind::ALL {
         for outcome in RequestOutcome::ALL {
             metrics::counter!(DATA_SUBJECT_REQUESTS_TOTAL, "kind" => kind.as_str(), "outcome" => outcome.as_str())
-                .absolute(0);
+                .increment(0);
         }
     }
 }
@@ -108,12 +108,6 @@ fn record(kind: RequestKind, outcome: RequestOutcome) {
         .increment(1);
 }
 
-/// Runs [`describe`] once per process.
-pub(crate) fn describe_once() {
-    static DESCRIBED: std::sync::Once = std::sync::Once::new();
-    DESCRIBED.call_once(describe);
-}
-
 #[cfg(test)]
 mod tests {
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -144,5 +138,30 @@ mod tests {
         assert_eq!(get("erasure/conflict"), Some(1));
         assert_eq!(get("export/failed"), Some(2));
         assert_eq!(get("erasure/accepted"), Some(0));
+    }
+
+    #[test]
+    fn registering_again_keeps_recorded_counts() {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            describe();
+            let _ = record_intake(OperationKind::Export, Err(DataSubjectError::Database));
+            describe();
+        });
+        let total: u64 = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| match value {
+                metrics_util::debugging::DebugValue::Counter(count)
+                    if key.key().name() == DATA_SUBJECT_REQUESTS_TOTAL =>
+                {
+                    Some(count)
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(total, 1);
     }
 }

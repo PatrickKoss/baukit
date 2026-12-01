@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-- Add `erasure_steps_total{step,outcome}` with an `erasure step` span and log line per saga step. The first `PostgresErasureStore` registers every pair at zero.
+- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+
+- Add `erasure_steps_total{step,outcome}` with an `erasure step` span and log line per saga step. Every `PostgresErasureStore` registers every pair at zero.
 
 ## [0.35.1] - 2026-12-01
 

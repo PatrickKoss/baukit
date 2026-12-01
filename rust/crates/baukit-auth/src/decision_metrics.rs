@@ -48,7 +48,7 @@ pub(crate) fn describe() {
             "outcome" => MetricLabel::fixed(outcome).as_label(),
             "reason" => MetricLabel::fixed(reason).as_label()
         )
-        .absolute(0);
+        .increment(0);
     }
 }
 
@@ -70,12 +70,6 @@ pub(crate) fn record(result: &Result<Principal, AuthRejection>) {
     if result.is_err() {
         tracing::info!(reason, "bearer authentication denied");
     }
-}
-
-/// Runs [`describe`] once per process.
-pub(crate) fn describe_once() {
-    static DESCRIBED: std::sync::Once = std::sync::Once::new();
-    DESCRIBED.call_once(describe);
 }
 
 #[cfg(test)]
