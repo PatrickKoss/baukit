@@ -1,0 +1,34 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: cnpg-instance-role
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      CloudNativePG 1.30.2 creates one Role per Cluster for its instance manager
+      (pkg/specs/roles.go CreateRole). The Role grants get and watch on secrets, limited by
+      resourceNames to the Cluster's own replication, TLS, CA, app, superuser, backup and role
+      password Secrets, because the instance manager watches them to reload certificates and
+      passwords without a restart. Only a Role the operator creates, owned by the Cluster of the
+      same name, whose secret rules all carry resourceNames, grant nothing beyond get and watch,
+      and hold no escalate, bind, impersonate or nodes rights, qualifies.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: restrict-rbac-escalation
+  matchConditions:
+    - name: cnpg-instance-role
+      expression: >-
+        object.kind == "Role" &&
+        string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" &&
+        object.metadata.?ownerReferences.orValue([]).exists(o,
+          o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1" &&
+          o.name == object.metadata.name && o.?controller.orValue(false)) &&
+        object.?rules.orValue([]).all(r,
+          !r.?verbs.orValue([]).exists(v, v in ["escalate", "bind", "impersonate", "*"]) &&
+          !r.?resources.orValue([]).exists(s, s == "*" || s.startsWith("nodes")) &&
+          (!r.?resources.orValue([]).exists(s, s == "secrets") ||
+            (size(r.?resourceNames.orValue([])) > 0 &&
+              r.?verbs.orValue([]).all(v, v in ["get", "watch"]))))
