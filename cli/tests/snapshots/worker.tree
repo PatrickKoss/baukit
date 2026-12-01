@@ -23,10 +23,10 @@ bd45113c74203e04a27404a31a1d9b7a2698958ac8ce4fcdd9b8fed8cfce2e11  backend/Docker
 e6b161121dbe6d9ecdf09d23c3a5612440f7b2d4e9572290efd6d698d9733956  backend/crates/snapshot-app-api/Cargo.toml
 7ca97d4bb98d74661c9060acfd085cd2b76f4ab381b3ecad7245186f7575ed3c  backend/crates/snapshot-app-api/src/lib.rs
 e3b8d171ccab26ac518792b37ed48e89f9efb218032800735612e82edeeb00ff  backend/crates/snapshot-app-bin/Cargo.toml
-05597e3af9e90f045e6b3c4eada37e6659b5c91fa0e2ff5e7b863d1a6a829465  backend/crates/snapshot-app-bin/src/bin/api.rs
+b90788cd7ec22f7c72dd1b39b1d9d87447f291bf00fbff630e403e6d49b6847b  backend/crates/snapshot-app-bin/src/bin/api.rs
 2abd3cb01d4321cc4067185a22af4ac8ecc01a9cc77998f96a3f59d9393dc57a  backend/crates/snapshot-app-bin/src/bin/migrate.rs
 5c76cff169307e504f0eae77e32463a45fe8278b1af010034476bd859c0d0587  backend/crates/snapshot-app-bin/src/bin/openapi.rs
-e5f38668a3b0e6dbb0113c979b5d0900a142c2eb3b5f416575b583682a57e0c3  backend/crates/snapshot-app-bin/src/bin/worker.rs
+cd2ca363deeb10132f97f7538d4d393325cf946971b1044451606d901bb15e0a  backend/crates/snapshot-app-bin/src/bin/worker.rs
 933042f128f3bf3e8813e7d08748a321b565551338357c012d2d2d2d7e02175b  backend/crates/snapshot-app-bin/src/compose.rs
 e1fb24f67cb3c99c747b4302ef72ddbdeddc67ea295ac9754696cfbd80f4be42  backend/crates/snapshot-app-bin/src/config.rs
 4f4cf0b890c8684e3bdf9dc6ac44018cc384aeb96e283d31b55506eb60b5f5b7  backend/crates/snapshot-app-bin/src/lib.rs

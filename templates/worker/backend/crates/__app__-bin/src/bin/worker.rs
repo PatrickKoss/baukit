@@ -4,7 +4,8 @@ use baukit_config::{BaukitConfig, Environment};
 use baukit_jobs::{JobHandler, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    ProcessKind, RestartPolicy, ServiceInfo, ShutdownToken, TaskSupervisor, build_info,
+    ListenerKind, ProcessKind, RestartPolicy, ServiceInfo, ShutdownToken, TaskSupervisor,
+    build_info,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 use sqlx::PgPool;
@@ -49,6 +50,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
         config.environment,
     );
     let telemetry = init_telemetry(&config, &service_info)?;
+    service_info.log_startup(&config);
 
     let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
     let mut worker_database = database.clone();
@@ -81,8 +83,9 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
     tracing::info!(
-        message = "worker started",
-        operations_address = %listener.local_addr()?,
+        listener = ListenerKind::Operations.as_str(),
+        address = %listener.local_addr()?,
+        "listener started"
     );
 
     let signal_task = shutdown.spawn_signal_listener();
@@ -163,8 +166,23 @@ async fn supervise(
         listener,
         operations.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async move { operations_shutdown.cancelled().await })
+    .with_graceful_shutdown(async move {
+        operations_shutdown.cancelled().await;
+        tracing::info!(
+            listener = ListenerKind::Operations.as_str(),
+            "listener drain started"
+        );
+    })
     .await;
+    tracing::info!(
+        listener = ListenerKind::Operations.as_str(),
+        outcome = if server_result.is_ok() {
+            "drained"
+        } else {
+            "failed"
+        },
+        "listener drain finished"
+    );
     shutdown.trigger();
     tasks.join().await?;
     Ok(server_result)
