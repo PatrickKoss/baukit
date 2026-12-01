@@ -108,6 +108,9 @@ fn baukit_crates(options: &NewOptions) -> Vec<&'static str> {
     if components.worker() || auth_enabled {
         names.push("baukit-jobs");
     }
+    if components.worker() && auth_enabled {
+        names.push("baukit-audit");
+    }
     if components.mcp() {
         names.push("baukit-mcp");
     }

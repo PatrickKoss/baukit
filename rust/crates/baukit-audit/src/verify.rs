@@ -103,11 +103,8 @@ impl<L: AuditLog> ChainVerification<L> {
             }
             after = Some(last);
         }
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a gauge of tenant counts stays far below 2^52"
-        )]
-        metrics::gauge!(BROKEN_TENANTS_METRIC).set(summary.broken as f64);
+        let broken = u32::try_from(summary.broken).unwrap_or(u32::MAX);
+        metrics::gauge!(BROKEN_TENANTS_METRIC).set(f64::from(broken));
         Ok(summary)
     }
 

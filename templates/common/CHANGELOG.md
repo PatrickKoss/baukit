@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+{% if context.auth_enabled %}- `backend/migrations/0018_baukit_audit.sql` adds the `baukit-audit` tables: `baukit_audit_entries`, a hash chain per tenant that triggers keep append-only, `baukit_audit_heads` and `baukit_audit_subjects`. Apply it after `0017`.{% if context.worker %} The worker crate depends on `baukit-audit`, and `RetentionJobHandler` also handles the daily `audit.maintenance` job: it verifies every tenant chain, sets `audit_chain_broken_tenants`, then applies retention per data class. `audit_recurring()` returns its `RecurringJob`; register it with a second `with_recurring` call in `bin/worker.rs`. Append entries with `baukit_audit::append_in_transaction` in the transaction that makes the change, and call `AuditLog::forget_subject` from erasure. Copy the migration, the `retention` module from the worker crate and `build_runner` from `bin/worker.rs`, and add `baukit-audit` to the workspace and worker dependencies.{% endif %}
+{% endif %}{% if context.platform %}- The platform migration moves from `0018_platform.sql` to `0019_platform.sql`, after the new audit migration. sqlx refuses a database that already applied the old `0018`, so recreate the dev and cluster databases; no product is live.
+{% endif %}
 ## [0.36.0] - 2026-12-01
 
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Products with auth and a worker depend on the new `baukit-audit` crate. The auth template adds `0018_baukit_audit.sql`, and the worker runs the daily `audit.maintenance` job next to `retention.purge`. New platform products get `backend/migrations/0019_platform.sql`; existing products keep the path recorded in `baukit.toml`.
+
 ## [0.36.0] - 2026-12-01
 
 - New `baukit models trace --collect DIR` merges every process's trace files by `seq`, then `clock`, splits them per model and entity, and runs `models/trace-check.sh` on the parts.

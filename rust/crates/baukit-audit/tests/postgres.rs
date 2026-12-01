@@ -255,11 +255,7 @@ fn metric(samples: &[Sample], name: &str, outcome: Option<&str>) -> Option<f64> 
                 })
         })
         .and_then(|(_, _, _, value)| match value {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "test counters stay far below 2^52"
-            )]
-            DebugValue::Counter(count) => Some(*count as f64),
+            DebugValue::Counter(count) => u32::try_from(*count).ok().map(f64::from),
             DebugValue::Gauge(gauge) => Some(gauge.into_inner()),
             DebugValue::Histogram(_) => None,
         })
