@@ -15,7 +15,7 @@ TraceSchema ==
      Purge |-> [args |-> {"row"}, state |-> {"horizon"}],
      Begin |-> [args |-> {"isolation", "resync"}, state |-> {"hi"}],
      ReadTable |-> [args |-> {"row", "table"}, state |-> {"live", "rev"}],
-     Finish |-> [args |-> {"drained"}, state |-> {"cursor_rev", "cursor_row"}]]
+     Finish |-> [args |-> {"drained"}, state |-> {"cursor_rev", "cursor_row", "pass"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- <<vars, iso>>, Schema <- TraceSchema
 
@@ -77,11 +77,13 @@ IsReadTable ==
     /\ UNCHANGED iso
 
 \* A drained page stores (hi, the id past every row); the trace logs it as
-\* drained, because no row number stands for Uuid::max.
+\* drained, because no row number stands for Uuid::max. pass is the
+\* horizonRevision the page returned, NoPass for none.
 IsFinish ==
     /\ IsEvent("Finish")
     /\ Finish
     /\ Logged(logline.state, "cursor_rev", cursor'[1])
+    /\ Logged(logline.state, "pass", pass')
     /\ IF logline.args.drained
        THEN cursor'[2] = MaxId
        ELSE Logged(logline.state, "cursor_row", cursor'[2])

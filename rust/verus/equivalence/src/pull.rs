@@ -25,6 +25,7 @@ pub fn merge_matches(hi: i64, after: Pos, tables: &[Vec<Pos>], limit: NonZeroUsi
         &PullWindow {
             hi,
             after: cursor(after),
+            horizon: 0,
         },
         tables.to_vec(),
         limit,

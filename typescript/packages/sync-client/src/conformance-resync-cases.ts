@@ -15,6 +15,8 @@ import {
 } from './conformance-support.js';
 import { validatePullPage } from './transport.js';
 
+const MULTI_PAGE_ROWS = PAGE_SIZE * 2 + 1;
+
 export function fullResyncConformanceCases<
   TClient,
   TServer,
@@ -43,6 +45,7 @@ export function fullResyncConformanceCases<
     ...interruptedResetCases(kit, fullResync),
     ...deferredResetCases(kit, fullResync),
     ...repeatedStaleCursorCases(kit, fullResync),
+    ...multiPageResyncCases(kit, fullResync),
   ];
 }
 
@@ -352,6 +355,67 @@ function repeatedStaleCursorCases<
         }),
     },
   ];
+}
+
+function multiPageResyncCases<
+  TClient,
+  TServer,
+  TPending,
+  TPushRequest,
+  TPushResponse,
+  TPullResponse,
+  TRemoteChange,
+  TCursor,
+>(
+  kit: SyncConformanceKit<
+    TClient,
+    TServer,
+    TPending,
+    TPushRequest,
+    TPushResponse,
+    TPullResponse,
+    TRemoteChange,
+    TCursor
+  >,
+  fullResync: SyncConformanceFullResyncCallbacks<TClient, TServer, TCursor>,
+): SyncConformanceTestCase[] {
+  const { adapter, inScenario, pullAll, recoverFromStaleCursor } = kit;
+  return [
+    {
+      name: 'a full resync completes when more than one page is below the purge horizon',
+      run: () =>
+        inScenario(async ({ clientA, server }) => {
+          for (let index = 0; index < MULTI_PAGE_ROWS; index += 1) {
+            const id = `multi-page-${String(index)}`;
+            await adapter.server.seed(server, change(id, id, 10 + index, id));
+          }
+          const purged = change('multi-page-purged', 'multi-page-purged', 100, 'purged');
+          await adapter.server.seed(server, purged);
+          await pullAll(clientA, server);
+          await fullResync.purgeTombstones(server, [purged]);
+
+          await expectCompleted(
+            recoverFromStaleCursor(clientA, server, fullResync),
+            'full resync did not finish across pages below the purge horizon',
+          );
+          assert(
+            sameRows(await adapter.local.snapshot(clientA), await adapter.server.snapshot(server)),
+            'full resync across several pages left the client different from the server',
+          );
+        }),
+    },
+  ];
+}
+
+async function expectCompleted(
+  recovery: Promise<'completed' | 'deferred'>,
+  message: string,
+): Promise<void> {
+  try {
+    assert((await recovery) === 'completed', message);
+  } catch (error) {
+    throw new Error(message, { cause: error });
+  }
 }
 
 function assertResetRows(resetRows: readonly SyncConformanceRow[]): void {

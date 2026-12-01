@@ -27,6 +27,8 @@ const TABLES: [&str; 2] = ["notes", "tags"];
 const PURGE_LIMIT: NonZeroU32 = NonZeroU32::new(50).expect("fifty is not zero");
 const SEEDS: u64 = 12;
 const STEPS: usize = 40;
+const OLD_ROWS: i64 = 4;
+const MAX_REBUILD_PULLS: usize = 50;
 
 const PURGEABLE: [TombstoneTable; 2] = [
     TombstoneTable::new(
@@ -71,10 +73,27 @@ struct Row {
     deleted: bool,
 }
 
+/// Where a pull starts: the cursor and the pass horizon sent with it.
+#[derive(Clone, Copy)]
+struct Position {
+    after: PullCursor,
+    pass_horizon: Option<i64>,
+}
+
+impl Position {
+    const fn incremental(after: PullCursor) -> Self {
+        Self {
+            after,
+            pass_horizon: None,
+        }
+    }
+}
+
 struct Page {
     rows: Vec<Row>,
     next: PullCursor,
     more: bool,
+    pass_horizon: Option<i64>,
 }
 
 enum Pulled {
@@ -123,7 +142,7 @@ impl PullConformanceAdapter for NotesAdapter {
         let pulled = pull(
             &self.pool,
             owner,
-            after,
+            Position::incremental(after),
             i64::from(limit),
             Isolation::ReadCommitted,
             self.cursor,
@@ -198,7 +217,7 @@ async fn per_table_limits_do_not_skip_rows_of_the_shorter_table() -> Result<(), 
         let Pulled::Page(page) = pull(
             &pool,
             owner,
-            cursor,
+            Position::incremental(cursor),
             1,
             Isolation::ReadCommitted,
             Cursor::Window,
@@ -231,7 +250,7 @@ async fn window_bounds_a_read_committed_pull_across_tables() -> Result<(), TestE
     let Pulled::Page(page) = pull(
         &pool,
         owner,
-        PullCursor::START,
+        Position::incremental(PullCursor::START),
         10,
         Isolation::ReadCommitted,
         Cursor::Window,
@@ -256,7 +275,8 @@ async fn cursor_from_before_an_owner_erasure_requires_resync() -> Result<(), Tes
     }
     erase_owner(&pool, owner).await?;
     let mut transaction = pool.begin().await?;
-    let stale = open_pull_window(&mut transaction, owner, PullCursor::after_revision(3)).await;
+    let stale =
+        open_pull_window(&mut transaction, owner, PullCursor::after_revision(3), None).await;
     assert!(matches!(
         stale,
         Err(PullGuardError::Cursor(PullCursorError::ResyncRequired {
@@ -264,6 +284,94 @@ async fn cursor_from_before_an_owner_erasure_requires_resync() -> Result<(), Tes
         }))
     ));
     Ok(())
+}
+
+/// Rows older than the purge horizon fill more than one page. Without the pass
+/// horizon every second page is `resync_required` and the rebuild never ends;
+/// with it the rebuild completes and matches the server.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn resync_over_several_pages_below_the_horizon_completes() -> Result<(), TestError> {
+    let (_fixture, pool) = fixture().await?;
+    let owner = create_owner(&pool).await?;
+    let mut reference = BTreeMap::new();
+    for value in 0..OLD_ROWS {
+        let writes = [new_write("notes", value)];
+        write(&pool, owner, &writes).await?;
+        record(&mut reference, &writes);
+    }
+    let mut tombstone = new_write("tags", OLD_ROWS);
+    tombstone.deleted = true;
+    tombstone.old = true;
+    write(&pool, owner, std::slice::from_ref(&tombstone)).await?;
+    purge_tombstones(
+        &pool,
+        &PURGEABLE,
+        Timestamp::now() - SignedDuration::from_hours(24),
+        PURGE_LIMIT,
+    )
+    .await?;
+
+    assert_eq!(rebuild(&pool, owner, PassHorizon::Ignored).await?, None);
+    assert_eq!(
+        rebuild(&pool, owner, PassHorizon::Returned).await?,
+        Some(reference)
+    );
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum PassHorizon {
+    Ignored,
+    Returned,
+}
+
+/// Rebuilds a replica from cursor zero with page size 1 and no concurrent
+/// writes. `None` means it did not finish within `MAX_REBUILD_PULLS`.
+async fn rebuild(
+    pool: &PgPool,
+    owner: Uuid,
+    pass: PassHorizon,
+) -> Result<Option<BTreeMap<Uuid, i64>>, TestError> {
+    let mut replica = BTreeMap::new();
+    let mut cursor = PullCursor::START;
+    let mut pass_horizon = None;
+    for _ in 0..MAX_REBUILD_PULLS {
+        let pulled = pull(
+            pool,
+            owner,
+            Position {
+                after: cursor,
+                pass_horizon,
+            },
+            1,
+            Isolation::ReadCommitted,
+            Cursor::Window,
+            None,
+        )
+        .await?;
+        let page = match pulled {
+            Pulled::Resync => {
+                replica.clear();
+                cursor = PullCursor::START;
+                pass_horizon = None;
+                continue;
+            }
+            Pulled::Page(page) => page,
+        };
+        for row in &page.rows {
+            apply_row(&mut replica, row);
+        }
+        if !page.more {
+            return Ok(Some(replica));
+        }
+        cursor = page.next;
+        pass_horizon = match pass {
+            PassHorizon::Ignored => None,
+            PassHorizon::Returned => page.pass_horizon,
+        };
+    }
+    Ok(None)
 }
 
 /// P-11: random writes with several rows per revision, tombstones, purges,
@@ -288,6 +396,7 @@ struct Machine<'a> {
     reference: BTreeMap<Uuid, i64>,
     replica: BTreeMap<Uuid, i64>,
     cursor: PullCursor,
+    pass_horizon: Option<i64>,
     next_value: i64,
 }
 
@@ -301,6 +410,7 @@ impl<'a> Machine<'a> {
             reference: BTreeMap::new(),
             replica: BTreeMap::new(),
             cursor: PullCursor::START,
+            pass_horizon: None,
             next_value: 0,
         })
     }
@@ -385,7 +495,10 @@ impl<'a> Machine<'a> {
             let pulled = pull(
                 self.pool,
                 self.owner,
-                self.cursor,
+                Position {
+                    after: self.cursor,
+                    pass_horizon: self.pass_horizon,
+                },
                 limit,
                 isolation,
                 Cursor::Window,
@@ -399,6 +512,7 @@ impl<'a> Machine<'a> {
                 Pulled::Resync => {
                     self.replica.clear();
                     self.cursor = PullCursor::START;
+                    self.pass_horizon = None;
                     continue;
                 }
                 Pulled::Page(page) => page,
@@ -407,6 +521,7 @@ impl<'a> Machine<'a> {
                 apply_row(&mut self.replica, row);
             }
             self.cursor = page.next;
+            self.pass_horizon = page.pass_horizon;
             if !page.more && concurrent.is_none() {
                 return Ok(());
             }
@@ -495,19 +610,20 @@ async fn upsert(
 async fn pull(
     pool: &PgPool,
     owner: Uuid,
-    after: PullCursor,
+    from: Position,
     limit: i64,
     isolation: Isolation,
     cursor: Cursor,
     interleaved: Option<(Uuid, &[Write])>,
 ) -> Result<Pulled, TestError> {
+    let after = from.after;
     let mut transaction = pool.begin().await?;
     if let Isolation::RepeatableRead = isolation {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *transaction)
             .await?;
     }
-    let window = match open_pull_window(&mut transaction, owner, after).await {
+    let window = match open_pull_window(&mut transaction, owner, after, from.pass_horizon).await {
         Ok(window) => window,
         Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { .. })) => {
             transaction.rollback().await?;
@@ -541,6 +657,7 @@ async fn pull(
                 PullCursor::after_row(row.revision, row.id)
             });
             Page {
+                pass_horizon: window.pass_horizon(&page.next),
                 rows: page.rows,
                 next: page.next,
                 more: page.more,
@@ -567,7 +684,12 @@ fn unsafe_merge(
         Cursor::RevisionOnly => PullCursor::after_revision(row.revision),
         _ => PullCursor::after_row(row.revision, row.id),
     });
-    Page { rows, next, more }
+    Page {
+        rows,
+        next,
+        more,
+        pass_horizon: None,
+    }
 }
 
 async fn read_table(

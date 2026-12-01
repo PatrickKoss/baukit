@@ -32,7 +32,8 @@ across tables (a merged page), or jumps to `(hi, max id)` when nothing is left.
 
 | Config | Expect | Constants |
 |---|---|---|
-| `SyncPull.cfg` | pass | fixed, RC, paged, same-revision writes on |
+| `SyncPull.cfg` | pass, with `ResyncCompletes` | fixed, RC, paged, same-revision writes on, `PassHorizon` on |
+| `SyncPull_resync_current.cfg` | violation (`ResyncCompletes`) | as `SyncPull.cfg` with `PassHorizon` off |
 | `SyncPull_current.cfg` | violation (F-06) | current, RC, paged, same-revision writes on |
 | `SyncPull_crossTable_current.cfg` | violation (F-07) | current, RC, unpaged, same-revision writes off |
 
@@ -89,7 +90,7 @@ commits. The crate emits nothing, and its `trace-validation` feature only compil
 | `Purge` | `Purge(row)` | `Machine::purge`, once per tombstone of the owner that `purge_tombstones` removed, in revision order | `row` | `horizon` on the last line of a purge |
 | `Begin` | `Begin` | `Machine::pull` after `open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `resync` | `hi` (the window's `hi`) unless resync |
 | `ReadTable` | `ReadTable(table)` | `Machine::trace_read` after each windowed table query; `row` 0 is an empty page | `row`, `table` | `live`, `rev` of the returned row |
-| `Finish` | `Finish` | `Machine::pull` after commit and `merge_pull_page` | `drained` (`more` is false) | `cursor_rev`, and `cursor_row` unless drained |
+| `Finish` | `Finish` | `Machine::pull` after commit and `merge_pull_page` | `drained` (`more` is false) | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
 
 ### Paired test
 
@@ -119,11 +120,22 @@ trace at the `Finish` on line 144: the logged cursor is past the smaller row the
 | `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
 | `traces/pull_trace_seed1_highest_cut_rejected_at_144.ndjson` | rejected at 144 | the first 144 lines of seed 1 with the merged-page fix reverted |
 
-### Finding: a paged resync can restart forever
+### Resync passes (was: a paged resync can restart forever)
 
-A pull at cursor `(r, id)` with `0 < r < horizon` gets `resync_required`, and the client restarts from 0.
+A pull at cursor `(r, id)` with `0 < r < horizon` got `resync_required`, and the client restarted from 0.
 With page size 1 its next cursor is the first live row's position, and if that row's revision is below the
-horizon the following pull gets `resync_required` again. The model's `Begin` does the same, and no invariant
-covers progress, so neither TLC nor the test flags it. In the trace test it shows as long runs of resyncs
-(seed 6 logged 101) that end only when concurrent writes move the low rows above the horizon. A client
-completing a resync over several pages needs a cursor the guard can tell apart from a stale one.
+horizon the following pull got `resync_required` again. The trace test showed long runs of resyncs (seed 6
+logged 101).
+
+The model now has `quiet` (a `Quiesce` action stops writers and purges) and the progress property
+`ResyncCompletes == quiet ~> Synced` under `WF_vars(PullStep)`. With `PassHorizon = FALSE`
+(`SyncPull_resync_current.cfg`) TLC reports the livelock: `WriteCross(3, 2)`, `WriteOne(1, FALSE)`,
+`Purge(1)` to horizon 3, `Quiesce`, then `Begin`, `ReadTable`, `Finish` from cursor `<<1, 2>>` loop back to
+the same state.
+
+The fix is the pass: a page whose next revision is below the horizon returns that horizon as
+`horizonRevision` (`pass` in the model), and the client sends it back. The server accepts a cursor below the
+horizon only while that value equals the current horizon; a purge that moves the horizon still forces a
+restart. `SyncPull.cfg` passes the safety invariants and `ResyncCompletes`. `Finish` logs `pass` (-1 for
+none), and `tests/pull_window.rs` has `resync_over_several_pages_below_the_horizon_completes`, which fails
+its bound of 50 pulls without the field and matches the reference with it.

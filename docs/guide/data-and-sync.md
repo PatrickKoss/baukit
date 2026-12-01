@@ -100,8 +100,9 @@ write path declares.
 
 A pull runs in one transaction:
 
-1. `baukit_sync::pull::open_pull_window(&mut transaction, owner_id, after)` checks the cursor
-   against the purge horizon and returns a window with `hi`, the owner's counter at the start.
+1. `baukit_sync::pull::open_pull_window(&mut transaction, owner_id, after, pass_horizon)` checks
+   the cursor against the purge horizon and returns a window with `hi`, the owner's counter at the
+   start. `pass_horizon` is the `horizonRevision` the client sent back from its previous page.
    It takes `FOR KEY SHARE` on the counter row. Writers are not blocked, but a purge for that
    owner waits until the pull commits.
 2. Each table query filters `owner_id = $1 AND revision <= hi AND (revision, id) > cursor`,
@@ -109,6 +110,9 @@ A pull runs in one transaction:
 3. `merge_pull_page` combines the per-table pages. It ends the page at the lowest last row among
    tables that filled their limit, drops rows above it and sets `more`. When no table fills its
    limit, the cursor is `window.drained_cursor()`.
+4. Return `window.pass_horizon(&page.next)` as `horizonRevision` with the page. It is set while a
+   rebuild from zero is still below the purge horizon, and lets the next page through the
+   horizon check. Without it an owner with more than a page of old rows never finishes a rebuild.
 
 The `(revision, id)` cursor is what makes shared revisions safe. With a revision-only cursor, a
 page that ends inside a revision skips the rest of it. The `revision <= hi` filter stops a writer
@@ -239,7 +243,9 @@ cursor that regresses or does not move. Then apply the rows with
 resolves. A failed local apply then cannot skip remote changes.
 
 On a 409 `resync_required`, clear server-backed rows and write the zero cursor in one local
-transaction, keep pending writes and rejection records, and pull from zero.
+transaction, keep pending writes and rejection records, and pull from zero. Store each page's
+`horizonRevision` with its cursor, send it with the next pull, and clear it on reset. The
+`@baukit/sync-client` README section on resync passes has the rule.
 
 ### Show status
 

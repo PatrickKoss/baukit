@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-## [0.36.0] - 2026-12-01
+{% if context.backend %}- A sync pull that serves `baukit_sync::pull::open_pull_window` passes the client's `horizonRevision` as the new fourth argument and returns `window.pass_horizon(&page.next)` as `horizonRevision` with each page. The client stores that value with its cursor, sends it with the next pull and clears it on a `resync_required` reset. Without it an owner with more than one page of rows older than the purge horizon never finishes a rebuild from zero: every second page answered `resync_required`. The `baukit-sync` README has the updated `pull_page`; a `@baukit/sync-client` conformance adapter with `fullResync` needs a cursor type that carries the field.
+
+{% endif %}## [0.36.0] - 2026-12-01
 
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.
 {% endif %}{% if context.web %}- `web/Dockerfile` moves to the nginx-unprivileged 1.31.10-alpine rebuild `sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a`, which fixes the Alpine libxml2 findings, and runs `apk upgrade --no-cache libssl3 libcrypto3` as root before `USER 101`. That pulls OpenSSL 3.5.9-r2 for CVE-2026-124709, which no upstream nginx image ships yet. Copy the `FROM`, `USER root` and `RUN` lines into a forked Dockerfile.

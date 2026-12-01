@@ -44,6 +44,8 @@ const SEEDS: u64 = 8;
 /// `RowBound` in `SyncPullTrace.tla`: every row number stays below it.
 const ROW_BOUND: u128 = 512;
 const STEPS: usize = 40;
+/// `NoPass` in `SyncPull.tla`: the page returned no `horizonRevision`.
+const NO_PASS: i64 = -1;
 
 const PURGEABLE: [TombstoneTable; 2] = [
     TombstoneTable::new(
@@ -97,7 +99,16 @@ struct Machine<'a> {
     reference: BTreeMap<Uuid, i64>,
     replica: BTreeMap<Uuid, i64>,
     cursor: PullCursor,
+    pass_horizon: Option<i64>,
     next_value: i64,
+}
+
+/// A served page: rows, the cursor and pass horizon to send next, and `more`.
+struct Served {
+    rows: Vec<Row>,
+    next: PullCursor,
+    pass_horizon: Option<i64>,
+    more: bool,
 }
 
 impl<'a> Machine<'a> {
@@ -116,6 +127,7 @@ impl<'a> Machine<'a> {
             reference: BTreeMap::new(),
             replica: BTreeMap::new(),
             cursor: PullCursor::START,
+            pass_horizon: None,
             next_value: 0,
         })
     }
@@ -237,16 +249,18 @@ impl<'a> Machine<'a> {
         loop {
             let concurrent = (self.random.below(3) == 0).then(|| self.writes());
             let page = self.pull(repeatable, concurrent.as_deref()).await?;
-            let Some((rows, next, more)) = page else {
+            let Some(page) = page else {
                 self.replica.clear();
                 self.cursor = PullCursor::START;
+                self.pass_horizon = None;
                 continue;
             };
-            for row in &rows {
+            for row in &page.rows {
                 apply_row(&mut self.replica, row);
             }
-            self.cursor = next;
-            if !more && concurrent.is_none() {
+            self.cursor = page.next;
+            self.pass_horizon = page.pass_horizon;
+            if !page.more && concurrent.is_none() {
                 return Ok(());
             }
         }
@@ -258,7 +272,7 @@ impl<'a> Machine<'a> {
         &mut self,
         repeatable: bool,
         concurrent: Option<&[Write]>,
-    ) -> Result<Option<(Vec<Row>, PullCursor, bool)>, TestError> {
+    ) -> Result<Option<Served>, TestError> {
         let isolation = if repeatable { "RR" } else { "RC" };
         let mut transaction = self.pool.begin().await?;
         if repeatable {
@@ -266,19 +280,22 @@ impl<'a> Machine<'a> {
                 .execute(&mut *transaction)
                 .await?;
         }
-        let window = match open_pull_window(&mut transaction, self.owner, self.cursor).await {
-            Ok(window) => window,
-            Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { .. })) => {
-                transaction.rollback().await?;
-                trace_event!(self.sink, model: MODEL, node: "client", event: "Begin",
+        let window =
+            match open_pull_window(&mut transaction, self.owner, self.cursor, self.pass_horizon)
+                .await
+            {
+                Ok(window) => window,
+                Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { .. })) => {
+                    transaction.rollback().await?;
+                    trace_event!(self.sink, model: MODEL, node: "client", event: "Begin",
                     args: { isolation: isolation, resync: true }, state: {});
-                if let Some(writes) = concurrent {
-                    self.write(writes).await?;
+                    if let Some(writes) = concurrent {
+                        self.write(writes).await?;
+                    }
+                    return Ok(None);
                 }
-                return Ok(None);
-            }
-            Err(error) => return Err(error.into()),
-        };
+                Err(error) => return Err(error.into()),
+            };
         let hi = window.hi;
         trace_event!(self.sink, model: MODEL, node: "client", event: "Begin",
             args: { isolation: isolation, resync: false }, state: { hi: hi });
@@ -297,16 +314,24 @@ impl<'a> Machine<'a> {
         let page = merge_pull_page(&window, per_table, PAGE, |row: &Row| {
             PullCursor::after_row(row.revision, row.id)
         });
+        let pass_horizon = window.pass_horizon(&page.next);
         let cursor_rev = page.next.revision;
+        let pass = pass_horizon.unwrap_or(NO_PASS);
         if page.more {
             let cursor_row = row_number(page.next.id)?;
             trace_event!(self.sink, model: MODEL, node: "client", event: "Finish",
-                args: { drained: false }, state: { cursor_rev: cursor_rev, cursor_row: cursor_row });
+                args: { drained: false },
+                state: { cursor_rev: cursor_rev, cursor_row: cursor_row, pass: pass });
         } else {
             trace_event!(self.sink, model: MODEL, node: "client", event: "Finish",
-                args: { drained: true }, state: { cursor_rev: cursor_rev });
+                args: { drained: true }, state: { cursor_rev: cursor_rev, pass: pass });
         }
-        Ok(Some((page.rows, page.next, page.more)))
+        Ok(Some(Served {
+            rows: page.rows,
+            next: page.next,
+            pass_horizon,
+            more: page.more,
+        }))
     }
 
     async fn trace_read(&self, index: usize, row: Option<&Row>) -> Result<(), TestError> {

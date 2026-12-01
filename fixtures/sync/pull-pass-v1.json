@@ -1,0 +1,108 @@
+{
+  "description": "Pull-cursor verdicts and page pass horizons shared by baukit-sync (horizon.rs) and @baukit/sync-client (pull-pass.ts). Field names are the wire names.",
+  "cursors": [
+    {
+      "name": "cursor zero starts a pass at any horizon",
+      "cursor": 0,
+      "horizonRevision": 42,
+      "passHorizonRevision": null,
+      "verdict": "accept"
+    },
+    {
+      "name": "cursor at the horizon is incremental",
+      "cursor": 42,
+      "horizonRevision": 42,
+      "passHorizonRevision": null,
+      "verdict": "accept"
+    },
+    {
+      "name": "cursor above the horizon is incremental",
+      "cursor": 43,
+      "horizonRevision": 42,
+      "passHorizonRevision": null,
+      "verdict": "accept"
+    },
+    {
+      "name": "owner without a horizon accepts every cursor",
+      "cursor": 7,
+      "horizonRevision": 0,
+      "passHorizonRevision": null,
+      "verdict": "accept"
+    },
+    {
+      "name": "cursor below the horizon outside a pass is stale",
+      "cursor": 41,
+      "horizonRevision": 42,
+      "passHorizonRevision": null,
+      "verdict": "resync_required"
+    },
+    {
+      "name": "pass at the current horizon continues below it",
+      "cursor": 5,
+      "horizonRevision": 42,
+      "passHorizonRevision": 42,
+      "verdict": "accept"
+    },
+    {
+      "name": "pass at an older horizon restarts",
+      "cursor": 5,
+      "horizonRevision": 43,
+      "passHorizonRevision": 42,
+      "verdict": "resync_required"
+    },
+    {
+      "name": "pass horizon above the current horizon restarts",
+      "cursor": 5,
+      "horizonRevision": 42,
+      "passHorizonRevision": 43,
+      "verdict": "resync_required"
+    },
+    {
+      "name": "pass horizon does not matter at or above the horizon",
+      "cursor": 42,
+      "horizonRevision": 42,
+      "passHorizonRevision": 41,
+      "verdict": "accept"
+    },
+    {
+      "name": "negative cursor is rejected outside a pass",
+      "cursor": -1,
+      "horizonRevision": 0,
+      "passHorizonRevision": null,
+      "verdict": "negative"
+    },
+    {
+      "name": "negative cursor is rejected inside a pass",
+      "cursor": -1,
+      "horizonRevision": 42,
+      "passHorizonRevision": 42,
+      "verdict": "negative"
+    }
+  ],
+  "pages": [
+    {
+      "name": "next cursor below the horizon keeps the pass",
+      "nextRevision": 5,
+      "horizonRevision": 42,
+      "passHorizonRevision": 42
+    },
+    {
+      "name": "next cursor at the horizon ends the pass",
+      "nextRevision": 42,
+      "horizonRevision": 42,
+      "passHorizonRevision": null
+    },
+    {
+      "name": "drained cursor above the horizon ends the pass",
+      "nextRevision": 50,
+      "horizonRevision": 42,
+      "passHorizonRevision": null
+    },
+    {
+      "name": "owner without a horizon has no pass",
+      "nextRevision": 3,
+      "horizonRevision": 0,
+      "passHorizonRevision": null
+    }
+  ]
+}
