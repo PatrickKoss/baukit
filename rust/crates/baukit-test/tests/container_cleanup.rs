@@ -102,6 +102,27 @@ mod watchdog {
             .collect()
     }
 
+    /// `docker ps` of the child's containers, for a failure message.
+    fn docker_ps_of(child: &Child) -> String {
+        let output = Command::new("docker")
+            .args([
+                "ps",
+                "--all",
+                "--no-trunc",
+                "--filter",
+                &format!("label=dev.baukit.test.pid={}", child.id()),
+            ])
+            .output();
+        match output {
+            Ok(output) => format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            Err(error) => format!("docker ps failed: {error}"),
+        }
+    }
+
     impl Drop for ChildContainer {
         fn drop(&mut self) {
             if self
@@ -134,9 +155,18 @@ mod watchdog {
         }
     }
 
+    /// Logs each bounded Docker call of the start to stderr, which the parent inherits, so a
+    /// stalled start shows the call it hung in.
     fn child() -> Result<(), Box<dyn Error>> {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_target(false)
+            .with_ansi(false)
+            .init();
         tokio::runtime::Runtime::new()?.block_on(async {
+            eprintln!("watchdog child {}: starting postgres", std::process::id());
             let postgres = baukit_test::start_postgres().await?;
+            eprintln!("watchdog child {}: postgres started", std::process::id());
             println!(
                 "container-id={}",
                 postgres.container().ok_or("no container")?.id()
@@ -168,9 +198,11 @@ mod watchdog {
                 return Err(format!("child exited before starting a container: {status}").into());
             }
             if Instant::now() >= deadline {
-                return Err(
-                    format!("child started no container within {STARTUP_TIMEOUT:?}").into(),
-                );
+                return Err(format!(
+                    "child started no container within {STARTUP_TIMEOUT:?}; its containers:\n{}",
+                    docker_ps_of(child)
+                )
+                .into());
             }
         }
     }

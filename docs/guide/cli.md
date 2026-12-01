@@ -209,7 +209,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`, or `AGENTS.md` is not a symlink to `CLAUDE.md`. |
 | `observability` | A dashboard or rule from `[observability]` in `baukit-check.toml` names an unknown metric or breaks a naming rule. Without that table it prints a note and passes. |
-| `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. Without the manifest it prints a note and passes. |
+| `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. When `template_version` in `baukit.toml` equals the CLI's, it also renders the template-owned files: one missing on disk is an error, and a tracked one that differs from the render is an error. Without the manifest it prints a note and passes. |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
@@ -247,6 +247,12 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
 - `baukit check template-files --update` rewrites the hashes after a deliberate upgrade, drops
   rows whose file is gone, and adds rows for template-owned files the product holds unchanged.
   A diverged template-owned file prints `template-owned but diverged, not tracked`.
+  When the product's `template_version` equals the CLI's, it never records a hash that differs
+  from the render: a tracked file that differs, or a rendered file that is missing, keeps its old
+  row and fails with the file's name. Restore the file from the template and move product changes
+  into a hook such as `scripts/quality-gate.local.sh`. A product on an older template version keeps
+  the old behaviour: the check compares only the recorded hashes, `--update` records the files as
+  they are, and both print a note that version pins and rendered files were not checked.
 
 ## `baukit policy check`
 

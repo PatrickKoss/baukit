@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::Path,
+};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -69,10 +73,12 @@ impl Rule for TemplateFiles {
         let manifest: Manifest = toml::from_str(&source)
             .with_context(|| format!("invalid {}", manifest_path.display()))?;
         let owned = render_template_owned(context.root)?;
+        let rendered =
+            (read_manifest(context.root)?.template_version == TEMPLATE_VERSION).then_some(&owned);
         let mut findings = if context.options.update {
-            update(context.root, &manifest, &owned)?
+            update(context.root, &manifest, &owned, rendered)?
         } else {
-            check(context.root, &manifest)?
+            check(context.root, &manifest, rendered)?
         };
         findings.extend(version_pins(context.root, &manifest, &owned)?);
         Ok(findings)
@@ -93,7 +99,7 @@ fn version_pins(
             NAME,
             "baukit.toml",
             format!(
-                "template_version {expected} differs from CLI {TEMPLATE_VERSION}; version pins not checked"
+                "template_version {expected} differs from CLI {TEMPLATE_VERSION}; version pins and rendered files not checked"
             ),
         )]);
     }
@@ -114,43 +120,92 @@ fn current_hash(root: &Path, path: &str) -> Result<Option<String>> {
     }
 }
 
-fn check(root: &Path, manifest: &Manifest) -> Result<Vec<Finding>> {
+const MISSING: &str = "template-owned file is missing; restore it from the template";
+const STALE: &str = "template-owned file differs from the template render; restore it from the template and move product changes into scripts/quality-gate.local.sh";
+
+/// Compares the product's files with the recorded hashes and, when `rendered` holds the owned files
+/// rendered at the product's template version, with that render. A rendered file must exist, and a
+/// tracked one must match the render. A rendered file the manifest does not track is product-owned
+/// (`--update` leaves forks untracked), so only its absence is an error.
+fn check(
+    root: &Path,
+    manifest: &Manifest,
+    rendered: Option<&BTreeMap<String, Vec<u8>>>,
+) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
+    let mut reported = BTreeSet::new();
     for (path, expected) in &manifest.files {
         let message = match current_hash(root, path)? {
-            None => "template-owned file is missing; restore it from the template",
+            None => MISSING,
             Some(actual) if &actual != expected => {
                 "template-owned file differs from the template; move the change into scripts/quality-gate.local.sh and restore the file"
             }
             Some(_) => continue,
         };
+        reported.insert(path.as_str());
         findings.push(Finding::error(NAME, path.as_str(), message));
     }
+    for (path, contents) in rendered.into_iter().flatten() {
+        if reported.contains(path.as_str()) {
+            continue;
+        }
+        let message = match current_hash(root, path)? {
+            None => MISSING,
+            Some(actual) if manifest.files.contains_key(path) && actual != sha256_hex(contents) => {
+                STALE
+            }
+            Some(_) => continue,
+        };
+        findings.push(Finding::error(NAME, path.as_str(), message));
+    }
+    findings.sort_by_key(ToString::to_string);
     Ok(findings)
 }
 
 /// Rewrites every hash from the current file, drops entries whose file is gone, and adds the
-/// `owned` files the manifest lacks when the product holds them unchanged.
+/// `owned` files the manifest lacks when the product holds them unchanged. With `rendered`, a
+/// tracked file must match the render and a rendered file must exist: `--update` keeps the old
+/// row and reports an error instead of recording a stale or missing file.
 fn update(
     root: &Path,
     manifest: &Manifest,
     owned: &BTreeMap<String, Vec<u8>>,
+    rendered: Option<&BTreeMap<String, Vec<u8>>>,
 ) -> Result<Vec<Finding>> {
     let mut files = BTreeMap::new();
-    for path in manifest.files.keys() {
-        if let Some(hash) = current_hash(root, path)? {
-            files.insert(path.clone(), hash);
+    let mut findings = Vec::new();
+    for (path, recorded) in &manifest.files {
+        let render = rendered.and_then(|rendered| rendered.get(path));
+        match (current_hash(root, path)?, render) {
+            (None, None) => {}
+            (None, Some(_)) => {
+                files.insert(path.clone(), recorded.clone());
+                findings.push(Finding::error(NAME, path.as_str(), MISSING));
+            }
+            (Some(actual), Some(contents)) if actual != sha256_hex(contents) => {
+                files.insert(path.clone(), recorded.clone());
+                findings.push(Finding::error(
+                    NAME,
+                    path.as_str(),
+                    format!("{STALE}; --update records only the rendered content"),
+                ));
+            }
+            (Some(actual), _) => {
+                files.insert(path.clone(), actual);
+            }
         }
     }
-    let mut findings = Vec::new();
-    for (path, rendered) in owned
+    for (path, contents) in owned
         .iter()
         .filter(|(path, _)| !manifest.files.contains_key(*path))
     {
         let Some(actual) = current_hash(root, path)? else {
+            if rendered.is_some() {
+                findings.push(Finding::error(NAME, path.as_str(), MISSING));
+            }
             continue;
         };
-        if actual == sha256_hex(rendered) {
+        if actual == sha256_hex(contents) {
             files.insert(path.clone(), actual);
         } else {
             findings.push(Finding::note(
@@ -221,7 +276,7 @@ mod tests {
     }
 
     fn messages(root: &Path) -> Result<Vec<String>> {
-        Ok(check(root, &manifest(root)?)?
+        Ok(check(root, &manifest(root)?, None)?
             .iter()
             .map(ToString::to_string)
             .collect())
@@ -264,7 +319,7 @@ mod tests {
         write_product(root.path())?;
         fs::write(root.path().join("scripts/gate.sh"), "echo upgraded\n")?;
         fs::remove_file(root.path().join("scripts/openapi.sh"))?;
-        let findings = update(root.path(), &manifest(root.path())?, &BTreeMap::new())?;
+        let findings = update(root.path(), &manifest(root.path())?, &BTreeMap::new(), None)?;
         assert!(findings.is_empty());
         assert!(messages(root.path())?.is_empty());
         assert_eq!(
@@ -280,7 +335,7 @@ mod tests {
         write_product(root.path())?;
         fs::write(root.path().join("scripts/gate_locks.py"), "locks\n")?;
         let owned = owned(&[("scripts/gate_locks.py", "locks\n")]);
-        let findings = update(root.path(), &manifest(root.path())?, &owned)?;
+        let findings = update(root.path(), &manifest(root.path())?, &owned, None)?;
         assert!(findings.is_empty());
         assert_eq!(
             manifest(root.path())?.files.get("scripts/gate_locks.py"),
@@ -295,7 +350,7 @@ mod tests {
         write_product(root.path())?;
         fs::write(root.path().join("scripts/gate_locks.py"), "forked\n")?;
         let owned = owned(&[("scripts/gate_locks.py", "locks\n")]);
-        let findings = update(root.path(), &manifest(root.path())?, &owned)?;
+        let findings = update(root.path(), &manifest(root.path())?, &owned, None)?;
         assert_eq!(
             findings.iter().map(ToString::to_string).collect::<Vec<_>>(),
             vec![
@@ -326,7 +381,7 @@ mod tests {
             ("scripts/tests/test_keycloak_policy.py", "test\n"),
             ("scripts/tests/test_gate.py", "test\n"),
         ]);
-        let findings = update(root.path(), &manifest(root.path())?, &owned)?;
+        let findings = update(root.path(), &manifest(root.path())?, &owned, None)?;
         assert_eq!(
             findings.iter().map(ToString::to_string).collect::<Vec<_>>(),
             vec![
@@ -345,7 +400,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         write_product(root.path())?;
         let owned = owned(&[("scripts/gate_locks.py", "locks\n")]);
-        let findings = update(root.path(), &manifest(root.path())?, &owned)?;
+        let findings = update(root.path(), &manifest(root.path())?, &owned, None)?;
         assert!(findings.is_empty());
         assert!(
             !manifest(root.path())?
@@ -361,11 +416,132 @@ mod tests {
         write_product(root.path())?;
         fs::write(root.path().join("scripts/gate.sh"), "echo upgraded\n")?;
         let owned = owned(&[("scripts/gate.sh", "echo template\n")]);
-        let findings = update(root.path(), &manifest(root.path())?, &owned)?;
+        let findings = update(root.path(), &manifest(root.path())?, &owned, None)?;
         assert!(findings.is_empty());
         assert_eq!(
             manifest(root.path())?.files.get("scripts/gate.sh"),
             Some(&sha256_hex(b"echo upgraded\n"))
+        );
+        Ok(())
+    }
+
+    fn rendered_messages(root: &Path, rendered: &BTreeMap<String, Vec<u8>>) -> Result<Vec<String>> {
+        Ok(check(root, &manifest(root)?, Some(rendered))?
+            .iter()
+            .map(ToString::to_string)
+            .collect())
+    }
+
+    #[test]
+    fn check_reports_a_rendered_file_the_product_never_copied() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        write_product(root.path())?;
+        let rendered = owned(&[
+            ("scripts/gate.sh", "echo gate\n"),
+            ("scripts/openapi.sh", "echo openapi\n"),
+            ("scripts/gate_locks.py", "locks\n"),
+        ]);
+        assert_eq!(
+            rendered_messages(root.path(), &rendered)?,
+            vec![
+                "template-files: scripts/gate_locks.py: template-owned file is missing; restore it from the template"
+            ]
+        );
+        fs::write(root.path().join("scripts/gate_locks.py"), "locks\n")?;
+        assert!(rendered_messages(root.path(), &rendered)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn check_reports_a_tracked_file_whose_hash_was_blessed_but_differs_from_the_render()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        write_product(root.path())?;
+        let rendered = owned(&[
+            ("scripts/gate.sh", "echo gate v2\n"),
+            ("scripts/openapi.sh", "echo openapi\n"),
+        ]);
+        assert!(messages(root.path())?.is_empty());
+        assert_eq!(
+            rendered_messages(root.path(), &rendered)?,
+            vec![format!("template-files: scripts/gate.sh: {STALE}")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn check_leaves_hook_files_and_untracked_forks_to_the_product() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        write_product(root.path())?;
+        fs::write(
+            root.path().join("scripts/quality-gate.local.sh"),
+            "local_steps() { :; }\n",
+        )?;
+        fs::write(root.path().join("scripts/keycloak_policy.py"), "forked\n")?;
+        let rendered = owned(&[
+            ("scripts/gate.sh", "echo gate\n"),
+            ("scripts/openapi.sh", "echo openapi\n"),
+            ("scripts/keycloak_policy.py", "policy\n"),
+        ]);
+        assert!(rendered_messages(root.path(), &rendered)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn update_refuses_to_record_a_file_that_differs_from_the_render() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        write_product(root.path())?;
+        fs::write(root.path().join("scripts/gate.sh"), "echo forked\n")?;
+        let rendered = owned(&[
+            ("scripts/gate.sh", "echo gate\n"),
+            ("scripts/openapi.sh", "echo openapi\n"),
+        ]);
+        let findings = update(
+            root.path(),
+            &manifest(root.path())?,
+            &rendered,
+            Some(&rendered),
+        )?;
+        assert_eq!(
+            findings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            vec![format!(
+                "template-files: scripts/gate.sh: {STALE}; --update records only the rendered content"
+            )]
+        );
+        assert_eq!(
+            manifest(root.path())?.files.get("scripts/gate.sh"),
+            Some(&sha256_hex(b"echo gate\n"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn update_reports_missing_rendered_files_and_keeps_their_rows() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        write_product(root.path())?;
+        fs::remove_file(root.path().join("scripts/openapi.sh"))?;
+        let rendered = owned(&[
+            ("scripts/gate.sh", "echo gate\n"),
+            ("scripts/openapi.sh", "echo openapi\n"),
+            ("scripts/gate_locks.py", "locks\n"),
+        ]);
+        let findings = update(
+            root.path(),
+            &manifest(root.path())?,
+            &rendered,
+            Some(&rendered),
+        )?;
+        assert_eq!(
+            findings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            vec![
+                "template-files: scripts/openapi.sh: template-owned file is missing; restore it from the template",
+                "template-files: scripts/gate_locks.py: template-owned file is missing; restore it from the template",
+            ]
+        );
+        assert!(
+            manifest(root.path())?
+                .files
+                .contains_key("scripts/openapi.sh")
         );
         Ok(())
     }
@@ -393,7 +569,7 @@ mod tests {
         assert!(trimmed.remove("scripts/gate_locks.py").is_some());
         fs::write(root.join(MANIFEST_PATH), render_manifest(trimmed)?)?;
         let owned = render_template_owned(&root)?;
-        let findings = update(&root, &manifest(&root)?, &owned)?;
+        let findings = update(&root, &manifest(&root)?, &owned, Some(&owned))?;
         assert!(findings.is_empty(), "{findings:?}");
         assert_eq!(manifest(&root)?.files, full.files);
         Ok(())

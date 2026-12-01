@@ -48,7 +48,7 @@ make lockfiles
 ```
 
 `agent-docs --fix` rewrites the managed rules block in `CLAUDE.md`. `template-files --update`
-records the new hashes. `security-txt --update` sets `Expires` in every `security.txt` to 364 days
+records the new hashes, and fails on a template-owned file the re-render did not write or that still differs from the template. `security-txt --update` sets `Expires` in every `security.txt` to 364 days
 from today; re-rendering never touches those files, because the product owns them, and keeps any `Policy` or `Canonical` lines you added. A product
 created before `security.txt` existed gets the files from the re-render. Keep unrelated dependency bumps out of this change.
 
