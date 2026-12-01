@@ -20,6 +20,7 @@ mod security;
 mod security_txt;
 mod suppressions;
 mod template_files;
+mod trace_build;
 mod unused_noqa;
 mod walk;
 
@@ -127,6 +128,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(security_txt::SecurityTxt),
         Box::new(policy::Policy),
         Box::new(compliance::Compliance),
+        Box::new(trace_build::TraceBuild),
     ]
 }
 

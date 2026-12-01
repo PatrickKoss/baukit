@@ -22,6 +22,14 @@ pub const TRACE_DIR_ENV: &str = "BAUKIT_TRACE_DIR";
 pub trait TraceSink {
     fn emit(&self, record: TraceRecord) -> impl Future<Output = ()> + Send;
 
+    /// Writes an event whose `seq` the caller took from a shared source, such as
+    /// `nextval('baukit_trace_seq')` in the statement that committed it.
+    fn emit_with_seq(&self, record: TraceRecord, seq: u64) -> impl Future<Output = ()> + Send;
+
+    /// Ticks the Lamport clock for a message this process sends and returns
+    /// the timestamp to carry with it.
+    fn send_clock(&self) -> impl Future<Output = u64> + Send;
+
     /// Merges a Lamport timestamp received from another process.
     fn observe_clock(&self, remote: u64) -> impl Future<Output = ()> + Send;
 
@@ -32,6 +40,14 @@ pub trait TraceSink {
 impl<T: TraceSink + Sync> TraceSink for &T {
     fn emit(&self, record: TraceRecord) -> impl Future<Output = ()> + Send {
         (**self).emit(record)
+    }
+
+    fn emit_with_seq(&self, record: TraceRecord, seq: u64) -> impl Future<Output = ()> + Send {
+        (**self).emit_with_seq(record, seq)
+    }
+
+    fn send_clock(&self) -> impl Future<Output = u64> + Send {
+        (**self).send_clock()
     }
 
     fn observe_clock(&self, remote: u64) -> impl Future<Output = ()> + Send {
@@ -85,6 +101,12 @@ pub struct NoopTraceSink;
 impl TraceSink for NoopTraceSink {
     async fn emit(&self, _record: TraceRecord) {}
 
+    async fn emit_with_seq(&self, _record: TraceRecord, _seq: u64) {}
+
+    async fn send_clock(&self) -> u64 {
+        0
+    }
+
     async fn observe_clock(&self, _remote: u64) {}
 
     async fn finish(&self) -> Result<(), TraceError> {
@@ -94,6 +116,11 @@ impl TraceSink for NoopTraceSink {
 
 /// Writes one NDJSON file per model under a directory. Writes are small and
 /// synchronous; the sink is meant for tests, never for production code paths.
+///
+/// `emit` numbers a file's lines 1, 2, 3 until the first `emit_with_seq`.
+/// After that, a local event repeats the last shared `seq` written to the
+/// file, so a merge that sorts by `(seq, clock)` keeps it right after the
+/// database event this process saw last.
 #[derive(Debug)]
 pub struct NdjsonFileSink {
     dir: PathBuf,
@@ -112,6 +139,17 @@ struct FileSinkState {
 struct OpenTrace {
     file: File,
     seq: SeqCounter,
+    /// The last caller-supplied `seq` written to this file.
+    shared: Option<u64>,
+}
+
+/// Where a line's `seq` comes from.
+#[derive(Clone, Copy, Debug)]
+enum SeqSource {
+    /// Local event: the file's counter, or the last shared `seq` once one was written.
+    Local,
+    /// Taken by the caller from a source all processes share.
+    Shared(u64),
 }
 
 impl NdjsonFileSink {
@@ -128,7 +166,12 @@ impl NdjsonFileSink {
         self.state.lock().map_err(|_| TraceError::Poisoned)
     }
 
-    fn write(&self, state: &mut FileSinkState, record: &TraceRecord) -> Result<(), TraceError> {
+    fn write(
+        &self,
+        state: &mut FileSinkState,
+        record: &TraceRecord,
+        source: SeqSource,
+    ) -> Result<(), TraceError> {
         if !is_name(&record.model) {
             return Err(TraceError::InvalidName {
                 field: "model",
@@ -141,9 +184,17 @@ impl NdjsonFileSink {
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(OpenTrace {
                 file: create(&self.run.file_path(&self.dir, &record.model))?,
                 seq: SeqCounter::new(),
+                shared: None,
             }),
         };
-        let seq = trace.seq.next_seq()?;
+        let seq = match (source, trace.shared) {
+            (SeqSource::Shared(seq), _) => {
+                trace.shared = Some(seq);
+                seq
+            }
+            (SeqSource::Local, Some(last)) => last,
+            (SeqSource::Local, None) => trace.seq.next_seq()?,
+        };
         let mut line = encode_line(seq, clock, record)?;
         line.push('\n');
         trace
@@ -173,14 +224,36 @@ fn io_error(path: &Path, source: std::io::Error) -> TraceError {
     }
 }
 
-impl TraceSink for NdjsonFileSink {
-    async fn emit(&self, record: TraceRecord) {
+impl NdjsonFileSink {
+    fn emit_from(&self, record: &TraceRecord, source: SeqSource) {
         let Ok(mut state) = self.lock() else { return };
         if state.error.is_some() {
             return;
         }
-        if let Err(error) = self.write(&mut state, &record) {
+        if let Err(error) = self.write(&mut state, record, source) {
             Self::record_error(&mut state, error);
+        }
+    }
+}
+
+impl TraceSink for NdjsonFileSink {
+    async fn emit(&self, record: TraceRecord) {
+        self.emit_from(&record, SeqSource::Local);
+    }
+
+    async fn emit_with_seq(&self, record: TraceRecord, seq: u64) {
+        self.emit_from(&record, SeqSource::Shared(seq));
+    }
+
+    async fn send_clock(&self) -> u64 {
+        let Ok(mut state) = self.lock() else { return 0 };
+        match state.clock.tick() {
+            Ok(time) => time,
+            Err(error) => {
+                let time = state.clock.now();
+                Self::record_error(&mut state, error);
+                time
+            }
         }
     }
 
@@ -232,6 +305,20 @@ impl TraceSink for SelectedTraceSink {
         match self {
             Self::Noop(sink) => sink.emit(record).await,
             Self::File(sink) => sink.emit(record).await,
+        }
+    }
+
+    async fn emit_with_seq(&self, record: TraceRecord, seq: u64) {
+        match self {
+            Self::Noop(sink) => sink.emit_with_seq(record, seq).await,
+            Self::File(sink) => sink.emit_with_seq(record, seq).await,
+        }
+    }
+
+    async fn send_clock(&self) -> u64 {
+        match self {
+            Self::Noop(sink) => sink.send_clock().await,
+            Self::File(sink) => sink.send_clock().await,
         }
     }
 

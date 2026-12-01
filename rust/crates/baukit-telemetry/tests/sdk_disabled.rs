@@ -11,7 +11,7 @@ fn identity() -> ServiceIdentity {
         ProcessKind::Api,
         "1.4.2",
         "a1b2c3d",
-        DeploymentEnvironment::Production,
+        DeploymentEnvironment::Testing,
     )
 }
 
@@ -34,7 +34,7 @@ fn disabled_sdk_skips_the_trace_pipeline_but_keeps_logs_and_metrics() {
         return;
     }
 
-    // Production normally requires an OTLP endpoint. Successful initialization
+    // A deployed environment normally requires an OTLP endpoint. Successful initialization
     // without one proves the environment-controlled disabled path did not try
     // to build an exporter.
     let telemetry = TelemetryBuilder::new(identity())

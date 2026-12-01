@@ -1,7 +1,7 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
 use baukit_config::{BaukitConfig, Environment};
-use baukit_jobs::{JobHandler, PostgresJobStore, WorkerRunner};
+use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
     ListenerKind, ProcessKind, RestartPolicy, ServiceInfo, ShutdownToken, TaskSupervisor,
@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 
 use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::config_loader;
+use {{ context.app_crate }}_bin::job_trace;
 use {{ context.app_crate }}_bin::mount_requeue_route;
 use {{ context.app_crate }}_bin::worker_drain_budget;
 use {{ context.app_crate }}_bin::worker_operations_router;
@@ -57,7 +58,8 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     worker_database.statement_timeout = job_timeout;
     let pool = baukit_ops::connect_with_backoff(&worker_database, config.startup.budget).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
-    let (runner, job_types) = build_runner(&config, &pool){% if context.platform or context.auth_enabled %}.await{% endif %}?;
+    let trace = job_trace("worker")?;
+    let (runner, job_types) = build_runner(&config, &pool, &trace){% if context.platform or context.auth_enabled %}.await{% endif %}?;
 
     let shutdown = ShutdownToken::with_budget(worker_drain_budget(
         config.shutdown.drain_timeout,
@@ -76,7 +78,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     )?;
     let operations = mount_requeue_route(
         operations,
-        Arc::new(job_store(&pool)),
+        Arc::new(job_store(&pool, &trace)),
         job_types,
         config.product.worker.admin_token.as_ref(),
     )?;
@@ -119,6 +121,7 @@ fn init_telemetry(
 {% if context.platform or context.auth_enabled %}async {% endif %}fn build_runner(
     config: &BaukitConfig<ProductConfig>,
     pool: &PgPool,
+    trace: &JobTrace,
 ) -> Result<(AppWorkerRunner, &'static [&'static str]), Box<dyn Error>> {
 {% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
     handler.enqueue_initial(jiff::Timestamp::now()).await?;
@@ -126,7 +129,7 @@ fn init_telemetry(
 {% else %}    let handler = Arc::new(DemoJobHandler::new());
 {% endif %}    let job_types = handler.job_types();
     let runner = WorkerRunner::new(
-        Arc::new(job_store(pool)),
+        Arc::new(job_store(pool, trace)),
         handler,
         config.product.worker.worker_config(),
     )?{% if context.platform or context.auth_enabled %}
@@ -134,10 +137,11 @@ fn init_telemetry(
     Ok((runner, job_types))
 }
 
-fn job_store(pool: &PgPool) -> PostgresJobStore {
+fn job_store(pool: &PgPool, trace: &JobTrace) -> PostgresJobStore {
 {% if context.auth_enabled %}    PostgresJobStore::new(pool.clone())
+        .with_trace(trace)
         .retain_failed_kinds(&[baukit_erasure::IDENTITY_DELETE_JOB_TYPE])
-{% else %}    PostgresJobStore::new(pool.clone())
+{% else %}    PostgresJobStore::new(pool.clone()).with_trace(trace)
 {% endif %}}
 
 async fn supervise(

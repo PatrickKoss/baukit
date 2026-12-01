@@ -11,7 +11,8 @@
 //! [`POSTGRES_MIGRATION_0002_SQL`], [`POSTGRES_MIGRATION_0003_SQL`],
 //! [`POSTGRES_MIGRATION_0004_SQL`], [`POSTGRES_MIGRATION_0005_SQL`],
 //! [`POSTGRES_MIGRATION_0006_SQL`], [`POSTGRES_MIGRATION_0007_SQL`],
-//! [`POSTGRES_MIGRATION_0008_SQL`], and [`POSTGRES_MIGRATION_0009_SQL`] into their own ordered SQLx migrations.
+//! [`POSTGRES_MIGRATION_0008_SQL`], [`POSTGRES_MIGRATION_0009_SQL`], and
+//! [`POSTGRES_MIGRATION_0010_SQL`] into their own ordered SQLx migrations.
 //! The crate never runs migrations at process startup. Use
 //! [`PostgresJobStore::enqueue_in_transaction`] when a domain write and its
 //! job need to commit atomically. Likewise, a handler which writes PostgreSQL can
@@ -72,8 +73,8 @@ pub use runner::{JobCancellation, JobHandler, StoreHealth, WorkerConfig, WorkerR
 #[doc(hidden)]
 pub use store::CLAIM_CANDIDATE_SQL;
 pub use store::{
-    JOB_ENQUEUED_CHANNEL, JobStore, MAX_REQUEUE_BATCH_SIZE, MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE,
-    PostgresJobStore, spawn_enqueue_listener,
+    JOB_ENQUEUED_CHANNEL, JobStore, JobTrace, MAX_REQUEUE_BATCH_SIZE,
+    MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE, PostgresJobStore, spawn_enqueue_listener,
 };
 pub use wakeup::JobWakeup;
 
@@ -148,6 +149,14 @@ pub const POSTGRES_MIGRATION_0008_SQL: &str =
 /// writes the column and every claim reads it.
 pub const POSTGRES_MIGRATION_0009_SQL: &str =
     include_str!("../migrations/0009_baukit_jobs_trace_context.sql");
+
+/// Creates `baukit_trace_seq`, the sequence a `trace-validation` build numbers
+/// its JobLease trace events with.
+///
+/// Apply this SQL as a new product-owned migration after
+/// [`POSTGRES_MIGRATION_0009_SQL`]. Builds without the feature never use it.
+pub const POSTGRES_MIGRATION_0010_SQL: &str =
+    include_str!("../migrations/0010_baukit_jobs_trace_seq.sql");
 
 // Compiles the README's examples so they cannot drift from the API.
 #[doc = include_str!("../README.md")]

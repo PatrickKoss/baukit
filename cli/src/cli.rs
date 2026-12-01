@@ -50,6 +50,28 @@ pub enum Commands {
         #[command(subcommand)]
         command: ComplianceCommand,
     },
+    /// Work with the TLA+ models in models/.
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ModelsCommand {
+    /// Merge the trace files of every process, split them per model and entity, and check each part
+    /// with models/trace-check.sh; exits 1 on the first rejected file.
+    Trace {
+        /// Directory the processes wrote their NDJSON trace files into (BAUKIT_TRACE_DIR).
+        #[arg(long)]
+        collect: PathBuf,
+        /// The models/ directory with the trace specs and trace-check.sh.
+        #[arg(long, default_value = "models")]
+        models: PathBuf,
+        /// Where the split files go; emptied first. Default: <collect>.split next to it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

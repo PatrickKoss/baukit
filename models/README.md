@@ -106,8 +106,11 @@ One JSON object per line, keys in this order, no whitespace:
 {"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w1/s2","event":"Claim","args":{"attempt":2,"worker":"w1"},"state":{"attempt":2,"locked_by":"w1","status":"running"}}
 ```
 
-`seq` counts lines in the file from 1, `clock` is a Lamport clock, `node` names the emitter. Cross-process
-traces add a `vc` object (node to integer). Keys inside `args` and `state` are sorted. Values are strings,
+`seq` orders the line, `clock` is a Lamport clock, `node` names the emitter. In a single-process trace
+`seq` counts lines from 1. An event that commits in PostgreSQL takes its `seq` from
+`nextval('baukit_trace_seq')` in the statement that writes the row, so events from several processes
+merge in commit order; a local event after it repeats that `seq` and follows it by `clock`. Cross-process
+traces may add a `vc` object (node to integer). Keys inside `args` and `state` are sorted. Values are strings,
 integers, booleans, arrays and objects; there is no null and no float, and an absent value is an absent
 key. A `state` key the line omits leaves that model variable unconstrained.
 
@@ -138,7 +141,9 @@ checked against the model the directory is named after, so `sh models/trace-chec
 with `--features trace-validation -- --include-ignored` and `BAUKIT_TRACE_DIR` set to a scratch
 directory, checks every fresh trace, then checks the golden traces. The tests start PostgreSQL through
 Testcontainers, so the step needs Docker. `trace_tests` in `scripts/ci-gate.sh` lists the pairs as
-`<crate>:<test>`; today that is P-10 (`baukit-jobs:postgres_state_machine`) for JobLease. A change under
+`<crate>:<test>`; today that is P-10 (`baukit-jobs:postgres_state_machine`) and the two-worker merge
+(`baukit-jobs:postgres_trace_two_workers`) for JobLease. The second writes its merged trace, which must be
+accepted, and a copy with one claim moved after the job's next event, which must be rejected. A change under
 `models/`, `rust/crates/`, the template OpenAPI documents or `scripts/trace_to_tla.py` selects the step.
 
 A model of one entity can still check a trace that mixes many. When `<Name>/<Name>Trace.project` names an
@@ -146,6 +151,20 @@ A model of one entity can still check a trace that mixes many. When `<Name>/<Nam
 (`scripts/trace_to_tla.py --project`), checks every part as a trace of its own, and reports the part
 that fails first at its line in the whole trace. The model's README must say why the split is sound;
 see `JobLease/README.md`.
+
+### Collecting traces from several processes
+
+`baukit models trace --collect <dir>` reads every `*.ndjson` file under `<dir>`, at any depth, and
+merges each model's lines. They sort by `seq`, then `clock`, then `node`, then file and line number.
+Database events have unique `seq` values, so the first key alone orders them. A local event shares the
+`seq` of the last database event its process wrote and sorts after it by `clock`. Two lines that still
+tie come from different processes and are concurrent, so `node` and file position only make the order
+repeatable. The command then splits each model by the `args` key its `<Name>Trace.project` names
+(`job` for JobLease) into `<out>/<Name>/<value>.ndjson`, with `all.ndjson` for a model without that file.
+`--out` defaults to `<dir>.split` and is emptied first. Last it runs `models/trace-check.sh` on the
+parts (`--models` points at another `models/` directory) and exits 1 on the first rejected file in path
+order, printing its `FAIL` line, the offending line and its event. A missing directory or a line
+without `seq`, `clock`, `node`, `model` or `args` exits 2.
 
 ## Pairing with code
 

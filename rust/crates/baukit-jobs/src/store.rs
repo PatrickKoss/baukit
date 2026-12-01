@@ -26,6 +26,7 @@ use enqueue::{enqueue_deduplicated_on, enqueue_on};
 pub use listener::{JOB_ENQUEUED_CHANNEL, spawn_enqueue_listener};
 pub use requeue::MAX_REQUEUE_BATCH_SIZE;
 use requeue::{requeue_failed_on, validate_requeue};
+pub use trace::JobTrace;
 use trace::{LeaseWrite, Tracer, lease_state_columns};
 
 /// The claim's candidate query, exposed so tests can `EXPLAIN` it.
@@ -214,7 +215,16 @@ impl PostgresJobStore {
     #[cfg(feature = "trace-validation")]
     #[must_use]
     pub fn with_trace_sink(mut self, sink: baukit_trace::SelectedTraceSink) -> Self {
-        self.tracer = Tracer::new(sink);
+        self.tracer = Tracer::shared(std::sync::Arc::new(sink));
+        self
+    }
+
+    /// Emits to the process's [`JobTrace`]. Every store of one process should
+    /// share one, so they write one file. Without the `trace-validation`
+    /// feature this changes nothing.
+    #[must_use]
+    pub fn with_trace(mut self, trace: &JobTrace) -> Self {
+        self.tracer = trace.tracer();
         self
     }
 
@@ -252,6 +262,12 @@ impl PostgresJobStore {
     /// Use this with a domain mutation to implement the transactional outbox
     /// pattern. The transaction remains owned by the caller.
     ///
+    /// A traced store writes the `Enqueue` event before the caller commits.
+    /// Its `seq` still sorts below every claim, because no worker can claim the
+    /// row before the commit and a claim takes its `seq` after that. A rolled
+    /// back transaction leaves an `Enqueue` with no later event, which the
+    /// JobLease model accepts.
+    ///
     /// # Errors
     ///
     /// [`StoreError::InvalidInput`] when the job fails validation or `max_attempts` exceeds
@@ -263,7 +279,12 @@ impl PostgresJobStore {
         job: NewJob,
     ) -> Result<EnqueueOutcome, StoreError> {
         validate_new_job(&job)?;
-        enqueue_on(transaction, job).await
+        let job = self.tracer.stamp_clock(job).await;
+        let (outcome, seq) = enqueue_on(transaction, job).await?;
+        if let Some(seq) = seq {
+            self.tracer.enqueue(&outcome.job, seq).await?;
+        }
+        Ok(outcome)
     }
 
     /// Enqueues or returns the pending or running job with the same type and key.
@@ -574,11 +595,12 @@ impl JobStore for PostgresJobStore {
         let tracer = self.tracer.clone();
         owned_operation(async move {
             validate_new_job(&job)?;
+            let job = tracer.stamp_clock(job).await;
             let mut transaction = pool.begin().await.map_err(StoreError::database)?;
-            let outcome = enqueue_on(&mut transaction, job).await?;
+            let (outcome, seq) = enqueue_on(&mut transaction, job).await?;
             transaction.commit().await.map_err(StoreError::database)?;
-            if outcome.created {
-                tracer.enqueue(&outcome.job).await;
+            if let Some(seq) = seq {
+                tracer.enqueue(&outcome.job, seq).await?;
             }
             Ok(outcome)
         })
@@ -610,10 +632,11 @@ impl JobStore for PostgresJobStore {
             let outcome = claim_on(&mut transaction, &request).await?;
             transaction.commit().await.map_err(StoreError::database)?;
             tracer.sweeps(&worker_id, &outcome.swept).await?;
-            if let Some(job) = &outcome.claimed {
-                tracer.claim(job, &worker_id, now).await;
-            }
-            Ok(outcome.claimed)
+            let Some((job, seq)) = outcome.claimed else {
+                return Ok(None);
+            };
+            tracer.claim(&job, seq, &worker_id, now).await?;
+            Ok(Some(job))
         })
     }
 
@@ -632,7 +655,7 @@ impl JobStore for PostgresJobStore {
         )
         .await?;
         self.tracer
-            .lease_write(LeaseWrite::Complete, lease, row.as_ref())
+            .lease_write(&self.pool, LeaseWrite::Complete, lease, row.as_ref())
             .await?;
         Ok(row.is_some())
     }
@@ -661,7 +684,9 @@ impl JobStore for PostgresJobStore {
         .fetch_optional(&self.pool)
         .await
         .map_err(StoreError::database)?;
-        self.tracer.failure(lease, retryable, row.as_ref()).await?;
+        self.tracer
+            .failure(&self.pool, lease, retryable, row.as_ref())
+            .await?;
         row.map(|row| match row.try_get::<String, _>("status")?.as_str() {
             "pending" => Ok(FailureDisposition::Retry),
             "failed" => Ok(FailureDisposition::Failed),
@@ -710,7 +735,7 @@ impl JobStore for PostgresJobStore {
         )
         .await?;
         self.tracer
-            .lease_write(LeaseWrite::Cancel, lease, row.as_ref())
+            .lease_write(&self.pool, LeaseWrite::Cancel, lease, row.as_ref())
             .await?;
         Ok(row.is_some())
     }

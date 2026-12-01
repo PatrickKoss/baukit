@@ -33,6 +33,7 @@ use {{ context.app_crate }}_bin::ProductConfig;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::config_loader;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
+{% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
 {% endif %}use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
@@ -124,8 +125,10 @@ impl Backend {
                 ..WorkerConfig::default()
             },
         )?;
-        let item_service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
-        let users = UserService::new(Arc::new(PostgresUserRepository::new(
+{% if context.worker %}        let items = PostgresItemRepository::new(pool.clone()).with_job_trace(job_trace("api")?);
+        let item_service = ItemService::new(Arc::new(items));
+{% else %}        let item_service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
+{% endif %}        let users = UserService::new(Arc::new(PostgresUserRepository::new(
             pool.clone(),
             erasure_service.store().clone(),
         )));
@@ -157,8 +160,10 @@ impl Backend {
         let (pool, pool_metrics) = connect_pool(config)
             .await?
             .ok_or("platform backend requires database configuration")?;
-        let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
-        Ok(Self {
+{% if context.worker %}        let items = PostgresItemRepository::new(pool.clone()).with_job_trace(job_trace("api")?);
+        let repository = Arc::new(items);
+{% else %}        let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
+{% endif %}        Ok(Self {
             api: ApiDependencies {
                 item_service: ItemService::new(repository),
                 pool,
@@ -168,9 +173,10 @@ impl Backend {
         })
     }
 {% else %}    async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
-        let (repository, pool_metrics) = match connect_pool(config).await? {
+{% if context.worker %}        let trace = job_trace("api")?;
+{% endif %}        let (repository, pool_metrics) = match connect_pool(config).await? {
             Some((pool, pool_metrics)) => (
-                ItemStore::Postgres(PostgresItemRepository::new(pool)),
+                ItemStore::Postgres(PostgresItemRepository::new(pool){% if context.worker %}.with_job_trace(trace){% endif %}),
                 Some(pool_metrics),
             ),
             None => {

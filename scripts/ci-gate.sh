@@ -287,7 +287,7 @@ step_models() {
 }
 # Paired tests write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh
 # checks them against models/<Model>, then checks the golden traces.
-trace_tests="baukit-jobs:postgres_state_machine"
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers"
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
