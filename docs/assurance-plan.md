@@ -488,7 +488,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] CP-3 release SBOM and VEX
 - [x] CP-5 `SECURITY.md`, `security.txt`, incident runbook
 - [x] release 0.35.0: full gate, PR #49, hosted CI, tag; npm and GitHub release published, crates.io failed
-- [ ] release 0.35.1: crates.io publish fix (consumer-recipe manifest), full gate, PR, tag, publish
+- [x] release 0.35.1: crates.io publish fix (consumer-recipe manifest), full gate, PR #50, tag, publish
 
 ### 0.36.0
 
@@ -677,6 +677,14 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   Keycloak 26.8.2 (newest push on quay.io) and pion/dtls in k3s v1.37.2+k3s1, which only the
   disabled spegel registry uses; 315d5672 adds dated entries. The rerun then failed osv on
   GHSA-qxr8-q827-836c (glob 14.0.2 and 14.0.4); the glob overrides now pin 14.0.7.
+- Hosted CI on 4d14c2c4 failed osv on GHSA-ghv9-86vm-4v8m (cross-spawn 7.0.6); c6e32069 resolves
+  7.1.2 in the TypeScript workspace and both Expo examples. The full gate passed on c6e32069 in
+  1645 s. Hosted CI failed mise downloads in six fixture jobs over three attempts: the same ast-grep
+  asset gave three different wrong hashes, and one Trivy cosign bundle failed to parse while ten other
+  runners verified it. The Expo Android job hit a Maven Central 429. Reruns passed, and PR #50 merged
+  as 66f1067e. `baukit-trace` had never been on crates.io, and a trusted publisher can only be added
+  to an existing crate, so the owner published it by hand and added the publisher. Tag v0.35.1 then
+  published the other 22 crates, all 27 npm packages and the GitHub release.
 
 ## Sources
 
