@@ -17,9 +17,11 @@ const EVENT_CALL: &str = "IsEvent(\"";
 /// An emitter is a `.rs` file that calls `trace_event!` and holds the string literal `"<Name>"`.
 /// An event name is emitted when its literal sits in one of those files, which also covers a
 /// `trace_event!` whose `event:` comes from a helper in the same file. The trace test is a file
-/// under `tests/` of an emitter's crate that creates a `TraceRun`. A renamed event in code then
+/// of an emitter's crate that creates a `TraceRun` and sits under `tests/` or holds a test fn. A renamed event in code then
 /// fails here before TLC runs.
 pub struct ModelTraces;
+
+const TEST_ATTRIBUTES: [&str; 2] = ["#[test]", "#[tokio::test]"];
 
 impl Rule for ModelTraces {
     fn name(&self) -> &'static str {
@@ -83,9 +85,7 @@ fn rust_sources(root: &Path) -> Result<Vec<RustSource>> {
             continue;
         };
         let crate_dir = crate_dir(root, &path);
-        let in_tests = crate_dir
-            .as_ref()
-            .is_some_and(|dir| path.starts_with(dir.join("tests")));
+        let in_tests = is_test_file(&path, crate_dir.as_deref(), &text);
         sources.push(RustSource {
             path: relative(root, &path),
             crate_dir,
@@ -94,6 +94,14 @@ fn rust_sources(root: &Path) -> Result<Vec<RustSource>> {
         });
     }
     Ok(sources)
+}
+
+/// A file under the crate's `tests/`, or one that holds a test fn.
+fn is_test_file(path: &Path, crate_dir: Option<&Path>, text: &str) -> bool {
+    TEST_ATTRIBUTES
+        .iter()
+        .any(|attribute| text.contains(attribute))
+        || crate_dir.is_some_and(|dir| path.starts_with(dir.join("tests")))
 }
 
 /// The nearest directory above `path`, inside `root`, that holds a `Cargo.toml`.
@@ -139,7 +147,7 @@ fn check_model(model: &str, shown: &str, spec: &str, sources: &[RustSource]) -> 
             NAME,
             shown,
             format!(
-                "no test writes traces for {model}: no file under tests/ of the crate of {} creates a TraceRun",
+                "no test writes traces for {model}: no test file of the crate of {} creates a TraceRun",
                 names.join(", ")
             ),
         ));
@@ -181,7 +189,25 @@ fn spec_events(spec: &str) -> Vec<(usize, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::spec_events;
+    use std::path::Path;
+
+    use super::{is_test_file, spec_events};
+
+    #[test]
+    fn test_files_sit_under_tests_or_hold_a_test_fn() {
+        let krate = Some(Path::new("crate"));
+        assert!(is_test_file(Path::new("crate/tests/a.rs"), krate, ""));
+        assert!(is_test_file(
+            Path::new("crate/src/trace_tests.rs"),
+            krate,
+            "#[tokio::test]\nasync fn t() {}"
+        ));
+        assert!(!is_test_file(
+            Path::new("crate/src/lib.rs"),
+            krate,
+            "fn main() {}"
+        ));
+    }
 
     #[test]
     fn events_come_from_is_event_calls_outside_comments() {
