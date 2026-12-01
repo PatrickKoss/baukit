@@ -20,6 +20,9 @@ default = ["tokio-metrics"]
 tokio-metrics = []
 # Exposes `testing::TraceCapture`, an in-memory span and log capture for tests.
 test-support = ["opentelemetry_sdk/testing"]
+# Marks a build that writes TLA+ trace files. `init` then refuses the staging
+# and production deployment environments. Turned on by baukit-jobs/trace-validation.
+trace-validation = []
 
 [dependencies]
 baukit-core.workspace = true

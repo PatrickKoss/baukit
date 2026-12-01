@@ -166,6 +166,28 @@ fn prometheus_builder() -> PrometheusBuilder {
         })
 }
 
+/// Whether this build has the `trace-validation` feature on.
+pub const TRACE_VALIDATION_BUILD: bool = cfg!(feature = "trace-validation");
+
+/// Fails for a trace-validation build in `staging` or `production`. Trace
+/// files hold job ids and worker ids and grow without bound, so such a build
+/// runs only locally or in a testing environment.
+///
+/// # Errors
+/// [`TelemetryError::TraceValidationInRelease`] when `trace_build` is set and
+/// `environment` is staging or production.
+pub const fn refuse_trace_build_in_release(
+    trace_build: bool,
+    environment: DeploymentEnvironment,
+) -> Result<(), TelemetryError> {
+    match (trace_build, environment) {
+        (true, DeploymentEnvironment::Staging | DeploymentEnvironment::Production) => {
+            Err(TelemetryError::TraceValidationInRelease { environment })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Errors returned while initializing or shutting down telemetry.
 #[derive(Debug, thiserror::Error)]
 pub enum TelemetryError {
@@ -176,6 +198,14 @@ pub enum TelemetryError {
     #[error("{OTLP_ENDPOINT_ENV} must be set for the {environment} deployment environment")]
     MissingOtlpEndpoint {
         /// The deployed environment requiring an exporter.
+        environment: DeploymentEnvironment,
+    },
+    /// A build with trace validation on started in a release environment.
+    #[error(
+        "this build writes TLA+ trace files and must not run in the {environment} deployment environment"
+    )]
+    TraceValidationInRelease {
+        /// The release environment the process was started in.
         environment: DeploymentEnvironment,
     },
     /// The OTLP span exporter could not be constructed.
@@ -319,6 +349,7 @@ impl TelemetryBuilder {
     }
 
     fn try_init(self) -> Result<Telemetry, TelemetryError> {
+        refuse_trace_build_in_release(TRACE_VALIDATION_BUILD, self.identity.environment())?;
         if tracing::dispatcher::has_been_set() {
             return Err(TelemetryError::TracingAlreadyInitialized);
         }
