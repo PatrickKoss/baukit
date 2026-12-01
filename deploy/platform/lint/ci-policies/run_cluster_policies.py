@@ -64,6 +64,16 @@ LISTED_ROUTE_KINDS = {
     "IngressRouteTCP": ("traefik.io/v1alpha1", "ingressroutetcps.traefik.io"),
 }
 TRAEFIK_ROUTE_KINDS = frozenset({"IngressRoute", "IngressRouteTCP"})
+# Kinds the reliability policies list next to a workload (KY-3): its HPA, PDB and Services, and
+# the workloads a PDB selects. Every rendered object of these kinds goes into the context with its
+# namespace, plus an empty stand-in for a kind no render has, so a list never errors.
+SIBLING_KINDS = {
+    "Deployment": "apps/v1",
+    "StatefulSet": "apps/v1",
+    "HorizontalPodAutoscaler": "autoscaling/v2",
+    "PodDisruptionBudget": "policy/v1",
+    "Service": "v1",
+}
 TENANT_LABEL = "baukit.dev/tenant"
 ALLOWLIST = ("kyverno", "baukit-registry-allowlist")
 POLICY_KINDS = {
@@ -363,7 +373,7 @@ def collect_inputs(
     routes = unique(
         obj for universe in universes for obj in universe.objects if obj.get("kind") in ROUTE_KINDS
     )
-    context = allowlist + route_context(routes, crds, namespaces)
+    context = allowlist + route_context(routes, crds, namespaces) + sibling_context(universes)
     if not policies:
         raise StageError(f"{rendered}: no rendered in-cluster Kyverno policy")
     if not allowlist:
@@ -406,6 +416,26 @@ def route_context(
         if kind not in present and (crd is None or crd in known)
     ]
     return routes + listed + stand_ins
+
+
+def sibling_context(universes: list[Universe]) -> list[dict]:
+    siblings = unique(
+        obj
+        for universe in universes
+        for obj in universe.objects
+        if obj.get("kind") in SIBLING_KINDS and namespace_of(obj)
+    )
+    present = {obj.get("kind") for obj in siblings}
+    stand_ins = [
+        {
+            "apiVersion": api_version,
+            "kind": kind,
+            "metadata": {"name": "empty-list", "namespace": ""},
+        }
+        for kind, api_version in SIBLING_KINDS.items()
+        if kind not in present
+    ]
+    return siblings + stand_ins
 
 
 def is_tenant(labels: dict[str, str]) -> bool:
