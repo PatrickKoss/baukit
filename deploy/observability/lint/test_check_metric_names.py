@@ -37,19 +37,33 @@ class ProductObservability:
         (self.root / "dashboards").mkdir(parents=True)
         (self.root / "alerts").mkdir()
         self.allowlist = root / "product-metrics.txt"
+        self.runbooks = root / "runbooks"
+        self.runbooks.mkdir()
+        (self.runbooks / "product-stalled.md").write_text("# ProductStalled\n", encoding="utf-8")
 
     def write_dashboard(self, *expressions: str) -> None:
         (self.root / "dashboards" / "product.json").write_text(
             dashboard(*expressions), encoding="utf-8"
         )
 
-    def write_alert(self, expression: str) -> None:
-        (self.root / "alerts" / "product.rules.yml").write_text(
+    def write_alert(
+        self,
+        expression: str,
+        runbook: str | None = "RUNBOOK_BASE_URL/product-stalled",
+        directory: str = "alerts",
+    ) -> None:
+        annotations = (
+            "" if runbook is None else f"        annotations:\n          runbook_url: {runbook}\n"
+        )
+        (self.root / directory).mkdir(exist_ok=True)
+        (self.root / directory / "product.rules.yml").write_text(
             "groups:\n"
             "  - name: product\n"
             "    rules:\n"
+            "      - record: product:orders:rate5m\n"
+            "        expr: up\n"
             "      - alert: ProductStalled\n"
-            f"        expr: {expression}\n",
+            f"        expr: {expression}\n{annotations}",
             encoding="utf-8",
         )
 
@@ -62,6 +76,8 @@ class ProductObservability:
             str(self.root),
             "--allowlist",
             str(self.allowlist),
+            "--runbooks",
+            str(self.runbooks),
             *extra,
         )
 
@@ -76,6 +92,35 @@ class BaukitInvocationTests(unittest.TestCase):
             r"^Observability metric-name lint passed: 1 dashboard\(s\), "
             r"\d+ rule file\(s\), \d+ local recording rule\(s\)\.\n$",
         )
+
+    def test_platform_pack_alerts_resolve_to_platform_runbooks(self) -> None:
+        platform = linter.ROOT / "deploy" / "observability-platform"
+        status, _, stderr = run(
+            "--observability-root",
+            str(platform),
+            "--allowlist",
+            str(platform / "metrics.txt"),
+            "--no-catalog",
+        )
+
+        self.assertEqual(status, 0, stderr)
+
+    def test_every_baukit_alert_names_a_runbook_file(self) -> None:
+        for root, runbooks in linter.DEFAULT_RUNBOOKS.items():
+            paths = linter.rule_paths(
+                root, (), linter.RULE_DIRECTORIES + linter.RUNBOOK_ONLY_DIRECTORIES
+            )
+            alerts = [
+                alert
+                for path in paths
+                for alert in linter.alert_runbooks(path.read_text(encoding="utf-8"))
+            ]
+            with self.subTest(root=root.name):
+                self.assertTrue(alerts)
+                for _, name, url in alerts:
+                    self.assertIsNone(
+                        linter.runbook_problem(url, runbooks, linter.ROOT), (name, url)
+                    )
 
 
 class MetricReferenceVectorTests(unittest.TestCase):
@@ -217,6 +262,97 @@ class ProductInvocationTests(unittest.TestCase):
         status, _, stderr = self.product.lint()
 
         self.assertEqual(status, 0, stderr)
+
+    def test_rejects_alerts_without_a_runbook_url(self) -> None:
+        self.product.write_allowlist("")
+        self.product.write_alert("up == 0", runbook=None)
+
+        status, _, stderr = self.product.lint()
+
+        self.assertEqual(status, 1)
+        self.assertIn("product.rules.yml:6: alert ProductStalled has no runbook_url", stderr)
+        self.assertNotIn("product:orders:rate5m", stderr)
+
+    def test_rejects_a_runbook_slug_without_a_file(self) -> None:
+        self.product.write_allowlist("")
+        self.product.write_alert("up == 0", runbook="RUNBOOK_BASE_URL/product-missing")
+
+        status, _, stderr = self.product.lint()
+
+        self.assertEqual(status, 1)
+        self.assertIn("'RUNBOOK_BASE_URL/product-missing' does not resolve to a file", stderr)
+
+    def test_resolves_relative_runbook_paths_against_the_repo_root(self) -> None:
+        self.product.write_allowlist("")
+        self.product.write_alert("up == 0", runbook="runbooks/product-stalled.md")
+        repo_root = str(self.product.runbooks.parent)
+
+        status, _, stderr = self.product.lint("--repo-root", repo_root)
+        self.assertEqual(status, 0, stderr)
+
+        self.product.write_alert("up == 0", runbook="runbooks/product-gone.md")
+        status, _, stderr = self.product.lint("--repo-root", repo_root)
+        self.assertEqual(status, 1)
+        self.assertIn("'runbooks/product-gone.md' does not resolve to a file", stderr)
+
+    def test_rejects_runbook_urls_outside_the_repository(self) -> None:
+        self.product.write_allowlist("")
+        self.product.write_alert("up == 0", runbook="https://wiki.example.com/product-stalled")
+
+        status, _, stderr = self.product.lint()
+
+        self.assertEqual(status, 1)
+        self.assertIn("must be RUNBOOK_BASE_URL/<slug> or a path in the repository", stderr)
+
+    def test_a_runbook_token_needs_a_runbook_directory(self) -> None:
+        self.product.write_alert("up == 0")
+
+        status, _, stderr = run("--observability-root", str(self.product.root))
+
+        self.assertEqual(status, 1)
+        self.assertIn("pass --runbooks", stderr)
+
+    def test_checks_runbooks_and_metrics_in_the_product_rules_directory(self) -> None:
+        self.product.write_allowlist("")
+        self.product.write_alert("shop_unknown_total > 0", runbook=None, directory="rules")
+
+        status, _, stderr = self.product.lint()
+
+        self.assertEqual(status, 1)
+        self.assertIn("unknown metric 'shop_unknown_total'", stderr)
+        self.assertIn("alert ProductStalled has no runbook_url", stderr)
+
+    def test_checks_runbooks_of_log_alerts(self) -> None:
+        self.product.write_allowlist("")
+        self.product.write_alert(
+            'sum(count_over_time({app="shop"} |= "panic" [5m])) > 0',
+            runbook="RUNBOOK_BASE_URL/log-missing",
+            directory="loki-rules",
+        )
+
+        status, _, stderr = self.product.lint()
+
+        self.assertEqual(status, 1)
+        self.assertIn("'RUNBOOK_BASE_URL/log-missing' does not resolve to a file", stderr)
+
+    def test_rejects_product_metrics_no_dashboard_or_alert_uses(self) -> None:
+        self.product.write_allowlist(
+            "shop_orders_total\nshop_refunds_total\nshop_checkout_duration_seconds histogram\n"
+        )
+        self.product.write_dashboard(
+            "histogram_quantile(0.95, sum by (le) "
+            "(rate(shop_checkout_duration_seconds_bucket[5m])))",
+        )
+        self.product.write_alert("rate(shop_orders_total[10m]) == 0")
+
+        status, _, stderr = self.product.lint()
+
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "product metric 'shop_refunds_total' is not used by any dashboard or alert", stderr
+        )
+        self.assertNotIn("'shop_orders_total' is not used", stderr)
+        self.assertNotIn("'shop_checkout_duration_seconds' is not used", stderr)
 
     def test_rejects_a_missing_observability_root(self) -> None:
         status, _, stderr = run("--observability-root", str(self.product.root / "missing"))

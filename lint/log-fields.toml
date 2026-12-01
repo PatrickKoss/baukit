@@ -1,0 +1,35 @@
+# Log and telemetry field names by the lowest level that may carry them (OB-L12).
+# `baukit check operability` runs the ob-log-debug-field, ob-log-never-field and
+# ob-ts-debug-field rules, whose patterns list exactly these names; its tests fail when the
+# two drift. Names are snake_case or dotted OpenTelemetry keys. The TypeScript rule also
+# matches the camelCase spelling of a snake_case name.
+
+# Allowed only in `debug!`, `trace!`, `debug_span!`, `trace_span!` and `level = "debug"`
+# spans on the server, and only inside `buildDebugAttributes` on the client.
+[debug]
+fields = [
+  "error.message",
+  "error_message",
+  "exception.message",
+  "exception.stacktrace",
+  "stack",
+  "stacktrace",
+  "owner_id",
+  "provider_detail",
+  "provider_status",
+  "table_name",
+  "column_name",
+  "breadcrumbs",
+]
+
+# Never logged or sent, at any level.
+[never]
+fields = [
+  "ip",
+  "client_ip",
+  "client.address",
+  "user_agent",
+  "user_agent.original",
+  "device_id",
+  "device.id",
+]

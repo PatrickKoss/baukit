@@ -1,0 +1,15 @@
+id: ob-ts-never-field
+valid:
+  - |
+    const clock = { deviceId: id, counter: 0 };
+  - |
+    span.setAttributes({ 'http.route': route });
+invalid:
+  - |
+    span.setAttributes({ userAgent: navigator.userAgent });
+  - |
+    export function buildDebugAttributes() { return { 'device.id': id }; }
+  - |
+    span.setAttribute('client.address', ip);
+  - |
+    const resourceAttributes = { device_id: id };

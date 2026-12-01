@@ -1,0 +1,104 @@
+id: ob-ts-debug-field
+snapshots:
+  "const attributes = { stack: error.stack };\n":
+    labels:
+    - source: stack
+      style: primary
+      start: 21
+      end: 26
+    - source: attributes
+      style: secondary
+      start: 6
+      end: 16
+    - source: "attributes = { stack: error.stack }"
+      style: secondary
+      start: 6
+      end: 41
+    - source: "{ stack: error.stack }"
+      style: secondary
+      start: 19
+      end: 41
+    - source: "stack: error.stack"
+      style: secondary
+      start: 21
+      end: 39
+  "function errorAttributes(error: Error) { return { errorMessage: error.message }; }\n":
+    labels:
+    - source: errorMessage
+      style: primary
+      start: 50
+      end: 62
+    - source: errorAttributes
+      style: secondary
+      start: 9
+      end: 24
+    - source: "function errorAttributes(error: Error) { return { errorMessage: error.message }; }"
+      style: secondary
+      start: 0
+      end: 82
+    - source: "{ errorMessage: error.message }"
+      style: secondary
+      start: 48
+      end: 79
+    - source: "errorMessage: error.message"
+      style: secondary
+      start: 50
+      end: 77
+  "logger.emit({ body: 'failed', attributes: { ownerId } });\n":
+    labels:
+    - source: ownerId
+      style: primary
+      start: 44
+      end: 51
+    - source: logger.emit
+      style: secondary
+      start: 0
+      end: 11
+    - source: "logger.emit({ body: 'failed', attributes: { ownerId } })"
+      style: secondary
+      start: 0
+      end: 56
+    - source: "{ ownerId }"
+      style: secondary
+      start: 42
+      end: 53
+  "span.setAttribute('owner_id', owner);\n":
+    labels:
+    - source: "'owner_id'"
+      style: primary
+      start: 18
+      end: 28
+    - source: span.setAttribute
+      style: secondary
+      start: 0
+      end: 17
+    - source: span.setAttribute('owner_id', owner)
+      style: secondary
+      start: 0
+      end: 36
+    - source: ('owner_id', owner)
+      style: secondary
+      start: 17
+      end: 36
+  "span.setAttributes({ 'error.message': error.message });\n":
+    labels:
+    - source: "'error.message'"
+      style: primary
+      start: 21
+      end: 36
+    - source: span.setAttributes
+      style: secondary
+      start: 0
+      end: 18
+    - source: "span.setAttributes({ 'error.message': error.message })"
+      style: secondary
+      start: 0
+      end: 54
+    - source: "{ 'error.message': error.message }"
+      style: secondary
+      start: 19
+      end: 53
+    - source: "'error.message': error.message"
+      style: secondary
+      start: 21
+      end: 51

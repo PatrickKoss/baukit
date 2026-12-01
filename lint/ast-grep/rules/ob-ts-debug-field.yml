@@ -1,0 +1,93 @@
+id: ob-ts-debug-field
+language: tsx
+severity: error
+message: "Debug-only field in a client telemetry payload. Build it in buildDebugAttributes from @baukit/telemetry-web or -native, which only runs in a support session the user starts."
+note: "OB-L12. The default client level is error and carries only allowlisted attributes; error text, stacks, owner ids and navigation steps may carry personal data (decision D2). The names come from lint/log-fields.toml [debug]."
+ignores:
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.spec.ts"
+  - "**/*.spec.tsx"
+  - "**/__tests__/**"
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/e2e/**"
+  - "**/test-utils/**"
+  - "**/test-support/**"
+  - "**/testing/**"
+utils:
+  telemetry-attributes:
+    any:
+      # an object passed to a span, log or error-report call
+      - inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: '(setAttributes|addEvent|recordException|startSpan|startActiveSpan|emit|captureException|captureMessage|reportError)$'
+      # an object bound to a name that ends in `attributes`
+      - inside:
+          stopBy: end
+          kind: variable_declarator
+          has:
+            field: name
+            regex: '(?i)attributes$'
+      - inside:
+          stopBy: end
+          kind: pair
+          has:
+            field: key
+            regex: '(?i)attributes$'
+      # an object built in a function whose name ends in `Attributes`
+      - inside:
+          stopBy: end
+          any:
+            - kind: function_declaration
+            - kind: method_definition
+          has:
+            field: name
+            regex: 'Attributes$'
+rule:
+  any:
+    # `{ name: v }` and `{ 'name': v }` in an attribute object
+    - all:
+        - any:
+            - kind: property_identifier
+            - kind: string
+        - regex: '^[\x27"]?(error\.message|error_message|errorMessage|exception\.message|exception\.stacktrace|stack|stacktrace|owner_id|ownerId|provider_detail|providerDetail|provider_status|providerStatus|table_name|tableName|column_name|columnName|breadcrumbs)[\x27"]?$'
+        - inside:
+            kind: pair
+            field: key
+            inside:
+              kind: object
+              matches: telemetry-attributes
+    # the `{ name }` shorthand
+    - all:
+        - kind: shorthand_property_identifier
+        - regex: '^(error\.message|error_message|errorMessage|exception\.message|exception\.stacktrace|stack|stacktrace|owner_id|ownerId|provider_detail|providerDetail|provider_status|providerStatus|table_name|tableName|column_name|columnName|breadcrumbs)$'
+        - inside:
+            kind: object
+            matches: telemetry-attributes
+    # `span.setAttribute('name', v)`
+    - all:
+        - kind: string
+        - regex: '^[\x27"](error\.message|error_message|errorMessage|exception\.message|exception\.stacktrace|stack|stacktrace|owner_id|ownerId|provider_detail|providerDetail|provider_status|providerStatus|table_name|tableName|column_name|columnName|breadcrumbs)[\x27"]$'
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: 'setAttribute$'
+  not:
+    inside:
+      stopBy: end
+      any:
+        - kind: function_declaration
+          has:
+            field: name
+            regex: '^buildDebugAttributes$'
+        - kind: variable_declarator
+          has:
+            field: name
+            regex: '^buildDebugAttributes$'

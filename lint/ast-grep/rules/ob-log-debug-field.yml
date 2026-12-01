@@ -1,0 +1,93 @@
+id: ob-log-debug-field
+language: rust
+severity: error
+message: "Debug-only field at info level or above. Log it with debug! or trace! (or a level = \"debug\" span), or log a non-personal id or error code instead."
+note: "OB-L12. Production runs at info, and error text, owner ids, stacks, table names and provider details may carry personal data (decision D2). The names come from lint/log-fields.toml [debug]."
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+utils:
+  field-name:
+    any:
+      # a plain name: `name = v`, `%name`, `?name`, or the bare `name` shorthand
+      - all:
+          - regex: '^(error_message|stack|stacktrace|owner_id|provider_detail|provider_status|table_name|column_name|breadcrumbs)$'
+          - any:
+              - precedes:
+                  regex: '^=$'
+              - follows:
+                  regex: '^[%?]$'
+                  not:
+                    follows:
+                      regex: '^=$'
+              - all:
+                  - follows:
+                      regex: '^[(,]$'
+                  - precedes:
+                      regex: '^[,)]$'
+      # `error.message = v`
+      - all:
+          - regex: '^message$'
+          - precedes:
+              regex: '^=$'
+          - follows:
+              regex: '^\.$'
+              follows:
+                regex: '^error$'
+      # `exception.message = v`
+      - all:
+          - regex: '^message$'
+          - precedes:
+              regex: '^=$'
+          - follows:
+              regex: '^\.$'
+              follows:
+                regex: '^exception$'
+      # `exception.stacktrace = v`
+      - all:
+          - regex: '^stacktrace$'
+          - precedes:
+              regex: '^=$'
+          - follows:
+              regex: '^\.$'
+              follows:
+                regex: '^exception$'
+  info-or-higher:
+    any:
+      - inside:
+          kind: token_tree
+          inside:
+            kind: macro_invocation
+            regex: '^(::)?(tracing::)?(info|warn|error|event|info_span|warn_span|error_span|span)!'
+            not:
+              regex: 'Level::(DEBUG|TRACE)\b'
+      # `#[instrument(fields(name = v))]`
+      - inside:
+          kind: token_tree
+          follows:
+            regex: '^fields$'
+          inside:
+            stopBy: end
+            kind: attribute_item
+            regex: '^#\[\s*(tracing::)?instrument\b'
+            not:
+              regex: 'level\s*=\s*"(debug|trace)"'
+rule:
+  kind: identifier
+  matches: field-name
+  all:
+    - matches: info-or-higher
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'

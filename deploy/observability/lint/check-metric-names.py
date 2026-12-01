@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -12,6 +13,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 OBSERVABILITY = ROOT / "deploy" / "observability"
+# Baukit's own packs and the runbook directory each one's RUNBOOK_BASE_URL points at.
+DEFAULT_RUNBOOKS = {
+    OBSERVABILITY: ROOT / "docs" / "runbooks" / "app",
+    ROOT / "deploy" / "observability-platform": ROOT / "docs" / "runbooks" / "platform",
+}
+RUNBOOK_PLACEHOLDER = "RUNBOOK_BASE_URL/"
+RULE_DIRECTORIES = ("recording-rules", "alerts", "rules")
+# LogQL alerts: their runbooks are checked, their expressions are not PromQL.
+RUNBOOK_ONLY_DIRECTORIES = ("loki-rules",)
+RULE_START = re.compile(r"^\s*-\s*(alert|record):\s*(\S+)")
+RUNBOOK_URL = re.compile(r"^\s*runbook_url:\s*[\"']?([^\"'\s]+)")
 
 # Source of truth: docs/platform/telemetry-spec.md, section 2.
 SPEC_METRICS = (
@@ -290,6 +302,21 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
         metavar="FILE",
         help="extra Prometheus rule file outside the observability root; repeatable",
     )
+    parser.add_argument(
+        "--runbooks",
+        type=Path,
+        metavar="DIR",
+        help="directory holding <slug>.md for each 'runbook_url: RUNBOOK_BASE_URL/<slug>' "
+        "(default: docs/runbooks/app or docs/runbooks/platform for Baukit's own packs)",
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=Path(),
+        metavar="DIR",
+        help="directory that a relative runbook_url path resolves against "
+        "(default: the working directory)",
+    )
     return parser.parse_args(list(argv))
 
 
@@ -322,14 +349,97 @@ def read_allowlist(path: Path) -> tuple[set[str], set[str]]:
     return names, histograms
 
 
-def rule_paths(observability: Path, extra_rules: Sequence[Path]) -> list[Path]:
+def rule_paths(
+    observability: Path, extra_rules: Sequence[Path], directories: Sequence[str] = RULE_DIRECTORIES
+) -> list[Path]:
     paths = [
         path
-        for directory in ("recording-rules", "alerts")
+        for directory in directories
         for pattern in ("*.yml", "*.yaml")
         for path in (observability / directory).glob(pattern)
     ]
     return sorted(paths + list(extra_rules))
+
+
+def alert_runbooks(content: str) -> list[tuple[int, str, str | None]]:
+    """Return (line, alert name, runbook_url or None) for each alert rule in a rule file."""
+    alerts: list[tuple[int, str, str | None]] = []
+    in_alert = False
+    for line_number, line in enumerate(content.splitlines(), start=1):
+        start = RULE_START.match(line)
+        if start is not None:
+            in_alert = start.group(1) == "alert"
+            if in_alert:
+                alerts.append((line_number, start.group(2), None))
+            continue
+        url = RUNBOOK_URL.match(line)
+        if url is not None and in_alert:
+            line_start, alert, _ = alerts[-1]
+            alerts[-1] = (line_start, alert, url.group(1))
+    return alerts
+
+
+def runbook_problem(url: str | None, runbooks: Path | None, repo_root: Path) -> str | None:
+    """Why `url` does not resolve to a runbook file in the repository, or None when it does."""
+    if url is None:
+        return "has no runbook_url"
+    if url.startswith(RUNBOOK_PLACEHOLDER):
+        if runbooks is None:
+            return f"uses {RUNBOOK_PLACEHOLDER}<slug>; pass --runbooks with the runbook directory"
+        target = runbooks / f"{url.removeprefix(RUNBOOK_PLACEHOLDER)}.md"
+    elif "://" in url or url.startswith("/"):
+        return (
+            f"runbook_url {url!r} must be {RUNBOOK_PLACEHOLDER}<slug> or a path in the repository"
+        )
+    else:
+        target = repo_root / url
+    if not target.is_file():
+        return f"runbook_url {url!r} does not resolve to a file ({display_path(target)})"
+    return None
+
+
+def lint_runbooks(
+    documents: Sequence[tuple[Path, str]],
+    runbooks: Path | None,
+    repo_root: Path,
+    problems: list[str],
+) -> None:
+    for path, content in documents:
+        for line_number, alert, url in alert_runbooks(content):
+            problem = runbook_problem(url, runbooks, repo_root)
+            if problem is not None:
+                problems.append(f"{display_path(path)}:{line_number}: alert {alert} {problem}")
+
+
+def lint_unused_product_metrics(
+    product_metrics: set[str],
+    referenced: set[str],
+    allowlist: Path,
+    problems: list[str],
+) -> None:
+    for name in sorted(product_metrics - referenced):
+        problems.append(
+            f"{display_path(allowlist)}: product metric {name!r} is not used by any "
+            "dashboard or alert; chart or alert on it, or drop it from the allowlist"
+        )
+
+
+def referenced_metrics(
+    dashboard_paths: Sequence[Path], documents: Sequence[tuple[Path, str]]
+) -> set[str]:
+    expressions: list[str] = []
+    for path in dashboard_paths:
+        with contextlib.suppress(ValueError):
+            expressions.extend(expression for _, expression in dashboard_expressions(path))
+    for _, content in documents:
+        expressions.extend(expression for _, expression in rule_expressions(content))
+    references: set[str] = set()
+    for expression in expressions:
+        for name in metric_references(expression):
+            references.add(name)
+            for suffix in HISTOGRAM_SUFFIXES:
+                references.add(name.removesuffix(suffix))
+    return references
 
 
 def read_rule_documents(paths: Sequence[Path], problems: list[str]) -> list[tuple[Path, str]]:
@@ -382,6 +492,12 @@ def load_product_metrics(allowlist: Path | None) -> tuple[set[str], set[str]]:
     return read_allowlist(allowlist)
 
 
+def runbooks_directory(arguments: argparse.Namespace) -> Path | None:
+    if arguments.runbooks is not None:
+        return arguments.runbooks
+    return DEFAULT_RUNBOOKS.get(arguments.observability_root.resolve())
+
+
 def main(argv: Sequence[str] = ()) -> int:
     arguments = parse_arguments(argv)
     observability = arguments.observability_root
@@ -406,6 +522,17 @@ def main(argv: Sequence[str] = ()) -> int:
     dashboard_paths = sorted((observability / "dashboards").glob("*.json"))
     lint_dashboards(dashboard_paths, allowed_metrics, problems)
     lint_rules(rule_documents, allowed_metrics, problems)
+    runbook_documents = rule_documents + read_rule_documents(
+        rule_paths(observability, (), RUNBOOK_ONLY_DIRECTORIES), problems
+    )
+    lint_runbooks(runbook_documents, runbooks_directory(arguments), arguments.repo_root, problems)
+    if arguments.allowlist is not None:
+        lint_unused_product_metrics(
+            product_metrics,
+            referenced_metrics(dashboard_paths, rule_documents),
+            arguments.allowlist,
+            problems,
+        )
 
     if problems:
         print("Observability metric-name lint failed:", file=sys.stderr)

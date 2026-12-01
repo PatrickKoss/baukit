@@ -78,7 +78,11 @@ python3 path/to/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/prometheus/alerts.yml
 ```
 
-`--observability-root` names the directory that holds `dashboards/`, `alerts/`, and `recording-rules/`; without it the linter checks Baukit's own pack. `--allowlist` names a text file with one product metric per line. Append `histogram` to a name to also allow its `_bucket`, `_count`, and `_sum` series, and use `#` for comments. Baukit's metric names stay allowed, so the file lists only product names. `--rules` adds a rule file outside the root and can repeat. The linter exits 0 on success, 1 on lint problems, and 2 when the root is missing or the allowlist has an invalid, duplicate, or malformed entry. Its tests run with:
+`--observability-root` names the directory that holds `dashboards/`, `alerts/`, `rules/`, and `recording-rules/`; without it the linter checks Baukit's own pack. `--allowlist` names a text file with one product metric per line. Append `histogram` to a name to also allow its `_bucket`, `_count`, and `_sum` series, and use `#` for comments. Baukit's metric names stay allowed, so the file lists only product names. `--rules` adds a rule file outside the root and can repeat.
+
+The linter also enforces OB-L11 from `docs/assurance-plan.md`. Every alert in `alerts/`, `rules/`, `recording-rules/`, `loki-rules/` and the `--rules` files needs a `runbook_url` that names a file in the repository: `RUNBOOK_BASE_URL/<slug>` resolves to `<slug>.md` in `--runbooks` (Baukit's two packs default to `docs/runbooks/app` and `docs/runbooks/platform`), and a relative path such as `docs/runbooks/api-high-error-ratio.md` resolves against `--repo-root` (default: the working directory). A URL to another site fails, because a runbook that lives elsewhere can vanish without the gate noticing. With `--allowlist`, every product metric in the file must appear in at least one dashboard query or rule expression; a metric nobody charts or alerts on is dead weight on the scrape. Write a runbook with the same headings as the existing ones (meaning, impact, first checks, fix) before you add an alert.
+
+The linter exits 0 on success, 1 on lint problems, and 2 when the root is missing or the allowlist has an invalid, duplicate, or malformed entry. Its tests run with:
 
 ```sh
 python3 -m unittest discover -s deploy/observability/lint -p 'test_*.py'
