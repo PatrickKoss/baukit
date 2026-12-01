@@ -80,6 +80,10 @@ Owns(s) ==
     /\ leaseLive
     /\ Design = "fixed" => attempts = held[s]
 
+\* finish_on for a success also requires cancel_requested_at IS NULL: once a
+\* cancellation is requested only Cancel or Fail can finish the attempt.
+CompleteOwns(s) == Owns(s) /\ ~cancelReq
+
 Record(s, kind) == writes' = writes \cup
     {[slot |-> s, attempt |-> held[s], latest |-> attempts, kind |-> kind]}
 
@@ -87,7 +91,7 @@ Record(s, kind) == writes' = writes \cup
 \* slot gives up either way.
 Complete(s) ==
     /\ held[s] > 0
-    /\ IF Owns(s)
+    /\ IF CompleteOwns(s)
        THEN /\ status' = "succeeded" /\ lockedBy' = None
             /\ cancelReq' = FALSE
             /\ Record(s, "succeeded")
@@ -118,10 +122,10 @@ Cancel(s) ==
     /\ held' = [held EXCEPT ![s] = 0]
     /\ UNCHANGED <<attempts, leaseLive>>
 
-\* request_cancellation (cancellation_assignments).
+\* request_cancellation (cancellation_assignments). Repeating the request on a
+\* running job only moves cancel_requested_at, which the model does not track.
 RequestCancel ==
     /\ status \in {"pending", "running"}
-    /\ ~cancelReq
     /\ IF status = "pending"
        THEN status' = "cancelled" /\ cancelReq' = FALSE /\ lockedBy' = None
        ELSE cancelReq' = TRUE /\ UNCHANGED <<status, lockedBy>>

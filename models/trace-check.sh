@@ -16,6 +16,8 @@
 # "No error has been found" means rejected. TraceProgress prints the cursor
 # each time it reaches a new line; the last value is the first unmatched line.
 # Usage: models/trace-check.sh [trace.ndjson | traces-dir ...]
+# A directory named after a model (BAUKIT_TRACE_DIR/<Model>) is checked
+# against models/<Model>.
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
@@ -68,7 +70,14 @@ verdict_of() {
 
 check_one() {
     trace=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-    dir=$(dirname "$(dirname "$trace")")
+    # A golden trace sits in models/<Model>/traces/; a fresh one from a test
+    # sits in $BAUKIT_TRACE_DIR/<Model>/ and is checked against models/<Model>.
+    parent=$(dirname "$trace")
+    if [ "$(basename "$parent")" = traces ]; then
+        dir=$(dirname "$parent")
+    else
+        dir=$root/$(basename "$parent")
+    fi
     spec=$(basename "$dir")Trace
     expect=$(expected_verdict "$(basename "$trace")")
     label=${trace#"$root"/}

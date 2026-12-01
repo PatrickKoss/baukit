@@ -1,10 +1,16 @@
 #![cfg(test)]
 //! P-10: jobs lifecycle as a random state machine on PostgreSQL.
 //!
-//! Several runner slots share one worker id. Actions are claim, complete,
-//! fail, expire (the clock passes every lease), cancel, and stall (a slot
-//! keeps a lease it never acts on). Invariant: a job only reaches
-//! `succeeded` through a completion by its latest attempt.
+//! Jobs one after another, three runner slots: two share worker id `w1`, one is `w2`, the
+//! slots of `models/JobLease`. Actions are claim, complete, fail, expire (the
+//! clock passes every lease), cancel, and stall (a slot keeps a lease it never
+//! acts on). Invariant: a job only reaches `succeeded` through a completion by
+//! its latest attempt. A new job is enqueued once the current one is terminal,
+//! up to `JOBS` per seed; the slots drop their leases at that point.
+//!
+//! With `--features trace-validation` and `BAUKIT_TRACE_DIR` set, each seed
+//! writes `JobLease/postgres_state_machine-<seed>.ndjson` for
+//! `models/trace-check.sh`.
 use std::{collections::BTreeMap, error::Error, path::PathBuf, time::Duration};
 
 use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore};
@@ -13,11 +19,12 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-const WORKER: &str = "shared-worker";
+const WORKERS: [&str; 3] = ["w1", "w1", "w2"];
 const KIND: &str = "machine.job";
-const SLOTS: usize = 3;
+const SLOTS: usize = WORKERS.len();
+const MAX_ATTEMPTS: u32 = 3;
 const JOBS: usize = 4;
-const STEPS: usize = 60;
+const STEPS: usize = 120;
 const SEEDS: u64 = 8;
 const LEASE: Duration = Duration::from_secs(30);
 
@@ -38,9 +45,10 @@ async fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), B
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
-    let store = PostgresJobStore::new(pool.clone());
     for seed in 1..=SEEDS {
+        let store = traced_store(&pool, seed)?;
         run(&pool, &store, seed).await?;
+        finish_trace(&store).await?;
     }
     pool.close().await;
     drop(fixture);
@@ -49,25 +57,31 @@ async fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), B
 
 async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), Box<dyn Error>> {
     sqlx::query("DELETE FROM job_outbox").execute(pool).await?;
-    for _ in 0..JOBS {
-        store.enqueue(NewJob::new(KIND, json!({}), 3)).await?;
-    }
+    let mut job = enqueue(store).await?;
+    let mut enqueued = 1;
     let mut random = Random(seed);
     let mut now = Timestamp::now();
     let mut slots: Vec<Option<JobLease>> = vec![None; SLOTS];
     let mut completed_by: BTreeMap<Uuid, u32> = BTreeMap::new();
     for _ in 0..STEPS {
+        if enqueued < JOBS && is_terminal(pool, job).await? {
+            slots.fill(None);
+            job = enqueue(store).await?;
+            enqueued += 1;
+        }
         let slot = random.below(SLOTS);
+        let worker = WORKERS.get(slot).copied().ok_or("slot out of range")?;
+        let held = slots.get_mut(slot).ok_or("slot out of range")?;
         match random.below(7) {
             0 | 1 => {
-                if slots[slot].is_none()
-                    && let Some(job) = store.claim(WORKER, &[KIND], now, LEASE).await?
+                if held.is_none()
+                    && let Some(claimed) = store.claim(worker, &[KIND], now, LEASE).await?
                 {
-                    slots[slot] = Some(JobLease::of(&job, WORKER));
+                    *held = Some(JobLease::of(&claimed, worker));
                 }
             }
             2 => {
-                if let Some(lease) = slots[slot].take() {
+                if let Some(lease) = held.take() {
                     let latest = attempts(pool, lease.job_id).await?;
                     if store.complete(&lease, now).await? {
                         assert_eq!(lease.attempt, latest, "seed {seed}: stale completion");
@@ -76,7 +90,7 @@ async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), B
                 }
             }
             3 => {
-                if let Some(lease) = slots[slot].take() {
+                if let Some(lease) = held.take() {
                     store
                         .record_failure(&lease, random.below(2) == 0, now, "failed", now)
                         .await?;
@@ -84,19 +98,43 @@ async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), B
             }
             4 => now += SignedDuration::from_mins(1),
             5 => {
-                let jobs = job_ids(pool).await?;
-                let job = jobs[random.below(jobs.len())];
                 store.request_cancellation(job, now).await?;
-                if let Some(lease) = slots.iter().flatten().find(|lease| lease.job_id == job)
-                    && store.cancellation_requested(job).await?
+                if store.cancellation_requested(job).await?
+                    && let Some(lease) = slots.iter_mut().find_map(Option::take)
                 {
-                    store.cancel(lease, now).await?;
+                    store.cancel(&lease, now).await?;
                 }
             }
             _ => now += SignedDuration::from_secs(1),
         }
     }
     assert_succeeded_by_latest(pool, &completed_by, seed).await
+}
+
+#[cfg(feature = "trace-validation")]
+fn traced_store(pool: &PgPool, seed: u64) -> Result<PostgresJobStore, Box<dyn Error>> {
+    use baukit_trace::{SelectedTraceSink, TraceRun};
+    let run = TraceRun::new("postgres_state_machine", seed)?;
+    Ok(PostgresJobStore::new(pool.clone()).with_trace_sink(SelectedTraceSink::from_env(run)))
+}
+
+#[cfg(not(feature = "trace-validation"))]
+fn traced_store(pool: &PgPool, _seed: u64) -> Result<PostgresJobStore, Box<dyn Error>> {
+    Ok(PostgresJobStore::new(pool.clone()))
+}
+
+#[cfg(feature = "trace-validation")]
+async fn finish_trace(store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
+    use baukit_trace::TraceSink as _;
+    if let Some(sink) = store.trace_sink() {
+        sink.finish().await?;
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "trace-validation"))]
+fn finish_trace(_store: &PostgresJobStore) -> std::future::Ready<Result<(), Box<dyn Error>>> {
+    std::future::ready(Ok(()))
 }
 
 async fn assert_succeeded_by_latest(
@@ -126,8 +164,19 @@ async fn attempts(pool: &PgPool, id: Uuid) -> Result<u32, Box<dyn Error>> {
     Ok(u32::try_from(attempts)?)
 }
 
-async fn job_ids(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM job_outbox ORDER BY id")
-        .fetch_all(pool)
-        .await
+async fn enqueue(store: &PostgresJobStore) -> Result<Uuid, Box<dyn Error>> {
+    Ok(store
+        .enqueue(NewJob::new(KIND, json!({}), MAX_ATTEMPTS))
+        .await?
+        .job
+        .id)
+}
+
+async fn is_terminal(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT status IN ('succeeded', 'failed', 'cancelled') FROM job_outbox WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
 }
