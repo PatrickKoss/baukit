@@ -27,7 +27,7 @@ The worker capability adds these files to the backend workspace:
 
 The `job_outbox` table belongs to the product. `baukit-jobs` never runs migrations at startup.
 A product that adds the crate without the template copies the reference migrations from
-`rust/crates/baukit-jobs/migrations/` into its own ordered migrations, `0001` through `0009` in
+`rust/crates/baukit-jobs/migrations/` into its own ordered migrations, `0001` through `0010` in
 order. `0008_baukit_jobs_running_key_index.sql` starts with `-- no-transaction` and builds its
 index `CONCURRENTLY`. If your migration runner ignores that marker, run the file on its own. The crate README lists the extra steps for products that applied an older subset, and how
 to split `0004` on a large outbox.
@@ -297,3 +297,25 @@ A queue-age alert with no failures often means a job type that no deployed handl
 - [Worker alert rules](../../deploy/observability/alerts/baukit.rules.yml)
 - [ADR 0020: durable jobs, outbox and leases](../adr/0020-durable-jobs-outbox-and-leases.md)
 - [ADR 0021: job ownership keys for erasure](../adr/0021-job-ownership-keys-for-erasure.md)
+
+## Check a multi-process run against the model
+
+A product built with `BAUKIT_TRACE_VALIDATION=1` writes a JobLease trace from every api and worker
+process. The generated `compose.yaml` of a worker product without auth has a `trace` profile for this:
+
+```bash
+docker compose --profile trace up -d --build
+# drive the api, for example POST /items a few times, then let the workers drain the queue
+docker compose --profile trace stop
+docker run --rm -v "$(basename "$PWD")_traces:/traces" -v "$PWD/out:/out" busybox cp -r /traces /out/
+baukit models trace --collect out/traces --models path/to/baukit/models
+```
+
+The profile builds `trace-api`, `trace-worker-1` and `trace-worker-2` with the arg, gives the workers
+the ids `w1` and `w2` that the model uses (`[worker] worker_id`), and mounts one `traces` volume at
+`BAUKIT_TRACE_DIR`. Every job event takes its `seq` from the `baukit_trace_seq` sequence
+(`0017_baukit_jobs_trace_seq.sql` in the template), and the enqueuing process's Lamport clock travels
+in the job's `tracestate` as `baukit=lc:<n>`, so the merged trace has one order across processes.
+
+A binary built with the arg refuses to start in staging and production, and `baukit check trace-build`
+fails a Dockerfile or GitHub workflow that sets it to `1`.

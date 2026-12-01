@@ -107,7 +107,80 @@ services:
 {% if context.auth_enabled %}      keycloak:
         condition: service_healthy
 {% endif %}
+{% endif %}{% if context.worker and not context.auth_enabled and not context.platform %}  # `docker compose --profile trace up` runs the api and two workers built with
+  # BAUKIT_TRACE_VALIDATION=1. Each process writes its JobLease trace to the
+  # traces volume; `baukit models trace --collect` merges and checks them.
+  trace-volume:
+    profiles: [trace]
+    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    # The images run as uid 65532; a new named volume belongs to root.
+    user: "0:0"
+    entrypoint: ["chown", "65532:65532", "/traces"]
+    volumes:
+      - traces:/traces
+
+  trace-migrate:
+    profiles: [trace]
+    build: &trace-build
+      context: .
+      dockerfile: backend/Dockerfile
+      target: migrate
+      args: &trace-args
+        CARGO_TARGET_CACHE_PREFIX: ${CARGO_TARGET_CACHE_PREFIX:-{{ context.app_name }}}-trace
+        BACKEND_CONTEXT: backend
+        LIMITS_FILE: limits.json
+        BAUKIT_TRACE_VALIDATION: "1"
+    environment: &trace-environment
+      {{ context.app_env }}__DATABASE__URL: postgres://app:app@postgres:5432/{{ context.app_crate }}
+      {{ context.app_env }}__HTTP__BIND_ADDRESS: 0.0.0.0
+      {{ context.app_env }}__OPS__BIND_ADDRESS: 0.0.0.0
+      BAUKIT_TRACE_DIR: /traces
+    depends_on:
+      postgres:
+        condition: service_healthy
+      trace-volume:
+        condition: service_completed_successfully
+
+  trace-api:
+    profiles: [trace]
+    build:
+      <<: *trace-build
+      target: api
+    environment: *trace-environment
+    ports:
+      - "{{ context.api_host_port }}:8080"
+    volumes:
+      - traces:/traces
+    depends_on: &trace-after-migrate
+      trace-migrate:
+        condition: service_completed_successfully
+
+  trace-worker-1:
+    profiles: [trace]
+    build:
+      <<: *trace-build
+      target: worker
+    environment:
+      <<: *trace-environment
+      {{ context.app_env }}__WORKER__WORKER_ID: w1
+    volumes:
+      - traces:/traces
+    depends_on: *trace-after-migrate
+
+  trace-worker-2:
+    profiles: [trace]
+    build:
+      <<: *trace-build
+      target: worker
+    environment:
+      <<: *trace-environment
+      {{ context.app_env }}__WORKER__WORKER_ID: w2
+    volumes:
+      - traces:/traces
+    depends_on: *trace-after-migrate
+
 {% endif %}volumes:
   postgres-data:
 {% if context.auth_enabled %}  keycloak-data:
+{% endif %}{% if context.worker and not context.auth_enabled and not context.platform %}  traces:
 {% endif -%}

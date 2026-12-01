@@ -3,7 +3,7 @@ pub use platform::*;
 
 {% endif %}mod fenced;
 
-{% if context.worker %}use baukit_jobs::{NewJob, PostgresJobStore};
+{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};
 
 {% endif %}use sqlx::{PgPool, Postgres, pool::PoolConnection};
 use uuid::Uuid;
@@ -21,13 +21,25 @@ use {{ context.app_crate }}_ports::RepositoryError;
 #[derive(Clone)]
 pub struct PostgresItemRepository {
     pool: PgPool,
-}
+{% if context.worker %}    job_trace: JobTrace,
+{% endif %}}
 
 impl PostgresItemRepository {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+{% if context.worker %}        Self {
+            pool,
+            job_trace: JobTrace::disabled(),
+        }
+{% else %}        Self { pool }
+{% endif %}    }
+{% if context.worker %}
+    /// Writes the jobs this repository enqueues to the process's trace.
+    #[must_use]
+    pub fn with_job_trace(mut self, job_trace: JobTrace) -> Self {
+        self.job_trace = job_trace;
+        self
     }
-
+{% endif %}
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
@@ -118,6 +130,7 @@ impl ItemRepository for PostgresItemRepository {
         })
         .map_err(RepositoryError::unavailable)?;
         PostgresJobStore::new(self.pool.clone())
+            .with_trace(&self.job_trace)
             .enqueue_in_transaction(
                 &mut transaction,
                 NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 3)

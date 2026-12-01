@@ -37,40 +37,17 @@ fn main() -> ExitCode {
     }
 }
 
-#[expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "CLI user output: `baukit models trace` prints verdicts and maps them to its exit code"
-)]
 fn trace_collect(dir: PathBuf, models: PathBuf, out: Option<PathBuf>) -> ExitCode {
     let out = out.unwrap_or_else(|| {
         let mut name = dir.as_os_str().to_owned();
         name.push(".split");
         PathBuf::from(name)
     });
-    match collect(&CollectRequest { dir, models, out }) {
-        Ok(report) => {
-            for line in &report.lines {
-                println!("{line}");
-            }
-            if report.failed {
-                ExitCode::from(CHECK_FINDINGS_EXIT)
-            } else {
-                ExitCode::SUCCESS
-            }
-        }
-        Err(error) => {
-            eprintln!("error: {error:#}");
-            ExitCode::from(CHECK_USAGE_EXIT)
-        }
-    }
+    verdict(
+        collect(&CollectRequest { dir, models, out }).map(|report| (report.lines, report.failed)),
+    )
 }
 
-#[expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "CLI user output: `baukit check` prints findings and maps them to its exit code"
-)]
 fn check(command: &CheckCommand) -> ExitCode {
     let request = CheckRequest {
         root: command.root.clone(),
@@ -81,12 +58,21 @@ fn check(command: &CheckCommand) -> ExitCode {
             update: command.update,
         },
     };
-    match run_check(&request) {
-        Ok(report) => {
-            for line in &report.lines {
+    verdict(run_check(&request).map(|report| (report.lines, report.failed)))
+}
+
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI user output: `baukit check` and `baukit models trace` print findings and map them to their exit codes"
+)]
+fn verdict(outcome: Result<(Vec<String>, bool)>) -> ExitCode {
+    match outcome {
+        Ok((lines, failed)) => {
+            for line in &lines {
                 println!("{line}");
             }
-            if report.failed {
+            if failed {
                 ExitCode::from(CHECK_FINDINGS_EXIT)
             } else {
                 ExitCode::SUCCESS

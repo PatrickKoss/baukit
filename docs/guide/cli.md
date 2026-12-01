@@ -34,9 +34,11 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
+| `baukit models trace --collect DIR` | Merges the trace files of every process under `DIR`, splits them per model and entity, and checks each part with `models/trace-check.sh`. |
 
 `new`, `doctor`, `generate` and `compliance` exit 0 on success and 1 on any error. `check` has its own exit
-codes, listed below.
+codes, listed below. `models trace` exits 1 on a rejected trace and 2 when it cannot read the traces; the
+[models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
 
@@ -210,6 +212,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
+| `trace-build` | A `Dockerfile*` or a `.github/workflows/*.yml` sets `BAUKIT_TRACE_VALIDATION` to `1` or `true`. That arg builds the `trace-validation` feature, which refuses to start in staging and production. Compose files may set it. |
 
 `security` reads non-test Rust, YAML and TOML files. It reports:
 
@@ -241,6 +244,16 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
 - `baukit check template-files --update` rewrites the hashes after a deliberate upgrade, drops
   rows whose file is gone, and adds rows for template-owned files the product holds unchanged.
   A diverged template-owned file prints `template-owned but diverged, not tracked`.
+
+## `baukit models trace`
+
+`baukit models trace --collect DIR` merges the TLA+ trace files that every process wrote under `DIR`,
+splits them per model and entity into `--out` (default `DIR.split`, emptied first), and runs
+`trace-check.sh` from `--models` (default `models`) on the parts. It exits 0 when every part gets its
+expected verdict, 1 on the first rejected file, which it prints with the offending line and event, and
+2 when `DIR` is missing or a line lacks a merge field. The
+[models README](../../models/README.md#collecting-traces-from-several-processes) gives the merge order
+and the tie rule, and [jobs](jobs.md#check-a-multi-process-run-against-the-model) shows a compose run.
 
 ## The control catalog
 
