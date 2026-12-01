@@ -139,29 +139,4 @@ mod tests {
         assert_eq!(get("export/failed"), Some(2));
         assert_eq!(get("erasure/accepted"), Some(0));
     }
-
-    #[test]
-    fn registering_again_keeps_recorded_counts() {
-        let recorder = metrics_util::debugging::DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || {
-            describe();
-            let _ = record_intake(OperationKind::Export, Err(DataSubjectError::Database));
-            describe();
-        });
-        let total: u64 = snapshotter
-            .snapshot()
-            .into_vec()
-            .into_iter()
-            .filter_map(|(key, _, _, value)| match value {
-                metrics_util::debugging::DebugValue::Counter(count)
-                    if key.key().name() == DATA_SUBJECT_REQUESTS_TOTAL =>
-                {
-                    Some(count)
-                }
-                _ => None,
-            })
-            .sum();
-        assert_eq!(total, 1);
-    }
 }

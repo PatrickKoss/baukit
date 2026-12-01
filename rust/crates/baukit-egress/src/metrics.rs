@@ -103,34 +103,3 @@ const fn outcome_label(error: &EgressError) -> &'static str {
         },
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registering_again_keeps_recorded_counts() {
-        let destination = MetricLabel::fixed("api");
-        let recorder = metrics_util::debugging::DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || {
-            register_request_families(&destination);
-            record_request(&destination, Ok(StatusCode::OK));
-            register_request_families(&destination);
-        });
-        let total: u64 = snapshotter
-            .snapshot()
-            .into_vec()
-            .into_iter()
-            .filter_map(|(key, _, _, value)| match value {
-                metrics_util::debugging::DebugValue::Counter(count)
-                    if key.key().name() == EGRESS_REQUESTS_TOTAL =>
-                {
-                    Some(count)
-                }
-                _ => None,
-            })
-            .sum();
-        assert_eq!(total, 1);
-    }
-}

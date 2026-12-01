@@ -4,7 +4,7 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
-- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.
 
 - Breaking: add `migrations/0010_baukit_jobs_trace_seq.sql` and `POSTGRES_MIGRATION_0010_SQL`, which create the `baukit_trace_seq` sequence. With `trace-validation`, every statement that emits a JobLease event returns `nextval('baukit_trace_seq')` as the event's `seq`, enqueue stamps the Lamport clock into the job's `tracestate` and claim merges it. `enqueue_in_transaction` now emits `Enqueue` too. New `JobTrace` and `PostgresJobStore::with_trace` share one trace file across a process's stores. The feature now also turns on `baukit-telemetry/trace-validation`.
 

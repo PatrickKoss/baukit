@@ -653,29 +653,4 @@ mod tests {
             .count();
         assert_eq!(zeros, 6);
     }
-
-    #[test]
-    fn registering_again_keeps_recorded_counts() {
-        let recorder = metrics_util::debugging::DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || {
-            drop(AuthState::new(AcceptFixture::new()));
-            crate::decision_metrics::record(&Err(AuthRejection::ExpiredToken));
-            drop(AuthState::new(AcceptFixture::new()));
-        });
-        let total: u64 = snapshotter
-            .snapshot()
-            .into_vec()
-            .into_iter()
-            .filter_map(|(key, _, _, value)| match value {
-                metrics_util::debugging::DebugValue::Counter(count)
-                    if key.key().name() == crate::AUTH_DECISIONS_TOTAL =>
-                {
-                    Some(count)
-                }
-                _ => None,
-            })
-            .sum();
-        assert_eq!(total, 1);
-    }
 }

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.
 
 - Add `erasure_steps_total{step,outcome}` with an `erasure step` span and log line per saga step. Every `PostgresErasureStore` registers every pair at zero.
 

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.
 
 - Add `data_subject_requests_total{kind,outcome}` with a `data subject request` span and an intake log line. Every `PostgresDataSubjectStore::new` registers every pair at zero.
 

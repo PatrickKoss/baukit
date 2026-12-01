@@ -4,7 +4,7 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
-- Fix: constructors register metric series with `increment(0)` instead of `absolute(0)`, so building another instance in a running process no longer resets counters it already recorded.
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.
 
 - Add `credential_vault_operations_total{op,outcome}` and a span per cipher operation. Every `CredentialCipher::parse` registers the series at zero.
 

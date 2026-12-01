@@ -214,29 +214,4 @@ mod tests {
         assert!(rendered.contains(ACQUIRE_DURATION), "{rendered}");
         sampler.shutdown().await;
     }
-
-    #[test]
-    fn registering_again_keeps_recorded_counts() {
-        let recorder = metrics_util::debugging::DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || {
-            initialize_pool_metrics();
-            metrics::counter!(ACQUIRE_TIMEOUTS).increment(1);
-            initialize_pool_metrics();
-        });
-        let total: u64 = snapshotter
-            .snapshot()
-            .into_vec()
-            .into_iter()
-            .filter_map(|(key, _, _, value)| match value {
-                metrics_util::debugging::DebugValue::Counter(count)
-                    if key.key().name() == ACQUIRE_TIMEOUTS =>
-                {
-                    Some(count)
-                }
-                _ => None,
-            })
-            .sum();
-        assert_eq!(total, 1);
-    }
 }

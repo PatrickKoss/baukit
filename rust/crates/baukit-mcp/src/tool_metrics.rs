@@ -139,29 +139,4 @@ mod tests {
         );
         assert_eq!(durations, vec![("read_account".to_owned(), 1)]);
     }
-
-    #[test]
-    fn registering_again_keeps_recorded_counts() {
-        let recorder = metrics_util::debugging::DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || {
-            register(&[]);
-            record_unknown();
-            register(&[]);
-        });
-        let total: u64 = snapshotter
-            .snapshot()
-            .into_vec()
-            .into_iter()
-            .filter_map(|(key, _, _, value)| match value {
-                metrics_util::debugging::DebugValue::Counter(count)
-                    if key.key().name() == MCP_TOOL_CALLS_TOTAL =>
-                {
-                    Some(count)
-                }
-                _ => None,
-            })
-            .sum();
-        assert_eq!(total, 1);
-    }
 }

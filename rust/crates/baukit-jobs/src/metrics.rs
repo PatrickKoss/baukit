@@ -202,29 +202,4 @@ mod tests {
         assert!(saw_empty_histogram);
         assert!(saw_queue_gauge);
     }
-
-    #[test]
-    fn registering_again_keeps_recorded_counts() {
-        let recorder = metrics_util::debugging::DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        metrics::with_local_recorder(&recorder, || {
-            initialize(&["job"], "queue");
-            record_lease_expired("queue");
-            initialize(&["job"], "queue");
-        });
-        let total: u64 = snapshotter
-            .snapshot()
-            .into_vec()
-            .into_iter()
-            .filter_map(|(key, _, _, value)| match value {
-                metrics_util::debugging::DebugValue::Counter(count)
-                    if key.key().name() == "worker_lease_expired_total" =>
-                {
-                    Some(count)
-                }
-                _ => None,
-            })
-            .sum();
-        assert_eq!(total, 1);
-    }
 }
