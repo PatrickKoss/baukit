@@ -70,25 +70,41 @@ image_purl() {
   printf 'pkg:oci/%s@%s?repository_url=%s\n' "${repository##*/}" "${digest/:/%3A}" "$repository"
 }
 
-# Attaches a CycloneDX SBOM and an OpenVEX document of the accepted advisories to
-# <repository>@<digest>, signed with the product key. Writes both files into <directory>.
+# Prints the URL of the source repository the release builds from.
+source_repository() {
+  if [[ -n ${GITHUB_SERVER_URL:-} && -n ${GITHUB_REPOSITORY:-} ]]; then
+    printf '%s/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY"
+    return
+  fi
+  git -C "$signing_root" remote get-url origin 2>/dev/null || printf 'file://%s\n' "$signing_root"
+}
+
+# Attaches a CycloneDX SBOM, an OpenVEX document of the accepted advisories and a SLSA v1
+# provenance predicate to <repository>@<digest>, signed with the product key. <process> names the
+# Dockerfile target. Writes the three files into <directory>.
 attest_image() {
-  local reference=$1 directory=$2 name sbom vex
+  local reference=$1 directory=$2 process=$3 name sbom vex provenance
   name=${reference%@*}
   name=${name##*/}
   sbom="$directory/$name.cdx.json"
   vex="$directory/$name.openvex.json"
+  provenance="$directory/$name.slsa.json"
   local vex_sources=(--osv "$signing_root/osv-scanner.toml")
   [[ ! -f $signing_root/backend/deny.toml ]] || vex_sources+=(--deny "$signing_root/backend/deny.toml")
   run trivy image --quiet --format cyclonedx --output "$sbom" "$reference"
   python3 "$signing_root/scripts/generate-vex.py" "${vex_sources[@]}" \
     --product "$(image_purl "$reference")" --author "${app:-product} release" --output "$vex"
+  python3 "$signing_root/scripts/generate-provenance.py" --image "$reference" --process "$process" \
+    --repository "$(source_repository)" --commit "$(git -C "$signing_root" rev-parse HEAD)" \
+    --output "$provenance"
   run cosign attest --yes --key "$signing_key" --signing-config "$signing_config" \
     --type cyclonedx --predicate "$sbom" "$reference" >&2
   run cosign attest --yes --key "$signing_key" --signing-config "$signing_config" \
     --type openvex --predicate "$vex" "$reference" >&2
+  run cosign attest --yes --key "$signing_key" --signing-config "$signing_config" \
+    --type slsaprovenance1 --predicate "$provenance" "$reference" >&2
   local type
-  for type in cyclonedx openvex; do
+  for type in cyclonedx openvex slsaprovenance1; do
     run cosign verify-attestation --key "$signing_public_key" --insecure-ignore-tlog=true \
       --type "$type" "$reference" >/dev/null
   done

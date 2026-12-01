@@ -120,6 +120,7 @@ pub fn merge_pull_page<T>(
         .filter(|row| cut.is_none_or(|cut| position(row) <= cut))
         .collect();
     rows.sort_by_key(|row| position(row));
+    crate::metrics::record_pull_rows(rows.len());
     match cut {
         Some(next) => MergedPullPage {
             rows,
@@ -152,6 +153,7 @@ pub fn merge_pull_page<T>(
 ///
 /// Returns [`PullGuardError::Cursor`] for a negative, stale, or reset cursor and
 /// [`PullGuardError::Database`] for any database error.
+#[tracing::instrument(name = "sync pull", skip_all, err(level = "debug"))]
 pub async fn open_pull_window(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,

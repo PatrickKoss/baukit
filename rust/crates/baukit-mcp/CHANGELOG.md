@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add `mcp_tool_calls_total{tool,outcome}` and `mcp_tool_duration_seconds{tool}`, an `mcp tool` span and one log line per tool call.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

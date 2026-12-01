@@ -1,0 +1,29 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: block-ephemeral-containers
+policies:
+- ../../policies/block-ephemeral-containers.yaml
+resources:
+- resources.yaml
+clusterResources:
+- cluster-resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: block-ephemeral-containers
+  kind: Pod
+  resources:
+  - prod-plain
+  result: pass
+- isValidatingPolicy: true
+  policy: block-ephemeral-containers
+  kind: Pod
+  resources:
+  - prod-debug
+  result: fail
+- isValidatingPolicy: true
+  policy: block-ephemeral-containers
+  kind: Pod
+  resources:
+  - staging-debug
+  result: skip

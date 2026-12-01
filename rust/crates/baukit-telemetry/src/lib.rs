@@ -58,6 +58,7 @@
 
 #![deny(missing_docs)]
 
+mod label;
 mod redaction;
 
 use std::{
@@ -97,6 +98,7 @@ pub mod testing;
 use redaction::{RedactingExporter, redact_json};
 
 pub use baukit_core::{DeploymentEnvironment, LogFormat, ProcessKind, ServiceIdentity};
+pub use label::MetricLabel;
 pub use metrics;
 pub use metrics_exporter_prometheus::PrometheusHandle;
 pub use opentelemetry;
@@ -476,8 +478,8 @@ fn register_build_info(identity: &ServiceIdentity) {
     metrics::describe_gauge!("build_info", "Static process build information");
     metrics::gauge!(
         "build_info",
-        "version" => identity.version().to_owned(),
-        "commit" => identity.commit().to_owned(),
+        "version" => MetricLabel::bounded(identity.version().to_owned()).as_label(),
+        "commit" => MetricLabel::bounded(identity.commit().to_owned()).as_label(),
         "rust_version" => RUST_VERSION,
     )
     .set(1.0);

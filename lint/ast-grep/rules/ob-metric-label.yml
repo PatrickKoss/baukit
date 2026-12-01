@@ -1,0 +1,55 @@
+id: ob-metric-label
+language: rust
+severity: error
+message: "Metric label value that is not a string literal or an enum's .as_str() / .as_label(). Map the value to a closed enum and pass kind.as_str()."
+note: "OB-L6. Every distinct label value is a new time series. A formatted string, an id or a user-supplied value grows the series count without bound and can leak personal data into Prometheus."
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  # The label key: the token before `=>` in counter!/gauge!/histogram!.
+  any:
+    - kind: string_literal
+    - kind: identifier
+  precedes:
+    regex: '^=>$'
+  inside:
+    kind: token_tree
+    inside:
+      kind: macro_invocation
+      regex: '^(::)?(metrics::)?(counter|gauge|histogram)!'
+  not:
+    any:
+      # A string literal, or a SCREAMING_CASE constant that names one.
+      - precedes:
+          regex: '^=>$'
+          precedes:
+            any:
+              - kind: string_literal
+              - kind: identifier
+                regex: '^[A-Z][A-Z0-9_]*$'
+            precedes:
+              regex: '^[,)]$'
+      - precedes:
+          stopBy:
+            regex: '^,$'
+          kind: identifier
+          regex: '^(as_str|as_label)$'
+          precedes:
+            kind: token_tree
+            regex: '^\(\)$'
+            precedes:
+              regex: '^[,)]$'
+      - inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'

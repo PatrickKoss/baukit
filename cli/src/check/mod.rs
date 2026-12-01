@@ -5,6 +5,7 @@ mod bulk_gitleaks;
 mod bulk_golangci;
 mod bulk_ruff;
 mod comments;
+mod compliance;
 mod config;
 mod file_size;
 mod fuzz_lockfile;
@@ -12,6 +13,7 @@ mod hash_comments;
 mod lints;
 mod markup_comments;
 mod observability;
+mod operability;
 mod patterns;
 mod policy;
 mod security;
@@ -116,6 +118,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(file_size::FileSize),
         Box::new(suppressions::Suppressions),
         Box::new(patterns::Patterns),
+        Box::new(operability::Operability),
         Box::new(agent_docs::AgentDocs),
         Box::new(observability::Observability),
         Box::new(template_files::TemplateFiles),
@@ -123,6 +126,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(security::Security),
         Box::new(security_txt::SecurityTxt),
         Box::new(policy::Policy),
+        Box::new(compliance::Compliance),
     ]
 }
 

@@ -10,6 +10,7 @@ use std::{
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use baukit_http::{RetryHeaderOptions, classify_http_status_with_options};
 use baukit_resilience::{Outcome, deadline};
+use baukit_telemetry::MetricLabel;
 use reqwest::{
     dns::{Addrs, Name, Resolve, Resolving},
     redirect::Policy,
@@ -254,7 +255,7 @@ impl GuardedClient {
             .then(|| build_client(resolver, &options, Transport::PlainHttp))
             .transpose()?;
         let guard = Guard::new(
-            destination.into(),
+            MetricLabel::bounded(destination),
             options.circuit_breaker().copied(),
             options.max_in_flight(),
         );
@@ -269,7 +270,7 @@ impl GuardedClient {
     /// Returns the destination name used as the metric label.
     #[must_use]
     pub fn destination(&self) -> &str {
-        self.guard.destination()
+        self.guard.destination().as_str()
     }
 
     /// Returns the options this client was built with.

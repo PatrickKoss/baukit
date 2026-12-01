@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     ClaimedJob, FailureDisposition, JobError, JobLease, JobStore, RecurringJob, ReleaseReason,
     RunnerError, StoreError,
-    metrics::{self, CANCELLED, FAILURE, RETRY, SUCCESS},
+    metrics::{self, Outcome},
 };
 
 use super::{JobCancellation, JobHandler, SharedJitter, WorkerConfig};
@@ -95,7 +95,7 @@ async fn process_in_span<H: JobHandler, S: JobStore>(
     let stops_worker =
         matches!(&result, AttemptResult::Handled(Err(error)) if error.stops_worker());
     let settled = if cancellation.was_completed_in_transaction() {
-        Ok(SUCCESS)
+        Ok(Outcome::Success)
     } else {
         settle_attempt(&context, &job, result).await
     };
@@ -156,13 +156,13 @@ async fn settle_attempt<H: JobHandler, S: JobStore>(
     context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     result: AttemptResult,
-) -> Result<&'static str, Unsettled> {
+) -> Result<Outcome, Unsettled> {
     let store = context.store.as_ref();
     let lease = attempt_lease(context, job);
     match result {
         AttemptResult::Cancelled => {
             if store.cancel(&lease, Timestamp::now()).await? {
-                Ok(CANCELLED)
+                Ok(Outcome::Cancelled)
             } else {
                 Err(Unsettled::LeaseLost)
             }
@@ -175,7 +175,7 @@ async fn settle_attempt<H: JobHandler, S: JobStore>(
         AttemptResult::Handled(Ok(())) => {
             let now = Timestamp::now();
             if store.complete(&lease, now).await? {
-                return Ok(SUCCESS);
+                return Ok(Outcome::Success);
             }
             cancel_after_lost_transition(context, job, now).await
         }
@@ -194,7 +194,7 @@ async fn settle_attempt<H: JobHandler, S: JobStore>(
 async fn release_for_shutdown<H: JobHandler, S: JobStore>(
     context: &AttemptContext<H, S>,
     job: &ClaimedJob,
-) -> Result<&'static str, Unsettled> {
+) -> Result<Outcome, Unsettled> {
     let now = Timestamp::now();
     let released = context
         .store
@@ -212,7 +212,7 @@ async fn defer<H: JobHandler, S: JobStore>(
     context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     delay: Duration,
-) -> Result<&'static str, Unsettled> {
+) -> Result<Outcome, Unsettled> {
     metrics::record_deferral(&job.job_type, context.handler.job_types());
     let reason = if job.deferrals >= context.config.max_deferrals {
         ReleaseReason::DeferredPastCap
@@ -232,7 +232,7 @@ async fn record_failure<H: JobHandler, S: JobStore>(
     context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     error: &JobError,
-) -> Result<&'static str, Unsettled> {
+) -> Result<Outcome, Unsettled> {
     let now = Timestamp::now();
     let delay = error.retry_after().map_or_else(
         || {
@@ -261,12 +261,12 @@ async fn disposition_outcome<H: JobHandler, S: JobStore>(
     job: &ClaimedJob,
     disposition: Option<FailureDisposition>,
     now: Timestamp,
-) -> Result<&'static str, Unsettled> {
+) -> Result<Outcome, Unsettled> {
     match disposition {
-        Some(FailureDisposition::Retry) => Ok(RETRY),
+        Some(FailureDisposition::Retry) => Ok(Outcome::Retry),
         Some(FailureDisposition::Failed) => {
             schedule_next_slot(context, job).await;
-            Ok(FAILURE)
+            Ok(Outcome::Failure)
         }
         None => cancel_after_lost_transition(context, job, now).await,
     }
@@ -278,12 +278,12 @@ async fn cancel_after_lost_transition<H: JobHandler, S: JobStore>(
     context: &AttemptContext<H, S>,
     job: &ClaimedJob,
     now: Timestamp,
-) -> Result<&'static str, Unsettled> {
+) -> Result<Outcome, Unsettled> {
     let store = context.store.as_ref();
     if store.cancellation_requested(job.id).await?
         && store.cancel(&attempt_lease(context, job), now).await?
     {
-        Ok(CANCELLED)
+        Ok(Outcome::Cancelled)
     } else {
         Err(Unsettled::LeaseLost)
     }

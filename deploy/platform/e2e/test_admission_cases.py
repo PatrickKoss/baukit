@@ -8,7 +8,7 @@ PLATFORM = E2E.parent
 POLICIES = PLATFORM / "kyverno-policies/policies"
 CASES = E2E / "tests/admission/cases"
 CASE_FILES = {"deny.yaml", "admit.yaml"}
-OPTIONAL_FILES = {"setup.yaml", "as"}
+OPTIONAL_FILES = {"setup.yaml", "as", "subresource"}
 VALIDATING_KINDS = {"ValidatingPolicy", "ImageValidatingPolicy"}
 IRREGULAR_PLURALS = {
     "Canary": "canaries",
@@ -122,6 +122,17 @@ class AdmissionCaseTest(unittest.TestCase):
                 "case require-probes/deny.yaml is a Service the policy does not match",
             ],
         )
+
+    def test_subresource_file_is_an_allowed_extra(self):
+        policy = deny_policies()["block-ephemeral-containers"]
+        pod = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = Path(tmp)
+            for file in ("deny.yaml", "admit.yaml", "setup.yaml"):
+                self.write(cases / "block-ephemeral-containers" / file, pod)
+            self.write(cases / "block-ephemeral-containers/subresource", "ephemeralcontainers\n")
+            problems = case_problems({"block-ephemeral-containers": policy}, cases)
+        self.assertEqual(problems, [])
 
 
 if __name__ == "__main__":

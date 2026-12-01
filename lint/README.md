@@ -27,6 +27,41 @@ injection. baukit ships the same rules to every product.
 
 Each rule's `message` says what to do instead and its `note` says why.
 
+### Operability rules
+
+The `ob-` rules carry the operability contract (OB-L1 to OB-L7 in `docs/assurance-plan.md`).
+`baukit check operability` runs them; `baukit check patterns` runs only the `rust-` and `ts-` rules.
+All of them skip tests the same way: `tests/`, `benches/`, `examples/`, `tests.rs`, `*_tests.rs`,
+`tests_*.rs`, `*_test.rs`, `baukit-test`, `*-test-support` and `#[cfg(test)]` modules.
+
+| Rule | Plan | Flags |
+|---|---|---|
+| `ob-log-format` | OB-L1 | a `{...}` placeholder in the message of `trace!`, `debug!`, `info!`, `warn!`, `error!` or `event!` (`info!("user {id}")`, `info!("user {}", id)`); field values and `target:` are not messages, and `{{` is a literal brace |
+| `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err)]` (`skip_all` alone when the return type has no `Result`); axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span |
+| `ob-service-span` | OB-L3 | the same for a `pub` method of an inherent impl and every method of a trait impl in a service path; the attribute may not set `name =`, so the span carries the method name |
+| `ob-spawn-span` | OB-L4 | `tokio::spawn`, `tokio::task::spawn`, `task::spawn`, `spawn` imported from tokio, and `x.spawn(f)` / `x.spawn_local(f)` (`JoinSet`, `Handle`) whose argument does not end in `.instrument(..)` or `.in_current_span()`; closures (`std::thread`) are not futures and pass |
+| `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()`, outside `baukit-*` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
+| `ob-metric-label` | OB-L6 | a `counter!`, `gauge!` or `histogram!` label value that is not a string literal, a SCREAMING_CASE constant, or a call ending in `.as_str()` or `.as_label()` |
+| `ob-log-secret-field` | OB-L7 | a field name in a tracing event or span macro that contains `email`, `token`, `password`, `authorization`, `cookie` or `secret` (any case, so `access_token` and `client_secret` too): `name = v`, `a.name = v`, `%name`, `?name` and the bare `name` shorthand |
+
+Adapter paths (OB-L2) are a directory named `adapters`, a file named `adapters.rs`, and the sources
+of a crate whose directory ends in `-postgres`. In baukit that is `baukit-suite/src/adapters`. In a
+generated product it is `backend/crates/<app>-postgres`. Service paths (OB-L3) are a directory named
+`services`, a file named `services.rs`, and the sources of a crate whose directory ends in
+`-services`: `baukit-suite/src/services` in baukit and `backend/crates/<app>-services` in a product.
+Name new modules after these conventions so the rules see them.
+
+A label value that is not a literal or an enum, such as a route template, a configured destination
+or a build version, goes through `baukit_telemetry::MetricLabel`. `MetricLabel::fixed` takes a
+`&'static str` chosen in code, `MetricLabel::bounded` takes a runtime value whose set configuration,
+routing or a protocol bounds, and `.as_label()` hands it to the macro. An id, user input or text
+formatted from them never belongs in a label.
+
+`baukit check operability` also checks the other half of OB-L6 when `baukit-check.toml` has an
+`[observability]` table: every metric that `sources` emit and that is not in Baukit's catalog must
+appear in one of the `metrics` lists (`ob-metric-allowlist`). The `observability` rule already checks
+the `metric-prefix`.
+
 ## Running
 
 Install the pinned version (`mise install`, or `cargo install ast-grep --locked --version 0.51.1`), then:
@@ -87,6 +122,7 @@ Lines marked `note:` never fail the run.
 | `file-size` | Rust files stay at or under 1000 lines, TS/TSX files at or under 500. Tests, `*.test.*`, `*.spec.*`, `tests.rs`, `*_tests.rs`, `.d.ts` and generated files are exempt. |
 | `suppressions` | Counts each suppression form against its `[suppressions.max]` key (see below). Flags a suppression without its reason, `@ts-ignore`, and every bulk suppression mechanism, including a nested ruff config that selects fewer rules than the root and a gitleaks allowlist with an unscoped pattern regex. Needs `ruff` for `# noqa` in `.py` files. |
 | `patterns` | Runs the ast-grep rules above with ast-grep 0.51.1, embedded in the CLI. `error` rules fail; `hint` rules print with `--verbose`. |
+| `operability` | Runs the `ob-` ast-grep rules (see "Operability rules" above) the same way, plus the product metric allowlist check from `[observability]`. |
 | `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. |
 | `observability` | Dashboards, alerts and recording rules from `[observability]` in `baukit-check.toml`. See below. Without that table it prints a note and passes. |
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |

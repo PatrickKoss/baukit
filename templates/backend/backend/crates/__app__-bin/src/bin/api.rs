@@ -16,7 +16,8 @@ use baukit_runtime::{
     serve_listener_pair_with_shutdown_order,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
-
+{% if context.auth_enabled %}use tracing::Instrument as _;
+{% endif %}
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
@@ -68,6 +69,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
+    service_info.log_startup(&config);
     let backend = Backend::connect(&config).await?;
     let api = compose_api(&config, &backend.api){% if context.auth_enabled %}.await{% endif %}?.router;
     serve(&config, &service_info, telemetry, backend, api).await
@@ -228,13 +230,14 @@ async fn serve(
     );
 {% if context.auth_enabled %}    let erasure_shutdown = shutdown.clone();
     let erasure_runner = backend.erasure_runner;
-    let erasure_task = tokio::spawn(async move {
+    let erasure = async move {
         let result = erasure_runner.run(erasure_shutdown.clone()).await;
         if result.is_err() {
             erasure_shutdown.trigger();
         }
         result
-    });
+    };
+    let erasure_task = tokio::spawn(erasure.in_current_span());
 {% endif %}    let signal_task = shutdown.spawn_signal_listener();
     let result = serve_listener_pair_with_shutdown_order(
         api_listener,

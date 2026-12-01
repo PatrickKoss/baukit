@@ -20,6 +20,7 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
     fn job_types(&self) -> &'static [&'static str] {
         &SUITE_JOB_TYPES
     }
+    #[tracing::instrument(skip_all, err)]
     fn handle<'a>(
         &'a self,
         job: &'a ClaimedJob,

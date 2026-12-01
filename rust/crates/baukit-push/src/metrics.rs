@@ -9,46 +9,79 @@ pub const PUSH_NOTIFICATIONS_TOTAL: &str = "push_notifications_total";
 /// poll settled and deleted.
 pub const PUSH_RECEIPTS_TOTAL: &str = "push_receipts_total";
 
-const DELIVERED: &str = "delivered";
-const ACCEPTED: &str = "accepted";
-const TOKEN_DEAD: &str = "token_dead";
-const REJECTED: &str = "rejected";
-const FAILED: &str = "failed";
-const OUTCOMES: [&str; 5] = [DELIVERED, ACCEPTED, TOKEN_DEAD, REJECTED, FAILED];
-const RECEIPT_OUTCOMES: [&str; 3] = [DELIVERED, TOKEN_DEAD, REJECTED];
+/// The `outcome` label of both counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Delivered,
+    Accepted,
+    TokenDead,
+    Rejected,
+    Failed,
+}
+
+impl Outcome {
+    const ALL: [Self; 5] = [
+        Self::Delivered,
+        Self::Accepted,
+        Self::TokenDead,
+        Self::Rejected,
+        Self::Failed,
+    ];
+    const RECEIPTS: [Self; 3] = [Self::Delivered, Self::TokenDead, Self::Rejected];
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Delivered => "delivered",
+            Self::Accepted => "accepted",
+            Self::TokenDead => "token_dead",
+            Self::Rejected => "rejected",
+            Self::Failed => "failed",
+        }
+    }
+
+    const fn of_receipt(receipt: &PushReceipt) -> Self {
+        match receipt {
+            PushReceipt::Delivered => Self::Delivered,
+            PushReceipt::Rejected(PushRejection::DeviceNotRegistered) => Self::TokenDead,
+            PushReceipt::Rejected(_) => Self::Rejected,
+        }
+    }
+
+    const fn of_status(status: &PushDeliveryStatus) -> Self {
+        match status {
+            PushDeliveryStatus::Delivered => Self::Delivered,
+            PushDeliveryStatus::Accepted(_) => Self::Accepted,
+            PushDeliveryStatus::Rejected(PushRejection::DeviceNotRegistered) => Self::TokenDead,
+            PushDeliveryStatus::Rejected(_) => Self::Rejected,
+        }
+    }
+}
 
 pub(crate) fn describe() {
     metrics::describe_counter!(
         PUSH_NOTIFICATIONS_TOTAL,
         "Push notifications by send outcome"
     );
-    for outcome in OUTCOMES {
-        metrics::counter!(PUSH_NOTIFICATIONS_TOTAL, "outcome" => outcome).increment(0);
+    for outcome in Outcome::ALL {
+        metrics::counter!(PUSH_NOTIFICATIONS_TOTAL, "outcome" => outcome.as_str()).increment(0);
     }
     metrics::describe_counter!(PUSH_RECEIPTS_TOTAL, "Push receipts by settled outcome");
-    for outcome in RECEIPT_OUTCOMES {
-        metrics::counter!(PUSH_RECEIPTS_TOTAL, "outcome" => outcome).increment(0);
+    for outcome in Outcome::RECEIPTS {
+        metrics::counter!(PUSH_RECEIPTS_TOTAL, "outcome" => outcome.as_str()).increment(0);
     }
 }
 
 pub(crate) fn record_receipts<'a>(receipts: impl IntoIterator<Item = &'a PushReceipt>) {
     for receipt in receipts {
-        metrics::counter!(PUSH_RECEIPTS_TOTAL, "outcome" => receipt_label(receipt)).increment(1);
-    }
-}
-
-const fn receipt_label(receipt: &PushReceipt) -> &'static str {
-    match receipt {
-        PushReceipt::Delivered => DELIVERED,
-        PushReceipt::Rejected(PushRejection::DeviceNotRegistered) => TOKEN_DEAD,
-        PushReceipt::Rejected(_) => REJECTED,
+        let outcome = Outcome::of_receipt(receipt);
+        metrics::counter!(PUSH_RECEIPTS_TOTAL, "outcome" => outcome.as_str()).increment(1);
     }
 }
 
 pub(crate) fn record_outcomes(outcomes: &[PushOutcome]) {
-    for outcome in outcomes {
-        metrics::counter!(PUSH_NOTIFICATIONS_TOTAL, "outcome" => outcome_label(&outcome.status))
-            .increment(1);
+    for pushed in outcomes {
+        let outcome = Outcome::of_status(&pushed.status);
+        metrics::counter!(PUSH_NOTIFICATIONS_TOTAL, "outcome" => outcome.as_str()).increment(1);
     }
 }
 
@@ -56,16 +89,8 @@ pub(crate) fn record_outcomes(outcomes: &[PushOutcome]) {
 /// including [`crate::PushError::Refused`].
 pub(crate) fn record_failed(count: usize) {
     let count = u64::try_from(count).unwrap_or(u64::MAX);
-    metrics::counter!(PUSH_NOTIFICATIONS_TOTAL, "outcome" => FAILED).increment(count);
-}
-
-const fn outcome_label(status: &PushDeliveryStatus) -> &'static str {
-    match status {
-        PushDeliveryStatus::Delivered => DELIVERED,
-        PushDeliveryStatus::Accepted(_) => ACCEPTED,
-        PushDeliveryStatus::Rejected(PushRejection::DeviceNotRegistered) => TOKEN_DEAD,
-        PushDeliveryStatus::Rejected(_) => REJECTED,
-    }
+    metrics::counter!(PUSH_NOTIFICATIONS_TOTAL, "outcome" => Outcome::Failed.as_str())
+        .increment(count);
 }
 
 #[cfg(test)]
@@ -121,9 +146,9 @@ mod tests {
         assert_eq!(
             counts_of(&snapshotter, PUSH_RECEIPTS_TOTAL)?,
             vec![
-                (DELIVERED.to_owned(), 2),
-                (REJECTED.to_owned(), 0),
-                (TOKEN_DEAD.to_owned(), 1),
+                ("delivered".to_owned(), 2),
+                ("rejected".to_owned(), 0),
+                ("token_dead".to_owned(), 1),
             ]
         );
         Ok(())
@@ -152,11 +177,11 @@ mod tests {
         assert_eq!(
             counts,
             vec![
-                (ACCEPTED.to_owned(), 1),
-                (DELIVERED.to_owned(), 1),
-                (FAILED.to_owned(), 3),
-                (REJECTED.to_owned(), 1),
-                (TOKEN_DEAD.to_owned(), 1),
+                ("accepted".to_owned(), 1),
+                ("delivered".to_owned(), 1),
+                ("failed".to_owned(), 3),
+                ("rejected".to_owned(), 1),
+                ("token_dead".to_owned(), 1),
             ]
         );
         Ok(())

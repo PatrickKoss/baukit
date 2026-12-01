@@ -3,6 +3,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use baukit_telemetry::MetricLabel;
+
 use crate::{AmountBudgetStore, RateLimitFailMode};
 
 const UTC_DAY_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -430,11 +432,14 @@ fn system_time_from_epoch_millis(millis: i64) -> Option<SystemTime> {
     }
 }
 
+/// `namespace` comes from the limiter's configuration and `outcome` is a literal at each call site.
 fn record(namespace: &str, outcome: &'static str) {
+    let namespace = MetricLabel::bounded(namespace.to_owned());
+    let outcome = MetricLabel::fixed(outcome);
     metrics::counter!(
         FIXED_WINDOW_AMOUNT_BUDGET_DECISIONS_TOTAL,
-        "namespace" => namespace.to_owned(),
-        "outcome" => outcome
+        "namespace" => namespace.as_label(),
+        "outcome" => outcome.as_label()
     )
     .increment(1);
 }

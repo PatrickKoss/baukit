@@ -78,6 +78,7 @@
 
 pub mod hlc;
 pub mod horizon;
+pub mod metrics;
 #[cfg(feature = "sqlx-postgres")]
 pub mod pull;
 #[cfg(feature = "sqlx-postgres")]

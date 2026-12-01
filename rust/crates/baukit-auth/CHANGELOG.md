@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- Add `auth_decisions_total{outcome,reason}`, an `authenticate` span with `enduser.authenticated` and `auth.decision`, an `info` denial line with the reason code, and `AuthRejection::reason`. The first `AuthState` registers every decision at zero. Breaking: `AuthState::from_shared` is no longer `const`.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

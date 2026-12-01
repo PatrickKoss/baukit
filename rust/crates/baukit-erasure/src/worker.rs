@@ -1,3 +1,4 @@
+use crate::metrics::{Step, record_job};
 use crate::{
     IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError, PostgresErasureStore,
 };
@@ -101,7 +102,18 @@ impl<D: IdentityAccountDeleter> JobHandler for IdentityDeletionHandler<D> {
     fn job_types(&self) -> &'static [&'static str] {
         &[IDENTITY_DELETE_JOB_TYPE]
     }
+    #[tracing::instrument(name = "erasure step", skip_all, fields(step = Step::IdentityJob.as_str()), err(level = "debug"))]
     async fn handle(
+        &self,
+        job: &ClaimedJob,
+        cancellation: JobCancellation,
+    ) -> Result<(), JobError> {
+        record_job(self.delete_identity(job, cancellation).await)
+    }
+}
+
+impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
+    async fn delete_identity(
         &self,
         job: &ClaimedJob,
         cancellation: JobCancellation,

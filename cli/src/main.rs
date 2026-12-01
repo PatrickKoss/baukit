@@ -5,8 +5,10 @@ use baukit_cli::{
     NewOptions,
     check::{CheckOptions, CheckRequest, run_check},
     cli::{
-        CheckCommand, Cli, Commands, GenerateCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
+        CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, NewCommand,
+        PolicyCheckCommand, PolicyCommand,
     },
+    compliance::write_oscal,
     doctor, generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
@@ -25,6 +27,9 @@ fn main() -> ExitCode {
         Commands::Policy {
             command: PolicyCommand::Check(command),
         } => policy_check(&command),
+        Commands::Compliance {
+            command: ComplianceCommand::Oscal { root, check },
+        } => report(write_oscal(&root, check).map(|line| vec![line])),
     }
 }
 

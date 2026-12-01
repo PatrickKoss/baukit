@@ -45,6 +45,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: PolicyCommand,
     },
+    /// Work with the control catalog in compliance/controls.toml.
+    Compliance {
+        #[command(subcommand)]
+        command: ComplianceCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -62,6 +67,19 @@ pub struct PolicyCheckCommand {
     /// Baukit checkout whose deploy/chart/baukit-app renders the product. Default: `$BAUKIT_ROOT`.
     #[arg(long)]
     pub baukit_root: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ComplianceCommand {
+    /// Render compliance/oscal/component-definition.json (OSCAL 1.1.3) from the catalog.
+    Oscal {
+        /// Repository root that holds compliance/controls.toml.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Fail if the committed file differs from the render.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Debug, Args)]

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Nine new Kyverno policies close the gaps the PSS `restricted` set leaves (assurance plan KY-S1 to KY-S8, KY-S10). Deny in tenants: `require-readonly-rootfs`, `require-explicit-security-context`, `restrict-privileged-ports`; Deny in production tenants: `block-ephemeral-containers`; Deny everywhere: `require-ingress-tls` (wildcard hosts only in tenants), `restrict-rbac-escalation` (its secrets list and watch rule only in tenants), `deny-legacy-sa-token-secrets`; Audit: `disallow-secrets-in-env`, `require-workload-netpol` and `restrict-secret-list-rbac`, which reports the platform operators that list or watch secrets. kube-prometheus-stack no longer renders the never-expiring `kube-prometheus-stack-prometheus-token` Secret (`prometheus.serviceAccount.createTokenSecret: false`). The control-plane ServiceMonitors, apiserver and kubelet among them, use the chart's `controlPlaneScrapeClass`, which reads Prometheus's projected, rotating service account token from its file. The offline apply lists rendered NetworkPolicies through the context file. The `baukit-app` all-options test profile gives its web Ingress a TLS entry.
+- e2e `admission` gains a deny and an admit case for each new Deny policy. A case may name a Pod subresource in a `subresource` file, which the harness then sends with `kubectl replace --subresource`; `block-ephemeral-containers` uses it on a Pod its setup creates in `e2e-production`. The existing admit and deny Pods set `readOnlyRootFilesystem: true`, the `unique-ingress-host-and-path` Ingresses list their host under `tls`, the `flux-tenancy` echo Deployment runs with a read-only root and a `/tmp` emptyDir, and the `ingress` and `api-disruption` values list their host under `ingress.tls` without a Secret, so Traefik keeps serving its default certificate.
+- `verify-baukit-images` also requires an SLSA provenance v1 attestation signed with the product key (KY-S9).
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

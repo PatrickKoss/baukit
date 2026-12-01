@@ -64,6 +64,7 @@
 mod cipher;
 mod config;
 mod error;
+mod metrics;
 mod model;
 mod port;
 mod record;
@@ -71,6 +72,7 @@ mod record;
 pub use cipher::{CredentialCipher, KEY_LENGTH, NONCE_LENGTH};
 pub use config::CredentialVaultConfig;
 pub use error::CredentialVaultError;
+pub use metrics::CREDENTIAL_VAULT_OPERATIONS_TOTAL;
 pub use model::{CredentialSecrets, EncryptedCredentials, EncryptedField};
 pub use port::CredentialVault;
 pub use record::SealedCredentials;

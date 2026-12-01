@@ -1,0 +1,36 @@
+id: ob-spawn-span
+snapshots:
+  "fn f() { running.spawn(process(job)); }\n":
+    labels:
+    - source: running.spawn(process(job))
+      style: primary
+      start: 9
+      end: 36
+  "fn f() { tokio::spawn(async move { work().await }); }\n":
+    labels:
+    - source: tokio::spawn(async move { work().await })
+      style: primary
+      start: 9
+      end: 50
+  "fn f() { tokio::task::spawn(work(a)); }\n":
+    labels:
+    - source: tokio::task::spawn(work(a))
+      style: primary
+      start: 9
+      end: 36
+  "use tokio::spawn;\nfn f() { spawn(work()); }\n":
+    labels:
+    - source: spawn(work())
+      style: primary
+      start: 27
+      end: 40
+    - source: use tokio::spawn;
+      style: secondary
+      start: 0
+      end: 17
+    - source: |
+        use tokio::spawn;
+        fn f() { spawn(work()); }
+      style: secondary
+      start: 0
+      end: 44

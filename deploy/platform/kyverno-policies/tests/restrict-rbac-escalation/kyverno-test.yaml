@@ -1,0 +1,41 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-rbac-escalation
+policies:
+- ../../policies/restrict-rbac-escalation.yaml
+resources:
+- resources.yaml
+clusterResources:
+- cluster-resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-rbac-escalation
+  kind: Role
+  resources:
+  - reader
+  - kyverno-internal
+  - platform-secret-lister
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-rbac-escalation
+  kind: ClusterRole
+  resources:
+  - system:controller:test
+  - operator-secret-watcher
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-rbac-escalation
+  kind: Role
+  resources:
+  - binder
+  - secret-lister
+  - wildcard-group-secret-watcher
+  result: fail
+- isValidatingPolicy: true
+  policy: restrict-rbac-escalation
+  kind: ClusterRole
+  resources:
+  - impersonator
+  - node-proxy
+  result: fail

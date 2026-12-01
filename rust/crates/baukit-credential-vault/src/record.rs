@@ -43,27 +43,30 @@ impl CredentialCipher {
     ///
     /// [`CredentialVaultError::InvalidConfiguration`] under the same conditions as
     /// [`CredentialCipher::encrypt`].
+    #[tracing::instrument(name = "credential_vault seal_record", skip_all, err(level = "debug"))]
     pub fn seal_record(
         &self,
         scope_id: Uuid,
         secrets: &CredentialSecrets,
     ) -> Result<SealedCredentials, CredentialVaultError> {
-        if secrets.is_empty() {
-            return Err(CredentialVaultError::InvalidConfiguration);
-        }
-        let key = self.active_key()?;
-        let record_id = Uuid::from_bytes(self.random_bytes::<RECORD_ID_LENGTH>()?);
-        let names: Vec<&str> = secrets.field_names().collect();
-        let mut fields = BTreeMap::new();
-        for (name, plaintext) in secrets.iter() {
-            let aad = record_aad(scope_id, self.active_version(), record_id, &names, name);
-            fields.insert(name.to_owned(), self.seal_field(key, &aad, plaintext)?);
-        }
-        Ok(SealedCredentials {
-            scope_id,
-            record_id,
-            fields,
-            key_version: self.active_version(),
+        crate::metrics::observe(crate::metrics::Operation::Seal, || {
+            if secrets.is_empty() {
+                return Err(CredentialVaultError::InvalidConfiguration);
+            }
+            let key = self.active_key()?;
+            let record_id = Uuid::from_bytes(self.random_bytes::<RECORD_ID_LENGTH>()?);
+            let names: Vec<&str> = secrets.field_names().collect();
+            let mut fields = BTreeMap::new();
+            for (name, plaintext) in secrets.iter() {
+                let aad = record_aad(scope_id, self.active_version(), record_id, &names, name);
+                fields.insert(name.to_owned(), self.seal_field(key, &aad, plaintext)?);
+            }
+            Ok(SealedCredentials {
+                scope_id,
+                record_id,
+                fields,
+                key_version: self.active_version(),
+            })
         })
     }
 
@@ -74,32 +77,35 @@ impl CredentialCipher {
     /// [`CredentialVaultError::DecryptionFailed`] when the record has no fields,
     /// names an unknown key version, misses or adds a field, or any field fails
     /// to authenticate under its scope, version, record id and field list.
+    #[tracing::instrument(name = "credential_vault open_record", skip_all, err(level = "debug"))]
     pub fn open_record(
         &self,
         sealed: &SealedCredentials,
     ) -> Result<CredentialSecrets, CredentialVaultError> {
-        if sealed.fields.is_empty() {
-            return Err(CredentialVaultError::DecryptionFailed);
-        }
-        let key = self
-            .key(sealed.key_version)
-            .ok_or(CredentialVaultError::DecryptionFailed)?;
-        let names: Vec<&str> = sealed.fields.keys().map(String::as_str).collect();
-        let mut secrets = CredentialSecrets::new();
-        for (name, field) in &sealed.fields {
-            let aad = record_aad(
-                sealed.scope_id,
-                sealed.key_version,
-                sealed.record_id,
-                &names,
-                name,
-            );
-            let plaintext = open_field(key, &aad, field)?;
-            secrets
-                .insert(name.clone(), plaintext)
-                .map_err(|_| CredentialVaultError::DecryptionFailed)?;
-        }
-        Ok(secrets)
+        crate::metrics::observe(crate::metrics::Operation::Open, || {
+            if sealed.fields.is_empty() {
+                return Err(CredentialVaultError::DecryptionFailed);
+            }
+            let key = self
+                .key(sealed.key_version)
+                .ok_or(CredentialVaultError::DecryptionFailed)?;
+            let names: Vec<&str> = sealed.fields.keys().map(String::as_str).collect();
+            let mut secrets = CredentialSecrets::new();
+            for (name, field) in &sealed.fields {
+                let aad = record_aad(
+                    sealed.scope_id,
+                    sealed.key_version,
+                    sealed.record_id,
+                    &names,
+                    name,
+                );
+                let plaintext = open_field(key, &aad, field)?;
+                secrets
+                    .insert(name.clone(), plaintext)
+                    .map_err(|_| CredentialVaultError::DecryptionFailed)?;
+            }
+            Ok(secrets)
+        })
     }
 }
 

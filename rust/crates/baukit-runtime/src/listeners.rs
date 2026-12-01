@@ -8,6 +8,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use crate::{DrainTimeout, ServerOptions, ShutdownToken, server};
 
@@ -18,6 +19,17 @@ pub enum ListenerKind {
     Api,
     /// The operations listener.
     Operations,
+}
+
+impl ListenerKind {
+    /// The listener as a log field value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Operations => "operations",
+        }
+    }
 }
 
 impl fmt::Display for ListenerKind {
@@ -207,6 +219,8 @@ pub async fn serve_listener_pair_with_options(
     }
 
     let remaining = shutdown.remaining();
+    let remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(remaining_ms, "listener drain started");
     let drained = timeout(remaining, async {
         while let Some(result) = listeners.join_next().await {
             stop_operations_after_api(Some(&result), shutdown_order, &operations_shutdown);
@@ -215,6 +229,14 @@ pub async fn serve_listener_pair_with_options(
     })
     .await;
 
+    tracing::info!(
+        outcome = if drained.is_ok() {
+            "drained"
+        } else {
+            "deadline_exceeded"
+        },
+        "listener drain finished"
+    );
     if drained.is_err() {
         listeners.abort_all();
         while listeners.join_next().await.is_some() {}
@@ -232,12 +254,23 @@ fn spawn_listener(
     options: ServerOptions,
     shutdown: CancellationToken,
 ) {
-    listeners.spawn(async move {
-        server::serve(listener, router, options, shutdown)
-            .await
-            .map(|()| kind)
-            .map_err(|error| (kind, error))
-    });
+    match listener.local_addr() {
+        Ok(address) => {
+            tracing::info!(listener = kind.as_str(), %address, "listener started");
+        }
+        Err(error) => {
+            tracing::warn!(listener = kind.as_str(), error_kind = ?error.kind(), "listener address unavailable");
+        }
+    }
+    listeners.spawn(
+        async move {
+            server::serve(listener, router, options, shutdown)
+                .await
+                .map(|()| kind)
+                .map_err(|error| (kind, error))
+        }
+        .in_current_span(),
+    );
 }
 
 fn stop_operations_after_api(

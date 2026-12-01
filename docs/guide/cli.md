@@ -34,9 +34,10 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
 | `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders. |
+| `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 
-`new`, `doctor` and `generate` exit 0 on success and 1 on any error. `check` and `policy check`
-have their own exit codes, listed below.
+`new`, `doctor`, `generate` and `compliance` exit 0 on success and 1 on any error. `check` and
+`policy check` have their own exit codes, listed below.
 
 ## `baukit new`
 
@@ -202,6 +203,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `file-size` | A Rust file passes 1000 lines or a TS or TSX file passes 500. Tests and generated files are exempt. |
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |
 | `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches. The CLI embeds ast-grep 0.51.1. |
+| `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`, or `AGENTS.md` is not a symlink to `CLAUDE.md`. |
 | `observability` | A dashboard or rule from `[observability]` in `baukit-check.toml` names an unknown metric or breaks a naming rule. Without that table it prints a note and passes. |
 | `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. Without the manifest it prints a note and passes. |
@@ -209,6 +211,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` it prints a note and passes. It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
+| `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
 
 `security` reads non-test Rust, YAML and TOML files. It reports:
 
@@ -276,6 +279,36 @@ then one summary line per render. A product without `deploy/values.yaml` is skip
 | 0 | No `FAIL` or `ERROR` line. `AUDIT` lines, from policies the cluster only reports, do not fail. |
 | 1 | A policy that denies at admission, or a bundle check, failed or errored. |
 | 2 | Setup error: no baukit checkout, a render that helm or kustomize rejects, or kyverno without a report. |
+
+## The control catalog
+
+`compliance/controls.toml` lists baukit controls `BK-nn`. Each has a title, a statement, the
+framework clauses it maps to and the gate steps, tests and files that enforce it:
+
+```toml
+[frameworks.asvs]
+title = "OWASP ASVS 5.0.0"
+source = "https://github.com/OWASP/ASVS/tree/v5.0.0/5.0/en"
+
+[[control]]
+id = "BK-08"
+title = "Rate limiting on every route"
+statement = "Every HTTP route sits inside the rate limiter."
+enforced_by = [{ step = "baukit-check" }, { test = "rust/crates/baukit-ratelimit/tests/shared_route_group.rs", name = "rest_and_external_callers_consume_the_same_route_group_bucket" }]
+mappings = { asvs = ["V2.4.1"] }
+```
+
+Cite a clause only after checking it against the framework's `source`. Leave a framework out
+rather than guess.
+
+`baukit compliance oscal` writes an OSCAL 1.1.3 component definition next to the catalog, which
+BSI IT-Grundschutz++ tooling reads. It holds one control implementation for the baukit controls
+and one per framework, with an implemented requirement per clause. Control ids for clauses are
+the framework key, an underscore and the clause in lowercase with other characters folded to
+dashes (`asvs_v2.4.1`). UUIDs derive from names, so the file changes only when the catalog does.
+`--check` fails on a stale file instead of writing it. In baukit, `cli/tests/oscal_schema.rs`
+downloads the NIST OSCAL v1.1.3 component schema, checks its SHA-256 and validates the
+committed file against it.
 
 ## Reference
 

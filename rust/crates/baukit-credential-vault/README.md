@@ -186,3 +186,12 @@ statement rather than trusting a prior read.
 Never log a `CredentialSecrets` value, a decrypted field, or the keyring. See
 [integration reliability](../../../docs/platform/integration-reliability.md)
 for the surrounding rules on provider credentials.
+
+## Metrics
+
+Every `CredentialCipher` operation counts once in
+`credential_vault_operations_total{op,outcome}`, with `op` one of `encrypt`,
+`decrypt`, `seal` and `open`, and runs in a `credential_vault {op}` span. A
+failure logs at `warn` with `op` and `outcome`. Scope ids, field names and
+values never reach a label or a log field. The first `CredentialCipher::parse`
+in a process registers every operation at zero.

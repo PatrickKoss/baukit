@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse as _, Response},
 };
 use baukit_auth::Principal;
+use baukit_telemetry::MetricLabel;
 
 use crate::{
     AuthenticatedRouteGroupOptions, Quota, RateLimitDecision, RateLimitFailMode, RateLimitOptions,
@@ -296,11 +297,14 @@ fn duration_seconds_ceil(duration: Duration) -> u64 {
         .saturating_add(u64::from(duration.subsec_nanos() != 0))
 }
 
+/// `scope` comes from the limiter's configuration and `outcome` is a literal at each call site.
 fn record(scope: &str, outcome: &'static str) {
+    let scope = MetricLabel::bounded(scope.to_owned());
+    let outcome = MetricLabel::fixed(outcome);
     metrics::counter!(
         HTTP_RATE_LIMIT_DECISIONS_TOTAL,
-        "scope" => scope.to_owned(),
-        "outcome" => outcome
+        "scope" => scope.as_label(),
+        "outcome" => outcome.as_label()
     )
     .increment(1);
 }

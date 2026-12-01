@@ -6,6 +6,7 @@ use std::{
     },
     time::Duration,
 };
+use tracing::Instrument as _;
 
 use aws_lc_rs::rand::SystemRandom;
 use baukit_credential_vault::CredentialCipher;
@@ -200,7 +201,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     ) -> Result<Issued, SessionError> {
         let service = Arc::clone(self);
         let credential = credential.clone();
-        tokio::spawn(async move { service.refresh_detached(&credential).await })
+        tokio::spawn(async move { service.refresh_detached(&credential).await }.in_current_span())
             .await
             .map_err(|_| SessionError::Interrupted)?
     }

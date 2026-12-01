@@ -33,6 +33,7 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tower::Service;
+use tracing::Instrument as _;
 
 const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -173,9 +174,9 @@ pub async fn serve(
     while let Some((stream, peer, slot)) = accept(&listener, &slots, &shutdown).await {
         let router = router.clone();
         let shutdown = shutdown.clone();
-        connections.spawn(serve_connection(
-            stream, peer, router, options, shutdown, slot,
-        ));
+        connections.spawn(
+            serve_connection(stream, peer, router, options, shutdown, slot).in_current_span(),
+        );
     }
     drop(listener);
     connections.close();
