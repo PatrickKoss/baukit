@@ -98,7 +98,7 @@ Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `s
 1. builds each process image,
 2. pushes `<registry>/<app>-<process>:<sha12>`,
 3. signs each image by digest with cosign,
-4. attests a CycloneDX SBOM (`trivy image`) and an OpenVEX document onto each digest with `cosign attest --type cyclonedx` and `--type openvex`, signed with the same key,
+4. attests a CycloneDX SBOM (`trivy image`), an OpenVEX document and a SLSA v1 provenance predicate onto each digest with `cosign attest --type cyclonedx`, `--type openvex` and `--type slsaprovenance1`, signed with the same key, then verifies all three,
 5. commits the `<sha12>@sha256:<digest>` pins to `deploy/gitops/testing/release.yaml`.
 
 Flux picks up the commit and upgrades the testing HelmRelease.
@@ -118,6 +118,26 @@ The dry run prints the commands without building, pushing or signing.
 
 ```sh
 cosign verify-attestation --key deploy/cosign.pub --insecure-ignore-tlog=true --type cyclonedx <image>@<digest>
+```
+
+## Build provenance
+
+`scripts/generate-provenance.py` writes the predicate that `cosign attest --type slsaprovenance1` wraps in an in-toto statement with predicate type `https://slsa.dev/provenance/v1`. The statement's subject is the image digest. The predicate records:
+
+| Field | Value |
+|---|---|
+| `buildDefinition.buildType` | this section's URL, which defines the fields below |
+| `buildDefinition.externalParameters` | `repository` (source URL), `process` (Dockerfile target) and, in GitHub Actions, `ref` |
+| `buildDefinition.resolvedDependencies` | the source as `git+<repository>@<commit>` with its `gitCommit` digest |
+| `runDetails.builder.id` | `$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF` in GitHub Actions, `urn:baukit:builder:local` anywhere else |
+| `runDetails.metadata` | `startedOn` and, in GitHub Actions, the run attempt URL as `invocationId` |
+| `runDetails.byproducts` | the image reference and its sha256 digest, repeated so the predicate reads on its own |
+
+The cluster's `verify-baukit-images` policy can require this attestation. Read one back with:
+
+```sh
+cosign verify-attestation --key deploy/cosign.pub --insecure-ignore-tlog=true --type slsaprovenance1 <image>@<digest> \
+  | jq -r .payload | base64 -d | jq .predicate
 ```
 
 ## Repository setup
