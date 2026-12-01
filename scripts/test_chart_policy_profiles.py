@@ -457,6 +457,15 @@ class ChartRefusesTest(unittest.TestCase):
             "tenant-low",
         )
 
+    def test_a_process_scaled_to_zero_accepts_any_max_unavailable(self) -> None:
+        for unavailable in ("0", "1", "100%"):
+            with self.subTest(unavailable=unavailable):
+                docs = render(
+                    IMAGES, "api.replicas=0", f"api.strategy.maxUnavailable={unavailable}"
+                )
+                deployment = next(d for d in docs if d["kind"] == "Deployment")
+                self.assertEqual(deployment["spec"]["replicas"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
