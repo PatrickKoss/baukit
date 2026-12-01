@@ -819,6 +819,23 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
     spec.replicas belongs to the Update manager; it now denies server-side apply ownership or an update
     that changes the field. kyverno apply cannot see managedFields or oldObject, so this class of rule
     is only tested in the cluster.
+- 2026-12-01 Full gates on 71062afb and 36d9b651, fixes merged into `task/assurance`:
+  - secret-scan flagged the JWT test vector in `baukit-test/src/log_hygiene.rs`; path-allowlisted.
+  - verus, osv: stale `Cargo.lock` files in `rust/fuzz`, `rust/verus/equivalence` and
+    `examples/minimal-api` after OB-2 added telemetry dependencies; refreshed.
+  - rust-tests: OB-2's zero registration with `absolute(0)` plus a process-wide `Once` made an auth test
+    depend on order. `absolute` is `fetch_max` in the metrics crate, so it never reset live counters;
+    the call sites now use `increment(0)` without the guard.
+  - platform-images: new CVE-2026-137181 (Grafana, openfga 1.18.3) and CVE-2026-137199 (PostHog,
+    cross-spawn 7.0.3) listed with expiry 2027-01-16; Grafana moved to 13.3.2, which still carries the
+    openfga finding.
+  - Flaky log and span captures: with one registered dispatcher, tracing-core caches a callsite's
+    interest from the first thread that hits it, so a thread-local capture lost events whenever a
+    parallel test reached the callsite first (13 of 60 runs of the runtime lifecycle test). Every capture
+    now goes through `baukit_test::capture_default` or `with_capture`, which register a permanent second
+    dispatcher.
+  - Three lanes of the 36d9b651 gate failed only because manual cargo runs with the kache wrapper left
+    read-only files in `rust/target`; deleting the target directories fixed them.
 - 2026-12-01 Added workstream PV at the user's request: products write their own Kani, Verus and
   property tests, but only for critical kernels, guided by a new skill. Three read-only research agents
   covered baukit's own tooling, what adopters get today, and selection criteria; the orchestrator checked
