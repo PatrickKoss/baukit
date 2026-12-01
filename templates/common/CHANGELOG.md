@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+{% if context.web or context.mobile %}- `@baukit/eslint-config` sets `no-console` to `error` in app and test code. Only `telemetry-*` packages (the `consoleSinkFiles` glob) and files linted with `scripts()` may still call `console`. Send app output through the telemetry package. In a build or check script, write with `process.stdout.write` or `process.stderr.write`, as the template's `web/csp/check-build.ts` now does.
+{% endif %}{% if context.quality_strict %}- `step_metric_names` in `scripts/quality-gate.sh` passes `--runbooks docs/runbooks --require-used` to `check-metric-names.py`. Every alert in `deploy/observability` needs a `runbook_url` that resolves to a file: `RUNBOOK_BASE_URL/<slug>` must have `docs/runbooks/<slug>.md`, and a relative path must exist in the repository. A URL to another site fails. Every metric in `deploy/observability/product-metrics.txt` must appear in a dashboard query or a rule; add a panel or an alert for it, or drop it from the allowlist. Copy `step_metric_names` from the template.
+{% endif %}- `baukit check operability` has new rules. Run it and fix what it reports:
+  - `ob-raw-fetch` flags a call to the global `fetch` and a read of `globalThis.fetch`, `window.fetch` or `self.fetch` in TypeScript outside tests. Send requests through `@baukit/api-runtime`, or take `fetch` as a parameter so the caller passes the traced one.
+  - `ob-domain-tracing` flags `tracing` or a `tracing-*` crate in the `[dependencies]` or `[build-dependencies]` of a crate whose directory ends in `-domain`. Return an error from the domain and log it once in the adapter or the API. Dev-dependencies are fine.
+  - `ob-log-debug-field` and `ob-ts-debug-field` flag a field from the `[debug]` list in Baukit's `lint/log-fields.toml` (error messages, stack traces, `owner_id`, provider details, table and column names) in a log line or span above debug level, or in a telemetry attribute object. Log it with `debug!` or `trace!`, or in TypeScript build it inside `buildDebugAttributes`.
+  - `ob-log-never-field` and `ob-ts-never-field` flag a field from the `[never]` list (IP addresses, user agents, device ids) at any level. Remove the field.
+
 ## [0.36.0] - 2026-12-01
 
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.
