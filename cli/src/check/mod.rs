@@ -14,6 +14,7 @@ mod markup_comments;
 mod observability;
 mod patterns;
 mod security;
+mod security_txt;
 mod suppressions;
 mod template_files;
 mod unused_noqa;
@@ -119,6 +120,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(template_files::TemplateFiles),
         Box::new(fuzz_lockfile::FuzzLockfile),
         Box::new(security::Security),
+        Box::new(security_txt::SecurityTxt),
     ]
 }
 

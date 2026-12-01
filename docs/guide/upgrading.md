@@ -43,11 +43,14 @@ Then refresh the generated pieces:
 ```sh
 baukit check agent-docs --fix
 baukit check template-files --update
+baukit check security-txt --update
 make lockfiles
 ```
 
 `agent-docs --fix` rewrites the managed rules block in `CLAUDE.md`. `template-files --update`
-records the new hashes. Keep unrelated dependency bumps out of this change.
+records the new hashes. `security-txt --update` sets `Expires` in every `security.txt` to 364 days
+from today; re-rendering never touches those files, because the product owns them, and keeps any `Policy` or `Canonical` lines you added. A product
+created before `security.txt` existed gets the files from the re-render. Keep unrelated dependency bumps out of this change.
 
 ## Inside the first day
 

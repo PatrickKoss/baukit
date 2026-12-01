@@ -71,6 +71,10 @@ const JOBS_MIGRATION_COPIES: &[(&str, &str)] = &[
         "0015_baukit_jobs_running_key_index.sql",
         "0008_baukit_jobs_running_key_index.sql",
     ),
+    (
+        "0016_baukit_jobs_trace_context.sql",
+        "0009_baukit_jobs_trace_context.sql",
+    ),
 ];
 
 #[test]

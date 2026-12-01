@@ -1,3 +1,4 @@
+use baukit_telemetry::TraceContext;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -66,6 +67,8 @@ pub struct Job {
     pub deferrals: u32,
     /// Key shared by jobs that compete for [`crate::WorkerConfig::max_per_key`] slots.
     pub concurrency_key: Option<String>,
+    /// Trace context of the span that enqueued the job; `None` for rows without one.
+    pub trace_context: Option<TraceContext>,
     /// Creation timestamp.
     pub created_at: Timestamp,
     /// Timestamp of the latest lifecycle transition.
@@ -92,12 +95,17 @@ pub struct NewJob {
     pub idempotency_key: Option<String>,
     /// Optional key that limits how many jobs sharing it run at once.
     pub concurrency_key: Option<String>,
+    /// Trace context of the enqueuing span, captured by [`NewJob::new`].
+    pub trace_context: TraceContext,
     /// Creation timestamp.
     pub created_at: Timestamp,
 }
 
 impl NewJob {
     /// Creates a job ready to run immediately with a UUIDv7 identifier.
+    ///
+    /// It captures the current span's trace context and request id, so the
+    /// runner can link the job's span to the trace that enqueued it.
     pub fn new(job_type: impl Into<String>, payload: Value, max_attempts: u32) -> Self {
         let now = Timestamp::now();
         Self {
@@ -108,6 +116,7 @@ impl NewJob {
             run_after: now,
             idempotency_key: None,
             concurrency_key: None,
+            trace_context: TraceContext::capture(),
             created_at: now,
         }
     }

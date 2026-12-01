@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-01
+
+- Delivery sets the envelope `traceparent` to the current span, and ingest runs in a `suite ingest` span that links to the sender's trace.
+
 ## [0.34.1] - 2026-11-29
 
 ## [0.34.0] - 2026-11-29

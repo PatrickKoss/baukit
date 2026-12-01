@@ -1,6 +1,6 @@
 name: Release
 
-# Pushes the backend images for main, signs them by digest and pins them in deploy/gitops/testing.
+# Pushes the backend images for main, signs them by digest, attests their SBOM and VEX and pins them in deploy/gitops/testing.
 # The pin commit only touches deploy/gitops, so it does not start another release.
 on:
   push:
@@ -35,8 +35,8 @@ jobs:
         with:
           version: 2026.8.11
           cache: false
-          install_args: aqua:sigstore/cosign
-      - name: Build, push, sign and pin the images
+          install_args: aqua:sigstore/cosign aqua:aquasecurity/trivy
+      - name: Build, push, sign, attest and pin the images
         env:
           COSIGN_PRIVATE_KEY: {% raw %}${{ secrets.COSIGN_PRIVATE_KEY }}{% endraw %}
           COSIGN_PASSWORD: {% raw %}${{ secrets.COSIGN_PASSWORD }}{% endraw %}

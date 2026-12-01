@@ -162,6 +162,18 @@ The names are fixed. The product comes from the scrape labels (`service`, `envir
 
 - OTLP export to the collector endpoint taken from `OTEL_EXPORTER_OTLP_ENDPOINT`.
 - W3C Trace Context propagation, inbound and outbound.
+- `baukit-http` extracts `traceparent` from every request and scopes the request id, which
+  `baukit_telemetry::current_request_id` reads.
+- `baukit-egress` injects `traceparent` and `tracestate` for its `egress.request` client span on every
+  outbound request, replacing any the caller set.
+- Work that runs later keeps the trace through a span link, not a parent, so a retry hours later
+  starts its own trace instead of stretching the request's:
+  - `NewJob::new` captures `traceparent`, `tracestate` and `request_id` into
+    `job_outbox.trace_context`. The runner runs each attempt in a new root span named `job {kind}`
+    with a link to the captured context and `request_id` back in scope for its log lines.
+  - The event envelope carries an optional `traceparent`. `baukit-suite` sets it to the delivery span
+    when it sends an event, and the receiver's `suite ingest` span links to it. An envelope without
+    the field parses as before.
 - HTTP server spans are named `{METHOD} {route template}`.
 - Explicit flush on shutdown, completed before the drain deadline.
 - Sampling: 100% while traffic is low. Introduce tail-based, error/latency-biased sampling in the collector (not in applications) only when volume forces it.

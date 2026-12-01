@@ -1,0 +1,23 @@
+# One pod per process, the local and dev default (D4): no PDB and no topology spread.
+product: ci-replicas-1
+api:
+  replicas: 1
+  image:
+    tag: 1.0.0
+worker:
+  enabled: true
+  replicas: 1
+  image:
+    tag: 1.0.0
+migration:
+  image:
+    tag: 1.0.0
+web:
+  enabled: true
+  replicas: 1
+  image:
+    tag: 1.0.0
+  contentSecurityPolicy: "default-src 'self'"
+backing:
+  redis:
+    mode: dedicated

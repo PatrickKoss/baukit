@@ -208,18 +208,77 @@ baukit.dev/workload: {{ printf "%s-%s" (include "baukit-app.fullname" .root) .pr
 {{- define "baukit-app.podIdentity" -}}
 serviceAccountName: {{ include "baukit-app.serviceAccountName" .root }}
 automountServiceAccountToken: {{ .root.Values.serviceAccount.automountToken }}
+{{- with .root.Values.priorityClassName }}
+{{- if not (has . $.root.Values.allowedPriorityClasses) }}
+{{- fail (printf "priorityClassName %s is not in allowedPriorityClasses" .) }}
+{{- end }}
+priorityClassName: {{ . }}
+{{- end }}
 {{- end }}
 
-{{/* Soft node spread for a serving process: (dict "root" $ "process" <name>). */}}
+{{/* Pods the process runs at the low end: the HPA minimum for an autoscaled API. */}}
+{{- define "baukit-app.podCount" -}}
+{{- if eq .process "redis" -}}
+{{- int .root.Values.redis.replicas -}}
+{{- else if and (eq .process "api") .root.Values.autoscaling.enabled -}}
+{{- int .root.Values.autoscaling.minReplicas -}}
+{{- else -}}
+{{- int (index .root.Values .process).replicas -}}
+{{- end -}}
+{{- end }}
+
+{{/* "true" when a process can run more than one pod: (dict "root" $ "process" <name>). */}}
+{{- define "baukit-app.replicated" -}}
+{{- $autoscaled := and (eq .process "api") .root.Values.autoscaling.enabled (gt (int .root.Values.autoscaling.maxReplicas) 1) -}}
+{{- if or $autoscaled (gt (int (include "baukit-app.podCount" .)) 1) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/* Integer part of an IntOrString and whether it is a percentage. */}}
+{{- define "baukit-app.percentOf" -}}
+{{- $text := toString . -}}
+{{- if hasSuffix "%" $text -}}
+{{- int (trimSuffix "%" $text) -}}
+{{- end -}}
+{{- end }}
+
+{{/* RollingUpdate strategy that never takes every pod down: (dict "root" $ "process" <name> "strategy" <values>). */}}
+{{- define "baukit-app.rollingUpdate" -}}
+{{- $unavailable := toString .strategy.maxUnavailable -}}
+{{- $percent := include "baukit-app.percentOf" $unavailable -}}
+{{- $pods := int (include "baukit-app.podCount" .) -}}
+{{- if or (and $percent (ge (int $percent) 100)) (and (not $percent) (ge (int $unavailable) $pods)) -}}
+{{- fail (printf "%s.strategy.maxUnavailable (%s) would take every pod down; keep it below the replica count" .process $unavailable) -}}
+{{- end -}}
+type: RollingUpdate
+rollingUpdate:
+  maxUnavailable: {{ include "baukit-app.intOrPercent" .strategy.maxUnavailable }}
+  maxSurge: {{ include "baukit-app.intOrPercent" .strategy.maxSurge }}
+{{- end }}
+
+{{/* Container resources with memory limit equal to the request; the schema requires ephemeral-storage and forbids a CPU limit. */}}
+{{- define "baukit-app.resources" -}}
+{{- $requests := default dict .resources.requests -}}
+{{- $limits := default dict .resources.limits -}}
+{{- if or (not (hasKey $requests "memory")) (ne (toString $requests.memory) (toString (get $limits "memory"))) -}}
+{{- fail (printf "%s.resources.limits.memory must equal %s.resources.requests.memory" .name .name) -}}
+{{- end -}}
+{{- toYaml .resources -}}
+{{- end }}
+
+{{/* Node spread for a replicated process; one pod gets none: (dict "root" $ "process" <name>). */}}
 {{- define "baukit-app.topologySpread" -}}
+{{- if include "baukit-app.replicated" . -}}
 {{- $spread := .root.Values.topologySpread -}}
 topologySpreadConstraints:
   - maxSkew: {{ $spread.maxSkew }}
-    topologyKey: {{ $spread.topologyKey }}
+    topologyKey: kubernetes.io/hostname
     whenUnsatisfiable: {{ $spread.whenUnsatisfiable }}
     labelSelector:
       matchLabels:
         {{- include "baukit-app.processSelectorLabels" . | nindent 8 }}
+{{- end -}}
 {{- end }}
 
 {{/* Writable /tmp for read-only root filesystems. */}}
@@ -230,10 +289,11 @@ topologySpreadConstraints:
 
 {{- define "baukit-app.tmpVolume" -}}
 - name: tmp
-  emptyDir: {}
+  emptyDir:
+    sizeLimit: {{ .Values.tmpVolume.sizeLimit }}
 {{- end }}
 
-{{/* The chart owns the tmp volume and the /tmp mount; values that add either would collide. */}}
+{{/* The chart owns the tmp volume and the /tmp mount; values that add either would collide. Every emptyDir needs a sizeLimit. */}}
 {{- define "baukit-app.assertNoTmpOverride" -}}
 {{- range .volumes }}
 {{- if eq (toString .name) "tmp" }}
@@ -243,6 +303,11 @@ topologySpreadConstraints:
 {{- range .volumeMounts }}
 {{- if or (eq (toString .name) "tmp") (eq (trimSuffix "/" (toString .mountPath)) "/tmp") }}
 {{- fail (printf "%s.volumeMounts must not mount tmp or /tmp; the chart already mounts an emptyDir at /tmp" $.process) }}
+{{- end }}
+{{- end }}
+{{- range .volumes }}
+{{- if and (hasKey . "emptyDir") (not (get (default dict .emptyDir) "sizeLimit")) }}
+{{- fail (printf "%s.volumes[%s].emptyDir needs a sizeLimit" $.process (toString .name)) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -259,25 +324,36 @@ topologySpreadConstraints:
 {{- $drain -}}
 {{- end }}
 
-{{/* Worker drain timeout: grace minus the time to release leases and flush telemetry. */}}
+{{/* Worker drain timeout: grace minus the preStop sleep (with the ops Service) minus the time to release leases and flush telemetry. */}}
 {{- define "baukit-app.workerDrainSeconds" -}}
 {{- $grace := int .Values.worker.terminationGracePeriodSeconds -}}
+{{- $sleep := 0 -}}
+{{- if .Values.worker.ops.enabled -}}
+{{- $sleep = int .Values.worker.preStopSleepSeconds -}}
+{{- end -}}
 {{- $reserve := 15 -}}
-{{- $drain := sub $grace $reserve -}}
+{{- $drain := sub (sub $grace $sleep) $reserve -}}
 {{- if le $drain 0 -}}
-{{- fail (printf "worker.terminationGracePeriodSeconds (%d) must exceed the %d s shutdown reserve" $grace $reserve) -}}
+{{- fail (printf "worker.terminationGracePeriodSeconds (%d) must exceed worker.preStopSleepSeconds (%d) plus the %d s shutdown reserve" $grace $sleep $reserve) -}}
 {{- end -}}
 {{- $drain -}}
 {{- end }}
 
-{{/* Web preStop sleep, checked against the grace period. */}}
-{{- define "baukit-app.webPreStopSeconds" -}}
-{{- $grace := int .Values.web.terminationGracePeriodSeconds -}}
-{{- $sleep := int .Values.web.preStopSleepSeconds -}}
+{{/* preStop sleep below the grace period: (dict "name" <values path> "values" <values>). */}}
+{{- define "baukit-app.preStopSeconds" -}}
+{{- $grace := int .values.terminationGracePeriodSeconds -}}
+{{- $sleep := int .values.preStopSleepSeconds -}}
 {{- if ge $sleep $grace -}}
-{{- fail (printf "web.preStopSleepSeconds (%d) must be lower than web.terminationGracePeriodSeconds (%d)" $sleep $grace) -}}
+{{- fail (printf "%s.preStopSleepSeconds (%d) must be lower than %s.terminationGracePeriodSeconds (%d)" .name $sleep .name $grace) -}}
 {{- end -}}
 {{- $sleep -}}
+{{- end }}
+
+{{/* A liveness probe without a startup probe restarts a slow start: (dict "name" <values path> "values" <values>). */}}
+{{- define "baukit-app.assertStartupProbe" -}}
+{{- if and .values.livenessProbe.enabled (not .values.startupProbe.enabled) -}}
+{{- fail (printf "%s.startupProbe.enabled=false needs %s.livenessProbe.enabled=false" .name .name) -}}
+{{- end -}}
 {{- end }}
 
 {{/* Traefik reference to the API retry Middleware. */}}

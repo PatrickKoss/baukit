@@ -54,6 +54,8 @@ spec:
       enabled: true
       spec:
         type: LoadBalancer
+        # Cluster would SNAT the client to a node address before Traefik sees it.
+        externalTrafficPolicy: Local
     api:
       dashboard: false
       insecure: false
@@ -70,6 +72,9 @@ spec:
       web:
         expose:
           default: true
+        forwardedHeaders:
+          trustedIPs: []
+          insecure: false
         transport:
           respondingTimeouts:
             readTimeout: 60s
@@ -87,6 +92,9 @@ spec:
       websecure:
         expose:
           default: true
+        forwardedHeaders:
+          trustedIPs: []
+          insecure: false
         transport:
           respondingTimeouts:
             readTimeout: 60s

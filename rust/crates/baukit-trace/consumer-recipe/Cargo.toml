@@ -1,0 +1,20 @@
+[package]
+name = "baukit-trace-consumer-recipe"
+description = "Proves the baukit-trace consumer recipe: an optional dependency behind the consumer's own feature."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation"]
+
+[dependencies]
+baukit-trace = { path = "..", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

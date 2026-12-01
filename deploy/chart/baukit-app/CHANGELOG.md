@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-01
+
+- Breaking: `topologySpread.enabled`, `topologySpread.topologyKey` and `*.podDisruptionBudget.enabled` are gone. A replicated process (more than one replica, or the API HPA with `maxReplicas > 1`) always gets a PodDisruptionBudget and a `kubernetes.io/hostname` spread; one replica gets neither. Budgets set `unhealthyPodEvictionPolicy: AlwaysAllow`, and a `minAvailable` at or above the replica count or a `maxUnavailable` of zero fails rendering.
+- Breaking: CPU limits are gone, memory limits equal memory requests (API, worker, Jobs 128Mi; web and Redis 64Mi), and every container requests and limits `ephemeral-storage`. The schema rejects `limits.cpu` and requires memory and `ephemeral-storage` in both maps.
+- Every `emptyDir` has a `sizeLimit` (`tmpVolume.sizeLimit`, `web.cacheSizeLimit`, `redis.emptyDirSizeLimit`); an `emptyDir` in `*.volumes` without one fails rendering.
+- Containers repeat `runAsNonRoot` and `seccompProfile` from the pod. Container ports below 1024 fail the schema.
+- The worker sleeps 5 s in `preStop` when its ops Service runs (`worker.preStopSleepSeconds`), so its default drain drops from 45 s to 40 s. Redis gets a startup probe, a `preStop` sleep and `redis.terminationGracePeriodSeconds`. Web liveness and readiness probes get their own timings and differ.
+- A startup probe can only be turned off together with the liveness probe.
+- Deployments and the Redis StatefulSet keep `revisionHistoryLimit: 3` (at most 5). Worker, web and single Redis use a RollingUpdate with `maxUnavailable: 0`; single Redis no longer uses `Recreate`. A `maxUnavailable` that takes every pod down fails rendering.
+- `priorityClassName` sets a priority class on every pod, checked against `allowedPriorityClasses`.
+- Sentinel Redis gets a preferred pod anti-affinity on `kubernetes.io/hostname`.
+- `ci/` holds the `replicas-1`, `replicas-3`, `hpa` and `all-options` values profiles.
+
 ## [0.34.1] - 2026-11-29
 
 ## [0.34.0] - 2026-11-29

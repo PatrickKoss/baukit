@@ -101,3 +101,11 @@ and are re-exported here.
 See the [observability guide](../../../docs/guide/observability.md) for how a
 generated backend wires this crate, and
 [ADR 0029](../../../docs/adr/0029-observability-contract.md) for the contract.
+
+## Trace context for deferred work
+
+`TraceContext::capture()` reads the current span's `traceparent` and
+`tracestate` and the request id that `baukit-http` scopes. Store it with work
+that runs later and call `link(&span)` on the span that runs it. The
+`test-support` feature adds `testing::TraceCapture`, which records spans and
+JSON log lines on the current thread for assertions.

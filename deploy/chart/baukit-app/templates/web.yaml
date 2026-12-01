@@ -46,6 +46,9 @@ metadata:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "web") | nindent 4 }}
 spec:
   replicas: {{ .Values.web.replicas }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  strategy:
+    {{- include "baukit-app.rollingUpdate" (dict "root" . "process" "web" "strategy" .Values.web.strategy) | nindent 4 }}
   selector:
     matchLabels:
       {{- include "baukit-app.processSelectorLabels" (dict "root" . "process" "web") | nindent 6 }}
@@ -62,6 +65,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      {{- include "baukit-app.assertStartupProbe" (dict "name" "web" "values" .Values.web) }}
       {{- include "baukit-app.podIdentity" (dict "root" . "process" "web") | nindent 6 }}
       terminationGracePeriodSeconds: {{ .Values.web.terminationGracePeriodSeconds }}
       securityContext:
@@ -89,20 +93,32 @@ spec:
             timeoutSeconds: {{ .Values.web.startupProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.web.startupProbe.failureThreshold }}
           {{- end }}
+          {{- if .Values.web.livenessProbe.enabled }}
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
+            initialDelaySeconds: {{ .Values.web.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.web.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.web.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.web.livenessProbe.failureThreshold }}
+          {{- end }}
+          {{- if .Values.web.readinessProbe.enabled }}
           readinessProbe:
             httpGet:
               path: /healthz
               port: http
+            initialDelaySeconds: {{ .Values.web.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.web.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.web.readinessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.web.readinessProbe.failureThreshold }}
+          {{- end }}
           lifecycle:
             preStop:
               sleep:
-                seconds: {{ include "baukit-app.webPreStopSeconds" . }}
+                seconds: {{ include "baukit-app.preStopSeconds" (dict "name" "web" "values" .Values.web) }}
           resources:
-            {{- toYaml .Values.web.resources | nindent 12 }}
+            {{- include "baukit-app.resources" (dict "name" "web" "resources" .Values.web.resources) | nindent 12 }}
           volumeMounts:
             - name: config
               mountPath: /etc/nginx/conf.d/default.conf
@@ -112,17 +128,17 @@ spec:
               mountPath: /tmp
             - name: cache
               mountPath: /var/cache/nginx
-      {{- if .Values.topologySpread.enabled }}
-      {{- include "baukit-app.topologySpread" (dict "root" . "process" "web") | nindent 6 }}
+      {{- with include "baukit-app.topologySpread" (dict "root" . "process" "web") }}
+      {{- . | nindent 6 }}
       {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ $name }}
-        - name: tmp
-          emptyDir: {}
+        {{- include "baukit-app.tmpVolume" . | nindent 8 }}
         - name: cache
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.web.cacheSizeLimit }}
 ---
 apiVersion: v1
 kind: Service

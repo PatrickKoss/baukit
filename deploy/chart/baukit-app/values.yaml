@@ -15,6 +15,9 @@ podSecurityContext:
 containerSecurityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
   capabilities:
     drop:
       - ALL
@@ -27,13 +30,25 @@ serviceAccount:
   annotations: {}
   automountToken: false
 
-# A soft spread of each serving process across nodes. ScheduleAnyway never
-# blocks scheduling on a single node.
+# Every replicated process (more than one replica, or the API HPA with
+# maxReplicas above one) spreads across kubernetes.io/hostname; one replica
+# renders no spread. ScheduleAnyway never blocks scheduling on a single node;
+# multi-node overlays set DoNotSchedule.
 topologySpread:
-  enabled: true
   maxSkew: 1
-  topologyKey: kubernetes.io/hostname
   whenUnsatisfiable: ScheduleAnyway
+
+# Old ReplicaSets kept for rollback. At most 5.
+revisionHistoryLimit: 3
+
+# Set on every pod. It must appear in allowedPriorityClasses, so a typo or a
+# platform class fails the render instead of admission.
+priorityClassName: ""
+allowedPriorityClasses: []
+
+# The emptyDir mounted at /tmp in every chart container that needs one.
+tmpVolume:
+  sizeLimit: 64Mi
 
 config:
   # Defaults to product, normalized as an uppercase environment-variable prefix.
@@ -113,10 +128,11 @@ api:
   resources:
     requests:
       cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 250m
       memory: 128Mi
+      ephemeral-storage: 64Mi
+    limits:
+      memory: 128Mi
+      ephemeral-storage: 256Mi
   startupProbe:
     enabled: true
     periodSeconds: 5
@@ -142,10 +158,10 @@ api:
   networkPolicy:
     additionalIngress: []
     additionalEgress: []
-  # Renders only with more than one replica (or the API HPA). Set at most one
-  # of minAvailable or maxUnavailable; neither means maxUnavailable: 1.
+  # Renders whenever the process is replicated (more than one replica, or the
+  # API HPA). Set at most one of minAvailable (below the replica count) or
+  # maxUnavailable (above zero); neither means maxUnavailable: 1.
   podDisruptionBudget:
-    enabled: true
     minAvailable: ""
     maxUnavailable: ""
 
@@ -166,16 +182,22 @@ worker:
   ops:
     enabled: true
     port: 9090
-  # The worker drains for this grace period minus 15 s, which leaves time to
-  # release leases and flush telemetry before SIGKILL. Must exceed 15.
+  # The worker drains for this grace period minus the preStop sleep minus 15 s,
+  # which leaves time to release leases and flush telemetry before SIGKILL.
   terminationGracePeriodSeconds: 60
+  # Runs with ops enabled, while the worker-ops endpoints drop.
+  preStopSleepSeconds: 5
+  strategy:
+    maxUnavailable: 0
+    maxSurge: 1
   resources:
     requests:
       cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 250m
       memory: 128Mi
+      ephemeral-storage: 64Mi
+    limits:
+      memory: 128Mi
+      ephemeral-storage: 256Mi
   startupProbe:
     enabled: true
     periodSeconds: 5
@@ -206,10 +228,10 @@ worker:
   # either mode, and the network path. Off, the worker has no Redis access.
   redis:
     enabled: false
-  # Renders only with more than one replica (or the API HPA). Set at most one
-  # of minAvailable or maxUnavailable; neither means maxUnavailable: 1.
+  # Renders whenever the process is replicated (more than one replica, or the
+  # API HPA). Set at most one of minAvailable (below the replica count) or
+  # maxUnavailable (above zero); neither means maxUnavailable: 1.
   podDisruptionBudget:
-    enabled: true
     minAvailable: ""
     maxUnavailable: ""
 
@@ -231,10 +253,20 @@ redis:
   resources:
     requests:
       cpu: 10m
-      memory: 16Mi
-    limits:
-      cpu: 100m
       memory: 64Mi
+      ephemeral-storage: 32Mi
+    limits:
+      memory: 64Mi
+      ephemeral-storage: 128Mi
+  # SIGTERM waits for this sleep, while the Service endpoints drop.
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  # Size of each Redis and Sentinel emptyDir.
+  emptyDirSizeLimit: 32Mi
+  startupProbe:
+    periodSeconds: 2
+    timeoutSeconds: 2
+    failureThreshold: 30
   livenessProbe:
     initialDelaySeconds: 5
     periodSeconds: 10
@@ -266,10 +298,11 @@ migration:
   resources:
     requests:
       cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 250m
       memory: 128Mi
+      ephemeral-storage: 64Mi
+    limits:
+      memory: 128Mi
+      ephemeral-storage: 256Mi
   networkPolicy:
     additionalEgress: []
 
@@ -294,10 +327,11 @@ seed:
   resources:
     requests:
       cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 250m
       memory: 128Mi
+      ephemeral-storage: 64Mi
+    limits:
+      memory: 128Mi
+      ephemeral-storage: 256Mi
   networkPolicy:
     additionalEgress: []
 
@@ -463,15 +497,32 @@ web:
   terminationGracePeriodSeconds: 30
   # Keeps nginx serving while endpoints drop. Must stay below the grace period.
   preStopSleepSeconds: 5
+  strategy:
+    maxUnavailable: 0
+    maxSurge: 1
   startupProbe:
     enabled: true
     periodSeconds: 2
     timeoutSeconds: 2
     failureThreshold: 15
-  # Renders only with more than one replica. Set at most one of minAvailable
-  # or maxUnavailable; neither means maxUnavailable: 1.
-  podDisruptionBudget:
+  livenessProbe:
     enabled: true
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 3
+  readinessProbe:
+    enabled: true
+    initialDelaySeconds: 0
+    periodSeconds: 5
+    timeoutSeconds: 2
+    failureThreshold: 3
+  # The nginx cache emptyDir at /var/cache/nginx.
+  cacheSizeLimit: 64Mi
+  # Renders with more than one replica. Set at most one of minAvailable
+  # (below the replica count) or maxUnavailable (above zero); neither means
+  # maxUnavailable: 1.
+  podDisruptionBudget:
     minAvailable: ""
     maxUnavailable: ""
   # Required when enabled. Pass the build's policy unchanged:
@@ -480,10 +531,11 @@ web:
   resources:
     requests:
       cpu: 10m
-      memory: 16Mi
-    limits:
-      cpu: 100m
       memory: 64Mi
+      ephemeral-storage: 32Mi
+    limits:
+      memory: 64Mi
+      ephemeral-storage: 128Mi
   service:
     type: ClusterIP
     port: 80

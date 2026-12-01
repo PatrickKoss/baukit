@@ -4,6 +4,7 @@ import io
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,42 @@ SCRIPTS = Path(__file__).resolve().parent
 AUTH_ENABLED: bool = "{{ context.auth_enabled }}".lower() == "true"
 AUTH_OIDC: bool = "{{ context.auth_oidc }}".lower() == "true"
 HAS_BACKEND: bool = "{{ context.backend }}".lower() == "true"
+DEVICE_BROKER_PREFIXES = ("BAUKIT_QA_DEVICE_", "PRUEFSTAND_")
+BROKER = "https://pruefstand.invalid"
+LEASE_DEADLINE_SECONDS = 30
+POLL_INTERVAL_SECONDS = 0.05
+FAKE_BLOCKING_PRUEFSTAND = r"""
+printf '%s\n' "$*" >> "$EVENTS"
+[[ "$1" == lease ]] || exit 0
+trap 'echo "lease got SIGTERM" >> "$EVENTS"; exit 143' TERM
+echo "ANDROID_SERIAL=10.0.0.1:5555 LEASE_ID=lease-1 EXPIRES_AT=2026-11-24T12:00:00Z"
+echo "$$" > "$LEASE_CLIENT_PID.tmp"
+mv "$LEASE_CLIENT_PID.tmp" "$LEASE_CLIENT_PID"
+while :; do sleep 0.1; done
+"""
+
+
+def caller_environment() -> dict[str, str]:
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(DEVICE_BROKER_PREFIXES)
+    }
+
+
+def process_running(pid: int) -> bool:
+    result = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+    )
+    return result.returncode == 0 and not result.stdout.strip().startswith("Z")
+
+
+def await_condition(condition, message: str) -> None:
+    deadline = time.monotonic() + LEASE_DEADLINE_SECONDS
+    while not condition():
+        if time.monotonic() >= deadline:
+            raise AssertionError(message)
+        time.sleep(POLL_INTERVAL_SECONDS)
 
 
 def load_android_adb():
@@ -48,7 +85,7 @@ class AndroidScriptsTest(unittest.TestCase):
         self.avds = self.root / "avds"
         self.events = self.root / "events"
         self.environment = {
-            **os.environ,
+            **caller_environment(),
             "ANDROID_HOME": str(self.sdk),
             "ANDROID_SDK_ROOT": str(self.sdk),
             "ANDROID_AVD_HOME": str(self.avds),
@@ -106,6 +143,77 @@ esac
             timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_device_broker_settings_of_the_caller_do_not_reach_the_scripts(self) -> None:
+        leaked = {
+            "BAUKIT_QA_DEVICE_BROKER": BROKER,
+            "BAUKIT_QA_DEVICE_PORT_FORWARD": "k3d-lab",
+            "PRUEFSTAND_URL": BROKER,
+            "PRUEFSTAND_TOKEN": "test-token",
+        }
+        with patch.dict(os.environ, leaked):
+            self.setUp()
+        self.assertFalse(set(leaked) & set(self.environment))
+
+    def start_blocked_lease(self, **environment: str) -> tuple[subprocess.Popen, int]:
+        self.executable(self.sdk / "platform-tools/adb", "exit 0\n")
+        self.executable(self.root / "bin/pruefstand", FAKE_BLOCKING_PRUEFSTAND)
+        self.events.write_text("")
+        client_pid = self.root / "lease-client.pid"
+        self.addCleanup(self.kill_pid_in, client_pid)
+        with (self.root / "android-env.log").open("w") as log:
+            script = subprocess.Popen(
+                ["bash", str(self.scripts / "android-env.sh"), "boot"],
+                env={
+                    **self.environment,
+                    "PATH": f"{self.root / 'bin'}:{self.environment['PATH']}",
+                    "BAUKIT_QA_DEVICE_BROKER": BROKER,
+                    "BAUKIT_QA_ANDROID_EMULATORS": "2",
+                    "LEASE_CLIENT_PID": str(client_pid),
+                    **environment,
+                },
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        self.addCleanup(self.stop_script, script)
+        await_condition(client_pid.exists, "the lease client never started")
+        return script, int(client_pid.read_text())
+
+    @staticmethod
+    def kill_pid_in(pid_file: Path) -> None:
+        if pid_file.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+    @staticmethod
+    def stop_script(script: subprocess.Popen) -> None:
+        script.kill()
+        script.wait()
+
+    def assert_lease_client_terminated(self, client: int) -> None:
+        await_condition(
+            lambda: "lease got SIGTERM" in self.events.read_text(),
+            "the lease client never got SIGTERM",
+        )
+        await_condition(lambda: not process_running(client), f"lease client {client} survived")
+
+    def test_terminating_a_broker_lease_stops_the_client_and_releases_its_leases(self) -> None:
+        script, client = self.start_blocked_lease()
+        script.send_signal(signal.SIGTERM)
+        self.assertEqual(script.wait(timeout=LEASE_DEADLINE_SECONDS), 143)
+        self.assertFalse(process_running(client), f"lease client {client} survived")
+        self.assertIn("lease got SIGTERM", self.events.read_text())
+        self.assertIn("release lease-1", self.events.read_text().splitlines())
+
+    def test_a_killed_script_terminates_its_pending_lease_client(self) -> None:
+        for forward in ("", "k3d-lab"):
+            with self.subTest(port_forward=forward):
+                script, client = self.start_blocked_lease(BAUKIT_QA_DEVICE_PORT_FORWARD=forward)
+                script.kill()
+                script.wait()
+                self.assert_lease_client_terminated(client)
+                (self.root / "lease-client.pid").unlink()
 
     def test_default_avd_config_is_untouched(self) -> None:
         config = self.prepare_sdk()

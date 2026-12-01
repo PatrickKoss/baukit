@@ -1,0 +1,155 @@
+use std::ffi::OsStr;
+
+use baukit_trace::{
+    LamportClock, NdjsonFileSink, NoopTraceSink, SelectedTraceSink, SeqCounter, TraceError,
+    TraceRecord, TraceRun, TraceSink,
+};
+
+fn run(seed: u64) -> Result<TraceRun, TraceError> {
+    TraceRun::new("lease_claims", seed)
+}
+
+fn read_lines(path: &std::path::Path) -> std::io::Result<Vec<String>> {
+    Ok(std::fs::read_to_string(path)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+#[test]
+fn lamport_clock_ticks_and_jumps_past_observed_time() {
+    let mut clock = LamportClock::new();
+    assert_eq!(clock.tick().ok(), Some(1));
+    assert_eq!(clock.observe(10).ok(), Some(11));
+    assert_eq!(clock.observe(3).ok(), Some(12));
+    assert_eq!(clock.now(), 12);
+}
+
+#[test]
+fn lamport_clock_reports_overflow() {
+    let mut clock = LamportClock::new();
+    assert!(clock.observe(u64::MAX).is_err());
+}
+
+#[test]
+fn seq_counter_starts_at_one() {
+    let mut seq = SeqCounter::new();
+    assert_eq!(seq.next_seq().ok(), Some(1));
+    assert_eq!(seq.next_seq().ok(), Some(2));
+}
+
+#[test]
+fn trace_run_rejects_path_like_test_names() {
+    for bad in ["", "../escape", "a/b", "with space"] {
+        assert!(
+            matches!(TraceRun::new(bad, 1), Err(TraceError::InvalidName { .. })),
+            "{bad}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn file_sink_writes_one_file_per_model_with_its_own_seq() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink = NdjsonFileSink::new(dir.path(), run(7).unwrap());
+    sink.emit(TraceRecord::new("JobLease", "w1", "Claim").arg("job", "j-1"))
+        .await;
+    sink.emit(TraceRecord::new("SyncPull", "w1", "Pull")).await;
+    sink.observe_clock(10).await;
+    sink.emit(TraceRecord::new("JobLease", "w1", "Complete").state("status", "succeeded"))
+        .await;
+    assert!(sink.finish().await.is_ok());
+
+    let jobs = read_lines(&dir.path().join("JobLease/lease_claims-7.ndjson")).unwrap();
+    assert_eq!(
+        jobs,
+        [
+            r#"{"v":1,"model":"JobLease","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"job":"j-1"},"state":{}}"#,
+            r#"{"v":1,"model":"JobLease","seq":2,"clock":12,"node":"w1","event":"Complete","args":{},"state":{"status":"succeeded"}}"#,
+        ]
+    );
+    let pulls = read_lines(&dir.path().join("SyncPull/lease_claims-7.ndjson")).unwrap();
+    assert_eq!(
+        pulls,
+        [
+            r#"{"v":1,"model":"SyncPull","seq":1,"clock":2,"node":"w1","event":"Pull","args":{},"state":{}}"#
+        ]
+    );
+}
+
+#[tokio::test]
+async fn file_sink_keeps_the_first_error_and_stops_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink = NdjsonFileSink::new(dir.path(), run(1).unwrap());
+    sink.emit(TraceRecord::new("JobLease", "w1", "Claim")).await;
+    sink.emit(TraceRecord::new("JobLease", "w1", "Claim").arg("bad key", 1))
+        .await;
+    sink.emit(TraceRecord::new("JobLease", "w1", "Fail")).await;
+    assert!(matches!(
+        sink.finish().await,
+        Err(TraceError::InvalidKey(_))
+    ));
+    assert_eq!(
+        read_lines(&dir.path().join("JobLease/lease_claims-1.ndjson"))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn file_sink_rejects_a_model_that_is_not_a_path_safe_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink = NdjsonFileSink::new(dir.path(), run(1).unwrap());
+    sink.emit(TraceRecord::new("../JobLease", "w1", "Claim"))
+        .await;
+    assert!(matches!(
+        sink.finish().await,
+        Err(TraceError::InvalidName { field: "model", .. })
+    ));
+    assert_eq!(
+        std::fs::read_dir(dir.path()).map(Iterator::count).ok(),
+        Some(0)
+    );
+}
+
+#[tokio::test]
+async fn file_sink_reports_io_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("JobLease");
+    std::fs::write(&blocker, "not a directory").unwrap();
+    let sink = NdjsonFileSink::new(dir.path(), run(1).unwrap());
+    sink.emit(TraceRecord::new("JobLease", "w1", "Claim")).await;
+    assert!(matches!(sink.finish().await, Err(TraceError::Io { .. })));
+}
+
+#[tokio::test]
+async fn noop_sink_accepts_anything() {
+    let sink = NoopTraceSink;
+    sink.emit(TraceRecord::new("not valid", "", "")).await;
+    assert!(sink.finish().await.is_ok());
+}
+
+#[tokio::test]
+async fn selected_sink_writes_files_only_when_a_directory_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink = SelectedTraceSink::from_dir(Some(dir.path().as_os_str()), run(3).unwrap());
+    assert!(matches!(sink, SelectedTraceSink::File(_)));
+    sink.emit(TraceRecord::new("JobLease", "w1", "Claim")).await;
+    assert!(sink.finish().await.is_ok());
+    assert_eq!(
+        read_lines(&dir.path().join("JobLease/lease_claims-3.ndjson"))
+            .unwrap()
+            .len(),
+        1
+    );
+
+    assert!(matches!(
+        SelectedTraceSink::from_dir(Some(OsStr::new("")), run(3).unwrap()),
+        SelectedTraceSink::Noop(_)
+    ));
+    assert!(matches!(
+        SelectedTraceSink::from_dir(None, run(3).unwrap()),
+        SelectedTraceSink::Noop(_)
+    ));
+}

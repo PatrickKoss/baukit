@@ -8,11 +8,9 @@ spec:
   {{- if not (or .Values.canary.enabled .Values.autoscaling.enabled) }}
   replicas: {{ .Values.api.replicas }}
   {{- end }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: {{ .Values.api.strategy.maxUnavailable }}
-      maxSurge: {{ .Values.api.strategy.maxSurge }}
+    {{- include "baukit-app.rollingUpdate" (dict "root" . "process" "api" "strategy" .Values.api.strategy) | nindent 4 }}
   selector:
     matchLabels:
       {{- include "baukit-app.workloadSelectorLabels" (dict "root" . "process" "api") | nindent 6 }}
@@ -29,6 +27,7 @@ spec:
         {{- . | nindent 8 }}
         {{- end }}
     spec:
+      {{- include "baukit-app.assertStartupProbe" (dict "name" "api" "values" .Values.api) }}
       {{- include "baukit-app.podIdentity" (dict "root" . "process" "api") | nindent 6 }}
       terminationGracePeriodSeconds: {{ .Values.api.terminationGracePeriodSeconds }}
       securityContext:
@@ -101,7 +100,7 @@ spec:
               sleep:
                 seconds: {{ .Values.api.preStopSleepSeconds }}
           resources:
-            {{- toYaml .Values.api.resources | nindent 12 }}
+            {{- include "baukit-app.resources" (dict "name" "api" "resources" .Values.api.resources) | nindent 12 }}
           volumeMounts:
             {{- include "baukit-app.assertNoTmpOverride" (dict "process" "api" "volumes" .Values.api.volumes "volumeMounts" .Values.api.volumeMounts) }}
             {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}
@@ -113,8 +112,8 @@ spec:
         {{- with .Values.api.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if .Values.topologySpread.enabled }}
-      {{- include "baukit-app.topologySpread" (dict "root" . "process" "api") | nindent 6 }}
+      {{- with include "baukit-app.topologySpread" (dict "root" . "process" "api") }}
+      {{- . | nindent 6 }}
       {{- end }}
       {{- with .Values.api.nodeSelector }}
       nodeSelector:

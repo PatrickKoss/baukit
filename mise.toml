@@ -18,3 +18,12 @@ swift = "6.4.0"
 # Verus release zip with its own z3; it verifies rust/verus with the pinned rust toolchain above.
 "http:verus" = { version = "0.2026.11.22.1ce6a59", bin_path = "verus-x86-linux", platforms = { linux-x64 = { url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.11.22.1ce6a59/verus-0.2026.11.22.1ce6a59-x86-linux.zip", checksum = "sha256:c955d5958877f4f907cce80aa996d4239a481984829d82e325938c7bf242b0db" } } }
 # tla2tools.jar is pinned in deploy/tools.toml (TLA2TOOLS_JAR).
+
+# The kyverno and helm pins live in deploy/tools.toml; install them with scripts/install-deploy-tools.sh.
+[tasks.policies]
+description = "Run the Kyverno test suites and apply the policies to every baukit-app profile"
+run = "sh scripts/kyverno-policies.sh all"
+
+[tasks."policies:test"]
+description = "Run the Kyverno test suites"
+run = "sh scripts/kyverno-policies.sh test"

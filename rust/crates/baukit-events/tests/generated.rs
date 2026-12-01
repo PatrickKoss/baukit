@@ -44,6 +44,50 @@ fn payload_with_keys(count: usize) -> Value {
     )
 }
 
+fn traceparent_cases() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "sampled",
+            json!("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
+        ),
+        (
+            "unsampled",
+            json!("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"),
+        ),
+        (
+            "uppercase hex",
+            json!("00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01"),
+        ),
+        (
+            "zero trace id",
+            json!("00-00000000000000000000000000000000-00f067aa0ba902b7-01"),
+        ),
+        (
+            "zero parent id",
+            json!("00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"),
+        ),
+        (
+            "version 01",
+            json!("01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
+        ),
+        (
+            "short trace id",
+            json!("00-4bf92f3577b34da6a3ce929d0e0e473-00f067aa0ba902b7-01"),
+        ),
+        (
+            "extra part",
+            json!("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-00"),
+        ),
+        (
+            "trailing newline",
+            json!("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\n"),
+        ),
+        ("empty", json!("")),
+        ("null", Value::Null),
+        ("number", json!(1)),
+    ]
+}
+
 fn cases() -> Vec<(String, Value)> {
     let mut cases = vec![("canonical".to_owned(), Value::Object(canonical()))];
     let mut add = |name: &str, field: &str, value: Value| {
@@ -113,6 +157,9 @@ fn cases() -> Vec<(String, Value)> {
         ("empty", json!({})),
     ] {
         add(name, "payload", value);
+    }
+    for (name, value) in traceparent_cases() {
+        add(name, "traceparent", value);
     }
     let mut extra = canonical();
     extra.insert("extra".to_owned(), json!(true));

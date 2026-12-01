@@ -51,6 +51,83 @@ java -XX:+UseParallelGC -cp ~/.local/share/tla/tla2tools.jar tlc2.TLC -workers 4
   -config JobLease_current.cfg JobLease.tla
 ```
 
+## Trace validation
+
+A model says what the protocol may do. A trace says what one run of the real code did. Trace validation
+asks TLC whether that run is one of the model's behaviors. The code writes one NDJSON line per protocol
+step, and a trace spec per model maps each line to the model action with the logged arguments. The
+technique follows Cirstea, Kuppe, Loillier and Merz (2024).
+
+| Path | What it is |
+|---|---|
+| `../scripts/trace_to_tla.py` | Converter: turns one NDJSON trace into a generated `TraceData` module that defines `TraceLog`, the trace as a tuple of records |
+| `lib/BaukitTrace.tla` | Shared module: extends `TraceData`, keeps the line cursor `l`, defines `IsEvent`, `Silent`, `Logged`, `TraceIncomplete` and `TraceProgress` |
+| `<Name>/<Name>Trace.tla`, `<Name>Trace.cfg` | The trace spec: extends the model, instantiates `BaukitTrace WITH traceVars <- vars`, maps each event to its action |
+| `<Name>/traces/*.ndjson` | Golden traces. `*_rejected_at_<N>.ndjson` must be rejected with line N as the first unmatched line, `*_invalid_at_<N>.ndjson` must fail the event schema first at line N, every other `*.ndjson` accepted |
+| `smoke/Counter/` | A tiny counter model with one accepted and one rejected trace, as a smoke test of the converter, the library and TLC |
+
+The `_rejected_at_<N>` files play the role `_current.cfg` plays for models: they prove the trace spec can
+fail, and at the right line.
+
+Objects become functions from key strings to values, so `r.key` and `r["key"]` both work, also for keys
+such as `a-b` that are not TLA+ identifiers. TLA+ strings hold only printable ASCII plus tab, newline,
+return and form feed, so the converter writes every other character as `\uXXXX` (UTF-16, as in JSON) and
+doubles each backslash. A model compares strings in that form, which is why traces should log plain ASCII
+ids. The converter rejects null, floats, duplicate keys, empty lines and any `v` other than 1, naming the
+line. TLC integers are 32-bit, so values outside that range convert but fail in TLC.
+
+Each step either matches the line at the cursor and moves the cursor, or takes a silent action the code
+cannot log, such as lease expiry, and leaves the cursor where it is.
+
+Acceptance is an inverted invariant, because 1.7.4 has no `POSTCONDITION`. `TraceIncomplete` is violated
+exactly when a behavior moved the cursor past the last line, so TLC reporting that violation (exit code
+non-zero) means the whole trace was matched, and `trace-check.sh` reports it as accepted. A clean TLC run
+("No error has been found") means no behavior got there, and the trace is rejected. A prefix match never
+counts: one extra line no behavior can match makes the whole file rejected.
+
+Each trace spec passes `Schema <- TraceSchema`, which maps every event to `[args |-> keys, state |->
+keys]`, and states `ASSUME TraceSchemaValid`. A line with an unknown event, an `args` or `state` key
+outside its event's set, or a missing `args` key stops TLC before model checking and prints
+`<<"trace schema error", n, problem>>`. trace-check.sh reports that as `invalid at line n`, not as a
+rejection. Without this check a misspelled state key would turn its `Logged` comparison off, and the
+line would match anything.
+
+`TraceProgress`, the cfg's `CONSTRAINT`, prints `<<"trace cursor", n>>` each time the cursor reaches a new
+furthest line. On a rejected trace the last value is the first unmatched line.
+
+The `<Name>Trace.cfg` sets `SPECIFICATION TraceSpec`, `CONSTRAINT TraceProgress`, `INVARIANT
+TraceIncomplete` and `CHECK_DEADLOCK FALSE`, plus the model's constants.
+
+### Trace line schema v1
+
+One JSON object per line, keys in this order, no whitespace:
+
+```json
+{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w1/s2","event":"Claim","args":{"attempt":2,"worker":"w1"},"state":{"attempt":2,"locked_by":"w1","status":"running"}}
+```
+
+`seq` counts lines in the file from 1, `clock` is a Lamport clock, `node` names the emitter. Cross-process
+traces add a `vc` object (node to integer). Keys inside `args` and `state` are sorted. Values are strings,
+integers, booleans, arrays and objects; there is no null and no float, and an absent value is an absent
+key. A `state` key the line omits leaves that model variable unconstrained.
+
+### Running
+
+```sh
+sh models/trace-check.sh                              # every golden trace
+sh models/trace-check.sh models/JobLease/traces       # one directory
+sh models/trace-check.sh path/to/run-42.ndjson        # one file
+```
+
+For each file the script runs `python3 -I scripts/trace_to_tla.py` into a scratch directory from
+`mktemp -d`, so no generated module lands in the repo, then one TLC with `-workers 1`. The classpath is
+`$TLA2TOOLS_JAR` (default `.tools/bin/tla2tools`, installed by `scripts/install-deploy-tools.sh --only
+tla2tools`), `models/lib` and the scratch directory. `$TRACE_CHECK_JOBS` files run at a time (default 4)
+through `xargs -P`, each under a `$TRACE_CHECK_TIMEOUT` second budget (default 120, GNU `timeout`).
+
+The script prints one `ok` or `FAIL` line per file. For a rejected trace that should be accepted it prints
+the offending line. It exits non-zero if any file gets the wrong verdict or fails to convert.
+
 ## Pairing with code
 
 A model is only as good as its match with the code. Every model README lists the code each action stands

@@ -1,10 +1,10 @@
 """Run the in-cluster Kyverno policies offline.
 
-Runs kyverno test over the in-cluster policy suites, then kyverno apply with every policy the
-cluster gets plus the Flux convention policies against each rendered base, overlay, chart and
-baukit-app profile. A fail fails the gate when its policy denies admission (Deny or Enforce) or
-runs only offline. A fail from an Audit-only policy goes into the table, as the cluster would
-only report it. Every error fails.
+Runs kyverno apply with every policy the cluster gets plus the Flux convention policies against
+each baukit-app profile, and with `--scope all` also against each rendered base, overlay and
+chart. scripts/kyverno-policies.sh runs the kyverno test suites before this. A fail fails the
+gate when its policy denies admission (Deny or Enforce) or runs only offline. A fail from an
+Audit-only policy goes into the table, as the cluster would only report it. Every error fails.
 """
 
 from __future__ import annotations
@@ -28,11 +28,15 @@ HERE = run_ci_policies.HERE
 PLATFORM = HERE.parents[1]
 REPO_ROOT = HERE.parents[3]
 APP_CHART = REPO_ROOT / "deploy/chart/baukit-app"
+# The chart cannot render without image tags; images-values.yaml sets only those.
 APP_PROFILES = {
+    "default": APP_CHART / "tests/images-values.yaml",
     "all-options": APP_CHART / "tests/all-options-values.yaml",
     "generated-platform": PLATFORM
     / "kyverno-policies/tests/app-profiles/generated-platform-values.yaml",
 }
+# Helm's own convention: chart linters render the chart once per file in ci/.
+APP_CI_PROFILES = APP_CHART / "ci"
 APP_NAMESPACE = "product"
 APP_EXTRA_LABELS = {"baukit.dev/environment": "production"}
 # A product release pins every image by digest; the profiles carry placeholder tags.
@@ -47,6 +51,20 @@ CONTAINER_KEYS = ("containers", "initContainers")
 # cover the offline rules.
 REGISTRY_POLICIES = {"verify-baukit-images"}
 TENANT_COMPONENT = PLATFORM / "components/tenant/kustomization.yaml"
+ROUTE_KINDS = frozenset({"Ingress", "IngressRoute", "IngressRouteTCP"})
+# Offline, resource.List errors on a kind with no object in the context file, and a list over all
+# namespaces ("") returns only objects without a namespace (KY-0). route_context adds a route
+# without routes for each missing kind, and copies Traefik routes from namespaces that are not
+# tenants with an empty namespace, so restrict-tenant-traefik-routes sees them as foreign. Tenant
+# routes keep their namespace: an emptied copy would clash with its own original.
+# kind: (apiVersion, CRD that must be known, or None for a built-in kind)
+LISTED_ROUTE_KINDS = {
+    "Ingress": ("networking.k8s.io/v1", None),
+    "IngressRoute": ("traefik.io/v1alpha1", "ingressroutes.traefik.io"),
+    "IngressRouteTCP": ("traefik.io/v1alpha1", "ingressroutetcps.traefik.io"),
+}
+TRAEFIK_ROUTE_KINDS = frozenset({"IngressRoute", "IngressRouteTCP"})
+TENANT_LABEL = "baukit.dev/tenant"
 ALLOWLIST = ("kyverno", "baukit-registry-allowlist")
 POLICY_KINDS = {
     "ValidatingPolicy",
@@ -118,8 +136,10 @@ class Tally:
     counts: dict[str, Counter] = field(default_factory=lambda: defaultdict(Counter))
     enforced: list[str] = field(default_factory=list)
     audited: list[str] = field(default_factory=list)
+    reports: dict[str, dict] = field(default_factory=dict)
 
     def add(self, universe: str, report: dict) -> None:
+        self.reports[universe] = report
         for result in report.get("results") or []:
             policy = result.get("policy", "?")
             outcome = result.get("result", "error")
@@ -223,9 +243,16 @@ def tenant_labels(component: Path) -> dict[str, str]:
             for obj in parse_text(patch.get("patch", "")):
                 if obj.get("kind") == "Namespace":
                     labels.update((obj.get("metadata") or {}).get("labels") or {})
-    if labels.get("baukit.dev/tenant") != "true":
+    if labels.get(TENANT_LABEL) != "true":
         raise StageError(f"{component} does not label the tenant namespace")
     return labels
+
+
+def app_profiles(ci_dir: Path = APP_CI_PROFILES) -> dict[str, Path]:
+    profiles = dict(APP_PROFILES)
+    for values in sorted(ci_dir.glob("*.yaml")) if ci_dir.is_dir() else []:
+        profiles[f"ci-{values.stem}"] = values
+    return profiles
 
 
 def render_app(profile: str, values: Path, run: Runner) -> str:
@@ -244,6 +271,15 @@ def render_app(profile: str, values: Path, run: Runner) -> str:
     if code != 0:
         raise StageError(f"helm template baukit-app with {values} exited {code}:\n{output.strip()}")
     return output
+
+
+def tenant_namespace(labels: dict[str, str]) -> dict:
+    """The namespace a tenant release lands in, so namespace-selected tenant policies evaluate."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {"name": APP_NAMESPACE, "labels": labels},
+    }
 
 
 def pin_release_digests(objects: list[dict]) -> list[dict]:
@@ -271,7 +307,11 @@ def release_namespaces(rendered: Path) -> dict[str, str]:
 
 
 def collect_inputs(
-    rendered: Path, app_profiles: dict[str, Path], extra_crds: list[Path], run: Runner
+    rendered: Path,
+    app_profiles: dict[str, Path],
+    extra_crds: list[Path],
+    run: Runner,
+    app_only: bool = False,
 ) -> Inputs:
     files = run_ci_policies.universes(rendered) + sorted(rendered.glob("chart-*.yaml"))
     texts = {path.stem: path.read_text() for path in files}
@@ -283,6 +323,7 @@ def collect_inputs(
     cluster_kinds |= CLUSTER_SCOPED
     release_ns = release_namespaces(rendered)
 
+    tenant = {**tenant_labels(TENANT_COMPONENT), **APP_EXTRA_LABELS}
     universes = []
     for name, text in texts.items():
         objects = parse_text(text)
@@ -292,6 +333,7 @@ def collect_inputs(
             )
         elif name.startswith("app-"):
             objects = pin_release_digests(with_namespace(objects, APP_NAMESPACE, cluster_kinds))
+            objects = [tenant_namespace(tenant), *objects]
         universes.append(Universe(name, objects))
 
     cluster = [
@@ -312,20 +354,22 @@ def collect_inputs(
             namespaces.setdefault(name_of(obj), {}).update(
                 (obj.get("metadata") or {}).get("labels") or {}
             )
-    namespaces[APP_NAMESPACE] = {**tenant_labels(TENANT_COMPONENT), **APP_EXTRA_LABELS}
+    namespaces[APP_NAMESPACE] = tenant
     allowlist = unique(
         obj
         for obj in cluster
         if obj.get("kind") == "ConfigMap" and (namespace_of(obj), name_of(obj)) == ALLOWLIST
     )
-    ingresses = unique(
-        obj for universe in universes for obj in universe.objects if obj.get("kind") == "Ingress"
+    routes = unique(
+        obj for universe in universes for obj in universe.objects if obj.get("kind") in ROUTE_KINDS
     )
-    context = allowlist + ingresses
+    context = allowlist + route_context(routes, crds, namespaces)
     if not policies:
         raise StageError(f"{rendered}: no rendered in-cluster Kyverno policy")
     if not allowlist:
         raise StageError(f"{rendered}: no ConfigMap {'/'.join(ALLOWLIST)} in any overlay")
+    if app_only:
+        universes = [universe for universe in universes if universe.name.startswith("app-")]
     return Inputs(universes, policies, exceptions, crds, namespaces, context)
 
 
@@ -338,6 +382,34 @@ def unique(objects: Iterable[dict]) -> list[dict]:
 
 def json_documents(objects: Iterable[dict]) -> str:
     return "".join(f"---\n{json.dumps(obj, sort_keys=True)}\n" for obj in objects)
+
+
+def route_context(
+    routes: list[dict], crds: list[str], namespaces: dict[str, dict[str, str]]
+) -> list[dict]:
+    present = {obj.get("kind") for obj in routes}
+    listed = [
+        {**obj, "metadata": {**obj["metadata"], "namespace": ""}}
+        for obj in routes
+        if obj.get("kind") in TRAEFIK_ROUTE_KINDS
+        and not is_tenant(namespaces.get(namespace_of(obj)) or {})
+    ]
+    known = {match.group(1) for crd in crds if (match := CRD_NAME.search(crd))}
+    stand_ins = [
+        {
+            "apiVersion": api_version,
+            "kind": kind,
+            "metadata": {"name": "empty-list", "namespace": ""},
+            "spec": {} if crd is None else {"routes": []},
+        }
+        for kind, (api_version, crd) in LISTED_ROUTE_KINDS.items()
+        if kind not in present and (crd is None or crd in known)
+    ]
+    return routes + listed + stand_ins
+
+
+def is_tenant(labels: dict[str, str]) -> bool:
+    return labels.get(TENANT_LABEL) == "true"
 
 
 def write_inputs(inputs: Inputs, work: Path) -> dict[str, Path]:
@@ -480,15 +552,6 @@ def apply_policies(
     return tally, problems
 
 
-def run_tests(tests: Path, run: Runner) -> bool:
-    code, output = run(["kyverno", "test", str(tests)])
-    summary = re.search(r"^Test Summary: .*$", output, re.MULTILINE)
-    print(summary.group(0) if summary else output.strip())
-    if code != 0:
-        print(output.strip(), file=sys.stderr)
-    return code == 0
-
-
 def write_report(path: Path, tally: Tally) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [tally.table()]
@@ -497,19 +560,37 @@ def write_report(path: Path, tally: Tally) -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
+def write_policy_report(path: Path, tally: Tally) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(tally.reports, indent=2, sort_keys=True) + "\n")
+
+
+def named_values(spec: str) -> tuple[str, Path]:
+    name, sep, values = spec.partition("=")
+    if not sep or not name or not values:
+        raise argparse.ArgumentTypeError(f"expected NAME=VALUES_FILE, got {spec!r}")
+    return name, Path(values)
+
+
 def main(argv: list[str] | None = None, run: Runner = run_ci_policies.run_command) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rendered", type=Path, required=True)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--policy-report", type=Path)
     parser.add_argument("--crds", type=Path, action="append", default=[])
     parser.add_argument("--ci-policies", type=Path, default=HERE / "policies")
-    parser.add_argument("--tests", type=Path, default=PLATFORM / "kyverno-policies/tests")
+    parser.add_argument("--scope", choices=("app", "all"), default="all")
+    parser.add_argument(
+        "--app-values", type=named_values, action="append", default=[], metavar="NAME=FILE"
+    )
     args = parser.parse_args(argv)
 
-    status = 0 if run_tests(args.tests, run) else 1
+    profiles = {**app_profiles(), **dict(args.app_values)}
     with tempfile.TemporaryDirectory() as work:
         try:
-            inputs = collect_inputs(args.rendered, APP_PROFILES, args.crds, run)
+            inputs = collect_inputs(
+                args.rendered, profiles, args.crds, run, app_only=args.scope == "app"
+            )
         except (StageError, helm_yaml.YamlError) as error:
             print(f"ERROR: {error}", file=sys.stderr)
             return 1
@@ -517,11 +598,13 @@ def main(argv: list[str] | None = None, run: Runner = run_ci_policies.run_comman
     print(tally.table())
     if args.report:
         write_report(args.report, tally)
+    if args.policy_report:
+        write_policy_report(args.policy_report, tally)
     for line in tally.audited:
         print(f"AUDIT: {line}")
     for line in tally.enforced + problems:
         print(f"ERROR: {line}", file=sys.stderr)
-    return 1 if status or tally.enforced or problems else 0
+    return 1 if tally.enforced or problems else 0
 
 
 if __name__ == "__main__":

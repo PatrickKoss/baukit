@@ -22,9 +22,8 @@ use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% if context.auth_enabled %}use crate::IdentityDeleter;
 use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
 {% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
-{% endif %}{% if not context.auth_enabled or context.mcp or context.platform %}use crate::{ProductConfig, RateLimits, rate_limited};
-{% else %}use crate::{ProductConfig, RateLimits};
-{% endif %}{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
+{% endif %}use crate::{ProductConfig, RateLimits, SECURITY_TXT_ROUTE, rate_limited, security_txt_router};
+{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
 {% endif %}{% if context.auth_enabled %}
 const HSTS_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 {% endif %}{% if context.auth_enabled %}const BROWSER_SESSION_ROUTES: [&str; 3] = [
@@ -108,7 +107,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         http = http.with_hsts(HSTS_MAX_AGE);
     }
     let mut late = Vec::new();
-    let mut late_routes = Vec::new();
+    let mut late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
         let dependencies = BrowserSessionDependencies {
@@ -137,6 +136,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         deps.auth.clone(),
         limits.as_ref(),
     )?;
+    let api = api.merge(rate_limited(security_txt_router(), limits.as_ref()));
 {% if context.mcp %}    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp_store = mcp_store(config, limits.as_ref())?;
     let item_reads = Arc::new(deps.item_service.clone());
@@ -212,8 +212,9 @@ pub fn compose_api<P: ApiPorts>(
     let api = routes(ApiState::<P> {
         items: deps.item_service.clone(),
     });
-    let api = rate_limited(api, limits.as_ref());
-{% if context.platform %}    let mut late_routes = Vec::new();
+    let api = rate_limited(api, limits.as_ref())
+        .merge(rate_limited(security_txt_router(), limits.as_ref()));
+{% if context.platform %}    let mut late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
     let platform = crate::platform::compose(deps.pool.clone(), &config.product)?;
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
@@ -221,7 +222,7 @@ pub fn compose_api<P: ApiPorts>(
     let api = api
         .merge(rate_limited(platform.router, limits.as_ref()))
         .layer(axum::Extension(platform.entitlements));
-{% else %}    let late_routes = Vec::new();
+{% else %}    let late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
 {% endif %}    Ok(ComposedApi {
         router: finalize_api(api, &config.http, config.environment)?,
         late_routes,

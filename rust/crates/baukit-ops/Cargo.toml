@@ -27,7 +27,7 @@ baukit-core.workspace = true
 baukit-http = { workspace = true, optional = true }
 baukit-jobs = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true, features = ["startup"] }
-baukit-telemetry.workspace = true
+baukit-telemetry = { workspace = true, features = ["tokio-metrics"] }
 serde.workspace = true
 sqlx = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }

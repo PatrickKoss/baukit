@@ -45,6 +45,9 @@ These component choices hold today:
   `kyverno/baukit-image-signing-key`. Signatures skip the public Rekor log.
 - Traefik runs as a Deployment behind k3s ServiceLB (`type: LoadBalancer`), with
   no hostPort, so its namespace runs PSA `restricted`.
+- The Traefik Service sets `externalTrafficPolicy: Local` and its entrypoints
+  trust no forwarded headers, so Traefik and the product rate limiters see the
+  client address, not a node or svclb address.
 - PostHog stays on its self-host chart, fenced by NetworkPolicy and PSA
   `baseline`.
 

@@ -18,6 +18,7 @@ fn strict_auth_options(directory: &Path, name: &str) -> NewOptions {
         baukit_path: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust")),
         port_offset: 0,
         quality: QualityProfile::Strict,
+        issued_on: None,
     }
 }
 

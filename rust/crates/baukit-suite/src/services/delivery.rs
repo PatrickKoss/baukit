@@ -1,3 +1,5 @@
+use baukit_events::EventEnvelope;
+
 use super::*;
 
 pub struct SuiteDeliveryService<P: SuitePorts> {
@@ -50,8 +52,8 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
             .cipher
             .decrypt(link.id, "link_secret", &link.secret)
             .map_err(|_| SuiteServiceError::Cipher)?;
-        let body =
-            serde_json::to_vec(&job.envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
+        let envelope = with_current_traceparent(job.envelope);
+        let body = serde_json::to_vec(&envelope).map_err(|_| SuiteServiceError::PayloadInvalid)?;
         let response = self
             .context
             .peer
@@ -59,7 +61,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
                 peer,
                 SuiteSignedCall {
                     remote_link_id: link.remote_link_id,
-                    delivery_id: &job.envelope.event_id,
+                    delivery_id: &envelope.event_id,
                     timestamp: now.as_second(),
                     source_app: &self.context.registry.own().id,
                     secret: &secret,
@@ -250,6 +252,14 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
         )
     }
 }
+/// The peer links its ingest span to the delivery attempt that sent the event.
+fn with_current_traceparent(mut envelope: EventEnvelope) -> EventEnvelope {
+    if let Some(traceparent) = baukit_telemetry::TraceContext::capture().traceparent {
+        envelope.traceparent = Some(traceparent);
+    }
+    envelope
+}
+
 fn peer_action(response: &Result<SuitePeerResponse, SuitePeerError>) -> DeliveryAction {
     map_delivery_result(match response {
         Ok(r) => DeliveryResult::Http {

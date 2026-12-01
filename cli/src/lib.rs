@@ -29,6 +29,7 @@ mod manifest;
 mod openapi_client;
 mod ports;
 mod release_age;
+pub mod security_txt;
 mod ts_aliases;
 
 pub use ports::{PortDeclaration, PortMapping};
@@ -65,8 +66,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0016_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 15;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0017_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 16;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",

@@ -2,6 +2,7 @@ use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use std::{future::Future, num::NonZeroU32, time::Duration};
 
 use jiff::Timestamp;
+use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
 use uuid::Uuid;
 
@@ -831,9 +832,17 @@ fn row_to_job(row: &sqlx::postgres::PgRow) -> Result<Job, StoreError> {
         deferrals: u32::try_from(deferrals)
             .map_err(|_| StoreError::InvalidData(format!("negative deferral count {deferrals}")))?,
         concurrency_key: row.try_get("concurrency_key")?,
+        trace_context: row
+            .try_get::<Option<Value>, _>("trace_context")?
+            .and_then(stored_trace_context),
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),
         updated_at: row.try_get::<SqlTimestamp, _>("updated_at")?.to_jiff(),
     })
+}
+
+/// A trace context that does not parse is dropped: tracing must never fail a job.
+fn stored_trace_context(value: Value) -> Option<baukit_telemetry::TraceContext> {
+    serde_json::from_value(value).ok()
 }
 
 impl From<sqlx::Error> for StoreError {

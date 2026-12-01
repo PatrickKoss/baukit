@@ -60,28 +60,44 @@ Access logs are JSON, drop every request header and drop the query string from
 3.7.3 or newer), so OAuth codes and tokens in URLs never reach Loki.
 `global.checkNewVersion` and `global.sendAnonymousUsage` are off.
 
-### Client IP overlay contract
+### Client IP
 
 `default-rate-limit` and `default-connection-limit` key on the client IP with
-`sourceCriterion.ipStrategy.depth: 0`, which means the TCP peer address. On
-k3s, ServiceLB forwards the connection without a proxy hop, so the peer is the
-client and the base is correct as it is.
+`sourceCriterion.ipStrategy.depth: 0`, which means the TCP peer address, and
+Traefik writes that address into `X-Forwarded-For` for the backend. Both are
+only right if the peer is the client.
 
-An overlay that puts Traefik behind a load balancer or proxy that terminates
-the connection must set both of these, never just one:
+With the Service's default `externalTrafficPolicy: Cluster`, the svclb pod and
+kube-proxy SNAT every connection, even on a single node: Traefik sees a pod or
+node address and every client of that node shares one bucket. The base sets
+`externalTrafficPolicy: Local`, so ServiceLB hands the connection to a Traefik
+pod on the same node with the client address intact. ServiceLB then lists in
+the Service status only the nodes that run a Traefik pod. A node without one
+still forwards, but SNATs again, so point DNS only at the addresses in
+`kubectl -n traefik get svc traefik -o jsonpath='{.status.loadBalancer.ingress}'`.
 
-- `ports.web.forwardedHeaders.trustedIPs` and
-  `ports.websecure.forwardedHeaders.trustedIPs` to the proxy's source CIDRs, so
-  Traefik keeps `X-Forwarded-For` only from those peers;
-- `sourceCriterion.ipStrategy.depth` on both limit middlewares to the number of
-  trusted hops, usually `1`, so the limit keys on the address the proxy saw.
+`ports.web.forwardedHeaders` and `ports.websecure.forwardedHeaders` trust no
+peer (`trustedIPs: []`, `insecure: false`), so Traefik drops a client-sent
+`X-Forwarded-For` and the backend gets exactly one entry, the client. That is
+why products behind this edge set `trusted_proxy_hops` to 1, as
+`templates/backend/deploy/values.yaml` and the `baukit-app` chart do.
 
-With only one of the two, every client shares the proxy's bucket: Traefik
-replaces an `X-Forwarded-For` from an untrusted peer with the peer address, and
-depth `0` ignores the header.
+An overlay that puts a load balancer that terminates TCP in front of Traefik,
+such as a managed Hetzner Load Balancer, loses the client address whatever the
+traffic policy. It must then turn on PROXY protocol on the load balancer and
+set `ports.web.proxyProtocol.trustedIPs` and
+`ports.websecure.proxyProtocol.trustedIPs` to the load balancer's private
+addresses, never `0.0.0.0/0`. PROXY protocol adds no `X-Forwarded-For` hop, so
+`trusted_proxy_hops` stays 1 and the limit middlewares stay at depth 0.
+
+The k3d `serverlb` container that publishes 80 and 443 on `127.0.0.1` is an
+nginx TCP proxy, so requests from the host still arrive from its address. Only
+clients on the k3d Docker network reach ServiceLB directly.
 
 `deploy/platform/e2e/tests/traefik-edge` checks the TLS versions, the redirect,
-the headers and the access log on a live cluster.
+the headers and the access log on a live cluster. Its `client-ip-preserved`
+step calls the LoadBalancer address from two containers on the k3d network and
+expects the backend to see each container's own address in `X-Forwarded-For`.
 
 ## Local default certificate
 
@@ -111,7 +127,7 @@ Prometheus Operator CRDs before the HelmRelease reconciles (typically by a Flux
 `dependsOn` in the consuming overlay). The API check is disabled only so Helm
 can render before that CRD exists; Kubernetes still requires the CRD at apply
 time. The overlay supplies Ingresses, domains, TLS references, trusted proxy
-CIDRs if a proxy is later introduced, and the replica count.
+CIDRs if a proxy is later introduced (see Client IP), and the replica count.
 
 No dashboard route, ops route, Certificate, domain, credential, or Secret is
 created here.

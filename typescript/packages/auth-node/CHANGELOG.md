@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.35.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.35.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.35.0
+
 ## 0.34.1
 
 ### Patch Changes

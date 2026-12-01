@@ -20,6 +20,7 @@ fn mobile_options(parent: &Path, name: &str, auth: Option<AuthProvider>) -> NewO
         baukit_path: None,
         port_offset: 0,
         quality: QualityProfile::Strict,
+        issued_on: None,
     }
 }
 

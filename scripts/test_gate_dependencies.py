@@ -187,6 +187,15 @@ def include_targets(packages: Packages, source: str) -> Iterable[str]:
         yield normalize(target)
 
 
+def generator_source(command: list[str]) -> str:
+    """The file whose change must rerun a generator: the crate's lib.rs or the Python script."""
+    if "-p" in command:
+        return f"rust/crates/{command[command.index('-p') + 1]}/src/lib.rs"
+    if command[0] == "python3":
+        return command[1]
+    raise AssertionError(f"unknown vector generator command {command}")
+
+
 class BuildInputTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -299,10 +308,8 @@ class BuildInputTests(unittest.TestCase):
     def test_vectors_reruns_for_its_generators_and_full_gates_for_its_outputs(self):
         generators = tomllib.loads((REPOSITORY / "scripts/vector-generators.toml").read_text())
         for generator in generators["generator"]:
-            command = generator["command"]
-            crate = command[command.index("-p") + 1]
             sources = (
-                f"rust/crates/{crate}/src/lib.rs",
+                generator_source(generator["command"]),
                 "scripts/regenerate-vectors.py",
                 "scripts/vector-generators.toml",
             )

@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: with-pdb, namespace: demo}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: with-pdb}}
+  template:
+    metadata: {labels: {app: with-pdb}}
+    spec: {containers: [{name: c, image: x}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: without-pdb, namespace: demo}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: without-pdb}}
+  template:
+    metadata: {labels: {app: without-pdb}}
+    spec: {containers: [{name: c, image: x}]}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: with-pdb, namespace: demo}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: with-pdb}}

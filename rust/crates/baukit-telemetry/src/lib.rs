@@ -91,6 +91,9 @@ use tracing_subscriber::{
 };
 
 mod process;
+pub mod propagation;
+#[cfg(feature = "test-support")]
+pub mod testing;
 use redaction::{RedactingExporter, redact_json};
 
 pub use baukit_core::{DeploymentEnvironment, LogFormat, ProcessKind, ServiceIdentity};
@@ -106,6 +109,7 @@ pub use process::{
     TOKIO_RUNTIME_ALIVE_TASKS, TOKIO_RUNTIME_BUSY_SECONDS_TOTAL, TOKIO_RUNTIME_GLOBAL_QUEUE_DEPTH,
     TOKIO_RUNTIME_WORKERS,
 };
+pub use propagation::{TraceContext, current_request_id, current_trace_headers, scope_request_id};
 pub use tracing;
 pub use tracing_opentelemetry::OpenTelemetrySpanExt;
 

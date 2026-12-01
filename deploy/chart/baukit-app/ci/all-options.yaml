@@ -1,0 +1,97 @@
+# Every optional feature on: all processes, dedicated backing services with Sentinel Redis, both
+# Ingresses with TLS, MCP, browser sessions, the platform receiver, the HPA with a canary,
+# ServiceMonitors, a priority class and a multi-node spread.
+product: ci-all-options
+deploymentEnvironment: staging
+priorityClassName: tenant-standard
+allowedPriorityClasses: [tenant-standard]
+topologySpread:
+  whenUnsatisfiable: DoNotSchedule
+config:
+  otlpEndpoint: http://tempo.observability.svc.cluster.local:4317
+  existingSecretRefs:
+    - name: ci-all-options-runtime
+backing:
+  postgres:
+    mode: dedicated
+  redis:
+    mode: dedicated
+redis:
+  replicas: 3
+browserSession:
+  enabled: true
+  allowedOrigins: [https://app.ci-all-options.example]
+  redirectUris: [https://app.ci-all-options.example/]
+  postLogoutRedirectUri: https://app.ci-all-options.example/
+  publicApiOrigin: https://api.ci-all-options.example
+  credentialKeysSecretRef:
+    name: ci-all-options-browser-session
+platform:
+  receiverSecretRef:
+    name: ci-all-options-platform
+    key: current
+    previousKey: previous
+mcp:
+  enabled: true
+  resourceUrl: https://api.ci-all-options.example/mcp
+  issuer: https://id.ci-all-options.example/realms/ci
+  allowedHosts: [api.ci-all-options.example]
+api:
+  image:
+    tag: 1.0.0
+  podDisruptionBudget:
+    minAvailable: 1
+  volumes:
+    - name: api-cache
+      emptyDir:
+        sizeLimit: 32Mi
+  volumeMounts:
+    - name: api-cache
+      mountPath: /var/cache/api
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+canary:
+  enabled: true
+worker:
+  enabled: true
+  replicas: 2
+  image:
+    tag: 1.0.0
+  redis:
+    enabled: true
+  podDisruptionBudget:
+    maxUnavailable: 50%
+migration:
+  image:
+    tag: 1.0.0
+seed:
+  enabled: true
+  image:
+    tag: 1.0.0
+web:
+  enabled: true
+  replicas: 2
+  image:
+    tag: 1.0.0
+  contentSecurityPolicy: "default-src 'self'; script-src 'self'; frame-ancestors 'none'"
+  ingress:
+    enabled: true
+    hosts:
+      - host: app.ci-all-options.example
+    tls:
+      - hosts: [app.ci-all-options.example]
+        secretName: ci-all-options-web-tls
+ingress:
+  enabled: true
+  hosts:
+    - host: api.ci-all-options.example
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - hosts: [api.ci-all-options.example]
+      secretName: ci-all-options-api-tls
+serviceMonitor:
+  enabled: true

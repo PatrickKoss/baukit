@@ -71,3 +71,6 @@ and TypeScript tests call their production validators against every case.
 The reasoning is in [ADR 0003](../../../docs/adr/0003-event-envelope.md). See
 the [suite and platform guide](../../../docs/guide/suite-and-platform.md) for
 how products send and receive events.
+
+The envelope may carry a W3C `traceparent` of the span that sent it. Receivers
+link to it; an invalid value fails parsing.

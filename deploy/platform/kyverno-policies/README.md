@@ -80,17 +80,38 @@ or a ClusterRole by name. `../lint/budget.toml` holds their count, which may onl
 
 ## Tests
 
-Each policy has `tests/<name>/kyverno-test.yaml` with at least one passing and one failing resource:
+Each policy has `tests/<name>/kyverno-test.yaml` with at least one passing and one failing resource.
+Run the suites and the offline apply before anything deploys:
 
 ```bash
-kyverno test deploy/platform/kyverno-policies/tests/
+make policies        # or: mise run policies, sh scripts/kyverno-policies.sh all
+make policies-test   # the kyverno test suites only
 ```
 
-`validate.sh` runs these suites and applies the policies to every render; see
-`../lint/ci-policies/README.md`.
+`scripts/kyverno-policies.sh` takes the kyverno and helm pins from `deploy/tools.toml`; install them
+with `scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno` (the apply
+mode renders the platform with `validate.sh --render-to`). `test` runs `kyverno test` on this
+directory and on `../lint/ci-policies/tests/`. `apply` renders `baukit-app` with every values
+profile and applies the cluster policy set and the Pod Security chart policies; see
+`../lint/ci-policies/README.md`. The gate step `kyverno-policies` and the CI job of the same name
+run `all`, and `validate.sh` calls the script for its policy part over every platform render.
 
 Expected `skip` results do not bite: the CLI reports an excluded resource as matching any
-expectation. The pass and fail rows do.
+expectation. The script therefore counts the expected rows and fails a suite that has no `fail`
+row, and a validating policy that has none in its suite.
+
+## Cross-resource rules offline
+
+`kyverno apply` (CLI 1.20.0) does not let CEL `resource.List` see objects passed with
+`--resource`. A `ValidatingPolicy` that lists PodDisruptionBudgets errors with
+`poddisruptionbudgets.policy resource not found` on every Deployment in the run. Passing the same
+render again in a `--context-file` (a `cli.kyverno.io/v1alpha1` `Context`) makes the list work: the
+Deployment with a matching PDB passes and the one without fails. A rule that pairs two objects
+from one render, such as a PDB for a replicated workload, therefore needs the render in the
+context file, as `run_cluster_policies.py` already does for Ingresses.
+`../lint/ci-policies/test_resource_list_siblings.py` pins both answers with the policy and
+resources in `../lint/ci-policies/resource-list-siblings/`, so a CLI upgrade that changes either
+fails `platform-validate`.
 
 `verify-baukit-images` checks signatures against the public key in the ConfigMap
 `kyverno/baukit-image-signing-key` (key `cosign.pub`), which the cluster overlay owns like the

@@ -29,17 +29,21 @@ pub const MAX_USER_ID_CHARACTERS: usize = 255;
 /// How far `occurredAt` may run ahead of the ingesting clock.
 pub const MAX_EVENT_CLOCK_SKEW_SECONDS: i64 = 5 * 60;
 const MAX_FRACTION_DIGITS: usize = 3;
+const TRACE_ID_HEX_DIGITS: usize = 32;
+const PARENT_ID_HEX_DIGITS: usize = 16;
+const TRACE_FLAGS_HEX_DIGITS: usize = 2;
 
 /// A product-to-product domain event.
 ///
 /// Field names serialize as camelCase: `eventId`, `type`, `userId`, `occurredAt`,
-/// `sourceApp`, `schemaVersion`, and `payload`.
+/// `sourceApp`, `schemaVersion`, `payload`, and the optional `traceparent`.
 ///
 /// Deserialization enforces the wire shape and fails on unknown fields, a
 /// `userId` that is empty, padded or over [`MAX_USER_ID_CHARACTERS`], a
 /// `sourceApp` outside `^[a-z][a-z0-9_-]{0,31}$`, an `occurredAt` that is not
 /// `YYYY-MM-DDTHH:MM:SS[.fff]Z` naming a real instant, and payload keys outside
-/// `^[a-z][a-zA-Z0-9]{0,63}$` or more than [`MAX_EVENT_PAYLOAD_KEYS`] of them.
+/// `^[a-z][a-zA-Z0-9]{0,63}$` or more than [`MAX_EVENT_PAYLOAD_KEYS`] of them,
+/// and a `traceparent` that is not a W3C version `00` value.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", try_from = "RawEventEnvelope")]
 pub struct EventEnvelope {
@@ -60,6 +64,10 @@ pub struct EventEnvelope {
     pub schema_version: u32,
     /// Event-specific JSON object.
     pub payload: Map<String, Value>,
+    /// W3C `traceparent` of the span that emitted the event. Omitted when unset,
+    /// so envelopes without it keep their bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub traceparent: Option<String>,
 }
 
 /// Stable validation failures returned at event-ingestion boundaries.
@@ -168,6 +176,8 @@ pub enum EventShapeError {
     OccurredAt,
     /// A payload key is outside its pattern, or there are too many.
     Payload,
+    /// `traceparent` is not `00-<32 hex>-<16 hex>-<2 hex>` with non-zero ids.
+    Traceparent,
 }
 
 impl std::fmt::Display for EventShapeError {
@@ -177,6 +187,7 @@ impl std::fmt::Display for EventShapeError {
             Self::SourceApp => "invalid sourceApp",
             Self::OccurredAt => "occurredAt must be YYYY-MM-DDTHH:MM:SS[.fff]Z",
             Self::Payload => "invalid payload keys",
+            Self::Traceparent => "invalid traceparent",
         })
     }
 }
@@ -194,6 +205,8 @@ struct RawEventEnvelope {
     source_app: String,
     schema_version: u32,
     payload: Map<String, Value>,
+    #[serde(default)]
+    traceparent: Option<String>,
 }
 
 impl TryFrom<RawEventEnvelope> for EventEnvelope {
@@ -211,6 +224,13 @@ impl TryFrom<RawEventEnvelope> for EventEnvelope {
         {
             return Err(EventShapeError::Payload);
         }
+        if raw
+            .traceparent
+            .as_deref()
+            .is_some_and(|value| !valid_traceparent(value))
+        {
+            return Err(EventShapeError::Traceparent);
+        }
         Ok(Self {
             occurred_at: parse_utc_instant(&raw.occurred_at).ok_or(EventShapeError::OccurredAt)?,
             event_id: raw.event_id,
@@ -219,8 +239,36 @@ impl TryFrom<RawEventEnvelope> for EventEnvelope {
             source_app: raw.source_app,
             schema_version: raw.schema_version,
             payload: raw.payload,
+            traceparent: raw.traceparent,
         })
     }
+}
+
+/// W3C Trace Context version `00`: lowercase hex, and neither id all zeros.
+fn valid_traceparent(value: &str) -> bool {
+    let mut parts = value.split('-');
+    let (Some(version), Some(trace_id), Some(parent_id), Some(flags), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let hex = |part: &str, length: usize| {
+        part.len() == length
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    let non_zero = |part: &str| part.bytes().any(|byte| byte != b'0');
+    version == "00"
+        && hex(trace_id, TRACE_ID_HEX_DIGITS)
+        && hex(parent_id, PARENT_ID_HEX_DIGITS)
+        && hex(flags, TRACE_FLAGS_HEX_DIGITS)
+        && non_zero(trace_id)
+        && non_zero(parent_id)
 }
 
 /// JavaScript's `trim` also strips U+FEFF; NEL is stripped only by Rust's.

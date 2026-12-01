@@ -178,7 +178,8 @@ mobile-unit mobile expo-doctor selected -
 {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-unit selected -
 {% endif %}ios-check mobile mobile-unit selected -
 android-build mobile ios-check selected -
-android-e2e mobile android-build selected -
+android-boot mobile android-build selected android-e2e
+android-e2e mobile android-boot selected -
 {% endif %}STEPS
   if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
     echo "full-stack-e2e stack - selected -"
@@ -226,7 +227,7 @@ step_baukit_doctor() {
 step_baukit_check() {
   use_baukit_root
   run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns observability template-files fuzz-lockfile security --root .
+    check agent-docs file-size suppressions lints patterns observability template-files fuzz-lockfile security security-txt --root .
 }
 
 step_workflow_lint() {
@@ -696,9 +697,23 @@ step_android_build() {
   BAUKIT_QA_ASSEMBLE_DEBUG=1 BAUKIT_QA_GRADLE_WORKERS="$workers" bash mobile/scripts/qa/build-android.sh
 }
 
+step_android_boot() {
+  BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh boot
+}
+
+step_android_stop() {
+  bash mobile/scripts/qa/android-env.sh stop
+}
+
 step_android_e2e() {
   status=0
-  BAUKIT_QA_SKIP_BUILD=1 BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh start || status=$?
+  bash mobile/scripts/qa/android-env.sh check || status=$?
+  if [ "$status" -eq 0 ]; then
+    bash mobile/scripts/qa/services.sh start || status=$?
+  fi
+  if [ "$status" -eq 0 ]; then
+    BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android-env.sh prepare || status=$?
+  fi
   if [ "$status" -eq 0 ]; then
     bash mobile/scripts/qa/run-maestro.sh android || status=$?
   fi
@@ -717,7 +732,12 @@ case "${1:-}" in
     ;;
   --step)
     [ "$#" -eq 2 ] || usage
-    "step_$(printf %s "$2" | tr - _)"
+    step_function="step_$(printf %s "$2" | tr - _)"
+    command -v "$step_function" >/dev/null 2>&1 || {
+      echo "gate: unknown step $2; no $step_function in scripts/quality-gate.sh or scripts/quality-gate.local.sh" >&2
+      exit 2
+    }
+    "$step_function"
     ;;
   "" | --affected | --plan | --no-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \

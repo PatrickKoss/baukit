@@ -1,0 +1,2 @@
+{"v":1,"model":"Counter","seq":1,"clock":1,"node":"c","event":"Inc","args":{},"state":{"x":1}}
+{"v":1,"model":"Counter","seq":2,"clock":2,"node":"c","event":"Inc","args":{},"state":{"x":3}}

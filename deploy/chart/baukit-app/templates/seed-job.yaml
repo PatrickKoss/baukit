@@ -59,7 +59,7 @@ spec:
             {{- include "baukit-app.envFrom" $ | nindent 12 }}
           {{- end }}
           resources:
-            {{- toYaml .Values.seed.resources | nindent 12 }}
+            {{- include "baukit-app.resources" (dict "name" "seed" "resources" .Values.seed.resources) | nindent 12 }}
           volumeMounts:
             {{- include "baukit-app.assertNoTmpOverride" (dict "process" "seed" "volumes" .Values.seed.volumes "volumeMounts" .Values.seed.volumeMounts) }}
             {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}

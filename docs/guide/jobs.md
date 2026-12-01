@@ -27,7 +27,7 @@ The worker capability adds these files to the backend workspace:
 
 The `job_outbox` table belongs to the product. `baukit-jobs` never runs migrations at startup.
 A product that adds the crate without the template copies the reference migrations from
-`rust/crates/baukit-jobs/migrations/` into its own ordered migrations, `0001` through `0008` in
+`rust/crates/baukit-jobs/migrations/` into its own ordered migrations, `0001` through `0009` in
 order. `0008_baukit_jobs_running_key_index.sql` starts with `-- no-transaction` and builds its
 index `CONCURRENTLY`. If your migration runner ignores that marker, run the file on its own. The crate README lists the extra steps for products that applied an older subset, and how
 to split `0004` on a large outbox.
