@@ -4,6 +4,8 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+- Add `supervised_loop` and `LoopSpec`, which record `<prefix>_loop_last_success_timestamp_seconds{loop}`. Add `ServiceInfo::log_startup`, `ListenerKind::as_str`, listener address and drain start and end lines, and carry the spawning span into spawned tasks.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

@@ -15,6 +15,7 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
+metrics.workspace = true
 axum.workspace = true
 baukit-core.workspace = true
 hyper = { workspace = true, features = ["http1", "http2", "server"] }
@@ -26,5 +27,8 @@ tower.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+baukit-config = { path = "../baukit-config" }
+tracing-subscriber.workspace = true
+metrics-util.workspace = true
 baukit-telemetry = { path = "../baukit-telemetry" }
 tokio = { workspace = true, features = ["test-util"] }
