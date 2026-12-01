@@ -1,12 +1,15 @@
 use anyhow::Result;
 
 use super::{CheckContext, Finding, Rule};
-use crate::compliance::{CATALOG_PATH, Catalog, OSCAL_PATH, oscal, references};
+use crate::compliance::{
+    CATALOG_PATH, OSCAL_PATH, RepositoryCatalog, oscal, read_repository_catalog, references,
+};
 
 const NAME: &str = "compliance";
 
 /// `compliance/controls.toml` is well formed, every `enforced_by` entry names a gate step, test
-/// or file that exists, and the committed OSCAL component definition matches the catalog.
+/// or file that exists, and the committed OSCAL component definition matches a full catalog. A
+/// product file adds controls to the baukit catalog; only its own entries are resolved.
 pub struct Compliance;
 
 impl Rule for Compliance {
@@ -15,15 +18,15 @@ impl Rule for Compliance {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        let Some(catalog) = Catalog::read(context.root)? else {
+        let Some(repository) = read_repository_catalog(context.root)? else {
             return Ok(Vec::new());
         };
-        let mut findings: Vec<Finding> = catalog
+        let mut findings: Vec<Finding> = repository
             .problems()?
             .into_iter()
             .map(|problem| Finding::error(NAME, CATALOG_PATH, problem))
             .collect();
-        for control in &catalog.controls {
+        for control in repository.own_controls() {
             for enforcement in &control.enforced_by {
                 if let Some(problem) = references::missing(context.root, enforcement)? {
                     findings.push(Finding::error(
@@ -34,8 +37,8 @@ impl Rule for Compliance {
                 }
             }
         }
-        if findings.is_empty() {
-            let rendered = oscal::render(&catalog)?;
+        if let (true, RepositoryCatalog::Full(catalog)) = (findings.is_empty(), &repository) {
+            let rendered = oscal::render(catalog)?;
             let committed = references::read_optional(&context.root.join(OSCAL_PATH))?;
             if committed.as_deref() != Some(rendered.as_str()) {
                 findings.push(Finding::error(

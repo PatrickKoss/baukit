@@ -102,6 +102,16 @@ pub enum ComplianceCommand {
         #[arg(long)]
         check: bool,
     },
+    /// Write the TOM document, the SOC 2 and ISO 27001 matrix, the ASVS checklist and OSCAL JSON,
+    /// plus the record of processing, subprocessors and app store answers from data-inventory.toml.
+    Render {
+        /// Repository root; product controls in compliance/controls.toml join the baukit catalog.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Output directory. Default: compliance/generated under the root.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Args)]

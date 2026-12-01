@@ -1,0 +1,130 @@
+# AICPA Trust Services Criteria (2017, points of focus revised 2022) identifiers, with short
+# names written for this list. The criteria text is in the AICPA publication.
+
+source = "https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022"
+
+[[group]]
+name = "Common criteria: control environment"
+clauses = [
+    ["CC1.1", "Commitment to integrity and ethical values"],
+    ["CC1.2", "Board independence and oversight"],
+    ["CC1.3", "Structures, reporting lines and authorities"],
+    ["CC1.4", "Commitment to competence"],
+    ["CC1.5", "Accountability"],
+]
+
+[[group]]
+name = "Common criteria: communication and information"
+clauses = [
+    ["CC2.1", "Relevant, quality information"],
+    ["CC2.2", "Internal communication"],
+    ["CC2.3", "External communication"],
+]
+
+[[group]]
+name = "Common criteria: risk assessment"
+clauses = [
+    ["CC3.1", "Objectives that allow risks to be identified"],
+    ["CC3.2", "Risk identification and analysis"],
+    ["CC3.3", "Fraud risk"],
+    ["CC3.4", "Changes that affect internal control"],
+]
+
+[[group]]
+name = "Common criteria: monitoring activities"
+clauses = [
+    ["CC4.1", "Ongoing and separate evaluations"],
+    ["CC4.2", "Communication of deficiencies"],
+]
+
+[[group]]
+name = "Common criteria: control activities"
+clauses = [
+    ["CC5.1", "Control activities that reduce risk"],
+    ["CC5.2", "General controls over technology"],
+    ["CC5.3", "Policies and procedures"],
+]
+
+[[group]]
+name = "Common criteria: logical and physical access"
+clauses = [
+    ["CC6.1", "Logical access security over protected assets"],
+    ["CC6.2", "Registration and authorization of users"],
+    ["CC6.3", "Role-based access, least privilege and removal"],
+    ["CC6.4", "Physical access"],
+    ["CC6.5", "Disposal of assets"],
+    ["CC6.6", "Protection against threats from outside the system boundary"],
+    ["CC6.7", "Restricted transmission and movement of information"],
+    ["CC6.8", "Prevention of unauthorized or malicious software"],
+]
+
+[[group]]
+name = "Common criteria: system operations"
+clauses = [
+    ["CC7.1", "Detection of configuration changes and vulnerabilities"],
+    ["CC7.2", "Monitoring for anomalies"],
+    ["CC7.3", "Evaluation of security events"],
+    ["CC7.4", "Incident response"],
+    ["CC7.5", "Recovery from incidents"],
+]
+
+[[group]]
+name = "Common criteria: change management"
+clauses = [
+    ["CC8.1", "Authorized, tested and approved changes"],
+]
+
+[[group]]
+name = "Common criteria: risk mitigation"
+clauses = [
+    ["CC9.1", "Business disruption risk"],
+    ["CC9.2", "Vendor and business partner risk"],
+]
+
+[[group]]
+name = "Availability"
+clauses = [
+    ["A1.1", "Capacity planning"],
+    ["A1.2", "Environmental protection, backup and recovery infrastructure"],
+    ["A1.3", "Recovery plan testing"],
+]
+
+[[group]]
+name = "Confidentiality"
+clauses = [
+    ["C1.1", "Identification and protection of confidential information"],
+    ["C1.2", "Disposal of confidential information"],
+]
+
+[[group]]
+name = "Processing integrity"
+clauses = [
+    ["PI1.1", "Processing specifications"],
+    ["PI1.2", "Input completeness and accuracy"],
+    ["PI1.3", "Processing completeness and accuracy"],
+    ["PI1.4", "Output completeness and accuracy"],
+    ["PI1.5", "Storage of inputs and outputs"],
+]
+
+[[group]]
+name = "Privacy"
+clauses = [
+    ["P1.1", "Notice of privacy practices"],
+    ["P2.1", "Choice and consent"],
+    ["P3.1", "Collection consistent with objectives"],
+    ["P3.2", "Explicit consent for collection"],
+    ["P4.1", "Use limited to the stated purposes"],
+    ["P4.2", "Retention"],
+    ["P4.3", "Disposal"],
+    ["P5.1", "Access by data subjects"],
+    ["P5.2", "Correction by data subjects"],
+    ["P6.1", "Disclosure to third parties with consent"],
+    ["P6.2", "Record of authorized disclosures"],
+    ["P6.3", "Record of unauthorized disclosures"],
+    ["P6.4", "Commitments from third parties"],
+    ["P6.5", "Notification of unauthorized disclosures by third parties"],
+    ["P6.6", "Notification of breaches to affected parties"],
+    ["P6.7", "Accounting of disclosures to data subjects"],
+    ["P7.1", "Quality of personal information"],
+    ["P8.1", "Inquiries, complaints and disputes"],
+]

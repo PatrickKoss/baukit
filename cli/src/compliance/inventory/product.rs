@@ -1,0 +1,251 @@
+//! What a product's repository says about the data it stores and where it sends data.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result};
+use regex::Regex;
+
+use super::sql::{self, Schema};
+use crate::manifest::read_manifest;
+
+const DEFAULT_MIGRATIONS: &str = "backend/migrations";
+const DEFAULT_OPENAPI: &str = "backend/openapi.json";
+const BACKEND: &str = "backend";
+const HTTP_METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head", "options"];
+
+/// Egress destinations that baukit crates open on the product's behalf: crate, the feature that
+/// compiles the client in (`None` when the crate always does), and the destination name.
+pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 7] = [
+    ("baukit-auth", None, "oidc"),
+    ("baukit-auth", Some("browser-session"), "idp"),
+    ("baukit-erasure", None, "keycloak-admin"),
+    ("baukit-mcp", None, "mcp-introspection"),
+    ("baukit-push", None, "expo"),
+    ("baukit-suite", Some("delivery"), "suite-peer"),
+    ("baukit-suite", Some("platform"), "hub"),
+];
+
+/// A migration file the reader could not follow.
+#[derive(Debug, Clone)]
+pub struct MigrationProblem {
+    pub path: String,
+    pub message: String,
+}
+
+/// Facts read from the product repository.
+#[derive(Debug, Default)]
+pub struct Product {
+    pub migrations_dir: String,
+    pub has_migrations: bool,
+    pub schema: Schema,
+    pub migration_problems: Vec<MigrationProblem>,
+    /// Concatenated non-test backend Rust source.
+    pub backend_source: String,
+    /// `METHOD /path` for every operation in the OpenAPI schema.
+    pub routes: BTreeSet<String>,
+    /// Destination name and where it comes from (a source file or a crate).
+    pub destinations: BTreeMap<String, String>,
+}
+
+impl Product {
+    /// Reads the migrations, backend source, OpenAPI schema and dependencies under `root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a file exists but cannot be read or parsed.
+    pub fn read(root: &Path) -> Result<Self> {
+        let (migrations_dir, openapi) = layout(root);
+        let mut product = Self {
+            migrations_dir: migrations_dir.clone(),
+            ..Self::default()
+        };
+        read_migrations(root, &migrations_dir, &mut product)?;
+        let sources = rust_sources(&root.join(BACKEND))?;
+        let pattern = Regex::new(r#"GuardedClient::(?:new|with_resolver)\(\s*"([^"]+)""#)?;
+        for (path, text) in &sources {
+            for capture in pattern.captures_iter(text) {
+                if let Some(name) = capture.get(1) {
+                    product
+                        .destinations
+                        .entry(name.as_str().to_owned())
+                        .or_insert_with(|| relative(root, path));
+                }
+            }
+            product.backend_source.push_str(text);
+            product.backend_source.push('\n');
+        }
+        for (name, origin) in crate_destinations(&root.join(BACKEND))? {
+            product.destinations.entry(name).or_insert(origin);
+        }
+        product.routes = routes(&root.join(openapi))?;
+        Ok(product)
+    }
+}
+
+fn layout(root: &Path) -> (String, String) {
+    let Ok(manifest) = read_manifest(root) else {
+        return (DEFAULT_MIGRATIONS.to_owned(), DEFAULT_OPENAPI.to_owned());
+    };
+    let migrations = manifest
+        .doctor
+        .migrations
+        .unwrap_or_else(|| DEFAULT_MIGRATIONS.to_owned());
+    (migrations, manifest.openapi.schema)
+}
+
+fn read_migrations(root: &Path, directory: &str, product: &mut Product) -> Result<()> {
+    let path = root.join(directory);
+    let entries = match fs::read_dir(&path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let mut files: Vec<PathBuf> = entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<_>>()?;
+    files.retain(|file| file.extension().is_some_and(|extension| extension == "sql"));
+    files.sort();
+    product.has_migrations = !files.is_empty();
+    for file in files {
+        let text = fs::read_to_string(&file)
+            .with_context(|| format!("failed to read {}", file.display()))?;
+        if let Err(error) = sql::apply(&mut product.schema, &text) {
+            product.migration_problems.push(MigrationProblem {
+                path: relative(root, &file),
+                message: error.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Non-test `.rs` files under `backend/crates/*/src`, sorted by path.
+fn rust_sources(backend: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let mut files = Vec::new();
+    let crates = backend.join("crates");
+    if !crates.is_dir() {
+        return Ok(files);
+    }
+    let mut pending = vec![crates];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let path = entry?.path();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if path.is_dir() {
+                if !matches!(name, "tests" | "target" | "benches" | "examples") {
+                    pending.push(path);
+                }
+                continue;
+            }
+            let in_src = path.components().any(|part| part.as_os_str() == "src");
+            if in_src && name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs"
+            {
+                let text = fs::read_to_string(&path)
+                    .with_context(|| format!("failed to read {}", path.display()))?;
+                files.push((path, text));
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Destinations that baukit crates open, from the features of every backend manifest.
+fn crate_destinations(backend: &Path) -> Result<Vec<(String, String)>> {
+    let mut features: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut manifests = vec![backend.join("Cargo.toml")];
+    let crates = backend.join("crates");
+    if crates.is_dir() {
+        for entry in fs::read_dir(&crates)? {
+            manifests.push(entry?.path().join("Cargo.toml"));
+        }
+    }
+    for manifest in manifests {
+        let Ok(text) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let value: toml::Value = toml::from_str(&text)
+            .with_context(|| format!("failed to parse {}", manifest.display()))?;
+        collect_baukit_features(&value, &mut features);
+    }
+    Ok(CRATE_DESTINATIONS
+        .iter()
+        .filter(|(krate, feature, _)| {
+            features
+                .get(*krate)
+                .is_some_and(|enabled| feature.is_none_or(|feature| enabled.contains(feature)))
+        })
+        .map(|(krate, _, destination)| ((*destination).to_owned(), format!("crate {krate}")))
+        .collect())
+}
+
+fn collect_baukit_features(
+    manifest: &toml::Value,
+    features: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let tables = [
+        manifest.get("dependencies"),
+        manifest
+            .get("workspace")
+            .and_then(|workspace| workspace.get("dependencies")),
+    ];
+    for table in tables
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table)
+    {
+        for (name, dependency) in table {
+            if !name.starts_with("baukit-") {
+                continue;
+            }
+            let enabled = features.entry(name.clone()).or_default();
+            let listed = dependency
+                .get("features")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str);
+            enabled.extend(listed.map(str::to_owned));
+        }
+    }
+}
+
+fn routes(path: &Path) -> Result<BTreeSet<String>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let schema: serde_json::Value = serde_json::from_str(&text)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    let mut routes = BTreeSet::new();
+    let Some(paths) = schema.get("paths").and_then(serde_json::Value::as_object) else {
+        return Ok(routes);
+    };
+    for (route, operations) in paths {
+        for method in HTTP_METHODS {
+            if operations.get(method).is_some() {
+                routes.insert(format!("{} {route}", method.to_uppercase()));
+            }
+        }
+    }
+    Ok(routes)
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
