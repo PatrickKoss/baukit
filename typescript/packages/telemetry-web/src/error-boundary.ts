@@ -6,7 +6,8 @@ export interface TelemetryErrorBoundaryProps {
   readonly client: Pick<TelemetryClient, 'captureError'>;
   /** Reported as `component.name`. Defaults to `root`. */
   readonly component?: string;
-  readonly fallback: ReactNode;
+  /** Shown after a render error. A function gets `reset`, which renders the children again. */
+  readonly fallback: ReactNode | ((reset: () => void) => ReactNode);
   readonly children?: ReactNode;
 }
 
@@ -29,7 +30,15 @@ export class TelemetryErrorBoundary extends Component<
     void this.props.client.captureError(error, { componentName: this.props.component ?? 'root' });
   }
 
+  readonly reset = (): void => {
+    this.setState({ failed: false });
+  };
+
   override render(): ReactNode {
-    return this.state.failed ? this.props.fallback : this.props.children;
+    if (!this.state.failed) {
+      return this.props.children;
+    }
+    const { fallback } = this.props;
+    return typeof fallback === 'function' ? fallback(this.reset) : fallback;
   }
 }

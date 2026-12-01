@@ -36,6 +36,40 @@ describe('TelemetryErrorBoundary', () => {
     });
   });
 
+  it('renders the children again after the fallback calls reset', async () => {
+    let broken = true;
+    function Flaky() {
+      if (broken) {
+        throw new Error('flaky');
+      }
+      return <p>recovered</p>;
+    }
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    render(
+      <TelemetryErrorBoundary
+        client={{ captureError: () => Promise.resolve() }}
+        fallback={(reset) => (
+          <button
+            type="button"
+            onClick={() => {
+              broken = false;
+              reset();
+            }}
+          >
+            retry
+          </button>
+        )}
+      >
+        <Flaky />
+      </TelemetryErrorBoundary>,
+    );
+    screen.getByText('retry').click();
+    consoleError.mockRestore();
+
+    expect(await screen.findByText('recovered')).toBeTruthy();
+  });
+
   it('renders its children when nothing throws', () => {
     render(
       <TelemetryErrorBoundary client={{ captureError: vi.fn() }} fallback={<p>fallback</p>}>
