@@ -1,0 +1,31 @@
+{{- if .Values.traceLinks.enabled }}
+{{- $loki := .Values.traceLinks.loki }}
+{{- if not $loki.url }}
+{{- fail "traceLinks.loki.url is required when traceLinks.enabled is true" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "baukit-platform-observability.fullname" . }}-trace-links
+  labels:
+    {{- include "baukit-platform-observability.labels" . | nindent 4 }}
+    {{- with .Values.traceLinks.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+data:
+  trace-links.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: {{ $loki.name | quote }}
+        uid: {{ $loki.uid | quote }}
+        type: loki
+        access: proxy
+        url: {{ $loki.url | quote }}
+        editable: false
+        jsonData:
+          derivedFields:
+            - name: TraceID
+              matcherRegex: {{ .Values.traceLinks.matcherRegex | quote }}
+              datasourceUid: {{ .Values.traceLinks.tracesDatasourceUid | quote }}
+              url: '${__value.raw}'
+{{- end }}
