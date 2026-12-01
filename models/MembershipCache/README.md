@@ -56,3 +56,35 @@ MembershipCache.tla`.
 
 P-15 (organization plans with an injectable clock: after a removal event `is_member` is false; without an
 event, false once the TTL passed; Billing never passes `require_role(Member)`).
+
+## Trace validation
+
+`MembershipCacheTrace.tla` checks a trace against the fixed design (`MembershipCacheTrace.cfg`, two
+replicas, `TTL = 2`). Nothing is silent: every hub change, event delivery, clock tick and request step logs
+a line. `MaxTime` is 1000 so the trace, not the model bound, decides how long the clock runs.
+
+The driver is `rust/crates/baukit-suite/tests/membership_trace.rs`. Each replica is a real `HubAccountPlan`
+with its own member cache; both share one hub and one test clock, and a model tick is half of
+`ORGANIZATION_CACHE_TTL_SECONDS`. Events reach a replica through `MembershipEvictionHandler`. A hub read
+blocks on a gate, so ticks are skipped while one is in flight (the model's `Tick` requires no read), and
+deliveries and the other replica's steps run in between. `model-traces` runs it with 12 seeds.
+
+| Event | Model action | Emitted in `tests/membership_trace.rs` | `args` | `state` |
+|---|---|---|---|---|
+| `Tick` | `Tick` | `Machine::tick` after the clock moved | | `now` |
+| `Remove` | `Remove` | `Machine::remove` after the hub dropped Alice | | |
+| `ChangeRole` | `ChangeRole` | `Machine::change_role` after Member became Billing | | |
+| `DeliverEvent` | `DeliverEvent(r)` | `Machine::deliver` after the handler returned | `replica` | |
+| `CachedRequest` | `CachedRequest(r)` | `Machine::request` when `membership` returned without a hub read | `replica` | `role` (`member`, `billing` or `none`) |
+| `StartRead` | `StartRead(r)` | `Machine::request` once the hub read started | `replica` | `member`, `role` (the hub's answer) |
+| `FinishRead` | `FinishRead(r)` | `Machine::finish_read` after `membership` returned | `replica` | `role` (`none` unless it stored the entry) |
+
+Goldens in `traces/`: `eviction_overtakes_read.ndjson` is a seed where a delivery lands while r1's hub read
+is in flight and `membership` answers `none`. `no_epoch_check_rejected_at_6.ndjson` comes from the same seed
+with the epoch comparison in `HubOrganizationPlans::membership` disabled: the stale read stores its role
+and returns `billing`, which line 6 rejects. That mutation was rejected on 5 of the 12 seeds.
+
+Production emission, for TV-E4, would go in `plan_organization.rs`: `CachedRequest` in `cached_member`,
+`StartRead` after `hub_member` answers, `FinishRead` after the epoch check in `membership`, and
+`DeliverEvent` in `evict_member`. The hub-side events (`Remove`, `ChangeRole`) belong to the account hub,
+outside baukit.
