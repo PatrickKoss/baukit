@@ -69,21 +69,23 @@ migrations = 30
 "zizmor.yml" = ["workflows"]
 # vectors runs generators in workspace crates; verus/equivalence path-depends on baukit-sync and
 # baukit-ratelimit, whose normal dependencies reach most crates.
-"rust/crates/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "vectors", "verus"]
+"rust/crates/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus"]
 "rust/crates/*/migrations/**" = ["migrations"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]
 "scripts/migrations-old-binary.sh" = ["migrations"]
 "scripts/list-proofs.py" = ["kani"]
 "rust/verus/**" = ["verus"]
-"models/**" = ["models"]
-# Code each TLA+ model describes; a change there re-checks the models.
-"rust/crates/baukit-sync/**" = ["models"]
-"rust/crates/baukit-jobs/**" = ["models"]
-"rust/crates/baukit-auth/src/browser_session/**" = ["models"]
-"rust/crates/baukit-suite/**" = ["models"]
-"rust/crates/baukit-erasure/**" = ["models"]
-"typescript/packages/data-contracts/**" = ["models"]
+"models/**" = ["models", "model-traces"]
+# Code each TLA+ model describes; a change there re-checks the models and the
+# traces its paired tests write.
+"rust/crates/baukit-sync/**" = ["models", "model-traces"]
+"rust/crates/baukit-jobs/**" = ["models", "model-traces"]
+"rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces"]
+"rust/crates/baukit-suite/**" = ["models", "model-traces"]
+"rust/crates/baukit-erasure/**" = ["models", "model-traces"]
+"typescript/packages/data-contracts/**" = ["models", "model-traces"]
+"scripts/trace_to_tla.py" = ["model-traces"]
 "scripts/regenerate-vectors.py" = ["vectors"]
 "scripts/vector-generators.toml" = ["vectors"]
 "rust/fuzz/**" = ["fuzz"]
@@ -91,7 +93,7 @@ migrations = 30
 "cli/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "templates/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
-"templates/backend/**/openapi.json" = ["rust"]
+"templates/backend/**/openapi.json" = ["rust", "model-traces"]
 "agent-skills/**" = ["cli", "fixtures"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
