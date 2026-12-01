@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mounted-secret
+  namespace: shop
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: app
+    image: ghcr.io/example/app:1.0.0
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+        - ALL
+    env:
+    - name: DB_PASSWORD_FILE
+      value: /run/secrets/db/password
+    - name: MODE
+      valueFrom:
+        configMapKeyRef:
+          name: cfg
+          key: mode
+    volumeMounts:
+    - name: db
+      mountPath: /run/secrets/db
+      readOnly: true
+  volumes:
+  - name: db
+    secret:
+      secretName: db
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: secret-env
+  namespace: shop
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: app
+    image: ghcr.io/example/app:1.0.0
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+        - ALL
+    env:
+    - name: DB_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: db
+          key: password
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: secret-envfrom
+  namespace: platform
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: app
+    image: ghcr.io/example/app:1.0.0
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+        - ALL
+    envFrom:
+    - secretRef:
+        name: db
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: secret-env-init
+  namespace: shop
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: app
+    image: ghcr.io/example/app:1.0.0
+    securityContext: &id001
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+        - ALL
+  initContainers:
+  - name: migrate
+    image: ghcr.io/example/app:1.0.0
+    securityContext: *id001
+    env:
+    - name: DB_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: db
+          key: password

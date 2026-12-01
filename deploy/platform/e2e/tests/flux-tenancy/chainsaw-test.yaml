@@ -320,12 +320,20 @@ spec:
                           limits: {cpu: 50m, memory: 32Mi}
                         securityContext:
                           allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
                           capabilities:
                             drop: [ALL]
                         readinessProbe:
                           httpGet: {path: /ready, port: http}
                         livenessProbe:
                           httpGet: {path: /live, port: http}
+                        volumeMounts:
+                          - name: tmp
+                            mountPath: /tmp
+                    volumes:
+                      - name: tmp
+                        emptyDir:
+                          sizeLimit: 64Mi
               ---
               apiVersion: flagger.app/v1beta1
               kind: Canary

@@ -1,0 +1,103 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: namespaces
+spec:
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop
+        labels:
+          baukit.dev/tenant: "true"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop-prod
+        labels:
+          baukit.dev/tenant: "true"
+          baukit.dev/environment: production
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: platform
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: default-deny
+        namespace: shop
+      spec:
+        podSelector: {}
+        policyTypes:
+        - Ingress
+        - Egress
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: allow-dns-egress
+        namespace: shop
+      spec:
+        podSelector: {}
+        policyTypes:
+        - Ingress
+        ingress:
+        - ports:
+          - port: 8080
+            protocol: TCP
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: api
+        namespace: shop
+      spec:
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/component: api
+        policyTypes:
+        - Ingress
+        ingress:
+        - ports:
+          - port: 8080
+            protocol: TCP
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: web
+        namespace: shop
+      spec:
+        podSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/component
+            operator: In
+            values:
+            - web
+        policyTypes:
+        - Ingress
+        ingress:
+        - ports:
+          - port: 8080
+            protocol: TCP
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: worker-deny-only
+        namespace: shop
+      spec:
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/component: worker
+        policyTypes:
+        - Ingress
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: other-tenant
+        namespace: platform
+      spec:
+        podSelector: {}
+        policyTypes:
+        - Ingress
+        ingress:
+        - ports:
+          - port: 8080
+            protocol: TCP

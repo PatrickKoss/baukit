@@ -148,6 +148,24 @@ class TallyTest(unittest.TestCase):
         self.assertRegex(table, r"deny +Deny +0 +0 +0 +0")
 
 
+class NetworkPolicyContextTest(unittest.TestCase):
+    def test_rendered_network_policies_are_listed(self) -> None:
+        policy = {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "api", "namespace": "product"},
+            "spec": {"podSelector": {"matchLabels": {"app": "api"}}},
+        }
+        self.assertEqual(rcl.network_policy_context([policy]), [policy])
+
+    def test_stand_in_has_no_namespace_and_allows_nothing(self) -> None:
+        [stand_in] = rcl.network_policy_context([])
+        self.assertEqual(stand_in["kind"], "NetworkPolicy")
+        self.assertEqual(rcl.namespace_of(stand_in), "")
+        self.assertNotIn("ingress", stand_in["spec"])
+        self.assertNotIn("egress", stand_in["spec"])
+
+
 class NormalizeTest(unittest.TestCase):
     def test_namespaced_objects_get_the_release_namespace(self) -> None:
         objects = [
