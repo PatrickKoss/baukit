@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `data-inventory.toml` classifies every column the migrations create, with purpose, retention, legal basis, erasure and export per table, and lists the egress destinations. `baukit check data-inventory` keeps it current; the CI workflow{% if context.quality_strict %} and `scripts/quality-gate.sh`{% endif %} add `data-inventory` to the `baukit check` rule list. Copy the file from a fresh `baukit new` with the same flags, replace `[processing]` with the real controller and contact, then add the line to a forked workflow.
+{% if context.mobile %}- `mobile/privacy-manifest.json` holds the iOS privacy manifest that `mobile/app.config.ts` passes as `ios.privacyManifests`. Run `baukit compliance render` to write it, then add the import and the `privacyManifests` line to a forked `app.config.ts`.
+{% endif %}- `baukit compliance render` writes the TOM document, control matrix, ASVS checklist and record of processing to `compliance/generated/`. Add product controls in `compliance/controls.toml` with your own id prefix.
+
 ## [0.36.0] - 2026-12-01
 
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.

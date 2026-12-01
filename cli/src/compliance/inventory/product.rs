@@ -19,14 +19,13 @@ const HTTP_METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head"
 
 /// Egress destinations that baukit crates open on the product's behalf: crate, the feature that
 /// compiles the client in (`None` when the crate always does), and the destination name.
-pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 7] = [
+pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 6] = [
     ("baukit-auth", None, "oidc"),
     ("baukit-auth", Some("browser-session"), "idp"),
     ("baukit-erasure", None, "keycloak-admin"),
     ("baukit-mcp", None, "mcp-introspection"),
     ("baukit-push", None, "expo"),
     ("baukit-suite", Some("delivery"), "suite-peer"),
-    ("baukit-suite", Some("platform"), "hub"),
 ];
 
 /// A migration file the reader could not follow.

@@ -16,6 +16,10 @@ mod snapshot_tree;
 #[path = "../tests/support/snapshot_wiring.rs"]
 mod snapshot_wiring;
 
+#[path = "../tests/support/snapshot_compliance.rs"]
+mod snapshot_compliance;
+
+use snapshot_compliance::{COMPLIANCE_FLAVORS, compliance_snapshot_dir, render_compliance};
 use snapshot_flavors::snapshot_flavors;
 use snapshot_tree::{read_tree, render_hash_snapshot};
 use snapshot_wiring::{render_wiring_snapshot, wiring_snapshot_path};
@@ -28,6 +32,13 @@ fn bless(name: &str, options: &NewOptions) -> Result<PathBuf> {
     if let Some(wiring) = render_wiring_snapshot(&root)? {
         let path = wiring_snapshot_path(name);
         fs::write(&path, wiring).with_context(|| format!("write {}", path.display()))?;
+    }
+    if COMPLIANCE_FLAVORS.contains(&name) {
+        let directory = compliance_snapshot_dir(name);
+        if directory.exists() {
+            fs::remove_dir_all(&directory)?;
+        }
+        render_compliance(&root, &directory)?;
     }
     Ok(target)
 }

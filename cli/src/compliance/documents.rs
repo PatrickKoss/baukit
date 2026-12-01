@@ -65,7 +65,7 @@ pub fn tom(catalog: &Catalog) -> String {
     );
     let mut used: Vec<&str> = Vec::new();
     for (german, english, prefix) in TOM_SECTIONS {
-        let _ = write!(out, "\n## {german} ({prefix} DSGVO)\n\n_{english}_\n\n");
+        let _ = write!(out, "\n## {german} ({prefix} DSGVO)\n\n_{english}_\n");
         let clauses: Vec<(&str, &Vec<&Control>)> = gdpr
             .iter()
             .filter(|(clause, _)| clause.starts_with(prefix))
@@ -73,7 +73,7 @@ pub fn tom(catalog: &Catalog) -> String {
             .collect();
         if clauses.is_empty() {
             out.push_str(
-                "Offen (open): keine Kontrolle im Katalog ist dieser Anforderung zugeordnet.\n",
+                "\nOffen (open): keine Kontrolle im Katalog ist dieser Anforderung zugeordnet.\n",
             );
             continue;
         }
@@ -87,7 +87,7 @@ pub fn tom(catalog: &Catalog) -> String {
         .filter(|(clause, _)| !used.contains(*clause))
         .collect();
     if !other.is_empty() {
-        out.push_str("\n## Weitere Grundsätze und Pflichten (other GDPR clauses)\n\n");
+        out.push_str("\n## Weitere Grundsätze und Pflichten (other GDPR clauses)\n");
         for (clause, controls) in other {
             measures(&mut out, clause, controls);
         }
@@ -99,7 +99,7 @@ pub fn tom(catalog: &Catalog) -> String {
 }
 
 fn measures(out: &mut String, clause: &str, controls: &[&Control]) {
-    let _ = writeln!(out, "### {clause}\n");
+    let _ = write!(out, "\n### {clause}\n\n");
     for control in controls {
         let evidence: Vec<String> = control
             .enforced_by
@@ -115,7 +115,6 @@ fn measures(out: &mut String, clause: &str, controls: &[&Control]) {
             evidence.join("; ")
         );
     }
-    out.push('\n');
 }
 
 /// The SOC 2 and ISO 27001 control matrix.

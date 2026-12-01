@@ -63,6 +63,25 @@ fn committed() -> Result<Value> {
     )?)?)
 }
 
+fn schema_errors(validator: &jsonschema::Validator, document: &Value) -> Vec<String> {
+    validator
+        .iter_errors(document)
+        .map(|error| format!("{} at {}", error, error.instance_path()))
+        .collect()
+}
+
+#[test]
+fn the_rendered_product_component_definition_matches_the_nist_schema() -> Result<()> {
+    let validator = jsonschema::draft7::new(&schema()?)?;
+    let document: Value = serde_json::from_str(&fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/snapshots/compliance/platform/component-definition.json"),
+    )?)?;
+    let errors = schema_errors(&validator, &document);
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
+}
+
 #[test]
 fn the_component_definition_matches_the_nist_schema() -> Result<()> {
     let validator = jsonschema::draft7::new(&schema()?)?;
