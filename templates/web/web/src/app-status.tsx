@@ -1,4 +1,5 @@
-import { Component, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
+import { TelemetryErrorBoundary, type TelemetryClient } from '@baukit/telemetry-web';
 
 import { apiAvailability, type ApiAvailabilityStore } from './api-availability';
 import { statusCopy, unavailableMessage, useApiAvailability } from './api-status';
@@ -17,21 +18,19 @@ export function ApiUnavailableBanner({
   );
 }
 
-interface ErrorBoundaryState {
-  readonly failed: boolean;
-}
-
-export class AppErrorBoundary extends Component<{ readonly children: ReactNode }, ErrorBoundaryState> {
-  public override state: ErrorBoundaryState = { failed: false };
-
-  public static getDerivedStateFromError(): ErrorBoundaryState {
-    return { failed: true };
-  }
-
-  public override render(): ReactNode {
-    if (!this.state.failed) return this.props.children;
-    return <AppCrashed />;
-  }
+/** Root error boundary: reports a render error to the API relay, then shows the crash panel. */
+export function AppErrorBoundary({
+  telemetry,
+  children,
+}: {
+  readonly telemetry: Pick<TelemetryClient, 'captureError'>;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <TelemetryErrorBoundary client={telemetry} fallback={<AppCrashed />}>
+      {children}
+    </TelemetryErrorBoundary>
+  );
 }
 
 function AppCrashed(): ReactElement {

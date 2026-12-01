@@ -6,6 +6,7 @@ import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { trackNetworkConnectivity } from './network-connectivity';
+import { createAppTelemetry } from './telemetry';
 
 export interface Item {
   readonly id: string;
@@ -33,8 +34,11 @@ const connectivity = trackNetworkConnectivity(() => {
   apiCooldown.reconnected();
 });
 
+export const telemetry = createAppTelemetry(baseUrl);
+
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
+  traceparentProvider: telemetry.traceparentProvider,
   sessionSubject: apiSessionSubject,
   baseUrl,
   environment: __DEV__ ? 'development' : 'production',

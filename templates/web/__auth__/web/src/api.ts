@@ -5,6 +5,7 @@ import { apiSessionSubject } from './api-session';
 import { apiBaseUrl } from './api-base-url';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { createAppTelemetry } from './telemetry';
 
 export interface Item {
   readonly id: string;
@@ -19,8 +20,11 @@ export interface CurrentUser {
 /** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
 export const apiCooldown = new OriginCooldown({}, Date.now);
 
+export const telemetry = createAppTelemetry(apiBaseUrl);
+
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
+  traceparentProvider: telemetry.traceparentProvider,
   sessionSubject: apiSessionSubject,
   baseUrl: apiBaseUrl,
   environment: import.meta.env.MODE,

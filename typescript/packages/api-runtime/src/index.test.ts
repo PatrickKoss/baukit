@@ -170,6 +170,23 @@ describe('request decoration', () => {
     );
   });
 
+  it('passes the request id it sends to the traceparent provider', async () => {
+    const mock = new MockFetch().enqueueJson({});
+    const seen: string[] = [];
+    await createApiFetch({
+      ...baseOptions,
+      fetch: mock.fetch,
+      retry: false,
+      traceparentProvider: (_request, context) => {
+        seen.push(context.requestId);
+        return null;
+      },
+    })('/traced');
+
+    expect(seen).toEqual([mock.request(0).headers.get('x-request-id')]);
+    expect(seen[0]).toMatch(/\S/);
+  });
+
   it('fires the 401 hook with the normalized error before rejecting', async () => {
     const mock = new MockFetch().enqueueJson(rustEnvelopeSample, { status: 401 });
     const onUnauthorized = vi.fn();

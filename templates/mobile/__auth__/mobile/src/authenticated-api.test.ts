@@ -47,6 +47,22 @@ describe('authenticated API runtime', () => {
     expect(accessToken).toHaveBeenNthCalledWith(2, { forceRefresh: true });
   });
 
+  it('passes the traceparent provider through to every request', async () => {
+    const fetch = new MockFetch().enqueueJson({ id: 'user-1', subject: 'subject-1' });
+    const traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+    const runtime = createAuthenticatedApiRuntime({
+      auth: { accessToken: () => Promise.resolve(undefined), clearSession: () => undefined },
+      baseUrl: 'https://api.example.test',
+      environment: 'test',
+      fetch: fetch.fetch,
+      traceparentProvider: () => traceparent,
+    });
+
+    await runtime.fetch('/me');
+
+    expect(fetch.request(0).headers.get('traceparent')).toBe(traceparent);
+  });
+
   it('stops after one replay when the refreshed request is also unauthorized', async () => {
     const fetch = new MockFetch()
       .enqueueJson(unauthorized, { status: 401 })

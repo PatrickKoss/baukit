@@ -5,6 +5,7 @@ use std::error::Error;
 use axum::{Router, http::Method};
 {% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
+use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 {% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 {% else %}use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 {% endif %}{% if context.auth_enabled or context.platform %}use sqlx::PgPool;
@@ -55,6 +56,12 @@ pub type ProductApiState = ApiState<ProductPorts>;
 
 /// The dependencies the binary composes the API from.
 pub type ProductApiDependencies = ApiDependencies<ProductPorts>;
+
+/// Client error reports from the web and mobile apps. Callers sign in after errors can
+/// happen, so the relay takes no credentials and sits in the IP rate-limit bucket.
+fn client_telemetry() -> Router {
+    client_telemetry_router(ClientTelemetryOptions::default())
+}
 
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts{% if context.auth_enabled %}, V = ProviderVerifier{% endif %}> {
@@ -107,7 +114,10 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         http = http.with_hsts(HSTS_MAX_AGE);
     }
     let mut late = Vec::new();
-    let mut late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
+    let mut late_routes = vec![
+        (Method::GET, SECURITY_TXT_ROUTE),
+        (Method::POST, CLIENT_TELEMETRY_ROUTE),
+    ];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
         let dependencies = BrowserSessionDependencies {
@@ -136,7 +146,9 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         deps.auth.clone(),
         limits.as_ref(),
     )?;
-    let api = api.merge(rate_limited(security_txt_router(), limits.as_ref()));
+    let api = api
+        .merge(rate_limited(security_txt_router(), limits.as_ref()))
+        .merge(rate_limited(client_telemetry(), limits.as_ref()));
 {% if context.mcp %}    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp_store = mcp_store(config, limits.as_ref())?;
     let item_reads = Arc::new(deps.item_service.clone());
@@ -213,8 +225,12 @@ pub fn compose_api<P: ApiPorts>(
         items: deps.item_service.clone(),
     });
     let api = rate_limited(api, limits.as_ref())
-        .merge(rate_limited(security_txt_router(), limits.as_ref()));
-{% if context.platform %}    let mut late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
+        .merge(rate_limited(security_txt_router(), limits.as_ref()))
+        .merge(rate_limited(client_telemetry(), limits.as_ref()));
+{% if context.platform %}    let mut late_routes = vec![
+        (Method::GET, SECURITY_TXT_ROUTE),
+        (Method::POST, CLIENT_TELEMETRY_ROUTE),
+    ];
     let platform = crate::platform::compose(deps.pool.clone(), &config.product)?;
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
@@ -222,7 +238,10 @@ pub fn compose_api<P: ApiPorts>(
     let api = api
         .merge(rate_limited(platform.router, limits.as_ref()))
         .layer(axum::Extension(platform.entitlements));
-{% else %}    let late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
+{% else %}    let late_routes = vec![
+        (Method::GET, SECURITY_TXT_ROUTE),
+        (Method::POST, CLIENT_TELEMETRY_ROUTE),
+    ];
 {% endif %}    Ok(ComposedApi {
         router: finalize_api(api, &config.http, config.environment)?,
         late_routes,

@@ -1,14 +1,18 @@
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
+import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
+import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
 import { useTheme } from '../src/theme';
 
 const tabOptions = { headerShown: false };
 
+installNativeErrorHandlers(telemetry);
+
 export default function RootLayout(): ReactElement {
   return (
-    <AppShell>
+    <AppShell telemetry={telemetry}>
       <RootNavigator />
     </AppShell>
   );

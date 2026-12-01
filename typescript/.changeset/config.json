@@ -29,6 +29,8 @@
       "@baukit/pwa-web",
       "@baukit/suite-client",
       "@baukit/sync-client",
+      "@baukit/telemetry-native",
+      "@baukit/telemetry-web",
       "@baukit/type-guards",
       "@baukit/ui-tokens"
     ]

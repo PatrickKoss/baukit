@@ -1,0 +1,53 @@
+{
+  "name": "@baukit/telemetry-native",
+  "version": "0.36.0",
+  "description": "Client error reports for React Native apps: ErrorUtils, a root error boundary and traceparent for @baukit/api-runtime, sent as OTLP to the API relay.",
+  "license": "MIT",
+  "author": "Patrick Koss",
+  "homepage": "https://github.com/PatrickKoss/baukit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PatrickKoss/baukit.git",
+    "directory": "typescript/packages/telemetry-native"
+  },
+  "bugs": {
+    "url": "https://github.com/PatrickKoss/baukit/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "pnpm --dir ../telemetry-web run build && pnpm run build",
+    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
+    "lint": "eslint . --max-warnings=0",
+    "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
+  },
+  "dependencies": {
+    "@baukit/telemetry-web": "^0.36.0"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  },
+  "peerDependencies": {
+    "react": "^19.2.0"
+  }
+}

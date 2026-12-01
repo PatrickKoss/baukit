@@ -20,6 +20,7 @@ ORDER=(
   data-contracts-dexie data-contracts-expo-sqlite
   notifications-core notifications-expo
   purchases-core purchases-revenuecat
+  telemetry-web telemetry-native
 )
 
 PUBLISH_ATTEMPTS=3

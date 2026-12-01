@@ -19,7 +19,7 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 
 | Boundary | Entry points | Identity |
 |---|---|---|
-{% if context.backend %}| client to API | product routes in `backend/crates/{{ context.app_name }}-api`, `GET /.well-known/security.txt` from `backend/crates/{{ context.app_name }}-bin/src/security_txt.rs` | {% if context.auth_enabled %}bearer token from the {{ context.auth_provider }} issuer{% else %}none; TODO(owner) before the API stores user data{% endif %} |
+{% if context.backend %}| client to API | product routes in `backend/crates/{{ context.app_name }}-api`, `GET /.well-known/security.txt` from `backend/crates/{{ context.app_name }}-bin/src/security_txt.rs`, `POST /telemetry/v1/logs` (client error reports, no credentials, IP rate limit, attribute allowlist) from `backend/crates/{{ context.app_name }}-bin/src/compose.rs` | {% if context.auth_enabled %}bearer token from the {{ context.auth_provider }} issuer{% else %}none; TODO(owner) before the API stores user data{% endif %} |
 | operator to ops port | health, readiness and metrics routes on the operations listener{% if context.worker %}, `POST /admin/jobs/requeue` on the same listener{% endif %} | {% if context.worker %}admin bearer token for requeue, none for probes{% else %}none; cluster network only{% endif %} |
 | API to PostgreSQL | `backend/crates/{{ context.app_name }}-postgres` | database role from configuration |
 {% endif %}{% if context.backend and context.auth_enabled %}| IdP to API | discovery and JWKS fetch | issuer URL |

@@ -43,7 +43,7 @@ const runtime = createApiRuntime({
 const api = createClient<paths>({ baseUrl: runtime.baseUrl, fetch: runtime.fetch });
 ```
 
-`tokenProvider` runs for every logical request; the runtime does not cache its result. Every request receives a new UUID in `x-request-id`. Configure `traceparentProvider` only when the product has a tracing implementation.
+`tokenProvider` runs for every logical request; the runtime does not cache its result. Every request receives a new UUID in `x-request-id`. Configure `traceparentProvider` only when the product has a tracing implementation, such as `@baukit/telemetry-web` or `@baukit/telemetry-native`. The provider gets the request and `{ requestId }`, the `x-request-id` this attempt sends.
 
 ## Unauthorized recovery
 

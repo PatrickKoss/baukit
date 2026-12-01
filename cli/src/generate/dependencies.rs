@@ -23,7 +23,11 @@ const BASE_CRATES: [&str; 9] = [
 
 /// Unreleased `@baukit/*` packages that other Baukit packages depend on. A `file:` install
 /// resolves those dependencies from npm, so path mode pins them to the checkout with overrides.
-const LOCAL_TRANSITIVE_PACKAGES: [&str; 1] = ["@baukit/type-guards"];
+const LOCAL_TRANSITIVE_PACKAGES: [&str; 2] = ["@baukit/type-guards", "@baukit/telemetry-web"];
+
+/// Client error reporting for each generated client.
+const WEB_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-web";
+const MOBILE_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-native";
 
 /// Lint presets every generated web and mobile client extends.
 const ESLINT_CONFIG_PACKAGE: &str = "@baukit/eslint-config";
@@ -58,10 +62,14 @@ impl BaukitPackages {
         let (mobile, web, pwa) = (components.mobile(), components.web(), components.pwa());
         let auth_enabled = options.auth.is_some();
         let mut web_packages = typescript_packages(false, false, web && auth_enabled);
+        web_packages.push(WEB_TELEMETRY_PACKAGE);
         if pwa && web {
             web_packages.push("@baukit/pwa-web");
         }
         let mut mobile_packages = typescript_packages(mobile, mobile && auth_enabled, false);
+        if mobile {
+            mobile_packages.push(MOBILE_TELEMETRY_PACKAGE);
+        }
         if pwa && mobile && !web {
             mobile_packages.push("@baukit/pwa-web");
             if auth_enabled {
@@ -172,7 +180,11 @@ fn path_dependency_context(
     let with_transitive = |packages: &[&'static str]| {
         let mut packages = packages.to_vec();
         if !packages.is_empty() {
-            packages.extend(LOCAL_TRANSITIVE_PACKAGES);
+            for package in LOCAL_TRANSITIVE_PACKAGES {
+                if !packages.contains(&package) {
+                    packages.push(package);
+                }
+            }
         }
         packages
     };

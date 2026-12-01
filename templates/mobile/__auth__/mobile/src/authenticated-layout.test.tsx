@@ -15,7 +15,7 @@ jest.mock('./auth', () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
   useAuth: () => mockAuth,
 }));
-jest.mock('./api', () => ({ currentUser: jest.fn() }));
+jest.mock('./api', () => ({ currentUser: jest.fn(), telemetry: { captureError: jest.fn() } }));
 jest.mock('./local-data', () => ({
   AuthenticatedLocalDataProvider: (props: Parameters<typeof mockProvider>[0]) => mockProvider(props),
 }));

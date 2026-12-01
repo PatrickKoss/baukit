@@ -13,6 +13,7 @@ import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
 import { InMemoryRecordStore, type RecordStore } from '@baukit/data-contracts';
 import { PurchasesProvider } from '@baukit/purchases-core/react';
+import type { TelemetryClient } from '@baukit/telemetry-native';
 
 import { loadAnalytics } from './analytics';
 import { ApiUnavailableBanner, AppErrorBoundary } from './app-status';
@@ -48,6 +49,7 @@ export interface AppPreferencesContextValue extends AnalyticsConsent {
 
 interface AppShellProps extends PropsWithChildren {
   readonly preferenceSubjectId?: string | null;
+  readonly telemetry: Pick<TelemetryClient, 'captureError'>;
 }
 
 const AppPreferencesContext = createContext<
@@ -206,7 +208,11 @@ function usePreferenceActions({
   return { updatePreferences, resetPreferenceIdentity, setConsent, persistThemeMode };
 }
 
-export function AppShell({ children, preferenceSubjectId }: AppShellProps): ReactElement {
+export function AppShell({
+  children,
+  preferenceSubjectId,
+  telemetry,
+}: AppShellProps): ReactElement {
   const subjectId =
     preferenceSubjectId === undefined
       ? DEVICE_PREFERENCE_SUBJECT
@@ -255,7 +261,7 @@ export function AppShell({ children, preferenceSubjectId }: AppShellProps): Reac
     <AppPreferencesContext.Provider value={contextValue}>
       <AppThemeProvider mode={preferences.theme} persistMode={persistThemeMode}>
         <PurchasesProvider flow={purchases} productId={PRODUCT_NAME}>
-          <AppErrorBoundary>
+          <AppErrorBoundary telemetry={telemetry}>
             <ApiUnavailableBanner />
             {children}
           </AppErrorBoundary>

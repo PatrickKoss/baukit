@@ -1,7 +1,9 @@
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
 import { Stack } from 'expo-router';
+import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
+import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
@@ -9,6 +11,8 @@ import { useServerProfile } from '../src/server-profile';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
+
+installNativeErrorHandlers(telemetry);
 
 export default function RootLayout(): ReactElement {
   return (
@@ -22,7 +26,7 @@ function AuthGate() {
   const auth = useAuth();
   const { profile, error } = useServerProfile(auth.accessToken, auth.subject);
   return (
-    <AppShell preferenceSubjectId={profile?.id ?? null}>
+    <AppShell preferenceSubjectId={profile?.id ?? null} telemetry={telemetry}>
       <AppNavigator auth={auth} profileId={profile?.id} profileError={error} />
     </AppShell>
   );

@@ -42,8 +42,9 @@ const PERIOD: Duration = Duration::from_secs(60);
 const HUB: &str = "https://hub.invalid";
 {% endif %}
 /// Routes merged outside the OpenAPI document. A late router missing here fails G-03.
-pub const LATE_ROUTES: [(&str, &str); 8] = [
+pub const LATE_ROUTES: [(&str, &str); 9] = [
     ("GET", "/.well-known/security.txt"),
+    ("POST", "/telemetry/v1/logs"),
     ("POST", "/auth/session/exchange"),
     ("POST", "/auth/session/refresh"),
     ("POST", "/auth/session/logout"),

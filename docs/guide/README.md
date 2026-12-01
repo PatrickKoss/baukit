@@ -83,4 +83,6 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/pwa-web`](../../typescript/packages/pwa-web/README.md) | Request classification and cache strategies for a service worker you own. | [Frontend](frontend.md) |
 | [`@baukit/csp`](../../typescript/packages/csp/README.md) | Content Security Policy builder and security headers for web builds. | [Frontend](frontend.md) |
 | [`@baukit/type-guards`](../../typescript/packages/type-guards/README.md) | Runtime type guards for parsing unknown JSON. | [Frontend](frontend.md) |
+| [`@baukit/telemetry-web`](../../typescript/packages/telemetry-web/README.md) | Browser error reports to the API relay, with a root error boundary. | [Observability](observability.md) |
+| [`@baukit/telemetry-native`](../../typescript/packages/telemetry-native/README.md) | React Native `ErrorUtils` reports to the same relay. | [Observability](observability.md) |
 | [`@baukit/eslint-config`](../../typescript/packages/eslint-config/README.md) | Shared ESLint flat configs for baukit packages and products. | [Frontend](frontend.md) |
