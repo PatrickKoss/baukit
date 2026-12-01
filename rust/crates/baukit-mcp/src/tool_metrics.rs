@@ -1,5 +1,6 @@
 //! Tool call counter and duration. The `tool` label is a catalog name fixed at startup.
 
+use baukit_telemetry::MetricLabel;
 use std::time::Duration;
 
 use crate::ScopedTool;
@@ -44,14 +45,18 @@ pub(crate) fn register(definitions: &[ScopedTool]) {
     );
     for definition in definitions {
         for outcome in ToolOutcome::KNOWN_TOOL {
-            metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => definition.name.clone(), "outcome" => outcome.as_str())
+            metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => tool_label(definition).as_label(), "outcome" => outcome.as_str())
                 .absolute(0);
         }
-        let _registered =
-            metrics::histogram!(MCP_TOOL_DURATION_SECONDS, "tool" => definition.name.clone());
+        let _registered = metrics::histogram!(MCP_TOOL_DURATION_SECONDS, "tool" => tool_label(definition).as_label());
     }
     metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => UNKNOWN_TOOL, "outcome" => ToolOutcome::Unknown.as_str())
         .absolute(0);
+}
+
+/// Catalog names are bounded by the catalog the server was built with.
+fn tool_label(tool: &ScopedTool) -> MetricLabel {
+    MetricLabel::bounded(tool.name.clone())
 }
 
 /// Counts a call that named no catalog tool.
@@ -63,11 +68,11 @@ pub(crate) fn record_unknown() {
 
 /// Counts one call of a catalog tool and logs its line. A denied call records no duration.
 pub(crate) fn record(tool: &ScopedTool, outcome: ToolOutcome, elapsed: Option<Duration>) {
-    metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => tool.name.clone(), "outcome" => outcome.as_str())
+    metrics::counter!(MCP_TOOL_CALLS_TOTAL, "tool" => tool_label(tool).as_label(), "outcome" => outcome.as_str())
         .increment(1);
     let duration_ms = elapsed.map(|elapsed| elapsed.as_secs_f64() * 1000.0);
     if let Some(elapsed) = elapsed {
-        metrics::histogram!(MCP_TOOL_DURATION_SECONDS, "tool" => tool.name.clone())
+        metrics::histogram!(MCP_TOOL_DURATION_SECONDS, "tool" => tool_label(tool).as_label())
             .record(elapsed.as_secs_f64());
     }
     tracing::info!(

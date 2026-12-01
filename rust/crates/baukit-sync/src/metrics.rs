@@ -60,17 +60,43 @@ pub(crate) fn record_pull_rows(rows: usize) {
     metrics::counter!(SYNC_PULL_ROWS_TOTAL).increment(rows);
 }
 
+/// A syncable table name fixed in code, used as the `table` label.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SyncTable(&'static str);
+
+impl SyncTable {
+    /// Names a syncable table. Pass a literal, never a name read from a request.
+    #[must_use]
+    pub const fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+
+    /// The table name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
 /// Counts one pushed mutation. A [`PushOutcome::Conflict`] also counts under `table` and
-/// logs a conflict line; `table` is the syncable table name the product fixed in code.
-pub fn record_push_mutation(table: &'static str, outcome: PushOutcome) {
+/// logs a conflict line.
+pub fn record_push_mutation(table: SyncTable, outcome: PushOutcome) {
     metrics::counter!(SYNC_PUSH_MUTATIONS_TOTAL, "outcome" => outcome.as_str()).increment(1);
     match outcome {
         PushOutcome::Conflict => {
-            metrics::counter!(SYNC_CONFLICTS_TOTAL, "table" => table).increment(1);
-            tracing::info!(table, outcome = outcome.as_str(), "sync push conflict");
+            metrics::counter!(SYNC_CONFLICTS_TOTAL, "table" => table.as_str()).increment(1);
+            tracing::info!(
+                table = table.as_str(),
+                outcome = outcome.as_str(),
+                "sync push conflict"
+            );
         }
         PushOutcome::Rejected => {
-            tracing::info!(table, outcome = outcome.as_str(), "sync push rejected");
+            tracing::info!(
+                table = table.as_str(),
+                outcome = outcome.as_str(),
+                "sync push rejected"
+            );
         }
         PushOutcome::Applied | PushOutcome::Duplicate => {}
     }
@@ -140,10 +166,10 @@ mod tests {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         metrics::with_local_recorder(&recorder, || {
-            record_push_mutation("notes", PushOutcome::Applied);
-            record_push_mutation("notes", PushOutcome::Conflict);
-            record_push_mutation("tags", PushOutcome::Conflict);
-            record_push_mutation("tags", PushOutcome::Rejected);
+            record_push_mutation(SyncTable::new("notes"), PushOutcome::Applied);
+            record_push_mutation(SyncTable::new("notes"), PushOutcome::Conflict);
+            record_push_mutation(SyncTable::new("tags"), PushOutcome::Conflict);
+            record_push_mutation(SyncTable::new("tags"), PushOutcome::Rejected);
             record_pull_rows(3);
             record_pull_rows(2);
         });

@@ -168,7 +168,7 @@ The names are fixed. The product comes from the scrape labels (`service`, `envir
 | `sync_conflicts_total` | counter | `table` |
 
 `merge_pull_page` adds the rows of every page it returns. The product's push handler calls
-`baukit_sync::metrics::record_push_mutation(table, outcome)` once per mutation; a conflict
+`baukit_sync::metrics::record_push_mutation(SyncTable, PushOutcome)` once per mutation; a conflict
 also counts in `sync_conflicts_total` under the table name the product fixed in code, and
 conflicts and rejections log one line with `table` and `outcome`. The product calls
 `baukit_sync::metrics::describe` at startup, because no sync type is built on every path; it

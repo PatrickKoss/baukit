@@ -27,20 +27,41 @@ impl Operation {
     }
 }
 
-const OUTCOMES: [&str; 4] = [
-    "success",
-    "not_found",
-    "decryption_failed",
-    "invalid_configuration",
-];
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Outcome {
+    Success,
+    NotFound,
+    DecryptionFailed,
+    InvalidConfiguration,
+    Storage,
+}
 
-const fn outcome_label<T>(result: &Result<T, CredentialVaultError>) -> &'static str {
-    match result {
-        Ok(_) => "success",
-        Err(CredentialVaultError::NotFound) => "not_found",
-        Err(CredentialVaultError::DecryptionFailed) => "decryption_failed",
-        Err(CredentialVaultError::InvalidConfiguration) => "invalid_configuration",
-        Err(CredentialVaultError::Storage(_)) => "storage",
+impl Outcome {
+    const CIPHER: [Self; 4] = [
+        Self::Success,
+        Self::NotFound,
+        Self::DecryptionFailed,
+        Self::InvalidConfiguration,
+    ];
+
+    const fn of<T>(result: &Result<T, CredentialVaultError>) -> Self {
+        match result {
+            Ok(_) => Self::Success,
+            Err(CredentialVaultError::NotFound) => Self::NotFound,
+            Err(CredentialVaultError::DecryptionFailed) => Self::DecryptionFailed,
+            Err(CredentialVaultError::InvalidConfiguration) => Self::InvalidConfiguration,
+            Err(CredentialVaultError::Storage(_)) => Self::Storage,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::NotFound => "not_found",
+            Self::DecryptionFailed => "decryption_failed",
+            Self::InvalidConfiguration => "invalid_configuration",
+            Self::Storage => "storage",
+        }
     }
 }
 
@@ -51,8 +72,8 @@ pub(crate) fn describe() {
         "Credential vault cipher operations by operation and outcome"
     );
     for op in Operation::ALL {
-        for outcome in OUTCOMES {
-            metrics::counter!(CREDENTIAL_VAULT_OPERATIONS_TOTAL, "op" => op.as_str(), "outcome" => outcome)
+        for outcome in Outcome::CIPHER {
+            metrics::counter!(CREDENTIAL_VAULT_OPERATIONS_TOTAL, "op" => op.as_str(), "outcome" => outcome.as_str())
                 .absolute(0);
         }
     }
@@ -63,17 +84,21 @@ pub(crate) fn observe<T>(
     run: impl FnOnce() -> Result<T, CredentialVaultError>,
 ) -> Result<T, CredentialVaultError> {
     let result = run();
-    let outcome = outcome_label(&result);
-    metrics::counter!(CREDENTIAL_VAULT_OPERATIONS_TOTAL, "op" => op.as_str(), "outcome" => outcome)
+    let outcome = Outcome::of(&result);
+    metrics::counter!(CREDENTIAL_VAULT_OPERATIONS_TOTAL, "op" => op.as_str(), "outcome" => outcome.as_str())
         .increment(1);
     if result.is_err() {
         tracing::warn!(
             op = op.as_str(),
-            outcome,
+            outcome = outcome.as_str(),
             "credential vault operation failed"
         );
     } else {
-        tracing::debug!(op = op.as_str(), outcome, "credential vault operation");
+        tracing::debug!(
+            op = op.as_str(),
+            outcome = outcome.as_str(),
+            "credential vault operation"
+        );
     }
     result
 }

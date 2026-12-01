@@ -1,5 +1,7 @@
 //! Authentication decision counter, span fields and denial lines. Never the token.
 
+use baukit_telemetry::MetricLabel;
+
 use crate::{AuthRejection, Principal};
 
 /// Counter of bearer authentication decisions by `outcome` and `reason`.
@@ -41,8 +43,12 @@ pub(crate) fn describe() {
         "Bearer authentication decisions by outcome and reason"
     );
     for (outcome, reason) in DECISIONS {
-        metrics::counter!(AUTH_DECISIONS_TOTAL, "outcome" => outcome, "reason" => reason)
-            .absolute(0);
+        metrics::counter!(
+            AUTH_DECISIONS_TOTAL,
+            "outcome" => MetricLabel::fixed(outcome).as_label(),
+            "reason" => MetricLabel::fixed(reason).as_label()
+        )
+        .absolute(0);
     }
 }
 
@@ -52,7 +58,12 @@ pub(crate) fn record(result: &Result<Principal, AuthRejection>) {
         Ok(_) => (ALLOWED, VERIFIED),
         Err(rejection) => (DENIED, rejection.reason()),
     };
-    metrics::counter!(AUTH_DECISIONS_TOTAL, "outcome" => outcome, "reason" => reason).increment(1);
+    metrics::counter!(
+        AUTH_DECISIONS_TOTAL,
+        "outcome" => MetricLabel::fixed(outcome).as_label(),
+        "reason" => MetricLabel::fixed(reason).as_label()
+    )
+    .increment(1);
     let span = tracing::Span::current();
     span.record("enduser.authenticated", result.is_ok());
     span.record("auth.decision", outcome);

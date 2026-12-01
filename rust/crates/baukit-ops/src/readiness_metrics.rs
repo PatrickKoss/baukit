@@ -22,7 +22,7 @@ impl CheckStatus {
 /// Sets the check's gauge and logs a failed check with its name. The error text stays at `debug`.
 pub(crate) fn record(check: &str, status: CheckStatus, error: Option<&str>) {
     let passed = status == CheckStatus::Pass;
-    metrics::gauge!(READINESS_CHECK_STATUS, "check" => check.to_owned()).set(if passed {
+    metrics::gauge!(READINESS_CHECK_STATUS, "check" => baukit_telemetry::MetricLabel::bounded(check.to_owned()).as_label()).set(if passed {
         1.0
     } else {
         0.0

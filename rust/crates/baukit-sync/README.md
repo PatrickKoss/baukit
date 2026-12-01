@@ -381,14 +381,16 @@ code, so it reports each mutation itself. The crate has no type every product
 builds, so call `describe` once at startup to register the families at zero:
 
 ```rust
-use baukit_sync::metrics::{PushOutcome, describe, record_push_mutation};
+use baukit_sync::metrics::{PushOutcome, SyncTable, describe, record_push_mutation};
+
+const NOTES: SyncTable = SyncTable::new("notes");
 
 describe();
-record_push_mutation("notes", PushOutcome::Applied);
-record_push_mutation("notes", PushOutcome::Conflict);
+record_push_mutation(NOTES, PushOutcome::Applied);
+record_push_mutation(NOTES, PushOutcome::Conflict);
 ```
 
 A conflict also counts in `sync_conflicts_total{table}` and logs a
-`sync push conflict` line. Pass the table name as a literal: it becomes a
-label, so it must not come from the request. Section 2.12 of
+`sync push conflict` line. `SyncTable::new` takes a `&'static str`, so the
+table label is a name fixed in code, never one read from the request. Section 2.12 of
 `docs/platform/telemetry-spec.md` lists the families.

@@ -119,7 +119,7 @@ fn record_success(spec: &LoopSpec) {
     let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return;
     };
-    metrics::gauge!(spec.metric.clone(), "loop" => spec.name).set(now.as_secs_f64());
+    metrics::gauge!(spec.metric.clone(), "loop" => baukit_telemetry::MetricLabel::fixed(spec.name).as_label()).set(now.as_secs_f64());
 }
 
 #[cfg(test)]
