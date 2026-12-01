@@ -98,3 +98,34 @@ fn parses_escaped_label_values() {
     assert_eq!(parse_sample("m 1"), None);
     assert_eq!(parse_sample("m{} 1"), Some(("m", Vec::new())));
 }
+
+#[test]
+fn help_text_quotes_are_escaped_for_openmetrics() {
+    let prometheus = "# HELP jobs_total Jobs in \"done\" state, path C:\\\\tmp\n# TYPE jobs_total counter\njobs_total 1\n";
+    let text = ExemplarStore::new(&[]).render_openmetrics(prometheus);
+    assert!(
+        text.contains("# HELP jobs Jobs in \\\"done\\\" state, path C:\\\\tmp\n"),
+        "{text}"
+    );
+    assert!(text.contains("# TYPE jobs counter\n"), "{text}");
+}
+
+#[test]
+fn a_second_registration_of_the_same_key_reuses_the_series() {
+    let store = ExemplarStore::new(&[(HISTOGRAM, HTTP_DURATION_BUCKETS)]);
+    let key = Key::from_parts(HISTOGRAM, vec![metrics::Label::new("route", "/items")]);
+    let first = store.series_for(&key);
+    let second = store.series_for(&key);
+    assert!(
+        matches!((&first, &second), (Some(a), Some(b)) if Arc::ptr_eq(a, b)),
+        "the second registration made a new series"
+    );
+    assert_eq!(
+        store
+            .series
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len(),
+        1
+    );
+}

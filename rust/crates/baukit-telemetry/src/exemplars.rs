@@ -5,6 +5,7 @@
 //! turns the exporter's text into OpenMetrics and appends each bucket's exemplar.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError, RwLock},
     time::{SystemTime, UNIX_EPOCH},
@@ -103,6 +104,14 @@ impl ExemplarStore {
     fn series_for(&self, key: &Key) -> Option<Arc<Series>> {
         let bounds = self.bounds.get(key.name())?;
         let id = (key.name().to_owned(), sorted_labels(key));
+        if let Some(existing) = self
+            .series
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+        {
+            return Some(Arc::clone(existing));
+        }
         let mut series = self.series.write().unwrap_or_else(PoisonError::into_inner);
         Some(Arc::clone(
             series
@@ -182,13 +191,27 @@ impl ExemplarStore {
 
 fn metadata_line(prefix: &str, rest: &str, counters: &[&str], is_type: bool) -> String {
     let (name, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+    let tail = if is_type {
+        Cow::Borrowed(tail)
+    } else {
+        escape_help_quotes(tail)
+    };
     if !counters.contains(&name) {
-        return format!("{prefix}{rest}");
+        return format!("{prefix}{name} {tail}");
     }
     match name.strip_suffix(TOTAL_SUFFIX) {
         Some(family) => format!("{prefix}{family} {tail}"),
         None if is_type => format!("{prefix}{name} unknown"),
-        None => format!("{prefix}{rest}"),
+        None => format!("{prefix}{name} {tail}"),
+    }
+}
+
+/// Prometheus text already escapes `\` and line feeds in HELP; OpenMetrics also escapes `"`.
+fn escape_help_quotes(help: &str) -> Cow<'_, str> {
+    if help.contains('"') {
+        Cow::Owned(help.replace('"', "\\\""))
+    } else {
+        Cow::Borrowed(help)
     }
 }
 

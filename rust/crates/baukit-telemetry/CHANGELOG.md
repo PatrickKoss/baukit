@@ -5,7 +5,7 @@ All notable changes to `baukit-telemetry` are documented here.
 ## [Unreleased]
 
 - `Telemetry::log_level` returns a `LogLevelControl` that raises the process filter for a bounded time and reverts it from a Tokio task. Directives naming `rmcp` are refused. `TelemetryError::LogFilter` reports a configured filter the reload layer cannot hold.
-- `init` wraps the Prometheus recorder in `ExemplarRecorder`, which keeps the latest sampled `trace_id` per bucket of `http_request_duration_seconds`, `egress_request_duration_seconds`, `db_pool_acquire_duration_seconds` and `worker_job_duration_seconds`. `Telemetry::exemplars` returns the `ExemplarStore`, whose `render_openmetrics` turns the exporter text into OpenMetrics with those exemplars.
+- `init` wraps the Prometheus recorder in `ExemplarRecorder`, which keeps the latest sampled `trace_id` per bucket of `http_request_duration_seconds`, `egress_request_duration_seconds`, `db_pool_acquire_duration_seconds` and `worker_job_duration_seconds`. `Telemetry::exemplars` returns the `ExemplarStore`, whose `render_openmetrics` turns the exporter text into OpenMetrics with those exemplars and escapes `"` in HELP text.
 
 ## [0.36.0] - 2026-12-01
 
