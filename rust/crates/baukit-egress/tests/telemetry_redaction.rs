@@ -134,7 +134,7 @@ async fn errors_and_telemetry_do_not_leak_url_secrets() {
         .with_span_events(FmtSpan::CLOSE)
         .with_ansi(false)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _guard = baukit_test::capture_default(subscriber);
 
     assert_failed_requests_redacted().await;
     for oversized in [false, true] {

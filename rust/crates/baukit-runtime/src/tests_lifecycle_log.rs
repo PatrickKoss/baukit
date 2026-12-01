@@ -44,7 +44,7 @@ fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    (captured, tracing::subscriber::set_default(subscriber))
+    (captured, baukit_test::capture_default(subscriber))
 }
 
 #[derive(Debug)]

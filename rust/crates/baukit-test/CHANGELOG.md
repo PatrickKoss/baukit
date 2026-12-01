@@ -4,6 +4,9 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- `capture_default` and `with_capture` install a thread-local tracing subscriber that still sees
+  events from callsites another test thread hit first. Use them instead of
+  `tracing::subscriber::set_default` and `with_default` in parallel tests.
 - Operability conformance helpers: `assert_log_hygiene` and `assert_dependency_readiness` in the
   default build, and `assert_trace_continuity`, `assert_route_observability` and
   `assert_job_observability` behind the new `observability` feature. Each has a `check_*` form that

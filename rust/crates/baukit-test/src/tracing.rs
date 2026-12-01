@@ -1,8 +1,28 @@
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
+use tracing::{
+    Dispatch,
+    subscriber::{DefaultGuard, NoSubscriber},
+};
 use tracing_subscriber::EnvFilter;
 
 static INIT: Once = Once::new();
+static SECOND_DISPATCHER: OnceLock<Dispatch> = OnceLock::new();
+
+/// Sets `subscriber` as this thread's default until the guard drops, safe under parallel tests.
+///
+/// With one registered dispatcher, tracing-core caches a callsite's interest from the first thread
+/// that hits it; a permanent second dispatcher makes it combine interest across dispatchers.
+pub fn capture_default(subscriber: impl Into<Dispatch>) -> DefaultGuard {
+    SECOND_DISPATCHER.get_or_init(|| Dispatch::new(NoSubscriber::default()));
+    tracing::dispatcher::set_default(&subscriber.into())
+}
+
+/// Runs `f` with `subscriber` as this thread's default, like [`capture_default`].
+pub fn with_capture<T>(subscriber: impl Into<Dispatch>, f: impl FnOnce() -> T) -> T {
+    let _guard = capture_default(subscriber);
+    f()
+}
 
 /// Installs a compact, environment-filtered tracing subscriber for tests.
 ///
@@ -25,7 +45,36 @@ pub fn init_test_tracing() {
 
 #[cfg(test)]
 mod tests {
-    use super::init_test_tracing;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use super::{init_test_tracing, with_capture};
+
+    struct Counter(Arc<AtomicUsize>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Counter {
+        fn on_event(&self, _: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn emit() {
+        tracing::info!("captured event");
+    }
+
+    #[test]
+    fn capture_sees_callsite_first_hit_without_subscriber() {
+        std::thread::spawn(emit).join().ok();
+        let count = Arc::new(AtomicUsize::new(0));
+        let subscriber = tracing_subscriber::layer::SubscriberExt::with(
+            tracing_subscriber::Registry::default(),
+            Counter(Arc::clone(&count)),
+        );
+        with_capture(subscriber, emit);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn tracing_init_is_idempotent() {
