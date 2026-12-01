@@ -18,6 +18,8 @@ workspace = true
 sqlx-postgres = ["dep:jiff", "dep:jiff-sqlx", "dep:sqlx", "dep:uuid"]
 
 [dependencies]
+metrics.workspace = true
+tracing.workspace = true
 jiff = { workspace = true, optional = true }
 jiff-sqlx = { workspace = true, optional = true }
 serde.workspace = true
@@ -26,6 +28,7 @@ thiserror.workspace = true
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+metrics-util.workspace = true
 axum.workspace = true
 baukit-http = { path = "../baukit-http" }
 baukit-jobs = { path = "../baukit-jobs" }

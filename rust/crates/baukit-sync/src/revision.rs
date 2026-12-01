@@ -15,6 +15,7 @@ use uuid::Uuid;
 ///
 /// Returns [`sqlx::Error::RowNotFound`] when the owner has no counter row, and
 /// any other database error unchanged.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn next_revision(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
@@ -38,6 +39,7 @@ pub async fn next_revision(
 /// # Errors
 ///
 /// Returns any database error unchanged.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn ensure_owner(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
@@ -63,6 +65,7 @@ pub async fn ensure_owner(
 ///
 /// Returns any database error unchanged. An owner without a counter row reads
 /// as `None`.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn current_revision(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
@@ -84,6 +87,7 @@ pub async fn current_revision(
 ///
 /// Returns any database error unchanged. An owner without a counter row reads
 /// as `None` and no row is locked.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn current_revision_for_update(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
