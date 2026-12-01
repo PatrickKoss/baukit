@@ -122,6 +122,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         items,
         service_info().telemetry_identity().clone(),
         prometheus.clone(),
+        baukit_ops::ExemplarStore::new(&[]),
         TrafficGate::new(),
     )?;
     baukit_test::assert_ops_router_conformance(&ops, &readiness).await;
@@ -496,6 +497,7 @@ async fn readiness_names_the_item_repository_through_a_postgres_outage()
         items,
         service_info().telemetry_identity().clone(),
         prometheus_handle()?,
+        baukit_ops::ExemplarStore::new(&[]),
         TrafficGate::new(),
     )?;
     baukit_test::assert_dependency_readiness(

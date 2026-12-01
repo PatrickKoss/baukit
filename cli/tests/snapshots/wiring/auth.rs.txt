@@ -32,6 +32,7 @@ use snapshot_app_bin::auth_verifier;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
 use snapshot_app_bin::identity_erasure;
+use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
 use snapshot_app_bin::register_identity_provider_readiness;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
@@ -174,7 +175,13 @@ async fn serve(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
         telemetry.prometheus_handle().clone(),
+        telemetry.exemplars().clone(),
         traffic_gate,
+    )?;
+    let operations = mount_log_level_route(
+        operations,
+        telemetry.log_level().clone(),
+        config.ops.admin_token.as_ref(),
     )?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
@@ -1031,6 +1038,7 @@ pub fn operations_router<R: ItemRepository>(
     service: ItemService<R>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -1045,10 +1053,56 @@ pub fn operations_router<R: ItemRepository>(
     })?;
     let router = OpsRouter::new(identity, metrics)
         .with_readiness(readiness.clone())
+        .with_exemplars(exemplars)
         .with_traffic_gate(traffic_gate)
         .into_router();
     Ok((router, readiness))
 }
+
+/// Log-level changes one client IP may make per [`LOG_LEVEL_PERIOD`] before the route answers 429.
+pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
+/// Refill period of the log-level route's IP quota.
+pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
+///
+/// The route sits behind its own in-memory IP limiter.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+) -> Result<Router, baukit_ratelimit::QuotaError> {
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::log_level_router(control, token.clone());
+    Ok(operations.merge(rate_limited(route, Some(&limits))))
+}
+
+fn operator_ip_limits(
+    requests: u64,
+    period: std::time::Duration,
+) -> Result<RateLimits, baukit_ratelimit::QuotaError> {
+    let mut options = baukit_ratelimit::RateLimitOptions::default();
+    options.identity.enabled = false;
+    options.ip = baukit_ratelimit::RateLimitScopeOptions {
+        enabled: true,
+        quota: baukit_ratelimit::Quota::new(requests, period, OPERATOR_BURST)?,
+    };
+    Ok(RateLimits {
+        store: baukit_ratelimit::SharedRateLimitStore::new(
+            baukit_ratelimit::InMemoryRateLimitStore::default(),
+        ),
+        options,
+    })
+}
+
+const OPERATOR_BURST: u64 = 0;
 
 /// The identity provider's account deleter, picked from `auth.provider` at startup.
 pub enum IdentityDeleter {

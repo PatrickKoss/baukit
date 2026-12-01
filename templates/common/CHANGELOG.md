@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The API binary mounts `PUT /ops/log-level` on the operations listener when `ops.admin_token` is set (`{{ context.app_env }}__OPS__ADMIN_TOKEN`), behind its own IP limiter of 10 calls a minute. `operations_router` takes the `ExemplarStore` from `telemetry.exemplars()`, so an OpenMetrics scrape of `/metrics` carries `trace_id` exemplars. The `-bin` crate enables the `log-level` feature of `baukit-ops`. Copy `mount_log_level_route` and `operator_ip_limits` from `crates/<product>-bin/src/lib.rs`, the `mount_log_level_route` call in `bin/api.rs`, and pass `baukit_ops::ExemplarStore::new(&[])` to `operations_router` in tests.
+
 ## [0.36.0] - 2026-12-01
 
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.
