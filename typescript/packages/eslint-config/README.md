@@ -31,6 +31,7 @@ export default defineConfig(
 | `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`.                     |
 | `baseRules`, `testRelaxedRules`                             | The rule records `base` adds.                                            |
 | `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                       |
+| `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                   |
 
 - `base` is `@eslint/js` recommended, typescript-eslint `strictTypeChecked` and
   `stylisticTypeChecked`, and the Baukit limits: 80 lines per function, 500 lines per file,
@@ -42,6 +43,9 @@ export default defineConfig(
   `domFiles`. Install `eslint-plugin-jsx-a11y` next to this package to use it.
 - `scripts` lints plain JavaScript without type information and with Node globals. It keeps the
   `baseRules` limits that are not typescript-eslint rules.
+- `base` sets `no-console` to `error`: app code reports through the telemetry packages, not the
+  console (OB-L9). Files matching `consoleSinkFiles` (`**/packages/telemetry-*/**`) are exempt, and
+  `scripts` allows the console because command-line tools print.
 - `base` and `scripts` also require a rule name and a `-- reason` on every `eslint-disable`, and
   report unused disable directives as errors.
 

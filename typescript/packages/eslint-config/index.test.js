@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ESLint } from 'eslint';
-import { base, baseRules, react, scripts, testFiles } from './index.js';
+import tseslint from 'typescript-eslint';
+import { base, baseRules, consoleSinkFiles, react, scripts, testFiles } from './index.js';
 import { reactWeb } from './react-web.js';
+
+async function lintSource(code, filePath) {
+  const eslint = new ESLint({
+    overrideConfigFile: true,
+    overrideConfig: [...base(), { ...tseslint.configs.disableTypeChecked, files: ['**/*.ts'] }],
+  });
+  const [result] = await eslint.lintText(code, { filePath });
+  return result.messages.map((message) => message.ruleId);
+}
 
 async function lintScript(code) {
   const eslint = new ESLint({ overrideConfigFile: true, overrideConfig: scripts() });
@@ -45,11 +55,24 @@ describe('@baukit/eslint-config', () => {
 
   it('scopes every base block to the requested files and relaxes test size limits', () => {
     const configs = base({ files: ['src/**/*.ts'] });
-    const testBlock = configs.at(-1);
+    const testBlock = configs.at(-2);
     assert.deepEqual(testBlock.files, testFiles);
     assert.equal(testBlock.rules['max-lines-per-function'], 'off');
-    assert.deepEqual(configs.at(-3).rules, baseRules);
-    for (const config of configs.slice(0, -1)) assert.deepEqual(config.files, ['src/**/*.ts']);
+    assert.deepEqual(configs.at(-1).files, consoleSinkFiles);
+    assert.deepEqual(configs.at(-4).rules, baseRules);
+    for (const config of configs.slice(0, -2)) assert.deepEqual(config.files, ['src/**/*.ts']);
+  });
+
+  it('rejects console calls in app code and tests', async () => {
+    const code = "console.log('loaded');\nexport const x = 1;\n";
+    assert.deepEqual(await lintSource(code, 'src/app.ts'), ['no-console']);
+    assert.deepEqual(await lintSource(code, 'src/app.test.ts'), ['no-console']);
+  });
+
+  it('lets the telemetry packages and scripts write to the console', async () => {
+    const code = "console.error('export failed');\nexport const x = 1;\n";
+    assert.deepEqual(await lintSource(code, 'packages/telemetry-web/src/sink.ts'), []);
+    assert.deepEqual(await lintScript(code), []);
   });
 
   it('adds react hooks to react and jsx-a11y to reactWeb', () => {
