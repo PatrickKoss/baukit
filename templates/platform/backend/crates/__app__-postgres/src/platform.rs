@@ -7,6 +7,7 @@ pub struct ProductPlatformHandler<E>(pub E);
 
 impl<E: PlatformEvents> PlatformEventHandler for ProductPlatformHandler<E> {
     type Prepared = Unprepared;
+    #[tracing::instrument(skip_all, err)]
     async fn handle(
         &self,
         event: &PlatformEvent,

@@ -1,0 +1,88 @@
+id: ob-adapter-span
+language: rust
+severity: error
+message: "Adapter method without a span. Put #[tracing::instrument(skip_all, err)] on every async port method of an adapter impl (skip_all alone when it returns no Result)."
+note: "OB-L2. One span per port call puts the database or provider call into the request trace with its duration and error. skip_all keeps arguments, which can hold personal data, out of the span."
+files:
+  - "**/adapters/**/*.rs"
+  - "**/adapters.rs"
+  - "**/*-postgres/src/**/*.rs"
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+utils:
+  instrumented:
+    follows:
+      stopBy:
+        not:
+          any:
+            - kind: attribute_item
+            - kind: line_comment
+            - kind: block_comment
+      kind: attribute_item
+      regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\bskip_all\b'
+  instrumented_err:
+    follows:
+      stopBy:
+        not:
+          any:
+            - kind: attribute_item
+            - kind: line_comment
+            - kind: block_comment
+      kind: attribute_item
+      all:
+        - regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\bskip_all\b'
+        - regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\berr\b'
+  asynchronous:
+    any:
+      - has:
+          kind: function_modifiers
+          regex: '\basync\b'
+      - has:
+          field: return_type
+          regex: '^impl\s+((std|core)::future::)?Future\b'
+  spanned:
+    any:
+      - all:
+          - has:
+              field: return_type
+              regex: '\bResult\b'
+          - matches: instrumented_err
+      - all:
+          - not:
+              has:
+                field: return_type
+                regex: '\bResult\b'
+          - matches: instrumented
+rule:
+  kind: function_item
+  matches: asynchronous
+  inside:
+    kind: declaration_list
+    inside:
+      kind: impl_item
+      has:
+        field: trait
+        any:
+          - kind: type_identifier
+          - kind: scoped_type_identifier
+          - kind: generic_type
+        # axum extractors run inside the request span that baukit-http opens.
+        not:
+          regex: '^(axum::extract::)?(Optional)?FromRequest(Parts)?\b'
+  not:
+    any:
+      - matches: spanned
+      - inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'

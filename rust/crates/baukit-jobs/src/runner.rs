@@ -15,6 +15,7 @@ use tokio::{
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use baukit_resilience::JitterSource;
@@ -405,7 +406,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
             }
             claimed_any = true;
             let context = Arc::clone(context);
-            running.spawn(process_claimed_job(context, job));
+            running.spawn(process_claimed_job(context, job).in_current_span());
         }
         Ok(claimed_any)
     }
@@ -438,17 +439,20 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
         let lease_duration = self.config.lease_duration;
         let max_per_key = self.config.max_per_key;
         // Jobs enqueued during this loop must not be claimed before their creation time.
-        tokio::spawn(async move {
-            store
-                .claim_with_key_limit(
-                    &worker_id,
-                    job_types,
-                    Timestamp::now(),
-                    lease_duration,
-                    max_per_key,
-                )
-                .await
-        })
+        tokio::spawn(
+            async move {
+                store
+                    .claim_with_key_limit(
+                        &worker_id,
+                        job_types,
+                        Timestamp::now(),
+                        lease_duration,
+                        max_per_key,
+                    )
+                    .await
+            }
+            .in_current_span(),
+        )
     }
 }
 

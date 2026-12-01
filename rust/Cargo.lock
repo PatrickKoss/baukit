@@ -650,6 +650,7 @@ dependencies = [
  "baukit-config",
  "baukit-http",
  "baukit-resilience",
+ "baukit-telemetry",
  "baukit-test",
  "metrics",
  "metrics-util",
