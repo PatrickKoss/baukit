@@ -1,0 +1,17 @@
+{"v":1,"model":"SyncPull","seq":1,"clock":1,"node":"writer","event":"WriteOne","args":{"row":2,"table":1,"live":true},"state":{"counter":1}}
+{"v":1,"model":"SyncPull","seq":2,"clock":2,"node":"client","event":"Begin","args":{"isolation":"RC","resync":false},"state":{"hi":1}}
+{"v":1,"model":"SyncPull","seq":3,"clock":3,"node":"client","event":"ReadTable","args":{"table":1,"row":2},"state":{"rev":1,"live":true}}
+{"v":1,"model":"SyncPull","seq":4,"clock":4,"node":"client","event":"ReadTable","args":{"table":2,"row":0},"state":{}}
+{"v":1,"model":"SyncPull","seq":5,"clock":5,"node":"client","event":"Finish","args":{"drained":false},"state":{"cursor_rev":1,"cursor_row":2}}
+{"v":1,"model":"SyncPull","seq":6,"clock":6,"node":"writer","event":"WriteOne","args":{"row":2,"table":1,"live":false},"state":{"counter":2}}
+{"v":1,"model":"SyncPull","seq":7,"clock":7,"node":"writer","event":"WriteOne","args":{"row":4,"table":1,"live":true},"state":{"counter":3}}
+{"v":1,"model":"SyncPull","seq":8,"clock":8,"node":"purger","event":"Purge","args":{"row":2},"state":{"horizon":2}}
+{"v":1,"model":"SyncPull","seq":9,"clock":9,"node":"client","event":"Begin","args":{"isolation":"RC","resync":true},"state":{}}
+{"v":1,"model":"SyncPull","seq":10,"clock":10,"node":"client","event":"Begin","args":{"isolation":"RC","resync":false},"state":{"hi":3}}
+{"v":1,"model":"SyncPull","seq":11,"clock":11,"node":"client","event":"ReadTable","args":{"table":1,"row":4},"state":{"rev":3,"live":true}}
+{"v":1,"model":"SyncPull","seq":12,"clock":12,"node":"client","event":"ReadTable","args":{"table":2,"row":0},"state":{}}
+{"v":1,"model":"SyncPull","seq":13,"clock":13,"node":"client","event":"Finish","args":{"drained":false},"state":{"cursor_rev":3,"cursor_row":4}}
+{"v":1,"model":"SyncPull","seq":14,"clock":14,"node":"client","event":"Begin","args":{"isolation":"RC","resync":false},"state":{"hi":3}}
+{"v":1,"model":"SyncPull","seq":15,"clock":15,"node":"client","event":"ReadTable","args":{"table":1,"row":0},"state":{}}
+{"v":1,"model":"SyncPull","seq":16,"clock":16,"node":"client","event":"ReadTable","args":{"table":2,"row":0},"state":{}}
+{"v":1,"model":"SyncPull","seq":17,"clock":17,"node":"client","event":"Finish","args":{"drained":true},"state":{"cursor_rev":3}}

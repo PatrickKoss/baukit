@@ -758,6 +758,7 @@ dependencies = [
  "baukit-jobs",
  "baukit-sync",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
