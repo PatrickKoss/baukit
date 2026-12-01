@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- `ob-loop-heartbeat` (OB-L5) no longer flags a loop that also awaits an event source (`.recv()`, a stream or websocket `.next()`, `.changed()`, `.accept()`, `.read(..)`, `.notified()`, `.join_next()`), so per-game actors and websocket sessions with a ping tick pass. It skips `*-load`, `load` and `xtask` directories.
+- `ob-loop-heartbeat` (OB-L5) no longer flags a loop that also awaits an event source (`.recv()`, a stream or websocket `.next()`, `.changed()`, `.accept()`, `.read(..)`, `.notified()`, `.join_next()`), so per-game actors and websocket sessions with a ping tick pass. It also passes bounded waits: a loop inside `timeout(..)`, a loop that breaks or returns with a result, and a `while` on a deadline, attempt counter or awaited state. `try_recv`, `recv_async` and `recv_timeout` count as events; `.changed()` on a shutdown or stop watch does not. It skips `*-load`, `load`, `xtask`, `tools`, `test-support` and `*-cli` directories.
 
 ## [0.36.0] - 2026-12-01
 
