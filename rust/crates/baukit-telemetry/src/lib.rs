@@ -91,6 +91,8 @@ use tracing_subscriber::{
     util::SubscriberInitExt as _,
 };
 
+#[cfg(any(test, feature = "test-support"))]
+mod capture;
 mod process;
 pub mod propagation;
 #[cfg(feature = "test-support")]
@@ -796,7 +798,7 @@ mod tests {
             })
             .with_env_filter(resolve_filter(None, Some("trace".to_owned())))
             .finish();
-        tracing::subscriber::with_default(subscriber, || {
+        crate::capture::with_capture(subscriber, || {
             tracing::trace!(target: "rmcp::handler", "tool arguments secret-argument");
             tracing::debug!(target: "rmcp::handler", "debug secret-argument");
             tracing::info!(target: "rmcp::handler", "info kept");
@@ -910,7 +912,7 @@ mod tests {
                     .fmt_fields(tracing_subscriber::fmt::format::JsonFields::new()),
             );
 
-        tracing::subscriber::with_default(subscriber, || {
+        crate::capture::with_capture(subscriber, || {
             let span = tracing::info_span!("request", request_id = "req-123");
             let _entered = span.enter();
             tracing::info!(

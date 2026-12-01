@@ -28,6 +28,7 @@ tower.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+baukit-test = { path = "../baukit-test" }
 baukit-config = { path = "../baukit-config" }
 tracing-subscriber.workspace = true
 metrics-util.workspace = true

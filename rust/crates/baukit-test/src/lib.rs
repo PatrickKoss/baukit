@@ -229,7 +229,7 @@ pub use toxiproxy::{
 pub use trace_continuity::{
     TraceContinuityCase, TraceContinuityError, assert_trace_continuity, check_trace_continuity,
 };
-pub use tracing::init_test_tracing;
+pub use tracing::{capture_default, init_test_tracing, with_capture};
 pub use webhook::{
     MAX_SCRIPTED_WEBHOOK_BODY_BYTES, ReceivedWebhookRequest, ScriptedWebhookReceiver,
     ScriptedWebhookResponse,

@@ -6,7 +6,7 @@
 
 use std::{
     io,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use opentelemetry::{global, trace::TracerProvider as _};
@@ -15,10 +15,7 @@ use opentelemetry_sdk::{
     trace::{InMemorySpanExporter, SdkTracerProvider, SpanData},
 };
 use serde_json::Value;
-use tracing::{
-    Dispatch,
-    subscriber::{DefaultGuard, NoSubscriber},
-};
+use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::{
     Registry, fmt::MakeWriter, fmt::format::JsonFields, layer::SubscriberExt as _,
 };
@@ -38,7 +35,6 @@ impl TraceCapture {
     #[must_use]
     pub fn install() -> Self {
         global::set_text_map_propagator(TraceContextPropagator::new());
-        keep_interest_per_dispatcher();
         let exporter = InMemorySpanExporter::default();
         let provider = SdkTracerProvider::builder()
             .with_simple_exporter(exporter.clone())
@@ -53,7 +49,7 @@ impl TraceCapture {
                     .fmt_fields(JsonFields::new())
                     .with_writer(logs.clone()),
             );
-        let guard = tracing::subscriber::set_default(subscriber);
+        let guard = crate::capture::capture_default(subscriber);
         Self {
             exporter,
             provider,
@@ -95,15 +91,6 @@ impl TraceCapture {
             .into_iter()
             .find(|line| line.get("message").and_then(Value::as_str) == Some(message))
     }
-}
-
-/// With a single registered dispatcher, tracing-core computes a callsite's interest from the
-/// default of whichever thread registers it first, so a test thread without a subscriber caches
-/// `never` for the capture's callsites. A second, permanently registered dispatcher makes it ask
-/// every live dispatcher instead.
-fn keep_interest_per_dispatcher() {
-    static SECOND_DISPATCHER: OnceLock<Dispatch> = OnceLock::new();
-    SECOND_DISPATCHER.get_or_init(|| Dispatch::new(NoSubscriber::default()));
 }
 
 #[derive(Clone, Default)]

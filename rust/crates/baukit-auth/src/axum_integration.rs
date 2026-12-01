@@ -577,8 +577,7 @@ mod tests {
             .finish();
         let secret = "sensitive.token.value";
 
-        let rejection = tracing::subscriber::with_default(subscriber, || {
-            tracing::callsite::rebuild_interest_cache();
+        let rejection = baukit_test::with_capture(subscriber, || {
             log_verification_failure(VerificationError::MalformedToken)
         });
         assert_eq!(rejection, AuthRejection::InvalidToken);
@@ -597,8 +596,7 @@ mod tests {
             .with_max_level(tracing::Level::DEBUG)
             .with_writer(move || writer.clone())
             .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::callsite::rebuild_interest_cache();
+        baukit_test::with_capture(subscriber, || {
             assert_eq!(
                 AuthRejection::from(VerificationError::Unavailable),
                 AuthRejection::Unavailable

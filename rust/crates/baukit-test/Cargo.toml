@@ -56,6 +56,7 @@ testcontainers.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tower = { workspace = true, features = ["util"] }
+tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 
@@ -65,5 +66,4 @@ metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["std"] }
 tempfile.workspace = true
-tracing.workspace = true
 utoipa.workspace = true

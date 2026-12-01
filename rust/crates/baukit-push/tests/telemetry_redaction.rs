@@ -37,7 +37,7 @@ async fn receipt_failures_log_retryability_and_keep_notification_data_private()
         .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _guard = baukit_test::capture_default(subscriber);
 
     for guarded in [false, true] {
         for status in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::BAD_REQUEST] {

@@ -230,7 +230,7 @@ mod tests {
             .build();
         let subscriber = Registry::default()
             .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("redaction-test")));
-        tracing::subscriber::with_default(subscriber, || {
+        crate::capture::with_capture(subscriber, || {
             let span = tracing::info_span!(
                 "request",
                 secret = "s-1",
