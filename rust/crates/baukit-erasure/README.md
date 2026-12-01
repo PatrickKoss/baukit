@@ -200,5 +200,5 @@ for HTTP responses and the product deletion inventory.
 (`fence_as_operator_in_transaction`), `identity_inline` (the provider call
 after the commit) and `identity_job` (`IdentityDeletionHandler`). Outcomes are
 `success`, `retry` and `failure`. Each step runs in an `erasure step` span and
-logs one line with `step` and `outcome`, never the subject. Call
-`baukit_erasure::describe_metrics()` at startup to register every pair at zero.
+logs one line with `step` and `outcome`, never the subject. The first
+`PostgresErasureStore` built in a process registers every pair at zero.

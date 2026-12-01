@@ -55,7 +55,7 @@ impl Outcome {
 }
 
 /// Registers every `step` and `outcome` pair at zero.
-pub fn describe() {
+pub(crate) fn describe() {
     metrics::describe_counter!(
         ERASURE_STEPS_TOTAL,
         "Erasure saga steps by step and outcome"
@@ -114,6 +114,12 @@ pub(crate) fn record_job(
     };
     record(Step::IdentityJob, outcome);
     result
+}
+
+/// Runs [`describe`] once per process.
+pub(crate) fn describe_once() {
+    static DESCRIBED: std::sync::Once = std::sync::Once::new();
+    DESCRIBED.call_once(describe);
 }
 
 #[cfg(test)]

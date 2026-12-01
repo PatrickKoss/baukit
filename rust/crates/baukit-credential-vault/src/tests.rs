@@ -351,7 +351,7 @@ fn operations_count_by_op_and_outcome_without_values() {
     let cipher = single_key_cipher(1, 7);
     let other = single_key_cipher(1, 9);
     metrics::with_local_recorder(&recorder, || {
-        crate::describe_metrics();
+        crate::metrics::describe();
         let scope_id = Uuid::now_v7();
         let encrypted = cipher.encrypt(scope_id, &secrets()).expect("encrypt");
         cipher.decrypt(&encrypted).expect("decrypt");
@@ -380,4 +380,23 @@ fn operations_count_by_op_and_outcome_without_values() {
     assert_eq!(operation_count(&snapshot, "open", "not_found"), Some(0));
     let rendered = format!("{snapshot:?}");
     assert!(!rendered.contains("test-only"), "{rendered}");
+}
+
+#[test]
+fn parsing_a_keyring_registers_every_operation_at_zero() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    metrics::with_local_recorder(&recorder, || {
+        drop(single_key_cipher(1, 7));
+    });
+    let zeros = snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter(|(key, _, _, value)| {
+            key.key().name() == crate::CREDENTIAL_VAULT_OPERATIONS_TOTAL
+                && matches!(value, metrics_util::debugging::DebugValue::Counter(0))
+        })
+        .count();
+    assert_eq!(zeros, 16);
 }

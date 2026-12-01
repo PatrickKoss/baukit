@@ -45,7 +45,7 @@ const fn outcome_label<T>(result: &Result<T, CredentialVaultError>) -> &'static 
 }
 
 /// Registers every `op` and `outcome` pair at zero.
-pub fn describe() {
+pub(crate) fn describe() {
     metrics::describe_counter!(
         CREDENTIAL_VAULT_OPERATIONS_TOTAL,
         "Credential vault cipher operations by operation and outcome"
@@ -76,4 +76,10 @@ pub(crate) fn observe<T>(
         tracing::debug!(op = op.as_str(), outcome, "credential vault operation");
     }
     result
+}
+
+/// Runs [`describe`] once per process.
+pub(crate) fn describe_once() {
+    static DESCRIBED: std::sync::Once = std::sync::Once::new();
+    DESCRIBED.call_once(describe);
 }

@@ -46,6 +46,7 @@ impl<D, X> PostgresDataSubjectStore<D, X> {
     /// [`DataSubjectError::Configuration`] when `config` fails validation.
     pub fn new(pool: PgPool, config: DataSubjectConfig<D, X>) -> Result<Self, DataSubjectError> {
         config.validate()?;
+        super::metrics::describe_once();
         Ok(Self {
             pool,
             config: Arc::new(config),

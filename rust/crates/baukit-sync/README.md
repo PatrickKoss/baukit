@@ -377,7 +377,8 @@ purge-horizon conformance, table ordering, batch limits, skipped busy owners, an
 
 `merge_pull_page` adds the rows of each page to `sync_pull_rows_total`, and
 `open_pull_window` runs in a `sync pull` span. The push endpoint is product
-code, so it reports each mutation itself:
+code, so it reports each mutation itself. The crate has no type every product
+builds, so call `describe` once at startup to register the families at zero:
 
 ```rust
 use baukit_sync::metrics::{PushOutcome, describe, record_push_mutation};

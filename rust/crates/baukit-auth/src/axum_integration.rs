@@ -28,6 +28,7 @@ impl<V: IdentityVerifier> AuthState<V> {
     /// Creates extractor state from any identity-verifier adapter.
     #[must_use]
     pub fn new(verifier: V) -> Self {
+        crate::decision_metrics::describe_once();
         Self {
             verifier: Arc::new(verifier),
         }
@@ -35,7 +36,8 @@ impl<V: IdentityVerifier> AuthState<V> {
 
     /// Creates extractor state from an already shared verifier adapter.
     #[must_use]
-    pub const fn from_shared(verifier: Arc<V>) -> Self {
+    pub fn from_shared(verifier: Arc<V>) -> Self {
+        crate::decision_metrics::describe_once();
         Self { verifier }
     }
 
@@ -631,5 +633,24 @@ mod tests {
         )
         .expect("JSON response");
         assert_eq!(json["error"]["code"], "permission_denied");
+    }
+
+    #[test]
+    fn building_auth_state_registers_every_decision_at_zero() {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            drop(AuthState::new(AcceptFixture::new()));
+        });
+        let zeros = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter(|(key, _, _, value)| {
+                key.key().name() == crate::AUTH_DECISIONS_TOTAL
+                    && matches!(value, metrics_util::debugging::DebugValue::Counter(0))
+            })
+            .count();
+        assert_eq!(zeros, 6);
     }
 }

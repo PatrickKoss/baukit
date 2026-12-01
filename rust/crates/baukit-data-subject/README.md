@@ -264,5 +264,5 @@ Receipts remain available until operation retention ends.
 authenticated routes start: `kind` is `erasure` or `export`, `outcome` is
 `accepted`, `replayed`, `conflict` or `failed`. The intake runs in a
 `data subject request` span and logs one line with `kind`, `outcome` and the
-operation id. Call `baukit_data_subject::server::describe_metrics()` at startup
-to register every pair at zero.
+operation id. The first `PostgresDataSubjectStore::new` in a process registers
+every pair at zero.

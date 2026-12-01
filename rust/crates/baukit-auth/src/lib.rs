@@ -105,7 +105,7 @@ pub use baukit_openapi::{BEARER_AUTH_SCHEME, OpenApiMetadata};
 pub use config::{
     CLERK_SIGN_IN_TIME_CLAIM, OidcConfig, OidcConfigError, PrincipalClaimMapping, SigningAlgorithm,
 };
-pub use decision_metrics::{AUTH_DECISIONS_TOTAL, describe as describe_decision_metrics};
+pub use decision_metrics::AUTH_DECISIONS_TOTAL;
 pub use key_set_cache::{KeyLookupError, KeySet, KeySetCache, KeySource};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{

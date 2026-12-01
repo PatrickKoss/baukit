@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Add `data_subject_requests_total{kind,outcome}` with a `data subject request` span and an intake log line. `server::describe_metrics` registers every pair at zero.
+- Add `data_subject_requests_total{kind,outcome}` with a `data subject request` span and an intake log line. The first `PostgresDataSubjectStore::new` registers every pair at zero.
 
 ## [0.35.1] - 2026-12-01
 

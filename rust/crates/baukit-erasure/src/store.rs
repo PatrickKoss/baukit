@@ -224,6 +224,7 @@ impl PostgresErasureStore {
         {
             return Err(ErasureError::Configuration);
         }
+        crate::metrics::describe_once();
         Ok(Self {
             pool,
             hash_key: Arc::new(hash_key),

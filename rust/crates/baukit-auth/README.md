@@ -699,6 +699,6 @@ or `denied`; `reason` is `verified` or the rejection's `AuthRejection::reason`
 code. Verification runs in an `authenticate` span with the
 `enduser.authenticated` and `auth.decision` fields. A denial logs
 `bearer authentication denied` at `info` with the reason only; the verifier's
-error text stays at `debug` and the token is never logged. Call
-`baukit_auth::describe_decision_metrics()` at startup to register every pair
+error text stays at `debug` and the token is never logged. The first
+`AuthState::new` or `AuthState::from_shared` in a process registers every pair
 at zero.

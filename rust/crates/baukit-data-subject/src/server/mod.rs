@@ -7,7 +7,7 @@ mod store;
 mod worker;
 
 pub use config::{DataSubjectConfig, DataSubjectError};
-pub use metrics::{DATA_SUBJECT_REQUESTS_TOTAL, describe as describe_metrics};
+pub use metrics::DATA_SUBJECT_REQUESTS_TOTAL;
 pub use product::{
     DataSubjectExportProduct, DataSubjectProduct, ErasureReport, ExportCategory, LocalSubject,
     NoExport,

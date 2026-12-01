@@ -193,6 +193,5 @@ Every `CredentialCipher` operation counts once in
 `credential_vault_operations_total{op,outcome}`, with `op` one of `encrypt`,
 `decrypt`, `seal` and `open`, and runs in a `credential_vault {op}` span. A
 failure logs at `warn` with `op` and `outcome`. Scope ids, field names and
-values never reach a label or a log field. Call
-`baukit_credential_vault::describe_metrics()` at startup to register the
-families at zero.
+values never reach a label or a log field. The first `CredentialCipher::parse`
+in a process registers every operation at zero.

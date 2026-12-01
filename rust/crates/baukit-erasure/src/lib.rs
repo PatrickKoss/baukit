@@ -19,7 +19,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 pub use api::{ApiDeletionConfig, ClerkAccountDeleter, WorkOsAccountDeleter};
 #[cfg(feature = "keycloak")]
 pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
-pub use metrics::{ERASURE_STEPS_TOTAL, describe as describe_metrics};
+pub use metrics::ERASURE_STEPS_TOTAL;
 pub use store::{
     DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureService,
     ErasureState, IdentityRetention, PostgresErasureStore, ProductErasure, reject_fenced_subject,

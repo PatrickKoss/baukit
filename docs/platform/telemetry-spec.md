@@ -170,7 +170,8 @@ The names are fixed. The product comes from the scrape labels (`service`, `envir
 `merge_pull_page` adds the rows of every page it returns. The product's push handler calls
 `baukit_sync::metrics::record_push_mutation(table, outcome)` once per mutation; a conflict
 also counts in `sync_conflicts_total` under the table name the product fixed in code, and
-conflicts and rejections log one line with `table` and `outcome`. `baukit_sync::metrics::describe`
+conflicts and rejections log one line with `table` and `outcome`. The product calls
+`baukit_sync::metrics::describe` at startup, because no sync type is built on every path; it
 registers the pull counter and every push outcome at zero. `open_pull_window` runs in a
 `sync pull` span.
 
@@ -183,7 +184,7 @@ registers the pull counter and every push outcome at zero. `open_pull_window` ru
 `establish_principal` and the `Principal` extractor count each bearer verification once,
 inside an `authenticate` span that carries `enduser.authenticated` and `auth.decision`. A
 denial logs `bearer authentication denied` at `info` with the reason only. The token and the
-verifier's error text never reach `info`. `baukit_auth::describe_decision_metrics` registers
+verifier's error text never reach `info`. The first `AuthState` built in a process registers
 every pair at zero.
 
 ### 2.14 Erasure and data subject requests (owned by `baukit-erasure` and `baukit-data-subject`)
@@ -197,8 +198,8 @@ Each saga step runs in an `erasure step` span with a `step` field and logs one `
 line with `step` and `outcome`; a retry or failure logs at `warn`. Retryable and deferred
 identity job errors count as `retry`. A data subject request logs its intake with `kind`,
 `outcome` and, once accepted, the operation id. Subjects, subject hashes and client ids are
-never labels or `info` fields. `baukit_erasure::describe_metrics` and
-`baukit_data_subject::server::describe_metrics` register every pair at zero.
+never labels or `info` fields. The first `PostgresErasureStore` and the first
+`PostgresDataSubjectStore` built in a process register every pair at zero.
 
 ### 2.15 Credential vault (owned by `baukit-credential-vault`)
 
@@ -209,8 +210,8 @@ never labels or `info` fields. `baukit_erasure::describe_metrics` and
 Every `CredentialCipher` operation counts once and runs in a `credential_vault {op}` span. A
 failed operation logs at `warn` with `op` and `outcome`; a successful one logs at `debug`.
 Scope ids, field names and values are never labels or fields.
-`baukit_credential_vault::describe_metrics` registers every operation with the four cipher
-outcomes at zero.
+The first `CredentialCipher::parse` in a process registers every operation with the four
+cipher outcomes at zero.
 
 ### 2.16 Readiness (owned by `baukit-ops`)
 

@@ -59,6 +59,7 @@ impl CredentialCipher {
     /// version, a duplicate version, invalid base64, or a key that is not 32 bytes or that
     /// AES-256-GCM rejects.
     pub fn parse(value: &str) -> Result<Self, CredentialVaultError> {
+        crate::metrics::describe_once();
         let mut keys = BTreeMap::new();
         for entry in value
             .split(',')

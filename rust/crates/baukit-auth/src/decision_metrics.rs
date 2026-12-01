@@ -35,7 +35,7 @@ impl AuthRejection {
 }
 
 /// Registers every decision series at zero.
-pub fn describe() {
+pub(crate) fn describe() {
     metrics::describe_counter!(
         AUTH_DECISIONS_TOTAL,
         "Bearer authentication decisions by outcome and reason"
@@ -59,6 +59,12 @@ pub(crate) fn record(result: &Result<Principal, AuthRejection>) {
     if result.is_err() {
         tracing::info!(reason, "bearer authentication denied");
     }
+}
+
+/// Runs [`describe`] once per process.
+pub(crate) fn describe_once() {
+    static DESCRIBED: std::sync::Once = std::sync::Once::new();
+    DESCRIBED.call_once(describe);
 }
 
 #[cfg(test)]
