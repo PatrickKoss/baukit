@@ -51,6 +51,16 @@ pub const CATALOG_METRICS: &[&str] = &[
     "suite_events_ingested_total",
     "suite_emission_skipped_total",
     "suite_cleanup_failures_total",
+    "mcp_tool_calls_total",
+    "mcp_tool_duration_seconds",
+    "sync_pull_rows_total",
+    "sync_push_mutations_total",
+    "sync_conflicts_total",
+    "auth_decisions_total",
+    "erasure_steps_total",
+    "data_subject_requests_total",
+    "credential_vault_operations_total",
+    "readiness_check_status",
 ];
 
 /// `HISTOGRAM_METRICS` in check-metric-names.py.
@@ -61,6 +71,7 @@ pub const CATALOG_HISTOGRAMS: &[&str] = &[
     "db_pool_acquire_duration_seconds",
     "worker_job_duration_seconds",
     "egress_request_duration_seconds",
+    "mcp_tool_duration_seconds",
 ];
 
 pub const PROMETHEUS_BUILTINS: &[&str] = &["up"];
