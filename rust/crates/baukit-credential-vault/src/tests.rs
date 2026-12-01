@@ -311,3 +311,73 @@ fn cipher_debug_hides_key_material() {
     assert!(rendered.contains("active_version: 5"));
     assert!(!rendered.contains(&encoded_key(8)));
 }
+
+fn operation_count(
+    snapshot: &[(
+        metrics_util::CompositeKey,
+        Option<metrics::Unit>,
+        Option<metrics::SharedString>,
+        metrics_util::debugging::DebugValue,
+    )],
+    op: &str,
+    outcome: &str,
+) -> Option<u64> {
+    snapshot.iter().find_map(|(key, _, _, value)| {
+        let labels: Vec<(String, String)> = key
+            .key()
+            .labels()
+            .map(|label| (label.key().to_owned(), label.value().to_owned()))
+            .collect();
+        let wanted = vec![
+            ("op".to_owned(), op.to_owned()),
+            ("outcome".to_owned(), outcome.to_owned()),
+        ];
+        match value {
+            &metrics_util::debugging::DebugValue::Counter(count)
+                if key.key().name() == crate::CREDENTIAL_VAULT_OPERATIONS_TOTAL
+                    && labels == wanted =>
+            {
+                Some(count)
+            }
+            _ => None,
+        }
+    })
+}
+
+#[test]
+fn operations_count_by_op_and_outcome_without_values() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let cipher = single_key_cipher(1, 7);
+    let other = single_key_cipher(1, 9);
+    metrics::with_local_recorder(&recorder, || {
+        crate::describe_metrics();
+        let scope_id = Uuid::now_v7();
+        let encrypted = cipher.encrypt(scope_id, &secrets()).expect("encrypt");
+        cipher.decrypt(&encrypted).expect("decrypt");
+        assert!(other.decrypt(&encrypted).is_err());
+        let sealed = cipher.seal_record(scope_id, &secrets()).expect("seal");
+        cipher.open_record(&sealed).expect("open");
+        assert!(
+            cipher
+                .seal_record(scope_id, &CredentialSecrets::new())
+                .is_err()
+        );
+    });
+    let snapshot = snapshotter.snapshot().into_vec();
+    assert_eq!(operation_count(&snapshot, "encrypt", "success"), Some(1));
+    assert_eq!(operation_count(&snapshot, "decrypt", "success"), Some(1));
+    assert_eq!(
+        operation_count(&snapshot, "decrypt", "decryption_failed"),
+        Some(1)
+    );
+    assert_eq!(operation_count(&snapshot, "seal", "success"), Some(1));
+    assert_eq!(
+        operation_count(&snapshot, "seal", "invalid_configuration"),
+        Some(1)
+    );
+    assert_eq!(operation_count(&snapshot, "open", "success"), Some(1));
+    assert_eq!(operation_count(&snapshot, "open", "not_found"), Some(0));
+    let rendered = format!("{snapshot:?}");
+    assert!(!rendered.contains("test-only"), "{rendered}");
+}

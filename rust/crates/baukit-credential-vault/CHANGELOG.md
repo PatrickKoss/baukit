@@ -4,6 +4,8 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+- Add `credential_vault_operations_total{op,outcome}` and a span per cipher operation. `describe_metrics` registers the series at zero.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01
