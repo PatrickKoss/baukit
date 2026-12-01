@@ -61,8 +61,20 @@ export function resolveApiEnvironment(
 /** Supplies an access token for each logical request. Token lifecycle and caching stay product-owned. */
 export type TokenProvider = () => Promise<string | null>;
 
-/** Supplies a W3C `traceparent` value. No tracing provider is installed by this package. */
-export type TraceparentProvider = (request: Request) => string | null | Promise<string | null>;
+/** What the runtime knows about a request when it asks for a `traceparent`. */
+export interface TraceparentContext {
+  /** The `x-request-id` the runtime sends with this attempt. */
+  readonly requestId: string;
+}
+
+/**
+ * Supplies a W3C `traceparent` value. No tracing provider is installed by this package;
+ * `@baukit/telemetry-web` and `@baukit/telemetry-native` provide one.
+ */
+export type TraceparentProvider = (
+  request: Request,
+  context: TraceparentContext,
+) => string | null | Promise<string | null>;
 
 /**
  * HTTP methods that may be opted into automatic retries.

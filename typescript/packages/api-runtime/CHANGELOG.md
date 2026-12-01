@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `traceparentProvider` receives a second argument, `{ requestId }`, with the `x-request-id` the runtime
+  sends. `@baukit/telemetry-web` uses it to report a failed call under the trace id it carried.
+
 ## 0.36.0
 
 ### Minor Changes
