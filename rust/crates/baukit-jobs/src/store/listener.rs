@@ -4,6 +4,7 @@ use baukit_resilience::{Backoff, SplitMixJitter};
 use baukit_runtime::ShutdownToken;
 use sqlx::{PgPool, postgres::PgListener};
 use tokio::task::JoinHandle;
+use tracing::Instrument as _;
 
 use crate::JobWakeup;
 
@@ -27,12 +28,15 @@ pub fn spawn_enqueue_listener(
     wakeup: JobWakeup,
     shutdown: ShutdownToken,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        tokio::select! {
-            () = shutdown.cancelled() => {}
-            () = listen_forever(&pool, &wakeup) => {}
+    tokio::spawn(
+        async move {
+            tokio::select! {
+                () = shutdown.cancelled() => {}
+                () = listen_forever(&pool, &wakeup) => {}
+            }
         }
-    })
+        .in_current_span(),
+    )
 }
 
 async fn listen_forever(pool: &PgPool, wakeup: &JobWakeup) {

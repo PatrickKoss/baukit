@@ -46,6 +46,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> PostgresSuiteErasure<O, E> {
     }
 }
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresSuiteErasure<O, E> {
+    #[tracing::instrument(skip_all, err)]
     async fn erase(&self, connection: &mut PgConnection, subject: &str) -> Result<(), sqlx::Error> {
         if let Some(owner) = self
             .owners
@@ -66,6 +67,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> SuiteErasureLinks
     for PostgresSuiteErasure<O, E>
 {
+    #[tracing::instrument(skip_all, err)]
     async fn links_for_erasure(&self, subject: &str) -> Result<Vec<SuiteLink>, SuiteStoreError> {
         match self.owners.owner(subject).await.map_err(super::storage)? {
             Some(owner) => self

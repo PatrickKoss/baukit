@@ -24,6 +24,7 @@ baukit-auth.workspace = true
 baukit-config.workspace = true
 baukit-http.workspace = true
 baukit-resilience = { workspace = true, features = ["startup"] }
+baukit-telemetry.workspace = true
 metrics.workspace = true
 redis.workspace = true
 thiserror.workspace = true
