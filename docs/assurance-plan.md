@@ -487,7 +487,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] OB-1 trace context across jobs, events, suite and egress
 - [x] CP-3 release SBOM and VEX
 - [x] CP-5 `SECURITY.md`, `security.txt`, incident runbook
-- [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
+- [x] release 0.35.0: full gate, PR #49, hosted CI, tag; npm and GitHub release published, crates.io failed
+- [ ] release 0.35.1: crates.io publish fix (consumer-recipe manifest), full gate, PR, tag, publish
 
 ### 0.36.0
 
@@ -659,6 +660,14 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   entry, and jobs and ops ask for `tokio-metrics`. MSRV, clippy (default and all features) and 513
   tests in the touched crates pass. `cargo tree -e features` shows the same enabled features before
   and after, with and without `--all-features`, so the other lanes did not need a rerun.
+- Hosted CI on 43c1be94 failed four Generated fixture jobs in mise setup: the ast-grep 0.51.1 and
+  ruff 0.17.4 downloads did not match the lockfile checksums. The upstream assets match the lockfile,
+  so the runners got bad bytes; a rerun of the failed jobs passed. PR #49 merged as cb7a90c3, tag
+  v0.35.0 pushed. The release run published npm and the GitHub release, but `cargo package
+  --workspace` refused `baukit-trace/consumer-recipe`, whose `baukit-trace` dependency was path-only,
+  so no crate reached crates.io. The recipe now inherits a new `baukit-trace` workspace entry, and
+  `check-version-coherence.py` fails any `baukit-*` normal or build dependency without a version.
+  0.35.1 carries the fix; crates.io skips 0.35.0.
 
 ## Sources
 
