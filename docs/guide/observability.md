@@ -76,8 +76,11 @@ limiter, with the `log-level` feature of `baukit-ops` on.
 histograms. Pass `telemetry.exemplars().clone()` to `OpsRouter::with_exemplars`, and a scrape
 with `Accept: application/openmetrics-text` gets lines such as
 `http_request_duration_seconds_bucket{...,le="0.25"} 4 # {trace_id="4bf9..."} 0.2 1764600000.123`.
-Prometheus stores them only with `--enable-feature=exemplar-storage`, and Grafana shows them on a
-panel once the Prometheus datasource has an exemplar link to the trace datasource.
+Prometheus 3 asks for OpenMetrics first, so every scrape of a template service goes through this
+conversion. Prometheus stores the exemplars only with `--enable-feature=exemplar-storage`, and
+Grafana shows them on a panel once the Prometheus datasource has an exemplar link to the trace
+datasource. The local platform sets both. The worker's operations listener serves the same
+exemplars for `worker_job_duration_seconds` and mounts the same log-level route.
 
 For logs, both packs can provision a Loki datasource whose `trace_id` field links to the trace
 datasource: set `traceLinks.enabled=true` and `traceLinks.loki.url`, and change
