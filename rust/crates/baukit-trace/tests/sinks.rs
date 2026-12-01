@@ -153,3 +153,69 @@ async fn selected_sink_writes_files_only_when_a_directory_is_given() {
         SelectedTraceSink::Noop(_)
     ));
 }
+
+#[tokio::test]
+async fn shared_seq_is_written_as_given_and_local_events_repeat_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink = NdjsonFileSink::new(dir.path(), run(3).unwrap());
+    sink.emit(TraceRecord::new("JobLease", "w1", "Start")).await;
+    sink.emit_with_seq(TraceRecord::new("JobLease", "w1", "Claim"), 41)
+        .await;
+    sink.emit(TraceRecord::new("JobLease", "w1", "Note")).await;
+    sink.emit_with_seq(TraceRecord::new("JobLease", "w1", "Complete"), 57)
+        .await;
+    sink.finish().await.unwrap();
+    let lines = read_lines(&dir.path().join("JobLease/lease_claims-3.ndjson")).unwrap();
+    let seq_clock: Vec<(u64, u64)> = lines
+        .iter()
+        .map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            (
+                value["seq"].as_u64().unwrap(),
+                value["clock"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(seq_clock, vec![(1, 1), (41, 2), (41, 3), (57, 4)]);
+}
+
+#[tokio::test]
+async fn shared_seq_of_zero_fails_the_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink = NdjsonFileSink::new(dir.path(), run(4).unwrap());
+    sink.emit_with_seq(TraceRecord::new("JobLease", "w1", "Claim"), 0)
+        .await;
+    assert!(matches!(
+        sink.finish().await,
+        Err(TraceError::OutOfRange { field: "seq", .. })
+    ));
+}
+
+#[tokio::test]
+async fn send_clock_ticks_and_the_receiver_moves_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let sender = NdjsonFileSink::new(dir.path(), run(5).unwrap());
+    let receiver = NdjsonFileSink::new(dir.path(), run(6).unwrap());
+    sender
+        .emit(TraceRecord::new("JobLease", "api", "Enqueue"))
+        .await;
+    let sent = sender.send_clock().await;
+    assert_eq!(sent, 2);
+    receiver.observe_clock(sent).await;
+    receiver
+        .emit(TraceRecord::new("JobLease", "w1", "Claim"))
+        .await;
+    receiver.finish().await.unwrap();
+    let lines = read_lines(&dir.path().join("JobLease/lease_claims-6.ndjson")).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(value["clock"].as_u64(), Some(4));
+}
+
+#[tokio::test]
+async fn noop_sink_sends_clock_zero() {
+    assert_eq!(NoopTraceSink.send_clock().await, 0);
+    NoopTraceSink
+        .emit_with_seq(TraceRecord::new("JobLease", "w1", "Claim"), 9)
+        .await;
+    assert!(NoopTraceSink.finish().await.is_ok());
+}

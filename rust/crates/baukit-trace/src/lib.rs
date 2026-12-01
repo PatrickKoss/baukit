@@ -11,6 +11,7 @@ mod error;
 mod macros;
 mod record;
 mod sink;
+mod tracestate;
 mod value;
 
 pub use clock::{LamportClock, SeqCounter};
@@ -19,5 +20,8 @@ pub use error::TraceError;
 pub use record::TraceRecord;
 pub use sink::{
     NdjsonFileSink, NoopTraceSink, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink,
+};
+pub use tracestate::{
+    TRACESTATE_KEY, clock_of as tracestate_clock, with_clock as tracestate_with_clock,
 };
 pub use value::{TraceMap, TraceValue};
