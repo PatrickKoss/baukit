@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- CVE-2026-85393, a node-forge signature forgery that OSV widened on 2026-12-01, joins the image findings of `posthog/posthog:release-1.43.1`. The image bundles node-forge 1.4.0 or older, and no newer PostHog release exists.
 - The Loki gateway and the e2e echo image move to the nginx-unprivileged 1.31.10-alpine rebuild (`sha256:2f67b750…`), which drops the six libxml2 findings. The echo Dockerfile runs `apk upgrade --no-cache libssl3 libcrypto3` as root, so it ships OpenSSL 3.5.9-r2. CVE-2026-124709, the Alpine OpenSSL QUIC stream memory leak fixed in 3.5.9-r2, joins the image findings of the fourteen pulled images it hits (bats, curl, hcloud CCM and CSI, the Loki gateway, Traefik, the four Flux controllers, kured, python, k8s-sidecar and rustfs): no upstream image ships the fix as of 2026-12-01, including Flux 2.10.1, Traefik v3.8.0, hcloud-csi-driver v2.24.3 and rustfs 1.0.7. The new entries expire on 2026-12-31.
 
 ## [0.36.0] - 2026-12-01

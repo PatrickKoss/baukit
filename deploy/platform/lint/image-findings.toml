@@ -361,7 +361,7 @@ ids = [
 
 [images."posthog/posthog:release-1.43.1@sha256:36c2712b569ca5693d88117a20a588cc03f52f4e5962967f7c6781ed29e5ec84"]
 expires = 2027-01-16
-reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). CVE-2026-137199 is in the bundled Node.js cross-spawn 7.0.3, fixed in 7.1.0; as of 2026-12-01 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. Follow-up RF29."
+reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). CVE-2026-137199 is in the bundled Node.js cross-spawn 7.0.3, fixed in 7.1.0; as of 2026-12-01 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. Follow-up RF29. CVE-2026-85393 is in the bundled node-forge, fixed after 1.4.0; OSV widened the record on 2026-12-01 and release-1.43.1 still ships the old node-forge, so no fixed image exists."
 ids = [
   "CVE-2015-20107",
   "CVE-2020-10735",
@@ -1858,6 +1858,7 @@ ids = [
   "CVE-2026-78667",
   "CVE-2026-78669",
   "CVE-2026-84375",
+  "CVE-2026-85393",
   "CVE-2026-87018",
   "CVE-2026-92934",
   "CVE-2026-92942",
