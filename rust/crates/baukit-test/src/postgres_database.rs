@@ -17,6 +17,7 @@ const MAX_IDENTIFIER_BYTES: usize = 63;
 const DATABASE_NAME_PREFIX: &str = "baukit_test_";
 const READINESS_TIMEOUT: Duration = Duration::from_secs(60);
 const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 const DROP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Login role the application connects as in tests.
@@ -440,15 +441,30 @@ async fn grant_app_role(
 }
 
 async fn connect_when_ready(url: &str) -> Result<PgConnection, PostgresTestError> {
-    let deadline = Instant::now() + READINESS_TIMEOUT;
+    connect_within(url, READINESS_TIMEOUT, CONNECT_ATTEMPT_TIMEOUT).await
+}
+
+/// `attempt` bounds each try: a peer that accepts TCP but never answers the startup message would
+/// otherwise stall `PgConnection::connect` past any `readiness` deadline.
+async fn connect_within(
+    url: &str,
+    readiness: Duration,
+    attempt: Duration,
+) -> Result<PgConnection, PostgresTestError> {
+    let deadline = Instant::now() + readiness;
     loop {
-        match PgConnection::connect(url).await {
-            Ok(connection) => return Ok(connection),
-            Err(error) if Instant::now() >= deadline => {
-                return Err(PostgresTestError::Connect(error));
-            }
-            Err(_) => tokio::time::sleep(READINESS_POLL_INTERVAL).await,
+        let error = match tokio::time::timeout(attempt, PgConnection::connect(url)).await {
+            Ok(Ok(connection)) => return Ok(connection),
+            Ok(Err(error)) => error,
+            Err(_) => sqlx::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("no PostgreSQL handshake within {attempt:?}"),
+            )),
+        };
+        if Instant::now() >= deadline {
+            return Err(PostgresTestError::Connect(error));
         }
+        tokio::time::sleep(READINESS_POLL_INTERVAL).await;
     }
 }
 
@@ -490,6 +506,37 @@ fn with_credentials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_peer_that_never_answers_the_handshake_fails_at_the_readiness_deadline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!(
+            "postgres://postgres:postgres@{}/postgres",
+            listener.local_addr()?
+        );
+        let silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        let started = Instant::now();
+        let result =
+            connect_within(&url, Duration::from_millis(500), Duration::from_millis(100)).await;
+        silent.abort();
+        assert!(
+            matches!(
+                &result,
+                Err(PostgresTestError::Connect(sqlx::Error::Io(error)))
+                    if error.kind() == std::io::ErrorKind::TimedOut
+            ),
+            "expected a handshake timeout, got {:?}",
+            result.err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        Ok(())
+    }
 
     #[test]
     fn accepts_plain_role_names_and_url_safe_passwords() {
