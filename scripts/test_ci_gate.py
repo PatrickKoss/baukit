@@ -13,7 +13,7 @@ FIXTURE_SCRIPT = ROOT / "scripts/generated-fixture-gate.sh"
 GATE_PY = ROOT / "templates/common/__strict__/scripts/gate.py"
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 # Deploy tool steps that run in a CI job of their own, named after the step.
-OWN_DEPLOY_JOBS = ("platform-e2e", "kyverno-policies")
+OWN_DEPLOY_JOBS = ("platform-e2e", "kyverno-policies", "cli-policy-tests")
 
 
 def load_gate():

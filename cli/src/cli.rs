@@ -40,6 +40,28 @@ pub enum Commands {
     },
     /// Enforce the shared baukit rules; exits 1 on findings, 2 on usage or config errors.
     Check(CheckCommand),
+    /// Run the Kyverno policies offline over the product's deploy renders.
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PolicyCommand {
+    /// Render baukit-app with deploy/values.yaml and each deploy/gitops overlay, then run the
+    /// cluster policies and the bundle checks; exits 1 on findings, 2 on setup errors.
+    Check(PolicyCheckCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct PolicyCheckCommand {
+    /// Product root.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
+    /// Baukit checkout whose deploy/chart/baukit-app renders the product. Default: `$BAUKIT_ROOT`.
+    #[arg(long)]
+    pub baukit_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

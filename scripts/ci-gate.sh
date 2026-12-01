@@ -43,6 +43,7 @@ rust-msrv rust suite-features selected -
 examples-test rust rust-msrv selected -
 cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
+cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
@@ -308,7 +309,11 @@ step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 }
 step_cli_tests() {
-  cargo test --manifest-path cli/Cargo.toml -- --include-ignored --test-threads "$workers"
+  cargo test --manifest-path cli/Cargo.toml -- --include-ignored --skip policy_check_ --test-threads "$workers"
+}
+step_cli_policy_tests() {
+  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno
+  cargo test --manifest-path cli/Cargo.toml --test policy_check -- --include-ignored --test-threads "$workers"
 }
 step_cli_check() {
   cargo check --manifest-path cli/Cargo.toml --all-targets

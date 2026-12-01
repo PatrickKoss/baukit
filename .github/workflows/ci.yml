@@ -421,6 +421,26 @@ jobs:
       - run: scripts/ci-gate.sh --step cli-check
       - run: scripts/ci-gate.sh --step baukit-check
 
+  cli-policy-tests:
+    name: Baukit policy check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: cli -> target
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh
+      - run: scripts/ci-gate.sh --step cli-policy-tests
+
   fuzz:
     name: Fuzz targets (60 s each)
     runs-on: ubuntu-latest

@@ -151,6 +151,7 @@ secret-scan fast - always -
 osv fast - always -
 {% if context.backend %}cargo-deny fast - always -
 deploy-values fast - selected -
+policy-check fast - selected -
 {% endif %}python-lint fast - always -
 shell-lint fast - always -
 metric-names fast - always -
@@ -252,6 +253,17 @@ step_deploy_values() {
   BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize
   PATH="$deploy_tools/bin:$PATH" deploy_values_python "$baukit_root/scripts/check-deploy-values.py" \
     . "$baukit_root/deploy/chart/baukit-app"
+}
+
+step_policy_check() {
+  if [ ! -f deploy/values.yaml ]; then
+    echo "quality gate: no deploy/values.yaml; policy check skipped"
+    return
+  fi
+  use_baukit_root
+  deploy_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
+  BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
+  PATH="$deploy_tools/bin:$PATH" run_baukit_cli policy check --root . --baukit-root "$baukit_root"
 }
 
 deploy_values_python() {

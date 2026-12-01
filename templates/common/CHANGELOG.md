@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict and context.backend %}- The strict gate has a `policy-check` step. It runs the new `baukit policy check`, which renders the baukit-app chart with `deploy/values.yaml` and each `deploy/gitops` overlay and runs the Baukit Kyverno policies plus the bundle checks offline: a PodDisruptionBudget for every replicated workload, an allow NetworkPolicy for every workload, and Service and HPA selectors that match a workload. It installs the kyverno version Baukit pins next to helm and kustomize. Copy `step_policy_check`, its `policy-check fast - selected -` step line and `docs/quality-gate.md` from the template, run `baukit check template-files --update`, and add `"policy-check"` to the `"deploy/**"` entry in `[quality.affected]`. A product with its own `list_steps` adds the step line there.
+{% endif %}
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

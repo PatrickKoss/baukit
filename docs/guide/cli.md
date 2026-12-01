@@ -33,9 +33,10 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate gitops` | Adds the GitOps overlays and release workflows a product is missing. |
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
+| `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders. |
 
-`new`, `doctor` and `generate` exit 0 on success and 1 on any error. `check` has its own exit
-codes, listed below.
+`new`, `doctor` and `generate` exit 0 on success and 1 on any error. `check` and `policy check`
+have their own exit codes, listed below.
 
 ## `baukit new`
 
@@ -238,6 +239,41 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
 - `baukit check template-files --update` rewrites the hashes after a deliberate upgrade, drops
   rows whose file is gone, and adds rows for template-owned files the product holds unchanged.
   A diverged template-owned file prints `template-owned but diverged, not tracked`.
+
+## `baukit policy check`
+
+```sh
+baukit policy check [--root DIR] [--baukit-root DIR]
+```
+
+It renders the `baukit-app` chart from `--baukit-root` (default `$BAUKIT_ROOT`) once with the
+product's `deploy/values.yaml` and once per overlay under `deploy/gitops/`, using the values of the
+overlay's `baukit-app` HelmRelease after `kustomize build`. `base` and kustomize Components are not
+overlays. Each render then goes through one `kyverno apply` with two policy sets the CLI embeds:
+
+- the cluster policies from `deploy/platform/kyverno-policies/policies/`, except the ones that read
+  cluster state no render has (the registry allowlist ConfigMap and image signatures). Admission
+  still runs those, and the first output line names them.
+- the bundle checks from `deploy/platform/lint/ci-policies/bundle/`: a PodDisruptionBudget for
+  every Deployment or StatefulSet with more than one replica or an HPA with `maxReplicas` above 1,
+  a NetworkPolicy with an ingress or egress rule for every workload, and Service and HPA selectors
+  that hit a workload in the render.
+
+The render lands in a namespace labelled like a production tenant (`components/tenant` plus
+`baukit.dev/environment: production`), image tags get a placeholder digest as a release would pin
+one, and custom kinds such as a Flagger `Canary` get a schemaless CRD so kyverno parses them.
+`helm`, `kustomize` and `kyverno` come from `PATH`; install the pinned versions with
+`scripts/install-deploy-tools.sh --only helm,kustomize,kyverno`. The strict gate's `policy-check`
+step does that and runs the command from the same Baukit checkout as `baukit-check`.
+
+It prints `FAIL`, `AUDIT` or `ERROR` lines as `profile: policy: Kind/namespace/name: message`,
+then one summary line per render. A product without `deploy/values.yaml` is skipped.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | No `FAIL` or `ERROR` line. `AUDIT` lines, from policies the cluster only reports, do not fail. |
+| 1 | A policy that denies at admission, or a bundle check, failed or errored. |
+| 2 | Setup error: no baukit checkout, a render that helm or kustomize rejects, or kyverno without a report. |
 
 ## Reference
 

@@ -19,6 +19,7 @@ pub const fn default_android_emulators() -> u8 {
     DEFAULT_ANDROID_EMULATORS
 }
 const DEPLOY_VALUES_STEP: &str = "deploy-values";
+const POLICY_CHECK_STEP: &str = "policy-check";
 const STRICT_GATE_TEMPLATE: &str = "templates/common/__strict__/scripts/quality-gate.sh";
 const DEPLOY_VALUES_PROBE: &str = "deploy/gitops/base/helmrelease.yaml";
 const FNV_OFFSET: u32 = 0x811c_9dc5;
@@ -155,7 +156,7 @@ pub fn default_affected(capabilities: &Capabilities) -> BTreeMap<String, Vec<Str
         add("backend/crates/**", &["backend", "fuzz", "images"]);
         add("backend/Cargo.toml", &["backend", "fuzz", "images"]);
         add("backend/Dockerfile", &["images"]);
-        add("deploy/**", &[DEPLOY_VALUES_STEP]);
+        add("deploy/**", &[DEPLOY_VALUES_STEP, POLICY_CHECK_STEP]);
     }
     if capabilities.components.web() {
         add("web/src/**", &["web"]);
@@ -338,6 +339,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             "rust-doctests",
             "cargo-deny",
             DEPLOY_VALUES_STEP,
+            POLICY_CHECK_STEP,
             "fuzz",
             "images",
         ]);
@@ -674,7 +676,7 @@ mod tests {
             backend_only["backend/crates/**"],
             ["backend", "fuzz", "images"]
         );
-        assert_eq!(backend_only["deploy/**"], ["deploy-values"]);
+        assert_eq!(backend_only["deploy/**"], ["deploy-values", "policy-check"]);
         assert!(!backend_only.contains_key("web/src/**"));
         assert!(!default_affected(&capabilities(false, true, false)).contains_key("deploy/**"));
         let all = default_affected(&capabilities(true, true, true));
@@ -952,9 +954,9 @@ mod tests {
         let steps = template_steps(template, &clerk).expect("renders");
         assert!(steps.contains("expo-doctor") && steps.contains("mobile-bundle"));
         assert!(!steps.contains("rust-clippy") && !steps.contains("web-build"));
-        assert!(!steps.contains("deploy-values"));
+        assert!(!steps.contains("deploy-values") && !steps.contains("policy-check"));
         let backend = template_steps(template, &capabilities(true, false, false)).expect("renders");
-        assert!(backend.contains("deploy-values"));
+        assert!(backend.contains("deploy-values") && backend.contains("policy-check"));
         clerk.auth = Some(AuthProvider::Oidc);
         let steps = template_steps(template, &clerk).expect("renders");
         assert!(!steps.contains("mobile-bundle"));
