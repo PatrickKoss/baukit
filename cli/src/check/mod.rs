@@ -5,6 +5,7 @@ mod bulk_gitleaks;
 mod bulk_golangci;
 mod bulk_ruff;
 mod comments;
+mod compliance;
 mod config;
 mod file_size;
 mod fuzz_lockfile;
@@ -121,6 +122,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(fuzz_lockfile::FuzzLockfile),
         Box::new(security::Security),
         Box::new(security_txt::SecurityTxt),
+        Box::new(compliance::Compliance),
     ]
 }
 

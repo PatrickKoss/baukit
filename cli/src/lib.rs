@@ -1,5 +1,6 @@
 pub mod check;
 pub mod cli;
+pub mod compliance;
 mod components;
 mod dockerfile;
 mod doctor;

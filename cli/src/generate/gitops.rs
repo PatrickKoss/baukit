@@ -20,6 +20,7 @@ const GITOPS_FILES: &[&str] = &[
     "scripts/gitops-git.sh",
     "scripts/gitops-pins.py",
     "scripts/generate-vex.py",
+    "scripts/generate-provenance.py",
     "scripts/gitops-pins.test.py",
     "scripts/release-dry-run.test.py",
     "scripts/docker.sh",
