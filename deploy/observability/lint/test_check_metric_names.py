@@ -78,6 +78,7 @@ class ProductObservability:
             str(self.allowlist),
             "--runbooks",
             str(self.runbooks),
+            "--require-used",
             *extra,
         )
 
@@ -101,12 +102,15 @@ class BaukitInvocationTests(unittest.TestCase):
             "--allowlist",
             str(platform / "metrics.txt"),
             "--no-catalog",
+            "--runbooks",
+            str(linter.ROOT / "docs" / "runbooks" / "platform"),
+            "--require-used",
         )
 
         self.assertEqual(status, 0, stderr)
 
     def test_every_baukit_alert_names_a_runbook_file(self) -> None:
-        for root, runbooks in linter.DEFAULT_RUNBOOKS.items():
+        for root, runbooks in linter.BAUKIT_RUNBOOKS.items():
             paths = linter.rule_paths(
                 root, (), linter.RULE_DIRECTORIES + linter.RUNBOOK_ONLY_DIRECTORIES
             )
@@ -304,13 +308,17 @@ class ProductInvocationTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("must be RUNBOOK_BASE_URL/<slug> or a path in the repository", stderr)
 
-    def test_a_runbook_token_needs_a_runbook_directory(self) -> None:
+    def test_runbooks_are_checked_only_with_a_runbook_directory(self) -> None:
         self.product.write_alert("up == 0")
 
         status, _, stderr = run("--observability-root", str(self.product.root))
+        self.assertEqual(status, 0, stderr)
 
+        status, _, stderr = run(
+            "--observability-root", str(self.product.root), "--runbooks", str(self.product.root)
+        )
         self.assertEqual(status, 1)
-        self.assertIn("pass --runbooks", stderr)
+        self.assertIn("'RUNBOOK_BASE_URL/product-stalled' does not resolve to a file", stderr)
 
     def test_checks_runbooks_and_metrics_in_the_product_rules_directory(self) -> None:
         self.product.write_allowlist("")
@@ -353,6 +361,18 @@ class ProductInvocationTests(unittest.TestCase):
         )
         self.assertNotIn("'shop_orders_total' is not used", stderr)
         self.assertNotIn("'shop_checkout_duration_seconds' is not used", stderr)
+
+    def test_unused_product_metrics_pass_without_require_used(self) -> None:
+        self.product.write_allowlist("shop_refunds_total\n")
+
+        status, _, stderr = run(
+            "--observability-root",
+            str(self.product.root),
+            "--allowlist",
+            str(self.product.allowlist),
+        )
+
+        self.assertEqual(status, 0, stderr)
 
     def test_rejects_a_missing_observability_root(self) -> None:
         status, _, stderr = run("--observability-root", str(self.product.root / "missing"))

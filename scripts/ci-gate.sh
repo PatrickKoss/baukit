@@ -116,9 +116,10 @@ step_python_lint() {
 }
 step_shell_lint() { tracked_sources '*.sh' | xargs -0 shellcheck; }
 step_metric_names() {
-  python3 deploy/observability/lint/check-metric-names.py
+  python3 deploy/observability/lint/check-metric-names.py --runbooks docs/runbooks/app
   python3 deploy/observability/lint/check-metric-names.py --observability-root deploy/observability-platform \
-    --allowlist deploy/observability-platform/metrics.txt --no-catalog
+    --allowlist deploy/observability-platform/metrics.txt --no-catalog \
+    --runbooks docs/runbooks/platform --require-used
   python3 deploy/observability/lint/check-dashboards.py deploy/observability/dashboards \
     deploy/observability-platform/dashboards
 }

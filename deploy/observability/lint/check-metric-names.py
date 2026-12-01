@@ -13,8 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 OBSERVABILITY = ROOT / "deploy" / "observability"
-# Baukit's own packs and the runbook directory each one's RUNBOOK_BASE_URL points at.
-DEFAULT_RUNBOOKS = {
+# Baukit's own packs and the --runbooks directory the gate passes for each.
+BAUKIT_RUNBOOKS = {
     OBSERVABILITY: ROOT / "docs" / "runbooks" / "app",
     ROOT / "deploy" / "observability-platform": ROOT / "docs" / "runbooks" / "platform",
 }
@@ -307,7 +307,7 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
         type=Path,
         metavar="DIR",
         help="directory holding <slug>.md for each 'runbook_url: RUNBOOK_BASE_URL/<slug>' "
-        "(default: docs/runbooks/app or docs/runbooks/platform for Baukit's own packs)",
+        "and require a runbook_url that resolves to a file on every alert (OB-L11)",
     )
     parser.add_argument(
         "--repo-root",
@@ -316,6 +316,11 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
         metavar="DIR",
         help="directory that a relative runbook_url path resolves against "
         "(default: the working directory)",
+    )
+    parser.add_argument(
+        "--require-used",
+        action="store_true",
+        help="fail an allowlist metric that no dashboard or rule uses (OB-L11)",
     )
     return parser.parse_args(list(argv))
 
@@ -492,12 +497,6 @@ def load_product_metrics(allowlist: Path | None) -> tuple[set[str], set[str]]:
     return read_allowlist(allowlist)
 
 
-def runbooks_directory(arguments: argparse.Namespace) -> Path | None:
-    if arguments.runbooks is not None:
-        return arguments.runbooks
-    return DEFAULT_RUNBOOKS.get(arguments.observability_root.resolve())
-
-
 def main(argv: Sequence[str] = ()) -> int:
     arguments = parse_arguments(argv)
     observability = arguments.observability_root
@@ -525,8 +524,9 @@ def main(argv: Sequence[str] = ()) -> int:
     runbook_documents = rule_documents + read_rule_documents(
         rule_paths(observability, (), RUNBOOK_ONLY_DIRECTORIES), problems
     )
-    lint_runbooks(runbook_documents, runbooks_directory(arguments), arguments.repo_root, problems)
-    if arguments.allowlist is not None:
+    if arguments.runbooks is not None:
+        lint_runbooks(runbook_documents, arguments.runbooks, arguments.repo_root, problems)
+    if arguments.require_used and arguments.allowlist is not None:
         lint_unused_product_metrics(
             product_metrics,
             referenced_metrics(dashboard_paths, rule_documents),
