@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking: `priorityClassName` defaults to `tenant-standard` and `allowedPriorityClasses` to `[tenant-standard]`. The platform's `cluster-baseline` creates the class, and `require-priorityclass-production` denies a production tenant pod without it. A cluster without the class rejects the pods; set `priorityClassName: ""` there.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

@@ -43,8 +43,10 @@ revisionHistoryLimit: 3
 
 # Set on every pod. It must appear in allowedPriorityClasses, so a typo or a
 # platform class fails the render instead of admission.
-priorityClassName: ""
-allowedPriorityClasses: []
+# tenant-standard comes with the platform's cluster-baseline; production tenants
+# deny pods without it.
+priorityClassName: tenant-standard
+allowedPriorityClasses: [tenant-standard]
 
 # The emptyDir mounted at /tmp in every chart container that needs one.
 tmpVolume:

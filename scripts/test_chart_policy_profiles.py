@@ -327,10 +327,11 @@ class ProfilesTest(unittest.TestCase):
                     self.assertEqual(constraint["whenUnsatisfiable"], "DoNotSchedule")
 
     def test_every_pod_gets_the_allowed_priority_class(self) -> None:
-        for doc in render(PROFILES["all-options"]):
-            if doc["kind"] in WORKLOADS:
-                with self.subTest(workload=name(doc)):
-                    self.assertEqual(pod_spec(doc)["priorityClassName"], "tenant-standard")
+        for profile in ("default", "all-options"):
+            for doc in render(PROFILES[profile]):
+                if doc["kind"] in WORKLOADS:
+                    with self.subTest(profile=profile, workload=name(doc)):
+                        self.assertEqual(pod_spec(doc)["priorityClassName"], "tenant-standard")
 
 
 class CheckerBitesTest(unittest.TestCase):
