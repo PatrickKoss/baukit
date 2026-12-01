@@ -11,7 +11,8 @@ metadata:
       Product images under ghcr.io/patrickkoss must be referenced by digest and carry a cosign
       signature made with the product signing key. The overlay supplies the public key in
       ConfigMap kyverno/baukit-image-signing-key and the registry pull credential in
-      Secret kyverno/baukit-image-verify-registry (plan D6).
+      Secret kyverno/baukit-image-verify-registry (plan D6). Each image also needs an in-toto SLSA
+      provenance v1 attestation signed with the same key (plan CP-6, KY-S9).
 spec:
   validationActions:
     - Deny
@@ -54,6 +55,10 @@ spec:
         # Signatures skip the public Rekor log so private image digests stay private.
         ctlog:
           insecureIgnoreTlog: true
+  attestations:
+    - name: provenance
+      intoto:
+        type: https://slsa.dev/provenance/v1
   validations:
     - expression: >-
         (images.containers + images.?initContainers.orValue([]))
@@ -62,3 +67,11 @@ spec:
         Product images must be pinned as repository:tag@sha256:<digest> and signed with the product
         cosign key. Release the image with the product's release script, which signs it, and deploy
         the digest pin it writes.
+    - expression: >-
+        (images.containers + images.?initContainers.orValue([]))
+        .map(image, verifyAttestationSignatures(image, attestations.provenance, [attestors.release]))
+        .all(e, e > 0)
+      message: >-
+        Product images need an SLSA provenance v1 attestation signed with the product cosign key.
+        Release the image with the product's release script, which runs
+        cosign attest --type slsaprovenance1 after signing it.
