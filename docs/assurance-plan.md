@@ -501,7 +501,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] TV-E1 trace-enabled images
 - [ ] TV-E2 ordering across processes
 - [ ] TV-E3 `baukit models trace --collect`
-- [ ] OB-2 instrument the empty crates
+- [x] OB-2 instrument the empty crates (merged; constructors register zero series once, `supervised_loop`, startup and listener lines in the templates)
 - [x] OB-L1 to OB-L7 operability linter rules (merged 04e041aa; `baukit check operability`; OB-L5 points at `supervised_loop` from OB-2)
 - [ ] OB-6 to OB-10 conformance helpers
 - [x] CP-1 control catalog and OSCAL (merged aa31eeb7; frameworks without verified clauses listed in the log)
