@@ -4,6 +4,10 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+- `client_telemetry_router` relays client error reports posted as OTLP/HTTP JSON logs to
+  `/telemetry/v1/logs`. It caps the body at 16 KiB and the batch at 20 records, keeps only the
+  allowlisted attributes and writes one `client error` line per report with its `trace_id`.
+
 ## [0.36.0] - 2026-12-01
 
 - The request middleware writes one `request completed` access line per request with the method, the

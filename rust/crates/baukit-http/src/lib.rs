@@ -93,6 +93,7 @@
 
 #![deny(missing_docs)]
 
+pub mod client_telemetry;
 mod error;
 mod extract;
 mod idempotency;
@@ -107,6 +108,9 @@ mod security_headers;
 mod shedding;
 
 pub use baukit_openapi::{ErrorBody, ErrorEnvelope, ResponseEnvelope, Rfc3339DateTime};
+pub use client_telemetry::{
+    CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router,
+};
 pub use error::ApiError;
 pub use extract::{ApiJson, ApiPath, ApiQuery, Path, Query};
 pub use idempotency::{
