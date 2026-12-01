@@ -2,7 +2,8 @@
 //! TV-E2: two workers on one queue, each with its own store and trace file, as
 //! two processes would run. Merged by `(seq, clock, node)`, the files form one
 //! JobLease trace per job; `seq` comes from `baukit_trace_seq` in the statement
-//! that holds the row lock, and the Lamport clock rides on `tracestate`.
+//! that holds the row lock, and the Lamport clock rides on `tracestate`. Half
+//! the jobs go in through `enqueue_in_transaction`, as the product api does.
 //!
 //! With `BAUKIT_TRACE_DIR` set the test writes the merge as
 //! `JobLease/postgres_trace_two_workers-1.ndjson`, which must be accepted, and
@@ -135,8 +136,14 @@ async fn two_workers_produce_one_mergeable_trace() -> Result<(), Box<dyn Error>>
 
     let api = traced_store(&pool, processes.path(), "api")?;
     for index in 0..JOBS {
-        api.enqueue(NewJob::new(KIND, json!({ "index": index }), MAX_ATTEMPTS))
-            .await?;
+        let job = NewJob::new(KIND, json!({ "index": index }), MAX_ATTEMPTS);
+        if index % 2 == 0 {
+            api.enqueue(job).await?;
+        } else {
+            let mut transaction = pool.begin().await?;
+            api.enqueue_in_transaction(&mut transaction, job).await?;
+            transaction.commit().await?;
+        }
     }
     finish(&api).await?;
     let first = tokio::spawn(work(traced_store(&pool, processes.path(), "w1")?, "w1"));

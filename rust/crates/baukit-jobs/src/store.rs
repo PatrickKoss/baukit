@@ -262,6 +262,12 @@ impl PostgresJobStore {
     /// Use this with a domain mutation to implement the transactional outbox
     /// pattern. The transaction remains owned by the caller.
     ///
+    /// A traced store writes the `Enqueue` event before the caller commits.
+    /// Its `seq` still sorts below every claim, because no worker can claim the
+    /// row before the commit and a claim takes its `seq` after that. A rolled
+    /// back transaction leaves an `Enqueue` with no later event, which the
+    /// JobLease model accepts.
+    ///
     /// # Errors
     ///
     /// [`StoreError::InvalidInput`] when the job fails validation or `max_attempts` exceeds
@@ -274,9 +280,11 @@ impl PostgresJobStore {
     ) -> Result<EnqueueOutcome, StoreError> {
         validate_new_job(&job)?;
         let job = self.tracer.stamp_clock(job).await;
-        enqueue_on(transaction, job)
-            .await
-            .map(|(outcome, _seq)| outcome)
+        let (outcome, seq) = enqueue_on(transaction, job).await?;
+        if let Some(seq) = seq {
+            self.tracer.enqueue(&outcome.job, seq).await?;
+        }
+        Ok(outcome)
     }
 
     /// Enqueues or returns the pending or running job with the same type and key.

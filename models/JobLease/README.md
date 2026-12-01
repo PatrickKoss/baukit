@@ -72,6 +72,22 @@ The split is sound because the model is one row and nothing in the store couples
 The split gives up one check. Across parts, nothing proves that the same slot did not hold leases on two
 jobs at once. The test cannot do that, because `Option<JobLease>` per slot rules it out.
 
+### Several processes
+
+Each process writes its own file. Every event's `seq` is `nextval('baukit_trace_seq')` from the same
+statement that writes the row, taken while that statement holds the row lock, so two events on one job
+get `seq` values in the order their writes committed. A refused write (`owned: false`) returns no row and
+holds no lock; it takes its `seq` from a second `nextval` after the statement, which is above every write
+it could have seen. `enqueue_in_transaction` takes its `seq` before the caller commits, but no claim sees
+the row before the commit, so the claim's `seq` is still higher. Enqueue sends the process's Lamport clock
+in the job's `tracestate` (`baukit=lc:<n>`) and claim moves the worker's clock past it.
+`baukit models trace --collect` merges the files by `seq`, then `clock`, and splits by `job`. The
+paired test `postgres_trace_two_workers` runs two workers on separate stores and sinks and checks the
+merge, and a reordered copy that must be rejected.
+
+Worker ids in a trace must be `w1` or `w2`, the slots the model has. The template's compose `trace`
+profile sets them with `[worker] worker_id`.
+
 ### Events
 
 The store emits each event once its statement has committed, from the row that statement returned
@@ -86,7 +102,7 @@ row id; the split removes it before the schema check. `locked_by` is
 
 | Event | Model action | Emitted in (`rust/crates/baukit-jobs/src/`) | `args` | `state` |
 |---|---|---|---|---|
-| `Enqueue` | trace spec `IsEnqueue`: the row's insert, only as a part's first line | `store.rs` `enqueue`, after commit, when the row was created | `job` | `attempt` (0), `status` (`pending`) |
+| `Enqueue` | trace spec `IsEnqueue`: the row's insert, only as a part's first line | `store.rs` `enqueue` after commit, or `enqueue_in_transaction` before the caller commits, when the row was created | `job` | `attempt` (0), `status` (`pending`) |
 | `Claim` | `Claim(s)` | `store.rs` `claim_with_key_limit`, after commit, from the `TAKE_SQL` row `store/claim.rs` `claim_on` returned | `attempt`, `job`, `worker` | `attempt`, `lease_live` (`locked_until > now`), `locked_by`, `status` |
 | `Sweep` | `Sweep` | `store.rs` `claim_with_key_limit`, after commit and before `Claim`, once per row `RECLAIM_CANCELLED_SQL` or `FAIL_EXPIRED_FINAL_SQL` returned | `job` | `attempt`, `locked_by`, `status` (`cancelled` or `failed`) |
 | `Complete` | `Complete(s)` | `store.rs` `complete`, from the row `store/lease.rs` `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`succeeded`) when owned, else empty |

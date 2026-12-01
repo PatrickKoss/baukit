@@ -8,8 +8,8 @@ use baukit_jobs::{
     MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE, NewJob, POSTGRES_MIGRATION_0002_SQL,
     POSTGRES_MIGRATION_0003_SQL, POSTGRES_MIGRATION_0004_SQL, POSTGRES_MIGRATION_0005_SQL,
     POSTGRES_MIGRATION_0006_SQL, POSTGRES_MIGRATION_0007_SQL, POSTGRES_MIGRATION_0008_SQL,
-    POSTGRES_MIGRATION_0009_SQL, POSTGRES_MIGRATION_SQL, PostgresJobStore, StoreError,
-    TerminalJobCleanupOutcome, TerminalJobCutoffs,
+    POSTGRES_MIGRATION_0009_SQL, POSTGRES_MIGRATION_0010_SQL, POSTGRES_MIGRATION_SQL,
+    PostgresJobStore, StoreError, TerminalJobCleanupOutcome, TerminalJobCutoffs,
 };
 use jiff::SignedDuration;
 use serde_json::json;
@@ -870,6 +870,7 @@ async fn postgres_v051_schema_upgrades_to_failure_reasons() -> Result<(), Box<dy
         POSTGRES_MIGRATION_0007_SQL,
         POSTGRES_MIGRATION_0008_SQL,
         POSTGRES_MIGRATION_0009_SQL,
+        POSTGRES_MIGRATION_0010_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
