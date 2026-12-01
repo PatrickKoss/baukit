@@ -198,6 +198,7 @@ dependencies = [
  "baukit-telemetry",
  "serde",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -213,8 +214,10 @@ version = "0.35.1"
 dependencies = [
  "axum",
  "baukit-core",
+ "baukit-telemetry",
  "hyper",
  "hyper-util",
+ "metrics",
  "thiserror",
  "tokio",
  "tokio-util",
