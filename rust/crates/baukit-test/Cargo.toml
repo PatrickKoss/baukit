@@ -19,6 +19,12 @@ default = ["sqlx-postgres"]
 suite = ["dep:baukit-suite", "baukit-core/webhook-signature"]
 data-subject = ["dep:baukit-data-subject"]
 sqlx-postgres = ["dep:sqlx", "dep:jiff-sqlx"]
+observability = [
+  "dep:baukit-telemetry",
+  "baukit-telemetry/test-support",
+  "dep:opentelemetry",
+  "dep:opentelemetry_sdk",
+]
 
 [dependencies]
 axum.workspace = true
@@ -31,10 +37,13 @@ baukit-erasure.workspace = true
 baukit-http.workspace = true
 baukit-integrations.workspace = true
 baukit-openapi.workspace = true
+baukit-telemetry = { workspace = true, optional = true }
 baukit-ops.workspace = true
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
 jsonschema.workspace = true
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
 pem.workspace = true
 regex.workspace = true
 reqwest = { workspace = true, features = ["form"] }
@@ -51,9 +60,10 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-baukit-telemetry = { path = "../baukit-telemetry" }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 rustls = { version = "0.23.45", default-features = false, features = ["std"] }
 tempfile.workspace = true
+tracing.workspace = true
 utoipa.workspace = true

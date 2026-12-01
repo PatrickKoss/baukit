@@ -351,30 +351,7 @@ async fn lifecycle_inner(
         };
 
         let status = response.status();
-        let status_label = status.as_u16().to_string();
-        tracing::Span::current().record("http.response.status_code", status.as_u16());
-        metrics::counter!(
-            HTTP_REQUESTS_TOTAL,
-            "method" => method,
-            "route" => route.clone(),
-            "status" => status_label.clone()
-        )
-        .increment(1);
-        let elapsed = started.elapsed();
-        tracing::info!(
-            http.request.method = method,
-            route = %route,
-            status = status.as_u16(),
-            duration_seconds = elapsed.as_secs_f64(),
-            "request completed"
-        );
-        metrics::histogram!(
-            HTTP_REQUEST_DURATION_SECONDS,
-            "method" => method,
-            "route" => route,
-            "status" => status_label
-        )
-        .record(elapsed.as_secs_f64());
+        record_completion(method, route, status, started.elapsed());
 
         response
             .headers_mut()
@@ -385,6 +362,32 @@ async fn lifecycle_inner(
     }
     .instrument(span)
     .await
+}
+
+fn record_completion(method: &'static str, route: String, status: StatusCode, elapsed: Duration) {
+    let status_label = status.as_u16().to_string();
+    tracing::Span::current().record("http.response.status_code", status.as_u16());
+    tracing::info!(
+        http.request.method = method,
+        route = %route,
+        status = status.as_u16(),
+        duration_seconds = elapsed.as_secs_f64(),
+        "request completed"
+    );
+    metrics::counter!(
+        HTTP_REQUESTS_TOTAL,
+        "method" => method,
+        "route" => route.clone(),
+        "status" => status_label.clone()
+    )
+    .increment(1);
+    metrics::histogram!(
+        HTTP_REQUEST_DURATION_SECONDS,
+        "method" => method,
+        "route" => route,
+        "status" => status_label
+    )
+    .record(elapsed.as_secs_f64());
 }
 
 async fn with_deadline<F: Future>(started: Instant, budget: Duration, future: F) -> F::Output {

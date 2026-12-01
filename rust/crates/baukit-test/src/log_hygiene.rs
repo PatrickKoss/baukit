@@ -121,7 +121,9 @@ fn check_trace_ids(index: usize, fields: &Map<String, Value>, violations: &mut V
 fn is_w3c_id(value: &Value, length: usize) -> bool {
     value.as_str().is_some_and(|id| {
         id.len() == length
-            && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            && id
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
             && id.bytes().any(|byte| byte != b'0')
     })
 }
@@ -209,7 +211,9 @@ mod tests {
     #[test]
     fn a_trace_id_without_a_span_id_fails() {
         let mut broken = line("x");
-        broken.as_object_mut().map(|fields| fields.remove("span_id"));
+        broken
+            .as_object_mut()
+            .map(|fields| fields.remove("span_id"));
         assert_eq!(
             violations(&[broken]),
             ["line 0: `trace_id` and `span_id` must appear together"]

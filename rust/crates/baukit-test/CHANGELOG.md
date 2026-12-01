@@ -4,6 +4,11 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- Operability conformance helpers: `assert_log_hygiene` and `assert_dependency_readiness` in the
+  default build, and `assert_trace_continuity`, `assert_route_observability` and
+  `assert_job_observability` behind the new `observability` feature. Each has a `check_*` form that
+  returns the violations.
+
 ## [0.35.1] - 2026-12-01
 
 - With `sqlx-postgres`, the PostgreSQL fixture bounds each connect attempt to 10 s. A server that
