@@ -496,8 +496,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] KY-3 reliability policies KY-R1 to KY-R14
 - [ ] KL-3 bundle checks over a full render
 - [ ] KL-5 `baukit policy check`
-- [ ] TV-5 JobLease end to end
-- [ ] TV-6 gate step `model-traces`
+- [x] TV-5 JobLease end to end (merged; per-job projection over multi-job P-10, F-05 golden `p10_seed2_stale_complete_rejected_at_50`)
+- [x] TV-6 gate step `model-traces` (merged; 51 s on as-int)
 - [ ] TV-E1 trace-enabled images
 - [ ] TV-E2 ordering across processes
 - [ ] TV-E3 `baukit models trace --collect`
