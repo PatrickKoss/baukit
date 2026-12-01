@@ -159,7 +159,7 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("platform-e2e", planned("deploy/chart/baukit-app/values.yaml"))
         self.assertNotIn("platform-e2e", planned("rust/crates/baukit-core/src/lib.rs"))
 
-    def test_policy_changes_select_the_kyverno_lane_but_no_build_lane(self):
+    def test_policy_changes_select_the_kyverno_lane_and_rebuild_only_what_embeds_them(self):
         gate = load_gate()
         settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
         affected = settings["quality"]["affected"]
@@ -176,13 +176,23 @@ class CiGateTests(unittest.TestCase):
 
         build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "mcp", "android"}
         for path in (
-            "deploy/platform/kyverno-policies/policies/require-probes.yaml",
             "deploy/platform/lint/ci-policies/run_cluster_policies.py",
+            "deploy/platform/kyverno-policies/tests/require-probes/kyverno-test.yaml",
         ):
             with self.subTest(path=path):
                 lanes = planned(path)
                 self.assertIn("kyverno", lanes)
                 self.assertFalse(lanes & build_lanes, lanes)
+        # The CLI embeds these for `baukit policy check`, so they rebuild it but not the
+        # Rust workspace or the TypeScript packages.
+        for path in (
+            "deploy/platform/kyverno-policies/policies/require-probes.yaml",
+            "deploy/platform/lint/ci-policies/bundle/bundle-pdb-for-replicated.yaml",
+        ):
+            with self.subTest(path=path):
+                lanes = planned(path)
+                self.assertTrue({"kyverno", "cli"} <= lanes, lanes)
+                self.assertFalse(lanes & {"rust", "ts"}, lanes)
         self.assertIn(
             "platform-e2e", planned("deploy/platform/kyverno-policies/kustomization.yaml")
         )
