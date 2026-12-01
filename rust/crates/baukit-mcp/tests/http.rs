@@ -934,6 +934,8 @@ mod capabilities;
 mod metadata;
 #[path = "http/policy.rs"]
 mod policy;
+#[path = "http/user_quota.rs"]
+mod user_quota;
 
 #[cfg(feature = "suite")]
 #[path = "support/suite.rs"]
