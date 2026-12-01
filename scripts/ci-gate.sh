@@ -285,16 +285,22 @@ step_models() {
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
 }
-# Paired tests write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh
+# Paired tests (crate:test, or crate:lib/filter for a unit test) write traces
+# under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh
 # checks them against models/<Model>, then checks the golden traces.
-trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace"
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-auth:lib/trace_tests"
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
   trap 'rm -rf "$traces"' EXIT
   for pair in $trace_tests; do
+    target=${pair#*:}
+    case $target in
+      lib/*) set -- --lib "${target#lib/}" ;;
+      *) set -- --test "$target" ;;
+    esac
     BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
-      --features trace-validation --test "${pair#*:}" -- --include-ignored
+      --features trace-validation "$@" -- --include-ignored
   done
   TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
   TLA2TOOLS_JAR="$jar" sh models/trace-check.sh

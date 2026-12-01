@@ -312,6 +312,7 @@ dependencies = [
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
