@@ -42,6 +42,7 @@ baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-test = { path = "../baukit-test" }
 metrics-exporter-prometheus.workspace = true
 serde_json.workspace = true
+testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 tracing-subscriber.workspace = true

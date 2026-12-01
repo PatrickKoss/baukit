@@ -620,6 +620,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "subtle",
+ "testcontainers",
  "tokio",
  "tower",
  "tracing",
