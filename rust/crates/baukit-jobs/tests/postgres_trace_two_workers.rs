@@ -15,6 +15,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -23,6 +24,7 @@ use baukit_trace::{NdjsonFileSink, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, T
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Barrier;
 
 const KIND: &str = "two.workers";
 const JOBS: usize = 12;
@@ -40,8 +42,14 @@ fn traced_store(
 }
 
 /// Claims until the queue is empty. Every third job's first attempt fails
-/// with a retry, so later attempts may land on the other worker.
-async fn work(store: PostgresJobStore, worker: &'static str) -> Result<usize, String> {
+/// with a retry, so later attempts may land on the other worker. Each worker
+/// holds its first claim at `both_claimed` until the other has one too, so one
+/// worker cannot drain the queue before the other is scheduled.
+async fn work(
+    store: PostgresJobStore,
+    worker: &'static str,
+    both_claimed: Arc<Barrier>,
+) -> Result<usize, String> {
     let mut handled = 0;
     loop {
         let claimed = store
@@ -51,6 +59,9 @@ async fn work(store: PostgresJobStore, worker: &'static str) -> Result<usize, St
         let Some(job) = claimed else {
             break;
         };
+        if handled == 0 {
+            both_claimed.wait().await;
+        }
         let lease = JobLease::of(&job, worker);
         let now = Timestamp::now();
         let retry = job
@@ -146,8 +157,17 @@ async fn two_workers_produce_one_mergeable_trace() -> Result<(), Box<dyn Error>>
         }
     }
     finish(&api).await?;
-    let first = tokio::spawn(work(traced_store(&pool, processes.path(), "w1")?, "w1"));
-    let second = tokio::spawn(work(traced_store(&pool, processes.path(), "w2")?, "w2"));
+    let both_claimed = Arc::new(Barrier::new(2));
+    let first = tokio::spawn(work(
+        traced_store(&pool, processes.path(), "w1")?,
+        "w1",
+        Arc::clone(&both_claimed),
+    ));
+    let second = tokio::spawn(work(
+        traced_store(&pool, processes.path(), "w2")?,
+        "w2",
+        both_claimed,
+    ));
     let handled = first.await?? + second.await??;
     assert!(handled > JOBS, "retries should add attempts");
 
