@@ -298,6 +298,43 @@ def lockfile_problems(root: Path, rust_version: str) -> tuple[int, list[str]]:
     return len(lockfiles), problems
 
 
+def unversioned_dependencies(manifest: dict) -> list[str]:
+    tables = [manifest.get("dependencies", {}), manifest.get("build-dependencies", {})]
+    for target in manifest.get("target", {}).values():
+        tables += [target.get("dependencies", {}), target.get("build-dependencies", {})]
+    return [
+        name
+        for table in tables
+        for name, dependency in table.items()
+        if name.startswith("baukit-")
+        and isinstance(dependency, dict)
+        and "version" not in dependency
+        and dependency.get("workspace") is not True
+    ]
+
+
+def package_problems(root: Path) -> list[str]:
+    """Return every workspace dependency that `cargo package --workspace` cannot package."""
+    problems = []
+    for path in sorted(root.glob("rust/crates/**/Cargo.toml")):
+        if LOCKFILE_SKIPPED_PARTS.intersection(path.relative_to(root).parts):
+            continue
+        with path.open("rb") as handle:
+            manifest = tomllib.load(handle)
+        problems += [
+            f"{path.relative_to(root)} depends on {name} without a version; "
+            "use workspace = true so cargo package can verify it"
+            for name in unversioned_dependencies(manifest)
+        ]
+    return problems
+
+
+def check_packaging() -> None:
+    problems = package_problems(ROOT)
+    if problems:
+        fail("; ".join(problems))
+
+
 def check_lockfiles(rust_version: str) -> None:
     _, problems = lockfile_problems(ROOT, rust_version)
     if problems:
@@ -368,6 +405,7 @@ def main() -> None:
     check_templates(rust_version)
     chart_count = check_charts(rust_version)
     check_lockfiles(rust_version)
+    check_packaging()
     check_docs(rust_version)
 
     if args.tag:

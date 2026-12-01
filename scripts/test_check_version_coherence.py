@@ -220,6 +220,55 @@ class LockfileTest(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+class PackagingTests(unittest.TestCase):
+    def repo(self, manifests: dict[str, str]) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        for relative, body in manifests.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        return root
+
+    def test_versioned_and_dev_only_path_dependencies_pass(self) -> None:
+        root = self.repo(
+            {
+                "rust/crates/a/Cargo.toml": (
+                    "[dependencies]\nbaukit-core = { workspace = true }\n"
+                    'baukit-http = { version = "=1.0.0", path = "../http" }\n'
+                    'serde = { path = "../serde" }\n'
+                    '[dev-dependencies]\nbaukit-test = { path = "../test" }\n'
+                ),
+            }
+        )
+        self.assertEqual(check.package_problems(root), [])
+
+    def test_a_nested_member_with_a_path_only_dependency_is_reported(self) -> None:
+        root = self.repo(
+            {
+                "rust/crates/trace/recipe/Cargo.toml": (
+                    '[dependencies]\nbaukit-trace = { path = "..", optional = true }\n'
+                ),
+                "rust/crates/b/Cargo.toml": (
+                    '[target.\'cfg(unix)\'.build-dependencies]\nbaukit-core = { path = "../core" }\n'
+                ),
+            }
+        )
+        self.assertEqual(
+            check.package_problems(root),
+            [
+                "rust/crates/b/Cargo.toml depends on baukit-core without a version; "
+                "use workspace = true so cargo package can verify it",
+                "rust/crates/trace/recipe/Cargo.toml depends on baukit-trace without a version; "
+                "use workspace = true so cargo package can verify it",
+            ],
+        )
+
+    def test_the_repository_crates_package(self) -> None:
+        self.assertEqual(check.package_problems(check.ROOT), [])
+
+
 class DocVersionTests(unittest.TestCase):
     def repo(self, files: dict[str, str]) -> Path:
         directory = tempfile.TemporaryDirectory()

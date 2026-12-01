@@ -59,6 +59,7 @@ baukit-ops = { version = "=0.35.0", path = "crates/baukit-ops" }
 baukit-runtime = { version = "=0.35.0", path = "crates/baukit-runtime" }
 baukit-suite = { version = "=0.35.0", path = "crates/baukit-suite" }
 baukit-telemetry = { version = "=0.35.0", path = "crates/baukit-telemetry", default-features = false }
+baukit-trace = { version = "=0.35.0", path = "crates/baukit-trace" }
 config = "0.15.27"
 dotenvy = "0.15.7"
 http = "1.5.0"
