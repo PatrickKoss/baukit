@@ -602,8 +602,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 Product bumps to 0.36.0 hit these. Each lands on a branch cut from the tag, is released as 0.36.1,
 then merges forward into `task/assurance`.
 
-- [ ] OB-L5 flags only loops whose wake sources are all timers; actors and sessions that also await a
-  channel, stream or socket pass; load-test and tooling crates are skipped by path (schlauzug, hebkit)
+- [x] OB-L5 flags only loops whose wake sources are all timers; actors and sessions that also await a
+  channel, stream or socket pass; load-test and tooling crates are skipped by path (schlauzug, hebkit) (merged 0221492f on task/patch-0.36.1; 75 product findings left, 71 periodic, 4 in vendor that check skips)
 - [ ] FX-8 and FX-9 policy check layouts (leitbild, heldengang, bauvisite, pruefstand)
 - [ ] `McpConfig::user_requests_per_minute`, a per-principal bucket after the policy (lesezeichen drops
   its vendored baukit-mcp; schlauzug's serde remote mirror must add the field)
