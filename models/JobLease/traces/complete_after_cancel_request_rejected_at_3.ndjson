@@ -1,0 +1,3 @@
+{"v":1,"model":"JobLease","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"attempt":1,"worker":"w1"},"state":{"attempt":1,"lease_live":true,"locked_by":"w1","status":"running"}}
+{"v":1,"model":"JobLease","seq":2,"clock":2,"node":"api","event":"RequestCancel","args":{},"state":{"attempt":1,"cancel_requested":true,"locked_by":"w1","status":"running"}}
+{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w1","event":"Complete","args":{"attempt":1,"owned":true,"worker":"w1"},"state":{"attempt":1,"locked_by":"none","status":"succeeded"}}

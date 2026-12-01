@@ -129,5 +129,37 @@ class CliTest(unittest.TestCase):
             self.assertFalse((Path(tmp) / "gen").exists())
 
 
+class ProjectTest(unittest.TestCase):
+    LINES = [
+        LINE % '{"job":"a","attempt":1}',
+        LINE % '{"job":"b"}',
+        LINE % '{"attempt":2,"job":"a"}',
+        LINE % "{}",
+    ]
+
+    def test_groups_lines_by_key_and_drops_it(self) -> None:
+        parts = trace_to_tla.project(self.LINES, "job")
+        self.assertEqual([[number for number, _ in part] for part in parts], [[1, 3], [2], [4]])
+        first = [json.loads(text)["args"] for _, text in parts[0]]
+        self.assertEqual(first, [{"attempt": 1}, {"attempt": 2}])
+
+    def test_rejects_a_structured_key(self) -> None:
+        with self.assertRaisesRegex(ValueError, "line 1: args.job must be a scalar"):
+            trace_to_tla.project([LINE % '{"job":[1]}'], "job")
+
+    def test_cli_writes_parts_and_line_maps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "t.ndjson"
+            trace.write_text("\n".join(self.LINES) + "\n", encoding="utf-8")
+            command = [sys.executable, "-I", str(SCRIPT), "--project", "job", str(trace)]
+            result = run_process(
+                [*command, str(Path(tmp) / "parts")], capture_output=True, text=True, check=False
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((Path(tmp) / "parts" / "part-1.lines").read_text(), "1\n3\n")
+            part = (Path(tmp) / "parts" / "part-3.ndjson").read_text()
+            self.assertEqual(len(part.splitlines()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

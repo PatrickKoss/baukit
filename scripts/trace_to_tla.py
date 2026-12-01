@@ -8,7 +8,13 @@ TLA+ string literals hold printable ASCII plus tab, newline, return and form
 feed. Every other character is written as \\uXXXX (UTF-16, like JSON), so the
 backslash itself becomes \\\\ in the model value to keep the mapping one to one.
 
+With --project KEY the trace is split instead: the lines sharing args[KEY]
+go to OUT_DIR/part-<n>.ndjson in order, with KEY removed, and
+OUT_DIR/part-<n>.lines lists the original line number of each. Lines without
+KEY form one part of their own.
+
 Usage: python3 -I scripts/trace_to_tla.py TRACE.ndjson OUT_DIR [MODULE]
+       python3 -I scripts/trace_to_tla.py --project KEY TRACE.ndjson OUT_DIR
 """
 
 from __future__ import annotations
@@ -163,12 +169,49 @@ def convert(lines: list[str], module: str = DEFAULT_MODULE) -> str:
     )
 
 
+def project(lines: list[str], key: str) -> list[list[tuple[int, str]]]:
+    """Each value of args[key] with its lines, in order of first appearance."""
+    parts: dict[object, list[tuple[int, str]]] = {}
+    for number, text in enumerate(lines, start=1):
+        if not text.strip():
+            raise TraceError(number, "empty line")
+        record = parse_line(text, number)
+        args = record["args"]
+        if not isinstance(args, dict):
+            raise TraceError(number, "args must be an object")
+        value = args.pop(key, None)
+        if isinstance(value, (dict, list)):
+            raise TraceError(number, f"args.{key} must be a scalar")
+        parts.setdefault(value, []).append((number, json.dumps(record, separators=(",", ":"))))
+    if not parts:
+        raise ValueError("the trace has no lines")
+    return list(parts.values())
+
+
+def write_parts(parts: list[list[tuple[int, str]]], out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for index, part in enumerate(parts, start=1):
+        lines = "".join(f"{text}\n" for _, text in part)
+        numbers = "".join(f"{number}\n" for number, _ in part)
+        (out_dir / f"part-{index}.ndjson").write_text(lines, encoding="utf-8")
+        (out_dir / f"part-{index}.lines").write_text(numbers, encoding="ascii")
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--project", metavar="KEY")
     parser.add_argument("trace", type=Path)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("module", nargs="?", default=DEFAULT_MODULE)
     args = parser.parse_args(argv)
+    if args.project is not None:
+        try:
+            parts = project(args.trace.read_text(encoding="utf-8").splitlines(), args.project)
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            print(f"{args.trace}: {error}", file=sys.stderr)
+            return 1
+        write_parts(parts, args.out_dir)
+        return 0
     try:
         text = convert(args.trace.read_text(encoding="utf-8").splitlines(), args.module)
     except (OSError, UnicodeDecodeError, ValueError) as error:

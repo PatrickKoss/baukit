@@ -128,6 +128,25 @@ through `xargs -P`, each under a `$TRACE_CHECK_TIMEOUT` second budget (default 1
 The script prints one `ok` or `FAIL` line per file. For a rejected trace that should be accepted it prints
 the offending line. It exits non-zero if any file gets the wrong verdict or fails to convert.
 
+A trace in `models/<Name>/traces/` is checked against `models/<Name>`. A trace in any other directory is
+checked against the model the directory is named after, so `sh models/trace-check.sh
+"$BAUKIT_TRACE_DIR"/JobLease` checks what a paired test just wrote.
+
+### Paired tests in the gate
+
+`make model-traces` (gate step `model-traces`, CI job "TLA+ trace validation") runs each paired test
+with `--features trace-validation -- --include-ignored` and `BAUKIT_TRACE_DIR` set to a scratch
+directory, checks every fresh trace, then checks the golden traces. The tests start PostgreSQL through
+Testcontainers, so the step needs Docker. `trace_tests` in `scripts/ci-gate.sh` lists the pairs as
+`<crate>:<test>`; today that is P-10 (`baukit-jobs:postgres_state_machine`) for JobLease. A change under
+`models/`, `rust/crates/`, the template OpenAPI documents or `scripts/trace_to_tla.py` selects the step.
+
+A model of one entity can still check a trace that mixes many. When `<Name>/<Name>Trace.project` names an
+`args` key, `trace-check.sh` splits each trace by that key's value
+(`scripts/trace_to_tla.py --project`), checks every part as a trace of its own, and reports the part
+that fails first at its line in the whole trace. The model's README must say why the split is sound;
+see `JobLease/README.md`.
+
 ## Pairing with code
 
 A model is only as good as its match with the code. Every model README lists the code each action stands
