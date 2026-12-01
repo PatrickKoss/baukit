@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit check template-files` renders the template-owned files when the product's `template_version` equals the CLI's. A rendered file missing on disk, or a tracked file that differs from the render, is an error, so a product that never copied a new owned file or kept a stale copy fails. `--update` refuses to record such a file: it keeps the old row and names the file. Products on an older template version keep the old comparison against recorded hashes.
+
 ## [0.36.0] - 2026-12-01
 
 - New `baukit models trace --collect DIR` merges every process's trace files by `seq`, then `clock`, splits them per model and entity, and runs `models/trace-check.sh` on the parts.
