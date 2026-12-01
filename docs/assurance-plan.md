@@ -498,9 +498,9 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] KL-5 `baukit policy check` (merged; `policy` rule in `baukit check`, run by every generated product CI and the strict gate; Deny fails, Audit reports)
 - [x] TV-5 JobLease end to end (merged; per-job projection over multi-job P-10, F-05 golden `p10_seed2_stale_complete_rejected_at_50`)
 - [x] TV-6 gate step `model-traces` (merged; 51 s on as-int)
-- [ ] TV-E1 trace-enabled images
-- [ ] TV-E2 ordering across processes
-- [ ] TV-E3 `baukit models trace --collect`
+- [x] TV-E1 trace-enabled images (merged; `BAUKIT_TRACE_VALIDATION` arg, compose `trace` profile, `trace-build` rule, start refused in staging and production)
+- [x] TV-E2 ordering across processes (merged; `nextval(baukit_trace_seq)` in the RETURNING, Lamport clock `baukit=lc:<n>` in tracestate)
+- [x] TV-E3 `baukit models trace --collect` (merged; two-worker compose run collected and validated in 111 s)
 - [x] OB-2 instrument the empty crates (merged; constructors register zero series once, `supervised_loop`, startup and listener lines in the templates)
 - [x] OB-L1 to OB-L7 operability linter rules (merged 04e041aa; `baukit check operability`; OB-L5 points at `supervised_loop` from OB-2)
 - [x] OB-6 to OB-10 conformance helpers (merged; generated `tests/conformance.rs`, one access line per request)
@@ -685,6 +685,33 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   as 66f1067e. `baukit-trace` had never been on crates.io, and a trusted publisher can only be added
   to an existing crate, so the owner published it by hand and added the publisher. Tag v0.35.1 then
   published the other 22 crates, all 27 npm packages and the GitHub release.
+- 2026-12-01 Wave 2 (0.36.0 set) merged into `task/assurance`: cp (CP-1, CP-6), obl (OB-L1 to OB-L7),
+  kysec (KY-2), ob2 (OB-2), tvjobs (TV-5, TV-6), obconf (OB-6 to OB-10), kl2 (KL-3, KL-5), kyrel (KY-3)
+  and tve (TV-E1 to TV-E3). Sent back before merging: cp (frameworks, HIPAA mapping, schema retry),
+  kysec (Prometheus token Secret exception replaced by the projected token, budget back to 15), ob2
+  (describe from constructors, template startup lines, operability findings), tvjobs (P-10 had lost its
+  multi-job interleaving; now per-job projection), kyrel (predicted platform-e2e fallout fixed now, not
+  in KY-4; template CNPG fields), kl2 (policy check in every product CI, not only strict) and tve
+  (template CHANGELOG, platform migration 0017 to 0018). The orchestrator fixed the crate publish
+  order (baukit-runtime now depends on baukit-telemetry), python-lint findings that came in with CP-6,
+  a chart guard that refused `replicas: 0` (reported by platform-infra-8a), and added cross-spawn 7.1.2
+  and glob 14.0.7 overrides to the web and mobile templates. Policy exception budget is 17: the two
+  CNPG exceptions name the Job and plugin emptyDir fields CNPG 1.30.2 gives no setting for.
+  Open, carried forward:
+  - No test admits or denies a really signed image (verify-baukit-images, KY-S9); needs a cluster or
+    local-registry test with a throwaway key.
+  - KY-S5 does not cover tenant RoleBindings to the edit or admin ClusterRoles, which list secrets.
+  - Audit `disallow-secrets-in-env` flags every baukit-app render (env `secretKeyRef`); move to mounted
+    files or accept in KY-4.
+  - CP catalog revision 2 lacks C5:2026, TR-03161, CCPA regulations, the ISO family, SOC 2, TISAX,
+    PCI DSS and CIS Kubernetes; AI Act, Data Act, EAA/BFSG and TDDDG section 25 wait for CP-14, CP-10,
+    CP-11 and CP-8. OSCAL is pinned at 1.1.3 while 1.2.3 exists. The schema test retries without a pause.
+  - OB-10 readiness conformance covers Postgres only; OB-6 and OB-9 run only in worker flavors; OB-7
+    misses routes `compose_api` mounts after `router()`.
+  - TV-E2 suite and egress receivers parse the Lamport clock but do not advance it (TV-7). The compose
+    `trace` profile exists only for worker products without auth or platform (TV-E4).
+    `enqueue_in_transaction` emits Enqueue before commit, so a rollback leaves a harmless phantom.
+  - baukit-jobs `listen_wakes_an_idle_runner_within_half_a_second` failed once under load.
 
 ## Sources
 
