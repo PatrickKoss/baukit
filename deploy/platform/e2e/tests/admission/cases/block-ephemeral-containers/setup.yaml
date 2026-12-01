@@ -1,0 +1,46 @@
+# A production tenant namespace; the e2e tenant is not labelled production.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-production
+  labels:
+    baukit.dev/tenant: "true"
+    baukit.dev/environment: production
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Dry-run Pods need their ServiceAccount; the namespace's default one may not exist yet.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admission
+  namespace: e2e-production
+automountServiceAccountToken: false
+---
+# A real Pod, so the ephemeralcontainers subresource has an object to update. It never starts.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: admission-ephemeral-target
+  namespace: e2e-production
+spec:
+  serviceAccountName: admission
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: localhost/baukit-e2e/echo:local@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 50m, memory: 32Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
