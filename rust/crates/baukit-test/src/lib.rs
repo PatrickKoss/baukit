@@ -100,6 +100,9 @@ pub use baukit_openapi::{
     assert_no_drift as assert_openapi_no_drift, check_camel_case_names as check_openapi_camel_case,
     check_no_drift as check_openapi_no_drift,
 };
+/// Captures spans and JSON log lines on the current thread for the observability helpers.
+#[cfg(feature = "observability")]
+pub use baukit_telemetry::testing::TraceCapture;
 pub use connector::{
     FAKE_SIGNATURE_HEADER, FakeConnector, FakeConnectorResponse, FakeConnectorScenario,
     UnknownScenario,

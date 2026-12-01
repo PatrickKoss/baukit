@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `backend/tests/conformance.rs` runs the baukit-test operability helpers. `every_route_traces_logs_and_reports_a_forced_failure` sends each OpenAPI route to the API twice: once over working ports, where it needs a `{METHOD} {route}` span and one `request completed` line, and once over `tests/support/failing.rs`, whose repositories fail every call, where it needs a 5xx and an ERROR line with the trace id. It then checks every captured log line with `assert_log_hygiene`. `readiness_names_the_item_repository_through_a_postgres_outage` stops PostgreSQL and waits for `/readyz` to fail the `item_repository` check and recover.{% if context.worker %} `an_item_request_traces_into_its_job_and_the_outbound_call` creates an item, runs the worker with one outbound call per job, and checks that the request trace links to the `job item.created` span and the outbound `traceparent`, and that every job kind left its metric and span.{% endif %} Repository outages now log at ERROR, not WARN. The `-bin` dev-dependency on `baukit-test` gains the `observability` feature{% if context.worker %}, and `baukit-egress` and `url` join the dev-dependencies{% endif %}. Copy `tests/conformance.rs`, `tests/support/failing.rs`{% if context.worker %}, `tests/support/outbound_job.rs`{% endif %}{% if context.auth_enabled %} and `tests/support/erasure.rs`{% endif %}, and change `warn!` to `error!` for `repository unavailable` in the API crate.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

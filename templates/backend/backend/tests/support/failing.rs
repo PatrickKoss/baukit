@@ -1,0 +1,70 @@
+{% if context.auth_enabled %}use std::sync::Arc;
+
+use baukit_test::FakeIdentityAccountDeleter;
+{% endif %}use uuid::Uuid;
+
+use {{ context.app_crate }}_api::ApiPorts;
+{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
+{% endif %}use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_ports::ItemRepository;
+use {{ context.app_crate }}_ports::RepositoryError;
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+{% endif %}
+/// Repositories that fail every call, for forcing a 5xx on each route.
+pub enum FailingPorts {}
+
+impl ApiPorts for FailingPorts {
+    type Items = FailingItemRepository;
+{% if context.auth_enabled %}    type Users = FailingUserRepository;
+    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
+    type ProductErasure = PostgresProfileErasure;
+{% endif %}}
+
+fn outage() -> RepositoryError {
+    RepositoryError::unavailable(std::io::Error::other("forced outage in the test wiring"))
+}
+
+/// An item store that fails every call, so each item route answers 5xx without a test-only route.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FailingItemRepository;
+
+impl ItemRepository for FailingItemRepository {
+    async fn list(&self, _owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+        Err(outage())
+    }
+
+    async fn get(&self, _owner_id: &str, _id: Uuid) -> Result<Option<Item>, RepositoryError> {
+        Err(outage())
+    }
+
+    async fn create(&self, _item: Item) -> Result<Item, RepositoryError> {
+        Err(outage())
+    }
+
+    async fn update(&self, _item: Item) -> Result<Option<Item>, RepositoryError> {
+        Err(outage())
+    }
+
+    async fn delete(&self, _owner_id: &str, _id: Uuid) -> Result<bool, RepositoryError> {
+        Err(outage())
+    }
+
+    async fn ready(&self) -> Result<(), RepositoryError> {
+        Err(outage())
+    }
+}{% if context.auth_enabled %}
+
+/// A user store that fails every call, so the profile routes answer 5xx.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FailingUserRepository;
+
+impl UserRepository for FailingUserRepository {
+    async fn resolve_subject(
+        &self,
+        _subject: String,
+        _authenticated_at: Option<jiff::Timestamp>,
+    ) -> Result<InternalUser, RepositoryError> {
+        Err(outage())
+    }
+}{% endif %}

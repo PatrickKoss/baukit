@@ -663,6 +663,11 @@ stops the container, waits until `/readyz` answers 503 with that check failed, s
 and waits until readiness passes again. Start the fixture with a stable host port so the pool can
 reconnect. Call it once per dependency container.
 
+Tracing caches whether a callsite is enabled for the whole process, while a capture is local to one
+thread. Initialize the global telemetry before the first capture, and run tests that capture one at
+a time, for example behind a shared `tokio::sync::Mutex`. Generated backends show the wiring in
+`tests/conformance.rs`. This crate re-exports `TraceCapture`.
+
 ## Scope
 
 This crate provides fixtures and contract checks. Products still decide their limits, persistence,
