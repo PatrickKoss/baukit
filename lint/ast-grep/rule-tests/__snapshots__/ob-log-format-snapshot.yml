@@ -1,0 +1,72 @@
+id: ob-log-format
+snapshots:
+  "fn f() { info!(\"user {id}\"); }\n":
+    labels:
+    - source: "\"user {id}\""
+      style: primary
+      start: 15
+      end: 26
+    - source: info!("user {id}")
+      style: secondary
+      start: 9
+      end: 27
+    - source: ("user {id}")
+      style: secondary
+      start: 14
+      end: 27
+  "fn f() { info!(\"user {}\", id); }\n":
+    labels:
+    - source: "\"user {}\""
+      style: primary
+      start: 15
+      end: 24
+    - source: info!("user {}", id)
+      style: secondary
+      start: 9
+      end: 29
+    - source: ("user {}", id)
+      style: secondary
+      start: 14
+      end: 29
+  "fn f() { tracing::error!(error = %e, \"failed for {:?}\", item); }\n":
+    labels:
+    - source: "\"failed for {:?}\""
+      style: primary
+      start: 37
+      end: 54
+    - source: tracing::error!(error = %e, "failed for {:?}", item)
+      style: secondary
+      start: 9
+      end: 61
+    - source: (error = %e, "failed for {:?}", item)
+      style: secondary
+      start: 24
+      end: 61
+  "fn f() { tracing::event!(Level::INFO, \"job {kind} done\"); }\n":
+    labels:
+    - source: "\"job {kind} done\""
+      style: primary
+      start: 38
+      end: 55
+    - source: tracing::event!(Level::INFO, "job {kind} done")
+      style: secondary
+      start: 9
+      end: 56
+    - source: (Level::INFO, "job {kind} done")
+      style: secondary
+      start: 24
+      end: 56
+  "fn f() { warn!(r\"raw {path}\"); }\n":
+    labels:
+    - source: r"raw {path}"
+      style: primary
+      start: 15
+      end: 28
+    - source: warn!(r"raw {path}")
+      style: secondary
+      start: 9
+      end: 29
+    - source: (r"raw {path}")
+      style: secondary
+      start: 14
+      end: 29

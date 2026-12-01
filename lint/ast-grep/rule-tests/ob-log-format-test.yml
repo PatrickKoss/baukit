@@ -1,0 +1,28 @@
+id: ob-log-format
+valid:
+  - |
+    fn f() { info!(%id, "item created"); }
+  - |
+    fn f() { error!(error = %e, "store failed"); }
+  - |
+    fn f() { tracing::warn!(item_id = %id, "literal {{braces}} stay"); }
+  - |
+    fn f() { info!(template = "user {id}", "route matched"); }
+  - |
+    fn f() { debug!(target: "baukit::{x}", "constant"); }
+  - |
+    fn f() { println!("user {id}"); }
+  - |
+    #[cfg(test)]
+    mod tests { fn f() { info!("user {id}"); } }
+invalid:
+  - |
+    fn f() { info!("user {id}"); }
+  - |
+    fn f() { info!("user {}", id); }
+  - |
+    fn f() { tracing::error!(error = %e, "failed for {:?}", item); }
+  - |
+    fn f() { tracing::event!(Level::INFO, "job {kind} done"); }
+  - |
+    fn f() { warn!(r"raw {path}"); }

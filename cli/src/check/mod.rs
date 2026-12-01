@@ -12,6 +12,7 @@ mod hash_comments;
 mod lints;
 mod markup_comments;
 mod observability;
+mod operability;
 mod patterns;
 mod security;
 mod security_txt;
@@ -115,6 +116,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(file_size::FileSize),
         Box::new(suppressions::Suppressions),
         Box::new(patterns::Patterns),
+        Box::new(operability::Operability),
         Box::new(agent_docs::AgentDocs),
         Box::new(observability::Observability),
         Box::new(template_files::TemplateFiles),
