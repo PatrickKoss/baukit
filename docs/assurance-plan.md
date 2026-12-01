@@ -619,6 +619,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] FX-5 template `osv-scanner.toml`: render RUSTSEC-2026-0543 only for flavors that reach it
 - [ ] FX-6 baukit-test watchdog: bound container create, pull and inspect so a stalled Docker daemon fails fast with a named step
 - [ ] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7
+- [ ] FX-8 `baukit check policy` handles product deploy layouts: an umbrella `deploy/Chart.yaml` with an aliased baukit-app dependency (leitbild), top-level values for sibling charts (heldengang `suite:`, bauvisite `executor:` and `inventory:`), and a gitops overlay that renders no baukit-app HelmRelease (pruefstand deploys through `deploy/k8s`), which gets a note instead of an error
+- [ ] FX-9 `baukit policy check --resources <file>` evaluates the bundle against a dump of live objects, so platform bumps can preflight live tenants (`kyverno apply --cluster` evaluates zero ValidatingPolicy rules)
 - [ ] release 0.37.0
 
 ### 0.38.0
