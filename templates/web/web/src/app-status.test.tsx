@@ -64,14 +64,17 @@ describe('api unavailable banner', () => {
 describe('app error boundary', () => {
   it('replaces a crashed tree with an accessible alert', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const captureError = vi.fn(() => Promise.resolve());
+    const telemetry = { captureError };
     const result = render(
-      <AppErrorBoundary>
+      <AppErrorBoundary telemetry={telemetry}>
         <Broken />
       </AppErrorBoundary>,
     );
 
     expect(screen.getByRole('alert').textContent).toContain('Something went wrong');
     expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
+    expect(captureError).toHaveBeenCalledTimes(1);
     await expectNoHighImpactViolations(result.container);
     vi.restoreAllMocks();
   });

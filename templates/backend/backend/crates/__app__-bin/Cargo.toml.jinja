@@ -16,8 +16,8 @@ baukit-core.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
 baukit-credential-vault.workspace = true
 baukit-erasure.workspace = true
-baukit-http.workspace = true
-{% endif %}baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = ["browser-session"]{% endif %} }
+{% endif %}baukit-http.workspace = true
+baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = ["browser-session"]{% endif %} }
 {% if context.mcp %}baukit-mcp.workspace = true
 {{ context.app_crate }}-mcp.workspace = true
 {% endif %}baukit-config.workspace = true
@@ -41,7 +41,6 @@ uuid.workspace = true
 [dev-dependencies]
 {% if context.platform or context.auth_clerk or context.auth_workos %}base64 = "0.22.1"
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
-{% endif %}{% if not context.auth_enabled %}baukit-http.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
 {% endif %}baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
 {% if context.worker %}baukit-egress.workspace = true

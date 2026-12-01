@@ -178,6 +178,7 @@ use std::error::Error;
 
 use axum::{Router, http::Method};
 use baukit_config::BaukitConfig;
+use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 
 use snapshot_app_api::finalize_api;
@@ -201,6 +202,12 @@ pub type ProductApiState = ApiState<ProductPorts>;
 
 /// The dependencies the binary composes the API from.
 pub type ProductApiDependencies = ApiDependencies<ProductPorts>;
+
+/// Client error reports from the web and mobile apps. Callers sign in after errors can
+/// happen, so the relay takes no credentials and sits in the IP rate-limit bucket.
+fn client_telemetry() -> Router {
+    client_telemetry_router(ClientTelemetryOptions::default())
+}
 
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts> {
@@ -236,8 +243,12 @@ pub fn compose_api<P: ApiPorts>(
         items: deps.item_service.clone(),
     });
     let api = rate_limited(api, limits.as_ref())
-        .merge(rate_limited(security_txt_router(), limits.as_ref()));
-    let late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
+        .merge(rate_limited(security_txt_router(), limits.as_ref()))
+        .merge(rate_limited(client_telemetry(), limits.as_ref()));
+    let late_routes = vec![
+        (Method::GET, SECURITY_TXT_ROUTE),
+        (Method::POST, CLIENT_TELEMETRY_ROUTE),
+    ];
     Ok(ComposedApi {
         router: finalize_api(api, &config.http, config.environment)?,
         late_routes,

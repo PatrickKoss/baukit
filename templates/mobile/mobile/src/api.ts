@@ -4,6 +4,7 @@ import type { FetchImplementation } from '@baukit/api-runtime';
 
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { trackNetworkConnectivity } from './network-connectivity';
+import { createAppTelemetry } from './telemetry';
 
 export interface Item {
   readonly id: string;
@@ -27,8 +28,11 @@ const connectivity = trackNetworkConnectivity(() => {
   apiCooldown.reconnected();
 });
 
+export const telemetry = createAppTelemetry(baseUrl);
+
 const api = createApiRuntime({
   baseUrl,
+  traceparentProvider: telemetry.traceparentProvider,
   cooldown: apiCooldown,
   environment: __DEV__ ? 'development' : 'production',
 });

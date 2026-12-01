@@ -18,6 +18,7 @@ export interface AuthenticatedApiOptions extends ApiEnvironmentConfig {
   readonly onProfileErased?: () => void | Promise<void>;
   /** Confirmed profile ID; a 401 from an earlier profile's request fires no signal. */
   readonly sessionSubject?: () => string | undefined;
+  readonly traceparentProvider?: ApiRuntimeOptions['traceparentProvider'];
 }
 
 /** Composes token refresh with the runtime's explicit one-replay 401 handshake. */
@@ -28,6 +29,9 @@ export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions):
     ...(options.cooldown === undefined ? {} : { cooldown: options.cooldown }),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.sessionSubject === undefined ? {} : { sessionSubject: options.sessionSubject }),
+    ...(options.traceparentProvider === undefined
+      ? {}
+      : { traceparentProvider: options.traceparentProvider }),
     tokenProvider: async () => (await options.auth.accessToken()) ?? null,
     onProfileErased: async () => {
       await options.auth.clearSession({ reason: 'profile_erased' });

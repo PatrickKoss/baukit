@@ -194,3 +194,20 @@ required. The pack README has the full invocation.
 - [ADR 0011: separate API and ops listeners](../adr/0011-separate-api-and-ops-listeners.md)
 - [Control outbound HTTP and request rates](outbound-and-limits.md)
 - [Deploying](deploying.md)
+
+## Client error reports
+
+Generated web and mobile apps send unhandled errors to `POST /telemetry/v1/logs` on their own API.
+`@baukit/telemetry-web` catches `error`, `unhandledrejection` and render errors in the root boundary.
+`@baukit/telemetry-native` hooks React Native's `ErrorUtils`. Both send one OTLP/JSON log record per
+error with the W3C trace id the failed request carried, and store nothing on the device.
+
+By default a report carries only `exception.type`, `component.name`, `http.route`, `app.version`,
+`app.build` and `request_id`. Messages, stacks and navigation steps come from `buildDebugAttributes`
+and are sent only during a support session the user starts with `startDebugSession`. The relay in
+`baukit-http` (`client_telemetry_router`) drops them unless `accept_debug` is set.
+
+The relay drops every other attribute, checks the trace id, rejects bodies over 16 KiB with 413 and
+keeps at most 20 records per request. It writes one `tracing` error event per record, so reports
+reach the same log pipeline and can be searched by `trace_id`. The template mounts it in the per-IP
+rate limit bucket without authentication, because errors happen before sign-in too.
