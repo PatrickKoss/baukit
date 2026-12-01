@@ -208,6 +208,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
+| `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` it prints a note and passes. It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 
 `security` reads non-test Rust, YAML and TOML files. It reports:
 
@@ -263,8 +264,9 @@ The render lands in a namespace labelled like a production tenant (`components/t
 `baukit.dev/environment: production`), image tags get a placeholder digest as a release would pin
 one, and custom kinds such as a Flagger `Canary` get a schemaless CRD so kyverno parses them.
 `helm`, `kustomize` and `kyverno` come from `PATH`; install the pinned versions with
-`scripts/install-deploy-tools.sh --only helm,kustomize,kyverno`. The strict gate's `policy-check`
-step does that and runs the command from the same Baukit checkout as `baukit-check`.
+`scripts/install-deploy-tools.sh --only helm,kustomize,kyverno`. Products run it as the `policy`
+rule of `baukit check`: generated CI installs the tools before its `baukit check` step, and the
+strict gate's `baukit-check` step installs them when `deploy/values.yaml` exists.
 
 It prints `FAIL`, `AUDIT` or `ERROR` lines as `profile: policy: Kind/namespace/name: message`,
 then one summary line per render. A product without `deploy/values.yaml` is skipped.

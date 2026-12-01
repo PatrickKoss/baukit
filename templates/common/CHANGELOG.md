@@ -2,8 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.quality_strict and context.backend %}- The strict gate has a `policy-check` step. It runs the new `baukit policy check`, which renders the baukit-app chart with `deploy/values.yaml` and each `deploy/gitops` overlay and runs the Baukit Kyverno policies plus the bundle checks offline: a PodDisruptionBudget for every replicated workload, an allow NetworkPolicy for every workload, and Service and HPA selectors that match a workload. It installs the kyverno version Baukit pins next to helm and kustomize. Copy `step_policy_check`, its `policy-check fast - selected -` step line and `docs/quality-gate.md` from the template, run `baukit check template-files --update`, and add `"policy-check"` to the `"deploy/**"` entry in `[quality.affected]`. A product with its own `list_steps` adds the step line there.
-{% endif %}
+- `baukit check` has a `policy` rule. It runs the new `baukit policy check`, which renders the baukit-app chart with `deploy/values.yaml` and each `deploy/gitops` overlay and runs the Baukit Kyverno policies plus the bundle checks offline: a PodDisruptionBudget for every replicated workload, an allow NetworkPolicy for every workload, and Service and HPA selectors that match a workload. Without `deploy/values.yaml` it prints a note and passes. It needs the helm, kustomize and kyverno versions Baukit pins on `PATH`. {% if context.quality_strict %}Copy `step_baukit_check` from `scripts/quality-gate.sh` and `docs/quality-gate.md` from the template; the step installs the tools and adds `policy` to its rule list.{% else %}Copy the `baukit-doctor` job from `.github/workflows/ci.yml`: it installs the tools and adds `policy` to the `baukit check` rule list.{% endif %} Run `baukit check template-files --update` afterwards.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

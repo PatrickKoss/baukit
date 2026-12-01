@@ -25,6 +25,7 @@ pub struct PolicyCheckRequest {
 #[derive(Debug, Default)]
 pub struct PolicyCheckReport {
     pub lines: Vec<String>,
+    pub findings: Vec<Finding>,
     pub failed: bool,
 }
 
@@ -41,7 +42,7 @@ pub fn run_policy_check(
     if !request.root.join("deploy/values.yaml").is_file() {
         return Ok(PolicyCheckReport {
             lines: vec!["policy check: skipped, the product has no deploy/values.yaml".to_owned()],
-            failed: false,
+            ..PolicyCheckReport::default()
         });
     }
     let chart = chart_dir(request.baukit_root.as_deref())?;
@@ -59,9 +60,10 @@ pub fn run_policy_check(
         let files = bundle::prepare(profile, &policies, work.path())?;
         let output = tools.run("kyverno", &bundle::apply_args(&policies, &files))?;
         let findings = report::findings(&profile.name, &output, &policies.modes)?;
-        for finding in &findings {
+        for finding in findings {
             report.failed |= finding.outcome.fails();
             report.lines.push(finding.to_string());
+            report.findings.push(finding);
         }
         report.lines.push(format!(
             "policy check: {} passed {} results",

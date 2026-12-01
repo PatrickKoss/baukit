@@ -13,6 +13,7 @@ mod lints;
 mod markup_comments;
 mod observability;
 mod patterns;
+mod policy;
 mod security;
 mod security_txt;
 mod suppressions;
@@ -121,6 +122,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(fuzz_lockfile::FuzzLockfile),
         Box::new(security::Security),
         Box::new(security_txt::SecurityTxt),
+        Box::new(policy::Policy),
     ]
 }
 

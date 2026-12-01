@@ -75,8 +75,12 @@ jobs:
         run: |
           git clone --branch v{{ context.template_version }} --depth 1 https://github.com/PatrickKoss/baukit.git "$RUNNER_TEMP/baukit"
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- doctor
-      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files and the fuzz lockfile with baukit check
-        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns observability template-files fuzz-lockfile security security-txt --root .
+{% if context.backend %}      - name: Install the helm, kustomize and kyverno versions Baukit pins
+        run: |
+          BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
+          echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"
+{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile and the chart policies with baukit check
+        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns observability template-files fuzz-lockfile security security-txt policy --root .
 
 {% endif %}{% if context.quality_strict %}  strict-quality:
     name: Strict quality profile
