@@ -1,16 +1,17 @@
 #![cfg(test)]
 //! P-10: jobs lifecycle as a random state machine on PostgreSQL.
 //!
-//! Jobs one after another, three runner slots: two share worker id `w1`, one is `w2`, the
-//! slots of `models/JobLease`. Actions are claim, complete, fail, expire (the
-//! clock passes every lease), cancel, and stall (a slot keeps a lease it never
-//! acts on). Invariant: a job only reaches `succeeded` through a completion by
-//! its latest attempt. A new job is enqueued once the current one is terminal,
-//! up to `JOBS` per seed; the slots drop their leases at that point.
+//! `LIVE` jobs in the queue at once and three runner slots: two share worker id
+//! `w1`, one is `w2`, the slots of `models/JobLease`. Actions are claim,
+//! complete, fail, expire (the clock passes every lease), cancel of a random
+//! job, and stall (a slot keeps a lease it never acts on). A terminal job is
+//! replaced by a new one, up to `JOBS` per seed; slots keep their leases.
+//! Invariant: a job only reaches `succeeded` through a completion by its latest
+//! attempt.
 //!
 //! With `--features trace-validation` and `BAUKIT_TRACE_DIR` set, each seed
-//! writes `JobLease/postgres_state_machine-<seed>.ndjson` for
-//! `models/trace-check.sh`.
+//! writes `JobLease/postgres_state_machine-<seed>.ndjson`; `models/trace-check.sh`
+//! checks each job's events in it against the model.
 use std::{collections::BTreeMap, error::Error, path::PathBuf, time::Duration};
 
 use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore};
@@ -23,6 +24,7 @@ const WORKERS: [&str; 3] = ["w1", "w1", "w2"];
 const KIND: &str = "machine.job";
 const SLOTS: usize = WORKERS.len();
 const MAX_ATTEMPTS: u32 = 3;
+const LIVE: usize = 4;
 const JOBS: usize = 16;
 const STEPS: usize = 120;
 const SEEDS: u64 = 8;
@@ -57,16 +59,18 @@ async fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), B
 
 async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), Box<dyn Error>> {
     sqlx::query("DELETE FROM job_outbox").execute(pool).await?;
-    let mut job = enqueue(store).await?;
-    let mut enqueued = 1;
+    let mut enqueued = 0;
+    while enqueued < LIVE {
+        enqueue(store).await?;
+        enqueued += 1;
+    }
     let mut random = Random(seed);
     let mut now = Timestamp::now();
     let mut slots: Vec<Option<JobLease>> = vec![None; SLOTS];
     let mut completed_by: BTreeMap<Uuid, u32> = BTreeMap::new();
     for _ in 0..STEPS {
-        if enqueued < JOBS && is_terminal(pool, job).await? {
-            slots.fill(None);
-            job = enqueue(store).await?;
+        while enqueued < JOBS && live_jobs(pool).await? < LIVE {
+            enqueue(store).await?;
             enqueued += 1;
         }
         let slot = random.below(SLOTS);
@@ -98,9 +102,14 @@ async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), B
             }
             5 => now += SignedDuration::from_mins(1),
             6 => {
+                let jobs = job_ids(pool).await?;
+                let job = *jobs.get(random.below(jobs.len())).ok_or("no jobs")?;
                 store.request_cancellation(job, now).await?;
                 if store.cancellation_requested(job).await?
-                    && let Some(lease) = slots.iter_mut().find_map(Option::take)
+                    && let Some(lease) = slots
+                        .iter_mut()
+                        .find(|held| held.as_ref().is_some_and(|lease| lease.job_id == job))
+                        .and_then(Option::take)
                 {
                     store.cancel(&lease, now).await?;
                 }
@@ -172,11 +181,17 @@ async fn enqueue(store: &PostgresJobStore) -> Result<Uuid, Box<dyn Error>> {
         .id)
 }
 
-async fn is_terminal(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT status IN ('succeeded', 'failed', 'cancelled') FROM job_outbox WHERE id = $1",
+async fn live_jobs(pool: &PgPool) -> Result<usize, Box<dyn Error>> {
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM job_outbox WHERE status NOT IN ('succeeded', 'failed', 'cancelled')",
     )
-    .bind(id)
     .fetch_one(pool)
-    .await
+    .await?;
+    Ok(usize::try_from(live)?)
+}
+
+async fn job_ids(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM job_outbox ORDER BY created_at, id")
+        .fetch_all(pool)
+        .await
 }

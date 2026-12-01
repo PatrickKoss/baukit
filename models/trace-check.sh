@@ -17,7 +17,9 @@
 # each time it reaches a new line; the last value is the first unmatched line.
 # Usage: models/trace-check.sh [trace.ndjson | traces-dir ...]
 # A directory named after a model (BAUKIT_TRACE_DIR/<Model>) is checked
-# against models/<Model>.
+# against models/<Model>. When models/<Name>/<Name>Trace.project names an args
+# key, each value's lines are checked as a trace of their own (see
+# check_projected).
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd)
@@ -68,6 +70,67 @@ verdict_of() {
     fi
 }
 
+# Converts one NDJSON file and runs TLC on it in $2; writes the verdict to
+# $2/verdict and a schema or conversion problem to $2/problem.
+run_tlc() {
+    work=$2
+    mkdir -p "$work/tmp"
+    : >"$work/problem"
+    if ! python3 -I "$repo/scripts/trace_to_tla.py" "$1" "$work/generated" 2>"$work/convert.log"; then
+        printf 'error\n' >"$work/verdict"
+        printf ': %s' "$(cat "$work/convert.log")" >"$work/problem"
+        return 0
+    fi
+    log=$work/tlc.log
+    status=0
+    # TLC copies modules found on the classpath into java.io.tmpdir; a shared
+    # /tmp lets parallel runs read each other's TraceData.
+    (
+        cd "$dir"
+        timeout "$budget" java -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
+            tlc2.TLC -workers 1 -cleanup -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
+    ) >"$log" 2>&1 || status=$?
+    verdict_of "$status" "$log" >"$work/verdict"
+    problem=$(sed -n 's/^<<"trace schema error", [0-9]*, "\(.*\)">>$/: \1/p' "$log" | head -n 1)
+    printf '%s' "$problem" | sed 's/\\"/"/g' >"$work/problem"
+}
+
+# <Model>Trace.project names an args key. The trace is split by its value and
+# every part is checked on its own; the verdict is that of the part that fails
+# first in the original line order, with its line number mapped back.
+check_projected() {
+    parts=$scratch/parts
+    if ! python3 -I "$repo/scripts/trace_to_tla.py" --project "$1" "$trace" "$parts" 2>"$scratch/convert.log"; then
+        printf 'error\n' >"$scratch/verdict"
+        printf ': %s' "$(cat "$scratch/convert.log")" >"$scratch/problem"
+        return 0
+    fi
+    printf 'accepted\n' >"$scratch/verdict"
+    : >"$scratch/problem"
+    first=
+    for part in "$parts"/part-*.ndjson; do
+        work=${part%.ndjson}
+        run_tlc "$part" "$work"
+        verdict=$(cat "$work/verdict")
+        case $verdict in
+            accepted) continue ;;
+            rejected\ at\ line\ [0-9]* | invalid\ at\ line\ [0-9]*)
+                line=$(sed -n "${verdict##* }p" "$work.lines")
+                [ -n "$line" ] || line=?
+                verdict="${verdict% *} $line"
+                ;;
+            *) first=0 line=0 ;;
+        esac
+        if [ -z "$first" ] || [ "$line" = ? ] || [ "$line" -lt "$first" ]; then
+            first=$line
+            printf '%s\n' "$verdict" >"$scratch/verdict"
+            cp "$work/problem" "$scratch/problem"
+            [ ! -f "$work/tlc.log" ] || cp "$work/tlc.log" "$scratch/tlc.log"
+        fi
+        [ "$first" != 0 ] && [ "$first" != ? ] || break
+    done
+}
+
 check_one() {
     trace=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
     # A golden trace sits in models/<Model>/traces/; a fresh one from a test
@@ -87,34 +150,24 @@ check_one() {
     fi
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
-    if ! python3 -I "$repo/scripts/trace_to_tla.py" "$trace" "$scratch/generated" 2>"$scratch/convert.log"; then
-        printf 'FAIL  %s: %s\n' "$label" "$(cat "$scratch/convert.log")"
-        return 1
+    if [ -f "$dir/$spec.project" ]; then
+        check_projected "$(cat "$dir/$spec.project")"
+    else
+        run_tlc "$trace" "$scratch"
     fi
-    log=$scratch/tlc.log
-    status=0
-    # TLC copies modules found on the classpath into java.io.tmpdir; a shared
-    # /tmp lets parallel runs read each other's TraceData.
-    mkdir "$scratch/tmp"
-    (
-        cd "$dir"
-        timeout "$budget" java -XX:+UseParallelGC "-Djava.io.tmpdir=$scratch/tmp" -cp "$jar:$root/lib:$scratch/generated" \
-            tlc2.TLC -workers 1 -cleanup -metadir "$scratch/states" -config "$spec.cfg" "$spec.tla"
-    ) >"$log" 2>&1 || status=$?
-    verdict=$(verdict_of "$status" "$log")
-    problem=$(sed -n 's/^<<"trace schema error", [0-9]*, "\(.*\)">>$/: \1/p' "$log" | head -n 1)
-    problem=$(printf '%s' "$problem" | sed 's/\\"/"/g')
+    verdict=$(cat "$scratch/verdict")
+    problem=$(cat "$scratch/problem")
     if [ "$verdict" = "$expect" ]; then
         printf 'ok    %s (%s%s)\n' "$label" "$verdict" "$problem"
         return 0
     fi
     printf 'FAIL  %s: expected %s, got %s%s\n' "$label" "$expect" "$verdict" "$problem"
     case $verdict in
-        rejected* | invalid*)
+        rejected*[0-9] | invalid*[0-9])
             line=${verdict##* }
             printf 'line %s: %s\n' "$line" "$(sed -n "${line}p" "$trace")"
             ;;
-        *) tail -n 40 "$log" ;;
+        *) [ ! -f "$scratch/tlc.log" ] || tail -n 40 "$scratch/tlc.log" ;;
     esac
     return 1
 }

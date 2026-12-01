@@ -10,7 +10,7 @@ use crate::{Job, JobLease, StoreError};
 /// Lease columns an emitting statement returns.
 macro_rules! lease_state_columns {
     () => {
-        "status, attempts, locked_by, cancel_requested_at IS NOT NULL AS cancel_requested"
+        "id, status, attempts, locked_by, cancel_requested_at IS NOT NULL AS cancel_requested"
     };
 }
 pub(super) use lease_state_columns;
@@ -110,6 +110,7 @@ mod enabled {
     pub(in crate::store) struct Tracer(Option<Arc<SelectedTraceSink>>);
 
     struct LeaseState {
+        job: String,
         status: String,
         attempt: i32,
         locked_by: String,
@@ -119,6 +120,7 @@ mod enabled {
     impl LeaseState {
         fn of(row: &PgRow) -> Result<Self, StoreError> {
             Ok(Self {
+                job: row.try_get::<uuid::Uuid, _>("id")?.to_string(),
                 status: row.try_get("status")?,
                 attempt: row.try_get("attempts")?,
                 locked_by: row
@@ -146,7 +148,7 @@ mod enabled {
         pub(in crate::store) async fn enqueue(&self, job: &Job) {
             let Some(sink) = self.sink() else { return };
             trace_event!(sink, model: MODEL, node: API_NODE, event: "Enqueue",
-                args: {},
+                args: { job: job.id.to_string() },
                 state: { attempt: job.attempts, status: status_name(job.status) });
         }
 
@@ -155,7 +157,7 @@ mod enabled {
             let Some(sink) = self.sink() else { return };
             let lease_live = job.locked_until.is_some_and(|until| until > now);
             trace_event!(sink, model: MODEL, node: worker, event: "Claim",
-            args: { attempt: job.attempts, worker: worker },
+            args: { attempt: job.attempts, job: job.id.to_string(), worker: worker },
             state: {
                 attempt: job.attempts,
                 lease_live: lease_live,
@@ -176,7 +178,7 @@ mod enabled {
             for row in rows {
                 let state = LeaseState::of(row)?;
                 trace_event!(sink, model: MODEL, node: worker, event: "Sweep",
-                args: {},
+                args: { job: state.job },
                 state: {
                     attempt: state.attempt,
                     locked_by: state.locked_by,
@@ -200,11 +202,12 @@ mod enabled {
             let state = row.map(LeaseState::of).transpose()?;
             let worker = lease.worker_id.as_str();
             let attempt = lease.attempt;
+            let job = lease.job_id.to_string();
             let event = event_name(write);
             match state {
                 Some(state) => {
                     trace_event!(sink, model: MODEL, node: worker, event: event,
-                    args: { attempt: attempt, owned: true, worker: worker },
+                    args: { attempt: attempt, job: job, owned: true, worker: worker },
                     state: {
                         attempt: state.attempt,
                         locked_by: state.locked_by,
@@ -213,7 +216,7 @@ mod enabled {
                 }
                 None => {
                     trace_event!(sink, model: MODEL, node: worker, event: event,
-                        args: { attempt: attempt, owned: false, worker: worker },
+                        args: { attempt: attempt, job: job, owned: false, worker: worker },
                         state: {});
                 }
             }
@@ -233,10 +236,11 @@ mod enabled {
             let state = row.map(LeaseState::of).transpose()?;
             let worker = lease.worker_id.as_str();
             let attempt = lease.attempt;
+            let job = lease.job_id.to_string();
             match state {
                 Some(state) => {
                     trace_event!(sink, model: MODEL, node: worker, event: "Fail",
-                    args: { attempt: attempt, owned: true, retry: retry, worker: worker },
+                    args: { attempt: attempt, job: job, owned: true, retry: retry, worker: worker },
                     state: {
                         attempt: state.attempt,
                         locked_by: state.locked_by,
@@ -245,7 +249,7 @@ mod enabled {
                 }
                 None => {
                     trace_event!(sink, model: MODEL, node: worker, event: "Fail",
-                        args: { attempt: attempt, owned: false, retry: retry, worker: worker },
+                        args: { attempt: attempt, job: job, owned: false, retry: retry, worker: worker },
                         state: {});
                 }
             }
@@ -263,7 +267,7 @@ mod enabled {
             for row in rows {
                 let state = LeaseState::of(row)?;
                 trace_event!(sink, model: MODEL, node: API_NODE, event: "RequestCancel",
-                args: {},
+                args: { job: state.job },
                 state: {
                     attempt: state.attempt,
                     cancel_requested: state.cancel_requested,

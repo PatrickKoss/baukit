@@ -500,7 +500,8 @@ The `trace-validation` feature is for tests only and is off by default. With it 
 the store writes one `JobLease` trace line after each enqueue, claim, sweep,
 `complete`, `record_failure`, `cancel` and `request_cancellation` commits.
 `models/trace-check.sh` checks those files against the TLA+ model in
-`models/JobLease`; its README lists every event and the state it logs. The
-methods that run in a caller's transaction emit nothing, because the store
-cannot see that transaction commit. With the feature off the store carries no
+`models/JobLease`, one job at a time; its README lists every event and the
+state it logs. A trace covers only the pool methods. The `*_in_transaction`
+methods emit nothing, because the store cannot see the caller's transaction
+commit, so a traced test must not use them. With the feature off the store carries no
 sink and `baukit-trace` is not a dependency.

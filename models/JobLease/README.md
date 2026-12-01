@@ -48,6 +48,30 @@ live (s2's lease), so the write succeeds and the job is marked succeeded while a
 design with the model's constants. Worker ids in a trace must be the model's: `w1` (slots s1 and s2) and
 `w2` (slot s3). The spec picks the slot that belongs to the logged worker and runs the logged attempt.
 
+### Several jobs in one trace
+
+The store's traces mix many jobs, and every event carries the row's id as `args.job`.
+`JobLeaseTrace.project` names that key, so `trace-check.sh` splits a trace by it and checks each job's
+lines as a run of the model on their own. A failing part is reported at its line number in the whole
+trace. Lines without `args.job`, like the hand-written goldens, form one part.
+
+The split is sound because the model is one row and nothing in the store couples two rows:
+
+- Every statement that emits an event changes a row based only on that row's columns and the clock.
+  The claim picks which pending row to take, but that choice is not modelled: the taken row changes
+  exactly as `Claim` says. Each sweep row is one `Sweep`, each cancelled row one `RequestCancel`.
+- The clock is shared and only moves forward. In each job's part, the silent `Expire` covers the moment
+  that row's lease ran out.
+- Worker slots are where jobs meet, and a slot holds at most one lease at a time across all jobs. A slot
+  claims only when it is idle and keeps the lease until it logs `Complete`, `Fail` or `Cancel` for it, or
+  for good if it stalls. So while a slot holds a lease on job A, it logs nothing for any other job. In
+  A's part it is the model slot that holds that attempt, and in every other part it looks idle. Per
+  part, the leases held at once never outnumber the real slots per worker id (two for `w1`, one for
+  `w2`), which is all `Claim(s)`'s `held[s] = 0` needs.
+
+The split gives up one check. Across parts, nothing proves that the same slot did not hold leases on two
+jobs at once. The test cannot do that, because `Option<JobLease>` per slot rules it out.
+
 ### Events
 
 The store emits each event once its statement has committed, from the row that statement returned
@@ -56,18 +80,19 @@ the owned-lease predicate: a returned row is `true`, none is `false`. `node` is 
 for enqueue and cancellation requests.
 
 `TraceSchema` in `JobLeaseTrace.tla` enforces these key sets: every `args` key listed is required, a
-`state` key may be left out, and any other key makes the line `invalid` (see ../README.md). `locked_by` is
+`state` key may be left out, and any other key makes the line `invalid` (see ../README.md). `job` is the
+row id; the split removes it before the schema check. `locked_by` is
 `none` when the column is NULL, the model's `None`.
 
 | Event | Model action | Emitted in (`rust/crates/baukit-jobs/src/`) | `args` | `state` |
 |---|---|---|---|---|
-| `Enqueue` | trace spec `IsEnqueue`: a fresh row once the last one is terminal | `store.rs` `enqueue`, after commit, when the row was created | none | `attempt` (0), `status` (`pending`) |
-| `Claim` | `Claim(s)` | `store.rs` `claim_with_key_limit`, after commit, from the `TAKE_SQL` row `store/claim.rs` `claim_on` returned | `attempt`, `worker` | `attempt`, `lease_live` (`locked_until > now`), `locked_by`, `status` |
-| `Sweep` | `Sweep` | `store.rs` `claim_with_key_limit`, after commit and before `Claim`, once per row `RECLAIM_CANCELLED_SQL` or `FAIL_EXPIRED_FINAL_SQL` returned | none | `attempt`, `locked_by`, `status` (`cancelled` or `failed`) |
-| `Complete` | `Complete(s)` | `store.rs` `complete`, from the row `store/lease.rs` `finish_on` returned | `attempt`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`succeeded`) when owned, else empty |
-| `Fail` | `Fail(s, retry)` | `store.rs` `record_failure`, from its `RETURNING` row | `attempt`, `owned`, `retry`, `worker` | `attempt`, `locked_by`, `status` (`pending` or `failed`) when owned, else empty |
-| `Cancel` | `Cancel(s)` | `store.rs` `cancel`, from the row `finish_on` returned | `attempt`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`cancelled`) when owned, else empty |
-| `RequestCancel` | `RequestCancel` | `store.rs` `request_cancellation`, once per row its update returned | none | `attempt`, `cancel_requested`, `locked_by`, `status` (`cancelled` for a pending row, `running` otherwise) |
+| `Enqueue` | trace spec `IsEnqueue`: the row's insert, only as a part's first line | `store.rs` `enqueue`, after commit, when the row was created | `job` | `attempt` (0), `status` (`pending`) |
+| `Claim` | `Claim(s)` | `store.rs` `claim_with_key_limit`, after commit, from the `TAKE_SQL` row `store/claim.rs` `claim_on` returned | `attempt`, `job`, `worker` | `attempt`, `lease_live` (`locked_until > now`), `locked_by`, `status` |
+| `Sweep` | `Sweep` | `store.rs` `claim_with_key_limit`, after commit and before `Claim`, once per row `RECLAIM_CANCELLED_SQL` or `FAIL_EXPIRED_FINAL_SQL` returned | `job` | `attempt`, `locked_by`, `status` (`cancelled` or `failed`) |
+| `Complete` | `Complete(s)` | `store.rs` `complete`, from the row `store/lease.rs` `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`succeeded`) when owned, else empty |
+| `Fail` | `Fail(s, retry)` | `store.rs` `record_failure`, from its `RETURNING` row | `attempt`, `job`, `owned`, `retry`, `worker` | `attempt`, `locked_by`, `status` (`pending` or `failed`) when owned, else empty |
+| `Cancel` | `Cancel(s)` | `store.rs` `cancel`, from the row `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`cancelled`) when owned, else empty |
+| `RequestCancel` | `RequestCancel` | `store.rs` `request_cancellation`, once per row its update returned | `job` | `attempt`, `cancel_requested`, `locked_by`, `status` (`cancelled` for a pending row, `running` otherwise) |
 | none | `Expire` | no emission point: time passes `locked_until` | | |
 
 `Expire` is the silent action: before every line the trace spec may take one `Expire` step or none.
@@ -109,7 +134,7 @@ a row that already has one is a stutter step.
 | `traces/unknown_args_key_invalid_at_1.ndjson` | invalid at 1 | a Claim with an extra `node` arg |
 | `traces/missing_owned_invalid_at_3.ndjson` | invalid at 3 | a Cancel without the required `owned` arg |
 | `traces/complete_after_cancel_request_rejected_at_3.ndjson` | rejected at 3 | the holder's `Complete` is logged as owned after a cancellation request |
-| `traces/p10_seed4_stale_fail_rejected_at_31.ndjson` | rejected at 31 | F-05 from the real store: P-10 seed 4 with the attempt number removed from the lease predicates. Attempt 1 of `w1` records a failure after a sibling slot reclaimed the job as attempt 2 |
+| `traces/p10_seed2_stale_complete_rejected_at_50.ndjson` | rejected at 50 | F-05 from the real store, 15 jobs interleaved: P-10 seed 2 with the attempt number removed from the lease predicates. Attempt 1 of `w1` completes as owned after `w1` reclaimed the job as attempt 3 |
 
 With `Design = "current"` the F-05 trace is accepted, which shows the rejection comes from the attempt
 number in the owned-lease predicate.
@@ -117,13 +142,15 @@ number in the owned-lease predicate.
 ## Paired tests
 
 P-10 (`rust/crates/baukit-jobs/tests/postgres_state_machine.rs`, jobs state machine on PostgreSQL) uses
-the model's slots: two with worker id `w1`, one with `w2`, and `max_attempts = 3`. It runs up to 16 jobs
-one after another per seed; the slots drop their leases before the next `Enqueue`. With the
-`trace-validation` feature and `BAUKIT_TRACE_DIR` set, each of its eight seeds writes
-`JobLease/postgres_state_machine-<seed>.ndjson`, and `make model-traces` checks all eight.
+the model's slots: two with worker id `w1`, one with `w2`, and `max_attempts = 3`. Four jobs are in the
+queue at once, and a terminal job is replaced by a new one, up to 16 per seed. Claims choose among
+several pending jobs, slots hold leases on different jobs at the same time, stalled slots keep stale
+leases, and a cancellation hits a random job, held or not. With the `trace-validation` feature and
+`BAUKIT_TRACE_DIR` set, each of its eight seeds writes `JobLease/postgres_state_machine-<seed>.ndjson`,
+and `make model-traces` checks every job in all eight.
 
-The F-05 golden comes from that test. With `attempts = $5` replaced by a predicate that is always true
-in `owned_lease_predicate` and `record_failure`, P-10 still passes, because its assertion only looks at
-completions, while trace validation rejects seed 4 at line 31: a stale `Fail` the store reported as owned.
+The F-05 golden comes from that test. With `attempts = $5` in `owned_lease_predicate` and `attempts = $7`
+in `record_failure` replaced by a predicate that is always true, seed 2 fails P-10's own stale-completion
+assertion, and trace validation rejects the same trace at line 50.
 
 K-17 (`lease_predicate_holds`) mirrors the SQL predicate.

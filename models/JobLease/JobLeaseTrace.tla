@@ -76,19 +76,12 @@ IsRequestCancel ==
     /\ RequestCancel
     /\ StateMatches(logline)
 
-\* A paired test runs several jobs one after another. Enqueue starts the next
-\* row once the previous one is terminal (or opens the trace); the test drops
-\* every slot's lease first, so the model starts over from Init.
+\* The row's insert. trace-check.sh splits a test's trace by args.job
+\* (JobLeaseTrace.project), so each part is one row from its first line.
 IsEnqueue ==
     /\ IsEvent("Enqueue")
-    /\ l = 1 \/ status \in Terminal
-    /\ status' = "pending"
-    /\ attempts' = 0
-    /\ lockedBy' = None
-    /\ leaseLive' = FALSE
-    /\ cancelReq' = FALSE
-    /\ held' = [s \in Slots |-> 0]
-    /\ writes' = {}
+    /\ l = 1
+    /\ UNCHANGED vars
     /\ StateMatches(logline)
 
 IsSweep ==

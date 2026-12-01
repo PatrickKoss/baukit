@@ -139,7 +139,13 @@ with `--features trace-validation -- --include-ignored` and `BAUKIT_TRACE_DIR` s
 directory, checks every fresh trace, then checks the golden traces. The tests start PostgreSQL through
 Testcontainers, so the step needs Docker. `trace_tests` in `scripts/ci-gate.sh` lists the pairs as
 `<crate>:<test>`; today that is P-10 (`baukit-jobs:postgres_state_machine`) for JobLease. A change under
-`models/`, a modelled crate, `baukit-trace` or `scripts/trace_to_tla.py` selects the step.
+`models/`, `rust/crates/`, the template OpenAPI documents or `scripts/trace_to_tla.py` selects the step.
+
+A model of one entity can still check a trace that mixes many. When `<Name>/<Name>Trace.project` names an
+`args` key, `trace-check.sh` splits each trace by that key's value
+(`scripts/trace_to_tla.py --project`), checks every part as a trace of its own, and reports the part
+that fails first at its line in the whole trace. The model's README must say why the split is sound;
+see `JobLease/README.md`.
 
 ## Pairing with code
 
