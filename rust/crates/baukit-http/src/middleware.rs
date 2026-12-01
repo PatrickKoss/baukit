@@ -360,13 +360,21 @@ async fn lifecycle_inner(
             "status" => status_label.clone()
         )
         .increment(1);
+        let elapsed = started.elapsed();
+        tracing::info!(
+            http.request.method = method,
+            route = %route,
+            status = status.as_u16(),
+            duration_seconds = elapsed.as_secs_f64(),
+            "request completed"
+        );
         metrics::histogram!(
             HTTP_REQUEST_DURATION_SECONDS,
             "method" => method,
             "route" => route,
             "status" => status_label
         )
-        .record(started.elapsed().as_secs_f64());
+        .record(elapsed.as_secs_f64());
 
         response
             .headers_mut()
