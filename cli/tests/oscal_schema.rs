@@ -5,18 +5,17 @@
 
 use std::{fs, path::Path, process::Command};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const SCHEMA_URL: &str =
     "https://github.com/usnistgov/OSCAL/releases/download/v1.1.3/oscal_component_schema.json";
 const SCHEMA_SHA256: &str = "9bde069f8f65ec82ea626348cc40ae5d42b0f74c1a2a8b9289a1604bf521a15c";
+const DOWNLOAD_ATTEMPTS: u32 = 3;
 const COMMITTED: &str = "compliance/oscal/component-definition.json";
 
-fn schema() -> Result<Value> {
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("schema.json");
+fn download(path: &Path) -> Result<Vec<u8>> {
     let status = Command::new("curl")
         .args([
             "--silent",
@@ -25,11 +24,11 @@ fn schema() -> Result<Value> {
             "--location",
             "--output",
         ])
-        .arg(&path)
+        .arg(path)
         .arg(SCHEMA_URL)
         .status()?;
     ensure!(status.success(), "could not download {SCHEMA_URL}");
-    let bytes = fs::read(&path)?;
+    let bytes = fs::read(path)?;
     let digest: String = Sha256::digest(&bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -38,7 +37,21 @@ fn schema() -> Result<Value> {
         digest == SCHEMA_SHA256,
         "schema sha256 {digest} does not match the pin"
     );
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(bytes)
+}
+
+/// Downloads the pinned schema up to three times, so a failed or corrupted download is retried.
+fn schema() -> Result<Value> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("schema.json");
+    let mut failures = Vec::new();
+    for attempt in 1..=DOWNLOAD_ATTEMPTS {
+        match download(&path) {
+            Ok(bytes) => return Ok(serde_json::from_slice(&bytes)?),
+            Err(error) => failures.push(format!("attempt {attempt}: {error:#}")),
+        }
+    }
+    bail!("{}", failures.join("\n"))
 }
 
 fn committed() -> Result<Value> {

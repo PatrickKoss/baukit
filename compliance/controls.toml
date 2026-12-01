@@ -6,7 +6,7 @@
 [catalog]
 title = "Baukit engineering controls"
 description = "Technical controls that baukit crates, templates, gate steps and platform policies enforce by default in every product."
-revision = "1"
+revision = "2"
 last_modified = "2026-12-01T00:00:00Z"
 
 [frameworks.bsig]
@@ -29,89 +29,105 @@ source = "https://github.com/ossf/scorecard/blob/main/docs/checks.md"
 title = "OWASP ASVS 5.0.0"
 source = "https://github.com/OWASP/ASVS/tree/v5.0.0/5.0/en"
 
+[frameworks.gdpr]
+title = "Regulation (EU) 2016/679 (GDPR)"
+source = "https://publications.europa.eu/resource/celex/32016R0679"
+
+[frameworks.cra]
+title = "Regulation (EU) 2024/2847 (Cyber Resilience Act)"
+source = "https://publications.europa.eu/resource/celex/32024R2847"
+
+[frameworks.dora]
+title = "Regulation (EU) 2022/2554 (DORA)"
+source = "https://publications.europa.eu/resource/celex/32022R2554"
+
+[frameworks.masvs]
+title = "OWASP MASVS 2.1.0"
+source = "https://github.com/OWASP/masvs/tree/v2.1.0/controls"
+
 [[control]]
 id = "BK-01"
 title = "Dependency vulnerability scanning"
 statement = "Every change scans Rust and npm dependencies for known advisories. An ignore needs a reason and an expiry date, and an expired ignore fails the gate."
 enforced_by = [{ step = "osv" }, { step = "cargo-deny" }, { file = "osv-scanner.toml" }, { file = "renovate.json" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 5"], asvs = ["V15.2.1"], scorecard = ["Vulnerabilities", "Dependency-Update-Tool"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 5"], asvs = ["V15.2.1"], scorecard = ["Vulnerabilities", "Dependency-Update-Tool"], cra = ["Annex I Part I (2)(a)", "Annex I Part II (2)"], masvs = ["MASVS-CODE-3"] }
 
 [[control]]
 id = "BK-02"
 title = "SBOM and VEX per release"
 statement = "Each release writes a CycloneDX SBOM and an OpenVEX document of the accepted advisories, and attests both onto each product image."
 enforced_by = [{ file = "scripts/sbom.sh" }, { test = "scripts/test_generate_vex.py", name = "test_dated_ignores_become_affected_statements" }, { file = "templates/backend/scripts/image-signing.sh" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4", "§ 30 Abs. 2 Satz 2 Nr. 5"], asvs = ["V15.1.2"], scorecard = ["SBOM"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4", "§ 30 Abs. 2 Satz 2 Nr. 5"], asvs = ["V15.1.2"], scorecard = ["SBOM"], cra = ["Annex I Part II (1)"] }
 
 [[control]]
 id = "BK-03"
 title = "Signed release images"
 statement = "The release signs every product image by digest with the product cosign key and verifies the signature before it pins or promotes the digest."
 enforced_by = [{ file = "templates/backend/scripts/image-signing.sh" }, { test = "templates/backend/scripts/release-dry-run.test.py", name = "test_release_pins_head_in_testing_and_promote_copies_it" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4"], hipaa = ["164.312(c)(1)"], scorecard = ["Signed-Releases"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4"], scorecard = ["Signed-Releases"], cra = ["Annex I Part I (2)(f)", "Annex I Part II (7)"] }
 
 [[control]]
 id = "BK-04"
 title = "Image verification at admission"
 statement = "The cluster admits baukit workload images only with a valid signature from the product key."
 enforced_by = [{ file = "deploy/platform/kyverno-policies/policies/verify-baukit-images.yaml" }, { file = "deploy/platform/kyverno-policies/tests/verify-baukit-images/kyverno-test.yaml" }, { step = "kyverno-policies" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4"], hipaa = ["164.312(c)(1)"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4"], cra = ["Annex I Part I (2)(f)"] }
 
 [[control]]
 id = "BK-05"
 title = "Build provenance"
 statement = "Each release image carries a SLSA v1 provenance attestation, signed with the product key, that names the builder, the build type, the source repository and commit, and the image digest."
 enforced_by = [{ file = "templates/backend/scripts/generate-provenance.py" }, { test = "scripts/test_generate_provenance.py", name = "test_github_run_records_builder_source_and_image" }, { test = "templates/backend/scripts/release-dry-run.test.py", name = "test_release_pins_head_in_testing_and_promote_copies_it" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4"], slsa = ["Build L1", "Build L2"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 4"], slsa = ["Build L1", "Build L2"], cra = ["Annex I Part I (2)(f)"] }
 
 [[control]]
 id = "BK-06"
 title = "Coordinated vulnerability disclosure"
 statement = "Every product ships a SECURITY.md and an RFC 9116 security.txt whose Expires field the check keeps in the future."
 enforced_by = [{ file = "SECURITY.md" }, { file = "templates/common/SECURITY.md" }, { file = "templates/security/security.txt.jinja" }, { test = "cli/tests/check_security_txt.rs", name = "a_missing_expires_fails" }, { step = "baukit-check" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 5"], scorecard = ["Security-Policy"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 5"], scorecard = ["Security-Policy"], cra = ["Annex I Part II (5)", "Annex I Part II (6)"] }
 
 [[control]]
 id = "BK-07"
 title = "Incident reporting clocks"
 statement = "One incident runbook lists the 24 hour, 72 hour and one month reporting deadlines side by side, with the report templates."
 enforced_by = [{ file = "docs/incident-response.md" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 2", "§ 32 Abs. 1 Nr. 1", "§ 32 Abs. 1 Nr. 2", "§ 32 Abs. 1 Nr. 4"], hipaa = ["164.308(a)(6)(ii)"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 2", "§ 32 Abs. 1 Nr. 1", "§ 32 Abs. 1 Nr. 2", "§ 32 Abs. 1 Nr. 4"], hipaa = ["164.308(a)(6)(ii)"], gdpr = ["Art. 33(1)"], cra = ["Art. 14(2)(a)"] }
 
 [[control]]
 id = "BK-08"
 title = "Rate limiting on every route"
 statement = "Every HTTP route, including webhooks, callbacks and late-merged platform routes, sits inside the rate limiter."
 enforced_by = [{ test = "rust/crates/baukit-ratelimit/tests/shared_route_group.rs", name = "rest_and_external_callers_consume_the_same_route_group_bucket" }, { step = "baukit-check" }]
-mappings = { asvs = ["V2.4.1"] }
+mappings = { asvs = ["V2.4.1"], gdpr = ["Art. 32(1)(b)"], cra = ["Annex I Part I (2)(h)"] }
 
 [[control]]
 id = "BK-09"
 title = "Owner-scoped SQL"
 statement = "SQL on tenant data puts the owner in the WHERE clause; loading by id alone is a lint error."
 enforced_by = [{ file = "lint/ast-grep/rules/rust-sql-unscoped-by-id.yml" }, { file = "lint/ast-grep/rule-tests/rust-sql-unscoped-by-id-test.yml" }, { step = "baukit-check" }]
-mappings = { asvs = ["V8.2.2"], hipaa = ["164.312(a)(1)"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 9"] }
+mappings = { asvs = ["V8.2.2"], hipaa = ["164.312(a)(1)"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 9"], gdpr = ["Art. 5(1)(f)", "Art. 32(1)(b)"], cra = ["Annex I Part I (2)(d)"], dora = ["Art. 9(3)(b)"] }
 
 [[control]]
 id = "BK-10"
 title = "Outbound allowlist"
 statement = "Outbound HTTP goes through baukit-egress, which allows only configured hosts and ports and refuses private and reserved addresses; a raw HTTP client is a lint error."
 enforced_by = [{ test = "rust/crates/baukit-egress/tests/address_policy_vectors.rs", name = "address_cases_match_the_policy" }, { file = "lint/ast-grep/rules/rust-raw-http-client.yml" }]
-mappings = { asvs = ["V1.3.6", "V13.2.4"] }
+mappings = { asvs = ["V1.3.6", "V13.2.4"], cra = ["Annex I Part I (2)(j)"] }
 
 [[control]]
 id = "BK-11"
 title = "Secret handling"
 statement = "No secret is committed, types holding secrets do not derive Debug, and browser code never stores a token in web storage."
 enforced_by = [{ step = "secret-scan" }, { file = ".gitleaks.toml" }, { file = "lint/ast-grep/rules/rust-secret-debug.yml" }, { file = "lint/ast-grep/rules/ts-token-web-storage.yml" }]
-mappings = { asvs = ["V13.3.1"] }
+mappings = { asvs = ["V13.3.1"], gdpr = ["Art. 5(1)(f)"], cra = ["Annex I Part I (2)(e)"] }
 
 [[control]]
 id = "BK-12"
 title = "Log hygiene"
 statement = "Telemetry redacts sensitive span and event fields before export, so tokens and credentials never reach logs or traces."
 enforced_by = [{ test = "rust/crates/baukit-telemetry/src/redaction.rs", name = "otlp_export_redacts_every_sensitive_span_and_event_field" }]
-mappings = { asvs = ["V16.2.5"], hipaa = ["164.312(b)"] }
+mappings = { asvs = ["V16.2.5"], gdpr = ["Art. 25(1)"], cra = ["Annex I Part I (2)(e)"] }
 
 [[control]]
 id = "BK-13"
@@ -125,7 +141,7 @@ id = "BK-14"
 title = "Backups and restore test"
 statement = "PostgreSQL clusters back up continuously, and a scheduled job restores the latest backup and reports the result."
 enforced_by = [{ file = "deploy/platform/postgres-cluster/restore-test.yaml" }, { file = "deploy/platform/e2e/tests/backup-restore/chainsaw-test.yaml" }, { step = "platform-e2e" }]
-mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 3"], hipaa = ["164.308(a)(7)(ii)(A)", "164.308(a)(7)(ii)(B)", "164.308(a)(7)(ii)(D)"] }
+mappings = { bsig = ["§ 30 Abs. 2 Satz 2 Nr. 3"], hipaa = ["164.308(a)(7)(ii)(A)", "164.308(a)(7)(ii)(B)", "164.308(a)(7)(ii)(D)"], gdpr = ["Art. 32(1)(c)", "Art. 32(1)(d)"], dora = ["Art. 12(2)"] }
 
 [[control]]
 id = "BK-15"
@@ -139,4 +155,4 @@ id = "BK-16"
 title = "Static analysis and panic-free code"
 statement = "Clippy runs with warnings as errors, production code may not panic, and suppressions need a reason and stay within a budget that only goes down."
 enforced_by = [{ step = "rust-clippy" }, { step = "baukit-check" }, { file = "lint/rust/lints.toml" }, { file = "baukit-check.toml" }]
-mappings = { scorecard = ["SAST"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 5"] }
+mappings = { scorecard = ["SAST"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 5"], cra = ["Annex I Part II (3)"] }

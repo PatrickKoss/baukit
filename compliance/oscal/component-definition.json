@@ -773,6 +773,430 @@
             "uuid": "5ac05715-8e69-5f89-a4d6-bb9a54462676"
           },
           {
+            "description": "Baukit controls mapped to Regulation (EU) 2024/2847 (Cyber Resilience Act).",
+            "implemented-requirements": [
+              {
+                "control-id": "cra_annex-i-part-i-2-a",
+                "description": "Annex I Part I (2)(a) is implemented by BK-01 Dependency vulnerability scanning.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part I (2)(a)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-01"
+                  }
+                ],
+                "uuid": "f1a00d7f-32c1-5b3a-836c-5829d7f205fe"
+              },
+              {
+                "control-id": "cra_annex-i-part-i-2-d",
+                "description": "Annex I Part I (2)(d) is implemented by BK-09 Owner-scoped SQL.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part I (2)(d)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-09"
+                  }
+                ],
+                "uuid": "9db62dec-e4d9-59ad-b92e-e3de82178c43"
+              },
+              {
+                "control-id": "cra_annex-i-part-i-2-e",
+                "description": "Annex I Part I (2)(e) is implemented by BK-11 Secret handling; BK-12 Log hygiene.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part I (2)(e)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-11"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-12"
+                  }
+                ],
+                "uuid": "9f117941-30ac-5039-90df-f16c38f7174a"
+              },
+              {
+                "control-id": "cra_annex-i-part-i-2-f",
+                "description": "Annex I Part I (2)(f) is implemented by BK-03 Signed release images; BK-04 Image verification at admission; BK-05 Build provenance.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part I (2)(f)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-03"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-04"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-05"
+                  }
+                ],
+                "uuid": "027a9e00-457d-5edb-98d0-f0204bf80a38"
+              },
+              {
+                "control-id": "cra_annex-i-part-i-2-h",
+                "description": "Annex I Part I (2)(h) is implemented by BK-08 Rate limiting on every route.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part I (2)(h)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-08"
+                  }
+                ],
+                "uuid": "8be91218-8329-53f3-b2e3-5e9c0a6e0647"
+              },
+              {
+                "control-id": "cra_annex-i-part-i-2-j",
+                "description": "Annex I Part I (2)(j) is implemented by BK-10 Outbound allowlist.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part I (2)(j)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-10"
+                  }
+                ],
+                "uuid": "95c1b007-3bde-5f4b-9884-bd7ad7242e1a"
+              },
+              {
+                "control-id": "cra_annex-i-part-ii-1",
+                "description": "Annex I Part II (1) is implemented by BK-02 SBOM and VEX per release.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part II (1)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-02"
+                  }
+                ],
+                "uuid": "b7f8280b-db5c-5852-8491-dc8cf5f063a1"
+              },
+              {
+                "control-id": "cra_annex-i-part-ii-2",
+                "description": "Annex I Part II (2) is implemented by BK-01 Dependency vulnerability scanning.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part II (2)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-01"
+                  }
+                ],
+                "uuid": "3f4be696-82f9-5b43-9cf0-62ee0314e632"
+              },
+              {
+                "control-id": "cra_annex-i-part-ii-3",
+                "description": "Annex I Part II (3) is implemented by BK-16 Static analysis and panic-free code.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part II (3)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-16"
+                  }
+                ],
+                "uuid": "18e4df2c-45ff-5508-bc91-79a9c7238722"
+              },
+              {
+                "control-id": "cra_annex-i-part-ii-5",
+                "description": "Annex I Part II (5) is implemented by BK-06 Coordinated vulnerability disclosure.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part II (5)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-06"
+                  }
+                ],
+                "uuid": "0ac3bc78-bc57-5333-af76-43d935a36044"
+              },
+              {
+                "control-id": "cra_annex-i-part-ii-6",
+                "description": "Annex I Part II (6) is implemented by BK-06 Coordinated vulnerability disclosure.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part II (6)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-06"
+                  }
+                ],
+                "uuid": "ca5a6616-142a-5347-b59a-8b448a7eaa36"
+              },
+              {
+                "control-id": "cra_annex-i-part-ii-7",
+                "description": "Annex I Part II (7) is implemented by BK-03 Signed release images.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Annex I Part II (7)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-03"
+                  }
+                ],
+                "uuid": "b336a6ce-c1a8-5578-87c8-f54b055993a4"
+              },
+              {
+                "control-id": "cra_art.-14-2-a",
+                "description": "Art. 14(2)(a) is implemented by BK-07 Incident reporting clocks.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 14(2)(a)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-07"
+                  }
+                ],
+                "uuid": "b039f3b0-39d5-5214-9172-be8a14a88124"
+              }
+            ],
+            "props": [
+              {
+                "name": "framework",
+                "ns": "urn:baukit:oscal",
+                "value": "cra"
+              }
+            ],
+            "source": "https://publications.europa.eu/resource/celex/32024R2847",
+            "uuid": "0533dd68-02eb-54df-8a66-19d780ef146c"
+          },
+          {
+            "description": "Baukit controls mapped to Regulation (EU) 2022/2554 (DORA).",
+            "implemented-requirements": [
+              {
+                "control-id": "dora_art.-12-2",
+                "description": "Art. 12(2) is implemented by BK-14 Backups and restore test.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 12(2)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-14"
+                  }
+                ],
+                "uuid": "e468b4ac-d158-51be-9b63-f6545abd08c1"
+              },
+              {
+                "control-id": "dora_art.-9-3-b",
+                "description": "Art. 9(3)(b) is implemented by BK-09 Owner-scoped SQL.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 9(3)(b)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-09"
+                  }
+                ],
+                "uuid": "a93cbff7-9128-55d5-bda8-1ded951cb3a8"
+              }
+            ],
+            "props": [
+              {
+                "name": "framework",
+                "ns": "urn:baukit:oscal",
+                "value": "dora"
+              }
+            ],
+            "source": "https://publications.europa.eu/resource/celex/32022R2554",
+            "uuid": "90592496-2f83-55ae-af19-386f4c087c9f"
+          },
+          {
+            "description": "Baukit controls mapped to Regulation (EU) 2016/679 (GDPR).",
+            "implemented-requirements": [
+              {
+                "control-id": "gdpr_art.-25-1",
+                "description": "Art. 25(1) is implemented by BK-12 Log hygiene.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 25(1)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-12"
+                  }
+                ],
+                "uuid": "de9ce22d-5659-533a-872f-3d8cae1f0711"
+              },
+              {
+                "control-id": "gdpr_art.-32-1-b",
+                "description": "Art. 32(1)(b) is implemented by BK-08 Rate limiting on every route; BK-09 Owner-scoped SQL.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 32(1)(b)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-08"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-09"
+                  }
+                ],
+                "uuid": "a61fd1d7-4b59-549f-a638-2c0b9f50fc88"
+              },
+              {
+                "control-id": "gdpr_art.-32-1-c",
+                "description": "Art. 32(1)(c) is implemented by BK-14 Backups and restore test.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 32(1)(c)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-14"
+                  }
+                ],
+                "uuid": "c23f6ebb-ab23-5bb4-b3f8-f95dc3caa70b"
+              },
+              {
+                "control-id": "gdpr_art.-32-1-d",
+                "description": "Art. 32(1)(d) is implemented by BK-14 Backups and restore test.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 32(1)(d)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-14"
+                  }
+                ],
+                "uuid": "ee6b0a18-ab87-51d7-a509-a67becc498ed"
+              },
+              {
+                "control-id": "gdpr_art.-33-1",
+                "description": "Art. 33(1) is implemented by BK-07 Incident reporting clocks.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 33(1)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-07"
+                  }
+                ],
+                "uuid": "9ef720d0-550c-5083-a3dd-7db8d176a980"
+              },
+              {
+                "control-id": "gdpr_art.-5-1-f",
+                "description": "Art. 5(1)(f) is implemented by BK-09 Owner-scoped SQL; BK-11 Secret handling.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "Art. 5(1)(f)"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-09"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-11"
+                  }
+                ],
+                "uuid": "d1ea9832-adae-5228-9a8f-9d1ed7702916"
+              }
+            ],
+            "props": [
+              {
+                "name": "framework",
+                "ns": "urn:baukit:oscal",
+                "value": "gdpr"
+              }
+            ],
+            "source": "https://publications.europa.eu/resource/celex/32016R0679",
+            "uuid": "0a961f4a-a9fd-50c3-8e47-097c840f1049"
+          },
+          {
             "description": "Baukit controls mapped to HIPAA Security Rule, 45 CFR 164.308 and 164.312.",
             "implemented-requirements": [
               {
@@ -859,45 +1283,6 @@
                   }
                 ],
                 "uuid": "d48ce4ef-ffae-5f14-8242-63da54146be5"
-              },
-              {
-                "control-id": "hipaa_164.312-b",
-                "description": "164.312(b) is implemented by BK-12 Log hygiene.",
-                "props": [
-                  {
-                    "name": "clause",
-                    "ns": "urn:baukit:oscal",
-                    "value": "164.312(b)"
-                  },
-                  {
-                    "name": "baukit-control",
-                    "ns": "urn:baukit:oscal",
-                    "value": "BK-12"
-                  }
-                ],
-                "uuid": "4099d58d-727f-5a47-9a72-7741dad673ab"
-              },
-              {
-                "control-id": "hipaa_164.312-c-1",
-                "description": "164.312(c)(1) is implemented by BK-03 Signed release images; BK-04 Image verification at admission.",
-                "props": [
-                  {
-                    "name": "clause",
-                    "ns": "urn:baukit:oscal",
-                    "value": "164.312(c)(1)"
-                  },
-                  {
-                    "name": "baukit-control",
-                    "ns": "urn:baukit:oscal",
-                    "value": "BK-03"
-                  },
-                  {
-                    "name": "baukit-control",
-                    "ns": "urn:baukit:oscal",
-                    "value": "BK-04"
-                  }
-                ],
-                "uuid": "ab47c3df-5c52-54e2-bf2e-5562e1fc4039"
               }
             ],
             "props": [
@@ -909,6 +1294,37 @@
             ],
             "source": "https://www.ecfr.gov/current/title-45/section-164.312",
             "uuid": "70bb5978-1708-5001-a01e-bca6602dd417"
+          },
+          {
+            "description": "Baukit controls mapped to OWASP MASVS 2.1.0.",
+            "implemented-requirements": [
+              {
+                "control-id": "masvs_masvs-code-3",
+                "description": "MASVS-CODE-3 is implemented by BK-01 Dependency vulnerability scanning.",
+                "props": [
+                  {
+                    "name": "clause",
+                    "ns": "urn:baukit:oscal",
+                    "value": "MASVS-CODE-3"
+                  },
+                  {
+                    "name": "baukit-control",
+                    "ns": "urn:baukit:oscal",
+                    "value": "BK-01"
+                  }
+                ],
+                "uuid": "6cd2831c-057e-53ef-b41c-cf70a2c6dc1e"
+              }
+            ],
+            "props": [
+              {
+                "name": "framework",
+                "ns": "urn:baukit:oscal",
+                "value": "masvs"
+              }
+            ],
+            "source": "https://github.com/OWASP/masvs/tree/v2.1.0/controls",
+            "uuid": "dee03507-1c7a-5add-af13-735d9dc8978f"
           },
           {
             "description": "Baukit controls mapped to OpenSSF Scorecard checks.",
@@ -1136,7 +1552,7 @@
       "last-modified": "2026-12-01T00:00:00Z",
       "oscal-version": "1.1.3",
       "title": "Baukit engineering controls",
-      "version": "1"
+      "version": "2"
     },
     "uuid": "2f5ad5a0-c3b0-5856-9eb4-e827b6e8f180"
   }
