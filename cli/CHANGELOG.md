@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `ob-loop-heartbeat` (OB-L5) no longer flags a loop that also awaits an event source (`.recv()`, a stream or websocket `.next()`, `.changed()`, `.accept()`, `.read(..)`, `.notified()`, `.join_next()`), so per-game actors and websocket sessions with a ping tick pass. It skips `*-load`, `load` and `xtask` directories.
+
 ## [0.36.0] - 2026-12-01
 
 - New `baukit models trace --collect DIR` merges every process's trace files by `seq`, then `clock`, splits them per model and entity, and runs `models/trace-check.sh` on the parts.

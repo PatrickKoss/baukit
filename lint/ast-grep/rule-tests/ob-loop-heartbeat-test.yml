@@ -9,6 +9,22 @@ valid:
   - |
     #[cfg(test)]
     mod tests { async fn f() { loop { tokio::time::sleep(d).await; } } }
+  - |
+    async fn game(mut rx: Receiver<Command>, mut clock: Interval) { loop { tokio::select! { cmd = rx.recv() => match cmd { Some(c) => apply(c), None => break }, _ = clock.tick() => advance() } } }
+  - |
+    async fn session(mut socket: WebSocket) { let mut ping = interval(d); loop { tokio::select! { frame = socket.next() => handle(frame), _ = ping.tick() => send_ping().await } } }
+  - |
+    async fn pump(mut rx: Receiver<Job>) { loop { let n = rx.recv_many(&mut buf, LIMIT).await; flush(n); sleep(d).await; } }
+  - |
+    async fn watch(mut cfg: watch::Receiver<Cfg>) { loop { tokio::select! { _ = cfg.changed() => reload(), _ = sleep(d) => probe().await } } }
+  - |
+    async fn serve(listener: TcpListener) { loop { tokio::select! { conn = listener.accept() => spawn_conn(conn), _ = ticks.tick() => sweep() } } }
+  - |
+    async fn wake(notify: Notify) { loop { tokio::select! { _ = notify.notified() => run().await, _ = sleep(d) => run().await } } }
+  - |
+    async fn reap(mut set: JoinSet<()>) { loop { tokio::select! { done = set.join_next() => log(done), _ = ticks.tick() => report() } } }
+  - |
+    async fn read(mut stream: TcpStream) { loop { let n = stream.read(&mut buf).await; parse(n); sleep_until(deadline).await; } }
 invalid:
   - |
     async fn f() { loop { poll().await; tokio::time::sleep(d).await; } }
@@ -20,3 +36,9 @@ invalid:
     async fn f() { loop { tokio::select! { _ = interval.tick() => poll().await, _ = stop.cancelled() => break } } }
   - |
     async fn f() { loop { loop { sleep(d).await; } } }
+  - |
+    async fn f() { loop { tokio::select! { _ = fast.tick() => a().await, _ = slow.tick() => b().await } } }
+  - |
+    async fn f() { loop { let next = items.iter().next(); use_it(next); sleep(d).await; } }
+  - |
+    async fn f() { loop { rx.recv().await; loop { poll().await; sleep(d).await; } } }

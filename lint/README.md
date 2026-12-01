@@ -40,7 +40,7 @@ All of them skip tests the same way: `tests/`, `benches/`, `examples/`, `tests.r
 | `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err)]` (`skip_all` alone when the return type has no `Result`); axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span |
 | `ob-service-span` | OB-L3 | the same for a `pub` method of an inherent impl and every method of a trait impl in a service path; the attribute may not set `name =`, so the span carries the method name |
 | `ob-spawn-span` | OB-L4 | `tokio::spawn`, `tokio::task::spawn`, `task::spawn`, `spawn` imported from tokio, and `x.spawn(f)` / `x.spawn_local(f)` (`JoinSet`, `Handle`) whose argument does not end in `.instrument(..)` or `.in_current_span()`; closures (`std::thread`) are not futures and pass |
-| `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()`, outside `baukit-*` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
+| `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()` and awaits no event source, outside `baukit-*`, `*-load`, `load` and `xtask` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
 | `ob-metric-label` | OB-L6 | a `counter!`, `gauge!` or `histogram!` label value that is not a string literal, a SCREAMING_CASE constant, or a call ending in `.as_str()` or `.as_label()` |
 | `ob-log-secret-field` | OB-L7 | a field name in a tracing event or span macro that contains `email`, `token`, `password`, `authorization`, `cookie` or `secret` (any case, so `access_token` and `client_secret` too): `name = v`, `a.name = v`, `%name`, `?name` and the bare `name` shorthand |
 
@@ -50,6 +50,18 @@ generated product it is `backend/crates/<app>-postgres`. Service paths (OB-L3) a
 `services`, a file named `services.rs`, and the sources of a crate whose directory ends in
 `-services`: `baukit-suite/src/services` in baukit and `backend/crates/<app>-services` in a product.
 Name new modules after these conventions so the rules see them.
+
+OB-L5 is for periodic work, which stops without anyone noticing. A loop that also waits on an event
+source is an actor or a session: a task per game that selects over its command channel and a game
+tick, or a websocket session with a ping tick. It ends when its input ends, and a heartbeat per actor
+would give the metric one series per instance. The rule exempts a loop whose text awaits
+`.recv()`, `.recv_many(..)`, `.next()`, `.changed()`, `.accept()`, `.read(..)`, `.notified()` or
+`.join_next()`, either with `.await` or as a `select!` branch (`x = rx.recv() =>`). `cancelled()` is
+a stop signal, so a `select!` over a tick and a shutdown token still fails, and so does one over two
+ticks. ast-grep cannot see types, so this is a text check on the loop: a method of that name on
+something that is not a channel or stream also exempts the loop, while an un-awaited
+`iter.next()` does not. Load-test crates (`*-load`, `load`) and `xtask` pace requests with sleeps by
+design and are not service code, so the rule skips them like tests and examples.
 
 A label value that is not a literal or an enum, such as a route template, a configured destination
 or a build version, goes through `baukit_telemetry::MetricLabel`. `MetricLabel::fixed` takes a

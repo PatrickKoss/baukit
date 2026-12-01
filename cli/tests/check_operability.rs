@@ -220,6 +220,76 @@ async fn supervised() {
 }
 
 #[test]
+fn ob_l5_skips_loops_woken_by_events_and_load_test_crates() -> Result<()> {
+    let actors = r"async fn game(mut commands: Receiver<Command>, mut clock: Interval) {
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(command) => apply(command),
+                None => break,
+            },
+            _ = clock.tick() => advance(),
+        }
+    }
+}
+async fn session(mut socket: WebSocket, mut ping: Interval) {
+    loop {
+        tokio::select! {
+            frame = socket.next() => handle(frame),
+            _ = ping.tick() => send_ping().await,
+        }
+    }
+}
+async fn reap(mut tasks: JoinSet<()>) {
+    loop {
+        tokio::select! {
+            done = tasks.join_next() => record(done),
+            _ = tokio::time::sleep(PERIOD) => report(),
+        }
+    }
+}
+";
+    let timers_only = r"async fn twin(mut fast: Interval, mut slow: Interval, stop: CancellationToken) {
+    loop {
+        tokio::select! {
+            _ = fast.tick() => quick().await,
+            _ = slow.tick() => full().await,
+        }
+    }
+    loop {
+        tokio::select! {
+            _ = fast.tick() => quick().await,
+            _ = stop.cancelled() => break,
+        }
+    }
+}
+";
+    let pacing = r"async fn pace() {
+    loop {
+        fire().await;
+        tokio::time::sleep(PERIOD).await;
+    }
+}
+";
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-bin/src/actors.rs", actors),
+        ("backend/crates/shop-bin/src/twin.rs", timers_only),
+        ("backend/crates/shop-load/src/main.rs", pacing),
+        ("tools/load/src/main.rs", pacing),
+        ("xtask/src/main.rs", pacing),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-bin/src/twin.rs:2: ob-loop-heartbeat",
+            "backend/crates/shop-bin/src/twin.rs:8: ob-loop-heartbeat",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn ob_l6_accepts_literal_constant_and_enum_label_values_only() -> Result<()> {
     let (code, findings) = operability(&[(
         "backend/src/metrics.rs",

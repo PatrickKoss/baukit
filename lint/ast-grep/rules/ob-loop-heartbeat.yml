@@ -10,6 +10,9 @@ ignores:
   - "**/tests/**"
   - "**/benches/**"
   - "**/examples/**"
+  - "**/*-load/**"
+  - "**/load/**"
+  - "**/xtask/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
   - "**/tests.rs"
@@ -17,6 +20,10 @@ ignores:
 utils:
   waits:
     regex: '\b(sleep|sleep_until)\s*\(|\.tick\s*\(\s*\)'
+  # An awaited event source wakes the loop for work, not on a timer: `.recv().await` in the body or
+  # `msg = rx.recv() =>` in a select! branch. `cancelled()` is a stop signal and does not count.
+  events:
+    regex: '\.(recv|recv_many|next|changed|accept|read|notified|join_next)\s*\([^()]*\)\s*(\.await|=>)'
 rule:
   any:
     - kind: loop_expression
@@ -24,13 +31,16 @@ rule:
   matches: waits
   not:
     any:
-      # Report the outermost loop once.
+      - matches: events
+      # Report the outermost flagged loop once.
       - inside:
           stopBy: end
           any:
             - kind: loop_expression
             - kind: while_expression
           matches: waits
+          not:
+            matches: events
       - inside:
           stopBy: end
           kind: mod_item
