@@ -24,6 +24,23 @@ pub struct VerificationSummary {
     pub broken: u64,
 }
 
+#[derive(Clone, Copy)]
+enum Outcome {
+    Intact,
+    Broken,
+    Error,
+}
+
+impl Outcome {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Intact => "intact",
+            Self::Broken => "broken",
+            Self::Error => "error",
+        }
+    }
+}
+
 /// Verifies tenant chains through an [`AuditLog`] and records the metrics.
 #[derive(Clone, Debug)]
 pub struct ChainVerification<L> {
@@ -112,19 +129,19 @@ impl<L: AuditLog> ChainVerification<L> {
         let outcome = match self.verify_tenant(tenant).await {
             Ok(TenantVerification::Intact(_)) => {
                 summary.intact = summary.intact.saturating_add(1);
-                "intact"
+                Outcome::Intact
             }
             Ok(TenantVerification::Broken(chain_break)) => {
                 summary.broken = summary.broken.saturating_add(1);
                 tracing::error!(message = "audit chain broken", reason = %chain_break);
                 tracing::debug!(message = "audit chain broken for tenant", tenant = %tenant);
-                "broken"
+                Outcome::Broken
             }
             Err(error) => {
                 tracing::warn!(message = "audit chain verification failed", error = %error);
-                "error"
+                Outcome::Error
             }
         };
-        metrics::counter!(VERIFICATIONS_METRIC, "outcome" => outcome).increment(1);
+        metrics::counter!(VERIFICATIONS_METRIC, "outcome" => outcome.as_str()).increment(1);
     }
 }
