@@ -67,6 +67,7 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
         runner.clone(),
         service_info.telemetry_identity().clone(),
         telemetry.prometheus_handle().clone(),
+        telemetry.exemplars().clone(),
         TrafficGate::new(),
     )?;
     baukit_test::assert_ops_router_conformance(&ops, &readiness).await;

@@ -530,6 +530,7 @@ pub fn worker_operations_router<H: JobHandler>(
     runner: WorkerRunner<H>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -548,6 +549,7 @@ pub fn worker_operations_router<H: JobHandler>(
         }
     })?;
     let router = OpsRouter::new(identity, metrics)
+        .with_exemplars(exemplars)
         .with_readiness(readiness.clone())
         .with_traffic_gate(traffic_gate)
         .into_router();
