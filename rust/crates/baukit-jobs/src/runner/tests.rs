@@ -17,6 +17,7 @@ use crate::{
     ReleaseReason, StoreError,
 };
 
+mod future_size;
 mod lifecycle;
 mod reliability;
 mod stop_worker;

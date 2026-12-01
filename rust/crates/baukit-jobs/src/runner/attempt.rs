@@ -4,7 +4,7 @@ use baukit_resilience::Backoff;
 use baukit_telemetry::TraceContext;
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, MissedTickBehavior};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{either::Either, sync::CancellationToken};
 use tracing::{Instrument as _, Span, field::Empty};
 use uuid::Uuid;
 
@@ -55,16 +55,16 @@ impl From<StoreError> for Unsettled {
 
 /// Runs one claimed job inside its `job {kind}` span, a new trace root linked
 /// to the enqueuing span, with the enqueuing request id back in scope.
-pub(super) async fn process_claimed_job<H: JobHandler, S: JobStore>(
+pub(super) fn process_claimed_job<H: JobHandler, S: JobStore>(
     context: Arc<AttemptContext<H, S>>,
     job: ClaimedJob,
-) -> Result<(), RunnerError> {
+) -> impl Future<Output = Result<(), RunnerError>> {
     let trace_context = job.trace_context.clone().unwrap_or_default();
     let span = job_span(&job, &trace_context);
     let attempt = process_in_span(context, job).instrument(span);
     match trace_context.request_id {
-        Some(request_id) => baukit_telemetry::scope_request_id(request_id, attempt).await,
-        None => attempt.await,
+        Some(request_id) => Either::Left(baukit_telemetry::scope_request_id(request_id, attempt)),
+        None => Either::Right(attempt),
     }
 }
 

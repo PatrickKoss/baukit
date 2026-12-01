@@ -24,8 +24,14 @@ tokio::task_local! {
 }
 
 /// Runs `future` with `request_id` as the current request id.
-pub async fn scope_request_id<F: Future>(request_id: String, future: F) -> F::Output {
-    REQUEST_ID.scope(request_id, future).await
+///
+/// The returned future holds `future` once, so wrapping a large future does not
+/// double its size.
+pub fn scope_request_id<F: Future>(
+    request_id: String,
+    future: F,
+) -> impl Future<Output = F::Output> {
+    REQUEST_ID.scope(request_id, future)
 }
 
 /// Returns the request id scoped by [`scope_request_id`], if any.

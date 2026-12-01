@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+- `scope_request_id` returns the task-local scope future directly instead of wrapping it in an `async fn`, so the scoped future is stored once, not twice.
+
 ## [0.36.0] - 2026-12-01
 
 - New `trace-validation` feature. `init` fails with `TelemetryError::TraceValidationInRelease` in staging and production when it is on, so a trace build never serves real traffic.
