@@ -492,7 +492,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 
 ### 0.36.0
 
-- [ ] KY-2 security policies KY-S1 to KY-S10
+- [x] KY-2 security policies KY-S1 to KY-S10 (merged; KY-S6 uses the projected Prometheus token, live check in platform-e2e)
 - [ ] KY-3 reliability policies KY-R1 to KY-R14
 - [ ] KL-3 bundle checks over a full render
 - [ ] KL-5 `baukit policy check`
