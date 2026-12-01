@@ -166,6 +166,8 @@ mise exec -- make ci    # fmt, clippy, tests, the TypeScript gates and make veri
 mise exec -- sh scripts/ci-gate.sh    # every CI job in parallel lanes
 ```
 
+Each gate step builds with `RUSTC_WRAPPER=sccache` (or no wrapper without sccache), whatever `~/.cargo/config.toml` names, so two wrappers never share a target dir. A step whose target dir already holds read-only files stops before cargo runs and tells you to `rm -rf` that dir.
+
 `make ci` ends with `make verify`, which runs Kani, the TLA+ models, the vector check, the migration checks and the workflow audit, so it needs Docker and Java. Mise installs Corepack 0.36.0 with Node. Corepack reads the pnpm pin in `typescript/package.json`. Docker and the Android SDK stay system dependencies. iOS work needs xtool with a Darwin SDK you generate from a manually downloaded `Xcode.xip`, and Linux has no iOS simulator. [Verification](docs/verification.md) and [releasing](docs/releasing.md) cover the rest.
 
 ## Status and license
