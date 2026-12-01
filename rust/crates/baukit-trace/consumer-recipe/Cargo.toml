@@ -14,7 +14,7 @@ workspace = true
 trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation"]
 
 [dependencies]
-baukit-trace = { path = "..", optional = true }
+baukit-trace = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

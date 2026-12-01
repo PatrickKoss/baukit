@@ -4,6 +4,12 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-01
+
+- With `sqlx-postgres`, the PostgreSQL fixture bounds each connect attempt to 10 s. A server that
+  accepted TCP and never answered the startup message used to stall the fixture past its 60 s
+  readiness deadline.
+
 ## [0.35.0] - 2026-12-01
 
 ## [0.34.1] - 2026-11-29

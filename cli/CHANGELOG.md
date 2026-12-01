@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-01
+
 ## [0.35.0] - 2026-12-01
 
 - The auth and worker templates add `0016_baukit_jobs_trace_context.sql`, so new platform products get `backend/migrations/0017_platform.sql`. Existing products keep the path recorded in `baukit.toml`.

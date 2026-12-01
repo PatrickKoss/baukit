@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-01
+
 ## [0.35.0] - 2026-12-01
 
 - Add `TraceContext`, `current_trace_headers`, `scope_request_id` and `current_request_id`, and the `test-support` feature with `testing::TraceCapture` for asserting spans, links and log lines in tests.

@@ -487,7 +487,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] OB-1 trace context across jobs, events, suite and egress
 - [x] CP-3 release SBOM and VEX
 - [x] CP-5 `SECURITY.md`, `security.txt`, incident runbook
-- [ ] release 0.35.0: full gate, PR, hosted CI, tag, publish
+- [x] release 0.35.0: full gate, PR #49, hosted CI, tag; npm and GitHub release published, crates.io failed
+- [ ] release 0.35.1: crates.io publish fix (consumer-recipe manifest), full gate, PR, tag, publish
 
 ### 0.36.0
 
@@ -659,6 +660,23 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   entry, and jobs and ops ask for `tokio-metrics`. MSRV, clippy (default and all features) and 513
   tests in the touched crates pass. `cargo tree -e features` shows the same enabled features before
   and after, with and without `--all-features`, so the other lanes did not need a rerun.
+- Hosted CI on 43c1be94 failed four Generated fixture jobs in mise setup: the ast-grep 0.51.1 and
+  ruff 0.17.4 downloads did not match the lockfile checksums. The upstream assets match the lockfile,
+  so the runners got bad bytes; a rerun of the failed jobs passed. PR #49 merged as cb7a90c3, tag
+  v0.35.0 pushed. The release run published npm and the GitHub release, but `cargo package
+  --workspace` refused `baukit-trace/consumer-recipe`, whose `baukit-trace` dependency was path-only,
+  so no crate reached crates.io. The recipe now inherits a new `baukit-trace` workspace entry, and
+  `check-version-coherence.py` fails any `baukit-*` normal or build dependency without a version.
+  0.35.1 carries the fix; crates.io skips 0.35.0.
+- The 0.35.1 full gate on ba6b38ab found three more problems. The watchdog test hung again, this
+  time on an idle host: its child's container ran for 600 s and the child never printed the id.
+  `connect_when_ready` in baukit-test checked its deadline only after a failed attempt, and
+  `PgConnection::connect` has no timeout, so a peer that accepts TCP and never answers the startup
+  message held it forever (a probe against a silent listener confirmed the hang). 92fda7d6 bounds
+  each attempt to 10 s. Trivy reported new fixable CVEs with no fixed upstream image: sqlite-libs in
+  Keycloak 26.8.2 (newest push on quay.io) and pion/dtls in k3s v1.37.2+k3s1, which only the
+  disabled spegel registry uses; 315d5672 adds dated entries. The rerun then failed osv on
+  GHSA-qxr8-q827-836c (glob 14.0.2 and 14.0.4); the glob overrides now pin 14.0.7.
 
 ## Sources
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-01
+
 ## [0.35.0] - 2026-12-01
 
 {% if context.quality_strict and context.mobile %}- `scripts/gate.py` runs the new unlisted `android-stop` step once after the lanes end when `android-boot` ran and `android-e2e` did not run to the end: it passed from the result cache, was blocked or not planned, or the gate got SIGINT or SIGTERM. An interrupted gate starts no further step, ends each running step's process tree with SIGTERM and SIGKILL 30 seconds later (`BAUKIT_GATE_INTERRUPT_GRACE_SECONDS` changes it), and exits 130. Steps stay in the gate's process group, so SIGKILL to that group still ends every step; SIGKILL to the gate pid alone leaves them running. Before this, those gates left the emulators running. A gate killed with SIGKILL still cannot clean up. Copy `scripts/gate.py`, `scripts/gate.test.py` and `step_android_stop` from `scripts/quality-gate.sh`.

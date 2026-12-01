@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-01
+
 ## [0.35.0] - 2026-12-01
 
 - The request lifecycle scopes the request id for `baukit_telemetry::current_request_id`, so jobs enqueued in a handler record it.

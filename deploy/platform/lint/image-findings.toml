@@ -2036,8 +2036,9 @@ ids = [
 
 [images."rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332"]
 expires = 2027-01-16
-reason = "rancher/k3s:v1.37.2-k3s1: no fixed upstream release exists as of 2026-11-19. v1.37.2-k3s1 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-58213 and CVE-2026-58210 are nats-server 2.14.0, which bin/k3s compiles in for kine's NATS datastore; nats-server 2.14.1 and 2.14.3 fixed them (https://github.com/nats-io/nats-server/security/advisories), but no k3s release after v1.37.2+k3s1 (2026-11-03) takes them, and the platform runs k3s on embedded etcd, so the NATS code path, MQTT included, does not run. CVE-2026-95839 is containerd v2.3.7-k3s1, k3s's fork of the containerd 2.3.7 release trivy lists as fixed; trivy orders the -k3s1 suffix as a prerelease below 2.3.7, and only a k3s release on containerd 2.3.8 or later clears the match (https://github.com/k3s-io/k3s/releases). Recheck both on the next k3s v1.37 release. Follow-up RF29."
+reason = "rancher/k3s:v1.37.2-k3s1: no fixed upstream release exists as of 2026-11-19. v1.37.2-k3s1 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-58213 and CVE-2026-58210 are nats-server 2.14.0, which bin/k3s compiles in for kine's NATS datastore; nats-server 2.14.1 and 2.14.3 fixed them (https://github.com/nats-io/nats-server/security/advisories), but no k3s release after v1.37.2+k3s1 (2026-11-03) takes them, and the platform runs k3s on embedded etcd, so the NATS code path, MQTT included, does not run. CVE-2026-95839 is containerd v2.3.7-k3s1, k3s's fork of the containerd 2.3.7 release trivy lists as fixed; trivy orders the -k3s1 suffix as a prerelease below 2.3.7, and only a k3s release on containerd 2.3.8 or later clears the match (https://github.com/k3s-io/k3s/releases). Recheck both on the next k3s v1.37 release. CVE-2026-135388 (added 2026-12-01) is github.com/pion/dtls/v3 v3.1.2, fixed in 3.1.13; k3s v1.37.2+k3s1 pulls it in indirectly through go-libp2p's WebRTC transport for the spegel embedded registry, which is off by default and which the platform does not enable with --embedded-registry. Follow-up RF29."
 ids = [
+  "CVE-2026-135388",
   "CVE-2026-56854",
   "CVE-2026-58210",
   "CVE-2026-58213",
@@ -2322,7 +2323,10 @@ ids = [
 
 [images."quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"]
 expires = 2027-01-20
-reason = "quay.io/keycloak/keycloak:26.8.2: no fixed upstream release exists as of 2026-11-21. 26.8.2 is the newest Keycloak; the finding is its bundled Guava 33.6.0. Keycloak runs in the keycloak namespace behind default-deny NetworkPolicies. Follow-up K1."
+reason = "quay.io/keycloak/keycloak:26.8.2: no fixed upstream release exists as of 2026-11-21. 26.8.2 is the newest Keycloak; the finding is its bundled Guava 33.6.0. CVE-2026-119373, CVE-2026-119379 and CVE-2026-119586 (added 2026-12-01) are the UBI 9 base image's sqlite-libs 3.34.1-11.el9_8, fixed in 3.34.1-12.el9_9; the pinned digest is the newest 26.8.2 push on quay.io (2026-11-19), and Keycloak runs on the JVM against PostgreSQL (KC_DB=postgres). Keycloak runs in the keycloak namespace behind default-deny NetworkPolicies. Follow-up K1."
 ids = [
   "CVE-2026-102554",
+  "CVE-2026-119373",
+  "CVE-2026-119379",
+  "CVE-2026-119586",
 ]
