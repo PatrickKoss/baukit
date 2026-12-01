@@ -70,9 +70,10 @@ ids = [
 
 [images."docker.io/grafana/grafana:13.3.1-distroless@sha256:54e297ac67e2b72572f926892f4e06074dc4f79f2a56ed9a9ca9a88a46f28733"]
 expires = 2027-01-16
-reason = "docker.io/grafana/grafana:13.3.1-distroless: no fixed upstream release exists as of 2026-11-19. 13.3.1 is the newest upstream release and still ships these in its bundled datasource plugin binaries. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.7 and 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "docker.io/grafana/grafana:13.3.1-distroless: no fixed upstream release exists as of 2026-11-19. 13.3.1 is the newest upstream release and still ships these in its bundled datasource plugin binaries. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.7 and 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-137181 is in the openfga v1.18.3 module compiled into the grafana binary, fixed in openfga 1.23.0; as of 2026-12-01 the newest release 13.3.2-distroless still ships openfga v1.18.3, so no fixed Grafana release exists. Follow-up RF29."
 ids = [
   "CVE-2026-111943",
+  "CVE-2026-137181",
   "CVE-2026-21728",
   "CVE-2026-28377",
   "CVE-2026-78661",
@@ -349,7 +350,7 @@ ids = [
 
 [images."posthog/posthog:release-1.43.1@sha256:36c2712b569ca5693d88117a20a588cc03f52f4e5962967f7c6781ed29e5ec84"]
 expires = 2027-01-16
-reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). Follow-up RF29."
+reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). CVE-2026-137199 is in the bundled Node.js cross-spawn 7.0.3, fixed in 7.1.0; as of 2026-12-01 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. Follow-up RF29."
 ids = [
   "CVE-2015-20107",
   "CVE-2020-10735",
@@ -1460,6 +1461,7 @@ ids = [
   "CVE-2026-128131",
   "CVE-2026-128132",
   "CVE-2026-13149",
+  "CVE-2026-137199",
   "CVE-2026-14257",
   "CVE-2026-1526",
   "CVE-2026-15307",
