@@ -12,6 +12,7 @@ mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
 mod markup_comments;
+mod models;
 mod observability;
 mod operability;
 mod patterns;
@@ -129,6 +130,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(policy::Policy),
         Box::new(compliance::Compliance),
         Box::new(trace_build::TraceBuild),
+        Box::new(models::ModelTraces),
     ]
 }
 
