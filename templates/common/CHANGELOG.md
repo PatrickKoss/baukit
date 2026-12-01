@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit check` runs the new `operability` rule: constant log messages with values as fields, `#[tracing::instrument(skip_all, err)]` on adapter and service methods, spawned futures that keep the caller's span, no hand-rolled sleep loops, closed metric label values, product metrics listed in `[observability]`, and no secret field names in logs. Add `operability` after `patterns` in a forked `scripts/quality-gate.sh` and `.github/workflows/ci.yml`, then fix what it reports. `lint/README.md` in Baukit lists the rules and the paths that count as adapters and services.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01
