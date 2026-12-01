@@ -3,6 +3,12 @@ kind: Pod
 metadata:
   name: admission-namespaced
   namespace: e2e-tenant
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: ReplicaSet
+      name: admission
+      uid: 00000000-0000-0000-0000-000000000001
+      controller: true
 spec:
   automountServiceAccountToken: false
   securityContext:
@@ -14,8 +20,8 @@ spec:
     - name: app
       image: localhost/baukit-e2e/echo:local
       resources:
-        requests: {cpu: 10m, memory: 16Mi}
-        limits: {cpu: 50m, memory: 32Mi}
+        requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+        limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:
