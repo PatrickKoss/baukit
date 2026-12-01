@@ -10,7 +10,7 @@ use testcontainers::{
     core::{IntoContainerPort as _, WaitFor},
 };
 
-use crate::StartContainer as _;
+use crate::{InspectContainer as _, StartContainer as _};
 
 const TOXIPROXY_IMAGE_NAME: &str = "ghcr.io/shopify/toxiproxy";
 const TOXIPROXY_IMAGE_TAG: &str =
@@ -154,7 +154,7 @@ impl Toxiproxy {
                 })),
         )
         .await?;
-        let host_port = self.container.get_host_port_ipv4(listen_port).await?;
+        let host_port = self.container.inspect_host_port_ipv4(listen_port).await?;
         Ok(ToxiproxyProxy {
             toxiproxy: self,
             name: name.to_owned(),
@@ -342,8 +342,8 @@ pub async fn start_toxiproxy() -> Result<Toxiproxy, ToxiproxyError> {
     );
     let request = image.with_labels(crate::container_labels());
     let container = request.start_container().await?;
-    let host = container.get_host().await?.to_string();
-    let api_port = container.get_host_port_ipv4(TOXIPROXY_API_PORT).await?;
+    let host = container.inspect_host().await?;
+    let api_port = container.inspect_host_port_ipv4(TOXIPROXY_API_PORT).await?;
     let client = crate::test_http_client().build()?;
     Ok(Toxiproxy {
         api_url: format!("http://{host}:{api_port}"),

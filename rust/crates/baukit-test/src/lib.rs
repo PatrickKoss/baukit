@@ -108,7 +108,10 @@ pub use connector::{
     UnknownScenario,
 };
 pub use container_labels::container_labels;
-pub use container_start::StartContainer;
+pub use container_start::{
+    CONTAINER_CREATE_TIMEOUT, CONTAINER_INSPECT_TIMEOUT, ContainerStep, ContainerStepTimeout,
+    IMAGE_INSPECT_TIMEOUT, IMAGE_PULL_TIMEOUT, InspectContainer, StartContainer,
+};
 pub use credential_probe::{
     CredentialProbeConformanceCases, CredentialProbeConformanceError, ScriptedCredentialProbeHttp,
     ScriptedCredentialProbeResponse, assert_credential_probe_conformance,

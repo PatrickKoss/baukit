@@ -3,8 +3,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::StartContainer as _;
 use crate::fault::{FaultError, RedisFault, reserve_host_port};
+use crate::{InspectContainer as _, StartContainer as _};
 use testcontainers::{
     ContainerAsync, GenericImage, ImageExt as _,
     core::{ExecCommand, IntoContainerPort as _, WaitFor},
@@ -436,8 +436,8 @@ async fn start_redis_on(host_port: Option<u16>) -> Result<RedisTestContainer, Re
         None => request,
     };
     let container = request.start_container().await?;
-    let host = container.get_host().await?;
-    let port = container.get_host_port_ipv4(REDIS_PORT).await?;
+    let host = container.inspect_host().await?;
+    let port = container.inspect_host_port_ipv4(REDIS_PORT).await?;
     let connection_url = format!("redis://{host}:{port}/");
     Ok(RedisTestContainer {
         connection_url,
@@ -525,8 +525,8 @@ pub async fn start_redis_sentinel() -> Result<RedisSentinelTestContainer, RedisT
         .with_labels(crate::container_labels())
         .start_container()
         .await?;
-    let host = sentinel.get_host().await?;
-    let port = sentinel.get_host_port_ipv4(REDIS_SENTINEL_PORT).await?;
+    let host = sentinel.inspect_host().await?;
+    let port = sentinel.inspect_host_port_ipv4(REDIS_SENTINEL_PORT).await?;
     let connection_url = format!("redis+sentinel://{host}:{port}/{REDIS_SENTINEL_MASTER_NAME}");
 
     let fixture = RedisSentinelTestContainer {
