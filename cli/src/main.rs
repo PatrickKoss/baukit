@@ -1,12 +1,15 @@
-use std::{env, process::ExitCode};
+use std::{env, path::PathBuf, process::ExitCode};
 
 use anyhow::Result;
 use baukit_cli::{
     NewOptions,
     check::{CheckOptions, CheckRequest, run_check},
-    cli::{CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, NewCommand},
+    cli::{
+        CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, ModelsCommand, NewCommand,
+    },
     compliance::write_oscal,
     doctor, generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
+    models::{CollectRequest, collect},
     release_age_excludes,
 };
 use clap::Parser;
@@ -23,6 +26,43 @@ fn main() -> ExitCode {
         Commands::Compliance {
             command: ComplianceCommand::Oscal { root, check },
         } => report(write_oscal(&root, check).map(|line| vec![line])),
+        Commands::Models {
+            command:
+                ModelsCommand::Trace {
+                    collect: dir,
+                    models,
+                    out,
+                },
+        } => trace_collect(dir, models, out),
+    }
+}
+
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI user output: `baukit models trace` prints verdicts and maps them to its exit code"
+)]
+fn trace_collect(dir: PathBuf, models: PathBuf, out: Option<PathBuf>) -> ExitCode {
+    let out = out.unwrap_or_else(|| {
+        let mut name = dir.as_os_str().to_owned();
+        name.push(".split");
+        PathBuf::from(name)
+    });
+    match collect(&CollectRequest { dir, models, out }) {
+        Ok(report) => {
+            for line in &report.lines {
+                println!("{line}");
+            }
+            if report.failed {
+                ExitCode::from(CHECK_FINDINGS_EXIT)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::from(CHECK_USAGE_EXIT)
+        }
     }
 }
 

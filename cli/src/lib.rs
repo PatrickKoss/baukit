@@ -27,6 +27,7 @@ mod gate_worker_caps;
 mod generate;
 mod identity;
 mod manifest;
+pub mod models;
 mod openapi_client;
 mod ports;
 mod release_age;
