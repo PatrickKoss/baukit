@@ -192,3 +192,13 @@ key is handled.
 
 See the [privacy guide](../../../docs/guide/privacy.md) for setup in a product, and [the erasure contract](../../../docs/platform/product-profile-erasure-contract.md)
 for HTTP responses and the product deletion inventory.
+
+## Metrics
+
+`erasure_steps_total{step,outcome}` counts each saga step: `product_erase`
+(`ErasureService::erase`), `operator_fence`
+(`fence_as_operator_in_transaction`), `identity_inline` (the provider call
+after the commit) and `identity_job` (`IdentityDeletionHandler`). Outcomes are
+`success`, `retry` and `failure`. Each step runs in an `erasure step` span and
+logs one line with `step` and `outcome`, never the subject. Call
+`baukit_erasure::describe_metrics()` at startup to register every pair at zero.
