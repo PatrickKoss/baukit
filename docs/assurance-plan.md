@@ -612,6 +612,13 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] CP-7 data inventory
 - [ ] CP-8 consent record and GPC
 - [ ] CP-15 business continuity
+- [ ] FX-1 gate: every cargo step sets `RUSTC_WRAPPER`; `rust-msrv` builds with the global kache wrapper and leaves read-only outputs later sccache steps cannot overwrite
+- [ ] FX-2 template `android-env.sh`: android-boot trusts the gate's emulator reservation instead of host load at boot time (hebkit booted one emulator, schlauzug waited 1500 s)
+- [ ] FX-3 baukit-jobs `process_claimed_job`: one await with an optional request-id scope, and a test that bounds the future's size against the handler's
+- [ ] FX-4 `baukit check template-files`: compare template-owned files against the render, and `--update` refuses to record a hash that differs from it
+- [ ] FX-5 template `osv-scanner.toml`: render RUSTSEC-2026-0543 only for flavors that reach it
+- [ ] FX-6 baukit-test watchdog: bound container create, pull and inspect so a stalled Docker daemon fails fast with a named step
+- [ ] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7
 - [ ] release 0.37.0
 
 ### 0.38.0
