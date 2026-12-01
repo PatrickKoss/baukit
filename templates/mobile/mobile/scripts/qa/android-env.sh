@@ -52,6 +52,7 @@ case "$android_wifi" in
   false | False | 0) android_wifi=0 ;;
   *) echo "qa: quality.android_wifi must be true or false" >&2; exit 2 ;;
 esac
+cores_per_emulator=2
 set_serials() {
   serials=()
   for ((index = 0; index < emulator_count; index++)); do
@@ -549,14 +550,30 @@ admit_extra_emulators() {
   set_serials
 }
 
+# Inside the gate, host load counts the gate's own other lanes. The cores it granted this step
+# are held for emulators, so they decide how many start.
+admit_gate_emulators() {
+  local granted="${BAUKIT_GATE_EMULATOR_CORES_GRANTED:-}" fit
+  [[ "$granted" =~ ^[0-9]+$ ]] || return 1
+  fit=$((granted / cores_per_emulator))
+  ((fit >= 1)) || fit=1
+  if ((emulator_count > fit)); then
+    emulator_count=$fit
+    set_serials
+  fi
+  echo "qa: the gate granted $granted cores for emulators; starting $emulator_count"
+}
+
 acquire_devices() {
   if broker_enabled; then
     lease_devices
     return
   fi
   reject_foreign_emulators
-  python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-load || exit 1
-  admit_extra_emulators
+  if ! admit_gate_emulators; then
+    python3 "$root/mobile/scripts/qa/android-adb.py" --wait-for-load || exit 1
+    admit_extra_emulators
+  fi
   boot_emulators
 }
 

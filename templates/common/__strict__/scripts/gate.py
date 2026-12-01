@@ -67,6 +67,8 @@ DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
 DEFAULT_WORKER_MEMORY_MB = 1024
 DEFAULT_ANDROID_EMULATORS = 2
 CORES_PER_EMULATOR = 2
+# Cores the gate granted an emulator step; android-env.sh trusts them over host load at boot.
+EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("backend", "fuzz", "images")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
@@ -994,6 +996,7 @@ class Runner:
         cores, drawn = self.cores_for(step)
         environment = held_environment(self.environment, waits)
         worker_environment(environment, cores, self.worker_caps)
+        emulator_grant_environment(environment, step.name in self.budget.emulator_steps, cores)
         print(
             f"gate: [{lane}] {step.name} started with {cores} "
             f"{'cores' if drawn else 'cores, light'}, "
@@ -1269,6 +1272,14 @@ def worker_caps_error(settings: dict) -> str | None:
         if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
             return f"gate: gate.worker-caps.{name} must be a positive integer, got {cap!r}"
     return None
+
+
+def emulator_grant_environment(
+    environment: dict[str, str], emulator_step: bool, cores: int
+) -> None:
+    environment.pop(EMULATOR_GRANT_VARIABLE, None)
+    if emulator_step:
+        environment[EMULATOR_GRANT_VARIABLE] = str(cores)
 
 
 def worker_environment(

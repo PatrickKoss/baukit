@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.mobile %}- `mobile/scripts/qa/android-env.sh` trusts the cores the gate granted `android-boot` instead of the host load at boot time. Inside the gate, other lanes raised the load, so boot started one emulator instead of two or waited up to the load timeout. {% if context.quality_strict %}`scripts/gate.py` now passes `BAUKIT_GATE_EMULATOR_CORES_GRANTED` to emulator steps, and{% else %}When `BAUKIT_GATE_EMULATOR_CORES_GRANTED` is set,{% endif %} boot starts as many emulators as those cores hold at two per emulator, capped at `android_emulators`, and skips the load wait and the spare-capacity check. Copy `admit_gate_emulators` and `acquire_devices` into a forked `android-env.sh`{% if context.quality_strict %}, and `emulator_grant_environment` and its call in `run_held_step` into a forked `scripts/gate.py`{% endif %}.
+{% endif %}
 ## [0.36.0] - 2026-12-01
 
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.

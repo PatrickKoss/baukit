@@ -1081,6 +1081,21 @@ class RunnerTests(unittest.TestCase):
             r"\d+ of \d+ cores free",
         )
 
+    def test_only_emulator_steps_learn_the_cores_the_gate_granted_them(self):
+        body = (
+            'echo "grant $2 ${BAUKIT_GATE_EMULATOR_CORES_GRANTED:-none}" >> "$(dirname "$0")/ran"\n'
+        )
+        result, ran, _, _ = self.run_gate(
+            ["android-boot mobile - selected -", "b web - selected -"],
+            [],
+            settings_text="[quality]\nandroid_emulators = 2\n",
+            script_body=body,
+            env={"BAUKIT_GATE_EMULATOR_CORES_GRANTED": "99"},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("grant android-boot 4", ran)
+        self.assertIn("grant b none", ran)
+
     def test_android_e2e_starts_after_the_waited_lanes_finish(self):
         body = textwrap.dedent("""\
             case "$2" in build|fuzz) sleep 0.5 ;; esac
