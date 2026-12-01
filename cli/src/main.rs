@@ -4,7 +4,8 @@ use anyhow::Result;
 use baukit_cli::{
     NewOptions,
     check::{CheckOptions, CheckRequest, run_check},
-    cli::{CheckCommand, Cli, Commands, GenerateCommand, NewCommand},
+    cli::{CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, NewCommand},
+    compliance::write_oscal,
     doctor, generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
     release_age_excludes,
 };
@@ -19,6 +20,9 @@ fn main() -> ExitCode {
         Commands::New(command) => report(new_product(command)),
         Commands::Doctor => report(doctor_report()),
         Commands::Generate { command } => report(generate(&command)),
+        Commands::Compliance {
+            command: ComplianceCommand::Oscal { root, check },
+        } => report(write_oscal(&root, check).map(|line| vec![line])),
     }
 }
 

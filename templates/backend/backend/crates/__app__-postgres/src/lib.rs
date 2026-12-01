@@ -66,6 +66,7 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
 }
 
 impl ItemRepository for PostgresItemRepository {
+    #[tracing::instrument(skip_all, err)]
     async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -78,6 +79,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -91,6 +93,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
 {% if context.worker %}        let mut transaction = fenced::begin_write(&self.pool).await?;
         let created = sqlx::query_as::<_, ItemRow>(
@@ -152,6 +155,7 @@ impl ItemRepository for PostgresItemRepository {
         Ok(created)
 {% endif %}    }
 
+    #[tracing::instrument(skip_all, err)]
     async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -167,6 +171,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query("DELETE FROM items WHERE owner_id = $1 AND id = $2")
@@ -178,12 +183,14 @@ impl ItemRepository for PostgresItemRepository {
             .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn ready(&self) -> Result<(), RepositoryError> {
         self.connection().await.map(|_| ())
     }
 }{% if context.auth_enabled %}
 
 impl UserRepository for PostgresUserRepository {
+    #[tracing::instrument(skip_all, err)]
     async fn resolve_subject(
         &self,
         subject: String,
@@ -223,6 +230,7 @@ impl UserRepository for PostgresUserRepository {
 pub struct PostgresProfileErasure;
 
 impl baukit_erasure::ProductErasure for PostgresProfileErasure {
+    #[tracing::instrument(skip_all, err)]
     async fn erase(
         &self,
         connection: &mut sqlx::PgConnection,

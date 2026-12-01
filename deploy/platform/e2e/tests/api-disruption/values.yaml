@@ -27,3 +27,6 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+  # No secretName: Traefik serves its default certificate, and require-ingress-tls needs the host listed.
+  tls:
+    - hosts: [echo-disruption.localhost]

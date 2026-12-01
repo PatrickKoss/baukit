@@ -1,0 +1,110 @@
+id: ob-metric-label
+snapshots:
+  "fn f() { counter!(\"jobs_total\", \"outcome\" => outcome).increment(1); }\n":
+    labels:
+    - source: "\"outcome\""
+      style: primary
+      start: 32
+      end: 41
+    - source: counter!("jobs_total", "outcome" => outcome)
+      style: secondary
+      start: 9
+      end: 53
+    - source: ("jobs_total", "outcome" => outcome)
+      style: secondary
+      start: 17
+      end: 53
+    - source: =>
+      style: secondary
+      start: 42
+      end: 44
+  "fn f() { counter!(\"x_total\", \"ok\" => \"fine\", \"id\" => &id).increment(1); }\n":
+    labels:
+    - source: "\"id\""
+      style: primary
+      start: 45
+      end: 49
+    - source: counter!("x_total", "ok" => "fine", "id" => &id)
+      style: secondary
+      start: 9
+      end: 57
+    - source: ("x_total", "ok" => "fine", "id" => &id)
+      style: secondary
+      start: 17
+      end: 57
+    - source: =>
+      style: secondary
+      start: 50
+      end: 52
+  "fn f() { counter!(\"x_total\", \"status\" => status.as_u16().to_string()).increment(1); }\n":
+    labels:
+    - source: "\"status\""
+      style: primary
+      start: 29
+      end: 37
+    - source: counter!("x_total", "status" => status.as_u16().to_string())
+      style: secondary
+      start: 9
+      end: 69
+    - source: ("x_total", "status" => status.as_u16().to_string())
+      style: secondary
+      start: 17
+      end: 69
+    - source: =>
+      style: secondary
+      start: 38
+      end: 40
+  "fn f() { gauge!(\"x\", \"kind\" => kind.as_str().to_owned()).set(1.0); }\n":
+    labels:
+    - source: "\"kind\""
+      style: primary
+      start: 21
+      end: 27
+    - source: gauge!("x", "kind" => kind.as_str().to_owned())
+      style: secondary
+      start: 9
+      end: 56
+    - source: ("x", "kind" => kind.as_str().to_owned())
+      style: secondary
+      start: 15
+      end: 56
+    - source: =>
+      style: secondary
+      start: 28
+      end: 30
+  "fn f() { histogram!(\"x\", \"user\" => format!(\"{id}\")).record(1.0); }\n":
+    labels:
+    - source: "\"user\""
+      style: primary
+      start: 25
+      end: 31
+    - source: histogram!("x", "user" => format!("{id}"))
+      style: secondary
+      start: 9
+      end: 51
+    - source: ("x", "user" => format!("{id}"))
+      style: secondary
+      start: 19
+      end: 51
+    - source: =>
+      style: secondary
+      start: 32
+      end: 34
+  "fn f() { metrics::counter!(\"x_total\", \"route\" => route.clone()).increment(1); }\n":
+    labels:
+    - source: "\"route\""
+      style: primary
+      start: 38
+      end: 45
+    - source: metrics::counter!("x_total", "route" => route.clone())
+      style: secondary
+      start: 9
+      end: 63
+    - source: ("x_total", "route" => route.clone())
+      style: secondary
+      start: 26
+      end: 63
+    - source: =>
+      style: secondary
+      start: 46
+      end: 48

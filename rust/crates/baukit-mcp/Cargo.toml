@@ -19,6 +19,7 @@ default = []
 suite = ["dep:baukit-suite", "dep:uuid"]
 
 [dependencies]
+baukit-telemetry.workspace = true
 baukit-suite = { workspace = true, optional = true, features = ["runtime"] }
 uuid = { workspace = true, optional = true }
 aws-lc-rs.workspace = true

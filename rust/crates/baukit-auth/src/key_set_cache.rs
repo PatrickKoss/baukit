@@ -18,6 +18,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tracing::Instrument as _;
 
 use aws_lc_rs::digest;
 use baukit_resilience::{
@@ -248,18 +249,21 @@ impl<S: KeySource, C: Clock + Clone + 'static> KeySetCache<S, C> {
             return;
         }
         let inner = Arc::clone(&self.inner);
-        runtime.spawn(async move {
-            let guard = RefreshGuard(Arc::clone(&inner));
-            let read = inner.cache.get_or_refresh(|| inner.fetch()).await;
-            drop(guard);
-            match read {
-                Ok(read) if read.freshness == Freshness::Fetched => {
-                    inner.record(LookupResult::of(&read));
+        runtime.spawn(
+            async move {
+                let guard = RefreshGuard(Arc::clone(&inner));
+                let read = inner.cache.get_or_refresh(|| inner.fetch()).await;
+                drop(guard);
+                match read {
+                    Ok(read) if read.freshness == Freshness::Fetched => {
+                        inner.record(LookupResult::of(&read));
+                    }
+                    Ok(_) => {}
+                    Err(_) => inner.record(LookupResult::Failed),
                 }
-                Ok(_) => {}
-                Err(_) => inner.record(LookupResult::Failed),
             }
-        });
+            .in_current_span(),
+        );
     }
 }
 
@@ -300,7 +304,7 @@ impl<S: KeySource, C: Clock + Clone + 'static> Inner<S, C> {
     fn record(&self, result: LookupResult) {
         metrics::counter!(
             AUTH_KEY_CACHE_REQUESTS_TOTAL,
-            "source" => self.metric_source,
+            "source" => baukit_telemetry::MetricLabel::fixed(self.metric_source).as_label(),
             "result" => result.as_str()
         )
         .increment(1);

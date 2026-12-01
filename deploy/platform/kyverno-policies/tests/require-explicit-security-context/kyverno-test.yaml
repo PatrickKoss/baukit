@@ -1,0 +1,36 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-explicit-security-context
+policies:
+- ../../policies/require-explicit-security-context.yaml
+resources:
+- resources.yaml
+clusterResources:
+- cluster-resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: require-explicit-security-context
+  kind: Pod
+  resources:
+  - explicit
+  - explicit-localhost
+  result: pass
+- isValidatingPolicy: true
+  policy: require-explicit-security-context
+  kind: Pod
+  resources:
+  - no-pod-context
+  - no-seccomp
+  - escalation-unset
+  - capabilities-kept
+  - privileged-init
+  - root-user
+  - unconfined-container
+  result: fail
+- isValidatingPolicy: true
+  policy: require-explicit-security-context
+  kind: Pod
+  resources:
+  - platform-implicit
+  result: skip

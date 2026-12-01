@@ -74,6 +74,10 @@ SIBLING_KINDS = {
     "PodDisruptionBudget": "policy/v1",
     "Service": "v1",
 }
+# require-workload-netpol lists the NetworkPolicies in a workload's namespace. The context carries
+# every rendered NetworkPolicy, and a stand-in without a namespace when there is none, so the list
+# never errors.
+NETWORK_POLICY_API = "networking.k8s.io/v1"
 TENANT_LABEL = "baukit.dev/tenant"
 ALLOWLIST = ("kyverno", "baukit-registry-allowlist")
 POLICY_KINDS = {
@@ -373,7 +377,14 @@ def collect_inputs(
     routes = unique(
         obj for universe in universes for obj in universe.objects if obj.get("kind") in ROUTE_KINDS
     )
+    network_policies = unique(
+        obj
+        for universe in universes
+        for obj in universe.objects
+        if obj.get("kind") == "NetworkPolicy"
+    )
     context = allowlist + route_context(routes, crds, namespaces) + sibling_context(universes)
+    context += network_policy_context(network_policies)
     if not policies:
         raise StageError(f"{rendered}: no rendered in-cluster Kyverno policy")
     if not allowlist:
@@ -436,6 +447,19 @@ def sibling_context(universes: list[Universe]) -> list[dict]:
         if kind not in present
     ]
     return siblings + stand_ins
+
+
+def network_policy_context(network_policies: list[dict]) -> list[dict]:
+    if network_policies:
+        return network_policies
+    return [
+        {
+            "apiVersion": NETWORK_POLICY_API,
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "empty-list", "namespace": ""},
+            "spec": {"podSelector": {}},
+        }
+    ]
 
 
 def is_tenant(labels: dict[str, str]) -> bool:

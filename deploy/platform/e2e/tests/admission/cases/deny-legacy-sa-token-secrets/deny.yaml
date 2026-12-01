@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: admission-legacy-token
+  namespace: e2e-tenant
+  annotations:
+    kubernetes.io/service-account.name: default
+type: kubernetes.io/service-account-token

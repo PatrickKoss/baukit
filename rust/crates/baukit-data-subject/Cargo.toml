@@ -16,9 +16,11 @@ workspace = true
 
 [features]
 default = ["server"]
-server = ["dep:axum", "dep:baukit-auth", "dep:baukit-config", "dep:baukit-erasure", "dep:baukit-http", "dep:baukit-jobs", "dep:sqlx", "dep:jiff-sqlx"]
+server = ["dep:axum", "dep:baukit-auth", "dep:baukit-config", "dep:baukit-erasure", "dep:baukit-http", "dep:baukit-jobs", "dep:sqlx", "dep:jiff-sqlx", "dep:metrics", "dep:tracing"]
 
 [dependencies]
+metrics = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 aws-lc-rs.workspace = true
 axum = { workspace = true, optional = true }
 baukit-auth = { workspace = true, optional = true }
@@ -38,6 +40,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+metrics-util.workspace = true
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test", features = ["data-subject"] }
 reqwest.workspace = true

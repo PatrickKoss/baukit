@@ -53,6 +53,16 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `validate-jobs` | tenant Jobs and CronJobs: `ttlSecondsAfterFinished`, `backoffLimit`, `startingDeadlineSeconds`, `concurrencyPolicy` Forbid or Replace | Deny |
 | `prevent-bare-pods` | tenant Pods without a controller owner (autogen off) | Deny |
 | `require-pod-antiaffinity` | replicated StatefulSets: a hostname anti-affinity term that selects their pods | Audit, background off |
+| `require-readonly-rootfs` | tenant Pods: every container and initContainer sets `readOnlyRootFilesystem: true` | Deny |
+| `require-explicit-security-context` | tenant Pods: the pod sets `runAsNonRoot: true` and a `RuntimeDefault` or `Localhost` seccomp profile; every container sets `allowPrivilegeEscalation: false` and drops `ALL`, and none sets `privileged`, `runAsNonRoot: false`, `runAsUser: 0` or `Unconfined` | Deny |
+| `disallow-secrets-in-env` | all Pods: no `secretKeyRef` in `env`, no `secretRef` in `envFrom` | Audit |
+| `require-ingress-tls` | all Ingresses: every rule has a host listed under `spec.tls`; tenant Ingresses take no wildcard host | Deny |
+| `restrict-rbac-escalation` | Roles and ClusterRoles outside system namespaces: no `escalate`, `bind` or `impersonate`, no `nodes/proxy`; Roles in tenants also no `list` or `watch` on `secrets` | Deny |
+| `restrict-secret-list-rbac` | Roles and ClusterRoles outside tenants and system namespaces that `list` or `watch` `secrets` (cert-manager, CNPG, Traefik and other operators do) | Audit |
+| `deny-legacy-sa-token-secrets` | all Secrets of type `kubernetes.io/service-account-token` | Deny |
+| `block-ephemeral-containers` | Pods and `pods/ephemeralcontainers` in tenants labelled `baukit.dev/environment=production` | Deny |
+| `require-workload-netpol` | tenant Pods: a NetworkPolicy other than `default-deny` and `allow-dns-egress` with ingress or egress rules selects the Pod | Audit |
+| `restrict-privileged-ports` | tenant Pods: no `containerPort` below 1024 | Deny |
 
 `ValidatingPolicy` has one `validationActions` list per policy, so "Audit everywhere, Deny in
 tenants" is two policies with complementary namespace selectors.
@@ -146,6 +156,11 @@ row, and a validating policy that has none in its suite.
 
 ## Cross-resource rules offline
 
+`require-workload-netpol` lists the NetworkPolicies in the Pod's namespace with `resource.List`. In
+the cluster it stays Audit, because Flux may apply a Deployment before its NetworkPolicy. Offline,
+`run_cluster_policies.py` puts every rendered NetworkPolicy in the context file, and a stand-in
+without a namespace when the render has none, so the list does not error.
+
 `kyverno apply` (CLI 1.20.0) does not let CEL `resource.List` see objects passed with
 `--resource`. A `ValidatingPolicy` that lists PodDisruptionBudgets errors with
 `poddisruptionbudgets.policy resource not found` on every Deployment in the run. Passing the same
@@ -167,6 +182,11 @@ with the dockerconfigjson Secret `kyverno/baukit-image-verify-registry` (a `read
 policy names only that Secret, and the Kyverno controllers can already read Secrets in their own
 namespace, so no RBAC changes. Without the Secret Kyverno pulls anonymously, private GHCR refuses,
 and every product Pod is denied.
+
+The policy also requires an in-toto attestation with predicate type
+`https://slsa.dev/provenance/v1` on each product image, signed with the same key. The release
+script writes it with `cosign attest --type slsaprovenance1`. An image with a signature and no
+provenance is denied.
 
 The offline suite covers the tag-only product image and initContainer (denied: verification needs a
 digest) and a third-party image (skipped). Signature checks need the registry, so

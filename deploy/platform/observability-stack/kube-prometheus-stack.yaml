@@ -400,6 +400,13 @@ spec:
           podMetricsEndpoints:
             - port: http-prom
       enabled: true
+      # The apiserver, kubelet and other control-plane scrapes read the pod's projected service
+      # account token, which the kubelet rotates, instead of a never-expiring token Secret
+      # (deny-legacy-sa-token-secrets).
+      serviceAccount:
+        createTokenSecret: false
+      controlPlaneScrapeClass:
+        enabled: true
       prometheusSpec:
         priorityClassName: platform-standard
         image:

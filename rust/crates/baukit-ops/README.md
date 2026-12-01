@@ -111,3 +111,10 @@ Both use `baukit_resilience::startup::retry_within`, the shared loop, and log ea
 The crate assembles and serves the endpoints. It does not decide what "ready" means for your product,
 own the listener, or install a metrics recorder; `baukit-telemetry` owns the recorder and
 `baukit-runtime` binds the listener.
+
+## Readiness metrics
+
+Each `/readyz` run sets `readiness_check_status{check}` to `1` for a check
+that passed and `0` for one that failed or timed out. A failed check logs
+`readiness check failed` at `warn` with `check` and `status`; the error text
+goes to `debug`. Check tasks run in the request's span.

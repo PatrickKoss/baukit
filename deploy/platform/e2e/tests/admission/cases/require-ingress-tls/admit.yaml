@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: admission-tls
+  namespace: e2e-tenant
+spec:
+  tls:
+    - hosts: [admission-tls.e2e.test]
+  rules:
+    - host: admission-tls.e2e.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: echo
+                port:
+                  number: 80

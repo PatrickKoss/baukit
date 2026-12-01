@@ -1,0 +1,22 @@
+id: ob-loop-heartbeat
+valid:
+  - |
+    async fn f() { supervised_loop("sync", interval, || async { sync().await }).await; }
+  - |
+    async fn f() { loop { let item = queue.recv().await; handle(item); } }
+  - |
+    async fn f() { tokio::time::sleep(delay).await; }
+  - |
+    #[cfg(test)]
+    mod tests { async fn f() { loop { tokio::time::sleep(d).await; } } }
+invalid:
+  - |
+    async fn f() { loop { poll().await; tokio::time::sleep(d).await; } }
+  - |
+    async fn f() { let mut ticks = interval(d); loop { ticks.tick().await; poll().await; } }
+  - |
+    async fn f() { while running() { sleep(d).await; } }
+  - |
+    async fn f() { loop { tokio::select! { _ = interval.tick() => poll().await, _ = stop.cancelled() => break } } }
+  - |
+    async fn f() { loop { loop { sleep(d).await; } } }

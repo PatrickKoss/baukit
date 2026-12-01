@@ -1,6 +1,7 @@
 //! PostgreSQL pool metrics behind the `sqlx-postgres` feature.
 
 use std::{fmt, future::Future, time::Duration};
+use tracing::Instrument as _;
 
 use baukit_telemetry::metrics;
 use sqlx::{PgPool, Postgres, Transaction, pool::PoolConnection};
@@ -80,13 +81,16 @@ pub fn spawn_pool_metrics_sampler(
 
     initialize_pool_metrics();
     sample_pool(&pool);
-    let task = tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        loop {
-            ticker.tick().await;
-            sample_pool(&pool);
+    let task = tokio::spawn(
+        async move {
+            let mut ticker = tokio::time::interval(interval);
+            loop {
+                ticker.tick().await;
+                sample_pool(&pool);
+            }
         }
-    });
+        .in_current_span(),
+    );
     Ok(PoolMetricsSampler { task: Some(task) })
 }
 

@@ -87,12 +87,20 @@ Domain metrics are product-owned, use the product name as prefix (for example `f
 | `mcp_authentication_policy_decisions_total` | counter | `outcome` (`allowed`, `inactive`, `insufficient_scope`, `unavailable`, `limited`) |
 | `mcp_authentication_policy_duration_seconds` | histogram | none |
 | `mcp_introspection_cache_requests_total` | counter | `outcome` (`hit`, `miss`) |
+| `mcp_tool_calls_total` | counter | `tool`, `outcome` (`success`, `error`, `denied`, `unknown_tool`) |
+| `mcp_tool_duration_seconds` | histogram | `tool` |
 
 These metrics cover authorization and execution on `/mcp`. Status uses exact
 numeric HTTP codes. Token values, subjects, and tool arguments are never labels.
 Mounting the MCP router registers `mcp_requests_total` as one zero series without
 `status` and an empty `mcp_request_duration_seconds`, so both are in a scrape
 before the first request.
+`tool` is a name from the tool catalog the server was built with. A call naming
+no catalog tool counts once as `tool="unknown"`, `outcome="unknown_tool"`.
+Building the server registers each catalog tool at zero for `success`, `error`
+and `denied`, plus an empty duration histogram. A denied call records no
+duration. Each call logs one `mcp tool call` line with `tool`, `outcome` and
+`duration_ms`, inside an `mcp tool` span.
 MCP quota decisions use `http_rate_limit_decisions_total` with scope `mcp` and
 outcomes `allowed` or `limited`.
 
@@ -150,6 +158,83 @@ Each key lookup counts once: `fresh` and `stale` were served from the cache, `fe
 | `suite_cleanup_failures_total` | counter | none |
 
 The names are fixed. The product comes from the scrape labels (`service`, `environment`), not from a name prefix. `suite_deliveries_total` counts each peer delivery attempt, and `deferred` means an open egress breaker held it back. `suite_emission_skipped_total` counts live events that never reached the jobs outbox. `suite_cleanup_failures_total` counts hourly cleanup runs that hit a storage error.
+
+### 2.12 Sync (owned by `baukit-sync`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `sync_pull_rows_total` | counter | none |
+| `sync_push_mutations_total` | counter | `outcome` (`applied`, `duplicate`, `conflict`, `rejected`) |
+| `sync_conflicts_total` | counter | `table` |
+
+`merge_pull_page` adds the rows of every page it returns. The product's push handler calls
+`baukit_sync::metrics::record_push_mutation(SyncTable, PushOutcome)` once per mutation; a conflict
+also counts in `sync_conflicts_total` under the table name the product fixed in code, and
+conflicts and rejections log one line with `table` and `outcome`. The product calls
+`baukit_sync::metrics::describe` at startup, because no sync type is built on every path; it
+registers the pull counter and every push outcome at zero. `open_pull_window` runs in a
+`sync pull` span.
+
+### 2.13 Authentication decisions (owned by `baukit-auth`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `auth_decisions_total` | counter | `outcome` (`allowed`, `denied`), `reason` (`verified`, `missing_token`, `invalid_token`, `expired_token`, `unavailable`, `misconfigured`) |
+
+`establish_principal` and the `Principal` extractor count each bearer verification once,
+inside an `authenticate` span that carries `enduser.authenticated` and `auth.decision`. A
+denial logs `bearer authentication denied` at `info` with the reason only. The token and the
+verifier's error text never reach `info`. The first `AuthState` built in a process registers
+every pair at zero.
+
+### 2.14 Erasure and data subject requests (owned by `baukit-erasure` and `baukit-data-subject`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `erasure_steps_total` | counter | `step` (`product_erase`, `operator_fence`, `identity_inline`, `identity_job`), `outcome` (`success`, `retry`, `failure`) |
+| `data_subject_requests_total` | counter | `kind` (`erasure`, `export`), `outcome` (`accepted`, `replayed`, `conflict`, `failed`) |
+
+Each saga step runs in an `erasure step` span with a `step` field and logs one `erasure step`
+line with `step` and `outcome`; a retry or failure logs at `warn`. Retryable and deferred
+identity job errors count as `retry`. A data subject request logs its intake with `kind`,
+`outcome` and, once accepted, the operation id. Subjects, subject hashes and client ids are
+never labels or `info` fields. The first `PostgresErasureStore` and the first
+`PostgresDataSubjectStore` built in a process register every pair at zero.
+
+### 2.15 Credential vault (owned by `baukit-credential-vault`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `credential_vault_operations_total` | counter | `op` (`encrypt`, `decrypt`, `seal`, `open`), `outcome` (`success`, `not_found`, `decryption_failed`, `invalid_configuration`, `storage`) |
+
+Every `CredentialCipher` operation counts once and runs in a `credential_vault {op}` span. A
+failed operation logs at `warn` with `op` and `outcome`; a successful one logs at `debug`.
+Scope ids, field names and values are never labels or fields.
+The first `CredentialCipher::parse` in a process registers every operation with the four
+cipher outcomes at zero.
+
+### 2.16 Readiness (owned by `baukit-ops`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `readiness_check_status` | gauge | `check` |
+
+Each `/readyz` run sets the gauge of every registered check to `1` when it passed and `0`
+when it failed or timed out. `check` is the registration name. A failed check logs
+`readiness check failed` at `warn` with `check` and `status`; the error text goes to `debug`.
+A check appears after the first `/readyz` run.
+
+### 2.17 Background loop heartbeat (owned by `baukit-runtime`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `<prefix>_loop_last_success_timestamp_seconds` | gauge | `loop` |
+
+`baukit_runtime::supervised_loop` sets this gauge to the Unix time of each successful
+iteration. `<prefix>` is the product prefix, so the name goes into the product metric
+allowlist like other product metrics. Alert on `time() - <prefix>_loop_last_success_timestamp_seconds`
+exceeding a few intervals. A failed iteration logs `background loop iteration failed` at
+`warn` with `loop_name`, and its error text at `debug`.
 
 ## 3. Logs
 

@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-privileged-ports
+policies:
+- ../../policies/restrict-privileged-ports.yaml
+resources:
+- resources.yaml
+clusterResources:
+- cluster-resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-privileged-ports
+  kind: Pod
+  resources:
+  - high-port
+  - port-1024
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-privileged-ports
+  kind: Pod
+  resources:
+  - http-80
+  - init-443
+  result: fail
+- isValidatingPolicy: true
+  policy: restrict-privileged-ports
+  kind: Pod
+  resources:
+  - platform-80
+  result: skip

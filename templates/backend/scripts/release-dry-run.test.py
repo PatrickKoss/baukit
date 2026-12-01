@@ -82,6 +82,7 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.assertIn("--target api", release.stderr)
         self.assertIn("--type cyclonedx", release.stderr)
         self.assertIn("--type openvex", release.stderr)
+        self.assert_provenance(release.stderr)
         self.assertIn("trivy image", release.stderr)
         self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
@@ -93,6 +94,19 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.assertIn("cosign verify", promote.stderr)
         self.assertEqual(tag(self.root, PRODUCTION), source)
         self.assertIn("promote", git(self.root, "log", "-1", "--format=%s"))
+
+    def assert_provenance(self, stderr: str) -> None:
+        builds = stderr.count("--target ")
+        lines = [line for line in stderr.splitlines() if "--type slsaprovenance1" in line]
+        attests = [line for line in lines if line.startswith("+ cosign attest ")]
+        verifies = [line for line in lines if line.startswith("+ cosign verify-attestation ")]
+        self.assertGreater(builds, 0)
+        self.assertEqual(len(attests), builds)
+        self.assertEqual(len(verifies), builds)
+        for line in attests:
+            self.assertRegex(line, r"--predicate \S+\.slsa\.json \S+@sha256:[0-9a-f]{64}$")
+        for line in verifies:
+            self.assertIn("--key ", line)
 
     def test_release_refuses_a_dirty_tree(self) -> None:
         (self.root / "untracked").write_text("x\n", encoding="utf-8")

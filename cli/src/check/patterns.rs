@@ -17,6 +17,8 @@ const AST_GREP: &str = "ast-grep";
 const AST_GREP_VERSION: &str = "0.51.1";
 const SCANNED_EXTENSIONS: [&str; 5] = ["rs", "ts", "tsx", "mts", "cts"];
 const FILES_PER_SCAN: usize = 400;
+/// The general pattern rules; the `ob-` rules belong to `baukit check operability`.
+const PATTERN_RULE_IDS: &str = "^(rust|ts)-";
 static RULES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../lint/ast-grep");
 
 pub struct Patterns;
@@ -27,32 +29,7 @@ impl Rule for Patterns {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        ensure_version()?;
-        let rules =
-            tempfile::tempdir().context("failed to create a temp dir for ast-grep rules")?;
-        RULES
-            .extract(rules.path())
-            .context("failed to write the embedded ast-grep rules")?;
-        let mut findings = Vec::new();
-        for found in scan(context.root, &rules.path().join("sgconfig.yml"))? {
-            let is_error = found.severity == "error";
-            if is_error || context.options.verbose {
-                let finding = if is_error {
-                    Finding::error(
-                        NAME,
-                        found.file,
-                        format!("{}: {}", found.rule_id, found.message),
-                    )
-                } else {
-                    Finding::note(
-                        NAME,
-                        found.file,
-                        format!("{}: {}", found.rule_id, found.message),
-                    )
-                };
-                findings.push(finding.at_line(found.range.start.line + 1));
-            }
-        }
+        let mut findings = ast_grep_findings(context, NAME, PATTERN_RULE_IDS)?;
         findings.extend(
             scan_tree(context.root)?
                 .iter()
@@ -66,6 +43,39 @@ impl Rule for Patterns {
         );
         Ok(findings)
     }
+}
+
+/// Runs the embedded ast-grep rules whose id matches `rule_ids` (a regex) and reports them under
+/// `rule`: `error` matches fail, the rest print as notes with `--verbose`.
+pub(super) fn ast_grep_findings(
+    context: &CheckContext<'_>,
+    rule: &'static str,
+    rule_ids: &str,
+) -> Result<Vec<Finding>> {
+    ensure_version()?;
+    let rules = tempfile::tempdir().context("failed to create a temp dir for ast-grep rules")?;
+    RULES
+        .extract(rules.path())
+        .context("failed to write the embedded ast-grep rules")?;
+    let scan_config = ScanConfig {
+        config: &rules.path().join("sgconfig.yml"),
+        rule_ids,
+    };
+    let mut findings = Vec::new();
+    for found in scan(context.root, &scan_config)? {
+        let is_error = found.severity == "error";
+        if !is_error && !context.options.verbose {
+            continue;
+        }
+        let message = format!("{}: {}", found.rule_id, found.message);
+        let finding = if is_error {
+            Finding::error(rule, found.file, message)
+        } else {
+            Finding::note(rule, found.file, message)
+        };
+        findings.push(finding.at_line(found.range.start.line + 1));
+    }
+    Ok(findings)
 }
 
 fn ensure_version() -> Result<()> {
@@ -104,7 +114,12 @@ struct Position {
     line: usize,
 }
 
-fn scan(root: &Path, config: &Path) -> Result<Vec<Match>> {
+struct ScanConfig<'a> {
+    config: &'a Path,
+    rule_ids: &'a str,
+}
+
+fn scan(root: &Path, config: &ScanConfig<'_>) -> Result<Vec<Match>> {
     let files: Vec<String> = walk::files(root, |path| {
         path.extension()
             .and_then(|ext| ext.to_str())
@@ -125,12 +140,14 @@ fn scan(root: &Path, config: &Path) -> Result<Vec<Match>> {
 
 /// Scans the listed files. Naming them explicitly makes ast-grep check files that a
 /// `.gitignore` would hide but git still tracks.
-fn scan_files(root: &Path, config: &Path, files: &[String]) -> Result<Vec<Match>> {
+fn scan_files(root: &Path, config: &ScanConfig<'_>, files: &[String]) -> Result<Vec<Match>> {
     let output = Command::new(AST_GREP)
         .current_dir(root)
         .arg("scan")
         .arg("--config")
-        .arg(config)
+        .arg(config.config)
+        .arg("--filter")
+        .arg(config.rule_ids)
         .arg("--json=stream")
         .args(files)
         .output()

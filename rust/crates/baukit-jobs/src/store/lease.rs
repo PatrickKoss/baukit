@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, postgres::PgRow};
 use uuid::Uuid;
 
+use super::trace::lease_state_columns;
 use super::validation::status_name;
 use crate::{FailureDisposition, JobLease, JobStatus, ReleaseReason, StoreError};
 
@@ -132,17 +133,21 @@ pub(super) async fn check_lease_on(
     .map_err(StoreError::database)
 }
 
+/// Returns the row the owned-lease update changed, or `None` when the lease
+/// no longer owns the job.
 pub(super) async fn finish_on(
     connection: &mut PgConnection,
     key: LeaseKey<'_>,
     status: JobStatus,
     now: Timestamp,
-) -> Result<bool, StoreError> {
+) -> Result<Option<PgRow>, StoreError> {
     let status = status_name(status);
     let allow_cancellation = status == "cancelled";
     sqlx::query(concat!(
         "UPDATE job_outbox SET status = $6, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = $3 WHERE id = $1 AND ",
-        owned_lease_predicate!("$5")
+        owned_lease_predicate!("$5"),
+        " RETURNING ",
+        lease_state_columns!()
     ))
     .bind(key.job_id)
     .bind(key.worker_id)
@@ -150,8 +155,7 @@ pub(super) async fn finish_on(
     .bind(allow_cancellation)
     .bind(key.attempt)
     .bind(status)
-    .execute(connection)
+    .fetch_optional(connection)
     .await
-    .map(|result| result.rows_affected() == 1)
     .map_err(StoreError::database)
 }

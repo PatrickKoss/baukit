@@ -56,6 +56,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
+    service_info.log_startup(&config);
     let backend = Backend::connect(&config).await?;
     let api = compose_api(&config, &backend.api)?.router;
     serve(&config, &service_info, telemetry, backend, api).await

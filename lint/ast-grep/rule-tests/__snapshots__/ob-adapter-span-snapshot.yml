@@ -1,0 +1,120 @@
+id: ob-adapter-span
+snapshots:
+  "impl ItemRepository for PostgresItemRepository {\n    #[tracing::instrument(err)]\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
+    labels:
+    - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
+      style: primary
+      start: 85
+      end: 166
+    - source: async
+      style: secondary
+      start: 85
+      end: 90
+    - source: ItemRepository
+      style: secondary
+      start: 5
+      end: 19
+    - source: |-
+        impl ItemRepository for PostgresItemRepository {
+            #[tracing::instrument(err)]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 0
+      end: 168
+    - source: |-
+        {
+            #[tracing::instrument(err)]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 47
+      end: 168
+  "impl ItemRepository for PostgresItemRepository {\n    #[tracing::instrument(skip_all)]\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
+    labels:
+    - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
+      style: primary
+      start: 90
+      end: 171
+    - source: async
+      style: secondary
+      start: 90
+      end: 95
+    - source: ItemRepository
+      style: secondary
+      start: 5
+      end: 19
+    - source: |-
+        impl ItemRepository for PostgresItemRepository {
+            #[tracing::instrument(skip_all)]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 0
+      end: 173
+    - source: |-
+        {
+            #[tracing::instrument(skip_all)]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 47
+      end: 173
+  "impl ItemRepository for PostgresItemRepository {\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
+    labels:
+    - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
+      style: primary
+      start: 53
+      end: 134
+    - source: async
+      style: secondary
+      start: 53
+      end: 58
+    - source: ItemRepository
+      style: secondary
+      start: 5
+      end: 19
+    - source: |-
+        impl ItemRepository for PostgresItemRepository {
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 0
+      end: 136
+    - source: |-
+        {
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 47
+      end: 136
+  "impl<P: Ports> Store for Pg<P> {\n    fn get(&self) -> impl Future<Output = Result<u8, E>> + Send { async move { Ok(1) } }\n}\n":
+    labels:
+    - source: >-
+        fn get(&self) -> impl Future<Output = Result<u8, E>> + Send { async move {
+        Ok(1) } }
+      style: primary
+      start: 37
+      end: 121
+    - source: impl Future<Output = Result<u8, E>> + Send
+      style: secondary
+      start: 54
+      end: 96
+    - source: Store
+      style: secondary
+      start: 15
+      end: 20
+    - source: |-
+        impl<P: Ports> Store for Pg<P> {
+            fn get(&self) -> impl Future<Output = Result<u8, E>> + Send { async move { Ok(1) } }
+        }
+      style: secondary
+      start: 0
+      end: 123
+    - source: |-
+        {
+            fn get(&self) -> impl Future<Output = Result<u8, E>> + Send { async move { Ok(1) } }
+        }
+      style: secondary
+      start: 31
+      end: 123

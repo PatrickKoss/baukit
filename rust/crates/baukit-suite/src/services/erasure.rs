@@ -14,6 +14,7 @@ impl<K: SuiteErasureLinks, V: SuiteProfileRevoker> SuiteErasureNotificationServi
 impl<K: SuiteErasureLinks, V: SuiteProfileRevoker> SuiteErasureNotifier
     for SuiteErasureNotificationService<K, V>
 {
+    #[tracing::instrument(skip_all)]
     async fn notify_before_erasure(&self, subject: &str) {
         match self.links.links_for_erasure(subject).await {
             Ok(links) => self.revoker.revoke_before_erasure(&links).await,
