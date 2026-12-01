@@ -493,7 +493,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 ### 0.36.0
 
 - [x] KY-2 security policies KY-S1 to KY-S10 (merged; KY-S6 uses the projected Prometheus token, live check in platform-e2e)
-- [ ] KY-3 reliability policies KY-R1 to KY-R14
+- [x] KY-3 reliability policies KY-R1 to KY-R14 (merged 80d072a6; CNPG exceptions raise the budget to 17 with named fields; live check in platform-e2e)
 - [x] KL-3 bundle checks over a full render (merged 08d88dac)
 - [x] KL-5 `baukit policy check` (merged; `policy` rule in `baukit check`, run by every generated product CI and the strict gate; Deny fails, Audit reports)
 - [x] TV-5 JobLease end to end (merged; per-job projection over multi-job P-10, F-05 golden `p10_seed2_stale_complete_rejected_at_50`)
