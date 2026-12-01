@@ -42,6 +42,14 @@ fn every_snapshot_flavor_ships_a_complete_inventory() -> anyhow::Result<()> {
         for problem in messages(&root)? {
             failures.push(format!("{flavor}: {problem}"));
         }
+        if flavor == "mobile-pwa" {
+            options.auth = Some(AuthProvider::Oidc);
+            options.name = "mobile-pwa-auth".to_owned();
+            let root = generate_new(&options)?;
+            for problem in messages(&root)? {
+                failures.push(format!("mobile-pwa-auth: {problem}"));
+            }
+        }
     }
     assert_eq!(failures, Vec::<String>::new());
     Ok(())

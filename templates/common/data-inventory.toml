@@ -11,7 +11,7 @@ data_subjects = "{% if context.auth_enabled %}registered users of {{ context.app
 [purposes.service]
 description = "Store and return the items a user saves."
 store = "app-functionality"
-{% if context.auth_enabled %}
+{% if context.backend and context.auth_enabled %}
 [purposes.account]
 description = "Sign users in, keep their sessions and erase their account on request."
 store = "account-management"
@@ -19,7 +19,7 @@ store = "account-management"
 [purposes.entitlements]
 description = "Apply the plan and features the suite hub grants a user."
 store = "app-functionality"
-{% endif %}{% if context.auth_enabled or context.worker %}
+{% endif %}{% if context.backend and (context.auth_enabled or context.worker) %}
 [purposes.operations]
 description = "Run background jobs reliably."
 store = "app-functionality"
@@ -36,7 +36,7 @@ id = { category = "identifier", personal = false }
 owner_id = { {% if context.auth_enabled %}category = "user-id", personal = true{% else %}category = "operational", personal = false{% endif %} }
 name = { category = "user-content", personal = true }
 created_at = { category = "operational", personal = false }
-{% endif %}{% if context.auth_enabled %}
+{% endif %}{% if context.backend and context.auth_enabled %}
 [tables.user_identities]
 purpose = "account"
 retention = "until the account is erased"
@@ -101,7 +101,7 @@ export = { exempt = "holds no data about a living account" }
 [tables.erasure_fences.columns]
 subject_hash = { category = "pseudonymous", personal = true }
 erased_at = { category = "operational", personal = false }
-{% endif %}{% if context.auth_enabled or context.worker %}
+{% endif %}{% if context.backend and (context.auth_enabled or context.worker) %}
 [tables.job_outbox]
 purpose = "operations"
 retention = "until the job finishes; terminal-job cleanup deletes finished rows"
@@ -130,7 +130,7 @@ pending_dedupe_key = { category = "operational", personal = false }
 deferrals = { category = "operational", personal = false }
 concurrency_key = { category = "operational", personal = false }
 trace_context = { category = "operational", personal = false }
-{% endif %}{% if context.platform %}
+{% endif %}{% if context.backend and context.platform %}
 [tables.platform_inbound_receipts]
 purpose = "entitlements"
 retention = "at least 30 days, then purged by the daily receipt purge"
@@ -165,7 +165,7 @@ role = "own-infrastructure"
 purpose = "fetch entitlements and verify hub tickets"
 location = "EU"
 data = ["user-id"]
-{% endif %}{% if context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
+{% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
 [egress.oidc]
 recipient = "{{ idp_name }}"
 role = "{{ idp_role }}"
