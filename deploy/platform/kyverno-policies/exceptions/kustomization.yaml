@@ -14,4 +14,3 @@ resources:
   - netpol-ipset-check.yaml
   - node-exporter.yaml
   - prometheus-operator-rbac.yaml
-  - prometheus-scrape-token.yaml

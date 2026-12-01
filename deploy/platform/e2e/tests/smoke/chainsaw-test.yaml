@@ -5,7 +5,8 @@ metadata:
   name: smoke
 spec:
   description: >-
-    Every Flux object is Ready and no pod restarted more than once. Namespaces named chainsaw-* belong
+    Every Flux object is Ready, no pod restarted more than once, and Prometheus scrapes the apiserver
+    and kubelet with its projected service account token. Namespaces named chainsaw-* belong
     to the suites running beside this one, and flux-tenancy's are Not Ready on purpose, so both checks
     skip them.
   steps:
@@ -39,3 +40,33 @@ spec:
                 printf 'Pods with a container restarted more than once:\n%s\n' "$restarted" >&2
                 exit 1
               fi
+    - name: control-plane-targets-up
+      try:
+        - script:
+            timeout: 5m
+            content: |
+              set -eu
+              # The apiserver and kubelet jobs authenticate through the control-plane scrape class,
+              # which reads the projected token file, so a 401 there leaves them down.
+              dir=$(mktemp -d)
+              port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+              kubectl -n observability port-forward svc/kube-prometheus-stack-prometheus "$port:9090" >"$dir/pf.log" 2>&1 &
+              pf=$!
+              trap 'kill "$pf" 2>/dev/null; rm -rf "$dir"' EXIT
+              deadline=$(($(date +%s) + 240))
+              for job in apiserver kubelet; do
+                while :; do
+                  value=none
+                  if curl -fsS -G "http://127.0.0.1:$port/api/v1/query" \
+                    --data-urlencode "query=min(up{job=\"$job\"})" -o "$dir/result.json" 2>"$dir/curl.err"; then
+                    value=$(python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))["data"]["result"]; print(r[0]["value"][1] if r else "none")' "$dir/result.json")
+                  fi
+                  [ "$value" != 1 ] || { echo "every $job target is up"; break; }
+                  [ "$(date +%s)" -lt "$deadline" ] || {
+                    echo "job $job: min(up) is $value" >&2
+                    cat "$dir/curl.err" "$dir/pf.log" >&2
+                    exit 1
+                  }
+                  sleep 5
+                done
+              done

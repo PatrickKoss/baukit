@@ -3,6 +3,4 @@
 # 14: emulator-slots lets the optional emulator-slots device plugin mount the kubelet socket
 #     directory and /dev/kvm and run as root.
 # 15: netpol-ipset-check runs ipset save as root with NET_ADMIN in the host network.
-# 16: prometheus-scrape-token lets kube-prometheus-stack keep the service-account-token Secret its
-#     apiserver and kubelet ServiceMonitors read their bearer token from.
-policy_exceptions = 16
+policy_exceptions = 15
