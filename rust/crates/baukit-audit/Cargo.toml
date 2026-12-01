@@ -1,0 +1,34 @@
+[package]
+name = "baukit-audit"
+description = "Tamper-evident, per-tenant hash-chained audit log on PostgreSQL."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+baukit-jobs.workspace = true
+baukit-telemetry.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
+metrics-util.workspace = true
+testcontainers.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

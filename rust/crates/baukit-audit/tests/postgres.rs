@@ -1,0 +1,321 @@
+//! Docker-gated tests of the PostgreSQL adapter and its database-level guards.
+use std::{error::Error, path::PathBuf, sync::Arc};
+
+use baukit_audit::{
+    Actor, AuditEvent, AuditLog as _, BROKEN_TENANTS_METRIC, ChainBreak, ChainVerification, Code,
+    LoginMethod, Outcome, PostgresAuditLog, RetentionPolicy, SubjectRef, TenantId,
+    TenantVerification, VERIFICATIONS_METRIC,
+};
+use baukit_telemetry::metrics;
+use jiff::{SignedDuration, Timestamp};
+use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
+
+const WRITERS: usize = 16;
+const APPENDS_PER_WRITER: usize = 10;
+const POOL_SIZE: u32 = 12;
+
+async fn fixture() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let container = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let pool = PgPoolOptions::new()
+        .max_connections(POOL_SIZE)
+        .connect(container.connection_url())
+        .await?;
+    Ok((container, pool))
+}
+
+fn tenant(name: &str) -> Result<TenantId, Box<dyn Error>> {
+    Ok(TenantId::new(name)?)
+}
+
+fn login(subject: SubjectRef) -> AuditEvent {
+    AuditEvent::Login {
+        subject,
+        method: LoginMethod::Oidc,
+        outcome: Outcome::Succeeded,
+    }
+}
+
+fn export(subject: SubjectRef) -> AuditEvent {
+    AuditEvent::DataExported {
+        actor: Actor::Subject(subject),
+        subject,
+        request_id: Uuid::new_v4(),
+    }
+}
+
+fn subject() -> SubjectRef {
+    SubjectRef::from_uuid(Uuid::new_v4())
+}
+
+async fn intact_count(log: &PostgresAuditLog, tenant: &TenantId) -> Result<u64, Box<dyn Error>> {
+    match ChainVerification::new(log.clone())
+        .verify_tenant(tenant)
+        .await?
+    {
+        TenantVerification::Intact(count) => Ok(count),
+        TenantVerification::Broken(chain_break) => Err(chain_break.into()),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn parallel_appends_keep_one_chain() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = Arc::new(PostgresAuditLog::new(pool));
+    let tenant = Arc::new(tenant("tenant-a")?);
+    let mut writers = Vec::new();
+    for _ in 0..WRITERS {
+        let log = Arc::clone(&log);
+        let tenant = Arc::clone(&tenant);
+        writers.push(tokio::spawn(async move {
+            for _ in 0..APPENDS_PER_WRITER {
+                log.append(&tenant, &login(subject()), Timestamp::now())
+                    .await?;
+            }
+            Ok::<_, baukit_audit::AuditError>(())
+        }));
+    }
+    for writer in writers {
+        writer.await??;
+    }
+    let expected = u64::try_from(WRITERS * APPENDS_PER_WRITER)?;
+    let head = log.head(&tenant).await?.ok_or("no head")?;
+    assert_eq!(head.seq, expected);
+    assert_eq!(intact_count(&log, &tenant).await?, expected);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn update_delete_and_truncate_are_denied() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool.clone());
+    let tenant = tenant("tenant-a")?;
+    log.append(&tenant, &login(subject()), Timestamp::now())
+        .await?;
+    log.append(&tenant, &login(subject()), Timestamp::now())
+        .await?;
+
+    let denied = [
+        "UPDATE baukit_audit_entries SET event_type = 'admin_action' WHERE seq = 1",
+        "UPDATE baukit_audit_entries SET payload = '{}'::jsonb WHERE seq = 1",
+        "UPDATE baukit_audit_entries SET payload = NULL, data_class = 'privacy' WHERE seq = 1",
+        "DELETE FROM baukit_audit_entries WHERE seq = 1",
+        "TRUNCATE baukit_audit_entries CASCADE",
+        "UPDATE baukit_audit_heads SET seq = 1",
+        "UPDATE baukit_audit_heads SET hash = '\\x00'::bytea || substring(hash from 2)",
+        "UPDATE baukit_audit_heads SET anchor_seq = 1, anchor_prev_hash = hash",
+        "DELETE FROM baukit_audit_heads",
+    ];
+    for statement in denied {
+        let error = sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .err()
+            .ok_or_else(|| format!("allowed: {statement}"))?;
+        let code = error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .ok_or("no SQLSTATE")?;
+        assert_eq!(code, "42501", "{statement}");
+    }
+    let redact = sqlx::query("UPDATE baukit_audit_entries SET payload = NULL WHERE seq = 1")
+        .execute(&pool)
+        .await?;
+    assert_eq!(redact.rows_affected(), 1, "redaction alone is allowed");
+    assert_eq!(intact_count(&log, &tenant).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn reads_are_scoped_to_the_tenant() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool);
+    let owner = tenant("tenant-a")?;
+    let other = tenant("tenant-b")?;
+    log.append(&owner, &login(subject()), Timestamp::now())
+        .await?;
+    log.append(&owner, &login(subject()), Timestamp::now())
+        .await?;
+
+    assert_eq!(log.entries(&owner, 0, 10).await?.len(), 2);
+    assert!(
+        log.entries(&other, 0, 10).await?.is_empty(),
+        "second tenant sees nothing"
+    );
+    assert!(log.head(&other).await?.is_none());
+
+    let foreign = log
+        .append(&other, &login(subject()), Timestamp::now())
+        .await?;
+    assert_eq!(foreign.seq, 1, "each tenant has its own chain");
+    let owner_entries = log.entries(&owner, 0, 10).await?;
+    assert!(owner_entries.iter().all(|entry| entry.tenant == owner));
+    assert_eq!(intact_count(&log, &owner).await?, 2);
+    assert_eq!(intact_count(&log, &other).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn retention_deletes_the_expired_prefix_and_keeps_the_chain() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool.clone());
+    let tenant = tenant("tenant-a")?;
+    let now = Timestamp::now();
+    let old = now - SignedDuration::from_hours(24 * 500);
+    let who = subject();
+    log.append(&tenant, &login(who), old).await?;
+    log.append(&tenant, &login(who), old).await?;
+    log.append(&tenant, &export(who), old).await?;
+    log.append(&tenant, &login(who), old).await?;
+    log.append(&tenant, &login(who), now).await?;
+
+    let outcome = log
+        .apply_retention(&tenant, &RetentionPolicy::default(), now)
+        .await?;
+    assert_eq!(
+        outcome.deleted, 2,
+        "the two expired logins before the export"
+    );
+    assert_eq!(outcome.redacted, 3, "every expired security payload");
+    assert_eq!(outcome.anchor_seq, 3);
+
+    let entries = log.entries(&tenant, 0, 10).await?;
+    let seqs: Vec<u64> = entries.iter().map(|entry| entry.seq).collect();
+    assert_eq!(seqs, [3, 4, 5]);
+    assert!(
+        entries.first().ok_or("entry")?.payload.is_some(),
+        "privacy keeps 3 years"
+    );
+    assert!(entries.get(1).ok_or("entry")?.payload.is_none());
+    assert_eq!(intact_count(&log, &tenant).await?, 3);
+
+    let delete = sqlx::query("DELETE FROM baukit_audit_entries WHERE seq = 3")
+        .execute(&pool)
+        .await;
+    assert!(delete.is_err(), "rows at or above the anchor stay");
+
+    let all_expired = now + SignedDuration::from_hours(24 * 4000);
+    let outcome = log
+        .apply_retention(&tenant, &RetentionPolicy::default(), all_expired)
+        .await?;
+    assert_eq!(outcome.anchor_seq, 6);
+    assert!(log.entries(&tenant, 0, 10).await?.is_empty());
+    assert_eq!(intact_count(&log, &tenant).await?, 0);
+    let next = log.append(&tenant, &login(who), now).await?;
+    assert_eq!(next.seq, 6);
+    assert_eq!(intact_count(&log, &tenant).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn forgetting_a_subject_unlinks_its_pseudonym() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool);
+    let other = tenant("tenant-b")?;
+    let tenant = tenant("tenant-a")?;
+    let first = log.pseudonym(&tenant, "account-42").await?;
+    assert_eq!(log.pseudonym(&tenant, "account-42").await?, first);
+    assert_ne!(log.pseudonym(&other, "account-42").await?, first);
+    log.append(&tenant, &login(first), Timestamp::now()).await?;
+
+    assert!(log.forget_subject(&tenant, "account-42").await?);
+    assert!(!log.forget_subject(&tenant, "account-42").await?);
+    assert_ne!(log.pseudonym(&tenant, "account-42").await?, first);
+    assert_eq!(
+        intact_count(&log, &tenant).await?,
+        1,
+        "erasure leaves the chain intact"
+    );
+    Ok(())
+}
+
+type Sample = (
+    metrics_util::CompositeKey,
+    Option<metrics::Unit>,
+    Option<metrics::SharedString>,
+    DebugValue,
+);
+
+fn metric(samples: &[Sample], name: &str, outcome: Option<&str>) -> Option<f64> {
+    samples
+        .iter()
+        .find(|(key, _, _, _)| {
+            key.key().name() == name
+                && outcome.is_none_or(|wanted| {
+                    key.key()
+                        .labels()
+                        .any(|label| label.key() == "outcome" && label.value() == wanted)
+                })
+        })
+        .and_then(|(_, _, _, value)| match value {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "test counters stay far below 2^52"
+            )]
+            DebugValue::Counter(count) => Some(*count as f64),
+            DebugValue::Gauge(gauge) => Some(gauge.into_inner()),
+            DebugValue::Histogram(_) => None,
+        })
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn verification_reports_a_tampered_chain() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool.clone());
+    let intact = tenant("tenant-a")?;
+    let tampered = tenant("tenant-b")?;
+    log.append(&intact, &login(subject()), Timestamp::now())
+        .await?;
+    log.append(&tampered, &login(subject()), Timestamp::now())
+        .await?;
+    log.append(
+        &tampered,
+        &AuditEvent::RoleChanged {
+            actor: Actor::System,
+            subject: subject(),
+            role: Code::new("tenant.member")?,
+            change: baukit_audit::RoleChange::Granted,
+        },
+        Timestamp::now(),
+    )
+    .await?;
+    sqlx::raw_sql(
+        "ALTER TABLE baukit_audit_entries DISABLE TRIGGER baukit_audit_entries_guard; \
+         UPDATE baukit_audit_entries SET payload = jsonb_set(payload, '{role}', '\"tenant.owner\"') \
+         WHERE tenant_id = 'tenant-b' AND seq = 2; \
+         ALTER TABLE baukit_audit_entries ENABLE TRIGGER baukit_audit_entries_guard;",
+    )
+    .execute(&pool)
+    .await?;
+
+    let recorder = DebuggingRecorder::new();
+    let summary = {
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        ChainVerification::new(log.clone()).verify_all().await?
+    };
+    assert_eq!((summary.intact, summary.broken), (1, 1));
+    let samples = recorder.snapshotter().snapshot().into_vec();
+    assert_eq!(
+        metric(&samples, VERIFICATIONS_METRIC, Some("intact")),
+        Some(1.0)
+    );
+    assert_eq!(
+        metric(&samples, VERIFICATIONS_METRIC, Some("broken")),
+        Some(1.0)
+    );
+    assert_eq!(metric(&samples, BROKEN_TENANTS_METRIC, None), Some(1.0));
+    let verdict = ChainVerification::new(log).verify_tenant(&tampered).await?;
+    assert_eq!(
+        verdict,
+        TenantVerification::Broken(ChainBreak::Payload { seq: 2 })
+    );
+    Ok(())
+}
