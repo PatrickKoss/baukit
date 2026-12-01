@@ -144,7 +144,7 @@ pub fn findings(
             });
         }
     }
-    if !output.success && !findings.iter().any(|finding| finding.outcome.fails()) {
+    if !output.success && findings.is_empty() {
         bail!(
             "kyverno apply failed without a finding:\n{}",
             output.stderr.trim()
@@ -213,6 +213,16 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_run_with_only_audit_fails_is_not_an_error() -> Result<()> {
+        let report = r#"{"results": [{"policy": "audit-me", "result": "fail", "message": "meh", "resources": [{"kind": "Deployment", "namespace": "product", "name": "api"}]}]}"#;
+        let modes = BTreeMap::from([("audit-me".to_owned(), Mode::Audit)]);
+        let findings = findings("values", &output(report, false), &modes)?;
+        assert!(findings.iter().all(|finding| !finding.outcome.fails()));
+        assert_eq!(findings.len(), 1);
+        Ok(())
     }
 
     #[test]
