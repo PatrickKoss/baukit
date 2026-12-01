@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
 - New `baukit models trace --collect DIR` merges every process's trace files by `seq`, then `clock`, splits them per model and entity, and runs `models/trace-check.sh` on the parts.
 - New `baukit check` rule `trace-build` fails a Dockerfile or GitHub workflow that sets `BAUKIT_TRACE_VALIDATION`.
 - The backend Dockerfile takes `BAUKIT_TRACE_VALIDATION=1` to build the new bin feature `trace-validation`. Worker products without auth get a compose `trace` profile with an api, two workers `w1` and `w2`, and a shared `traces` volume. `[worker] worker_id` sets a fixed worker id.

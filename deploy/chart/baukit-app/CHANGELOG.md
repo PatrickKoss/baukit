@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
 - A process with `replicas: 0` renders with any `strategy.maxUnavailable`; the guard that refuses one taking every pod down only applies when the process has pods.
 - Breaking: `priorityClassName` defaults to `tenant-standard` and `allowedPriorityClasses` to `[tenant-standard]`. The platform's `cluster-baseline` creates the class, and `require-priorityclass-production` denies a production tenant pod without it. A cluster without the class rejects the pods; set `priorityClassName: ""` there.
 

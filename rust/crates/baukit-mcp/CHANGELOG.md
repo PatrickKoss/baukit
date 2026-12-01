@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.
 
 - Add `mcp_tool_calls_total{tool,outcome}` and `mcp_tool_duration_seconds{tool}`, an `mcp tool` span and one log line per tool call.

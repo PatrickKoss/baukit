@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
 - Grafana 13.3.2-distroless (from 13.3.1-distroless), pinned by digest. It fixes CVE-2026-107561 and CVE-2026-88960; its only other change, folder identities in Git Sync provisioning, does not touch the file-provisioned dashboards and datasources. The image findings entry moves to the new digest with the same allowed IDs, plus CVE-2026-137181 (openfga v1.18.3) that 13.3.2 still ships.
 - Fifteen reliability policies (KY-R1 to KY-R14, with `require-priorityclass` split into an Audit and a production Deny policy). Deny in tenants: `require-emptydir-sizelimit`, `require-ephemeral-storage`, `require-topology-spread`, `validate-pdb`, `validate-hpa`, `require-startup-probe`, `require-graceful-shutdown`, `validate-rollout`, `validate-jobs`, `prevent-bare-pods`; Deny in production tenants: `require-priorityclass-production`. Audit: `require-memory-limit-equals-request`, `require-priorityclass` and, because they read a second object, `require-pdb-for-replicated` and `require-pod-antiaffinity` with background scanning off. One replica is always allowed (D4): the PDB, spread and anti-affinity rules apply only when `replicas > 1` or an HPA targets the workload with `maxReplicas > 1`.
 - `cluster-baseline` adds the `tenant-standard` PriorityClass (value 10000, `preemptionPolicy: Never`), which `baukit-app` now sets by default.
