@@ -1,0 +1,206 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-1
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  containers:
+  - name: postgres
+    image: ghcr.io/cloudnative-pg/postgresql:18
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+        ephemeral-storage: 16Mi
+      limits:
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+  volumes:
+  - name: scratch-data
+    emptyDir:
+      sizeLimit: 256Mi
+  - name: shm
+    emptyDir:
+      medium: Memory
+      sizeLimit: 64Mi
+  - name: plugins
+    emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-2-other-unbounded
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  containers:
+  - name: postgres
+    image: ghcr.io/cloudnative-pg/postgresql:18
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+        ephemeral-storage: 16Mi
+      limits:
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+  volumes:
+  - name: scratch-data
+    emptyDir:
+      sizeLimit: 256Mi
+  - name: shm
+    emptyDir:
+      medium: Memory
+      sizeLimit: 64Mi
+  - name: plugins
+    emptyDir: {}
+  - name: extra
+    emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-3-scratch-unbounded
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  containers:
+  - name: postgres
+    image: ghcr.io/cloudnative-pg/postgresql:18
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+        ephemeral-storage: 16Mi
+      limits:
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+  volumes:
+  - name: scratch-data
+    emptyDir: {}
+  - name: plugins
+    emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-1-initdb
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+    cnpg.io/jobRole: initdb
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  template:
+    spec:
+      containers:
+      - name: postgres
+        image: ghcr.io/cloudnative-pg/postgresql:18
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+            ephemeral-storage: 16Mi
+          limits:
+            memory: 64Mi
+            ephemeral-storage: 64Mi
+      volumes: []
+      restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-1-full-recovery
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+    cnpg.io/jobRole: full-recovery
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: db
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  template:
+    spec:
+      containers:
+      - name: postgres
+        image: ghcr.io/cloudnative-pg/postgresql:18
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+            ephemeral-storage: 16Mi
+          limits:
+            memory: 64Mi
+            ephemeral-storage: 64Mi
+      volumes:
+      - name: scratch-data
+        emptyDir:
+          sizeLimit: 256Mi
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 64Mi
+      - name: plugins
+        emptyDir: {}
+      restartPolicy: Never
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-wrong-owner
+  namespace: shop
+  labels:
+    cnpg.io/cluster: db
+    cnpg.io/jobRole: initdb
+  ownerReferences:
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    name: other
+    uid: 00000000-0000-0000-0000-000000000001
+    controller: true
+spec:
+  template:
+    spec:
+      containers:
+      - name: postgres
+        image: ghcr.io/cloudnative-pg/postgresql:18
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+            ephemeral-storage: 16Mi
+          limits:
+            memory: 64Mi
+            ephemeral-storage: 64Mi
+      volumes: []
+      restartPolicy: Never

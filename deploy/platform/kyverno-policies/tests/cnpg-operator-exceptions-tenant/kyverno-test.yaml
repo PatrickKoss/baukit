@@ -1,0 +1,27 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: cnpg-operator-exceptions-tenant
+policies:
+- ../../policies/require-emptydir-sizelimit.yaml
+- ../../policies/validate-jobs.yaml
+exceptions:
+- ../../exceptions/cnpg-barman-plugin-volume.yaml
+- ../../exceptions/cnpg-tenant-jobs.yaml
+resources:
+- ../cnpg-operator-exceptions/resources.yaml
+userinfo: userinfo.yaml
+variables: ../cnpg-operator-exceptions/values.yaml
+results:
+- isValidatingPolicy: true
+  policy: require-emptydir-sizelimit
+  kind: Pod
+  resources:
+  - db-1
+  result: fail
+- isValidatingPolicy: true
+  policy: validate-jobs
+  kind: Job
+  resources:
+  - db-1-initdb
+  result: fail

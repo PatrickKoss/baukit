@@ -1,0 +1,27 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: cnpg-tenant-jobs
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      CloudNativePG 1.30.2 builds its initdb, join, import and recovery Jobs (pkg/specs/jobs.go) with
+      a JobSpec that holds only the pod template, and the Cluster spec has no field for
+      ttlSecondsAfterFinished, backoffLimit or activeDeadlineSeconds. The operator deletes the Jobs
+      itself once the instance is up. Only Jobs the operator creates for a Cluster it owns qualify.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: validate-jobs
+  matchConditions:
+    - name: cnpg-job
+      expression: >-
+        object.kind == "Job" &&
+        object.metadata.?labels[?"cnpg.io/cluster"].orValue("") != "" &&
+        object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") != "" &&
+        string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" &&
+        object.metadata.?ownerReferences.orValue([]).exists(o,
+          o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1" &&
+          o.name == object.metadata.labels["cnpg.io/cluster"])

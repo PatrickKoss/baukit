@@ -1,0 +1,8 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: ns
+namespaceSelector:
+- name: shop
+  labels:
+    baukit.dev/tenant: 'true'
