@@ -625,6 +625,49 @@ assertion needing a real recorder, subscriber, or exporter has to live in one te
 initializes telemetry exactly once. Split them across two tests and the second fails depending on
 execution order, which is a miserable afternoon to debug from the symptom.
 
+## Operability conformance
+
+Five helpers check that an incident can be followed from a request id to a trace and its log lines.
+Spans and log lines come from `baukit_telemetry::testing::TraceCapture`, which installs the
+in-memory span exporter and the deployed JSON log format as the thread's default subscriber. Run
+these tests on a current-thread Tokio runtime so every task sees that subscriber. The three helpers
+that read spans need the `observability` feature.
+
+`assert_trace_continuity` takes the exported spans, a `TraceContinuityCase` such as
+`TraceContinuityCase::new("POST /items", "item.created")`, and the `traceparent` headers an outbound
+receiver saw. It requires the `job {kind}` span to start a new trace with a span link into the
+request's trace, the request's `request_id` on the job span, an `egress.request` span in the job's
+trace, and an outbound `traceparent` that names that egress span.
+
+`assert_route_observability` sends one request per OpenAPI operation, each with its own
+`x-request-id`. On the healthy router it requires a `{METHOD} {template}` span whose `http.route` is
+the template, and one `request completed` access line with the request id, the template as `route`
+and the span's `trace_id`. It then sends the same request to a second router built from the same
+`router` function with ports that fail on every call, and requires a 5xx and an `ERROR` line with
+that request id and trace id. No test-only route goes into production code: the failure comes from
+the test wiring. A route that never reaches a port is listed with
+`RouteObservabilityCase::without_forced_failure` and a reason, which the report prints.
+
+`assert_log_hygiene` checks every captured JSON line for the telemetry spec section 3 fields
+(`timestamp`, `level`, `message`, `target`, and `trace_id` with `span_id`). A string anywhere in a
+line that looks like an email address, a bearer credential or a JWT fails the check. The error names
+the line and field, never the value. An empty capture fails too.
+
+`assert_job_observability` takes the handler's `job_types()`, the exported spans and a Prometheus
+scrape. Each kind needs a `worker_job_runs_total` sample above zero and a `job {kind}` span. The
+runner registers zero-valued series at startup, so run one job of each kind first.
+
+`assert_dependency_readiness` takes the operations router, a `DependencyReadinessCase` naming the
+readiness check, and a `DependencyFault` such as `postgres.fault()?`. It requires `/readyz` to pass,
+stops the container, waits until `/readyz` answers 503 with that check failed, starts the container
+and waits until readiness passes again. Start the fixture with a stable host port so the pool can
+reconnect. Call it once per dependency container.
+
+Tracing caches whether a callsite is enabled for the whole process, while a capture is local to one
+thread. Initialize the global telemetry before the first capture, and run tests that capture one at
+a time, for example behind a shared `tokio::sync::Mutex`. Generated backends show the wiring in
+`tests/conformance.rs`. This crate re-exports `TraceCapture`.
+
 ## Scope
 
 This crate provides fixtures and contract checks. Products still decide their limits, persistence,

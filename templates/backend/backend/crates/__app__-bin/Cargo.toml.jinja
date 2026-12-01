@@ -43,12 +43,14 @@ uuid.workspace = true
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
 {% endif %}{% if not context.auth_enabled %}baukit-http.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
-{% endif %}baukit-test = { workspace = true, features = ["sqlx-postgres"] }
-proptest = "1.12.0"
+{% endif %}baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
+{% if context.worker %}baukit-egress.workspace = true
+{% endif %}proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
 tower.workspace = true
-
+{% if context.worker %}url = "2.5.8"
+{% endif %}
 [[bin]]
 name = "api"
 path = "src/bin/api.rs"

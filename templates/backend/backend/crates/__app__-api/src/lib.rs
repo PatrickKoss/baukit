@@ -485,7 +485,7 @@ fn map_service_error(error: ServiceError) -> ApiError {
             ApiError::conflict("Item already exists")
         }
         error @ ServiceError::Repository(RepositoryError::Unavailable(_)) => {
-            baukit_telemetry::tracing::warn!(%error, "repository unavailable");
+            baukit_telemetry::tracing::error!(%error, "repository unavailable");
             ApiError::unavailable(REPOSITORY_RETRY_AFTER)
         }
     }

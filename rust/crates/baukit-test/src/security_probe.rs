@@ -93,6 +93,11 @@ impl OperationFixtures {
         &self.path_values
     }
 
+    #[cfg(feature = "observability")]
+    pub(crate) fn headers(&self) -> &[(String, String)] {
+        &self.headers
+    }
+
     pub(crate) fn request<'a>(
         &'a self,
         operation: &'a Operation,
@@ -187,6 +192,15 @@ pub(crate) struct ProbeRequest<'a> {
     authorization: &'a [String],
     headers: &'a [(String, String)],
     body: Option<&'a Value>,
+}
+
+impl<'a> ProbeRequest<'a> {
+    /// Replaces the fixture headers, for probes that add their own.
+    #[cfg(feature = "observability")]
+    pub(crate) const fn with_headers(mut self, headers: &'a [(String, String)]) -> Self {
+        self.headers = headers;
+        self
+    }
 }
 
 pub(crate) struct ProbeResponse {

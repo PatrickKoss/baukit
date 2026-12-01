@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Generated backends call the five baukit-test operability helpers from `tests/conformance.rs`. A worker product without the platform now gets `baukit-egress` in its workspace dependencies, for the outbound call in the job trace test.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

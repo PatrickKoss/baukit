@@ -1,11 +1,20 @@
 {% if context.auth_enabled %}#[path = "support/erasure.rs"]
 mod erasure;
+{% endif %}#[path = "support/failing.rs"]
+mod failing;
+{% if context.worker %}#[path = "support/outbound_job.rs"]
+mod outbound_job;
 {% endif %}#[path = "support/owner_scoping.rs"]
 mod owner_scoping;
 #[path = "support/ports.rs"]
 mod ports;
 
-use std::{error::Error, sync::Arc{% if context.auth_enabled %}, time::Duration{% endif %}};
+use std::{
+    error::Error,
+    path::PathBuf,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use axum::{
     body::{Body, to_bytes},
@@ -16,10 +25,15 @@ use axum::{
 {% endif %}use baukit_config::HttpConfig;
 use baukit_ops::TrafficGate;
 use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
-use baukit_telemetry::TelemetryBuilder;
+use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
+use baukit_test::{
+    DependencyReadinessCase, OperationFixtures, PostgresMigrationOwner, PostgresTestContainer,
+    PostgresTestOptions, RouteObservabilityCase, TraceCapture,
+};
 use serde_json::Value;
 use tower::ServiceExt as _;
 
+use failing::{FailingItemRepository, FailingPorts};
 use ports::InMemoryPorts;
 
 use {{ context.app_crate }}_api::ApiState;
@@ -29,24 +43,46 @@ use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
 use {{ context.app_crate }}_domain::limits::{LimitError, check_range};
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
+{% if context.worker and context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+{% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::UserService;
 {% else %}use {{ context.app_crate }}_services::ItemService;
 {% endif %}
 {% if context.auth_enabled %}const AUDIENCE: &str = "{{ context.app_name }}-backend";
+{% endif %}const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-{% endif %}#[tokio::test]
-{% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
-{% endif %}async fn health_and_metrics_conform_to_baukit() -> Result<(), Box<dyn Error>> {
-    let service_info = ServiceInfo::new(
+fn service_info() -> ServiceInfo {
+    ServiceInfo::new(
         "{{ context.app_name }}",
         ProcessKind::Api,
         build_info!(),
         DeploymentEnvironment::Local,
-    );
-    let telemetry = TelemetryBuilder::new(service_info.telemetry_identity().clone())
+    )
+}
+
+/// Telemetry installs process-global recorders, so every test in this binary shares one handle.
+static PROMETHEUS: LazyLock<Result<PrometheusHandle, String>> = LazyLock::new(|| {
+    TelemetryBuilder::new(service_info().telemetry_identity().clone())
         .filter("off")
-        .init()?;
+        .init()
+        .map(|telemetry| telemetry.prometheus_handle().clone())
+        .map_err(|error| error.to_string())
+});
+
+fn prometheus_handle() -> Result<PrometheusHandle, Box<dyn Error>> {
+    Ok(PROMETHEUS.as_ref().map_err(Clone::clone)?.clone())
+}
+
+/// Tracing caches callsite interest process-wide while each capture is thread-local, so tests
+/// that capture install the global telemetry first and run one at a time.
+static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[tokio::test]
+{% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
+{% endif %}async fn health_and_metrics_conform_to_baukit() -> Result<(), Box<dyn Error>> {
+    let prometheus = prometheus_handle()?;
     let repository = Arc::new(InMemoryItemRepository::new());
     let items = ItemService::new(Arc::<InMemoryItemRepository>::clone(&repository));
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
@@ -84,13 +120,12 @@ use {{ context.app_crate }}_services::UserService;
 {% endif %}
     let (ops, readiness) = operations_router(
         items,
-        service_info.telemetry_identity().clone(),
-        telemetry.prometheus_handle().clone(),
+        service_info().telemetry_identity().clone(),
+        prometheus.clone(),
         TrafficGate::new(),
     )?;
     baukit_test::assert_ops_router_conformance(&ops, &readiness).await;
-    baukit_test::assert_metrics_conformance(telemetry.prometheus_handle().render(), true);
-    telemetry.shutdown()?;
+    baukit_test::assert_metrics_conformance(prometheus.render(), true);
     Ok(())
 }
 
@@ -353,3 +388,199 @@ fn plain_http_cors_origins_are_accepted_only_in_local() {
     assert!(http_options(&config, baukit_config::Environment::Local).is_ok());
     assert!(http_options(&config, baukit_config::Environment::Production).is_err());
 }
+
+{% if context.auth_enabled %}/// No server listens on port 1, so the failing wiring's erasure store errors on every call.
+fn unreachable_pool() -> Result<sqlx::PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_secs(1))
+        .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
+}
+
+{% endif %}/// The OpenAPI document trimmed to the routes `router` serves.
+fn product_routes_document() -> Result<Value, Box<dyn Error>> {
+{% if context.platform %}    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
+    // baukit-suite serves `/platform/inbound`, and `compose_api` mounts it only when a hub is configured.
+    document
+        .get_mut("paths")
+        .and_then(Value::as_object_mut)
+        .ok_or("the OpenAPI document has no paths")?
+        .remove("/platform/inbound");
+    Ok(document)
+{% else %}    let document = {{ context.app_crate }}_api::openapi_document();
+    Ok(serde_json::to_value(document)?)
+{% endif %}}
+
+/// Every route is probed twice: once on working ports for its span and access line, and once on
+/// ports that fail every call, which forces the 5xx and its ERROR line without a test-only route.
+#[tokio::test]
+{% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
+{% endif %}async fn every_route_traces_logs_and_reports_a_forced_failure() -> Result<(), Box<dyn Error>> {
+    let _serial = CAPTURE_LOCK.lock().await;
+    let _global = prometheus_handle()?;
+    let capture = TraceCapture::install();
+{% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
+    let issuer = baukit_test::MockOidcServer::start().await?;
+    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let auth = AuthState::new(verifier.into());
+    let token =
+        issuer.mint(&issuer.claims("observed-user", AUDIENCE, Duration::from_secs(60))?)?;
+{% endif %}    let healthy = router(
+        ApiState::<InMemoryPorts> {
+            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+{% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+            auth: auth.clone(),
+            erasure: fixture.erasure.clone(),
+{% endif %}        },
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?;
+    let failing = router(
+        ApiState::<FailingPorts> {
+            items: ItemService::new(Arc::new(FailingItemRepository)),
+{% if context.auth_enabled %}            users: UserService::new(Arc::new(failing::FailingUserRepository)),
+            auth,
+            erasure: erasure::erasure_api(unreachable_pool()?)?,
+{% endif %}        },
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?;
+    let fixtures = OperationFixtures::new()
+        .path_value("id", ZERO_ID)
+        .body("post", "/items", serde_json::json!({"name": "observed"}))
+        .body("put", "/items/{id}", serde_json::json!({"name": "renamed"})){% if context.auth_enabled %}
+        .path_value("operationId", ZERO_ID)
+        .header("authorization", format!("Bearer {token}"))
+        .header("idempotency-key", "route-observability-erasure"){% endif %};
+    let report = baukit_test::assert_route_observability(
+        &product_routes_document()?,
+        &capture,
+        &fixtures,
+        &RouteObservabilityCase::new(healthy, failing),
+    )
+    .await;
+    assert_eq!(
+        report.forced_failures, report.probed,
+        "every route must reach a port that can fail"
+    );
+    baukit_test::assert_log_hygiene(&capture.log_lines());
+    Ok(())
+}
+
+async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    Ok(PostgresTestOptions::new()
+        .with_stable_host_port()
+        .with_migrations(migrations)
+        .with_migration_owner(PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
+        .start()
+        .await?)
+}
+
+async fn owner_pool(postgres: &PostgresTestContainer) -> Result<sqlx::PgPool, Box<dyn Error>> {
+    Ok(sqlx::postgres::PgPoolOptions::new()
+        .min_connections(0)
+        .acquire_timeout(Duration::from_secs(1))
+        .connect(postgres.owner_connection_url().ok_or("missing owner URL")?)
+        .await?)
+}
+
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; stops PostgreSQL under a live pool"]
+async fn readiness_names_the_item_repository_through_a_postgres_outage()
+-> Result<(), Box<dyn Error>> {
+    let postgres = start_postgres().await?;
+    let items = ItemService::new(Arc::new(PostgresItemRepository::new(
+        owner_pool(&postgres).await?,
+    )));
+    let (ops, _readiness) = operations_router(
+        items,
+        service_info().telemetry_identity().clone(),
+        prometheus_handle()?,
+        TrafficGate::new(),
+    )?;
+    baukit_test::assert_dependency_readiness(
+        &ops,
+        &DependencyReadinessCase::new("item_repository"),
+        &postgres.fault()?,
+    )
+    .await;
+    Ok(())
+}
+{% if context.worker %}
+/// PostgreSQL items, so creating one enqueues its job in the same transaction.
+enum PostgresItemPorts {}
+
+impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
+    type Items = PostgresItemRepository;
+{% if context.auth_enabled %}    type Users = InMemoryUserRepository;
+    type IdentityDeleter = Arc<baukit_test::FakeIdentityAccountDeleter>;
+    type ProductErasure = PostgresProfileErasure;
+{% endif %}}
+
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon; runs the worker against PostgreSQL"]
+async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(), Box<dyn Error>> {
+    use baukit_jobs::JobHandler as _;
+    use outbound_job::{OutboundJob, run_until_drained};
+
+    use {{ context.app_crate }}_domain::ITEM_CREATED_JOB_TYPE;
+{% if context.platform or context.auth_enabled %}    use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
+{% else %}    use {{ context.app_crate }}_worker::DemoJobHandler;
+{% endif %}
+    let _serial = CAPTURE_LOCK.lock().await;
+    let prometheus = prometheus_handle()?;
+    let capture = TraceCapture::install();
+    let postgres = start_postgres().await?;
+    let pool = owner_pool(&postgres).await?;
+{% if context.auth_enabled %}    let issuer = baukit_test::MockOidcServer::start().await?;
+    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let token = issuer.mint(&issuer.claims("traced-user", AUDIENCE, Duration::from_secs(60))?)?;
+{% endif %}    let api = router(
+        ApiState::<PostgresItemPorts> {
+            items: ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone()))),
+{% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+            auth: AuthState::new(verifier.into()),
+            erasure: erasure::erasure_api(pool.clone())?,
+{% endif %}        },
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?;
+    let request = Request::post("/items")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-request-id", "trace-continuity"){% if context.auth_enabled %}
+        .header(
+            header::AUTHORIZATION,
+            baukit_test::authorization_header(&token)?,
+        ){% endif %}
+        .body(Body::from(
+            serde_json::json!({"name": "traced"}).to_string(),
+        ))?;
+    assert_eq!(api.oneshot(request).await?.status(), StatusCode::CREATED);
+
+{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
+    let _initial = handler.enqueue_initial(jiff::Timestamp::now()).await?;
+{% else %}    let handler = Arc::new(DemoJobHandler::new());
+{% endif %}    let job_types = handler.job_types();
+    let receiver = baukit_test::ScriptedWebhookReceiver::start().await?;
+    run_until_drained(
+        &pool,
+        Arc::new(OutboundJob::new(handler, &receiver.url("/hook"))?),
+    )
+    .await?;
+
+    let spans = capture.finished_spans();
+    let traceparents: Vec<String> = receiver
+        .received_requests()
+        .iter()
+        .filter_map(|request| request.header("traceparent").map(str::to_owned))
+        .collect();
+    baukit_test::assert_trace_continuity(
+        &spans,
+        &baukit_test::TraceContinuityCase::new("POST /items", ITEM_CREATED_JOB_TYPE),
+        &traceparents,
+    );
+    baukit_test::assert_job_observability(job_types, &spans, &prometheus.render());
+    baukit_test::assert_log_hygiene(&capture.log_lines());
+    Ok(())
+}
+{% endif %}
