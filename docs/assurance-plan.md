@@ -668,6 +668,15 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   so no crate reached crates.io. The recipe now inherits a new `baukit-trace` workspace entry, and
   `check-version-coherence.py` fails any `baukit-*` normal or build dependency without a version.
   0.35.1 carries the fix; crates.io skips 0.35.0.
+- The 0.35.1 full gate on ba6b38ab found three more problems. The watchdog test hung again, this
+  time on an idle host: its child's container ran for 600 s and the child never printed the id.
+  `connect_when_ready` in baukit-test checked its deadline only after a failed attempt, and
+  `PgConnection::connect` has no timeout, so a peer that accepts TCP and never answers the startup
+  message held it forever (a probe against a silent listener confirmed the hang). 92fda7d6 bounds
+  each attempt to 10 s. Trivy reported new fixable CVEs with no fixed upstream image: sqlite-libs in
+  Keycloak 26.8.2 (newest push on quay.io) and pion/dtls in k3s v1.37.2+k3s1, which only the
+  disabled spegel registry uses; 315d5672 adds dated entries. The rerun then failed osv on
+  GHSA-qxr8-q827-836c (glob 14.0.2 and 14.0.4); the glob overrides now pin 14.0.7.
 
 ## Sources
 
