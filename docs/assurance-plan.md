@@ -597,6 +597,18 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] CP-6 build provenance (merged aa31eeb7)
 - [x] release 0.36.0 (PR #51, merge `ef6c508b`, tag `v0.36.0`; 23 crates and 27 npm packages published 2026-12-01)
 
+### 0.36.1 patch (from `v0.36.0`, for the product wave)
+
+Product bumps to 0.36.0 hit these. Each lands on a branch cut from the tag, is released as 0.36.1,
+then merges forward into `task/assurance`.
+
+- [ ] OB-L5 flags only loops whose wake sources are all timers; actors and sessions that also await a
+  channel, stream or socket pass; load-test and tooling crates are skipped by path (schlauzug, hebkit)
+- [ ] FX-8 and FX-9 policy check layouts (leitbild, heldengang, bauvisite, pruefstand)
+- [ ] `McpConfig::user_requests_per_minute`, a per-principal bucket after the policy (lesezeichen drops
+  its vendored baukit-mcp; schlauzug's serde remote mirror must add the field)
+- [ ] Gate, CI, release 0.36.1, notify platform-infra-8a
+
 ### 0.37.0
 
 - [ ] OB-3 debug controls on the ops listener
