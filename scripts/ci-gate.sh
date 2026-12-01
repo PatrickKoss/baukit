@@ -59,6 +59,7 @@ expo-notifications android expo-sqlite selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
+model-traces model-traces - selected -
 kani kani - selected -
 verus verus - selected -
 migrations migrations - selected -
@@ -282,6 +283,20 @@ step_models() {
   jar=$(tla2tools_jar)
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
+}
+# Paired tests write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh
+# checks them against models/<Model>, then checks the golden traces.
+trace_tests="baukit-jobs:postgres_state_machine"
+step_model_traces() {
+  jar=$(tla2tools_jar)
+  traces=$(mktemp -d)
+  trap 'rm -rf "$traces"' EXIT
+  for pair in $trace_tests; do
+    BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
+      --features trace-validation --test "${pair#*:}" -- --include-ignored
+  done
+  TLA2TOOLS_JAR="$jar" sh models/trace-check.sh "$traces"/*
+  TLA2TOOLS_JAR="$jar" sh models/trace-check.sh
 }
 step_migrations() {
   python3 scripts/check-migrations.py lint

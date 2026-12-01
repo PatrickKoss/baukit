@@ -23,7 +23,7 @@ const WORKERS: [&str; 3] = ["w1", "w1", "w2"];
 const KIND: &str = "machine.job";
 const SLOTS: usize = WORKERS.len();
 const MAX_ATTEMPTS: u32 = 3;
-const JOBS: usize = 4;
+const JOBS: usize = 16;
 const STEPS: usize = 120;
 const SEEDS: u64 = 8;
 const LEASE: Duration = Duration::from_secs(30);
@@ -72,7 +72,7 @@ async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), B
         let slot = random.below(SLOTS);
         let worker = WORKERS.get(slot).copied().ok_or("slot out of range")?;
         let held = slots.get_mut(slot).ok_or("slot out of range")?;
-        match random.below(7) {
+        match random.below(8) {
             0 | 1 => {
                 if held.is_none()
                     && let Some(claimed) = store.claim(worker, &[KIND], now, LEASE).await?
@@ -80,7 +80,7 @@ async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), B
                     *held = Some(JobLease::of(&claimed, worker));
                 }
             }
-            2 => {
+            2 | 3 => {
                 if let Some(lease) = held.take() {
                     let latest = attempts(pool, lease.job_id).await?;
                     if store.complete(&lease, now).await? {
@@ -89,15 +89,15 @@ async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), B
                     }
                 }
             }
-            3 => {
+            4 => {
                 if let Some(lease) = held.take() {
                     store
                         .record_failure(&lease, random.below(2) == 0, now, "failed", now)
                         .await?;
                 }
             }
-            4 => now += SignedDuration::from_mins(1),
-            5 => {
+            5 => now += SignedDuration::from_mins(1),
+            6 => {
                 store.request_cancellation(job, now).await?;
                 if store.cancellation_requested(job).await?
                     && let Some(lease) = slots.iter_mut().find_map(Option::take)

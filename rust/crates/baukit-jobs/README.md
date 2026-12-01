@@ -492,3 +492,15 @@ a span link to the enqueuing span, so a retry hours later does not stretch the
 request's trace. It also records `request_id`, so the job's log lines carry the
 request id of the call that enqueued it. Rows without a captured context store
 `NULL` and run without a link.
+
+## Trace validation
+
+The `trace-validation` feature is for tests only and is off by default. With it on,
+`PostgresJobStore::with_trace_sink` takes a `baukit_trace::SelectedTraceSink`, and
+the store writes one `JobLease` trace line after each enqueue, claim, sweep,
+`complete`, `record_failure`, `cancel` and `request_cancellation` commits.
+`models/trace-check.sh` checks those files against the TLA+ model in
+`models/JobLease`; its README lists every event and the state it logs. The
+methods that run in a caller's transaction emit nothing, because the store
+cannot see that transaction commit. With the feature off the store carries no
+sink and `baukit-trace` is not a dependency.
