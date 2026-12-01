@@ -68,9 +68,9 @@ ids = [
   "CVE-2026-97054",
 ]
 
-[images."docker.io/grafana/grafana:13.3.1-distroless@sha256:54e297ac67e2b72572f926892f4e06074dc4f79f2a56ed9a9ca9a88a46f28733"]
+[images."docker.io/grafana/grafana:13.3.2-distroless@sha256:d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7"]
 expires = 2027-01-16
-reason = "docker.io/grafana/grafana:13.3.1-distroless: no fixed upstream release exists as of 2026-11-19. 13.3.1 is the newest upstream release and still ships these in its bundled datasource plugin binaries. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.7 and 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-137181 is in the openfga v1.18.3 module compiled into the grafana binary, fixed in openfga 1.23.0; as of 2026-12-01 the newest release 13.3.2-distroless still ships openfga v1.18.3, so no fixed Grafana release exists. Follow-up RF29."
+reason = "docker.io/grafana/grafana:13.3.2-distroless: no fixed upstream release exists as of 2026-12-01. 13.3.2 is the newest stable release (Docker Hub distroless tags list only nightly builds after it), and each fixed package below exists upstream but Grafana has not picked it up yet. In the bundled datasource plugin binaries: CVE-2026-111943, CVE-2026-78667 and CVE-2026-97031 are Go standard library flaws, the mysql plugin is built with Go 1.26.7, fixed in Go 1.26.9 and 1.26.10; CVE-2026-78669 is golang.org/x/net v0.58.0 (fixed in 0.60.0) and the same Go 1.26.7 stdlib; CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; CVE-2026-21728 and CVE-2026-28377 are the github.com/grafana/tempo module in the tempo plugin, fixed in tempo 2.10.2 and 2.10.3; CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4, the plugins are built with Go 1.26.7 and 1.27.3. In the grafana binary: CVE-2026-137181 is openfga v1.18.3, fixed in openfga 1.23.0. Only an upstream rebuild clears these because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
 ids = [
   "CVE-2026-111943",
   "CVE-2026-137181",
