@@ -504,8 +504,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] OB-2 instrument the empty crates
 - [ ] OB-L1 to OB-L7 operability linter rules
 - [ ] OB-6 to OB-10 conformance helpers
-- [ ] CP-1 control catalog and OSCAL
-- [ ] CP-6 build provenance
+- [x] CP-1 control catalog and OSCAL (merged aa31eeb7; frameworks without verified clauses listed in the log)
+- [x] CP-6 build provenance (merged aa31eeb7)
 - [ ] release 0.36.0
 
 ### 0.37.0
