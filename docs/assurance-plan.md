@@ -895,3 +895,5 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   schlauzug); `process_claimed_job` awaits the attempt in both match arms and doubles the future;
   `baukit check template-files --update` records on-disk hashes and skips owned files the product
   never copied; the mobile-pwa-auth fixture's osv config carries an unused RUSTSEC-2026-0543 ignore.
+
+2026-12-01, 0.37.0 wave 1 started. Eight agents in `as-*` worktrees cut from 59f21df9: `ob3` (OB-3), `ob4` (OB-4, OB-5), `obl2` (OB-L8 to OB-L12), `tv7` (TV-7, TV-9), `cpdoc` (CP-2, CP-7), `audit` (CP-4), `fxgate` (FX-1, FX-2, FX-5, FX-7) and `fxcode` (FX-3, FX-4, FX-6). Wave 2 holds CP-8, CP-15, TV-E4 and TV-E5: TV-E4 validates the traces TV-7 adds, and CP-15's restore-drill evidence waits for CP-9 in 0.38.0, so in 0.37.0 it covers the `baukit.toml` targets, the failover evidence and the DR runbook. The client debug payload builder is named `buildDebugAttributes`, so OB-L12 and OB-4 agree on it.
