@@ -1,0 +1,56 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: namespaces
+spec:
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop
+        labels:
+          baukit.dev/tenant: "true"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: platform
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api, namespace: shop}
+      spec:
+        replicas: 3
+        selector: {matchLabels: {app: api}}
+        template:
+          metadata: {labels: {app: api}}
+          spec:
+            containers:
+              - {name: api, image: ghcr.io/example/shop:1.0.0}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: redis, namespace: shop}
+      spec:
+        replicas: 2
+        serviceName: redis
+        selector: {matchLabels: {app: redis}}
+        template:
+          metadata: {labels: {app: redis}}
+          spec:
+            containers:
+              - {name: redis, image: docker.io/library/redis:8}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: scaled, namespace: shop}
+      spec:
+        selector: {matchLabels: {app: scaled}}
+        template:
+          metadata: {labels: {app: scaled}}
+          spec:
+            containers:
+              - {name: api, image: ghcr.io/example/shop:1.0.0}
+    - apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: scaled, namespace: shop}
+      spec:
+        scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: scaled}
+        minReplicas: 2
+        maxReplicas: 4

@@ -5,18 +5,21 @@ use serde_json::Value;
 
 use crate::{EnqueueOutcome, NewJob, StoreError};
 
+use super::trace::{TraceSeq, trace_seq_column};
 use super::{Deduplication, listener::notify_enqueued, row_to_job};
 
+/// `seq` is set when the insert created the row.
 pub(super) async fn enqueue_on(
     connection: &mut PgConnection,
     job: NewJob,
-) -> Result<EnqueueOutcome, StoreError> {
+) -> Result<(EnqueueOutcome, Option<TraceSeq>), StoreError> {
     let max_attempts = i32::try_from(job.max_attempts).map_err(|_| {
         StoreError::InvalidInput("max_attempts exceeds PostgreSQL INTEGER".to_owned())
     })?;
-    let inserted = sqlx::query(
+    let inserted = sqlx::query(concat!(
         "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, idempotency_key, concurrency_key, trace_context, created_at, updated_at) VALUES ($1, $2, $3, 'pending', 0, $4, $5, $6, $8, $9, $7, $7) ON CONFLICT (job_type, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at",
-    )
+        trace_seq_column!()
+    ))
         .bind(job.id)
         .bind(&job.job_type)
         .bind(&job.payload)
@@ -31,10 +34,11 @@ pub(super) async fn enqueue_on(
         .map_err(StoreError::database)?;
     if let Some(row) = inserted {
         notify_enqueued(connection, &job.job_type).await?;
-        return Ok(EnqueueOutcome {
+        let outcome = EnqueueOutcome {
             job: row_to_job(&row)?,
             created: true,
-        });
+        };
+        return Ok((outcome, Some(TraceSeq::of(&row)?)));
     }
 
     let key = job.idempotency_key.ok_or_else(|| {
@@ -48,10 +52,11 @@ pub(super) async fn enqueue_on(
         .fetch_one(connection)
         .await
         .map_err(StoreError::database)?;
-    Ok(EnqueueOutcome {
+    let outcome = EnqueueOutcome {
         job: row_to_job(&row)?,
         created: false,
-    })
+    };
+    Ok((outcome, None))
 }
 
 pub(super) async fn enqueue_deduplicated_on(

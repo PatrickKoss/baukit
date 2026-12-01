@@ -1,4 +1,5 @@
 use crate::kernel::{ReplayDecision, replay_decision};
+use crate::metrics::{Outcome, Step, record, record_result};
 use crate::{IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError};
 use aws_lc_rs::hmac;
 use axum::{
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 /// Time past the inline timeout before a worker may claim the identity job.
@@ -222,6 +224,7 @@ impl PostgresErasureStore {
         {
             return Err(ErasureError::Configuration);
         }
+        crate::metrics::describe();
         Ok(Self {
             pool,
             hash_key: Arc::new(hash_key),
@@ -559,6 +562,7 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
     /// for any other subject the kernel rejects, [`ErasureError::Database`] or
     /// [`ErasureError::Jobs`] when writing the fence or queueing identity deletion fails, and
     /// [`ErasureError::Receipt`] when the outcome cannot be serialized or decoded.
+    #[tracing::instrument(name = "erasure step", skip_all, fields(step = Step::OperatorFence.as_str()), err(level = "debug"))]
     pub async fn fence_as_operator_in_transaction(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
@@ -648,7 +652,8 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
         product: &'a P,
     ) -> impl Future<Output = Result<ErasureOutcome, ErasureError>> + Send + 'a {
         let request = validate_request(subject, key);
-        async move {
+        let span = tracing::info_span!("erasure step", step = Step::ProductErase.as_str());
+        let erased = async move {
             request?;
             let key_hashes = self.store.hashes(KEY_DOMAIN, key);
             let key_hash = self.store.hash(KEY_DOMAIN, key);
@@ -721,7 +726,8 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
                     Ok(outcome)
                 }
             }
-        }
+        };
+        async move { record_result(Step::ProductErase, erased.await) }.instrument(span)
     }
     async fn inline(
         &self,
@@ -740,6 +746,7 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
                 Err(_) => Some("timeout"),
             };
         if let Some(error_class) = error_class {
+            record(Step::IdentityInline, Outcome::Retry);
             tracing::warn!(
                 operation_id = %outcome.operation_id,
                 error_class,
@@ -748,6 +755,7 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
             self.release_reservation(job_id, outcome.operation_id).await;
             return Ok(outcome);
         }
+        record(Step::IdentityInline, Outcome::Success);
         match self.complete_reserved(subject, job_id, &outcome).await {
             Ok(completed) => Ok(completed),
             Err(error) => {

@@ -1,0 +1,124 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: single, namespace: shop}
+spec:
+  serviceName: single
+  selector: {matchLabels: {app: single}}
+  template:
+    metadata: {labels: {app: single, version: v1}}
+    spec:
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: required, namespace: shop}
+spec:
+  replicas: 3
+  serviceName: required
+  selector: {matchLabels: {app: required}}
+  template:
+    metadata: {labels: {app: required, version: v1}}
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: required}}}
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: preferred, namespace: shop}
+spec:
+  replicas: 3
+  serviceName: preferred
+  selector: {matchLabels: {app: preferred}}
+  template:
+    metadata: {labels: {app: preferred, version: v1}}
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: preferred}}}
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: platform-separated, namespace: platform}
+spec:
+  replicas: 3
+  serviceName: platform-separated
+  selector: {matchLabels: {app: platform-separated}}
+  template:
+    metadata: {labels: {app: platform-separated, version: v1}}
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: platform-separated}}}
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: together, namespace: shop}
+spec:
+  replicas: 3
+  serviceName: together
+  selector: {matchLabels: {app: together}}
+  template:
+    metadata: {labels: {app: together, version: v1}}
+    spec:
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: zone-only, namespace: shop}
+spec:
+  replicas: 3
+  serviceName: zone-only
+  selector: {matchLabels: {app: zone-only}}
+  template:
+    metadata: {labels: {app: zone-only, version: v1}}
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - {topologyKey: topology.kubernetes.io/zone, labelSelector: {matchLabels: {app: zone-only}}}
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: scaled, namespace: shop}
+spec:
+  serviceName: scaled
+  selector: {matchLabels: {app: scaled}}
+  template:
+    metadata: {labels: {app: scaled, version: v1}}
+    spec:
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: foreign-selector, namespace: shop}
+spec:
+  replicas: 3
+  serviceName: foreign-selector
+  selector: {matchLabels: {app: foreign-selector}}
+  template:
+    metadata: {labels: {app: foreign-selector, version: v1}}
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: other}}}
+      containers:
+        - {name: redis, image: docker.io/library/redis:8}

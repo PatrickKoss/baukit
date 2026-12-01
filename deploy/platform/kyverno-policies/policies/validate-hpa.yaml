@@ -1,0 +1,70 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: validate-hpa
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Leave replicas to the HPA in tenants
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A Deployment or StatefulSet that an HPA targets leaves spec.replicas out of its manifest,
+      or every Flux reconcile resets the HPA's count. The API server defaults replicas before
+      admission, and an Update manager such as Helm owns the defaulted value from the create on.
+      In the cluster the rule therefore denies a server-side apply that owns spec.replicas and an
+      update of the main resource that changes it; only the scale subresource may. A rendered manifest has no field owners, so offline the field must be
+      absent. An HPA keeps minReplicas at one or more and maxReplicas at least minReplicas; one
+      replica is allowed.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets]
+      - apiGroups: [autoscaling]
+        apiVersions: [v2]
+        operations: [CREATE, UPDATE]
+        resources: [horizontalpodautoscalers]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: isHpa
+      expression: object.kind == "HorizontalPodAutoscaler"
+    - name: targeted
+      expression: >-
+        !variables.isHpa &&
+        dyn(resource.List("autoscaling/v2", "horizontalpodautoscalers",
+            object.metadata.?namespace.orValue("")).items)
+          .exists(h,
+            h.spec.scaleTargetRef.kind == object.kind &&
+            h.spec.scaleTargetRef.name == object.metadata.name)
+    - name: managers
+      expression: object.metadata.?managedFields.orValue([])
+    - name: ownsReplicas
+      expression: >-
+        size(variables.managers) == 0 ? has(object.spec.replicas) :
+        variables.managers.exists(m,
+          m.?operation.orValue("") == "Apply" &&
+          m.?subresource.orValue("") != "scale" &&
+          "f:replicas" in m.?fieldsV1[?"f:spec"].orValue({}))
+    - name: resetsReplicas
+      expression: >-
+        request.operation == "UPDATE" && oldObject != null &&
+        object.spec.?replicas.orValue(1) != oldObject.spec.?replicas.orValue(1)
+  validations:
+    - expression: "!variables.targeted || !(variables.ownsReplicas || variables.resetsReplicas)"
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " is scaled by an HPA. Remove spec.replicas " +
+        "from its manifest, so a reconcile does not reset the HPA's replica count."
+    - expression: >-
+        !variables.isHpa ||
+        (object.spec.?minReplicas.orValue(1) >= 1 &&
+          object.spec.maxReplicas >= object.spec.?minReplicas.orValue(1))
+      message: An HPA needs minReplicas of at least 1 and maxReplicas of at least minReplicas.

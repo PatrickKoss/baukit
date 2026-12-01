@@ -1,0 +1,46 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: validate-jobs
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Bounded Jobs and CronJobs in tenants
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A Job sets ttlSecondsAfterFinished, so finished Jobs and their pods are cleaned up, and
+      backoffLimit, so a failing Job stops retrying. A CronJob sets both on its jobTemplate,
+      concurrencyPolicy Forbid or Replace, so slow runs do not pile up, and
+      startingDeadlineSeconds, so a missed schedule does not start a burst of late runs.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: isCronJob
+      expression: object.kind == "CronJob"
+    - name: job
+      expression: "variables.isCronJob ? object.spec.jobTemplate.spec : object.spec"
+    - name: missing
+      expression: >-
+        ['ttlSecondsAfterFinished', 'backoffLimit'].filter(f, !(f in variables.job)) +
+        (variables.isCronJob ? ['startingDeadlineSeconds'].filter(f, !(f in object.spec)) : [])
+  validations:
+    - expression: size(variables.missing) == 0
+      messageExpression: >-
+        object.kind + " " + object.metadata.name + " needs " + variables.missing.join(", ") + "."
+    - expression: >-
+        !variables.isCronJob ||
+        object.spec.?concurrencyPolicy.orValue("Allow") in ['Forbid', 'Replace']
+      message: Set concurrencyPolicy Forbid or Replace, so slow runs do not pile up.

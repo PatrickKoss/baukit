@@ -9,15 +9,17 @@ EXTENDS JobLease
 VARIABLE l
 
 Lease == {"attempt", "owned", "worker"}
-Owned == {"status"}
+Owned == {"attempt", "locked_by", "status"}
+Row == Owned \cup {"cancel_requested"}
 
 TraceSchema ==
-    [Claim |-> [args |-> {"attempt", "worker"}, state |-> {"attempt", "locked_by", "status"}],
+    [Claim |-> [args |-> {"attempt", "worker"}, state |-> Owned \cup {"lease_live"}],
      Complete |-> [args |-> Lease, state |-> Owned],
      Fail |-> [args |-> Lease \cup {"retry"}, state |-> Owned],
      Cancel |-> [args |-> Lease, state |-> Owned],
-     RequestCancel |-> [args |-> {}, state |-> {"cancel_requested", "status"}],
-     Sweep |-> [args |-> {}, state |-> {"status"}]]
+     RequestCancel |-> [args |-> {}, state |-> Row],
+     Sweep |-> [args |-> {}, state |-> Owned],
+     Enqueue |-> [args |-> {}, state |-> {"attempt", "status"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -34,6 +36,7 @@ StateMatches(e) ==
     /\ Logged(e.state, "attempt", attempts')
     /\ Logged(e.state, "locked_by", lockedBy')
     /\ Logged(e.state, "cancel_requested", cancelReq')
+    /\ Logged(e.state, "lease_live", leaseLive')
 
 IsClaim ==
     /\ IsEvent("Claim")
@@ -48,7 +51,7 @@ IsComplete ==
     /\ IsEvent("Complete")
     /\ \E s \in Slots :
         /\ HoldsLease(s, logline)
-        /\ Owns(s) = logline.args.owned
+        /\ CompleteOwns(s) = logline.args.owned
         /\ Complete(s)
     /\ StateMatches(logline)
 
@@ -73,6 +76,14 @@ IsRequestCancel ==
     /\ RequestCancel
     /\ StateMatches(logline)
 
+\* The row's insert. trace-check.sh splits a test's trace by args.job
+\* (JobLeaseTrace.project), so each part is one row from its first line.
+IsEnqueue ==
+    /\ IsEvent("Enqueue")
+    /\ l = 1
+    /\ UNCHANGED vars
+    /\ StateMatches(logline)
+
 IsSweep ==
     /\ IsEvent("Sweep")
     /\ Sweep
@@ -86,6 +97,7 @@ TraceNext ==
     \/ IsCancel
     \/ IsRequestCancel
     \/ IsSweep
+    \/ IsEnqueue
 
 TraceInit == Init /\ TraceCursorInit
 

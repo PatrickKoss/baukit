@@ -43,6 +43,7 @@ rust-msrv rust suite-features selected -
 examples-test rust rust-msrv selected -
 cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
+cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
@@ -59,6 +60,7 @@ expo-notifications android expo-sqlite selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
+model-traces model-traces - selected -
 kani kani - selected -
 verus verus - selected -
 migrations migrations - selected -
@@ -283,6 +285,20 @@ step_models() {
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
 }
+# Paired tests write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh
+# checks them against models/<Model>, then checks the golden traces.
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers"
+step_model_traces() {
+  jar=$(tla2tools_jar)
+  traces=$(mktemp -d)
+  trap 'rm -rf "$traces"' EXIT
+  for pair in $trace_tests; do
+    BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
+      --features trace-validation --test "${pair#*:}" -- --include-ignored
+  done
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
+  TLA2TOOLS_JAR="$jar" sh models/trace-check.sh
+}
 step_migrations() {
   python3 scripts/check-migrations.py lint
   python3 scripts/check-migrations.py double-apply
@@ -308,7 +324,11 @@ step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 }
 step_cli_tests() {
-  cargo test --manifest-path cli/Cargo.toml -- --include-ignored --test-threads "$workers"
+  cargo test --manifest-path cli/Cargo.toml -- --include-ignored --skip policy_check_ --test-threads "$workers"
+}
+step_cli_policy_tests() {
+  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno
+  cargo test --manifest-path cli/Cargo.toml --test policy_check -- --include-ignored --test-threads "$workers"
 }
 step_cli_check() {
   cargo check --manifest-path cli/Cargo.toml --all-targets

@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-startup-probe
+policies:
+  - ../../policies/require-startup-probe.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-startup-probe
+    kind: Pod
+    resources: [started, no-liveness]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-startup-probe
+    kind: Pod
+    resources: [unstarted, same-probes]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-startup-probe
+    kind: Deployment
+    resources: [unstarted-deploy]
+    result: fail
+  - isValidatingPolicy: true
+    policy: require-startup-probe
+    kind: Pod
+    resources: [platform-unstarted]
+    result: skip

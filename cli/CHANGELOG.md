@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
+- New `baukit models trace --collect DIR` merges every process's trace files by `seq`, then `clock`, splits them per model and entity, and runs `models/trace-check.sh` on the parts.
+- New `baukit check` rule `trace-build` fails a Dockerfile or GitHub workflow that sets `BAUKIT_TRACE_VALIDATION`.
+- The backend Dockerfile takes `BAUKIT_TRACE_VALIDATION=1` to build the new bin feature `trace-validation`. Worker products without auth get a compose `trace` profile with an api, two workers `w1` and `w2`, and a shared `traces` volume. `[worker] worker_id` sets a fixed worker id.
+- The auth and worker templates add `0017_baukit_jobs_trace_seq.sql`, so new platform products get `backend/migrations/0018_platform.sql`. Existing products keep the path recorded in `baukit.toml`.
+
+- Generated backends call the five baukit-test operability helpers from `tests/conformance.rs`. A worker product without the platform now gets `baukit-egress` in its workspace dependencies, for the outbound call in the job trace test.
+- The `postgres-dedicated` gitops component's CNPG Cluster sets `ephemeralVolumesSizeLimit` (shm 64Mi, temporaryData 256Mi) and ephemeral-storage requests and limits, and its ObjectStore sidecar sets ephemeral-storage too, so tenant namespaces admit it under `require-emptydir-sizelimit` and `require-ephemeral-storage`.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

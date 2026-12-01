@@ -17,8 +17,9 @@ Copy `migrations/0001_baukit_jobs.sql`,
 `migrations/0005_baukit_jobs_deferrals.sql`,
 `migrations/0006_baukit_jobs_concurrency_key.sql`,
 `migrations/0007_baukit_jobs_validate_checks.sql`,
-`migrations/0008_baukit_jobs_running_key_index.sql`, and
-`migrations/0009_baukit_jobs_trace_context.sql` into the product's own
+`migrations/0008_baukit_jobs_running_key_index.sql`,
+`migrations/0009_baukit_jobs_trace_context.sql`, and
+`migrations/0010_baukit_jobs_trace_seq.sql` into the product's own
 migrations in that order. `0008` starts with `-- no-transaction`, so sqlx runs
 it outside a transaction and builds the index concurrently. Do not point a production service at this crate
 directory and do not run schema changes during application startup. A product
@@ -492,3 +493,32 @@ a span link to the enqueuing span, so a retry hours later does not stretch the
 request's trace. It also records `request_id`, so the job's log lines carry the
 request id of the call that enqueued it. Rows without a captured context store
 `NULL` and run without a link.
+
+## Trace validation
+
+The `trace-validation` feature is for tests and local trace runs only and is off
+by default. It also turns on `baukit-telemetry/trace-validation`, so a binary
+built with it refuses to start in staging and production.
+
+With it on, `PostgresJobStore::with_trace_sink` takes a
+`baukit_trace::SelectedTraceSink`, and the store writes one `JobLease` trace line
+after each enqueue, claim, sweep, `complete`, `record_failure`, `cancel` and
+`request_cancellation`. A process with several stores builds one
+`JobTrace::from_env("<role>-<host>")` and attaches it to each with
+`PostgresJobStore::with_trace`, so they share one file and one clock.
+`models/trace-check.sh` checks those files against the TLA+ model in
+`models/JobLease`, one job at a time; its README lists every event and the
+state it logs.
+
+Each event's `seq` is `nextval('baukit_trace_seq')`, returned by the statement
+that writes the row while it holds the row lock. Apply `0010` first. Events
+from several processes then merge in commit order; `baukit models trace
+--collect` does that merge. A write that matched no row holds no lock, so it
+takes its `seq` from a separate `nextval` after the statement. Enqueue puts the
+process's Lamport clock in the job's `tracestate` as `baukit=lc:<n>`, and claim
+moves the worker's clock past it. `enqueue_in_transaction` writes its `Enqueue`
+before the caller commits; no claim can see the row earlier, so the order holds,
+and a rollback leaves a lone `Enqueue` the model accepts. The other
+`*_in_transaction` methods emit nothing. With the feature off the store carries
+no sink, the statements do not touch the sequence, and `baukit-trace` is not a
+dependency.

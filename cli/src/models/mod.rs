@@ -1,0 +1,188 @@
+//! `baukit models trace --collect`: merge the trace files every process wrote,
+//! split them per model and entity, and check each part with
+//! `models/trace-check.sh`.
+
+mod merge;
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, bail};
+
+pub use merge::{TraceLine, merge_dir, split};
+
+/// Inputs of one collect run.
+#[derive(Clone, Debug)]
+pub struct CollectRequest {
+    /// Directory the processes wrote their NDJSON files into.
+    pub dir: PathBuf,
+    /// The `models/` directory that holds the trace specs and `trace-check.sh`.
+    pub models: PathBuf,
+    /// Where the split files go. It is emptied first.
+    pub out: PathBuf,
+}
+
+/// What a collect run found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CollectReport {
+    pub lines: Vec<String>,
+    pub failed: bool,
+}
+
+/// Merges, splits and checks the traces under `request.dir`.
+///
+/// # Errors
+/// Returns an error when the directory is missing or holds no trace, a line is
+/// not a schema v1 object, a file cannot be written, or `trace-check.sh` cannot
+/// start. A rejected trace is a finding in the report, not an error.
+pub fn collect(request: &CollectRequest) -> Result<CollectReport> {
+    if !request.dir.is_dir() {
+        bail!("trace directory {} does not exist", request.dir.display());
+    }
+    let merged = merge_dir(&request.dir, &request.out)?;
+    if merged.is_empty() {
+        bail!("no trace lines under {}", request.dir.display());
+    }
+    if request.out.exists() {
+        fs::remove_dir_all(&request.out)
+            .with_context(|| format!("could not empty {}", request.out.display()))?;
+    }
+    let mut written = Vec::new();
+    for (model, lines) in &merged {
+        let key = entity_key(&request.models, model)?;
+        for (entity, part) in split(lines, key.as_deref()) {
+            let path = request.out.join(model).join(format!("{entity}.ndjson"));
+            write_part(&path, &part)?;
+            written.push(path);
+        }
+    }
+    let mut lines = vec![format!(
+        "collected {} lines into {} files under {}",
+        merged.values().map(Vec::len).sum::<usize>(),
+        written.len(),
+        request.out.display()
+    )];
+    let check = run_trace_check(&request.models, &request.out, &merged)?;
+    lines.extend(check.lines);
+    Ok(CollectReport {
+        lines,
+        failed: check.failed,
+    })
+}
+
+/// The `args` key `models/<Model>/<Model>Trace.project` names, if any.
+fn entity_key(models: &Path, model: &str) -> Result<Option<String>> {
+    let path = models.join(model).join(format!("{model}Trace.project"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let key = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    Ok(Some(key.trim().to_owned()).filter(|key| !key.is_empty()))
+}
+
+fn write_part(path: &Path, part: &[TraceLine]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    let text: String = part.iter().map(|line| format!("{}\n", line.text)).collect();
+    fs::write(path, text).with_context(|| format!("write {}", path.display()))
+}
+
+fn run_trace_check(
+    models: &Path,
+    out: &Path,
+    merged: &std::collections::BTreeMap<String, Vec<TraceLine>>,
+) -> Result<CollectReport> {
+    let script = models.join("trace-check.sh");
+    let output = Command::new("sh")
+        .arg(&script)
+        .args(merged.keys().map(|model| out.join(model)))
+        .output()
+        .with_context(|| format!("could not run {}", script.display()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() {
+        return Ok(CollectReport {
+            lines: stdout.lines().map(str::to_owned).collect(),
+            failed: false,
+        });
+    }
+    let mut lines = first_rejection(&stdout);
+    if lines.is_empty() {
+        lines.push(format!(
+            "trace-check.sh failed without a verdict: {}{}",
+            stdout.trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(CollectReport {
+        lines,
+        failed: true,
+    })
+}
+
+/// The `FAIL` line with the smallest path and the event of its first
+/// unmatched line. `trace-check.sh` checks files in parallel, so its own
+/// output order is not stable.
+fn first_rejection(stdout: &str) -> Vec<String> {
+    let mut failures: Vec<(&str, Option<&str>)> = Vec::new();
+    let mut rows = stdout.lines().peekable();
+    while let Some(row) = rows.next() {
+        if !row.starts_with("FAIL") {
+            continue;
+        }
+        let detail = rows.next_if(|next| next.starts_with("line "));
+        failures.push((row, detail));
+    }
+    failures.sort_unstable();
+    let Some((row, detail)) = failures.first() else {
+        return Vec::new();
+    };
+    let mut lines = vec![(*row).to_owned()];
+    if let Some(detail) = detail {
+        lines.push((*detail).to_owned());
+        if let Some(event) = event_of(detail) {
+            lines.push(format!("event: {event}"));
+        }
+    }
+    lines
+}
+
+fn event_of(detail: &str) -> Option<String> {
+    let (_, json) = detail.split_once(": ")?;
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value.get("event")?.as_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_rejection;
+
+    #[test]
+    fn first_rejection_picks_the_smallest_path_and_names_the_event() {
+        let stdout = "ok    out/JobLease/c.ndjson (accepted)\n\
+FAIL  out/JobLease/b.ndjson: expected accepted, got rejected at line 2\n\
+line 2: {\"v\":1,\"event\":\"Complete\"}\n\
+FAIL  out/JobLease/a.ndjson: expected accepted, got rejected at line 1\n\
+line 1: {\"v\":1,\"event\":\"Claim\"}\n";
+        assert_eq!(
+            first_rejection(stdout),
+            vec![
+                "FAIL  out/JobLease/a.ndjson: expected accepted, got rejected at line 1".to_owned(),
+                "line 1: {\"v\":1,\"event\":\"Claim\"}".to_owned(),
+                "event: Claim".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn first_rejection_keeps_a_failure_without_a_line() {
+        let stdout = "FAIL  out/X/all.ndjson: missing XTrace.tla or XTrace.cfg\n";
+        assert_eq!(
+            first_rejection(stdout),
+            vec!["FAIL  out/X/all.ndjson: missing XTrace.tla or XTrace.cfg".to_owned()]
+        );
+    }
+}

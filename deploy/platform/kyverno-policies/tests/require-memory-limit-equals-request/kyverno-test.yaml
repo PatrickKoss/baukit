@@ -1,0 +1,21 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-memory-limit-equals-request
+policies:
+  - ../../policies/require-memory-limit-equals-request.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: require-memory-limit-equals-request
+    kind: Pod
+    resources: [equal, equal-units]
+    result: pass
+  - isValidatingPolicy: true
+    policy: require-memory-limit-equals-request
+    kind: Pod
+    resources: [higher-limit, no-limit, cpu-limit, init-unequal]
+    result: fail

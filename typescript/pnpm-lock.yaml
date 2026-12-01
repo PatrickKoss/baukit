@@ -170,7 +170,12 @@ catalogs:
 
 overrides:
   glob@13: 14.0.7
-  minimatch@10: 11.0.1
+  minimatch@10: 11.0.9
+  minimatch@11: 11.0.9
+  node-forge@1: 1.4.4
+  terser@5: 5.51.4
+  ws@7: 7.5.14
+  ws@8: 8.23.1
 
 importers:
 
@@ -202,7 +207,7 @@ importers:
         version: 8.71.0(eslint@10.12.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/a11y-core:
     devDependencies:
@@ -232,7 +237,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/analytics-core:
     devDependencies:
@@ -267,7 +272,7 @@ importers:
   packages/api-runtime:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
       openapi-fetch:
         specifier: ^0.17.0
@@ -289,7 +294,7 @@ importers:
   packages/auth-native:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
     devDependencies:
       '@clerk/expo':
@@ -317,7 +322,7 @@ importers:
   packages/auth-node:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
     devDependencies:
       '@playwright/test':
@@ -336,7 +341,7 @@ importers:
   packages/auth-web:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
       jose:
         specifier: 6.2.12
@@ -371,12 +376,12 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/data-contracts:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
       fast-check:
         specifier: 'catalog:'
@@ -386,7 +391,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/data-contracts-dexie:
     devDependencies:
@@ -395,7 +400,7 @@ importers:
         version: link:../data-contracts
       '@vitest/browser-playwright':
         specifier: 5.0.5
-        version: 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)
+        version: 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       dexie:
         specifier: 4.4.6
         version: 4.4.6
@@ -410,7 +415,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/data-contracts-expo-sqlite:
     devDependencies:
@@ -469,7 +474,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/integrations-client:
     devDependencies:
@@ -478,7 +483,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/localization-core:
     devDependencies:
@@ -490,7 +495,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/navigation:
     devDependencies:
@@ -529,7 +534,7 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
       '@vitest/browser-playwright':
         specifier: 5.0.5
-        version: 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)
+        version: 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       axe-core:
         specifier: 4.13.0
         version: 4.13.0
@@ -562,7 +567,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/notifications-core:
     devDependencies:
@@ -577,7 +582,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/notifications-expo:
     devDependencies:
@@ -595,7 +600,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/preferences-core:
     devDependencies:
@@ -604,12 +609,12 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/purchases-core:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
     devDependencies:
       '@testing-library/react':
@@ -635,7 +640,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/purchases-revenuecat:
     devDependencies:
@@ -650,7 +655,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/pwa-web:
     devDependencies:
@@ -662,12 +667,12 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   packages/suite-client:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
       '@noble/curves':
         specifier: 1.9.7
@@ -690,7 +695,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/sync-client:
     devDependencies:
@@ -711,7 +716,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/type-guards:
     devDependencies:
@@ -723,12 +728,12 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
 
   packages/ui-tokens:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.35.1
+        specifier: ^0.36.0
         version: link:../type-guards
     devDependencies:
       '@types/estree':
@@ -742,7 +747,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+        version: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
 packages:
 
@@ -1593,7 +1598,7 @@ packages:
   '@expo/ws-tunnel@2.0.1':
     resolution: {integrity: sha512-mljsRffbOHzmSimYQbQu9h9NR3alwCCwEEouRGFL4QRTt8dNvsNtKEPa/5jHmtDLDtsh4xXsWKwzjN9BTpeXHQ==}
     peerDependencies:
-      ws: ^8.0.0
+      ws: 8.23.1
 
   '@expo/xcpretty@4.4.6':
     resolution: {integrity: sha512-uRaZZ/IsX1WkFW69xxTZtMeRvI5ziD9yoian+FMqdhITkU6NGvIWd5uRMh2Gbo/6xstpQ4v0GtF1V5YatTwzDA==}
@@ -3765,7 +3770,7 @@ packages:
   isows@1.0.7:
     resolution: {integrity: sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg==}
     peerDependencies:
-      ws: '*'
+      ws: 7.5.14
 
   istanbul-lib-coverage@3.2.2:
     resolution: {integrity: sha512-O8dpsF+r0WV/8MNRKfnmrtCWhuKjxrq2w+jpzBL5UZKTi2LeVWnWOmWRxFlesJONmc+wLAGvKQZEOanko0LFTg==}
@@ -4319,12 +4324,8 @@ packages:
     resolution: {integrity: sha512-I9jwMn07Sy/IwOj3zVkVik2JTvgpaykDZEigL6Rx6N9LbMywwUSMtxET+7lVoDLLd3O3IXwJwvuuns8UB/HeAg==}
     engines: {node: '>=4'}
 
-  minimatch@11.0.1:
-    resolution: {integrity: sha512-t+Vn6DX4wPCxS23y03C0uhF7S1jpi1GfqPrnlEipCJaA2ykiNbMkVlDutZtmvLfRcUN6R8AYVlzTsQrT4RZoLQ==}
-    engines: {node: 18 || 20 || >=22}
-
-  minimatch@11.0.5:
-    resolution: {integrity: sha512-snPlVppFcYWfLLFQGhDxUyBcHNtMlWmn3jtj7pEaO+DP8pqL0IvAzXhMYmn1z9ASNtgmwLBdFxSf4tMUB0OTKA==}
+  minimatch@11.0.9:
+    resolution: {integrity: sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==}
     engines: {node: 20 || >=22}
 
   minimatch@3.1.5:
@@ -4381,8 +4382,8 @@ packages:
       encoding:
         optional: true
 
-  node-forge@1.4.3:
-    resolution: {integrity: sha512-P6wzfh6t70avmV8FrVEAd/36sOPJQ+hkaJVX1Laap9J/77m7M0eyozDvc8SwnDf4P7MP94gwbAAo0rg3YVXT+g==}
+  node-forge@1.4.4:
+    resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
     engines: {node: '>= 6.13.0'}
 
   node-int64@0.4.0:
@@ -5138,8 +5139,8 @@ packages:
     resolution: {integrity: sha512-un0FmiRUQNr5PJqy9kP7c40F5BOfpGlYTrxonDChEZB7pzZxRNp/bt+ymiy9/npwXya9KH99nJ/GXFIiUkYGFQ==}
     engines: {node: '>=8'}
 
-  terser@5.51.2:
-    resolution: {integrity: sha512-bWnjSNscmuI+GJze6ZupnHP8G/cTcsJF+bXCeQknk2SHQsgbNJnLrqiH9jZ2W4STPVXH2mDKKRX3iwPhc9Cn/Q==}
+  terser@5.51.4:
+    resolution: {integrity: sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -5354,7 +5355,7 @@ packages:
       sass-embedded: ^1.70.0
       stylus: '>=0.54.8'
       sugarss: ^5.0.0
-      terser: ^5.16.0
+      terser: 5.51.4
       tsx: ^4.8.1
       yaml: ^2.4.2
     peerDependenciesMeta:
@@ -5512,8 +5513,8 @@ packages:
     resolution: {integrity: sha512-7KxauUdBmSdWnmpaGFg+ppNjKF8uNLry8LyzjauQDOVONfFLNKrKvQOxZ/VuTIcS/gge/YNahf5RIIQWTSarlg==}
     engines: {node: ^12.13.0 || ^14.15.0 || >=16.0.0}
 
-  ws@7.5.13:
-    resolution: {integrity: sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==}
+  ws@7.5.14:
+    resolution: {integrity: sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==}
     engines: {node: '>=8.3.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -5524,20 +5525,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
-  ws@8.22.0:
-    resolution: {integrity: sha512-Ydggc987+RO0AnWtZ/7Wq9FtNvcrL1b/RO0ud9mWjUPgDrsAAwQSF51sm2hm1XofbU/4jkpGEsLFsZZxU+1DOg==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -6462,7 +6451,7 @@ snapshots:
     dependencies:
       '@eslint/object-schema': 3.0.5
       debug: 4.4.3(supports-color@8.1.1)
-      minimatch: 11.0.1
+      minimatch: 11.0.9
     transitivePeerDependencies:
       - supports-color
 
@@ -6511,7 +6500,7 @@ snapshots:
       '@expo/router-server': 57.0.11(9008dd0133b1ee7be608ebb40509fa0c)
       '@expo/schema-utils': 57.0.2
       '@expo/spawn-async': 1.8.0
-      '@expo/ws-tunnel': 2.0.1(ws@8.22.0)
+      '@expo/ws-tunnel': 2.0.1(ws@8.23.1)
       '@expo/xcpretty': 4.4.6
       '@react-native/dev-middleware': 0.86.3(supports-color@8.1.1)
       accepts: 1.3.8
@@ -6532,7 +6521,7 @@ snapshots:
       glob: 14.0.7
       lan-network: 0.2.1
       multitars: 1.0.2
-      node-forge: 1.4.3
+      node-forge: 1.4.4
       npm-package-arg: 11.0.3
       ora: 3.4.0
       picomatch: 4.0.7
@@ -6549,7 +6538,7 @@ snapshots:
       terminal-link: 2.1.1
       toqr: 0.1.1
       wrap-ansi: 7.0.0
-      ws: 8.22.0
+      ws: 8.23.1
       zod: 3.25.76
     optionalDependencies:
       react-native: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
@@ -6568,7 +6557,7 @@ snapshots:
 
   '@expo/code-signing-certificates@0.0.6':
     dependencies:
-      node-forge: 1.4.3
+      node-forge: 1.4.4
 
   '@expo/config-plugins@57.0.9(supports-color@8.1.1)(typescript@6.0.3)':
     dependencies:
@@ -6655,7 +6644,7 @@ snapshots:
       getenv: 2.0.0
       glob: 14.0.7
       ignore: 5.3.2
-      minimatch: 11.0.1
+      minimatch: 11.0.9
       resolve-from: 5.0.0
       semver: 7.8.5
     transitivePeerDependencies:
@@ -6835,9 +6824,9 @@ snapshots:
 
   '@expo/sudo-prompt@9.3.2': {}
 
-  '@expo/ws-tunnel@2.0.1(ws@8.22.0)':
+  '@expo/ws-tunnel@2.0.1(ws@8.23.1)':
     dependencies:
-      ws: 8.22.0
+      ws: 8.23.1
 
   '@expo/xcpretty@4.4.6':
     dependencies:
@@ -7228,7 +7217,7 @@ snapshots:
       nullthrows: 1.1.1
       open: 7.4.2
       serve-static: 1.16.3(supports-color@8.1.1)
-      ws: 7.5.13
+      ws: 7.5.14
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -7600,7 +7589,7 @@ snapshots:
       '@typescript-eslint/types': 8.71.0
       '@typescript-eslint/visitor-keys': 8.71.0
       debug: 4.4.3(supports-color@8.1.1)
-      minimatch: 11.0.1
+      minimatch: 11.0.9
       semver: 7.8.5
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@6.0.3)
@@ -7626,26 +7615,26 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
-  '@vitest/browser-playwright@5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)':
+  '@vitest/browser-playwright@5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
-      '@vitest/browser': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)
-      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+      '@vitest/browser': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
+      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
       playwright: 1.63.0
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser-playwright@5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)':
+  '@vitest/browser-playwright@5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
-      '@vitest/browser': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)
-      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+      '@vitest/browser': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
+      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
       playwright: 1.63.0
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -7653,36 +7642,36 @@ snapshots:
       - vite
     optional: true
 
-  '@vitest/browser@5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)':
+  '@vitest/browser@5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
       '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
       '@vitest/ui': 5.0.5(vitest@5.0.5)
       '@vitest/utils': 5.0.5
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
-      ws: 8.22.0
+      vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser@5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)':
+  '@vitest/browser@5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)':
     dependencies:
       '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
       '@vitest/ui': 5.0.5(vitest@5.0.5)
       '@vitest/utils': 5.0.5
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
-      ws: 8.22.0
+      vitest: 5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -7690,23 +7679,23 @@ snapshots:
       - vite
     optional: true
 
-  '@vitest/mocker@5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))':
+  '@vitest/mocker@5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.0.5
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1)
+      vite: 8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1)
 
-  '@vitest/mocker@5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))':
+  '@vitest/mocker@5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.0.5
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1)
+      vite: 8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1)
 
   '@vitest/pretty-format@5.0.5':
     dependencies:
@@ -7722,7 +7711,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+      vitest: 5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
 
   '@vitest/utils@5.0.5':
     dependencies:
@@ -8615,7 +8604,7 @@ snapshots:
       imurmurhash: 0.1.4
       is-glob: 4.0.3
       json-stable-stringify-without-jsonify: 1.0.1
-      minimatch: 11.0.1
+      minimatch: 11.0.9
       natural-compare: 1.4.0
       optionator: 0.9.4
     transitivePeerDependencies:
@@ -9022,7 +9011,7 @@ snapshots:
 
   glob@14.0.7:
     dependencies:
-      minimatch: 11.0.5
+      minimatch: 11.0.9
       minipass: 7.1.3
       path-scurry: 3.0.0
 
@@ -9307,9 +9296,9 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  isows@1.0.7(ws@8.21.0):
+  isows@1.0.7(ws@8.23.1):
     dependencies:
-      ws: 8.21.0
+      ws: 8.23.1
 
   istanbul-lib-coverage@3.2.2: {}
 
@@ -9998,12 +9987,12 @@ snapshots:
   metro-minify-terser@0.84.5:
     dependencies:
       flow-enums-runtime: 0.0.6
-      terser: 5.51.2
+      terser: 5.51.4
 
   metro-minify-terser@0.84.6:
     dependencies:
       flow-enums-runtime: 0.0.6
-      terser: 5.51.2
+      terser: 5.51.4
 
   metro-resolver@0.84.5:
     dependencies:
@@ -10169,7 +10158,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.13
+      ws: 7.5.14
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -10214,7 +10203,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.13
+      ws: 7.5.14
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -10246,12 +10235,7 @@ snapshots:
 
   min-indent@1.0.1: {}
 
-  minimatch@11.0.1:
-    dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.0
-      brace-expansion: 5.0.12
-
-  minimatch@11.0.5:
+  minimatch@11.0.9:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.12
@@ -10288,7 +10272,7 @@ snapshots:
     dependencies:
       whatwg-url: 5.0.0
 
-  node-forge@1.4.3: {}
+  node-forge@1.4.4: {}
 
   node-int64@0.4.0: {}
 
@@ -10612,7 +10596,7 @@ snapshots:
   react-devtools-core@6.1.5:
     dependencies:
       shell-quote: 1.12.0
-      ws: 7.5.13
+      ws: 7.5.14
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -10689,7 +10673,7 @@ snapshots:
       stacktrace-parser: 0.1.11
       tinyglobby: 0.2.17
       whatwg-fetch: 3.6.20
-      ws: 7.5.13
+      ws: 7.5.14
       yargs: 17.7.3
     optionalDependencies:
       '@react-native/jest-preset': 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1)
@@ -11103,7 +11087,7 @@ snapshots:
       ansi-escapes: 4.3.2
       supports-hyperlinks: 2.3.0
 
-  terser@5.51.2:
+  terser@5.51.4:
     dependencies:
       '@jridgewell/source-map': 0.3.11
       acorn: 8.18.0
@@ -11294,9 +11278,9 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@6.0.3)(zod@4.6.6)
-      isows: 1.0.7(ws@8.21.0)
+      isows: 1.0.7(ws@8.23.1)
       ox: 0.14.45(typescript@6.0.3)(zod@4.6.6)
-      ws: 8.21.0
+      ws: 8.23.1
     optionalDependencies:
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -11304,7 +11288,7 @@ snapshots:
       - utf-8-validate
       - zod
 
-  vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1):
+  vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -11314,10 +11298,10 @@ snapshots:
     optionalDependencies:
       '@types/node': 24.19.1
       fsevents: 2.3.3
-      terser: 5.51.2
+      terser: 5.51.4
       yaml: 2.9.1
 
-  vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1):
+  vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -11327,13 +11311,13 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.4
       fsevents: 2.3.3
-      terser: 5.51.2
+      terser: 5.51.4
       yaml: 2.9.1
 
-  vitest@5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1)):
+  vitest@5.0.5(@types/node@24.19.1)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))
+      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -11344,20 +11328,20 @@ snapshots:
       tinybench: 6.2.3
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1)
+      vite: 8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 24.19.1
-      '@vitest/browser-playwright': 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)
+      '@vitest/browser-playwright': 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@24.19.1)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       '@vitest/ui': 5.0.5(vitest@5.0.5)
       jsdom: 30.1.1(@noble/hashes@1.8.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1)):
+  vitest@5.0.5(@types/node@26.6.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@30.1.1(@noble/hashes@1.8.0))(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))
+      '@vitest/mocker': 5.0.5(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -11368,11 +11352,11 @@ snapshots:
       tinybench: 6.2.3
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1)
+      vite: 8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 26.6.4
-      '@vitest/browser-playwright': 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@26.6.4)(terser@5.51.2)(yaml@2.9.1))(vitest@5.0.5)
+      '@vitest/browser-playwright': 5.0.5(playwright@1.63.0)(vite@8.3.6(@types/node@26.6.4)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       '@vitest/ui': 5.0.5(vitest@5.0.5)
       jsdom: 30.1.1(@noble/hashes@1.8.0)
     transitivePeerDependencies:
@@ -11489,11 +11473,9 @@ snapshots:
       imurmurhash: 0.1.4
       signal-exit: 3.0.7
 
-  ws@7.5.13: {}
+  ws@7.5.14: {}
 
-  ws@8.21.0: {}
-
-  ws@8.22.0: {}
+  ws@8.23.1: {}
 
   xcode@3.0.1:
     dependencies:

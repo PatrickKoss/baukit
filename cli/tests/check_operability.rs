@@ -1,0 +1,342 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use anyhow::{Context, Result, ensure};
+
+const CLEAN_EXIT: i32 = 0;
+const FINDINGS_EXIT: i32 = 1;
+
+/// Runs `baukit check <rule>` and returns the exit code and the finding lines without the summary.
+fn check(root: &Path, rule: &str) -> Result<(i32, Vec<String>)> {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = Command::new(env!("CARGO_BIN_EXE_baukit"))
+        .args(["check", rule, "--root"])
+        .arg(root)
+        .output()?;
+    let code = status
+        .code()
+        .context("baukit check was killed by a signal")?;
+    let stdout = String::from_utf8(stdout)?;
+    ensure!(
+        code == CLEAN_EXIT || code == FINDINGS_EXIT,
+        "{stdout}{}",
+        String::from_utf8_lossy(&stderr)
+    );
+    let summary = format!("{rule}: ");
+    let findings = stdout
+        .lines()
+        .filter(|line| {
+            !line.starts_with(&format!("{summary}ok"))
+                && !line.ends_with(" finding")
+                && !line.ends_with(" findings")
+        })
+        .map(|line| line.trim_start_matches(&summary).to_owned())
+        .collect();
+    Ok((code, findings))
+}
+
+/// `path:line: rule-id` for each operability finding.
+fn located(findings: &[String]) -> Vec<String> {
+    findings
+        .iter()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, ": ");
+            let location = parts.next()?;
+            let id = parts.next()?;
+            Some(format!("{location}: {id}"))
+        })
+        .collect()
+}
+
+fn write(root: &Path, path: &str, content: &str) -> Result<()> {
+    let file = root.join(path);
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(file, content)?;
+    Ok(())
+}
+
+fn operability(files: &[(&str, &str)]) -> Result<(i32, Vec<String>)> {
+    let root = tempfile::tempdir()?;
+    for (path, content) in files {
+        write(root.path(), path, content)?;
+    }
+    let (code, findings) = check(root.path(), "operability")?;
+    Ok((code, located(&findings)))
+}
+
+#[test]
+fn ob_l1_flags_interpolated_log_messages_and_passes_fields() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "backend/src/log.rs",
+        r#"fn log(id: u64, e: Error) {
+    info!(%id, "item created");
+    error!(error = %e, "store failed");
+    info!("user {id}");
+    tracing::warn!("user {} left", id);
+}
+"#,
+    )])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/src/log.rs:4: ob-log-format",
+            "backend/src/log.rs:5: ob-log-format",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l2_requires_spans_on_adapter_methods_in_adapter_paths() -> Result<()> {
+    let adapter = r"impl ItemRepository for PgItems {
+    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+    #[tracing::instrument(skip_all, err)]
+    async fn list(&self) -> Result<Vec<Item>, RepositoryError> { load_all().await }
+}
+";
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-postgres/src/items.rs", adapter),
+        ("rust/crates/baukit-x/src/adapters/postgres/mod.rs", adapter),
+        ("backend/src/adapters.rs", adapter),
+        ("backend/crates/shop-api/src/items.rs", adapter),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-postgres/src/items.rs:2: ob-adapter-span",
+            "backend/src/adapters.rs:2: ob-adapter-span",
+            "rust/crates/baukit-x/src/adapters/postgres/mod.rs:2: ob-adapter-span",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l2_passes_instrumented_adapters_and_needs_err_only_for_results() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "backend/crates/shop-postgres/src/lib.rs",
+        r"impl ItemRepository for PgItems {
+    #[tracing::instrument(skip_all, err)]
+    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+    #[tracing::instrument(skip_all)]
+    async fn touch(&self) {}
+    fn name(&self) -> &str { NAME }
+}
+impl PgItems {
+    async fn connection(&self) -> Result<Conn, RepositoryError> { acquire().await }
+}
+",
+    )])?;
+    ensure!(code == CLEAN_EXIT, "{findings:?}");
+    Ok(())
+}
+
+#[test]
+fn ob_l3_requires_method_named_spans_on_public_service_methods() -> Result<()> {
+    let service = r#"impl<R: ItemRepository> ItemService<R> {
+    pub fn new(repository: R) -> Self { Self { repository } }
+    pub async fn list(&self) -> Result<Vec<Item>, ServiceError> { todo().await }
+    #[tracing::instrument(skip_all, err)]
+    pub async fn get(&self) -> Result<Item, ServiceError> { todo().await }
+    #[tracing::instrument(skip_all, err, name = "items.create")]
+    pub async fn create(&self) -> Result<Item, ServiceError> { todo().await }
+    async fn helper(&self) -> Result<(), ServiceError> { Ok(()) }
+}
+"#;
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-services/src/lib.rs", service),
+        ("rust/crates/baukit-x/src/services/link.rs", service),
+        ("backend/crates/shop-domain/src/lib.rs", service),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-services/src/lib.rs:3: ob-service-span",
+            "backend/crates/shop-services/src/lib.rs:7: ob-service-span",
+            "rust/crates/baukit-x/src/services/link.rs:3: ob-service-span",
+            "rust/crates/baukit-x/src/services/link.rs:7: ob-service-span",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l4_requires_the_callers_span_on_spawned_futures() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "backend/src/tasks.rs",
+        r#"fn start(set: &mut JoinSet<()>) {
+    tokio::spawn(async move { work().await });
+    set.spawn(work());
+    tokio::spawn(async move { work().await }.in_current_span());
+    set.spawn(work().instrument(tracing::info_span!("work")));
+    std::thread::spawn(move || block());
+}
+"#,
+    )])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/src/tasks.rs:2: ob-spawn-span",
+            "backend/src/tasks.rs:3: ob-spawn-span",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l5_flags_sleeping_loops_outside_baukit_crates() -> Result<()> {
+    let looping = r"async fn poll() {
+    loop {
+        refresh().await;
+        tokio::time::sleep(PERIOD).await;
+    }
+}
+async fn supervised() {
+    baukit_runtime::supervised_loop(LOOP, PERIOD, || async { refresh().await }).await;
+}
+";
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-bin/src/poll.rs", looping),
+        ("rust/crates/baukit-jobs/src/poll.rs", looping),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        ["backend/crates/shop-bin/src/poll.rs:2: ob-loop-heartbeat"]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l6_accepts_literal_constant_and_enum_label_values_only() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "backend/src/metrics.rs",
+        r#"fn record(outcome: Outcome, route: String) {
+    metrics::counter!("shop_orders_total", "outcome" => "paid").increment(1);
+    metrics::counter!("shop_orders_total", "outcome" => PAID).increment(1);
+    metrics::counter!("shop_orders_total", "outcome" => outcome.as_str()).increment(1);
+    metrics::counter!("shop_orders_total", "route" => route.clone()).increment(1);
+    metrics::counter!("shop_orders_total", "outcome" => format!("{outcome:?}")).increment(1);
+}
+"#,
+    )])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/src/metrics.rs:5: ob-metric-label",
+            "backend/src/metrics.rs:6: ob-metric-label",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l6_requires_product_metrics_in_the_allowlist() -> Result<()> {
+    let config = r#"[observability]
+sources = ["backend"]
+metrics = ["deploy/product-metrics.txt"]
+"#;
+    let source = r#"fn record() {
+    metrics::counter!("shop_orders_total").increment(1);
+    metrics::counter!("shop_refunds_total").increment(1);
+    metrics::counter!("http_requests_total").increment(1);
+}
+"#;
+    let (code, findings) = operability(&[
+        ("baukit-check.toml", config),
+        ("deploy/product-metrics.txt", "shop_orders_total\n"),
+        ("backend/src/metrics.rs", source),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(findings, ["backend/src/metrics.rs:3: ob-metric-allowlist"]);
+
+    let (code, findings) = operability(&[
+        ("baukit-check.toml", config),
+        (
+            "deploy/product-metrics.txt",
+            "shop_orders_total\nshop_refunds_total\n",
+        ),
+        ("backend/src/metrics.rs", source),
+    ])?;
+    ensure!(code == CLEAN_EXIT, "{findings:?}");
+    Ok(())
+}
+
+#[test]
+fn ob_l7_flags_sensitive_field_names_in_tracing_macros() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "backend/src/auth.rs",
+        r#"fn log(user_id: Uuid, token: &str, token_error: Error) {
+    info!(%user_id, "signed in");
+    error!(error = %token_error, "refresh failed");
+    info!(email = %address, "signed in");
+    debug!(%token, "refreshed");
+    warn!(?authorization, "header seen");
+}
+"#,
+    )])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/src/auth.rs:4: ob-log-secret-field",
+            "backend/src/auth.rs:5: ob-log-secret-field",
+            "backend/src/auth.rs:6: ob-log-secret-field",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn test_code_is_exempt() -> Result<()> {
+    let body = r#"fn log(id: u64) {
+    info!("user {id}");
+    tokio::spawn(work());
+}
+"#;
+    let (code, findings) = operability(&[
+        ("backend/tests/log.rs", body),
+        ("backend/src/tests.rs", body),
+        ("backend/src/tests_serving.rs", body),
+        (
+            "backend/src/lib.rs",
+            &format!("#[cfg(test)]\nmod tests {{\n{body}}}\n"),
+        ),
+    ])?;
+    ensure!(code == CLEAN_EXIT, "{findings:?}");
+    Ok(())
+}
+
+#[test]
+fn patterns_and_operability_report_their_own_rules_only() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write(
+        root.path(),
+        "backend/src/lib.rs",
+        "fn f(id: u64) { info!(\"user {id}\"); }\nfn g() -> Rc<RefCell<u8>> { todo() }\n",
+    )?;
+    let (_, patterns) = check(root.path(), "patterns")?;
+    assert_eq!(
+        located(&patterns),
+        ["backend/src/lib.rs:2: rust-rc-refcell"]
+    );
+    let (_, operability) = check(root.path(), "operability")?;
+    assert_eq!(
+        located(&operability),
+        ["backend/src/lib.rs:1: ob-log-format"]
+    );
+    Ok(())
+}

@@ -49,7 +49,7 @@ impl TraceCapture {
                     .fmt_fields(JsonFields::new())
                     .with_writer(logs.clone()),
             );
-        let guard = tracing::subscriber::set_default(subscriber);
+        let guard = crate::capture::capture_default(subscriber);
         Self {
             exporter,
             provider,

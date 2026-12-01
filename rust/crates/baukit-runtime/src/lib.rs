@@ -77,6 +77,7 @@
 mod budget;
 mod listeners;
 mod server;
+mod supervised_loop;
 
 pub use budget::{DEFAULT_FLUSH_RESERVE, DrainBudget, DrainBudgetError};
 pub use listeners::{
@@ -84,6 +85,7 @@ pub use listeners::{
     serve_listener_pair_with_options, serve_listener_pair_with_shutdown_order,
 };
 pub use server::{ServerOptions, ServerOptionsError, serve};
+pub use supervised_loop::{LoopSpec, LoopSpecError, supervised_loop};
 
 use std::{
     fmt,
@@ -101,6 +103,7 @@ use tokio::{
     time::{Instant, timeout},
 };
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 /// The Rust compiler version used to build this crate.
 ///
@@ -177,6 +180,21 @@ impl ServiceInfo {
     /// Returns the service's build metadata.
     pub const fn build(&self) -> &BuildInfo {
         &self.build
+    }
+
+    /// Logs the startup line: service, version, commit and the effective configuration.
+    ///
+    /// Call it once after telemetry is initialized. `effective_config` is logged through its
+    /// `Debug` output, so every secret in it must be a type whose `Debug` redacts it, such as
+    /// `baukit_config::Secret`.
+    pub fn log_startup(&self, effective_config: &impl fmt::Debug) {
+        tracing::info!(
+            service = self.name.as_str(),
+            version = self.build.version(),
+            commit = self.build.commit(),
+            config = ?effective_config,
+            "service starting",
+        );
     }
 
     /// Returns the identity accepted directly by `baukit-telemetry`.
@@ -424,7 +442,7 @@ impl ShutdownToken {
     #[must_use = "retain or join the signal listener so setup failures are observed"]
     pub fn spawn_signal_listener(&self) -> tokio::task::JoinHandle<io::Result<ShutdownSignal>> {
         let shutdown = self.clone();
-        tokio::spawn(async move { shutdown.shutdown_on_signal().await })
+        tokio::spawn(async move { shutdown.shutdown_on_signal().await }.in_current_span())
     }
 
     pub(crate) fn remaining(&self) -> Duration {
@@ -541,9 +559,12 @@ impl TaskSupervisor {
         let shutdown = self.shutdown.clone();
         let name = name.into();
         let factory = Arc::new(factory);
-        self.tasks.spawn(async move {
-            supervise_task(name, policy, factory, shutdown).await;
-        });
+        self.tasks.spawn(
+            async move {
+                supervise_task(name, policy, factory, shutdown).await;
+            }
+            .in_current_span(),
+        );
     }
 
     /// Waits for shutdown and joins all supervised tasks within its drain deadline.
@@ -597,7 +618,7 @@ async fn supervise_task<F, Fut>(
 {
     let mut restarts = 0_usize;
     loop {
-        let mut attempt = AbortOnDropTask(tokio::spawn(factory()));
+        let mut attempt = AbortOnDropTask(tokio::spawn(factory().in_current_span()));
         let outcome = tokio::select! {
             _ = shutdown.cancelled() => {
                 if let Err(error) = (&mut attempt.0).await
@@ -650,6 +671,8 @@ impl<T> Drop for AbortOnDropTask<T> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_lifecycle_log;
 #[cfg(test)]
 mod tests_serving;
 

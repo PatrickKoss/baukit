@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
+- Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.
+
+- Add `data_subject_requests_total{kind,outcome}` with a `data subject request` span and an intake log line. Every `PostgresDataSubjectStore::new` registers every pair at zero.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

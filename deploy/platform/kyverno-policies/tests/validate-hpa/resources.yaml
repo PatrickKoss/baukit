@@ -1,0 +1,145 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: scaled, namespace: shop}
+spec:
+  selector: {matchLabels: {app: scaled}}
+  template:
+    metadata: {labels: {app: scaled}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: unscaled, namespace: shop}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: unscaled}}
+  template:
+    metadata: {labels: {app: unscaled}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: pinned-replicas, namespace: shop}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: pinned-replicas}}
+  template:
+    metadata: {labels: {app: pinned-replicas}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+# In the cluster: Flux applied spec.replicas, so a reconcile would reset the HPA.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: applied-by-flux
+  namespace: shop
+  managedFields:
+    - manager: kustomize-controller
+      operation: Apply
+      apiVersion: apps/v1
+      fieldsType: FieldsV1
+      fieldsV1:
+        f:spec:
+          f:replicas: {}
+          f:selector: {}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: applied-by-flux}}
+  template:
+    metadata: {labels: {app: applied-by-flux}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+# In the cluster: a create through Update (Helm, kubectl create) owns the replicas the API server
+# defaulted, which is not a pinned count.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: created-by-helm
+  namespace: shop
+  managedFields:
+    - manager: helm-controller
+      operation: Update
+      apiVersion: apps/v1
+      fieldsType: FieldsV1
+      fieldsV1:
+        f:spec:
+          f:replicas: {}
+          f:selector: {}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: created-by-helm}}
+  template:
+    metadata: {labels: {app: created-by-helm}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+# In the cluster: replicas was defaulted, and only the HPA sets it through the scale subresource.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scaled-by-hpa
+  namespace: shop
+  managedFields:
+    - manager: kustomize-controller
+      operation: Apply
+      apiVersion: apps/v1
+      fieldsType: FieldsV1
+      fieldsV1:
+        f:spec:
+          f:selector: {}
+    - manager: kube-controller-manager
+      operation: Update
+      apiVersion: apps/v1
+      subresource: scale
+      fieldsType: FieldsV1
+      fieldsV1:
+        f:spec:
+          f:replicas: {}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: scaled-by-hpa}}
+  template:
+    metadata: {labels: {app: scaled-by-hpa}}
+    spec:
+      containers:
+        - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: single-minimum, namespace: shop}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: scaled}
+  minReplicas: 1
+  maxReplicas: 1
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: default-minimum, namespace: shop}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: scaled}
+  maxReplicas: 3
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: zero-minimum, namespace: shop}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: scaled}
+  minReplicas: 0
+  maxReplicas: 3
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: inverted, namespace: shop}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: scaled}
+  minReplicas: 3
+  maxReplicas: 2

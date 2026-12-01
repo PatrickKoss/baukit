@@ -59,6 +59,7 @@ impl CredentialCipher {
     /// version, a duplicate version, invalid base64, or a key that is not 32 bytes or that
     /// AES-256-GCM rejects.
     pub fn parse(value: &str) -> Result<Self, CredentialVaultError> {
+        crate::metrics::describe();
         let mut keys = BTreeMap::new();
         for entry in value
             .split(',')
@@ -116,28 +117,31 @@ impl CredentialCipher {
     /// [`CredentialVaultError::InvalidConfiguration`] when `secrets` is empty, the active key
     /// version is missing from the ring, the system RNG fails to produce a nonce, or sealing a
     /// field fails.
+    #[tracing::instrument(name = "credential_vault encrypt", skip_all, err(level = "debug"))]
     pub fn encrypt(
         &self,
         scope_id: Uuid,
         secrets: &CredentialSecrets,
     ) -> Result<EncryptedCredentials, CredentialVaultError> {
-        if secrets.is_empty() {
-            return Err(CredentialVaultError::InvalidConfiguration);
-        }
-        let key = self
-            .keys
-            .get(&self.active_version)
-            .ok_or(CredentialVaultError::InvalidConfiguration)?;
-        let mut fields = BTreeMap::new();
-        for (name, plaintext) in secrets.iter() {
-            let aad = associated_data(scope_id, self.active_version, name);
-            let field = self.seal_field(key, &aad, plaintext)?;
-            fields.insert(name.to_owned(), field);
-        }
-        Ok(EncryptedCredentials {
-            scope_id,
-            fields,
-            key_version: self.active_version,
+        crate::metrics::observe(crate::metrics::Operation::Encrypt, || {
+            if secrets.is_empty() {
+                return Err(CredentialVaultError::InvalidConfiguration);
+            }
+            let key = self
+                .keys
+                .get(&self.active_version)
+                .ok_or(CredentialVaultError::InvalidConfiguration)?;
+            let mut fields = BTreeMap::new();
+            for (name, plaintext) in secrets.iter() {
+                let aad = associated_data(scope_id, self.active_version, name);
+                let field = self.seal_field(key, &aad, plaintext)?;
+                fields.insert(name.to_owned(), field);
+            }
+            Ok(EncryptedCredentials {
+                scope_id,
+                fields,
+                key_version: self.active_version,
+            })
         })
     }
 
@@ -157,26 +161,29 @@ impl CredentialCipher {
     /// [`CredentialVaultError::DecryptionFailed`] when the payload has no fields, names an
     /// unknown key version, or a field has a nonce that is not 12 bytes, fails to authenticate,
     /// decrypts to an empty value, or is rejected by [`CredentialSecrets::insert`].
+    #[tracing::instrument(name = "credential_vault decrypt", skip_all, err(level = "debug"))]
     pub fn decrypt(
         &self,
         encrypted: &EncryptedCredentials,
     ) -> Result<CredentialSecrets, CredentialVaultError> {
-        if encrypted.fields.is_empty() {
-            return Err(CredentialVaultError::DecryptionFailed);
-        }
-        let key = self
-            .keys
-            .get(&encrypted.key_version)
-            .ok_or(CredentialVaultError::DecryptionFailed)?;
-        let mut secrets = CredentialSecrets::new();
-        for (name, field) in &encrypted.fields {
-            let aad = associated_data(encrypted.scope_id, encrypted.key_version, name);
-            let plaintext = open_field(key, &aad, field)?;
-            secrets
-                .insert(name.clone(), plaintext)
-                .map_err(|_| CredentialVaultError::DecryptionFailed)?;
-        }
-        Ok(secrets)
+        crate::metrics::observe(crate::metrics::Operation::Decrypt, || {
+            if encrypted.fields.is_empty() {
+                return Err(CredentialVaultError::DecryptionFailed);
+            }
+            let key = self
+                .keys
+                .get(&encrypted.key_version)
+                .ok_or(CredentialVaultError::DecryptionFailed)?;
+            let mut secrets = CredentialSecrets::new();
+            for (name, field) in &encrypted.fields {
+                let aad = associated_data(encrypted.scope_id, encrypted.key_version, name);
+                let plaintext = open_field(key, &aad, field)?;
+                secrets
+                    .insert(name.clone(), plaintext)
+                    .map_err(|_| CredentialVaultError::DecryptionFailed)?;
+            }
+            Ok(secrets)
+        })
     }
 
     pub(crate) fn active_key(&self) -> Result<&KeyMaterial, CredentialVaultError> {

@@ -4,6 +4,8 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

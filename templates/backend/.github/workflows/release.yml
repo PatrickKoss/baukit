@@ -1,6 +1,6 @@
 name: Release
 
-# Pushes the backend images for main, signs them by digest, attests their SBOM and VEX and pins them in deploy/gitops/testing.
+# Pushes the backend images for main, signs them by digest, attests their SBOM, VEX and SLSA provenance and pins them in deploy/gitops/testing.
 # The pin commit only touches deploy/gitops, so it does not start another release.
 on:
   push:

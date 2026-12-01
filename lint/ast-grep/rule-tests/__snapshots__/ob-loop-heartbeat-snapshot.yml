@@ -1,0 +1,34 @@
+id: ob-loop-heartbeat
+snapshots:
+  "async fn f() { let mut ticks = interval(d); loop { ticks.tick().await; poll().await; } }\n":
+    labels:
+    - source: loop { ticks.tick().await; poll().await; }
+      style: primary
+      start: 44
+      end: 86
+  "async fn f() { loop { loop { sleep(d).await; } } }\n":
+    labels:
+    - source: loop { loop { sleep(d).await; } }
+      style: primary
+      start: 15
+      end: 48
+  "async fn f() { loop { poll().await; tokio::time::sleep(d).await; } }\n":
+    labels:
+    - source: loop { poll().await; tokio::time::sleep(d).await; }
+      style: primary
+      start: 15
+      end: 66
+  "async fn f() { loop { tokio::select! { _ = interval.tick() => poll().await, _ = stop.cancelled() => break } } }\n":
+    labels:
+    - source: >-
+        loop { tokio::select! { _ = interval.tick() => poll().await, _ =
+        stop.cancelled() => break } }
+      style: primary
+      start: 15
+      end: 109
+  "async fn f() { while running() { sleep(d).await; } }\n":
+    labels:
+    - source: while running() { sleep(d).await; }
+      style: primary
+      start: 15
+      end: 50

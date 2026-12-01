@@ -4,6 +4,12 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
+- The request middleware writes one `request completed` access line per request with the method, the
+  `route` template, the status and `duration_seconds`. It runs inside the request span, so the JSON
+  line also carries `request_id`, `trace_id` and `span_id`.
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

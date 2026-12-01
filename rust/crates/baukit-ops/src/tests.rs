@@ -295,3 +295,36 @@ fn readiness_error_is_utf8_safe_and_bounded() {
     assert!(error.message().is_char_boundary(error.message().len()));
     assert!(!error.message().chars().any(char::is_control));
 }
+
+#[tokio::test]
+async fn readyz_sets_one_status_gauge_per_check() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _guard = baukit_telemetry::metrics::set_default_local_recorder(&recorder);
+    let readiness = ReadinessRegistry::new();
+    readiness
+        .register_fn_default("database", || async {
+            Err(ReadinessError::new("password=hunter2 rejected"))
+        })
+        .expect("unique gating check");
+    readiness
+        .register_fn_default("cache", || async { Ok(()) })
+        .expect("unique gating check");
+
+    let response = get(app(readiness, TrafficGate::new()), "/readyz").await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let rendered = handle.render();
+    assert!(
+        rendered.contains("# TYPE readiness_check_status gauge"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("readiness_check_status{check=\"database\"} 0"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("readiness_check_status{check=\"cache\"} 1"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("hunter2"), "{rendered}");
+}

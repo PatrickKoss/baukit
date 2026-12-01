@@ -307,6 +307,55 @@ impl<'a> Check<'a> {
     }
 }
 
+/// A product metric that `sources` emit but no `metrics` list names.
+pub(super) struct UnlistedMetric {
+    pub name: String,
+    pub path: String,
+    pub line: usize,
+}
+
+/// Metrics outside Baukit's catalog that the configured `sources` emit and the `metrics` lists
+/// leave out. Missing sources and lists are skipped here; the `observability` rule reports them.
+pub(super) fn unlisted_metrics(
+    root: &Path,
+    config: &ObservabilityConfig,
+) -> Result<Vec<UnlistedMetric>> {
+    let scanner = MetricScanner::new()?;
+    let mut emitted = BTreeMap::new();
+    for entry in &config.sources {
+        let directory = root.join(entry);
+        if !directory.is_dir() {
+            continue;
+        }
+        for file in walk::files(&directory, |path| has_extension(path, SOURCE_EXTENSIONS))? {
+            let display = relative(root, &file);
+            if is_test_file(&display) {
+                continue;
+            }
+            if let Some(text) = walk::read_text(&file)? {
+                scanner.scan(&display, &text, &mut emitted);
+            }
+        }
+    }
+    let mut listed = BTreeSet::new();
+    for entry in &config.metrics {
+        let path = root.join(entry);
+        if path.is_file() {
+            listed.extend(parse_metric_list(&read(&path)?).names);
+        }
+    }
+    Ok(emitted
+        .into_iter()
+        .filter(|(name, _)| !promql::CATALOG_METRICS.contains(&name.as_str()))
+        .filter(|(name, _)| !listed.contains(name))
+        .map(|(name, metric)| UnlistedMetric {
+            name,
+            path: metric.path,
+            line: metric.line,
+        })
+        .collect())
+}
+
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())

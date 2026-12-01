@@ -40,6 +40,68 @@ pub enum Commands {
     },
     /// Enforce the shared baukit rules; exits 1 on findings, 2 on usage or config errors.
     Check(CheckCommand),
+    /// Run the Kyverno policies offline over the product's deploy renders.
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
+    },
+    /// Work with the control catalog in compliance/controls.toml.
+    Compliance {
+        #[command(subcommand)]
+        command: ComplianceCommand,
+    },
+    /// Work with the TLA+ models in models/.
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ModelsCommand {
+    /// Merge the trace files of every process, split them per model and entity, and check each part
+    /// with models/trace-check.sh; exits 1 on the first rejected file.
+    Trace {
+        /// Directory the processes wrote their NDJSON trace files into (BAUKIT_TRACE_DIR).
+        #[arg(long)]
+        collect: PathBuf,
+        /// The models/ directory with the trace specs and trace-check.sh.
+        #[arg(long, default_value = "models")]
+        models: PathBuf,
+        /// Where the split files go; emptied first. Default: `<collect>.split` next to it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PolicyCommand {
+    /// Render baukit-app with deploy/values.yaml and each deploy/gitops overlay, then run the
+    /// cluster policies and the bundle checks; exits 1 on findings, 2 on setup errors.
+    Check(PolicyCheckCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct PolicyCheckCommand {
+    /// Product root.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
+    /// Baukit checkout whose deploy/chart/baukit-app renders the product. Default: `$BAUKIT_ROOT`.
+    #[arg(long)]
+    pub baukit_root: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ComplianceCommand {
+    /// Render compliance/oscal/component-definition.json (OSCAL 1.1.3) from the catalog.
+    Oscal {
+        /// Repository root that holds compliance/controls.toml.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Fail if the committed file differs from the render.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Debug, Args)]

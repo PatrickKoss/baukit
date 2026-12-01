@@ -4,6 +4,10 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-01
+
+- `TraceSink::emit_with_seq` writes a caller-supplied `seq`, and `TraceSink::send_clock` ticks the Lamport clock for a message. `trace_event!` takes `seq: expr`. `tracestate_with_clock` and `tracestate_clock` carry the clock as the `baukit=lc:<n>` tracestate entry. After the first shared `seq`, `NdjsonFileSink` writes local events with the last shared `seq`.
+
 ## [0.35.1] - 2026-12-01
 
 - The consumer recipe takes `baukit-trace` from the workspace, so `cargo package --workspace`

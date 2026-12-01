@@ -1,6 +1,7 @@
 //! PostgreSQL pool metrics behind the `sqlx-postgres` feature.
 
 use std::{fmt, future::Future, time::Duration};
+use tracing::Instrument as _;
 
 use baukit_telemetry::metrics;
 use sqlx::{PgPool, Postgres, Transaction, pool::PoolConnection};
@@ -80,13 +81,16 @@ pub fn spawn_pool_metrics_sampler(
 
     initialize_pool_metrics();
     sample_pool(&pool);
-    let task = tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        loop {
-            ticker.tick().await;
-            sample_pool(&pool);
+    let task = tokio::spawn(
+        async move {
+            let mut ticker = tokio::time::interval(interval);
+            loop {
+                ticker.tick().await;
+                sample_pool(&pool);
+            }
         }
-    });
+        .in_current_span(),
+    );
     Ok(PoolMetricsSampler { task: Some(task) })
 }
 
@@ -152,7 +156,7 @@ fn initialize_pool_metrics() {
     );
     metrics::describe_counter!(ACQUIRE_TIMEOUTS, "Timed-out SQLx pool acquisitions");
     let _acquire_duration = metrics::histogram!(ACQUIRE_DURATION);
-    metrics::counter!(ACQUIRE_TIMEOUTS).absolute(0);
+    metrics::counter!(ACQUIRE_TIMEOUTS).increment(0);
 }
 
 #[cfg(test)]

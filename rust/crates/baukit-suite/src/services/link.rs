@@ -17,6 +17,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     /// # Errors
     ///
     /// `Store` when listing the owner's links fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn peers(&self, owner: Uuid) -> Result<Vec<SuitePeerView>, SuiteServiceError> {
         let links = self.context.store.list_links(owner).await?;
         Ok(self
@@ -50,6 +51,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     /// for a disallowed return URL, `Protocol(PayloadInvalid)` for an empty, oversized or control-char
     /// state nonce, `Cipher` when the PKCE verifier does not encrypt, `PayloadInvalid` for an
     /// unparsable peer web URL, and `Store` when persisting the request fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn start(
         &self,
         user: SuiteUser,
@@ -113,6 +115,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `Store` when the request lookup fails and `Protocol(CodeInvalid)` when no live request matches
     /// the callback state.
+    #[tracing::instrument(skip_all, err)]
     pub async fn callback(
         &self,
         input: LinkCallbackQuery,
@@ -136,6 +139,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     /// inactive peer, `Cipher` when a secret does not encrypt or decrypt, `PayloadInvalid` when the
     /// link secret is not 32 bytes, `PeerUnreachable` when the peer exchange fails or answers with an
     /// invalid response, and `Store` when persistence, replay or the identity lookup fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn complete(
         &self,
         user: SuiteUser,
@@ -328,6 +332,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `Store` when listing links fails and `Protocol(PeerUnknown)` when the client is not an active
     /// peer.
+    #[tracing::instrument(skip_all, err)]
     pub async fn preview(
         &self,
         user: SuiteUser,
@@ -355,6 +360,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `Protocol(Disabled | PeerUnknown)` for an inactive client, `PayloadInvalid` for a malformed
     /// state, code challenge or peer URL, and `Store` when persisting the code fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn authorize(
         &self,
         user: SuiteUser,
@@ -426,6 +432,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     /// `PayloadInvalid` for an oversized client id or invalid request, `Protocol` for an inactive
     /// peer, an invalid code or mismatched accounts, `RateLimited` or `RateLimiter` after repeated
     /// failures for the peer, `Cipher` when the secret does not encrypt, and `Store` when persistence fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn exchange(
         &self,
         input: ExchangeRequest,
@@ -606,12 +613,14 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     /// # Errors
     ///
     /// `Store` when listing the owner's links fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn list(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteServiceError> {
         Ok(self.context.store.list_links(owner).await?)
     }
     /// # Errors
     ///
     /// `Store(NotFound)` when the owner has no such link and `Store` when the lookup fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn get(&self, owner: Uuid, id: Uuid) -> Result<SuiteLink, SuiteServiceError> {
         Ok(self
             .context
@@ -624,6 +633,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `PayloadInvalid` when `mode` is not one of this app's reward modes and `Store` when the link is
     /// missing for the owner or the update fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn update(
         &self,
         owner: Uuid,
@@ -645,6 +655,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `Store(NotFound)` or `Protocol(NotFound)` when the owner has no such link, and `Store` when
     /// revoking the link or enqueueing the peer revoke fails. An already revoked link returns `Ok`.
+    #[tracing::instrument(skip_all, err)]
     pub async fn disconnect(
         &self,
         owner: Uuid,
@@ -677,6 +688,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
     ///
     /// `Store(NotFound)` when the owner has no re-enableable link with that id and `Store` when the
     /// update fails.
+    #[tracing::instrument(skip_all, err)]
     pub async fn reenable(
         &self,
         owner: Uuid,

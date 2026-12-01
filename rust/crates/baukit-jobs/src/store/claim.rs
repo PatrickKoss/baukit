@@ -2,21 +2,30 @@ use std::num::NonZeroU32;
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, Row as _};
+use sqlx::{PgConnection, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{ClaimedJob, StoreError};
 
+use super::trace::{TraceSeq, trace_seq_column};
+
 use super::row_to_job;
+use super::trace::lease_state_columns;
 
 /// Candidates whose key turned out to be full or locked by a concurrent claim
 /// before the claim gives up and reports an empty queue for this poll.
 const MAX_KEY_PROBES: usize = 4;
 const KEY_LOCK_NAMESPACE: &str = "baukit-jobs:concurrency:";
 
-const RECLAIM_CANCELLED_SQL: &str = "UPDATE job_outbox SET status = 'cancelled', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, updated_at = $1 WHERE status = 'running' AND locked_until <= $1 AND cancel_requested_at IS NOT NULL";
+const RECLAIM_CANCELLED_SQL: &str = concat!(
+    "UPDATE job_outbox SET status = 'cancelled', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, updated_at = $1 WHERE status = 'running' AND locked_until <= $1 AND cancel_requested_at IS NOT NULL RETURNING ",
+    lease_state_columns!()
+);
 
-const FAIL_EXPIRED_FINAL_SQL: &str = "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'worker lease expired after final attempt'), failure_reason = 'attempts_exhausted', updated_at = $1 WHERE status = 'running' AND locked_until <= $1 AND attempts >= max_attempts";
+const FAIL_EXPIRED_FINAL_SQL: &str = concat!(
+    "UPDATE job_outbox SET status = 'failed', locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = COALESCE(last_error, 'worker lease expired after final attempt'), failure_reason = 'attempts_exhausted', updated_at = $1 WHERE status = 'running' AND locked_until <= $1 AND attempts >= max_attempts RETURNING ",
+    lease_state_columns!()
+);
 
 /// Oldest claimable row of the handler's types. With a key limit (`$2`), rows
 /// whose key already holds that many live leases are skipped.
@@ -26,7 +35,10 @@ const LIVE_LEASES_FOR_KEY_SQL: &str = "SELECT count(*) FROM job_outbox WHERE con
 
 const TRY_KEY_LOCK_SQL: &str = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))";
 
-const TAKE_SQL: &str = "UPDATE job_outbox AS job SET status = 'running', pending_dedupe_key = NULL, attempts = job.attempts + 1, locked_by = $2, locked_until = $3, last_error = NULL, failure_reason = NULL, updated_at = $1 WHERE job.id = $4 RETURNING job.id, job.job_type, job.payload, job.status, job.attempts, job.max_attempts, job.run_after, job.locked_by, job.locked_until, job.idempotency_key, job.dedupe_key, job.pending_dedupe_key, job.last_error, job.failure_reason, job.cancel_requested_at, job.deferrals, job.concurrency_key, job.trace_context, job.created_at, job.updated_at";
+const TAKE_SQL: &str = concat!(
+    "UPDATE job_outbox AS job SET status = 'running', pending_dedupe_key = NULL, attempts = job.attempts + 1, locked_by = $2, locked_until = $3, last_error = NULL, failure_reason = NULL, updated_at = $1 WHERE job.id = $4 RETURNING job.id, job.job_type, job.payload, job.status, job.attempts, job.max_attempts, job.run_after, job.locked_by, job.locked_until, job.idempotency_key, job.dedupe_key, job.pending_dedupe_key, job.last_error, job.failure_reason, job.cancel_requested_at, job.deferrals, job.concurrency_key, job.trace_context, job.created_at, job.updated_at",
+    trace_seq_column!()
+);
 
 pub(super) struct ClaimRequest<'a> {
     pub(super) worker_id: &'a str,
@@ -36,18 +48,35 @@ pub(super) struct ClaimRequest<'a> {
     pub(super) max_per_key: Option<NonZeroU32>,
 }
 
+/// What one claim changed: the rows the expiry sweeps finished, then the claimed job.
+pub(super) struct ClaimOutcome {
+    pub(super) swept: Vec<PgRow>,
+    pub(super) claimed: Option<(ClaimedJob, TraceSeq)>,
+}
+
 /// Runs the claim inside the caller's transaction. Rows locked while probing
 /// stay locked until it commits.
 pub(super) async fn claim_on(
     connection: &mut PgConnection,
     request: &ClaimRequest<'_>,
-) -> Result<Option<ClaimedJob>, StoreError> {
+) -> Result<ClaimOutcome, StoreError> {
+    let mut swept = Vec::new();
     for sql in [RECLAIM_CANCELLED_SQL, FAIL_EXPIRED_FINAL_SQL] {
-        sqlx::query(sql)
-            .bind(request.now.to_sqlx())
-            .execute(&mut *connection)
-            .await?;
+        swept.extend(
+            sqlx::query(sql)
+                .bind(request.now.to_sqlx())
+                .fetch_all(&mut *connection)
+                .await?,
+        );
     }
+    let claimed = take_first_admitted(connection, request).await?;
+    Ok(ClaimOutcome { swept, claimed })
+}
+
+async fn take_first_admitted(
+    connection: &mut PgConnection,
+    request: &ClaimRequest<'_>,
+) -> Result<Option<(ClaimedJob, TraceSeq)>, StoreError> {
     let limit = request.max_per_key.map(limit_param).transpose()?;
     let mut skipped: Vec<Uuid> = Vec::new();
     while skipped.len() < MAX_KEY_PROBES {
@@ -116,7 +145,7 @@ async fn take(
     connection: &mut PgConnection,
     request: &ClaimRequest<'_>,
     id: Uuid,
-) -> Result<ClaimedJob, StoreError> {
+) -> Result<(ClaimedJob, TraceSeq), StoreError> {
     let row = sqlx::query(TAKE_SQL)
         .bind(request.now.to_sqlx())
         .bind(request.worker_id)
@@ -124,5 +153,5 @@ async fn take(
         .bind(id)
         .fetch_one(connection)
         .await?;
-    row_to_job(&row)
+    Ok((row_to_job(&row)?, TraceSeq::of(&row)?))
 }

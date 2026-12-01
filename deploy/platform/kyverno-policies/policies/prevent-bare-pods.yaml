@@ -1,0 +1,36 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: prevent-bare-pods
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: No bare pods in tenants
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A pod without a controller is not rescheduled when its node drains or fails. Tenant pods
+      have an owner with controller true, such as a ReplicaSet, StatefulSet, Job or CNPG Cluster.
+spec:
+  validationActions:
+    - Deny
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  validations:
+    - expression: >-
+        object.metadata.?ownerReferences.orValue([]).exists(o, o.?controller.orValue(false))
+      messageExpression: >-
+        "Pod " + object.metadata.name + " has no controller. Run it from a Deployment, " +
+        "StatefulSet or Job."

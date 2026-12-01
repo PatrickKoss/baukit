@@ -3,4 +3,10 @@
 # 14: emulator-slots lets the optional emulator-slots device plugin mount the kubelet socket
 #     directory and /dev/kvm and run as root.
 # 15: netpol-ipset-check runs ipset save as root with NET_ADMIN in the host network.
-policy_exceptions = 15
+# 16: cnpg-tenant-jobs exempts CNPG Jobs from validate-jobs; CNPG 1.30.2 has no Cluster field for
+#     a Job's ttlSecondsAfterFinished or backoffLimit.
+# 17: cnpg-barman-plugin-volume exempts the barman-cloud plugin's "plugins" emptyDir from
+#     require-emptydir-sizelimit; plugin 0.16.0 has no sizeLimit setting for it.
+# 18: cnpg-tenant-roles lets the CNPG operator and plugin-barman-cloud create each Cluster's Role,
+#     which reads that Cluster's Secrets by resourceNames (CNPG roles.go, plugin specs/role.go).
+policy_exceptions = 18

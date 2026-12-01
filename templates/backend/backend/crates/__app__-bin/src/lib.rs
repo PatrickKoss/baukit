@@ -7,7 +7,7 @@ use std::{
 use axum::Router;
 use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, ValidationError{% endif %}, ValidationErrors};
 {% if context.auth_enabled %}use baukit_erasure::IdentityAccountDeleter;
-{% endif %}{% if context.worker %}use baukit_jobs::{JobHandler, WorkerConfig, WorkerRunner};
+{% endif %}{% if context.worker %}use baukit_jobs::{JobHandler, JobTrace, StoreError, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
@@ -204,6 +204,9 @@ pub struct WorkerProductConfig {
     pub admin_token: Option<baukit_config::Secret<String>>,
     pub job_timeout_seconds: u64,
     pub poll_interval_milliseconds: u64,
+    /// Fixed worker id. Unset, the runner picks `worker-<uuid>`. A trace run
+    /// names its replicas `w1` and `w2`, the ids the JobLease model uses.
+    pub worker_id: Option<String>,
 }
 
 impl Default for WorkerProductConfig {
@@ -213,6 +216,7 @@ impl Default for WorkerProductConfig {
             admin_token: None,
             job_timeout_seconds: 10 * 60,
             poll_interval_milliseconds: 250,
+            worker_id: None,
         }
     }
 }
@@ -220,12 +224,36 @@ impl Default for WorkerProductConfig {
 impl WorkerProductConfig {
     /// Runner settings from this section, with `WorkerConfig` defaults for the rest.
     pub fn worker_config(&self) -> WorkerConfig {
+        let defaults = WorkerConfig::default();
         WorkerConfig {
+            worker_id: self.worker_id.clone().unwrap_or(defaults.worker_id.clone()),
             concurrency: self.concurrency,
             poll_interval: Duration::from_millis(self.poll_interval_milliseconds),
             job_timeout: Duration::from_secs(self.job_timeout_seconds),
-            ..WorkerConfig::default()
+            ..defaults
         }
+    }
+}
+
+/// The JobLease trace of this process, written as `<role>-<HOSTNAME>` so
+/// replicas that share `BAUKIT_TRACE_DIR` keep separate files. It writes
+/// nothing unless the binary was built with `BAUKIT_TRACE_VALIDATION=1` and
+/// `BAUKIT_TRACE_DIR` is set.
+///
+/// # Errors
+///
+/// [`StoreError::InvalidInput`] when `role` has characters a trace file name
+/// does not allow.
+pub fn job_trace(role: &str) -> Result<JobTrace, StoreError> {
+    let host: String = std::env::var("HOSTNAME")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if host.is_empty() {
+        JobTrace::from_env(role)
+    } else {
+        JobTrace::from_env(&format!("{role}-{host}"))
     }
 }
 

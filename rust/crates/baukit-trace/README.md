@@ -17,15 +17,22 @@ calls expand to nothing.
 | `TraceRecord` | One step: model, node, event, `args`, `state` and an optional vector clock. |
 | `TraceValue`, `TraceMap` | Strings, `i64`, booleans, lists and maps. There is no null or float variant. |
 | `encode_line` | Encodes one schema v1 line from `seq`, `clock` and a record. |
-| `TraceSink` | The port: `emit`, `observe_clock` and `finish`. |
+| `TraceSink` | The port: `emit`, `emit_with_seq`, `send_clock`, `observe_clock` and `finish`. |
 | `NdjsonFileSink` | Writes `<dir>/<model>/<test>-<seed>.ndjson`, one file per model, each with its own `seq`. |
 | `NoopTraceSink` | Drops every event. |
 | `SelectedTraceSink` | `from_env` picks the file sink when `BAUKIT_TRACE_DIR` is set, else the no-op sink. |
 | `LamportClock`, `SeqCounter` | The clock the sink stamps on every line and the per-file counter. |
+| `tracestate_with_clock`, `tracestate_clock` | Write and read the clock as the `baukit=lc:<n>` W3C tracestate entry. |
 
 `emit` never returns an error, so instrumented code needs no error path. The sink keeps the first
 failure (an invalid key, a bad model name, an I/O error), drops later events, and `finish` returns
 it. Call `finish` at the end of every traced test, or a truncated trace reaches TLC.
+
+`emit_with_seq` writes the `seq` the caller hands it, such as a database sequence value, so files
+from several processes merge into one order. After the first such line, plain `emit` repeats the last
+shared `seq`, and the line sorts after it by `clock`. `send_clock` ticks the clock before a message
+leaves the process; the receiver passes the value to `observe_clock`, which moves its clock to the
+larger of the two plus one.
 
 A test names its run explicitly with `TraceRun::new(test, seed)`. The name may use ASCII letters,
 digits, `_` and `-`. Nothing is inferred from thread names.

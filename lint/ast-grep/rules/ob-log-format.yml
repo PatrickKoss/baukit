@@ -1,0 +1,35 @@
+id: ob-log-format
+language: rust
+severity: error
+message: "Log message with an interpolated value. Keep the message constant and pass values as fields: info!(item_id = %id, \"item created\")."
+note: "OB-L1. Loki queries and the redaction pass work on fields. A value formatted into the message escapes both, and every distinct value makes a new message that nobody can group or alert on."
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  any:
+    - kind: string_literal
+    - kind: raw_string_literal
+  regex: '(^|[^{])\{[^{}]*\}'
+  inside:
+    kind: token_tree
+    inside:
+      kind: macro_invocation
+      regex: '^(::)?(tracing::)?(trace|debug|info|warn|error|event)!'
+  not:
+    any:
+      - follows:
+          regex: '^[=:]$'
+      - inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'

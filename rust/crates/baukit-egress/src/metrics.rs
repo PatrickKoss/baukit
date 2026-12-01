@@ -1,8 +1,9 @@
-use std::{borrow::Cow, time::Duration};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use baukit_http::RetryClass;
 use baukit_resilience::BreakerState;
+use baukit_telemetry::MetricLabel;
 
 use crate::EgressError;
 
@@ -17,7 +18,8 @@ pub const EGRESS_CIRCUIT_TRANSITIONS_TOTAL: &str = "egress_circuit_transitions_t
 
 const NO_STATUS: &str = "none";
 
-pub(crate) type Destination = Cow<'static, str>;
+/// The name of one client's destination, fixed when the client is built.
+pub(crate) type Destination = MetricLabel;
 
 /// Registers both request families at zero so a scrape lists them before the first call.
 ///
@@ -30,47 +32,50 @@ pub(crate) fn register_request_families(destination: &Destination) {
         EGRESS_REQUEST_DURATION_SECONDS,
         "Time to the outbound response headers in seconds"
     );
-    metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.clone()).absolute(0);
-    let _registered =
-        metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.clone());
+    metrics::counter!(EGRESS_REQUESTS_TOTAL, "destination" => destination.as_label()).increment(0);
+    let _registered = metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.as_label());
 }
 
 pub(crate) fn record_request(destination: &Destination, result: Result<StatusCode, &EgressError>) {
     let (status, outcome) = match result {
-        Ok(status) => (status_label(Some(status)), "success"),
-        Err(error) => (status_label(error_status(error)), outcome_label(error)),
+        Ok(status) => (status_label(Some(status)), MetricLabel::fixed("success")),
+        Err(error) => (
+            status_label(error_status(error)),
+            MetricLabel::fixed(outcome_label(error)),
+        ),
     };
     metrics::counter!(
         EGRESS_REQUESTS_TOTAL,
-        "destination" => destination.clone(),
-        "status" => status,
-        "outcome" => outcome
+        "destination" => destination.as_label(),
+        "status" => status.as_label(),
+        "outcome" => outcome.as_label()
     )
     .increment(1);
 }
 
 pub(crate) fn record_duration(destination: &Destination, elapsed: Duration) {
-    metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.clone())
+    metrics::histogram!(EGRESS_REQUEST_DURATION_SECONDS, "destination" => destination.as_label())
         .record(elapsed.as_secs_f64());
 }
 
 pub(crate) fn record_transition(destination: &Destination, to: BreakerState) {
     metrics::counter!(
         EGRESS_CIRCUIT_TRANSITIONS_TOTAL,
-        "destination" => destination.clone(),
+        "destination" => destination.as_label(),
         "to" => to.as_str()
     )
     .increment(1);
 }
 
 pub(crate) fn record_state(destination: &Destination, worst: BreakerState) {
-    metrics::gauge!(EGRESS_CIRCUIT_STATE, "destination" => destination.clone())
+    metrics::gauge!(EGRESS_CIRCUIT_STATE, "destination" => destination.as_label())
         .set(f64::from(worst.gauge_value()));
 }
 
-fn status_label(status: Option<StatusCode>) -> Cow<'static, str> {
-    status.map_or(Cow::Borrowed(NO_STATUS), |status| {
-        Cow::Owned(status.as_u16().to_string())
+/// The numeric status code, a set HTTP bounds, or `none`.
+fn status_label(status: Option<StatusCode>) -> MetricLabel {
+    status.map_or(MetricLabel::fixed(NO_STATUS), |status| {
+        MetricLabel::bounded(status.as_u16().to_string())
     })
 }
 

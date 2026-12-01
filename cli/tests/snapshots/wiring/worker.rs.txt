@@ -26,6 +26,7 @@ use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
+use snapshot_app_bin::job_trace;
 use snapshot_app_bin::operations_router;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use snapshot_app_postgres::PostgresItemRepository;
@@ -58,6 +59,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     let service_info =
         ServiceInfo::new(PRODUCT, ProcessKind::Api, build_info!(), config.environment);
     let telemetry = init_telemetry(&config, &service_info)?;
+    service_info.log_startup(&config);
     let backend = Backend::connect(&config).await?;
     let api = compose_api(&config, &backend.api)?.router;
     serve(&config, &service_info, telemetry, backend, api).await
@@ -94,9 +96,10 @@ struct Backend {
 
 impl Backend {
     async fn connect(config: &BaukitConfig<ProductConfig>) -> Result<Self, Box<dyn Error>> {
+        let trace = job_trace("api")?;
         let (repository, pool_metrics) = match connect_pool(config).await? {
             Some((pool, pool_metrics)) => (
-                ItemStore::Postgres(PostgresItemRepository::new(pool)),
+                ItemStore::Postgres(PostgresItemRepository::new(pool).with_job_trace(trace)),
                 Some(pool_metrics),
             ),
             None => {
@@ -271,7 +274,7 @@ use std::{
 
 use axum::Router;
 use baukit_config::{Validate, ValidationError, ValidationErrors};
-use baukit_jobs::{JobHandler, WorkerConfig, WorkerRunner};
+use baukit_jobs::{JobHandler, JobTrace, StoreError, WorkerConfig, WorkerRunner};
 use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
@@ -332,6 +335,9 @@ pub struct WorkerProductConfig {
     pub admin_token: Option<baukit_config::Secret<String>>,
     pub job_timeout_seconds: u64,
     pub poll_interval_milliseconds: u64,
+    /// Fixed worker id. Unset, the runner picks `worker-<uuid>`. A trace run
+    /// names its replicas `w1` and `w2`, the ids the JobLease model uses.
+    pub worker_id: Option<String>,
 }
 
 impl Default for WorkerProductConfig {
@@ -341,6 +347,7 @@ impl Default for WorkerProductConfig {
             admin_token: None,
             job_timeout_seconds: 10 * 60,
             poll_interval_milliseconds: 250,
+            worker_id: None,
         }
     }
 }
@@ -348,12 +355,36 @@ impl Default for WorkerProductConfig {
 impl WorkerProductConfig {
     /// Runner settings from this section, with `WorkerConfig` defaults for the rest.
     pub fn worker_config(&self) -> WorkerConfig {
+        let defaults = WorkerConfig::default();
         WorkerConfig {
+            worker_id: self.worker_id.clone().unwrap_or(defaults.worker_id.clone()),
             concurrency: self.concurrency,
             poll_interval: Duration::from_millis(self.poll_interval_milliseconds),
             job_timeout: Duration::from_secs(self.job_timeout_seconds),
-            ..WorkerConfig::default()
+            ..defaults
         }
+    }
+}
+
+/// The JobLease trace of this process, written as `<role>-<HOSTNAME>` so
+/// replicas that share `BAUKIT_TRACE_DIR` keep separate files. It writes
+/// nothing unless the binary was built with `BAUKIT_TRACE_VALIDATION=1` and
+/// `BAUKIT_TRACE_DIR` is set.
+///
+/// # Errors
+///
+/// [`StoreError::InvalidInput`] when `role` has characters a trace file name
+/// does not allow.
+pub fn job_trace(role: &str) -> Result<JobTrace, StoreError> {
+    let host: String = std::env::var("HOSTNAME")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if host.is_empty() {
+        JobTrace::from_env(role)
+    } else {
+        JobTrace::from_env(&format!("{role}-{host}"))
     }
 }
 

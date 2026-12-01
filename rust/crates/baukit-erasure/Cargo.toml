@@ -20,6 +20,7 @@ api-providers = ["dep:baukit-egress", "dep:url"]
 keycloak = ["dep:baukit-egress", "dep:url"]
 
 [dependencies]
+metrics.workspace = true
 axum.workspace = true
 baukit-config.workspace = true
 baukit-egress = { workspace = true, optional = true }
@@ -38,6 +39,7 @@ url = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+metrics-util.workspace = true
 baukit-auth = { path = "../baukit-auth" }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test" }

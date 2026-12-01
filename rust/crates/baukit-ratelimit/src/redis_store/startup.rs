@@ -11,6 +11,7 @@ use baukit_resilience::{
 };
 use redis::{ErrorKind, RedisError, ServerErrorKind};
 use tokio::sync::OnceCell;
+use tracing::Instrument as _;
 
 use super::{RedisRateLimitStore, StoreConnection, open_connection};
 use crate::{RateLimitOptions, RateLimitStoreError};
@@ -97,7 +98,7 @@ impl RedisRateLimitStore {
 
     fn degraded(redis_url: String) -> Self {
         let slot = Arc::new(OnceCell::new());
-        tokio::spawn(reconnect(Arc::downgrade(&slot), redis_url));
+        tokio::spawn(reconnect(Arc::downgrade(&slot), redis_url).in_current_span());
         Self {
             connection: slot,
             namespace: None,

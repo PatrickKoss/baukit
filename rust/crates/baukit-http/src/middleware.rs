@@ -19,6 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use baukit_resilience::{Deadline, deadline};
+use baukit_telemetry::MetricLabel;
 use metrics::Gauge;
 use opentelemetry::{
     Context, global,
@@ -306,6 +307,7 @@ async fn lifecycle_inner(
         .to_owned();
     let parent_context = extract_trace_context(request.headers());
     let span_name = format!("{method} {route}");
+    let method_label = MetricLabel::fixed(method);
     let span = tracing::info_span!(
         "http.request",
         otel.name = %span_name,
@@ -317,13 +319,14 @@ async fn lifecycle_inner(
     if let Err(error) = span.set_parent(parent_context) {
         tracing::debug!(error = %error, "could not attach inbound trace context");
     }
+    let route_label = MetricLabel::bounded(route);
 
     async move {
         let started = Instant::now();
         let in_flight = metrics::gauge!(
             HTTP_REQUESTS_IN_FLIGHT,
-            "method" => method,
-            "route" => route.clone()
+            "method" => method_label.as_label(),
+            "route" => route_label.as_label()
         );
         let admitted = with_deadline(
             started,
@@ -351,22 +354,7 @@ async fn lifecycle_inner(
         };
 
         let status = response.status();
-        let status_label = status.as_u16().to_string();
-        tracing::Span::current().record("http.response.status_code", status.as_u16());
-        metrics::counter!(
-            HTTP_REQUESTS_TOTAL,
-            "method" => method,
-            "route" => route.clone(),
-            "status" => status_label.clone()
-        )
-        .increment(1);
-        metrics::histogram!(
-            HTTP_REQUEST_DURATION_SECONDS,
-            "method" => method,
-            "route" => route,
-            "status" => status_label
-        )
-        .record(started.elapsed().as_secs_f64());
+        record_completion(&method_label, &route_label, status, started.elapsed());
 
         response
             .headers_mut()
@@ -377,6 +365,37 @@ async fn lifecycle_inner(
     }
     .instrument(span)
     .await
+}
+
+fn record_completion(
+    method: &MetricLabel,
+    route: &MetricLabel,
+    status: StatusCode,
+    elapsed: Duration,
+) {
+    let status_label = MetricLabel::bounded(status.as_u16().to_string());
+    tracing::Span::current().record("http.response.status_code", status.as_u16());
+    tracing::info!(
+        http.request.method = method.as_str(),
+        route = route.as_str(),
+        status = status.as_u16(),
+        duration_seconds = elapsed.as_secs_f64(),
+        "request completed"
+    );
+    metrics::counter!(
+        HTTP_REQUESTS_TOTAL,
+        "method" => method.as_label(),
+        "route" => route.as_label(),
+        "status" => status_label.as_label()
+    )
+    .increment(1);
+    metrics::histogram!(
+        HTTP_REQUEST_DURATION_SECONDS,
+        "method" => method.as_label(),
+        "route" => route.as_label(),
+        "status" => status_label.as_label()
+    )
+    .record(elapsed.as_secs_f64());
 }
 
 async fn with_deadline<F: Future>(started: Instant, budget: Duration, future: F) -> F::Output {

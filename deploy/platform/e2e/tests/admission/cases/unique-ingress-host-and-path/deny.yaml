@@ -4,6 +4,8 @@ metadata:
   name: admission-clash
   namespace: e2e-tenant
 spec:
+  tls:
+    - hosts: [admission.e2e.test]
   rules:
     - host: admission.e2e.test
       http:

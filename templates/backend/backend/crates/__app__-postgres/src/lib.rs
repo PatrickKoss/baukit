@@ -3,7 +3,7 @@ pub use platform::*;
 
 {% endif %}mod fenced;
 
-{% if context.worker %}use baukit_jobs::{NewJob, PostgresJobStore};
+{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};
 
 {% endif %}use sqlx::{PgPool, Postgres, pool::PoolConnection};
 use uuid::Uuid;
@@ -21,13 +21,25 @@ use {{ context.app_crate }}_ports::RepositoryError;
 #[derive(Clone)]
 pub struct PostgresItemRepository {
     pool: PgPool,
-}
+{% if context.worker %}    job_trace: JobTrace,
+{% endif %}}
 
 impl PostgresItemRepository {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+{% if context.worker %}        Self {
+            pool,
+            job_trace: JobTrace::disabled(),
+        }
+{% else %}        Self { pool }
+{% endif %}    }
+{% if context.worker %}
+    /// Writes the jobs this repository enqueues to the process's trace.
+    #[must_use]
+    pub fn with_job_trace(mut self, job_trace: JobTrace) -> Self {
+        self.job_trace = job_trace;
+        self
     }
-
+{% endif %}
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
@@ -66,6 +78,7 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
 }
 
 impl ItemRepository for PostgresItemRepository {
+    #[tracing::instrument(skip_all, err)]
     async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -78,6 +91,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -91,6 +105,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
 {% if context.worker %}        let mut transaction = fenced::begin_write(&self.pool).await?;
         let created = sqlx::query_as::<_, ItemRow>(
@@ -115,6 +130,7 @@ impl ItemRepository for PostgresItemRepository {
         })
         .map_err(RepositoryError::unavailable)?;
         PostgresJobStore::new(self.pool.clone())
+            .with_trace(&self.job_trace)
             .enqueue_in_transaction(
                 &mut transaction,
                 NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 3)
@@ -152,6 +168,7 @@ impl ItemRepository for PostgresItemRepository {
         Ok(created)
 {% endif %}    }
 
+    #[tracing::instrument(skip_all, err)]
     async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -167,6 +184,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query("DELETE FROM items WHERE owner_id = $1 AND id = $2")
@@ -178,12 +196,14 @@ impl ItemRepository for PostgresItemRepository {
             .map_err(RepositoryError::unavailable)
     }
 
+    #[tracing::instrument(skip_all, err)]
     async fn ready(&self) -> Result<(), RepositoryError> {
         self.connection().await.map(|_| ())
     }
 }{% if context.auth_enabled %}
 
 impl UserRepository for PostgresUserRepository {
+    #[tracing::instrument(skip_all, err)]
     async fn resolve_subject(
         &self,
         subject: String,
@@ -223,6 +243,7 @@ impl UserRepository for PostgresUserRepository {
 pub struct PostgresProfileErasure;
 
 impl baukit_erasure::ProductErasure for PostgresProfileErasure {
+    #[tracing::instrument(skip_all, err)]
     async fn erase(
         &self,
         connection: &mut sqlx::PgConnection,

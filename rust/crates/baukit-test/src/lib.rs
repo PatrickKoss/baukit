@@ -52,6 +52,7 @@ mod cross_tenant;
 mod data_subject;
 #[cfg(feature = "data-subject")]
 mod data_subject_conformance;
+mod dependency_readiness;
 mod erasure;
 mod fault;
 #[cfg(test)]
@@ -60,10 +61,13 @@ mod http_client;
 mod identity_deleter;
 mod identity_erasure;
 mod inbox;
+#[cfg(feature = "observability")]
+mod job_observability;
 mod jwt;
 mod keycloak;
 mod limits;
 mod live_row_cap;
+mod log_hygiene;
 mod metrics;
 mod openapi_response;
 mod ops;
@@ -74,8 +78,12 @@ mod pull_conformance;
 mod purge_horizon;
 mod redis;
 mod replay_safe_mutation;
+#[cfg(feature = "observability")]
+mod route_observability;
 mod security_probe;
 mod toxiproxy;
+#[cfg(feature = "observability")]
+mod trace_continuity;
 mod tracing;
 mod webhook;
 
@@ -92,6 +100,9 @@ pub use baukit_openapi::{
     assert_no_drift as assert_openapi_no_drift, check_camel_case_names as check_openapi_camel_case,
     check_no_drift as check_openapi_no_drift,
 };
+/// Captures spans and JSON log lines on the current thread for the observability helpers.
+#[cfg(feature = "observability")]
+pub use baukit_telemetry::testing::TraceCapture;
 pub use connector::{
     FAKE_SIGNATURE_HEADER, FakeConnector, FakeConnectorResponse, FakeConnectorScenario,
     UnknownScenario,
@@ -119,6 +130,10 @@ pub use data_subject_conformance::{
     DataSubjectTestClient, DataSubjectTestSubject, assert_data_subject_conformance,
     check_data_subject_conformance,
 };
+pub use dependency_readiness::{
+    DependencyFault, DependencyReadinessCase, DependencyReadinessError,
+    assert_dependency_readiness, check_dependency_readiness,
+};
 pub use erasure::{
     CleanupKind, ErasureConformanceError, OwnedResourceCheck, ProductProfileErasureAdapter,
     check_product_profile_erasure_conformance,
@@ -136,6 +151,10 @@ pub use inbox::{
     InboxFuture, InboxReceipt, InboxScope, InboxState, PostgresInboxPort,
     assert_postgres_inbox_conformance, check_postgres_inbox_conformance,
 };
+#[cfg(feature = "observability")]
+pub use job_observability::{
+    JobObservabilityError, assert_job_observability, check_job_observability,
+};
 pub use jwt::{
     JwtClaims, JwtFixtureError, MockOidcServer, MockOidcSession, authorization_header, hs256_token,
     rs256_token, rs256_token_with_key_id, unsigned_token,
@@ -152,6 +171,7 @@ pub use live_row_cap::{
     LiveRowCapConformanceCases, LiveRowCapConformanceError, PostgresLiveRowCapAdapter,
     assert_postgres_live_row_cap_conformance, check_postgres_live_row_cap_conformance,
 };
+pub use log_hygiene::{LogHygieneError, assert_log_hygiene, check_log_hygiene};
 pub use metrics::{
     MetricsConformanceError, MetricsConformanceOptions, assert_metrics_conformance,
     assert_metrics_conformance_with_options, check_metrics_conformance,
@@ -196,11 +216,20 @@ pub use replay_safe_mutation::{
     ReplayOperation, ReplayOutcome, ReplayRequest, ReplaySafeMutationAdapter, ReplaySnapshot,
     assert_replay_safe_mutation_conformance, check_replay_safe_mutation_conformance,
 };
+#[cfg(feature = "observability")]
+pub use route_observability::{
+    RouteObservabilityCase, RouteObservabilityError, RouteObservabilityReport,
+    assert_route_observability, check_route_observability,
+};
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 pub use toxiproxy::{
     Toxic, ToxicDirection, Toxiproxy, ToxiproxyError, ToxiproxyProxy, start_toxiproxy,
 };
-pub use tracing::init_test_tracing;
+#[cfg(feature = "observability")]
+pub use trace_continuity::{
+    TraceContinuityCase, TraceContinuityError, assert_trace_continuity, check_trace_continuity,
+};
+pub use tracing::{capture_default, init_test_tracing, with_capture};
 pub use webhook::{
     MAX_SCRIPTED_WEBHOOK_BODY_BYTES, ReceivedWebhookRequest, ScriptedWebhookReceiver,
     ScriptedWebhookResponse,

@@ -2,7 +2,8 @@
 
 Runs kyverno apply with every policy the cluster gets plus the Flux convention policies against
 each baukit-app profile, and with `--scope all` also against each rendered base, overlay and
-chart. scripts/kyverno-policies.sh runs the kyverno test suites before this. A fail fails the
+chart. Each baukit-app profile also runs the bundle checks (bundle_checks.py) over its own render.
+scripts/kyverno-policies.sh runs the kyverno test suites before this. A fail fails the
 gate when its policy denies admission (Deny or Enforce) or runs only offline. A fail from an
 Audit-only policy goes into the table, as the cluster would only report it. Every error fails.
 """
@@ -20,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import bundle_checks
 import chart_contents
 import run_ci_policies
 
@@ -64,6 +66,20 @@ LISTED_ROUTE_KINDS = {
     "IngressRouteTCP": ("traefik.io/v1alpha1", "ingressroutetcps.traefik.io"),
 }
 TRAEFIK_ROUTE_KINDS = frozenset({"IngressRoute", "IngressRouteTCP"})
+# Kinds the reliability policies list next to a workload (KY-3): its HPA, PDB and Services, and
+# the workloads a PDB selects. Every rendered object of these kinds goes into the context with its
+# namespace, plus an empty stand-in for a kind no render has, so a list never errors.
+SIBLING_KINDS = {
+    "Deployment": "apps/v1",
+    "StatefulSet": "apps/v1",
+    "HorizontalPodAutoscaler": "autoscaling/v2",
+    "PodDisruptionBudget": "policy/v1",
+    "Service": "v1",
+}
+# require-workload-netpol lists the NetworkPolicies in a workload's namespace. The context carries
+# every rendered NetworkPolicy, and a stand-in without a namespace when there is none, so the list
+# never errors.
+NETWORK_POLICY_API = "networking.k8s.io/v1"
 TENANT_LABEL = "baukit.dev/tenant"
 ALLOWLIST = ("kyverno", "baukit-registry-allowlist")
 POLICY_KINDS = {
@@ -363,7 +379,14 @@ def collect_inputs(
     routes = unique(
         obj for universe in universes for obj in universe.objects if obj.get("kind") in ROUTE_KINDS
     )
-    context = allowlist + route_context(routes, crds, namespaces)
+    network_policies = unique(
+        obj
+        for universe in universes
+        for obj in universe.objects
+        if obj.get("kind") == "NetworkPolicy"
+    )
+    context = allowlist + route_context(routes, crds, namespaces) + sibling_context(universes)
+    context += network_policy_context(network_policies)
     if not policies:
         raise StageError(f"{rendered}: no rendered in-cluster Kyverno policy")
     if not allowlist:
@@ -406,6 +429,39 @@ def route_context(
         if kind not in present and (crd is None or crd in known)
     ]
     return routes + listed + stand_ins
+
+
+def sibling_context(universes: list[Universe]) -> list[dict]:
+    siblings = unique(
+        obj
+        for universe in universes
+        for obj in universe.objects
+        if obj.get("kind") in SIBLING_KINDS and namespace_of(obj)
+    )
+    present = {obj.get("kind") for obj in siblings}
+    stand_ins = [
+        {
+            "apiVersion": api_version,
+            "kind": kind,
+            "metadata": {"name": "empty-list", "namespace": ""},
+        }
+        for kind, api_version in SIBLING_KINDS.items()
+        if kind not in present
+    ]
+    return siblings + stand_ins
+
+
+def network_policy_context(network_policies: list[dict]) -> list[dict]:
+    if network_policies:
+        return network_policies
+    return [
+        {
+            "apiVersion": NETWORK_POLICY_API,
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "empty-list", "namespace": ""},
+            "spec": {"podSelector": {}},
+        }
+    ]
 
 
 def is_tenant(labels: dict[str, str]) -> bool:
@@ -515,6 +571,12 @@ def policy_modes(inputs: Inputs, ci_policies: Path) -> dict[str, str]:
     for policy in ci_objects:
         if policy.get("kind") in POLICY_KINDS:
             modes[name_of(policy)] = "CI"
+    bundle = parse_text(
+        "\n---\n".join(
+            path.read_text() for path in sorted(bundle_checks.BUNDLE_POLICIES.glob("*.yaml"))
+        )
+    )
+    modes.update({name_of(policy): "Bundle" for policy in bundle})
     return modes
 
 
@@ -532,6 +594,12 @@ def apply_policies(
             username = applier(universe.name)
             userinfo = write_userinfo(username, work) if username else None
             commands[universe.name] = apply_command(paths, ci_policies, resources, userinfo)
+            if universe.name.startswith("app-"):
+                bundle_context = work / f"{universe.name}-bundle-context.json"
+                bundle_checks.write_context(universe.objects, bundle_context)
+                commands[f"bundle-{universe.name}"] = bundle_checks.apply_command(
+                    resources, bundle_context, paths["crds"]
+                )
     with ThreadPoolExecutor(max_workers=APPLY_WORKERS) as pool:
         outputs = dict(zip(commands, pool.map(run, commands.values()), strict=True))
     for name, (code, output) in outputs.items():

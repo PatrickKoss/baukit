@@ -1,3 +1,4 @@
+use baukit_telemetry::MetricLabel;
 use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -208,7 +209,9 @@ impl KeycloakIntrospectionPolicy {
         let mut key = [0; 32];
         key.copy_from_slice(hash.as_ref());
         let cached = self.cached(&key).await;
-        metrics::counter!("mcp_introspection_cache_requests_total", "outcome" => if cached.is_some() { "hit" } else { "miss" }).increment(1);
+        let outcome = MetricLabel::fixed(if cached.is_some() { "hit" } else { "miss" });
+        metrics::counter!("mcp_introspection_cache_requests_total", "outcome" => outcome.as_label())
+            .increment(1);
         let hit = cached.is_some();
         let result = match cached {
             Some(result) => result,

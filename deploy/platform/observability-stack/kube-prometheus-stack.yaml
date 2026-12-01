@@ -89,8 +89,8 @@ spec:
     grafana:
       priorityClassName: platform-standard
       image:
-        sha: 54e297ac67e2b72572f926892f4e06074dc4f79f2a56ed9a9ca9a88a46f28733
-        tag: "13.3.1-distroless"
+        sha: d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7
+        tag: "13.3.2-distroless"
       enabled: true
       replicas: 1
       testFramework:
@@ -400,6 +400,13 @@ spec:
           podMetricsEndpoints:
             - port: http-prom
       enabled: true
+      # The apiserver, kubelet and other control-plane scrapes read the pod's projected service
+      # account token, which the kubelet rotates, instead of a never-expiring token Secret
+      # (deny-legacy-sa-token-secrets).
+      serviceAccount:
+        createTokenSecret: false
+      controlPlaneScrapeClass:
+        enabled: true
       prometheusSpec:
         priorityClassName: platform-standard
         image:

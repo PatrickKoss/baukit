@@ -1,0 +1,53 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-explicit-security-context
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require an explicit security context in tenants
+    policies.kyverno.io/severity: high
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: podContext
+      expression: object.spec.?securityContext.orValue({})
+    - name: podOk
+      expression: >-
+        variables.podContext.?runAsNonRoot.orValue(false) == true &&
+        variables.podContext.?seccompProfile.?type.orValue("") in ["RuntimeDefault", "Localhost"]
+    - name: loose
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([]))
+        .filter(c,
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) != false ||
+          c.?securityContext.?privileged.orValue(false) == true ||
+          !("ALL" in c.?securityContext.?capabilities.?drop.orValue([])) ||
+          c.?securityContext.?runAsNonRoot.orValue(true) == false ||
+          c.?securityContext.?runAsUser.orValue(1) == 0 ||
+          c.?securityContext.?seccompProfile.?type.orValue("RuntimeDefault") == "Unconfined")
+        .map(c, c.name)
+  validations:
+    - expression: variables.podOk
+      message: >-
+        Tenant Pods must set spec.securityContext.runAsNonRoot to true and
+        spec.securityContext.seccompProfile.type to RuntimeDefault or Localhost themselves, so a
+        change to the namespace pod-security labels cannot loosen them.
+    - expression: size(variables.loose) == 0
+      messageExpression: >-
+        "Containers " + variables.loose.join(", ") + " must set securityContext" +
+        " allowPrivilegeEscalation: false and capabilities.drop: [ALL], and must not set" +
+        " privileged, runAsNonRoot: false, runAsUser: 0 or an Unconfined seccomp profile."

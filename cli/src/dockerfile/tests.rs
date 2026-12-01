@@ -34,6 +34,8 @@ fn assert_image_pin(output: &str, key: &str, image: &str) {
     assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
 }
 
+const TRACE_ARG: &str = "# 1 builds the trace-validation feature for local trace runs; the binary then\n# refuses staging and production, and `baukit check` fails a release that sets it.\nARG BAUKIT_TRACE_VALIDATION=0\n";
+const TRACE_FEATURE: &str = "    $(if [ \"$BAUKIT_TRACE_VALIDATION\" = 1 ]; then echo --features trace-validation; fi) \\\n";
 #[test]
 fn defaults_and_worker_follow_capabilities() -> Result<()> {
     let mut manifest = manifest("")?;
@@ -190,7 +192,8 @@ features = ["stack-fixtures", "dep/feature_1-2+3.4"]
                     "--bin api --bin migrate --bin worker --features stack-fixtures,dep/feature_1-2+3.4 "
                 )
         );
-    assert!(!base.contains("--features"));
+    assert!(!base.replace(TRACE_FEATURE, "").contains("--features"));
+    assert!(variant.contains(TRACE_FEATURE));
     assert!(variant.contains("'true' \\\n    && cargo build --locked --release -p custom-bin"));
     assert_eq!(output.matches("&& cp ").count(), 2);
     assert_eq!(output.matches("id=test-product-cargo-registry,").count(), 2);
@@ -308,6 +311,8 @@ fn omitted_variants_preserve_previous_default_bytes() -> Result<()> {
 
     let output = render_dockerfile(&manifest("")?)?;
     let previous = output
+            .replace(TRACE_ARG, "")
+            .replace(TRACE_FEATURE, "")
             .replace("ARG CARGO_TARGET_CACHE_PREFIX=test-product\n", "")
             .replace("${CARGO_TARGET_CACHE_PREFIX}-target", "test-product-target")
             .replace(

@@ -1,0 +1,52 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-workload-netpol
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require an allow NetworkPolicy per tenant workload
+    policies.kyverno.io/severity: medium
+spec:
+  validationActions:
+    - Audit
+  # resource.List sees NetworkPolicies only at admission; Flux may apply the workload first, so
+  # this stays Audit in the cluster and the offline bundle check enforces it.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: generated
+      expression: '["default-deny", "allow-dns-egress"]'
+    - name: allowPolicies
+      expression: >-
+        dyn(resource.List("networking.k8s.io/v1", "networkpolicies", object.metadata.namespace).items)
+        .filter(p, !(p.metadata.name in variables.generated))
+        .filter(p, size(p.spec.?ingress.orValue([])) > 0 || size(p.spec.?egress.orValue([])) > 0)
+    - name: selecting
+      expression: >-
+        variables.allowPolicies.filter(p,
+          p.spec.?podSelector.?matchLabels.orValue({}).all(k,
+            k in variables.labels && variables.labels[k] == p.spec.podSelector.matchLabels[k]) &&
+          p.spec.?podSelector.?matchExpressions.orValue([]).all(e,
+            e.operator == "In" ? (e.key in variables.labels && variables.labels[e.key] in e.values) :
+            e.operator == "NotIn" ? !(e.key in variables.labels && variables.labels[e.key] in e.values) :
+            e.operator == "Exists" ? e.key in variables.labels :
+            !(e.key in variables.labels)))
+  validations:
+    - expression: size(variables.selecting) > 0
+      message: >-
+        No NetworkPolicy besides the generated default-deny and allow-dns-egress selects this Pod,
+        so it can neither receive nor send traffic. Add a NetworkPolicy whose podSelector matches
+        the Pod labels and allows the ports it serves and calls.

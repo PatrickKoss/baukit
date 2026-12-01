@@ -1,0 +1,31 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: prevent-bare-pods
+policies:
+  - ../../policies/prevent-bare-pods.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: prevent-bare-pods
+    kind: Pod
+    resources: [replicaset-pod, cnpg-pod]
+    result: pass
+  - isValidatingPolicy: true
+    policy: prevent-bare-pods
+    kind: Pod
+    resources: [bare, non-controller-owner]
+    result: fail
+  - isValidatingPolicy: true
+    policy: prevent-bare-pods
+    kind: Pod
+    resources: [platform-bare]
+    result: skip
+  - isValidatingPolicy: true
+    policy: prevent-bare-pods
+    kind: Deployment
+    resources: [controller-template]
+    result: skip

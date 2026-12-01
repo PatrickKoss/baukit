@@ -1,0 +1,33 @@
+# A Service with a selector selects the pods of a workload in the same render. Services without a
+# selector (ExternalName, manual Endpoints) are skipped. Runs offline over a whole render.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: bundle-service-selector
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [services]
+  matchConditions:
+    - name: has-selector
+      expression: size(object.spec.?selector.orValue({})) > 0
+  variables:
+    - name: selector
+      expression: object.spec.selector
+    - name: workloads
+      expression: >-
+        dyn(resource.List("apps/v1", "deployments", object.metadata.namespace).items)
+        + dyn(resource.List("apps/v1", "statefulsets", object.metadata.namespace).items)
+        + dyn(resource.List("apps/v1", "daemonsets", object.metadata.namespace).items)
+  validations:
+    - expression: >-
+        variables.workloads.exists(w, variables.selector.all(k,
+          k in w.spec.?template.metadata.?labels.orValue({})
+          && w.spec.template.metadata.labels[k] == variables.selector[k]))
+      messageExpression: >-
+        "Service " + object.metadata.name + " selects no Deployment, StatefulSet or DaemonSet in
+        the render"

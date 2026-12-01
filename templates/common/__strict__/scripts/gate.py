@@ -1104,17 +1104,19 @@ class Runner:
             threading.Thread(target=self.run_lane, args=(lane, steps), name=lane, daemon=True)
             for lane, steps in self.lanes().items()
         ]
+        started: list[threading.Thread] = []
         try:
             for thread in threads:
                 thread.start()
-            for thread in threads:
+                started.append(thread)
+            for thread in started:
                 while thread.is_alive():
                     thread.join(CANCEL_POLL_SECONDS)
         except KeyboardInterrupt:
             print("gate: interrupted; stopping running steps", flush=True)
             grace = interrupt_grace(self.environment)
             self.cancel(grace)
-            for thread in threads:
+            for thread in started:
                 thread.join(grace)
             raise
         finally:

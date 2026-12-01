@@ -8,6 +8,7 @@ import textwrap
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name("gate.py")
@@ -715,6 +716,35 @@ case "$2" in
   broken) exit 3 ;;
 esac
 """
+
+
+class InterruptDuringStartTests(unittest.TestCase):
+    def test_interrupt_between_thread_starts_joins_only_started_threads(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
+        runner = gate.Runner(planned, gate.RunContext([], directory, {}), budget=budget)
+        self.assertGreater(len(runner.lanes()), 1)
+        runner.run_lane = lambda _lane, _steps: None
+        runner.cancel = lambda _grace: None
+        torn_down = []
+        runner.tear_down = lambda: torn_down.append(True)
+        real_start = threading.Thread.start
+        starts = []
+
+        def start_then_interrupt(thread):
+            starts.append(thread.name)
+            if len(starts) == 2:
+                raise KeyboardInterrupt
+            real_start(thread)
+
+        with (
+            unittest.mock.patch.object(threading.Thread, "start", start_then_interrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            runner.run()
+        self.assertEqual(torn_down, [True])
 
 
 class TeardownTests(unittest.TestCase):

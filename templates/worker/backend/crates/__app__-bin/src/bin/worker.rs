@@ -1,10 +1,11 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
 use baukit_config::{BaukitConfig, Environment};
-use baukit_jobs::{JobHandler, PostgresJobStore, WorkerRunner};
+use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
-    ProcessKind, RestartPolicy, ServiceInfo, ShutdownToken, TaskSupervisor, build_info,
+    ListenerKind, ProcessKind, RestartPolicy, ServiceInfo, ShutdownToken, TaskSupervisor,
+    build_info,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 use sqlx::PgPool;
@@ -12,6 +13,7 @@ use tokio::net::TcpListener;
 
 use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::config_loader;
+use {{ context.app_crate }}_bin::job_trace;
 use {{ context.app_crate }}_bin::mount_requeue_route;
 use {{ context.app_crate }}_bin::worker_drain_budget;
 use {{ context.app_crate }}_bin::worker_operations_router;
@@ -49,13 +51,15 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
         config.environment,
     );
     let telemetry = init_telemetry(&config, &service_info)?;
+    service_info.log_startup(&config);
 
     let job_timeout = Duration::from_secs(config.product.worker.job_timeout_seconds);
     let mut worker_database = database.clone();
     worker_database.statement_timeout = job_timeout;
     let pool = baukit_ops::connect_with_backoff(&worker_database, config.startup.budget).await?;
     let pool_metrics = spawn_pool_metrics_sampler(pool.clone(), POOL_METRICS_INTERVAL)?;
-    let (runner, job_types) = build_runner(&config, &pool){% if context.platform or context.auth_enabled %}.await{% endif %}?;
+    let trace = job_trace("worker")?;
+    let (runner, job_types) = build_runner(&config, &pool, &trace){% if context.platform or context.auth_enabled %}.await{% endif %}?;
 
     let shutdown = ShutdownToken::with_budget(worker_drain_budget(
         config.shutdown.drain_timeout,
@@ -74,15 +78,16 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
     )?;
     let operations = mount_requeue_route(
         operations,
-        Arc::new(job_store(&pool)),
+        Arc::new(job_store(&pool, &trace)),
         job_types,
         config.product.worker.admin_token.as_ref(),
     )?;
     let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
     tracing::info!(
-        message = "worker started",
-        operations_address = %listener.local_addr()?,
+        listener = ListenerKind::Operations.as_str(),
+        address = %listener.local_addr()?,
+        "listener started"
     );
 
     let signal_task = shutdown.spawn_signal_listener();
@@ -116,6 +121,7 @@ fn init_telemetry(
 {% if context.platform or context.auth_enabled %}async {% endif %}fn build_runner(
     config: &BaukitConfig<ProductConfig>,
     pool: &PgPool,
+    trace: &JobTrace,
 ) -> Result<(AppWorkerRunner, &'static [&'static str]), Box<dyn Error>> {
 {% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
     handler.enqueue_initial(jiff::Timestamp::now()).await?;
@@ -123,7 +129,7 @@ fn init_telemetry(
 {% else %}    let handler = Arc::new(DemoJobHandler::new());
 {% endif %}    let job_types = handler.job_types();
     let runner = WorkerRunner::new(
-        Arc::new(job_store(pool)),
+        Arc::new(job_store(pool, trace)),
         handler,
         config.product.worker.worker_config(),
     )?{% if context.platform or context.auth_enabled %}
@@ -131,10 +137,11 @@ fn init_telemetry(
     Ok((runner, job_types))
 }
 
-fn job_store(pool: &PgPool) -> PostgresJobStore {
+fn job_store(pool: &PgPool, trace: &JobTrace) -> PostgresJobStore {
 {% if context.auth_enabled %}    PostgresJobStore::new(pool.clone())
+        .with_trace(trace)
         .retain_failed_kinds(&[baukit_erasure::IDENTITY_DELETE_JOB_TYPE])
-{% else %}    PostgresJobStore::new(pool.clone())
+{% else %}    PostgresJobStore::new(pool.clone()).with_trace(trace)
 {% endif %}}
 
 async fn supervise(
@@ -163,8 +170,23 @@ async fn supervise(
         listener,
         operations.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async move { operations_shutdown.cancelled().await })
+    .with_graceful_shutdown(async move {
+        operations_shutdown.cancelled().await;
+        tracing::info!(
+            listener = ListenerKind::Operations.as_str(),
+            "listener drain started"
+        );
+    })
     .await;
+    tracing::info!(
+        listener = ListenerKind::Operations.as_str(),
+        outcome = if server_result.is_ok() {
+            "drained"
+        } else {
+            "failed"
+        },
+        "listener drain finished"
+    );
     shutdown.trigger();
     tasks.join().await?;
     Ok(server_result)

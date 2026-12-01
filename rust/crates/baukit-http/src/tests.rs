@@ -1149,6 +1149,43 @@ async fn span_uses_template_and_propagates_w3c_parent() {
     assert!(!format!("{request_span:?}").contains("private-user-42"));
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn every_request_writes_one_access_line_with_the_route_template() {
+    init_test_tracing();
+
+    let response = layers(
+        Router::new().route("/orders/{id}", get(|| async { StatusCode::ACCEPTED })),
+        HttpOptions::default(),
+    )
+    .oneshot(
+        Request::builder()
+            .uri("/orders/private-order-7")
+            .header(X_REQUEST_ID, "access-line-check")
+            .body(Body::empty())
+            .expect("request"),
+    )
+    .await
+    .expect("response");
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let events = CAPTURED_EVENTS.lock().expect("event capture lock");
+    let access: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.get("message").map(String::as_str) == Some("request completed")
+                && event.get("route").map(String::as_str) == Some("/orders/{id}")
+        })
+        .collect();
+    assert_eq!(access.len(), 1, "one access line in {events:?}");
+    assert_eq!(access[0].get("status"), Some(&"202".to_owned()));
+    assert_eq!(
+        access[0].get("http.request.method"),
+        Some(&"GET".to_owned())
+    );
+    assert!(access[0].contains_key("duration_seconds"));
+    assert!(!format!("{access:?}").contains("private-order-7"));
+}
+
 fn find_metric<'a>(
     metrics: &'a [(
         CompositeKey,

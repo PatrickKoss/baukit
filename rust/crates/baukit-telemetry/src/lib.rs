@@ -58,6 +58,7 @@
 
 #![deny(missing_docs)]
 
+mod label;
 mod redaction;
 
 use std::{
@@ -90,6 +91,8 @@ use tracing_subscriber::{
     util::SubscriberInitExt as _,
 };
 
+#[cfg(any(test, feature = "test-support"))]
+mod capture;
 mod process;
 pub mod propagation;
 #[cfg(feature = "test-support")]
@@ -97,6 +100,7 @@ pub mod testing;
 use redaction::{RedactingExporter, redact_json};
 
 pub use baukit_core::{DeploymentEnvironment, LogFormat, ProcessKind, ServiceIdentity};
+pub use label::MetricLabel;
 pub use metrics;
 pub use metrics_exporter_prometheus::PrometheusHandle;
 pub use opentelemetry;
@@ -164,6 +168,28 @@ fn prometheus_builder() -> PrometheusBuilder {
         })
 }
 
+/// Whether this build has the `trace-validation` feature on.
+pub const TRACE_VALIDATION_BUILD: bool = cfg!(feature = "trace-validation");
+
+/// Fails for a trace-validation build in `staging` or `production`. Trace
+/// files hold job ids and worker ids and grow without bound, so such a build
+/// runs only locally or in a testing environment.
+///
+/// # Errors
+/// [`TelemetryError::TraceValidationInRelease`] when `trace_build` is set and
+/// `environment` is staging or production.
+pub const fn refuse_trace_build_in_release(
+    trace_build: bool,
+    environment: DeploymentEnvironment,
+) -> Result<(), TelemetryError> {
+    match (trace_build, environment) {
+        (true, DeploymentEnvironment::Staging | DeploymentEnvironment::Production) => {
+            Err(TelemetryError::TraceValidationInRelease { environment })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Errors returned while initializing or shutting down telemetry.
 #[derive(Debug, thiserror::Error)]
 pub enum TelemetryError {
@@ -174,6 +200,14 @@ pub enum TelemetryError {
     #[error("{OTLP_ENDPOINT_ENV} must be set for the {environment} deployment environment")]
     MissingOtlpEndpoint {
         /// The deployed environment requiring an exporter.
+        environment: DeploymentEnvironment,
+    },
+    /// A build with trace validation on started in a release environment.
+    #[error(
+        "this build writes TLA+ trace files and must not run in the {environment} deployment environment"
+    )]
+    TraceValidationInRelease {
+        /// The release environment the process was started in.
         environment: DeploymentEnvironment,
     },
     /// The OTLP span exporter could not be constructed.
@@ -317,6 +351,7 @@ impl TelemetryBuilder {
     }
 
     fn try_init(self) -> Result<Telemetry, TelemetryError> {
+        refuse_trace_build_in_release(TRACE_VALIDATION_BUILD, self.identity.environment())?;
         if tracing::dispatcher::has_been_set() {
             return Err(TelemetryError::TracingAlreadyInitialized);
         }
@@ -476,8 +511,8 @@ fn register_build_info(identity: &ServiceIdentity) {
     metrics::describe_gauge!("build_info", "Static process build information");
     metrics::gauge!(
         "build_info",
-        "version" => identity.version().to_owned(),
-        "commit" => identity.commit().to_owned(),
+        "version" => MetricLabel::bounded(identity.version().to_owned()).as_label(),
+        "commit" => MetricLabel::bounded(identity.commit().to_owned()).as_label(),
         "rust_version" => RUST_VERSION,
     )
     .set(1.0);
@@ -763,7 +798,7 @@ mod tests {
             })
             .with_env_filter(resolve_filter(None, Some("trace".to_owned())))
             .finish();
-        tracing::subscriber::with_default(subscriber, || {
+        crate::capture::with_capture(subscriber, || {
             tracing::trace!(target: "rmcp::handler", "tool arguments secret-argument");
             tracing::debug!(target: "rmcp::handler", "debug secret-argument");
             tracing::info!(target: "rmcp::handler", "info kept");
@@ -877,7 +912,7 @@ mod tests {
                     .fmt_fields(tracing_subscriber::fmt::format::JsonFields::new()),
             );
 
-        tracing::subscriber::with_default(subscriber, || {
+        crate::capture::with_capture(subscriber, || {
             let span = tracing::info_span!("request", request_id = "req-123");
             let _entered = span.enter();
             tracing::info!(

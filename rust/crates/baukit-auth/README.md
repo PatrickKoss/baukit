@@ -690,3 +690,15 @@ for API keys, SCIM tokens, or other secret strings. It uses `subtle` and does
 not exit on a differing byte. Input lengths remain observable; compare
 fixed-size digests if the lengths must stay private. For HMAC signatures, use
 the HMAC implementation's verification function.
+
+## Decision metrics
+
+`establish_principal` and the `Principal` extractor count every bearer
+verification in `auth_decisions_total{outcome,reason}`. `outcome` is `allowed`
+or `denied`; `reason` is `verified` or the rejection's `AuthRejection::reason`
+code. Verification runs in an `authenticate` span with the
+`enduser.authenticated` and `auth.decision` fields. A denial logs
+`bearer authentication denied` at `info` with the reason only; the verifier's
+error text stays at `debug` and the token is never logged. The first
+`AuthState::new` or `AuthState::from_shared` in a process registers every pair
+at zero.

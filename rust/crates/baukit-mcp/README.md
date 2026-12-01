@@ -130,3 +130,12 @@ erasure checks. Return `None` for an unmapped identity. The tool then returns an
 Tool arguments cannot select another account. Include `suite_links_definition()`
 in the product's committed tool manifest when adopting it.
 See the [JSON contract and adoption steps](../../../docs/guide/mcp.md#read-suite-links-from-mcp).
+
+## Tool metrics
+
+Every `tools/call` counts in `mcp_tool_calls_total{tool,outcome}` with outcome
+`success`, `error`, `denied` or `unknown_tool`, and calls that ran record
+`mcp_tool_duration_seconds{tool}`. `tool` is the catalog name; a call naming
+no catalog tool counts under `tool="unknown"`. Each call runs in an `mcp tool`
+span and logs one `mcp tool call` line with `tool`, `outcome` and
+`duration_ms`. Building the server registers every catalog tool at zero.

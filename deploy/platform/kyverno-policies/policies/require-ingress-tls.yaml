@@ -1,0 +1,44 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-ingress-tls
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require TLS on every Ingress host
+    policies.kyverno.io/severity: high
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [ingresses]
+  variables:
+    - name: hosts
+      expression: object.spec.?rules.orValue([]).map(r, r.?host.orValue(""))
+    - name: tlsHosts
+      expression: object.spec.?tls.orValue([]).map(t, t.?hosts.orValue([])).flatten()
+    - name: plain
+      expression: variables.hosts.filter(h, h == "" || !(h in variables.tlsHosts))
+    - name: tenant
+      expression: >-
+        namespaceObject != null &&
+        namespaceObject.metadata.?labels[?"baukit.dev/tenant"].orValue("") == "true"
+    - name: wildcards
+      expression: (variables.hosts + variables.tlsHosts).filter(h, h.startsWith("*"))
+  validations:
+    - expression: size(variables.plain) == 0
+      messageExpression: >-
+        "Ingress rules " + variables.plain.map(h, h == "" ? "<no host>" : h).join(", ") +
+        " have no TLS entry. Give every rule a host and list that host under spec.tls with a" +
+        " certificate Secret."
+    - expression: "!variables.tenant || size(variables.wildcards) == 0"
+      messageExpression: >-
+        "Tenant Ingresses may not claim wildcard hosts (" + variables.wildcards.join(", ") +
+        "). Name each host the product serves."

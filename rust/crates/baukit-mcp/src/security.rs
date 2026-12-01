@@ -1,3 +1,4 @@
+use baukit_telemetry::MetricLabel;
 use std::{sync::Arc, time::Instant};
 
 use axum::{
@@ -180,7 +181,7 @@ const MCP_REQUEST_DURATION_SECONDS: &str = "mcp_request_duration_seconds";
 ///
 /// The counter series carries no `status`, so it never invents a response code.
 fn register_request_families() {
-    metrics::counter!(MCP_REQUESTS_TOTAL).absolute(0);
+    metrics::counter!(MCP_REQUESTS_TOTAL).increment(0);
     let _registered = metrics::histogram!(MCP_REQUEST_DURATION_SECONDS);
 }
 
@@ -191,7 +192,7 @@ async fn authorize<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPoli
 ) -> Response {
     let started = Instant::now();
     let response = authorize_inner(&state, request, next).await;
-    metrics::counter!(MCP_REQUESTS_TOTAL, "status" => response.status().as_u16().to_string())
+    metrics::counter!(MCP_REQUESTS_TOTAL, "status" => MetricLabel::bounded(response.status().as_u16().to_string()).as_label())
         .increment(1);
     metrics::histogram!(MCP_REQUEST_DURATION_SECONDS).record(started.elapsed().as_secs_f64());
     response
@@ -351,7 +352,13 @@ async fn consume_quota<V: IdentityVerifier, S: RateLimitStore, A: Authentication
             "rate_limit_unavailable",
         )));
     };
-    metrics::counter!("http_rate_limit_decisions_total", "scope" => "mcp", "outcome" => if decision.allowed { "allowed" } else { "limited" }).increment(1);
+    let outcome = MetricLabel::fixed(if decision.allowed {
+        "allowed"
+    } else {
+        "limited"
+    });
+    metrics::counter!("http_rate_limit_decisions_total", "scope" => "mcp", "outcome" => outcome.as_label())
+        .increment(1);
     if decision.allowed {
         return Ok(());
     }
@@ -372,8 +379,11 @@ async fn apply_policy<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
         Err(PolicyDenial::Unavailable) => "unavailable",
         Err(PolicyDenial::RateLimited(_)) => "limited",
     };
-    metrics::counter!("mcp_authentication_policy_decisions_total", "outcome" => outcome)
-        .increment(1);
+    metrics::counter!(
+        "mcp_authentication_policy_decisions_total",
+        "outcome" => MetricLabel::fixed(outcome).as_label()
+    )
+    .increment(1);
     metrics::histogram!("mcp_authentication_policy_duration_seconds")
         .record(started.elapsed().as_secs_f64());
     result.map_err(|denial| Box::new(policy_denial(state, denial)))

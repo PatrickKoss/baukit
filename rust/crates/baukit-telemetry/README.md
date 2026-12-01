@@ -92,6 +92,12 @@ and exporter background tasks. Any other value, empty included, leaves the SDK o
 Structured logging and the Prometheus recorder stay active either way. Baukit owns those independently
 of the OpenTelemetry SDK, so turning off trace export does not leave a process silent.
 
+## Trace-validation builds
+
+The `trace-validation` feature marks a build that writes TLA+ trace files. `init` then fails with
+`TelemetryError::TraceValidationInRelease` when the environment is staging or production, so such a
+binary never serves real traffic. `baukit-jobs/trace-validation` turns it on.
+
 ## Scope
 
 The crate decides how signals are produced and where they go. It does not decide what a product
