@@ -5,8 +5,9 @@ NetworkPolicy for every workload, and Service and HPA selectors that hit a workl
 siblings with CEL resource.List, which kyverno apply resolves only against a --context-file (KY-0).
 The context therefore carries every object of a listed kind from the render, plus an empty
 stand-in for each listed kind the render lacks, because resource.List errors on a kind with no
-object. Stand-ins sit in namespace "", so a list in the release namespace never returns them. Other kinds stay out of the context: the
-in-memory client fails on a custom kind whose CRD it lacks, such as a Flagger Canary.
+object. Stand-ins sit in namespace "", so a list in the release namespace never returns them.
+Other kinds stay out of the context: the in-memory client fails on a custom kind whose CRD it
+lacks, such as a Flagger Canary.
 """
 
 from __future__ import annotations
