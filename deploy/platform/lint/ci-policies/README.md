@@ -74,6 +74,32 @@ The per-policy table, with each finding, lands in `.ci-gate/platform-kyverno-pol
 reports, one per applied universe, land next to them as `platform-kyverno-policy-report.json` and
 `kyverno-policy-report.json`.
 
+## Bundle checks
+
+`bundle/` holds Deny policies that pair objects of one render (KL-3):
+
+| Policy | Rule |
+|---|---|
+| `bundle-pdb-for-replicated` | a Deployment or StatefulSet with `replicas > 1`, or targeted by an HPA with `maxReplicas > 1`, is selected by a PodDisruptionBudget |
+| `bundle-workload-netpol` | every Deployment, StatefulSet, DaemonSet, Job and CronJob is selected by a NetworkPolicy with an ingress or egress rule |
+| `bundle-service-selector` | a Service with a selector selects a Deployment, StatefulSet or DaemonSet |
+| `bundle-hpa-target` | an HPA's `scaleTargetRef` names a Deployment or StatefulSet in the render |
+
+They list siblings with CEL `resource.List`, which offline `kyverno apply` answers only from a
+`--context-file`. `bundle_checks.py` builds that context per render: every object of a kind the
+policies list, plus an empty stand-in in namespace `""` for each listed kind the render lacks,
+because a list of a kind with no object errors. A list in the release namespace never returns a
+stand-in, and `test_bundle_checks.py` pins that. Other kinds stay out of the context, since the
+in-memory client fails on a custom kind without its CRD. Selectors match on `matchLabels` and
+`matchExpressions`.
+
+`run_cluster_policies.py` runs the bundle policies once per `baukit-app` profile, as universe
+`bundle-app-<profile>`, next to the cluster policies. Their table mode is `Bundle`, and every fail
+fails the gate. Platform bases and charts are not bundle-checked: their third-party workloads
+follow upstream charts. `baukit policy check` embeds the same `bundle/` files and runs them for
+products. A new `bundle/` policy needs its listed kinds in `LISTED_KINDS` in `bundle_checks.py` and
+in `KNOWN_KINDS` in `cli/src/policy/bundle.rs`; tests on both sides fail until they are there.
+
 `generated-platform-values.yaml` is the `deploy/values.yaml` that `baukit new` writes for the
 `platform` snapshot flavor. A test compares its sha256 with `cli/tests/snapshots/platform.tree`,
 so a template change that re-blesses the snapshot also needs a fresh copy.
