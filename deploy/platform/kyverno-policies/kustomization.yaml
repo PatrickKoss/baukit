@@ -43,5 +43,6 @@ resources:
   - policies/validate-hpa.yaml
   - policies/validate-jobs.yaml
   - policies/validate-pdb.yaml
+  - policies/validate-pdb-platform.yaml
   - policies/validate-rollout.yaml
   - exceptions

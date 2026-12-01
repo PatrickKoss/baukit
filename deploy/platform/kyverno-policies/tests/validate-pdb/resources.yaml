@@ -107,3 +107,11 @@ metadata: {name: platform-if-healthy, namespace: platform}
 spec:
   maxUnavailable: 0
   selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: platform-always-allow, namespace: platform}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector: {matchLabels: {app: traefik}}

@@ -24,3 +24,8 @@ results:
     kind: PodDisruptionBudget
     resources: [platform-if-healthy]
     result: skip
+  - isValidatingPolicy: true
+    policy: validate-pdb
+    kind: PodDisruptionBudget
+    resources: [platform-always-allow]
+    result: skip
