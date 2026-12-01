@@ -257,3 +257,12 @@ exact response bytes and compare its length and SHA-256 with the signed `parts`
 entry. Every part parses independently as JSON. Pending downloads return 409;
 known expired parts return 410, including after purge. Unknown numbers return 404.
 Receipts remain available until operation retention ends.
+
+## Metrics
+
+`data_subject_requests_total{kind,outcome}` counts each request the
+authenticated routes start: `kind` is `erasure` or `export`, `outcome` is
+`accepted`, `replayed`, `conflict` or `failed`. The intake runs in a
+`data subject request` span and logs one line with `kind`, `outcome` and the
+operation id. The first `PostgresDataSubjectStore::new` in a process registers
+every pair at zero.

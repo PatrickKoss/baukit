@@ -94,11 +94,14 @@ use axum::{
 };
 pub use baukit_core::ServiceIdentity;
 pub use baukit_telemetry::PrometheusHandle;
+pub use readiness_metrics::READINESS_CHECK_STATUS;
 use serde::Serialize;
 use tokio::task::JoinSet;
+use tracing::Instrument as _;
 
 #[cfg(feature = "jobs")]
 pub mod jobs_admin;
+mod readiness_metrics;
 #[cfg(feature = "sqlx-postgres")]
 pub use baukit_resilience::startup::{RetryAttempt, StartupError};
 
@@ -410,6 +413,7 @@ impl ReadinessRegistry {
         if checks.iter().any(|registered| registered.name() == name) {
             return Err(RegistrationError::DuplicateName(name));
         }
+        readiness_metrics::describe();
         checks.push(Arc::new(RegisteredCheck {
             name,
             timeout,
@@ -682,7 +686,7 @@ async fn readyz(State(state): State<OpsState>) -> impl IntoResponse {
     for (index, registered) in checks.into_iter().enumerate() {
         let name = registered.name().to_owned();
         let gating = registered.gating();
-        let task = tasks.spawn(run_check(index, registered));
+        let task = tasks.spawn(run_check(index, registered).in_current_span());
         task_metadata.insert(task.id(), (index, name, gating));
     }
 
@@ -762,6 +766,7 @@ async fn run_check<R: DynReadinessCheck + ?Sized>(
         ),
     };
 
+    readiness_metrics::record(registered.name(), status, error.as_deref());
     (
         index,
         registered.gating(),

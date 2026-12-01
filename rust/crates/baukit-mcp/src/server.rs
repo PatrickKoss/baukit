@@ -10,11 +10,13 @@ use rmcp::{
     service::RequestContext,
 };
 use serde_json::{Value, json};
+use tracing::Instrument as _;
 
 use crate::capabilities::{
     ScopedPrompt, ScopedResource, ScopedResourceTemplate, template_matches, validate_prompts,
     validate_resources,
 };
+use crate::tool_metrics::{self, ToolOutcome};
 use crate::{
     CancellationToken, McpConfigError, McpServices, Principal, PromptService, ResourceService,
 };
@@ -148,6 +150,7 @@ impl<T: ToolService, R: ResourceService, P: PromptService> RegisteredServices<T,
         } = services;
         let definitions = service.tools();
         let protocol_tools = compile_tools(&definitions)?;
+        crate::tool_metrics::register(&definitions);
         let resource_definitions = resources.as_ref().map_or_else(Vec::new, |s| s.list());
         let templates = resources.as_ref().map_or_else(Vec::new, |s| s.templates());
         validate_resources(&resource_definitions, &templates)?;
@@ -511,14 +514,30 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let principal = principal(&context)?;
-        let definition = self
-            .0
-            .catalog
-            .tool(&request.name)
-            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
+        let Some(definition) = self.0.catalog.tool(&request.name) else {
+            tool_metrics::record_unknown();
+            return Err(ErrorData::invalid_params("Unknown tool", None));
+        };
+        let span = tracing::info_span!("mcp tool", tool = definition.name.as_str());
         if !permitted(principal, definition) {
+            span.in_scope(|| tool_metrics::record(definition, ToolOutcome::Denied, None));
             return Err(ErrorData::invalid_request("insufficient_scope", None));
         }
+        self.run_tool(principal, definition, request, &context)
+            .instrument(span)
+            .await
+    }
+}
+
+impl<T: ToolService, R: ResourceService, P: PromptService> ProductServer<T, R, P> {
+    async fn run_tool(
+        &self,
+        principal: &Principal,
+        definition: &ScopedTool,
+        request: CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let started = std::time::Instant::now();
         let _request =
             self.0
                 .catalog
@@ -534,6 +553,12 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
                 context.ct.clone(),
             )
             .await;
+        let outcome = if result.is_ok() {
+            ToolOutcome::Success
+        } else {
+            ToolOutcome::Error
+        };
+        tool_metrics::record(definition, outcome, Some(started.elapsed()));
         let response = match result {
             Ok(value) => {
                 let mut result = CallToolResult::structured(value);

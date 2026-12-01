@@ -26,6 +26,7 @@ browser-session = [
 ]
 
 [dependencies]
+baukit-telemetry.workspace = true
 axum.workspace = true
 base64.workspace = true
 baukit-credential-vault = { workspace = true, optional = true }

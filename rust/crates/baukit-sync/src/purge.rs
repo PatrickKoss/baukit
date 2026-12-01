@@ -155,6 +155,7 @@ struct Candidate {
 ///
 /// Returns [`PurgeError::BatchLimitExceeded`] when the selector ignores its
 /// limit, and [`PurgeError::Database`] for any database error.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn purge_tombstone_batch(
     transaction: &mut Transaction<'_, Postgres>,
     table: &TombstoneTable,
@@ -197,6 +198,7 @@ pub async fn purge_tombstone_batch(
 ///
 /// Returns the first [`PurgeError`]. Batches committed before it stay
 /// committed.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn purge_tombstones(
     pool: &PgPool,
     tables: &[TombstoneTable],
@@ -219,6 +221,7 @@ pub async fn purge_tombstones(
 /// # Errors
 ///
 /// Returns any database error unchanged.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn purge_horizon(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
@@ -243,6 +246,7 @@ pub async fn purge_horizon(
 ///
 /// Returns [`PullGuardError::Cursor`] for a negative or stale cursor and
 /// [`PullGuardError::Database`] for any database error.
+#[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn guard_pull_cursor(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,

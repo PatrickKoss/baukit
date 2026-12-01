@@ -9,6 +9,7 @@ use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::metrics::{Intake, record_intake, request_kind};
 use super::{
     DataSubjectConfig, DataSubjectError, DataSubjectExportProduct, DataSubjectProduct,
     ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE, MAX_PURGE_BATCH_SIZE, NoExport,
@@ -45,6 +46,7 @@ impl<D, X> PostgresDataSubjectStore<D, X> {
     /// [`DataSubjectError::Configuration`] when `config` fails validation.
     pub fn new(pool: PgPool, config: DataSubjectConfig<D, X>) -> Result<Self, DataSubjectError> {
         config.validate()?;
+        super::metrics::describe_once();
         Ok(Self {
             pool,
             config: Arc::new(config),
@@ -124,6 +126,7 @@ impl<D, X> PostgresDataSubjectStore<D, X> {
         .await
     }
 
+    #[tracing::instrument(name = "data subject request", skip_all, fields(kind = request_kind(kind).as_str()), err(level = "debug"))]
     async fn start(
         &self,
         client_id: &str,
@@ -132,6 +135,20 @@ impl<D, X> PostgresDataSubjectStore<D, X> {
         product: &impl DataSubjectProduct,
         kind: OperationKind,
     ) -> Result<OperationResource, DataSubjectError> {
+        let intake = self
+            .start_unobserved(client_id, key, request, product, kind)
+            .await;
+        record_intake(kind, intake)
+    }
+
+    async fn start_unobserved(
+        &self,
+        client_id: &str,
+        key: &str,
+        request: &NormalizedRequest,
+        product: &impl DataSubjectProduct,
+        kind: OperationKind,
+    ) -> Result<Intake, DataSubjectError> {
         let (kind, job_type) = match kind {
             OperationKind::Erasure => ("erasure", ERASURE_JOB_TYPE),
             OperationKind::Export => ("export", EXPORT_JOB_TYPE),
@@ -153,7 +170,7 @@ impl<D, X> PostgresDataSubjectStore<D, X> {
             if row.try_get::<Vec<u8>, _>("request_hash")? != request_hash {
                 return Err(DataSubjectError::Conflict);
             }
-            return resource(&row);
+            return resource(&row).map(Intake::Replayed);
         }
         let mut subjects = product
             .resolve(&mut transaction, request.identifiers())
@@ -181,7 +198,7 @@ impl<D, X> PostgresDataSubjectStore<D, X> {
             .await?;
         let operation = resource(&row)?;
         transaction.commit().await?;
-        Ok(operation)
+        Ok(Intake::Accepted(operation))
     }
 
     /// Client- and kind-isolated operation lookup. Foreign operations are absent.

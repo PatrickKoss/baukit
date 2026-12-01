@@ -30,7 +30,7 @@ fn record(result: &'static str) {
     metrics::counter!(
         AUTH_KEY_CACHE_REQUESTS_TOTAL,
         "source" => OIDC_SOURCE,
-        "result" => result
+        "result" => baukit_telemetry::MetricLabel::fixed(result).as_label()
     )
     .increment(1);
 }
