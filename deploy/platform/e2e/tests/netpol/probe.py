@@ -46,6 +46,8 @@ POLL_SECONDS = 1
 FINISHED_PHASES = ("Succeeded", "Failed")
 TORN_DUMP = "in kernel doesn't exist"
 POD_DEADLINE_SECONDS = 900
+JOB_TTL_SECONDS = 60
+JOB_NAME_LABEL = "batch.kubernetes.io/job-name"
 RC_MARKER = "probe-rc="
 DUMP_CHARS = 2000
 
@@ -203,44 +205,76 @@ def probe_labels(row: Row) -> dict[str, str]:
     return {**row.labels, PROBE_LABEL: "true"}
 
 
-def pod_manifest(row: Row, name: str) -> dict:
+def job_manifest(row: Row, name: str) -> dict:
     labels = probe_labels(row)
     return {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {"name": name, "namespace": row.namespace, "labels": labels},
-        "spec": {
-            "restartPolicy": "Never",
-            "activeDeadlineSeconds": POD_DEADLINE_SECONDS,
-            "automountServiceAccountToken": False,
-            "enableServiceLinks": False,
-            "terminationGracePeriodSeconds": 0,
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 101,
-                "runAsGroup": 101,
-                "seccompProfile": {"type": "RuntimeDefault"},
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+            "name": name,
+            "namespace": row.namespace,
+            "labels": {
+                "app.kubernetes.io/name": "netpol-probe",
+                "app.kubernetes.io/part-of": "e2e",
+                "baukit.dev/process": "probe",
             },
-            "containers": [
-                {
-                    "name": "probe",
-                    "image": IMAGE,
-                    "imagePullPolicy": "Never",
-                    "command": ["sleep", str(POD_DEADLINE_SECONDS)],
-                    "readinessProbe": {"exec": {"command": ["false"]}, "periodSeconds": 300},
-                    "resources": {
-                        "requests": {"cpu": "10m", "memory": "16Mi"},
-                        "limits": {"cpu": "100m", "memory": "32Mi"},
-                    },
+        },
+        "spec": {
+            "backoffLimit": 0,
+            "activeDeadlineSeconds": POD_DEADLINE_SECONDS,
+            "ttlSecondsAfterFinished": JOB_TTL_SECONDS,
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "restartPolicy": "Never",
+                    "automountServiceAccountToken": False,
+                    "enableServiceLinks": False,
+                    "terminationGracePeriodSeconds": 0,
                     "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "readOnlyRootFilesystem": True,
-                        "capabilities": {"drop": ["ALL"]},
+                        "runAsNonRoot": True,
+                        "runAsUser": 101,
+                        "runAsGroup": 101,
+                        "seccompProfile": {"type": "RuntimeDefault"},
                     },
-                }
-            ],
+                    "containers": [
+                        {
+                            "name": "probe",
+                            "image": IMAGE,
+                            "imagePullPolicy": "Never",
+                            "command": ["sleep", str(POD_DEADLINE_SECONDS)],
+                            "readinessProbe": {
+                                "exec": {"command": ["false"]},
+                                "periodSeconds": 300,
+                            },
+                            "resources": {
+                                "requests": {
+                                    "cpu": "10m",
+                                    "memory": "16Mi",
+                                    "ephemeral-storage": "8Mi",
+                                },
+                                "limits": {
+                                    "cpu": "100m",
+                                    "memory": "32Mi",
+                                    "ephemeral-storage": "32Mi",
+                                },
+                            },
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                        }
+                    ],
+                },
+            },
         },
     }
+
+
+def job_pod_name(cluster: Cluster, namespace: str, job: str) -> str:
+    pods = cluster.json("get", "pods", "-n", namespace, "-l", f"{JOB_NAME_LABEL}={job}")
+    items = pods.get("items") or []
+    return items[0]["metadata"]["name"] if items else ""
 
 
 def ready_pod_ip(cluster: Cluster, namespace: str, labels: dict[str, str]) -> str:
@@ -297,6 +331,7 @@ class Probe:
         self.cluster = cluster
         self.row = row
         self.name = f"{prefix}-{row.number}"
+        self.pod = ""
         self.node = ""
         self.address = ""
         self.policies: tuple[str, ...] = ()
@@ -305,20 +340,33 @@ class Probe:
     def start(self) -> tuple[str, str]:
         namespace = self.row.namespace
         self.cluster.kubectl(
-            "delete", "pod", "-n", namespace, self.name, "--ignore-not-found", "--wait=true"
+            "delete",
+            "job",
+            "-n",
+            namespace,
+            self.name,
+            "--ignore-not-found",
+            "--wait=true",
+            "--cascade=foreground",
         )
         self.cluster.kubectl(
-            "create", "-f", "-", stdin=json.dumps(pod_manifest(self.row, self.name))
+            "create", "-f", "-", stdin=json.dumps(job_manifest(self.row, self.name))
         )
+        wait_until(
+            lambda: bool(job_pod_name(self.cluster, namespace, self.name)),
+            START_TIMEOUT_SECONDS,
+            f"job {self.name} created no pod",
+        )
+        self.pod = job_pod_name(self.cluster, namespace, self.name)
         self.cluster.kubectl(
             "wait",
             "-n",
             namespace,
-            f"pod/{self.name}",
+            f"pod/{self.pod}",
             "--for=jsonpath={.status.phase}=Running",
             f"--timeout={START_TIMEOUT_SECONDS}s",
         )
-        pod = self.cluster.json("get", "pod", "-n", namespace, self.name)
+        pod = self.cluster.json("get", "pod", "-n", namespace, self.pod)
         node = pod["spec"]["nodeName"]
         address = pod["status"]["podIP"]
         selecting = selecting_policies(self.cluster, namespace, probe_labels(self.row))
@@ -327,7 +375,7 @@ class Probe:
             "Egress" in (item["spec"].get("policyTypes") or []) for item in selecting
         )
         wait_until(
-            lambda: not other_pods_with_ip(self.cluster, namespace, self.name, address),
+            lambda: not other_pods_with_ip(self.cluster, namespace, self.pod, address),
             FENCE_TIMEOUT_SECONDS,
             f"another unfinished pod still holds the probe pod's IP {address}",
         )
@@ -337,7 +385,7 @@ class Probe:
             f"kube-router wrote no firewall chain for the probe pod on {node}",
         )
         wait_until(
-            lambda: self.cluster.exec(namespace, self.name, f"nslookup {SENTINEL_NAME}")[0] == 0,
+            lambda: self.cluster.exec(namespace, self.pod, f"nslookup {SENTINEL_NAME}")[0] == 0,
             SENTINEL_TIMEOUT_SECONDS,
             f"the known-allow DNS lookup of {SENTINEL_NAME} never worked from the probe pod",
         )
@@ -346,14 +394,14 @@ class Probe:
 
     def fenced(self, node: str, address: str, max_age: float = POLL_SECONDS) -> bool:
         rules = self.cluster.node_rules(node, max_age)
-        return fenced(rules, self.row.namespace, self.name, address, self.policies)
+        return fenced(rules, self.row.namespace, self.pod, address, self.policies)
 
     def check_still_fenced(self) -> None:
         rules = self.cluster.node_rules(self.node, max_age=0)
         namespace = self.row.namespace
-        if still_fenced(rules, namespace, self.name, self.address, self.egress_policed):
+        if still_fenced(rules, namespace, self.pod, self.address, self.egress_policed):
             return
-        chains = pod_chains(rules, namespace, self.name, self.address) or {}
+        chains = pod_chains(rules, namespace, self.pod, self.address) or {}
         dump = " | ".join(line for lines in chains.values() for line in lines)
         raise ChainDropped(
             "kube-router dropped the probe pod's firewall chain during the probe: "
@@ -367,7 +415,7 @@ class Probe:
     def resolve(self, address: str) -> None:
         if self.row.kind != "service":
             return
-        code, output = self.cluster.exec(self.row.namespace, self.name, f"nslookup {address}")
+        code, output = self.cluster.exec(self.row.namespace, self.pod, f"nslookup {address}")
         if code != 0:
             raise ProbeError(f"DNS lookup of {address} failed: {output[-200:]}")
 
@@ -376,7 +424,7 @@ class Probe:
         command = f"nc -v -z -w {CONNECT_TIMEOUT_SECONDS} {address} {self.row.port}"
         verdict, reason = "deny", ""
         for attempt in range(1, attempts + 1):
-            verdict, reason = classify(*self.cluster.exec(self.row.namespace, self.name, command))
+            verdict, reason = classify(*self.cluster.exec(self.row.namespace, self.pod, command))
             if verdict == "allow":
                 return verdict, reason, attempt
             if attempt < attempts:
@@ -388,11 +436,12 @@ class Probe:
             [
                 "kubectl",
                 "delete",
-                "pod",
+                "job",
                 "-n",
                 self.row.namespace,
                 self.name,
                 "--wait=false",
+                "--cascade=background",
                 "--ignore-not-found",
             ],
             capture_output=True,

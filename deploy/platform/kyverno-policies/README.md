@@ -43,6 +43,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-pdb-for-replicated` | replicated tenant Deployments and StatefulSets: a PDB selects their pods | Audit, background off |
 | `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
 | `validate-pdb` | tenant PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
+| `validate-pdb-platform` | PDBs outside tenants: the same checks as `validate-pdb` | Audit until KY-4 |
 | `validate-hpa` | tenant HPAs and the workloads they target: no `spec.replicas` owned outside the scale subresource, `minReplicas` at least 1 | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
@@ -113,9 +114,13 @@ or a ClusterRole by name. `../lint/budget.toml` holds their count, which may onl
 | `alloy` | Alloy DaemonSet | it reads root-owned logs under `/var/log/pods` |
 | `node-exporter` | node-exporter DaemonSet | host metrics need the host network, PID namespace and filesystems |
 | `cnpg-tenant-pods` | CNPG instance and job pods in tenant namespaces | the instance manager uses the mounted service account token and the operator leaves `automountServiceAccountToken` unset; only pods the CNPG operator or the Job controller creates, whose service account is named after their `cnpg.io/cluster`, qualify |
+| `cnpg-tenant-jobs` | CNPG Jobs in tenant namespaces, `validate-jobs` only | CloudNativePG 1.30.2 has no Cluster field for a Job's `ttlSecondsAfterFinished` or `backoffLimit` and deletes the Jobs itself; only Jobs the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualify |
+| `cnpg-barman-plugin-volume` | CNPG pods and Jobs, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
 | `prometheus-operator-rbac`, `flagger-rbac`, `kyverno-migrate-rbac` | chart ClusterRoles | upstream RBAC with `*` verbs or resources, see each reason |
 
-`tests/policy-exceptions` proves that an exception lifts only its own workload.
+`tests/policy-exceptions` proves that an exception lifts only its own workload;
+`tests/cnpg-operator-exceptions` and `tests/cnpg-operator-exceptions-tenant` do the same for the
+CNPG exceptions, as the operator and as a tenant.
 
 ## Tests
 

@@ -17,9 +17,8 @@ import yaml
 from run_ci_policies import run_command
 from run_cluster_policies import SIBLING_KINDS, Universe, sibling_context
 
-POLICY = (
-    Path(__file__).resolve().parents[2] / "kyverno-policies/policies/require-pdb-for-replicated.yaml"
-)
+POLICIES = Path(__file__).resolve().parents[2] / "kyverno-policies/policies"
+POLICY = POLICIES / "require-pdb-for-replicated.yaml"
 NAMESPACE = "product"
 LABELS = {"app.kubernetes.io/name": "shop", "baukit.dev/process": "api"}
 
