@@ -621,6 +621,8 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7
 - [ ] FX-8 `baukit check policy` handles product deploy layouts: an umbrella `deploy/Chart.yaml` with an aliased baukit-app dependency (leitbild), top-level values for sibling charts (heldengang `suite:`, bauvisite `executor:` and `inventory:`), and a gitops overlay that renders no baukit-app HelmRelease (pruefstand deploys through `deploy/k8s`), which gets a note instead of an error
 - [ ] FX-9 `baukit policy check --resources <file>` evaluates the bundle against a dump of live objects, so platform bumps can preflight live tenants (`kyverno apply --cluster` evaluates zero ValidatingPolicy rules)
+- [ ] FX-10 baukit-sync paged resync livelock (found by TV-7): `check_pull_cursor` rejects a cursor in (0, horizon), so a full resync's second page fails again whenever an owner has more than one page of rows below the purge horizon; fix in Rust and `sync-client` with a SyncPull progress property
+- [ ] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
 - [ ] release 0.37.0
 
 ### 0.38.0
