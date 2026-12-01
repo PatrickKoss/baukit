@@ -1,0 +1,31 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: block-ephemeral-containers
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Block ephemeral containers in production tenants
+    policies.kyverno.io/severity: high
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+        baukit.dev/environment: production
+  validations:
+    - expression: size(object.spec.?ephemeralContainers.orValue([])) == 0
+      message: >-
+        Production tenant Pods take no ephemeral containers. A debug container shares the pod's
+        process and network namespaces and bypasses the image policies. Debug in a staging tenant
+        or reproduce the issue from logs and traces.

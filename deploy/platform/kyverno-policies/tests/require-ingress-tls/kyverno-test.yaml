@@ -1,0 +1,27 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-ingress-tls
+policies:
+- ../../policies/require-ingress-tls.yaml
+resources:
+- resources.yaml
+clusterResources:
+- cluster-resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: require-ingress-tls
+  kind: Ingress
+  resources:
+  - tls
+  - platform-wildcard
+  result: pass
+- isValidatingPolicy: true
+  policy: require-ingress-tls
+  kind: Ingress
+  resources:
+  - no-tls
+  - partial-tls
+  - no-host
+  - tenant-wildcard
+  result: fail

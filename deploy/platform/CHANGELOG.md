@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Nine new Kyverno policies close the gaps the PSS `restricted` set leaves (assurance plan KY-S1 to KY-S8, KY-S10). Deny in tenants: `require-readonly-rootfs`, `require-explicit-security-context`, `restrict-privileged-ports`; Deny in production tenants: `block-ephemeral-containers`; Deny everywhere: `require-ingress-tls` (wildcard hosts only in tenants), `restrict-rbac-escalation` (its secrets list and watch rule only in tenants), `deny-legacy-sa-token-secrets`; Audit: `disallow-secrets-in-env`, `require-workload-netpol` and `restrict-secret-list-rbac`, which reports the platform operators that list or watch secrets. Exception `prometheus-scrape-token` keeps the token Secret kube-prometheus-stack's apiserver and kubelet ServiceMonitors read, and the exception budget goes from 15 to 16. The offline apply lists rendered NetworkPolicies through the context file. The `baukit-app` all-options test profile gives its web Ingress a TLS entry.
+- `verify-baukit-images` also requires an SLSA provenance v1 attestation signed with the product key (KY-S9).
+
 ## [0.35.1] - 2026-12-01
 
 ## [0.35.0] - 2026-12-01

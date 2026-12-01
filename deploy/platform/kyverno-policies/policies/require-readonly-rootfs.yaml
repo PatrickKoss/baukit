@@ -1,0 +1,36 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-readonly-rootfs
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Require a read-only root filesystem in tenants
+    policies.kyverno.io/severity: medium
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: writable
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([]))
+        .filter(c, !c.?securityContext.?readOnlyRootFilesystem.orValue(false))
+        .map(c, c.name)
+  validations:
+    - expression: size(variables.writable) == 0
+      messageExpression: >-
+        "Containers " + variables.writable.join(", ") +
+        " must set securityContext.readOnlyRootFilesystem to true. Mount an emptyDir with a" +
+        " sizeLimit for each path the process writes to."

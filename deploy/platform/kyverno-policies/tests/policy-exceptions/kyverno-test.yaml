@@ -5,10 +5,12 @@ metadata:
 policies:
   - ../../policies/require-container-resources.yaml
   - ../../policies/restrict-wildcard-rbac.yaml
+  - ../../policies/deny-legacy-sa-token-secrets.yaml
 exceptions:
   - ../../exceptions/k3s-coredns.yaml
   - ../../exceptions/k3s-servicelb-traefik.yaml
   - ../../exceptions/prometheus-operator-rbac.yaml
+  - ../../exceptions/prometheus-scrape-token.yaml
 resources:
   - resources.yaml
 results:
@@ -31,4 +33,14 @@ results:
     policy: restrict-wildcard-rbac
     kind: ClusterRole
     resources: [flagger-copy]
+    result: fail
+  - isValidatingPolicy: true
+    policy: deny-legacy-sa-token-secrets
+    kind: Secret
+    resources: [kube-prometheus-stack-prometheus-token]
+    result: skip
+  - isValidatingPolicy: true
+    policy: deny-legacy-sa-token-secrets
+    kind: Secret
+    resources: [prometheus-token-other-ns, prometheus-token-other-account]
     result: fail

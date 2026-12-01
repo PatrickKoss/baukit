@@ -1,0 +1,36 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-privileged-ports
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Restrict privileged container ports in tenants
+    policies.kyverno.io/severity: medium
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: lowPorts
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([]))
+        .map(c, c.?ports.orValue([]).filter(p, p.containerPort < 1024)
+          .map(p, c.name + ":" + string(p.containerPort)))
+        .flatten()
+  validations:
+    - expression: size(variables.lowPorts) == 0
+      messageExpression: >-
+        "Container ports " + variables.lowPorts.join(", ") + " are below 1024, which needs" +
+        " NET_BIND_SERVICE or root. Listen on 1024 or above and map the public port in the Service."

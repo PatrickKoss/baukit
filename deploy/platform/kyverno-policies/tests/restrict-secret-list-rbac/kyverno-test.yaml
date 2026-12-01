@@ -1,0 +1,37 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-secret-list-rbac
+policies:
+- ../../policies/restrict-secret-list-rbac.yaml
+resources:
+- resources.yaml
+clusterResources:
+- cluster-resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-secret-list-rbac
+  kind: Role
+  resources:
+  - named-secret-reader
+  - kube-system-lister
+  - tenant-lister
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-secret-list-rbac
+  kind: ClusterRole
+  resources:
+  - system:controller:test
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-secret-list-rbac
+  kind: Role
+  resources:
+  - platform-lister
+  result: fail
+- isValidatingPolicy: true
+  policy: restrict-secret-list-rbac
+  kind: ClusterRole
+  resources:
+  - operator-watcher
+  result: fail
