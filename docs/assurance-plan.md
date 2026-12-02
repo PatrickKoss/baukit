@@ -881,6 +881,9 @@ then merges forward into `task/assurance`.
   retryable answer with attempts left requeues. Gate 79d943d3c fixes: baukit-audit listed in
   migrations.toml, testcontainers doc links, continuity ruff format, fuzz lock; audit migration squawk
   fixes delegated (auditmig).
+- auditmig merged (8f46d432a): baukit-audit 0001 sets lock/statement timeouts, event_version bigint
+  with a u32 CHECK, re-runnable DDL; template copy identical; two Docker tests (range, rerun);
+  chain-v1 vectors unchanged (hash encodes the Rust u32).
 
 ## Sources
 
