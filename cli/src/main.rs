@@ -60,6 +60,7 @@ fn policy_check(command: &PolicyCheckCommand) -> ExitCode {
             .baukit_root
             .clone()
             .or_else(|| env::var_os("BAUKIT_ROOT").map(PathBuf::from)),
+        resources: command.resources.clone(),
     };
     findings_report(
         run_policy_check(&request, &ProcessTools).map(|report| (report.lines, report.failed)),

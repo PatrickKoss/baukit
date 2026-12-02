@@ -26,6 +26,7 @@ use crate::{
 const MAX_BEARER_TOKEN_BYTES: usize = 16 * 1024;
 const IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 5;
 const INVALID_BEARER_BUCKET: &str = "invalid-bearer";
+const USER_BUCKET: &str = "user";
 
 struct Security<V, S, A> {
     config: McpConfig,
@@ -33,6 +34,7 @@ struct Security<V, S, A> {
     services: Arc<Catalog>,
     store: Arc<S>,
     quota: Quota,
+    user_quota: Option<Quota>,
     metadata_url: String,
     policy: Arc<A>,
 }
@@ -45,6 +47,7 @@ impl<V, S, A> Clone for Security<V, S, A> {
             services: Arc::clone(&self.services),
             store: Arc::clone(&self.store),
             quota: self.quota,
+            user_quota: self.user_quota,
             metadata_url: self.metadata_url.clone(),
             policy: Arc::clone(&self.policy),
         }
@@ -99,6 +102,7 @@ where
     );
     let security = Security {
         quota: config.quota()?,
+        user_quota: config.user_quota()?,
         metadata_url: config.metadata_url()?,
         config,
         verifier: Arc::new(verifier),
@@ -238,6 +242,7 @@ async fn admit<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
     };
     consume_quota(state, &verified).await?;
     let principal = apply_policy(state, &verified, token).await?;
+    consume_user_quota(state, &principal).await?;
     let mut request = if request.method() == Method::POST {
         screen_post_body(state, request, &principal).await?
     } else {
@@ -346,7 +351,27 @@ async fn consume_quota<V: IdentityVerifier, S: RateLimitStore, A: Authentication
         principal.issuer().unwrap_or_default(),
         principal.subject(),
     ]);
-    let Ok(decision) = state.store.check_and_consume(&key, state.quota).await else {
+    consume(state, &key, state.quota).await
+}
+
+/// Bounds one resolved product user across every identity the policy maps onto it.
+async fn consume_user_quota<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
+    principal: &Principal,
+) -> Result<(), Box<Response>> {
+    let Some(quota) = state.user_quota else {
+        return Ok(());
+    };
+    let key = quota_key(&[USER_BUCKET, &state.config.resource_url, principal.subject()]);
+    consume(state, &key, quota).await
+}
+
+async fn consume<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
+    state: &Security<V, S, A>,
+    key: &str,
+    quota: Quota,
+) -> Result<(), Box<Response>> {
+    let Ok(decision) = state.store.check_and_consume(key, quota).await else {
         return Err(Box::new(error(
             StatusCode::SERVICE_UNAVAILABLE,
             "rate_limit_unavailable",
@@ -524,6 +549,10 @@ mod tests {
         let split_b = quota_key(&["https://mcp/x", "https://idp", "a:b"]);
         assert_ne!(split_a, split_b);
         assert_eq!(quota_key(&["r", "i:", "s"]), "mcp:1:r:2:i::1:s");
+        assert_ne!(
+            quota_key(&[USER_BUCKET, "https://mcp/x", "alice"]),
+            quota_key(&["https://mcp/x", USER_BUCKET, "alice"])
+        );
     }
 
     #[test]

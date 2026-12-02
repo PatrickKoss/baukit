@@ -94,8 +94,10 @@ pub fn prepare(profile: &Profile, policies: &Policies, work: &Path) -> Result<Ap
             .cloned()
             .map(|object| in_namespace(object, namespace)),
     );
-    for object in &mut objects {
-        pin_release_digests(object);
+    if profile.pin_digests {
+        for object in &mut objects {
+            pin_release_digests(object);
+        }
     }
     let mut context_objects = objects.clone();
     context_objects.extend(stand_ins(&objects, &policies.listed)?);

@@ -225,6 +225,49 @@ def macro_condition(text: str, name: str) -> str:
     return " ".join(match.group(1).removeprefix(">").split())
 
 
+def rule_condition(text: str, name: str) -> str:
+    match = re.search(
+        rf"^- rule: {re.escape(name)}\n(?:  .*\n)*?  condition: >\n((?:    .*\n)+)",
+        text,
+        re.MULTILINE,
+    )
+    if match is None:
+        raise AssertionError(f"rule {name} not found")
+    return " ".join(match.group(1).split())
+
+
+def matches_comparisons(condition: str, event: dict[str, str]) -> bool:
+    # Evaluates and/or of "field = value" and "field startswith value" terms, the subset
+    # baukit_runc_init uses, left to right without precedence, so every or sits in parentheses.
+    # A field the event lacks never matches.
+    tokens = re.findall(r"\(|\)|\band\b|\bor\b|[^\s()]+ (?:=|startswith) [^\s()]+", condition)
+
+    def term(position: int) -> tuple[bool, int]:
+        if tokens[position] == "(":
+            value, position = expression(position + 1)
+            return value, position + 1
+        field, operator, expected = tokens[position].split(" ", 2)
+        actual = event.get(field)
+        if actual is None:
+            return False, position + 1
+        if operator == "=":
+            return actual == expected, position + 1
+        return actual.startswith(expected), position + 1
+
+    def expression(position: int) -> tuple[bool, int]:
+        value, position = term(position)
+        while position < len(tokens) and tokens[position] in ("and", "or"):
+            operator = tokens[position]
+            right, position = term(position + 1)
+            value = (value and right) if operator == "and" else (value or right)
+        return value, position
+
+    value, position = expression(0)
+    if position != len(tokens):
+        raise AssertionError(f"unparsed condition: {condition}")
+    return value
+
+
 def config_maps(rendered: str) -> dict[str, str]:
     found = {}
     for document in re.split(r"^---$", rendered, flags=re.MULTILINE):
@@ -283,6 +326,53 @@ class RuntimeExecTest(unittest.TestCase):
 
         self.assertIn("container_entrypoint", condition)
         self.assertNotIn("pname", condition)
+
+    def test_runc_init_from_its_memfd_clone_is_excluded(self) -> None:
+        # Fields of the 0.36.1 platform e2e event (2026-12-02): "6 init", parent runc.
+        condition = macro_condition(self.rules, "baukit_runc_init")
+        base = {"proc.name": "6", "proc.pname": "runc", "proc.args": "init"}
+
+        for exe in ("runc", "/proc/self/fd/6"):
+            with self.subTest(exe=exe):
+                self.assertTrue(matches_comparisons(condition, {**base, "proc.exe": exe}))
+        memfd = {**base, "proc.exe": "6", "proc.exepath": "memfd:runc_cloned:/proc/self/exe"}
+        self.assertTrue(matches_comparisons(condition, memfd))
+
+    def test_a_command_started_by_an_exec_is_not_runc_init(self) -> None:
+        condition = macro_condition(self.rules, "baukit_runc_init")
+        exec_events = {
+            "sh": {
+                "proc.exe": "sh",
+                "proc.exepath": "/bin/sh",
+                "proc.pname": "runc",
+                "proc.args": "",
+            },
+            "sh named init": {
+                "proc.exe": "/bin/sh",
+                "proc.exepath": "/bin/sh",
+                "proc.pname": "runc",
+                "proc.args": "init",
+            },
+            "fd exec outside runc": {
+                "proc.exe": "/proc/self/fd/6",
+                "proc.exepath": "memfd:payload",
+                "proc.pname": "sh",
+                "proc.args": "init",
+            },
+        }
+
+        for name, event in exec_events.items():
+            with self.subTest(name):
+                self.assertFalse(matches_comparisons(condition, event))
+
+    def test_serving_container_rule_skips_only_runc_init(self) -> None:
+        condition = rule_condition(self.rules, "Baukit unexpected process in api or worker")
+
+        self.assertEqual(
+            condition,
+            "spawned_process and baukit_serving_container and proc.vpid != 1"
+            " and not baukit_runc_init",
+        )
 
     def test_cnpg_exceptions_name_each_process(self) -> None:
         child = macro_condition(self.rules, "baukit_cnpg_instance_manager_child")

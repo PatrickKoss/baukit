@@ -7,9 +7,15 @@ ignores:
   - "**/baukit-*/**"
   - "**/baukit-test/**"
   - "**/*-test-support/**"
+  - "**/test-support/**"
   - "**/tests/**"
   - "**/benches/**"
   - "**/examples/**"
+  - "**/*-load/**"
+  - "**/load/**"
+  - "**/xtask/**"
+  - "**/tools/**"
+  - "**/*-cli/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
   - "**/tests.rs"
@@ -17,20 +23,65 @@ ignores:
 utils:
   waits:
     regex: '\b(sleep|sleep_until)\s*\(|\.tick\s*\(\s*\)'
-rule:
-  any:
-    - kind: loop_expression
-    - kind: while_expression
-  matches: waits
-  not:
+  # An awaited event source wakes the loop for work, not on a timer: `.recv().await` in the body or
+  # `msg = rx.recv() =>` in a select! branch. `cancelled()` is a stop signal and does not count.
+  # A watch named shutdown, stop or cancel is a stop signal too, so its `.changed()` counts only when
+  # the loop has no such watch.
+  events:
     any:
-      # Report the outermost loop once.
+      - regex: '\.(\w*recv\w*|next|accept|read|notified|join_next)\s*\([^()]*\)\s*(\.await|=>)'
+      - regex: '\.changed\s*\(\s*\)\s*(\.await|=>)'
+        not:
+          regex: '(?i)(shutdown|stop|cancel|terminat)\w*\.changed\s*\('
+  # A wait with an end is not background work: a poll inside timeout(..), a loop that breaks or
+  # returns with a result (a retry or a wait for a state), or a while bounded by a deadline, an
+  # attempt counter or an awaited state check. `break` and `return` alone are stop paths, and so are
+  # `return Err(..)` and a return under an `if` that tests cancellation or shutdown.
+  bounded:
+    any:
       - inside:
           stopBy: end
-          any:
-            - kind: loop_expression
-            - kind: while_expression
-          matches: waits
+          kind: call_expression
+          has:
+            field: function
+            regex: '(^|::)timeout(_at)?$'
+      # Text, not a break_expression: tree-sitter-rust leaves `break (a, b)` without its value and
+      # select! arms are token trees.
+      - regex: '\bbreak\s+[^\s'';},]'
+      - has:
+          stopBy: end
+          kind: return_expression
+          regex: '^return\s+\S'
+          not:
+            any:
+              - regex: '^return\s+Err\b'
+              - inside:
+                  stopBy: end
+                  kind: if_expression
+                  has:
+                    field: condition
+                    regex: '(?i)cancel|shutdown|stop'
+      - kind: while_expression
+        has:
+          field: condition
+          regex: '(?i)deadline|instant::now|elapsed|attempt|retr(y|ies)|tries|\.await'
+  heartbeatless:
+    any:
+      - kind: loop_expression
+      - kind: while_expression
+    matches: waits
+    not:
+      any:
+        - matches: events
+        - matches: bounded
+rule:
+  matches: heartbeatless
+  not:
+    any:
+      # Report the outermost flagged loop once.
+      - inside:
+          stopBy: end
+          matches: heartbeatless
       - inside:
           stopBy: end
           kind: mod_item

@@ -89,6 +89,10 @@ pub struct PolicyCheckCommand {
     /// Baukit checkout whose deploy/chart/baukit-app renders the product. Default: `$BAUKIT_ROOT`.
     #[arg(long)]
     pub baukit_root: Option<PathBuf>,
+    /// Check these live objects (multi-document YAML or a `kubectl get -o yaml` List) instead of
+    /// the product's renders, one namespace at a time.
+    #[arg(long)]
+    pub resources: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

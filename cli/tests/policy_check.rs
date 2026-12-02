@@ -172,3 +172,218 @@ fn policy_check_missing_baukit_root_is_a_setup_error() -> Result<()> {
     );
     Ok(())
 }
+
+fn run_baukit(args: &[&str], product: &Path) -> Result<(Option<i32>, String)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_baukit"))
+        .args(args)
+        .current_dir(product)
+        .env("PATH", tools_path()?)
+        .env("BAUKIT_ROOT", baukit_root())
+        .output()
+        .context("running baukit")?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok((output.status.code(), text))
+}
+
+fn append(path: &Path, text: &str) -> Result<()> {
+    let existing = fs::read_to_string(path)?;
+    fs::write(path, format!("{existing}{text}"))?;
+    Ok(())
+}
+
+#[test]
+fn policy_check_umbrella_chart_renders_the_aliased_subtree() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let product = platform_product(parent.path())?;
+    let values = product.join("deploy/values.yaml");
+    let indented: String = fs::read_to_string(&values)?
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect();
+    fs::write(
+        &values,
+        format!("redis:\n  enabled: true\napplication:\n{indented}"),
+    )?;
+    fs::write(
+        product.join("deploy/Chart.yaml"),
+        "apiVersion: v2\nname: umbrella\nversion: 0.1.0\ndependencies:\n  - name: redis\n    version: 1.0.0\n  - name: baukit-app\n    alias: application\n    version: 0.1.0\n",
+    )?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(
+        output
+            .contains("note: deploy/values.yaml renders baukit-app from its `application` values"),
+        "{output}"
+    );
+    assert!(output.contains("policy check: 3 renders pass"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn policy_check_declared_sibling_values_pass_and_undeclared_ones_fail() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let product = platform_product(parent.path())?;
+    append(&product.join("deploy/values.yaml"), "suite:\n  peers: {}\n")?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(2), "{output}");
+    assert!(
+        output.contains("additional properties 'suite' not allowed"),
+        "{output}"
+    );
+    append(
+        &product.join("baukit-check.toml"),
+        "\n[policy]\nsibling-values = [\"suite\"]\n",
+    )?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(output.contains("sibling charts under suite,"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn policy_check_sibling_chart_directories_own_their_keys_and_typos_still_fail() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let product = platform_product(parent.path())?;
+    for chart in ["executor-chart", "inventory-chart"] {
+        fs::create_dir_all(product.join("deploy").join(chart).join("templates"))?;
+    }
+    let values = product.join("deploy/values.yaml");
+    append(
+        &values,
+        "executor:\n  enabled: true\ninventory:\n  enabled: true\n",
+    )?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(
+        output.contains("sibling charts under executor, inventory,"),
+        "{output}"
+    );
+    append(&values, "executr:\n  enabled: true\n")?;
+    let (code, output) = policy_check(&product, &baukit_root())?;
+    assert_eq!(code, Some(2), "{output}");
+    assert!(
+        output.contains("additional properties 'executr' not allowed"),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[test]
+fn policy_check_overlay_without_an_app_release_gets_a_note() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let product = platform_product(parent.path())?;
+    let overlay = product.join("deploy/gitops/devices");
+    fs::create_dir_all(&overlay)?;
+    fs::write(
+        overlay.join("kustomization.yaml"),
+        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - broker.yaml\n",
+    )?;
+    fs::write(
+        overlay.join("broker.yaml"),
+        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: broker\n  namespace: devices\n",
+    )?;
+    let (code, output) = run_baukit(&["check", "policy"], &product)?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(
+        output.contains(
+            "deploy/gitops/devices renders no HelmRelease of the baukit-app chart, so no policy runs on it"
+        ),
+        "{output}"
+    );
+    Ok(())
+}
+
+const PLACEHOLDER_TAG: &str = ":0.0.0-unset\"";
+
+/// The chart render of the generated product, pinned as a release pins it, in namespace `shop`.
+fn live_objects(product: &Path) -> Result<Vec<serde_json::Value>> {
+    let output = Command::new("helm")
+        .args(["template", "policy-app"])
+        .arg(baukit_root().join("deploy/chart/baukit-app"))
+        .args(["--namespace", "shop", "--values"])
+        .arg(product.join("deploy/values.yaml"))
+        .env("PATH", tools_path()?)
+        .output()
+        .context("running helm template")?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let pinned = String::from_utf8(output.stdout)?.replace(
+        PLACEHOLDER_TAG,
+        &format!(":0.0.0-unset@sha256:{}\"", "0".repeat(64)),
+    );
+    let mut objects = Vec::new();
+    for document in serde_yaml_ng::Deserializer::from_str(&pinned) {
+        let mut object = <serde_json::Value as serde::Deserialize>::deserialize(document)?;
+        if let Some(metadata) = object.get_mut("metadata").and_then(|m| m.as_object_mut()) {
+            metadata.insert("namespace".to_owned(), "shop".into());
+            objects.push(object);
+        }
+    }
+    ensure!(!objects.is_empty(), "helm rendered nothing");
+    Ok(objects)
+}
+
+fn check_dump(dump: &Path) -> Result<(Option<i32>, String)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_baukit"))
+        .args(["policy", "check", "--resources"])
+        .arg(dump)
+        .env("PATH", tools_path()?)
+        .env_remove("BAUKIT_ROOT")
+        .output()
+        .context("running baukit policy check --resources")?;
+    Ok((
+        output.status.code(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    ))
+}
+
+#[test]
+fn policy_check_resources_list_dump_passes() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let product = platform_product(parent.path())?;
+    let objects = live_objects(&product)?;
+    let dump = parent.path().join("live.yaml");
+    let list = serde_json::json!({"apiVersion": "v1", "kind": "List", "items": objects});
+    fs::write(&dump, serde_yaml_ng::to_string(&list)?)?;
+    let (code, output) = check_dump(&dump)?;
+    assert_eq!(code, Some(0), "{output}");
+    assert!(output.contains("policy check: shop passed "), "{output}");
+    assert!(
+        output.contains("policy check: 1 namespaces pass"),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[test]
+fn policy_check_resources_dump_without_network_policies_fails() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let product = platform_product(parent.path())?;
+    let stream: String = live_objects(&product)?
+        .iter()
+        .filter(|object| object.get("kind").and_then(|kind| kind.as_str()) != Some("NetworkPolicy"))
+        .map(|object| serde_json::to_string(object).map(|text| format!("---\n{text}\n")))
+        .collect::<Result<_, _>>()?;
+    let dump = parent.path().join("live.yaml");
+    fs::write(&dump, stream)?;
+    let (code, output) = check_dump(&dump)?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(
+        output.contains(
+            "FAIL shop: bundle-workload-netpol: Deployment/shop/policy-app-baukit-app-api"
+        ),
+        "{output}"
+    );
+    Ok(())
+}

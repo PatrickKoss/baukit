@@ -118,6 +118,10 @@ Patch `spec.values.siteUrl`, `web.secureCookies`, and the chart ingress values
 for the instance hostname/TLS policy. The checked-in `posthog.invalid` URL and
 disabled ingress are safe base defaults, not an operable public endpoint.
 
+An overlay that sets `ingress.enabled` must also set `ingress.secretName` and a
+cert-manager issuer. The `require-ingress-tls` policy refuses an Ingress whose
+host is not listed under `spec.tls`, and the HelmRelease then stays unready.
+
 The resource settings are the measured low-traffic local envelope documented
 by the consuming overlay. Re-measure before using this base on another node or
 enabling excluded PostHog products. PostgreSQL, ClickHouse, Redpanda, and

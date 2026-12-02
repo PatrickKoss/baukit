@@ -2,8 +2,17 @@
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-02
+
+- Upgrade note for 0.36: `require-ingress-tls` refuses an Ingress whose host has no `spec.tls` entry. An overlay that enables the PostHog chart ingress must set `ingress.secretName` and a cert-manager issuer, or the HelmRelease stays unready. The PostHog README says so now.
+- The local overlay's Prometheus requests and limits 1536Mi of memory, with no CPU limit. At 768Mi with a 600m CPU limit it ran out of memory replaying its WAL after a restart, and each kill left more WAL for the next replay, so it restarted in a loop.
+- Upgrade note for 0.36: `verify-baukit-images` (KY-S9) refuses any new Pod whose image lacks an SLSA provenance v1 attestation. Running Pods keep running, but a node restart, a reschedule, a Helm hook or a release then fails. Attest every image your tenants run (`scripts/generate-provenance.py` from the backend template, then `cosign attest`) before you apply the policy.
 - CVE-2026-85393, a node-forge signature forgery that OSV widened on 2026-12-01, joins the image findings of `posthog/posthog:release-1.43.1`. The image bundles node-forge 1.4.0 or older, and no newer PostHog release exists.
 - The Loki gateway and the e2e echo image move to the nginx-unprivileged 1.31.10-alpine rebuild (`sha256:2f67b750…`), which drops the six libxml2 findings. The echo Dockerfile runs `apk upgrade --no-cache libssl3 libcrypto3` as root, so it ships OpenSSL 3.5.9-r2. CVE-2026-124709, the Alpine OpenSSL QUIC stream memory leak fixed in 3.5.9-r2, joins the image findings of the fourteen pulled images it hits (bats, curl, hcloud CCM and CSI, the Loki gateway, Traefik, the four Flux controllers, kured, python, k8s-sidecar and rustfs): no upstream image ships the fix as of 2026-12-01, including Flux 2.10.1, Traefik v3.8.0, hcloud-csi-driver v2.24.3 and rustfs 1.0.7. The new entries expire on 2026-12-31.
+- CVE-2026-107494, an OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames, joins the image findings of the twenty pulled Alpine images it hits (bats, curl, falcosidekick, hcloud CCM and CSI, the Loki gateway, Traefik, flagger, the four Flux controllers, kured, PostHog's postgres 14.25 and redis 6.2.24, python, k8s-sidecar, rustfs, and the Tailscale operator and proxy), and the redis 8.10.3-alpine image gets its own entry. Alpine published the fix, openssl 3.5.10-r0, on 2026-12-01, and as of 2026-12-02 none of these upstream images has been rebuilt with it, including Flux 2.10.1, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7 and redis 8.12.0. On Alpine 3.23 the CVE-2026-124709 fix is also 3.5.10-r0, so that ID joins the postgres 14.25-alpine3.23 and redis 8.10.3-alpine entries. The e2e echo image and the web template image run `apk upgrade --no-cache libssl3 libcrypto3`, so a fresh build ships 3.5.10-r0. These entries expire with their images' existing entries, and the new redis 8.10.3 entry expires on 2027-01-13.
+- CVE-2026-140009, unbounded automatic Pong replies in ws 7.4.6, joins the image findings of `posthog/posthog:release-1.43.1`. The plugin server's ethers 5.7.2 bundles it, and no newer PostHog release exists.
+
+- Falco's "Baukit unexpected process in api or worker" rule no longer fires on runc's own `init` re-exec when a container starts or an exec enters it. `baukit_runc_init` now also matches runc running from its memfd clone, where Falco reports the process as `6` with the executable under `/proc/self/fd/`. A command the exec starts still fires.
 
 ## [0.36.0] - 2026-12-01
 

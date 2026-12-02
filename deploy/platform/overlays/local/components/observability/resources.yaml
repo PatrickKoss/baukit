@@ -35,13 +35,14 @@ spec:
         retention: 2d
         # About 85% of the 2Gi PVC, in Prometheus base-2 units. Change both together.
         retentionSize: 1740MB
+        # WAL replay after a restart needs more than steady state; at 768Mi each OOM kill left more WAL
+        # and the next replay died too. Memory request equals limit; no CPU limit throttles the replay.
         resources:
           requests:
             cpu: 100m
-            memory: 256Mi
+            memory: 1536Mi
           limits:
-            cpu: 600m
-            memory: 768Mi
+            memory: 1536Mi
         storageSpec:
           volumeClaimTemplate:
             spec:

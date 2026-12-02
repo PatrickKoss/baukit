@@ -31,9 +31,14 @@ impl Rule for Policy {
         let request = PolicyCheckRequest {
             root: context.root.to_path_buf(),
             baukit_root: Some(baukit_root()),
+            resources: None,
         };
         let report = run_policy_check(&request, &ProcessTools)?;
-        Ok(findings(&report.findings))
+        let notes = report
+            .notes
+            .iter()
+            .map(|note| Finding::note(NAME, VALUES, note.as_str()));
+        Ok(notes.chain(findings(&report.findings)).collect())
     }
 }
 
