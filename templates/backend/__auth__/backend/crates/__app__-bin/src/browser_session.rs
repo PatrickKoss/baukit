@@ -195,7 +195,8 @@ pub async fn browser_session_router(
         local,
     )?;
     let audit = crate::audit_events(dependencies.pool.clone())?;
-    let trace = SessionTrace::from_env("api")?.with_subject_logins("api", dependencies.pool.clone())?;
+    let trace =
+        SessionTrace::from_env("api")?.with_subject_logins("api", dependencies.pool.clone())?;
     let state =
         BrowserSessionState::discover(config, dependencies.http, dependencies.pool, limiter)
             .await?

@@ -700,7 +700,9 @@ pub fn identity_erasure(
             "local-erasure-hash-key-not-for-production",
         )?,
     )?
-    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process("api"))?);
+    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process(
+        "api",
+    ))?);
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
