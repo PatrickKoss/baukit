@@ -83,6 +83,11 @@ E2E_TRACE_DIR=../.traces BAUKIT_MODELS_DIR=path/to/baukit/models E2E_WEB_PORT=51
 
 Teardown runs `docker compose run --rm trace-export` against `E2E_TRACE_COMPOSE_FILE` (default `../compose.yaml`), which writes the events PostgreSQL committed into the trace directory, then `baukit models trace --collect` (`BAUKIT_BIN` overrides the binary). When a trace breaks its model, the run fails and prints the rejected file, its first unmatched line and that line's action. Without `E2E_TRACE_DIR` the teardown does nothing.
 
+`e2e/faults` holds specs that stop Compose services, so they run only against a disposable trace project
+through `e2e/playwright.faults.config.ts`. `refresh-cancel.spec.ts` pauses Keycloak while a reload's refresh
+waits on it, closes the tab, resumes Keycloak and expects the saved cookie and account hint to stay signed in. The teardown
+then checks the BffSessionFamily trace.
+
 {% endif %}## Delete profile
 
 The Identity section links to `/?page=delete-profile`. The screen requires a second explicit
