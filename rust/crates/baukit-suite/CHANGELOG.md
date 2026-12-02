@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Add `HubClient::report_erasure_completed(erasure_id)`, which sends `POST /platform/v1/erasures/{erasureId}/completion` with `{"productId"}` and the erasure id as `Idempotency-Key`. `docs/platform/platform-receiver.md` documents the hub contract.
+- The router mounts the signed routes as `/suite/inbound/{linkId}` and `/suite/links/{remoteLinkId}/revoke`, the names `SuiteOpenApi` documents, instead of `{id}`. A product test that matches OpenAPI paths to router templates no longer has to rewrite them. A test now fails when any router template and its OpenAPI path differ.
 
 ## [0.36.1] - 2026-12-02
 

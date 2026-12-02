@@ -15,6 +15,7 @@
 - New `baukit compliance inventory init` writes an unclassified `data-inventory.toml` from the migrations and never overwrites one.
 - The control catalog maps controls to ISO/IEC 27001:2022 Annex A and SOC 2. Control ids may use any upper-case prefix, so products can add `APP-01`.
 - Products with auth depend on the new `baukit-audit` crate and wire its PostgreSQL adapter into erasure and the browser session exchange. The auth template adds `0018_baukit_audit.sql`, and the worker runs the daily `audit.maintenance` job next to `retention.purge`. New platform products get `backend/migrations/0020_platform.sql`; existing products keep the path recorded in `baukit.toml`.
+- `ob-loop-heartbeat` (OB-L5) passes a loop that checks a deadline: an `assert!` or `ensure!` whose condition names `elapsed()`, `Instant::now()` or a deadline, or an `if` on such a condition that breaks, returns, bails or panics. A loop that only records or logs `elapsed()` still fails. The rule also skips `fake-*`, `*-fake` and `fakes` directories.
 
 ## [0.36.1] - 2026-12-02
 

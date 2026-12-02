@@ -135,11 +135,14 @@ Mount the router under the product API base, usually `/api/v1`. Its paths are:
 | `POST /suite/links/{id}/reenable` | 200 | Principal |
 | `POST /suite/links/{id}/replay` | 202, empty body | Principal |
 | `GET /suite/links/{id}/deliveries` | 200 | Principal |
-| `POST /suite/links/{id}/revoke` | 204 | Signed request |
+| `POST /suite/links/{remoteLinkId}/revoke` | 204 | Signed request |
 | `GET /suite/authorizations/preview` | 200 | Principal |
 | `POST /suite/authorizations` | 200 | Principal |
 | `POST /suite/authorizations/deny` | 200 | Principal |
-| `POST /suite/inbound/{id}` | 202 new, 200 duplicate | Signed request |
+| `POST /suite/inbound/{linkId}` | 202 new, 200 duplicate | Signed request |
+
+The router mounts each path with the same parameter names as `SuiteOpenApi`, so
+a route test can match a matched path against the OpenAPI document unchanged.
 
 Principal middleware inserts `SuiteUser { id, suite_subject, display_name }`.
 Exempt callback, exchange, inbound and revoke routes from bearer enforcement.
