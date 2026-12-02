@@ -627,6 +627,15 @@ feature has `StoreBrowserSessionRateLimiter`, which applies
 routes) and `AUTH_SESSION_ID_LIMIT` (12 per minute, burst 4, per session id,
 refresh only).
 
+### Trace validation
+
+With the `trace-validation` feature, `state.with_trace(SessionTrace::from_env("api")?)`
+makes the refresh service write `models/BffSessionFamily` trace lines to
+`BAUKIT_TRACE_DIR`. Call it before the state is cloned, or it returns
+`BrowserSessionError::SharedState`. Without the feature `SessionTrace` is
+zero-sized and writes nothing. `models/BffSessionFamily/README.md` lists the
+lines and the single-replica limit.
+
 ### Store and migrations
 
 Sessions live in PostgreSQL, in `baukit_auth_browser_sessions`. The refresh

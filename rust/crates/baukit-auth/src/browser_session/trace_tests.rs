@@ -11,11 +11,16 @@
 //! `models/trace-check.sh` checks it against `BffSessionFamilyTrace.tla`.
 use std::sync::atomic::AtomicBool;
 
-use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
+use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _};
 
-use super::*;
+use super::{
+    super::{
+        SessionTrace,
+        trace::lines::{self, Browser},
+    },
+    *,
+};
 
-const MODEL: &str = "BffSessionFamily";
 const TABS: [&str; 3] = ["t1", "t2", "t3"];
 const SEEDS: u64 = 10;
 const STEPS: usize = 30;
@@ -119,6 +124,7 @@ struct Machine<'a> {
     store: Arc<MemoryStore>,
     idp: Arc<ReuseDetectingIdp>,
     jar: String,
+    family: Uuid,
     /// The model's row number of the jar's cookie.
     cookie: usize,
     logged_out: bool,
@@ -139,6 +145,13 @@ impl<'a> Machine<'a> {
         let app = router(state);
         let response = send(&app, request("exchange", None, Some(&exchange_body()))?).await?;
         let jar = cookie_pair(&set_cookie(&response).ok_or("exchange set no cookie")?)?;
+        let family = store
+            .snapshot()
+            .await
+            .values()
+            .next()
+            .ok_or("exchange stored no row")?
+            .family_id;
         Ok(Self {
             sink,
             random: Random(seed),
@@ -146,6 +159,7 @@ impl<'a> Machine<'a> {
             store,
             idp,
             jar,
+            family,
             cookie: 1,
             logged_out: false,
         })
@@ -183,19 +197,16 @@ impl<'a> Machine<'a> {
         let rows = self.rows().await;
         let calls = self.idp.calls.load(Ordering::SeqCst);
         let response = refreshed_with(&self.app, &self.jar).await?;
-        trace_event!(self.sink, model: MODEL, node: tab, event: "Begin",
-            args: { tab: tab }, state: {});
+        self.trace_begin(tab, rows).await?;
         self.logged_out = response.status == StatusCode::UNAUTHORIZED;
         let logged_out = self.logged_out;
         if self.idp.calls.load(Ordering::SeqCst) == calls {
             let access = response.status == StatusCode::OK;
-            trace_event!(self.sink, model: MODEL, node: tab, event: "Replay",
-                args: { tab: tab }, state: { access: access, loggedOut: logged_out });
+            lines::replay(self.sink, tab, self.family, access, logged_out).await;
             return Ok(());
         }
         let idp_cur = self.idp_cur()?;
-        trace_event!(self.sink, model: MODEL, node: tab, event: "IdpRefresh",
-            args: { tab: tab }, state: { idpCur: idp_cur, loggedOut: logged_out });
+        lines::idp_refresh(self.sink, tab, self.family, Some(idp_cur), logged_out).await;
         if logged_out {
             return Ok(());
         }
@@ -214,8 +225,7 @@ impl<'a> Machine<'a> {
         let app = self.app.clone();
         let jar = self.jar.clone();
         let request = tokio::spawn(async move { refreshed_with(&app, &jar).await });
-        trace_event!(self.sink, model: MODEL, node: tab, event: "Begin",
-            args: { tab: tab }, state: {});
+        self.trace_begin(tab, rows).await?;
         let mut called = false;
         for _ in 0..SETTLE_POLLS {
             if request.is_finished() || self.idp.calls.load(Ordering::SeqCst) > calls {
@@ -232,15 +242,13 @@ impl<'a> Machine<'a> {
                 finished.map_err(|error| format!("replay request failed: {error}"))??;
             self.logged_out = response.status == StatusCode::UNAUTHORIZED;
             let (access, logged_out) = (response.status == StatusCode::OK, self.logged_out);
-            trace_event!(self.sink, model: MODEL, node: tab, event: "Replay",
-                args: { tab: tab }, state: { access: access, loggedOut: logged_out });
+            lines::replay(self.sink, tab, self.family, access, logged_out).await;
             return Ok(());
         }
         let idp_cur = self.idp_cur()?;
         let logged_out = self.idp.revoked.load(Ordering::SeqCst);
         self.logged_out = logged_out;
-        trace_event!(self.sink, model: MODEL, node: tab, event: "IdpRefresh",
-            args: { tab: tab }, state: { idpCur: idp_cur, loggedOut: logged_out });
+        lines::idp_refresh(self.sink, tab, self.family, Some(idp_cur), logged_out).await;
         if logged_out {
             return Ok(());
         }
@@ -253,13 +261,191 @@ impl<'a> Machine<'a> {
         self.trace_commit(tab, false).await
     }
 
+    /// `rows` is the store's row count before the request.
+    async fn trace_begin(&self, tab: &str, rows: usize) -> TestResult {
+        let (cookie, nrows) = (i64::try_from(self.cookie)?, i64::try_from(rows)?);
+        lines::begin(self.sink, tab, self.family, cookie, nrows).await;
+        Ok(())
+    }
+
     async fn trace_commit(&self, tab: &str, delivered: bool) -> TestResult {
         let nrows = i64::try_from(self.rows().await)?;
         let cookie = i64::try_from(self.cookie)?;
-        trace_event!(self.sink, model: MODEL, node: tab, event: "CommitStore",
-            args: { tab: tab, delivered: delivered }, state: { nrows: nrows, cookie: cookie });
+        let browser = Browser { delivered, cookie };
+        lines::commit_store(self.sink, tab, self.family, nrows, Some(browser)).await;
         Ok(())
     }
+}
+
+/// The production path: the service emits through an attached
+/// [`SessionTrace`], and this test only plays the browser. With
+/// `BAUKIT_TRACE_DIR` set, every seed writes
+/// `BffSessionFamily/bff_session_service-<seed>.ndjson`.
+#[tokio::test]
+async fn bff_session_service_trace_matches_the_model() -> TestResult {
+    for seed in 1..=SEEDS {
+        let sink = SelectedTraceSink::from_env(TraceRun::new("bff_session_service", seed)?);
+        let trace = SessionTrace::from_sink(sink);
+        Browser3::new(seed, trace.clone()).await?.run().await?;
+        trace.finish().await?;
+    }
+    Ok(())
+}
+
+/// Three tabs and one cookie jar against a traced state. Nothing here logs.
+struct Browser3 {
+    random: Random,
+    clock: Arc<FakeClock>,
+    app: Router,
+    idp: Arc<ReuseDetectingIdp>,
+    store: Arc<MemoryStore>,
+    jar: String,
+}
+
+impl Browser3 {
+    async fn new(seed: u64, trace: SessionTrace) -> Result<Self, TestError> {
+        let store = Arc::new(MemoryStore::default());
+        let idp = Arc::new(ReuseDetectingIdp::default());
+        let clock = Arc::new(FakeClock::new());
+        let state = BrowserSessionState::from_parts(
+            local_config()?.with_insecure_local_cookie(true),
+            &http_options(&[WEB_ORIGIN])?,
+            Arc::clone(&store),
+            Arc::clone(&idp),
+            Arc::clone(&clock),
+            Arc::new(RecordingLimiter::default()),
+        )?
+        .with_trace(trace)?;
+        let app = router(state);
+        let response = send(&app, request("exchange", None, Some(&exchange_body()))?).await?;
+        let jar = cookie_pair(&set_cookie(&response).ok_or("exchange set no cookie")?)?;
+        Ok(Self {
+            random: Random(seed),
+            clock,
+            app,
+            idp,
+            store,
+            jar,
+        })
+    }
+
+    async fn run(mut self) -> TestResult {
+        for _ in 0..STEPS {
+            if self.store.snapshot().await.len() >= MAX_ROWS - 1 {
+                break;
+            }
+            let response = if self.random.below(4) == 0 {
+                self.lost_refresh().await?
+            } else {
+                Some(refreshed_with(&self.app, &self.jar).await?)
+            };
+            let Some(response) = response else { continue };
+            assert_ne!(
+                response.status,
+                StatusCode::UNAUTHORIZED,
+                "seed {}: an honest browser was logged out",
+                self.random.0
+            );
+            if let Some(set_cookie) = response.set_cookie {
+                self.jar = cookie_pair(&set_cookie)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Aborts the request once the IdP rotated; `None` when it was aborted.
+    async fn lost_refresh(&self) -> Result<Option<Refreshed>, TestError> {
+        let calls = self.idp.calls.load(Ordering::SeqCst);
+        self.idp.slow.store(true, Ordering::SeqCst);
+        let (app, jar) = (self.app.clone(), self.jar.clone());
+        let request = tokio::spawn(async move { refreshed_with(&app, &jar).await });
+        for _ in 0..SETTLE_POLLS {
+            if request.is_finished() || self.idp.calls.load(Ordering::SeqCst) > calls {
+                break;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        let called = self.idp.calls.load(Ordering::SeqCst) > calls;
+        if called {
+            request.abort();
+        }
+        let finished = request.await;
+        self.idp.slow.store(false, Ordering::SeqCst);
+        if called {
+            return Ok(None);
+        }
+        Ok(Some(finished.map_err(|error| {
+            format!("replay request failed: {error}")
+        })??))
+    }
+}
+
+/// The grace lapse paths, one per seed. Seed 1: a response is lost and the
+/// old cookie comes back after the grace window, so `rotate_unused_head`
+/// recovers the head. Seed 2: it comes back after `LOST_RESPONSE_CAP`, so the
+/// family is revoked. With `BAUKIT_TRACE_DIR` set, each seed writes
+/// `BffSessionFamily/bff_session_lapse-<seed>.ndjson`.
+#[tokio::test]
+async fn bff_session_grace_lapse_trace_matches_the_model() -> TestResult {
+    for (seed, wait, recovered) in [
+        (1, SignedDuration::from_secs(30), true),
+        (2, SignedDuration::from_mins(6), false),
+    ] {
+        let sink = SelectedTraceSink::from_env(TraceRun::new("bff_session_lapse", seed)?);
+        let trace = SessionTrace::from_sink(sink);
+        let browser = Browser3::new(seed, trace.clone()).await?;
+        let lost = refreshed_with(&browser.app, &browser.jar).await?;
+        assert!(lost.set_cookie.is_some(), "the first refresh rotates");
+        browser.clock.advance(wait);
+        let retried = refreshed_with(&browser.app, &browser.jar).await?;
+        if recovered {
+            assert_eq!(retried.status, StatusCode::OK);
+            let head = cookie_pair(&retried.set_cookie.ok_or("no recovered cookie")?)?;
+            assert_eq!(
+                refreshed_with(&browser.app, &head).await?.status,
+                StatusCode::OK
+            );
+        } else {
+            assert_eq!(retried.status, StatusCode::UNAUTHORIZED);
+        }
+        trace.finish().await?;
+    }
+    Ok(())
+}
+
+/// Two refreshes of one cookie in flight at once take tabs t1 and t2. The
+/// first rotates; the second waits for its turn and gets a grace replay. With
+/// `BAUKIT_TRACE_DIR` set the trace stays there as
+/// `BffSessionFamily/bff_session_concurrent-1.ndjson`.
+#[tokio::test]
+async fn bff_session_concurrent_refreshes_take_two_tabs() -> TestResult {
+    let env_dir = std::env::var_os("BAUKIT_TRACE_DIR").filter(|dir| !dir.is_empty());
+    let dir = env_dir.clone().map_or_else(
+        || std::env::temp_dir().join(format!("bff-concurrent-{}", Uuid::new_v4())),
+        std::path::PathBuf::from,
+    );
+    let run = || TraceRun::new("bff_session_concurrent", 1);
+    let trace = SessionTrace::from_sink(SelectedTraceSink::from_dir(Some(dir.as_os_str()), run()?));
+    let browser = Browser3::new(1, trace.clone()).await?;
+    browser.idp.slow.store(true, Ordering::SeqCst);
+    let (app, jar) = (browser.app.clone(), browser.jar.clone());
+    let first = tokio::spawn(async move { refreshed_with(&app, &jar).await });
+    let (app, jar) = (browser.app.clone(), browser.jar.clone());
+    let second = tokio::spawn(async move { refreshed_with(&app, &jar).await });
+    let (first, second) = (first.await??, second.await??);
+    trace.finish().await?;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(second.status, StatusCode::OK);
+    let lines = std::fs::read_to_string(run()?.file_path(&dir, "BffSessionFamily"))?;
+    if env_dir.is_none() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    let tabs: Vec<&str> = ["\"tab\":\"t1\"", "\"tab\":\"t2\""]
+        .into_iter()
+        .filter(|tab| lines.contains(tab))
+        .collect();
+    assert_eq!(tabs.len(), 2, "both tabs appear in {lines}");
+    Ok(())
 }
 
 async fn refreshed_with(app: &Router, cookie: &str) -> Result<Refreshed, TestError> {

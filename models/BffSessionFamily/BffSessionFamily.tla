@@ -119,6 +119,32 @@ CancelAfterRotate(t) ==
     /\ UNCHANGED <<idpCur, idpRevoked, nrows, rowTok, graceOpen, famRevoked,
                    cookie, newTok, loggedOut, accessAfterRevoke>>
 
+\* replay -> rotate_unused_head (fixed design). The presented row's successor
+\* is the head, was never presented (it is not rotated) and its grace has
+\* passed (is_unused_head). The IdP refreshes the head's token inside the open
+\* transaction and CommitStore stores the rotation. is_unused_head also
+\* requires LOST_RESPONSE_CAP not to have passed; past the cap the same state
+\* takes Replay, which revokes, so both stay enabled. An IdP refusal is
+\* returned as an error without revoking the stored family.
+RecoverHead(t) ==
+    /\ Design = "fixed"
+    /\ pc[t] = "locked"
+    /\ Rotated(cookie)
+    /\ cookie + 1 = nrows
+    /\ ~graceOpen[nrows]
+    /\ nrows < MaxRows
+    /\ LET tok == rowTok[nrows] IN
+       IF idpRevoked \/ tok # idpCur
+       THEN /\ idpRevoked' = TRUE
+            /\ loggedOut' = TRUE
+            /\ Unlock(t)
+            /\ UNCHANGED <<idpCur, newTok>>
+       ELSE /\ idpCur' = idpCur + 1
+            /\ newTok' = [newTok EXCEPT ![t] = idpCur + 1]
+            /\ pc' = [pc EXCEPT ![t] = "detached"]
+            /\ UNCHANGED <<idpRevoked, loggedOut, lock>>
+    /\ UNCHANGED <<nrows, rowTok, graceOpen, famRevoked, cookie, accessAfterRevoke>>
+
 GraceLapse(k) ==
     /\ GraceCanLapse
     /\ graceOpen[k]
@@ -128,7 +154,8 @@ GraceLapse(k) ==
 
 Next ==
     \/ \E t \in Tabs :
-        \/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ CancelAfterRotate(t)
+        \/ Begin(t) \/ Replay(t) \/ IdpRefresh(t) \/ RecoverHead(t)
+        \/ CancelAfterRotate(t)
         \/ \E d \in BOOLEAN : CommitStore(t, d)
     \/ \E k \in Rows : GraceLapse(k)
 

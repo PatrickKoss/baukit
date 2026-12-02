@@ -2,6 +2,7 @@
 # Model-checks every TLA+ model under models/.
 #   models/<Name>/<Name>.cfg          must pass (fixed design)
 #   models/<Name>/<Name>*_current.cfg must report a violation (today's code)
+#   models/<Name>/<Name>_*_fixed.cfg  must pass (more fixed-design settings)
 # Other .cfg files (for example residual/*.cfg and <Name>Trace.cfg) are not run.
 # lib/ (shared trace modules) and smoke/ (the trace-check smoke spec) hold no
 # models; models/trace-check.sh runs the trace specs.
@@ -59,6 +60,10 @@ check_model() {
         return
     fi
     check "$dir" "$spec" "$spec.cfg" pass
+    for cfg in "$dir/$spec"_*_fixed.cfg; do
+        [ -f "$cfg" ] || continue
+        check "$dir" "$spec" "$(basename "$cfg")" pass
+    done
     for cfg in "$dir/$spec"*_current.cfg; do
         [ -f "$cfg" ] || continue
         check "$dir" "$spec" "$(basename "$cfg")" violation

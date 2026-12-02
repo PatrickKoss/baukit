@@ -16,11 +16,12 @@ workspace = true
 
 [features]
 sqlx-postgres = ["dep:jiff", "dep:jiff-sqlx", "dep:sqlx", "dep:uuid"]
-# Compiles the SyncPull trace test (tests/pull_trace.rs). Tests only: the
-# crate itself emits nothing.
-trace-validation = ["baukit-trace/trace-validation"]
+# SyncTrace writes SyncPull trace lines (models/SyncPull). Off, it only runs
+# the steps it wraps.
+trace-validation = ["sqlx-postgres", "dep:baukit-trace", "baukit-trace/trace-validation"]
 
 [dependencies]
+baukit-trace = { workspace = true, optional = true }
 metrics.workspace = true
 tracing.workspace = true
 jiff = { workspace = true, optional = true }
