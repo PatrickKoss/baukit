@@ -214,6 +214,11 @@ async fn serve(
         move || traffic_gate.stop_accepting()
     });
 {% if context.auth_enabled %}    let erasure = backend.api.api_state.erasure.service.clone();
+{% endif %}{% if context.platform and not context.auth_enabled %}    let erasure_reports = {{ context.app_crate }}_bin::platform::spawn_erasure_reports(
+        backend.api.pool.clone(),
+        &config.product,
+        shutdown.clone(),
+    )?;
 {% endif %}    let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
@@ -267,6 +272,9 @@ async fn serve(
     }
     let _signal_result = signal_task.await;
 {% if context.auth_enabled %}    shutdown.run_during_drain(erasure_task).await???;
+{% endif %}{% if context.platform and not context.auth_enabled %}    if let Some(erasure_reports) = erasure_reports {
+        shutdown.run_during_drain(erasure_reports).await??;
+    }
 {% endif %}    if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }

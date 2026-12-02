@@ -94,7 +94,8 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
     config.product.platform.receiver_secret =
         Some(Secret::new("composed-receiver-secret".to_owned()));
     config.product.platform_hub.ticket_url = Some(format!("{HUB}/tickets"));
-    config.product.platform_hub.service_token =
+{% if not context.auth_enabled %}    config.product.platform_hub.erasure_url = Some(format!("{HUB}/erasures"));
+{% endif %}    config.product.platform_hub.service_token =
         Some(Secret::new("composed-service-token".to_owned()));
 {% endif %}    config
 }
