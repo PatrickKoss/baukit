@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Runs a generated product's Compose `trace` profile through one TLA+ trace scenario and checks the
+# traces with `baukit models trace --collect`. See docs/guide/jobs.md.
+#
+#   scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]
+#   scripts/trace-e2e.sh revert NAME RUST_DIR
+#
+# FIXTURE is a product generated with --backend --worker --web --auth oidc --baukit-path rust.
+# SCENARIO is one of: stack, two-workers, worker-kill, pg-restart, f05, refresh-cancel.
+# REVERT puts a fixed design back into a copy of rust/ before the build: joblease-attempt (F-05,
+# JobLease_current.cfg) or bff-inline-refresh (BffSessionFamily_current.cfg). The checkout is never
+# changed. Exit status: 0 when every trace is accepted, 1 when collect rejects one, 2 on usage or
+# setup errors.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel"
+REVERTS="joblease-attempt bff-inline-refresh"
+DRAIN_SECONDS=180
+TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
+
+usage() {
+  sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+contains() {
+  case " $1 " in *" $2 "*) return 0 ;; esac
+  return 1
+}
+
+revert_joblease_attempt() {
+  local store=$1/crates/baukit-jobs/src/store
+  sed -i -E "s/attempts = (\\\$[0-9]+)/\\1 = \\1/g; s/AND attempts = \",/AND \",/; s/\\\$attempt\$/\\\$attempt, \" = \", \\\$attempt/" \
+    "$store/lease.rs" "$store.rs"
+  ! grep -q 'attempts = \$' "$store/lease.rs" "$store.rs"
+}
+
+revert_bff_inline_refresh() {
+  local service=$1/crates/baukit-auth/src/browser_session/service.rs
+  perl -0pi -e 's/let service = Arc::clone\(self\);\n\s*let credential = credential\.clone\(\);\n\s*tokio::spawn\(async move \{ service\.refresh_detached\(&credential\)\.await \}\.in_current_span\(\)\)\n\s*\.await\n\s*\.map_err\(\|_\| SessionError::Interrupted\)\?/self.refresh_detached(credential).await/' \
+    "$service"
+  grep -q 'self.refresh_detached(credential).await' "$service"
+}
+
+apply_revert() {
+  local name=$1 rust=$2
+  contains "$REVERTS" "$name" || { echo "unknown revert $name (one of: $REVERTS)" >&2; exit 2; }
+  local applied=0
+  case $name in
+    joblease-attempt) revert_joblease_attempt "$rust" || applied=$? ;;
+    bff-inline-refresh) revert_bff_inline_refresh "$rust" || applied=$? ;;
+  esac
+  if [ "$applied" != 0 ]; then
+    echo "revert $name did not apply to $rust; the fixed code moved" >&2
+    exit 2
+  fi
+}
+
+if [ "${1:-}" = revert ]; then
+  [ $# -eq 3 ] || usage
+  apply_revert "$2" "$3"
+  exit 0
+fi
+[ "${1:-}" = run ] && [ $# -ge 4 ] && [ $# -le 5 ] || usage
+FIXTURE=$(cd "$2" && pwd)
+mkdir -p "$3"
+OUT=$(cd "$3" && pwd)
+SCENARIO=$4
+REVERT=${5:-}
+contains "$SCENARIOS" "$SCENARIO" || { echo "unknown scenario $SCENARIO (one of: $SCENARIOS)" >&2; exit 2; }
+[ -z "$REVERT" ] || contains "$REVERTS" "$REVERT" || { echo "unknown revert $REVERT (one of: $REVERTS)" >&2; exit 2; }
+
+APP=$(basename "$FIXTURE")
+PROJECT=${TRACE_E2E_PROJECT:-trace-e2e-$APP}
+BAUKIT_BIN=${BAUKIT_BIN:-$REPO/cli/target/debug/baukit}
+TRACES=$OUT/traces
+OVERRIDE=$OUT/compose.override.yaml
+export BAUKIT_TRACE_USER BAUKIT_TRACE_HOST_DIR=$TRACES COMPOSE_PROJECT_NAME=$PROJECT
+BAUKIT_TRACE_USER="$(id -u):$(id -g)"
+[ "$SCENARIO" = f05 ] && export BAUKIT_TRACE_WORKER_2_ID=w1
+
+compose() { docker compose -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" --profile trace "$@"; }
+sql() { compose exec -T postgres psql -U postgres -d "$APP" -tAc "$1"; }
+
+cleanup() {
+  compose down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
+  bash "$REPO/scripts/reap-test-containers.sh" >/dev/null 2>&1 || true
+}
+
+prepare() {
+  rm -rf "$FIXTURE/baukit-rust" "$TRACES"
+  mkdir -p "$TRACES"
+  rsync -a --exclude target "$REPO/rust/" "$FIXTURE/baukit-rust/"
+  [ -z "$REVERT" ] || apply_revert "$REVERT" "$FIXTURE/baukit-rust"
+  {
+    echo "services:"
+    for service in $TRACED_SERVICES; do
+      printf '  %s:\n    build:\n      args:\n        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s/rust\n' \
+        "$service" "$REPO"
+    done
+  } >"$OVERRIDE"
+  compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
+  compose up -d --wait trace-api trace-worker-1 trace-worker-2 >"$OUT/up.log" 2>&1 \
+    || { tail -20 "$OUT/up.log" >&2; exit 2; }
+}
+
+enqueue() {
+  sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
+       SELECT gen_random_uuid(), 'item.created', jsonb_build_object('item_id', gen_random_uuid()), 3
+       FROM generate_series(1, $1)" >/dev/null
+}
+
+drain() {
+  local open
+  for _ in $(seq 1 "$DRAIN_SECONDS"); do
+    open=$(sql "SELECT count(*) FROM job_outbox WHERE job_type = 'item.created' AND status IN ('pending', 'running')")
+    [ "$open" = 0 ] && return 0
+    sleep 1
+  done
+  echo "jobs still open after ${DRAIN_SECONDS}s" >&2
+  return 1
+}
+
+wait_for_running() {
+  for _ in $(seq 1 100); do
+    [ "$(sql "SELECT count(*) FROM job_outbox WHERE status = 'running' $1")" -gt 0 ] && return 0
+  done
+  return 1
+}
+
+playwright() {
+  (cd "$FIXTURE/web" && E2E_TRACE_DIR=$TRACES BAUKIT_MODELS_DIR=$REPO/models BAUKIT_BIN=$BAUKIT_BIN \
+    E2E_TRACE_COMPOSE_FILE=$FIXTURE/compose.yaml CI=true corepack pnpm exec playwright test --config "$1")
+}
+
+scenario_two_workers() {
+  enqueue 300
+  drain
+}
+
+scenario_worker_kill() {
+  enqueue 3000
+  wait_for_running "AND locked_by = 'w1'"
+  compose kill trace-worker-1 >/dev/null
+  echo "leases held by the killed w1: $(sql "SELECT count(*) FROM job_outbox WHERE status = 'running' AND locked_by = 'w1'")"
+  drain
+}
+
+scenario_pg_restart() {
+  enqueue 2000
+  wait_for_running ""
+  compose restart postgres >/dev/null
+  until sql "SELECT 1" >/dev/null 2>&1; do sleep 1; done
+  drain
+}
+
+purge_state() { sql "SELECT status || ' attempt ' || attempts FROM job_outbox WHERE id = '$1'"; }
+
+# Both processes run as w1, so in JobLease.tla they are two slots of one worker. Process 1 holds a
+# slow retention purge past its lease, process 2 reclaims it as attempt 2, then process 1 completes.
+scenario_f05() {
+  local job
+  sql "INSERT INTO baukit_auth_browser_sessions (id, secret_hash, family_id, subject, key_version, refresh_token,
+         created_at, last_used_at, idle_expires_at, absolute_expires_at)
+       SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), gen_random_uuid(), 's', 1, '\\x00'::bytea,
+         now() - interval '10 days', now() - interval '10 days', now() - interval '9 days', now() - interval '9 days'
+       FROM generate_series(1, 300000)" >/dev/null
+  compose pause trace-worker-2 >/dev/null
+  job=$(sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
+             SELECT gen_random_uuid(), job_type, payload, 3 FROM job_outbox WHERE job_type = 'retention.purge' LIMIT 1
+             RETURNING id" | head -1)
+  until [ "$(purge_state "$job")" = "running attempt 1" ]; do sleep 0.2; done
+  sleep 3
+  compose pause trace-worker-1 >/dev/null
+  compose unpause trace-worker-2 >/dev/null
+  for _ in $(seq 1 600); do [ "$(purge_state "$job")" = "running attempt 2" ] && break; sleep 0.2; done
+  compose pause trace-worker-2 >/dev/null
+  compose unpause trace-worker-1 >/dev/null
+  for _ in $(seq 1 300); do case "$(purge_state "$job")" in running*) sleep 0.5 ;; *) break ;; esac; done
+  compose unpause trace-worker-2 >/dev/null
+  sleep 20
+  echo "purge job $job: $(purge_state "$job")"
+  compose stop trace-worker-1 trace-worker-2 >/dev/null
+}
+
+collect() {
+  compose run --rm trace-export >/dev/null
+  (cd "$REPO" && "$BAUKIT_BIN" models trace --collect "$TRACES" --models models) >"$OUT/collect.log" 2>&1
+}
+
+report() {
+  local status=$1
+  echo "scenario=$SCENARIO revert=${REVERT:-none} collect_exit=$status"
+  grep '^ok' "$OUT/collect.log" | awk '{ split($2, path, "/"); count[path[length(path) - 1]]++ }
+    END { for (model in count) printf "accepted %s %d\n", model, count[model] }' | sort
+  grep -E '^(FAIL|line|event)' "$OUT/collect.log" | head -4 || true
+}
+
+trap cleanup EXIT
+cleanup
+prepare
+scenario_status=0
+case $SCENARIO in
+  stack) playwright e2e/playwright.stack.config.ts || scenario_status=$? ;;
+  refresh-cancel) playwright e2e/playwright.faults.config.ts || scenario_status=$? ;;
+  two-workers) scenario_two_workers || scenario_status=$? ;;
+  worker-kill) scenario_worker_kill || scenario_status=$? ;;
+  pg-restart) scenario_pg_restart || scenario_status=$? ;;
+  f05) scenario_f05 || scenario_status=$? ;;
+esac
+echo "scenario_exit=$scenario_status"
+collect_status=0
+collect || collect_status=$?
+report "$collect_status"
+[ "$scenario_status" = 0 ] && [ "$collect_status" = 0 ] && exit 0
+exit 1

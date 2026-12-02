@@ -328,5 +328,19 @@ specs: `E2E_TRACE_DIR` turns on the global teardown that runs `trace-export` and
 (`0017_baukit_jobs_trace_seq.sql` in the template), and the enqueuing process's Lamport clock travels
 in the job's `tracestate` as `baukit=lc:<n>`, so the merged trace has one order across processes.
 
+With auth, the trace build also turns on `baukit-auth/trace-validation`, and the api attaches
+`SessionTrace::from_env("api")` to its browser session state, so every refresh the specs drive writes a
+BffSessionFamily trace next to the JobLease ones. The generated realm turns on refresh-token reuse
+detection (`revokeRefreshToken`), which is the IdP the model assumes.
+
+`scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against a product generated
+with `--backend --worker --web --auth oidc --baukit-path rust`: `stack` (the Playwright stack specs),
+`refresh-cancel` (`e2e/faults`: the browser abandons a refresh while Keycloak is paused), `two-workers`,
+`worker-kill`, `pg-restart` and `f05` (two processes as `w1`, one holding a slow purge past its
+lease). It builds the trace images from a copy of `rust/`, runs the scenario, collects, prints the
+accepted parts per model and removes the compose project. `REVERT` puts a fixed design back into that
+copy only: `joblease-attempt` (JobLease_current.cfg, F-05) or `bff-inline-refresh`
+(BffSessionFamily_current.cfg). Run a scenario with its revert to see the trace rejected.
+
 A binary built with the arg refuses to start in staging and production, and `baukit check trace-build`
 fails a Dockerfile or GitHub workflow that sets it to `1`.
