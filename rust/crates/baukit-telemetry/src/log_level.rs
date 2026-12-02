@@ -98,10 +98,7 @@ impl LogLevelControl {
     ///
     /// Fails for invalid directives or lifetimes, outside a runtime, or when the subscriber is gone.
     pub fn raise(&self, directives: &str, ttl: Duration) -> Result<(), LogLevelError> {
-        let directives = validate_directives(directives)?;
-        if ttl.is_zero() || ttl > MAX_LOG_LEVEL_TTL {
-            return Err(LogLevelError::Ttl);
-        }
+        let directives = validate_override(directives, ttl)?;
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| LogLevelError::NoRuntime)?;
         let combined = format!("{},{directives}", self.inner.base);
@@ -128,6 +125,18 @@ impl LogLevelControl {
         Ok(())
     }
 
+    /// Checks `directives` and `ttl` the way [`Self::raise`] does, without changing the filter.
+    ///
+    /// # Errors
+    ///
+    /// The validation errors [`Self::raise`] returns.
+    pub fn validate(&self, directives: &str, ttl: Duration) -> Result<(), LogLevelError> {
+        let directives = validate_override(directives, ttl)?;
+        EnvFilter::try_new(format!("{},{directives}", self.inner.base))
+            .map(drop)
+            .map_err(|_| LogLevelError::InvalidDirective(directives.to_owned()))
+    }
+
     fn restore_base(&self) -> Result<(), LogLevelError> {
         let filter = EnvFilter::try_new(&self.inner.base)
             .map_err(|_| LogLevelError::InvalidDirective(self.inner.base.clone()))?;
@@ -140,6 +149,14 @@ impl LogLevelControl {
             .reload(filter)
             .map_err(|error| LogLevelError::Reload(error.to_string()))
     }
+}
+
+fn validate_override(directives: &str, ttl: Duration) -> Result<&str, LogLevelError> {
+    let directives = validate_directives(directives)?;
+    if ttl.is_zero() || ttl > MAX_LOG_LEVEL_TTL {
+        return Err(LogLevelError::Ttl);
+    }
+    Ok(directives)
 }
 
 fn validate_directives(directives: &str) -> Result<&str, LogLevelError> {
@@ -218,6 +235,30 @@ mod tests {
             Err(LogLevelError::NoRuntime)
         ));
         assert_eq!(control.base_filter(), "info");
+    }
+
+    #[test]
+    fn validate_checks_without_a_runtime_and_without_reloading() {
+        let Ok((_layer, control)) = LogLevelControl::reloadable("info") else {
+            panic!("info is a valid filter");
+        };
+        assert!(
+            control
+                .validate("orders=debug", DEFAULT_LOG_LEVEL_TTL)
+                .is_ok()
+        );
+        assert!(matches!(
+            control.validate("orders=loud", DEFAULT_LOG_LEVEL_TTL),
+            Err(LogLevelError::InvalidDirective(_))
+        ));
+        assert!(matches!(
+            control.validate("orders=debug", Duration::ZERO),
+            Err(LogLevelError::Ttl)
+        ));
+        assert!(matches!(
+            control.validate("rmcp=trace", DEFAULT_LOG_LEVEL_TTL),
+            Err(LogLevelError::RmcpTarget)
+        ));
     }
 
     #[test]

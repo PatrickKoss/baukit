@@ -70,6 +70,13 @@ leaves one INFO line `log level raised` with `principal`, `filter` and `ttl_seco
 `baukit_ops::log_level::log_level_router(telemetry.log_level().clone(), token)` behind a rate
 limiter, with the `log-level` feature of `baukit-ops` on.
 
+`audited_log_level_router(control, token, audit)` takes any `baukit_audit::AuditEvents` and
+records one `config_changed` event with key `log_level` and actor `ops-admin-token` before it
+changes the filter. If that record fails, the filter stays as it was and the route answers 503
+with code `audit_unavailable`. Templates with sign-in pass the product's `PostgresAuditEvents`
+for both the API and the worker. The event holds the key only: a `tracing` filter is free text,
+and audit codes do not accept it, so the `log level raised` line is where the filter shows up.
+
 ## Jump from a metric or a log line to its trace
 
 `TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of the duration
