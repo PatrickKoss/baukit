@@ -107,17 +107,19 @@ services:
 {% if context.auth_enabled %}      keycloak:
         condition: service_healthy
 {% endif %}
-{% endif %}{% if context.worker and not context.auth_enabled and not context.platform %}  # `docker compose --profile trace up` runs the api and two workers built with
-  # BAUKIT_TRACE_VALIDATION=1. Each process writes its JobLease trace to the
-  # traces volume; `baukit models trace --collect` merges and checks them.
+{% endif %}  # `docker compose --profile trace up` runs the api{% if context.worker %} and two workers{% endif %} built with
+  # BAUKIT_TRACE_VALIDATION=1. Each process writes its traces under
+  # BAUKIT_TRACE_HOST_DIR (default ./.traces); `baukit models trace --collect`
+  # merges and checks them. Set BAUKIT_TRACE_USER to `$(id -u):$(id -g)` to own
+  # the files on the host.
   trace-volume:
     profiles: [trace]
     image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
-    # The images run as uid 65532; a new named volume belongs to root.
+    # Docker creates a missing bind-mount source as root.
     user: "0:0"
-    entrypoint: ["chown", "65532:65532", "/traces"]
+    entrypoint: ["chown", "${BAUKIT_TRACE_USER:-65532:65532}", "/traces"]
     volumes:
-      - traces:/traces
+      - ${BAUKIT_TRACE_HOST_DIR:-./.traces}:/traces
 
   trace-migrate:
     profiles: [trace]
@@ -130,11 +132,19 @@ services:
         BACKEND_CONTEXT: backend
         LIMITS_FILE: limits.json
         BAUKIT_TRACE_VALIDATION: "1"
+    user: ${BAUKIT_TRACE_USER:-65532:65532}
+    env_file: &trace-env-file
+      - path: .env
+        required: false
     environment: &trace-environment
       {{ context.app_env }}__DATABASE__URL: postgres://app:app@postgres:5432/{{ context.app_crate }}
       {{ context.app_env }}__HTTP__BIND_ADDRESS: 0.0.0.0
       {{ context.app_env }}__OPS__BIND_ADDRESS: 0.0.0.0
-      BAUKIT_TRACE_DIR: /traces
+{% if context.auth_enabled %}      {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
+      {{ context.app_env }}__AUTH__JWKS_URI: ${ {{- context.app_env -}} __AUTH__JWKS_URI:-http://keycloak:8080/realms/{{ context.app_name }}/protocol/openid-connect/certs}
+{% if context.auth_oidc %}      {{ context.app_env }}__AUTH__IDENTITY_ADMIN_BASE_URL: ${ {{- context.app_env -}} __AUTH__IDENTITY_ADMIN_BASE_URL:-http://keycloak:8080}
+{% endif %}{% if context.web or context.pwa %}      {{ context.app_env }}__AUTH__BROWSER_SESSION__INTERNAL_ISSUER: ${ {{- context.app_env -}} __AUTH__BROWSER_SESSION__INTERNAL_ISSUER:-http://keycloak:8080/realms/{{ context.app_name }}}
+{% endif %}{% endif %}      BAUKIT_TRACE_DIR: /traces
     depends_on:
       postgres:
         condition: service_healthy
@@ -146,41 +156,53 @@ services:
     build:
       <<: *trace-build
       target: api
+    user: ${BAUKIT_TRACE_USER:-65532:65532}
+    env_file: *trace-env-file
     environment: *trace-environment
     ports:
       - "{{ context.api_host_port }}:8080"
     volumes:
-      - traces:/traces
-    depends_on: &trace-after-migrate
+      - ${BAUKIT_TRACE_HOST_DIR:-./.traces}:/traces
+{% if context.auth_enabled %}      - ./config:/app/config:ro
+{% endif %}    depends_on:
       trace-migrate:
         condition: service_completed_successfully
-
-  trace-worker-1:
+{% if context.auth_enabled %}      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+{% endif %}
+{% if context.worker %}  trace-worker-1:
     profiles: [trace]
     build:
       <<: *trace-build
       target: worker
+    user: ${BAUKIT_TRACE_USER:-65532:65532}
+    env_file: *trace-env-file
     environment:
       <<: *trace-environment
-      {{ context.app_env }}__WORKER__WORKER_ID: w1
-    volumes:
-      - traces:/traces
-    depends_on: *trace-after-migrate
+      {{ context.app_env }}__WORKER__WORKER_ID: ${BAUKIT_TRACE_WORKER_1_ID:-w1}
+    volumes: &trace-worker-volumes
+      - ${BAUKIT_TRACE_HOST_DIR:-./.traces}:/traces
+{% if context.auth_enabled %}      - ./config:/app/config:ro
+{% endif %}    depends_on: &trace-after-migrate
+      trace-migrate:
+        condition: service_completed_successfully
 
   trace-worker-2:
     profiles: [trace]
     build:
       <<: *trace-build
       target: worker
+    user: ${BAUKIT_TRACE_USER:-65532:65532}
+    env_file: *trace-env-file
     environment:
       <<: *trace-environment
-      {{ context.app_env }}__WORKER__WORKER_ID: w2
-    volumes:
-      - traces:/traces
+      {{ context.app_env }}__WORKER__WORKER_ID: ${BAUKIT_TRACE_WORKER_2_ID:-w2}
+    volumes: *trace-worker-volumes
     depends_on: *trace-after-migrate
 
 {% endif %}volumes:
   postgres-data:
 {% if context.auth_enabled %}  keycloak-data:
-{% endif %}{% if context.worker and not context.auth_enabled and not context.platform %}  traces:
 {% endif -%}

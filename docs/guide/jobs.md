@@ -301,19 +301,22 @@ A queue-age alert with no failures often means a job type that no deployed handl
 ## Check a multi-process run against the model
 
 A product built with `BAUKIT_TRACE_VALIDATION=1` writes a JobLease trace from every api and worker
-process. The generated `compose.yaml` of a worker product without auth has a `trace` profile for this:
+process. The generated `compose.yaml` of every backend product has a `trace` profile for this, with
+auth, platform and MCP too:
 
 ```bash
+export BAUKIT_TRACE_USER="$(id -u):$(id -g)"
 docker compose --profile trace up -d --build
 # drive the api, for example POST /items a few times, then let the workers drain the queue
 docker compose --profile trace stop
-docker run --rm -v "$(basename "$PWD")_traces:/traces" -v "$PWD/out:/out" busybox cp -r /traces /out/
-baukit models trace --collect out/traces --models path/to/baukit/models
+baukit models trace --collect .traces --models path/to/baukit/models
 ```
 
 The profile builds `trace-api`, `trace-worker-1` and `trace-worker-2` with the arg, gives the workers
-the ids `w1` and `w2` that the model uses (`[worker] worker_id`), and mounts one `traces` volume at
-`BAUKIT_TRACE_DIR`. Every job event takes its `seq` from the `baukit_trace_seq` sequence
+the ids `w1` and `w2` that the model uses (`[worker] worker_id`, overridden by `BAUKIT_TRACE_WORKER_1_ID`
+and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./.traces`) at
+`BAUKIT_TRACE_DIR`. A web product with auth runs the same check after its Playwright stack specs:
+`E2E_TRACE_DIR` turns on the global teardown that calls `baukit models trace --collect`. Every job event takes its `seq` from the `baukit_trace_seq` sequence
 (`0017_baukit_jobs_trace_seq.sql` in the template), and the enqueuing process's Lamport clock travels
 in the job's `tracestate` as `baukit=lc:<n>`, so the merged trace has one order across processes.
 
