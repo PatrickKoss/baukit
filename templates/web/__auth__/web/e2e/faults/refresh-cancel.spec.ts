@@ -20,8 +20,9 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
 
   await page.reload();
   await page.waitForTimeout(IDP_HOLD_MS + COMMIT_SETTLE_MS);
-  // The request deadline ended the held refresh: the IdP call it bounds answers 503, or the timeout
-  // layer's 504 reaches the browser as a failed request.
+  // The request deadline answers 504 while the IdP answer is held. The 504 leaves outside the CORS layer,
+  // so the browser sees a failed request, and the detached refresh commits in the background once the
+  // proxy releases the answer. A 503 is the inline refresh: the IdP call ran under the request deadline.
   expect(refreshOutcomes).toHaveLength(1);
   expect(['503', 'failed']).toContain(refreshOutcomes[0]);
 
