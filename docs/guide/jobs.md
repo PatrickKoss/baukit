@@ -333,14 +333,21 @@ With auth, the trace build also turns on `baukit-auth/trace-validation`, and the
 BffSessionFamily trace next to the JobLease ones. The generated realm turns on refresh-token reuse
 detection (`revokeRefreshToken`), which is the IdP the model assumes.
 
-`scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against a product generated
-with `--backend --worker --web --auth oidc --baukit-path rust`: `stack` (the Playwright stack specs),
-`refresh-cancel` (`e2e/faults`: the browser abandons a refresh while Keycloak is paused), `two-workers`,
+`scripts/trace-e2e.sh fixture PARENT NAME` generates that product as `PARENT/NAME` with
+`--backend --worker --web --auth oidc`, linked to this checkout's `rust/` and `typescript/`, and installs
+its web dependencies. It first runs `cargo clean -p baukit-cli` and rebuilds the CLI with an empty
+`RUSTC_WRAPPER`, because a cached CLI build can still embed the old templates.
+
+`scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against that product: `stack` (the Playwright stack specs),
+`refresh-cancel` (`e2e/faults`: `scripts/idp_delay_proxy.py` holds Keycloak's answer to the first refresh grant for 6 s, past a 3 s API request timeout), `two-workers`,
 `worker-kill`, `pg-restart` and `f05` (two processes as `w1`, one holding a slow purge past its
 lease). It builds the trace images from a copy of `rust/`, runs the scenario, collects, prints the
 accepted parts per model and removes the compose project. `REVERT` puts a fixed design back into that
 copy only: `joblease-attempt` (JobLease_current.cfg, F-05) or `bff-inline-refresh`
-(BffSessionFamily_current.cfg). Run a scenario with its revert to see the trace rejected.
+(BffSessionFamily_current.cfg). Run a scenario with its revert to see the trace rejected. The fixed
+build and each revert compile in their own image target cache (`CARGO_TARGET_CACHE_PREFIX`). Cargo
+judges freshness by file mtime, and the copy keeps the checkout's mtimes, so a fixed build sharing the
+cache a revert just used would ship the reverted crates.
 
 A binary built with the arg refuses to start in staging and production, and `baukit check trace-build`
 fails a Dockerfile or GitHub workflow that sets it to `1`.
