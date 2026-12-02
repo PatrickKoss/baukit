@@ -492,7 +492,27 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
-/// The route sits behind its own in-memory IP limiter.
+{% if context.auth_enabled %}/// The route sits behind its own in-memory IP limiter. Every accepted change records a
+/// `config_changed` event in `audit` first; when that fails the filter stays and the route
+/// answers 503.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route<A>(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+    audit: A,
+) -> Result<Router, baukit_ratelimit::QuotaError>
+where
+    A: baukit_audit::AuditEvents + Clone + 'static,
+{
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::audited_log_level_router(control, token.clone(), audit);{% else %}/// The route sits behind its own in-memory IP limiter.
 ///
 /// # Errors
 ///
@@ -506,7 +526,7 @@ pub fn mount_log_level_route(
         return Ok(operations);
     };
     let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
-    let route = baukit_ops::log_level::log_level_router(control, token.clone());
+    let route = baukit_ops::log_level::log_level_router(control, token.clone());{% endif %}
     Ok(operations.merge(rate_limited(route, Some(&limits))))
 }
 
@@ -633,7 +653,7 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures and sign-ins in the hash-chained audit log.
+/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,

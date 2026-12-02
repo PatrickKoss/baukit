@@ -13,6 +13,9 @@ use super::{
 /// Creates `consent_records` and the triggers that refuse `UPDATE` and `TRUNCATE`.
 pub const CONSENT_MIGRATION_SQL: &str = include_str!("../../migrations/0003_consent.sql");
 
+/// Second key of the per-account advisory lock that serializes consent writes.
+const CONSENT_LOCK_SEED: i64 = 0x0063_6f6e_7365_6e74;
+
 /// [`ConsentStore`] on `consent_records`. With an audit sink, every change also appends a
 /// `consent_changed` entry in the same transaction.
 #[derive(Clone, Debug)]
@@ -78,13 +81,25 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
         account: &str,
         changes: &[ConsentChange],
         at: Timestamp,
-    ) -> Result<(), ConsentError> {
+    ) -> Result<usize, ConsentError> {
         let mut transaction = self.pool.begin().await.map_err(store_error)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
+            .bind(account)
+            .bind(CONSENT_LOCK_SEED)
+            .execute(&mut *transaction)
+            .await
+            .map_err(store_error)?;
+        let mut appended = 0;
         for change in changes {
-            sqlx::query(
+            let inserted = sqlx::query(
                 "INSERT INTO consent_records \
                  (account, purpose, decision, policy_version, source, recorded_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6)",
+                 SELECT $1, $2, $3, $4, $5, $6 \
+                 WHERE (SELECT (latest.decision, latest.policy_version) \
+                        FROM consent_records AS latest \
+                        WHERE latest.account = $1 AND latest.purpose = $2 \
+                        ORDER BY latest.id DESC LIMIT 1) \
+                       IS DISTINCT FROM ($3::text, $4::text)",
             )
             .bind(account)
             .bind(change.purpose.as_str())
@@ -94,7 +109,12 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
             .bind(at.to_sqlx())
             .execute(&mut *transaction)
             .await
-            .map_err(store_error)?;
+            .map_err(store_error)?
+            .rows_affected();
+            if inserted == 0 {
+                continue;
+            }
+            appended += 1;
             let purpose = code(change.purpose.as_str())?;
             let policy_version = code(change.policy_version.as_str())?;
             let action = AuditAction::ConsentChanged {
@@ -108,7 +128,8 @@ impl<A: TransactionalAuditEvents> ConsentStore for PostgresConsentStore<A> {
                 .await
                 .map_err(store_error)?;
         }
-        transaction.commit().await.map_err(store_error)
+        transaction.commit().await.map_err(store_error)?;
+        Ok(appended)
     }
 
     async fn history(&self, account: &str) -> Result<Vec<ConsentRecord>, ConsentError> {

@@ -1,10 +1,11 @@
 //! `PostgresConsentStore` against PostgreSQL, with the audit chain in the same transaction.
+use baukit_audit::{AuditLog as _, PostgresAuditEvents, PostgresAuditLog, TenantId};
+use std::collections::BTreeSet;
 use std::error::Error;
 
-use baukit_audit::{AuditLog as _, PostgresAuditEvents, PostgresAuditLog, TenantId};
 use baukit_data_subject::consent::{
-    CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentSource, ConsentStore,
-    PolicyVersion, PostgresConsentStore, Purpose, erase_consents,
+    CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentPolicy, ConsentService,
+    ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose, erase_consents,
 };
 use jiff::Timestamp;
 use sqlx::PgPool;
@@ -162,5 +163,65 @@ async fn a_failed_audit_append_rolls_back_the_record() -> Result<(), Box<dyn Err
         .await;
     assert!(result.is_err());
     assert!(store.history("alice").await?.is_empty());
+    Ok(())
+}
+
+const CONCURRENT_SIGNALS: usize = 8;
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn concurrent_gpc_signals_store_one_withdrawal_and_one_audit_entry()
+-> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let tenant = TenantId::new("tenant-a")?;
+    let sale = Purpose::new("sale")?;
+    let policy = ConsentPolicy::new(
+        PolicyVersion::new("2026-12")?,
+        BTreeSet::from([sale.clone()]),
+        BTreeSet::new(),
+        BTreeSet::from([sale]),
+    )?;
+    let service = ConsentService::new(
+        PostgresConsentStore::new(pool.clone())
+            .with_audit_events(PostgresAuditEvents::new(pool.clone(), tenant.clone())),
+        policy,
+    );
+    let now = at(1)?;
+    let signals: Vec<_> = (0..CONCURRENT_SIGNALS)
+        .map(|_| {
+            let service = service.clone();
+            tokio::spawn(async move { service.honour_global_privacy_control("alice", now).await })
+        })
+        .collect();
+    let mut appended = 0;
+    for signal in signals {
+        appended += signal.await??;
+    }
+
+    assert_eq!(appended, 1);
+    let history = service.history("alice").await?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].decision, ConsentDecision::Withdrawn);
+    assert_eq!(history[0].source, ConsentSource::GlobalPrivacyControl);
+    let entries = PostgresAuditLog::new(pool.clone())
+        .entries(&tenant, 0, 10)
+        .await?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].event_type.as_str(), "consent_changed");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_repeated_decision_is_not_stored_again() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let store = PostgresConsentStore::new(pool.clone());
+    let grant = [change("analytics", ConsentDecision::Granted)?];
+    assert_eq!(store.record("alice", &grant, at(1)?).await?, 1);
+    assert_eq!(store.record("alice", &grant, at(2)?).await?, 0);
+    let withdraw = [change("analytics", ConsentDecision::Withdrawn)?];
+    assert_eq!(store.record("alice", &withdraw, at(3)?).await?, 1);
+    assert_eq!(store.record("alice", &grant, at(4)?).await?, 1);
+    assert_eq!(store.history("alice").await?.len(), 3);
     Ok(())
 }

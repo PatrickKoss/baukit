@@ -81,7 +81,7 @@ impl baukit_data_subject::consent::ConsentStore for FailingConsentStore {
         _account: &str,
         _changes: &[baukit_data_subject::consent::ConsentChange],
         _at: jiff::Timestamp,
-    ) -> Result<(), baukit_data_subject::consent::ConsentError> {
+    ) -> Result<usize, baukit_data_subject::consent::ConsentError> {
         Err(consent_outage())
     }
 

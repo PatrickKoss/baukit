@@ -264,7 +264,7 @@ importers:
   packages/analytics-posthog-web:
     devDependencies:
       '@baukit/analytics-core':
-        specifier: file:../analytics-core
+        specifier: workspace:*
         version: link:../analytics-core
       posthog-js:
         specifier: 1.435.8

@@ -29,7 +29,7 @@ impl ConsentStore for MemoryConsentStore {
         account: &str,
         changes: &[ConsentChange],
         at: Timestamp,
-    ) -> Result<(), ConsentError> {
+    ) -> Result<usize, ConsentError> {
         if *self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
             return Err(ConsentError::Store("write refused".into()));
         }

@@ -35,14 +35,21 @@ impl ConsentStore for InMemoryConsentStore {
         account: &str,
         changes: &[ConsentChange],
         at: Timestamp,
-    ) -> Result<(), ConsentError> {
+    ) -> Result<usize, ConsentError> {
         let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
-        rows.extend(
-            changes
+        let mut appended = 0;
+        for change in changes {
+            let latest = rows
                 .iter()
-                .map(|change| (account.to_owned(), ConsentRecord::new(change.clone(), at))),
-        );
-        Ok(())
+                .rev()
+                .find(|(owner, record)| owner == account && record.purpose == change.purpose);
+            if latest.is_some_and(|(_, record)| repeats(record, change)) {
+                continue;
+            }
+            rows.push((account.to_owned(), ConsentRecord::new(change.clone(), at)));
+            appended += 1;
+        }
+        Ok(appended)
     }
 
     async fn history(&self, account: &str) -> Result<Vec<ConsentRecord>, ConsentError> {
@@ -53,4 +60,8 @@ impl ConsentStore for InMemoryConsentStore {
             .map(|(_, record)| record.clone())
             .collect())
     }
+}
+
+fn repeats(latest: &ConsentRecord, change: &ConsentChange) -> bool {
+    latest.decision == change.decision && latest.policy_version == change.policy_version
 }

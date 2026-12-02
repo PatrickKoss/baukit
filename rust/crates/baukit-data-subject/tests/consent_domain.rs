@@ -5,8 +5,9 @@ mod memory;
 use std::collections::BTreeSet;
 
 use baukit_data_subject::consent::{
-    ConsentDecision, ConsentError, ConsentPolicy, ConsentRecord, ConsentService, ConsentSource,
-    InMemoryConsentStore, PolicyVersion, Purpose, current_consents, global_privacy_control,
+    ConsentChange, ConsentDecision, ConsentError, ConsentPolicy, ConsentRecord, ConsentService,
+    ConsentSource, ConsentStore, InMemoryConsentStore, PolicyVersion, Purpose, current_consents,
+    global_privacy_control,
 };
 use jiff::Timestamp;
 use memory::{MemoryConsentStore, TestResult, policy, purpose, version};
@@ -312,7 +313,11 @@ async fn decide_with_gpc_records_the_opt_out_first() -> TestResult {
         )
         .await?;
     assert_eq!(withdraw_sale.len(), 3);
-    assert_eq!(store.rows().len(), 4);
+    assert_eq!(
+        store.rows().len(),
+        3,
+        "a withdrawal that repeats the stored one is not appended"
+    );
     Ok(())
 }
 
@@ -396,5 +401,26 @@ async fn in_memory_erase_removes_only_that_account() -> TestResult {
     assert_eq!(store.erase("alice"), 1);
     assert!(service.history("alice").await?.is_empty());
     assert_eq!(service.history("bob").await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_memory_record_skips_a_repeated_decision() -> TestResult {
+    let store = InMemoryConsentStore::default();
+    let change = |decision, policy_version: &str| -> TestResult<ConsentChange> {
+        Ok(ConsentChange {
+            purpose: purpose("analytics")?,
+            decision,
+            policy_version: version(policy_version)?,
+            source: ConsentSource::User,
+        })
+    };
+    let grant = [change(ConsentDecision::Granted, "2026-12")?];
+    assert_eq!(store.record("alice", &grant, at(1)?).await?, 1);
+    assert_eq!(store.record("alice", &grant, at(2)?).await?, 0);
+    assert_eq!(store.record("bob", &grant, at(3)?).await?, 1);
+    let regrant = change(ConsentDecision::Granted, "2027-01")?;
+    assert_eq!(store.record("alice", &[regrant], at(4)?).await?, 1);
+    assert_eq!(store.rows().len(), 3);
     Ok(())
 }

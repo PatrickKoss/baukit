@@ -62,6 +62,12 @@ consumers = ["generated/openapi.d.ts"]
 [gitops]
 domain = "lab.example.com"
 registry = "ghcr.io/example"
+
+# Recovery objectives for the product database. `baukit check` requires them for a backend,
+# and docs/runbooks/disaster-recovery.md says how a restore drill proves them.
+[continuity]
+rto = "4h"
+rpo = "15m"
 ```
 
 The real `[quality.affected]` table has more globs. The templates are `templates/*/baukit.toml`,
@@ -312,6 +318,22 @@ Hub URLs, secrets and tokens are runtime config, not manifest keys. See
 
 Role names are global to a Postgres cluster, so doctor allows the flag only when every GitOps
 overlay uses dedicated Postgres.
+
+## `[continuity]`
+
+Recovery objectives for the product database. `baukit new` writes the defaults below for a product
+with a backend, and the `continuity` rule of `baukit check` fails a backend product without them.
+
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `rto` | duration | `"4h"` | `baukit check` and doctor. The longest outage the product accepts. Must be longer than `0s`. |
+| `rpo` | duration | `"15m"` | `baukit check` and doctor. The longest window of acknowledged writes the product accepts to lose. `"0s"` needs synchronous replication. |
+
+A duration is a whole number and a unit of `s`, `m`, `h` or `d`, such as `"90m"`. The generated
+`docs/runbooks/disaster-recovery.md` walks through failover and a restore from the CNPG backup and
+says how to record the achieved values. The platform e2e suites `postgres-failover` and
+`backup-restore` measure both values on every run and write them as a record that matches
+`fixtures/continuity/result-v1.schema.json`.
 
 ## `[gitops]`
 

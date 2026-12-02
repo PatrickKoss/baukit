@@ -502,6 +502,7 @@ main() {
   kubeconfig=$state_dir/kubeconfig
   export KUBECONFIG=$kubeconfig
   export BAUKIT_E2E_CLUSTER=$cluster_name
+  export BAUKIT_E2E_ARTIFACTS=$artifacts_dir
   trap cleanup EXIT
   trap interrupted INT TERM
 

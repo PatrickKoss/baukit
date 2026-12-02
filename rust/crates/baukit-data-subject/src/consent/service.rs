@@ -9,13 +9,15 @@ use super::{
 
 /// The port for consent storage. History is append-only and every read names the account.
 pub trait ConsentStore: Send + Sync {
-    /// Appends `changes` for `account` at `at`, all or none.
+    /// Appends each of `changes` whose decision or policy version differs from the latest record
+    /// of `account` for that purpose, at `at`, all or none, and returns how many it appended.
+    /// Concurrent calls for one account serialize, so a repeated decision is never stored twice.
     fn record(
         &self,
         account: &str,
         changes: &[ConsentChange],
         at: Timestamp,
-    ) -> impl Future<Output = Result<(), ConsentError>> + Send;
+    ) -> impl Future<Output = Result<usize, ConsentError>> + Send;
 
     /// Every record of `account`, in append order.
     fn history(
@@ -133,7 +135,6 @@ impl<S: ConsentStore> ConsentService<S> {
         if changes.is_empty() {
             return Ok(0);
         }
-        self.store.record(account, &changes, at).await?;
-        Ok(changes.len())
+        self.store.record(account, &changes, at).await
     }
 }

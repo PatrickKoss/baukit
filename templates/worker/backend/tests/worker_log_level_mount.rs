@@ -1,8 +1,9 @@
 use std::{
     error::Error,
     net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
-};
+{% if context.auth_enabled %}    sync::{Arc, Mutex, PoisonError},
+{% else %}    sync::Arc,
+{% endif %}};
 
 use axum::{
     Router,
@@ -10,7 +11,8 @@ use axum::{
     extract::ConnectInfo,
     http::{Request, StatusCode, header},
 };
-use baukit_config::Secret;
+{% if context.auth_enabled %}use baukit_audit::{AuditAction, AuditError, AuditEvents};
+{% endif %}use baukit_config::Secret;
 use baukit_jobs::StoreError;
 use baukit_ops::{
     jobs_admin::{FailedJobRequeue, REQUEUE_PATH},
@@ -41,7 +43,70 @@ impl FailedJobRequeue for NoRequeue {
     }
 }
 
+{% if context.auth_enabled %}/// Keeps the event type of every recorded action, or fails every record.
+#[derive(Clone, Default)]
+struct AuditSink {
+    events: Arc<Mutex<Vec<&'static str>>>,
+    failing: bool,
+}
+
+impl AuditSink {
+    fn failing() -> Self {
+        Self {
+            failing: true,
+            ..Self::default()
+        }
+    }
+
+    fn events(&self) -> Vec<&'static str> {
+        self.events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl AuditEvents for AuditSink {
+    async fn record(
+        &self,
+        action: AuditAction<'_>,
+        _at: jiff::Timestamp,
+    ) -> Result<(), AuditError> {
+        if self.failing {
+            return Err(AuditError::Store(Box::new(std::io::Error::other(
+                "audit store is down",
+            ))));
+        }
+        self.events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(action.event_type());
+        Ok(())
+    }
+}
+
 fn worker_operations(
+    ops_token: Option<&Secret<String>>,
+) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
+    audited_worker_operations(ops_token, AuditSink::default())
+}
+
+fn audited_worker_operations(
+    ops_token: Option<&Secret<String>>,
+    audit: AuditSink,
+) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
+    let worker_token = Secret::new(WORKER_TOKEN.to_owned());
+    let (filter, control) = LogLevelControl::reloadable("info")?;
+    let operations = mount_requeue_route(
+        Router::new(),
+        Arc::new(NoRequeue),
+        JOB_TYPES,
+        Some(&worker_token),
+    )?;
+    let operations = mount_log_level_route(operations, control, ops_token, audit)?;
+    Ok((operations, filter))
+}
+{% else %}fn worker_operations(
     ops_token: Option<&Secret<String>>,
 ) -> Result<(Router, ReloadableFilter), Box<dyn Error>> {
     let worker_token = Secret::new(WORKER_TOKEN.to_owned());
@@ -55,7 +120,7 @@ fn worker_operations(
     let operations = mount_log_level_route(operations, control, ops_token)?;
     Ok((operations, filter))
 }
-
+{% endif %}
 fn from_operator(mut request: Request<Body>) -> Request<Body> {
     request
         .extensions_mut()
@@ -126,3 +191,29 @@ async fn the_worker_log_level_quota_is_its_own_and_ends_in_429() -> Result<(), B
     assert_eq!(response.status(), StatusCode::OK);
     Ok(())
 }
+{% if context.auth_enabled %}
+#[tokio::test]
+async fn a_worker_log_level_change_records_one_config_changed_event() -> Result<(), Box<dyn Error>>
+{
+    let token = Secret::new(OPS_TOKEN.to_owned());
+    let audit = AuditSink::default();
+    let (operations, filter) = audited_worker_operations(Some(&token), audit.clone())?;
+    let response = operations.oneshot(log_level_request(OPS_TOKEN)?).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(audit.events(), vec!["config_changed"]);
+    let raised = filter.handle().with_current(ToString::to_string)?;
+    assert!(raised.contains("baukit_jobs=debug"), "{raised}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failing_audit_log_answers_503_and_keeps_the_worker_level() -> Result<(), Box<dyn Error>>
+{
+    let token = Secret::new(OPS_TOKEN.to_owned());
+    let (operations, filter) = audited_worker_operations(Some(&token), AuditSink::failing())?;
+    let response = operations.oneshot(log_level_request(OPS_TOKEN)?).await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(filter.handle().with_current(ToString::to_string)?, "info");
+    Ok(())
+}
+{% endif %}
