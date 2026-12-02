@@ -114,11 +114,23 @@ fn policy_check_replicated_production_without_a_pdb_fails() -> Result<()> {
     fs::remove_file(chart.join("templates/pdb.yaml"))?;
     let (code, output) = policy_check(&product, baukit.path())?;
     assert_eq!(code, Some(1), "{output}");
-    let pdb_failures: Vec<&str> = output
+    let mut pdb_failures: Vec<&str> = output
         .lines()
-        .filter(|line| line.starts_with("FAIL production: bundle-pdb-for-replicated: Deployment/"))
+        .filter_map(|line| {
+            line.strip_prefix("FAIL production: bundle-pdb-for-replicated: Deployment/")
+        })
+        .filter_map(|rest| rest.split(':').next())
         .collect();
-    assert_eq!(pdb_failures.len(), 2, "{output}");
+    pdb_failures.sort_unstable();
+    assert_eq!(
+        pdb_failures,
+        [
+            "policy-app-production/policy-app-api",
+            "policy-app-production/policy-app-web",
+            "policy-app-production/policy-app-worker",
+        ],
+        "{output}"
+    );
     assert!(
         !output.contains("FAIL testing: bundle-pdb-for-replicated"),
         "one replica needs no PDB: {output}"
