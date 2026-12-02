@@ -15,6 +15,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Integrations](integrations.md): connectors, verified webhooks, OAuth state and the credential vault.
 - [Push and notifications](push-and-notifications.md): device registration, delivery, receipts and local notifications.
 - [Privacy](privacy.md): profile erasure, data-subject requests and analytics consent.
+- [Compliance](compliance.md): the data inventory, its check, and the TOM, control matrix, ASVS, record of processing and app store documents.
 - [Outbound HTTP and limits](outbound-and-limits.md): `baukit-egress` and rate limiting.
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.

@@ -203,6 +203,7 @@ pub(crate) fn render_product(
     if components.mobile() {
         renderer.component(&MOBILE_TEMPLATE)?;
         add_mobile_worker_scripts(&mut renderer.rendered)?;
+        add_privacy_manifest(&mut renderer.rendered)?;
     }
     if components.web() {
         renderer.component(&WEB_TEMPLATE)?;
@@ -294,6 +295,21 @@ fn add_security_txt(
         )?;
         rendered.insert(PathBuf::from(path), text.into_bytes());
     }
+    Ok(())
+}
+
+/// The Expo privacy manifest follows from the rendered data inventory, as `baukit compliance
+/// render` writes it later.
+fn add_privacy_manifest(rendered: &mut RenderedFiles) -> Result<()> {
+    let inventory = rendered
+        .get(Path::new(crate::compliance::inventory::INVENTORY_PATH))
+        .map(|bytes| toml::from_slice(bytes))
+        .transpose()?;
+    rendered.insert(
+        PathBuf::from(crate::compliance::inventory::MOBILE_PRIVACY_MANIFEST),
+        crate::compliance::inventory::stores::expo_privacy_manifest(inventory.as_ref())?
+            .into_bytes(),
+    );
     Ok(())
 }
 

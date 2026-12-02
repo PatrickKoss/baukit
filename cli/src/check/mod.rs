@@ -7,6 +7,7 @@ mod bulk_ruff;
 mod comments;
 mod compliance;
 mod config;
+mod data_inventory;
 mod file_size;
 mod fuzz_lockfile;
 mod hash_comments;
@@ -128,6 +129,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(security_txt::SecurityTxt),
         Box::new(policy::Policy),
         Box::new(compliance::Compliance),
+        Box::new(data_inventory::DataInventory),
         Box::new(trace_build::TraceBuild),
     ]
 }

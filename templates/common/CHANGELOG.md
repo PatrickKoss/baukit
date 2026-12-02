@@ -9,6 +9,9 @@
   - `ob-domain-tracing` flags `tracing` or a `tracing-*` crate in the `[dependencies]` or `[build-dependencies]` of a crate whose directory ends in `-domain`. Return an error from the domain and log it once in the adapter or the API. Dev-dependencies are fine.
   - `ob-log-debug-field` and `ob-ts-debug-field` flag a field from the `[debug]` list in Baukit's `lint/log-fields.toml` (error messages, stack traces, `owner_id`, provider details, table and column names) in a log line or span above debug level, or in a telemetry attribute object. Log it with `debug!` or `trace!`, or in TypeScript build it inside `buildDebugAttributes`.
   - `ob-log-never-field` and `ob-ts-never-field` flag a field from the `[never]` list (IP addresses, user agents, device ids) at any level. Remove the field.
+- `data-inventory.toml` classifies every column the migrations create, with purpose, retention, legal basis, erasure and export per table, and lists the egress destinations. `baukit check data-inventory` keeps it current; the CI workflow{% if context.quality_strict %} and `scripts/quality-gate.sh`{% endif %} add `data-inventory` to the `baukit check` rule list. Run `baukit compliance inventory init` to list your own tables and columns, or copy the file from a fresh `baukit new` with the same flags, then classify each column, replace `[processing]` with the real controller and contact, then add the line to a forked workflow.
+{% if context.mobile %}- `mobile/privacy-manifest.json` holds the iOS privacy manifest that `mobile/app.config.ts` passes as `ios.privacyManifests`. Run `baukit compliance render` to write it, then add the import and the `privacyManifests` line to a forked `app.config.ts`.
+{% endif %}- `baukit compliance render` writes the TOM document, control matrix, ASVS checklist and record of processing to `compliance/generated/`. Add product controls in `compliance/controls.toml` with your own id prefix.
 
 ## [0.36.0] - 2026-12-01
 

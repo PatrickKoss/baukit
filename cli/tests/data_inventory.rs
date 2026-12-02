@@ -1,0 +1,343 @@
+#![cfg(test)]
+use std::{collections::BTreeSet, fs, path::Path};
+
+use baukit_cli::{
+    AuthProvider, Component,
+    compliance::{inventory, inventory::product::CRATE_DESTINATIONS, render},
+    generate_new,
+};
+use regex::Regex;
+
+#[path = "support/snapshot_flavors.rs"]
+mod snapshot_flavors;
+
+use snapshot_flavors::snapshot_flavors;
+
+fn messages(root: &Path) -> anyhow::Result<Vec<String>> {
+    Ok(inventory::problems(root)?
+        .into_iter()
+        .map(|problem| format!("{}: {}", problem.path, problem.message))
+        .collect())
+}
+
+#[test]
+fn every_snapshot_flavor_ships_a_complete_inventory() -> anyhow::Result<()> {
+    let mut failures = Vec::new();
+    let flavors: Vec<_> = snapshot_flavors(Path::new("."))
+        .map(|(flavor, _)| flavor)
+        .collect();
+    for flavor in flavors {
+        let parent = tempfile::tempdir()?;
+        let Some((_, mut options)) =
+            snapshot_flavors(parent.path()).find(|(name, _)| *name == flavor)
+        else {
+            continue;
+        };
+        if flavor == "backend" {
+            options.components.insert(Component::Worker);
+            options.auth = Some(AuthProvider::Oidc);
+            options.name = "backend-all".to_owned();
+        }
+        let root = generate_new(&options)?;
+        for problem in messages(&root)? {
+            failures.push(format!("{flavor}: {problem}"));
+        }
+        if flavor == "mobile-pwa" {
+            options.auth = Some(AuthProvider::Oidc);
+            options.name = "mobile-pwa-auth".to_owned();
+            let root = generate_new(&options)?;
+            for problem in messages(&root)? {
+                failures.push(format!("mobile-pwa-auth: {problem}"));
+            }
+        }
+    }
+    assert_eq!(failures, Vec::<String>::new());
+    Ok(())
+}
+
+fn platform_product(parent: &Path) -> anyhow::Result<std::path::PathBuf> {
+    let options = snapshot_flavors(parent)
+        .find(|(flavor, _)| *flavor == "platform")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("platform flavor"))?;
+    generate_new(&options)
+}
+
+#[test]
+fn a_new_column_fails_until_it_is_classified() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    fs::write(
+        root.join("backend/migrations/9001_items_email.sql"),
+        "ALTER TABLE items ADD COLUMN email TEXT;\n",
+    )?;
+    assert_eq!(
+        messages(&root)?,
+        vec![
+            "data-inventory.toml: items.email from backend/migrations is not classified".to_owned()
+        ]
+    );
+    let inventory = fs::read_to_string(root.join("data-inventory.toml"))?.replace(
+        "name = { category = \"user-content\", personal = true }\n",
+        "name = { category = \"user-content\", personal = true }\nemail = { category = \"email\", personal = true }\n",
+    );
+    fs::write(root.join("data-inventory.toml"), inventory)?;
+    assert_eq!(messages(&root)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_dropped_column_left_in_the_inventory_is_stale() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    fs::write(
+        root.join("backend/migrations/9001_items_drop_name.sql"),
+        "ALTER TABLE items DROP COLUMN name;\n",
+    )?;
+    assert_eq!(
+        messages(&root)?,
+        vec!["data-inventory.toml: items.name is stale: no migration in backend/migrations creates it".to_owned()]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unsupported_statement_names_the_file_and_statement() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    fs::write(
+        root.join("backend/migrations/9001_foreign.sql"),
+        "CREATE FOREIGN TABLE remote_items (id UUID) SERVER archive;\n",
+    )?;
+    let problems = messages(&root)?;
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems.iter().all(
+            |problem| problem.starts_with("backend/migrations/9001_foreign.sql")
+                && problem.contains("unsupported statement `CREATE FOREIGN TABLE")
+        ),
+        "{problems:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn erasure_and_export_coverage_must_exist_in_the_product() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    let inventory = fs::read_to_string(root.join("data-inventory.toml"))?
+        .replace("route = \"GET /me\"", "route = \"GET /me/export\"")
+        .replace(
+            "delete = \"DELETE FROM user_identities WHERE subject = $1\"",
+            "delete = \"DELETE FROM user_identities WHERE user_id = $1\"",
+        );
+    fs::write(root.join("data-inventory.toml"), inventory)?;
+    assert_eq!(
+        messages(&root)?,
+        vec![
+            "data-inventory.toml: user_identities: erasure text `DELETE FROM user_identities WHERE user_id = $1` does not appear in the backend source".to_owned(),
+            "data-inventory.toml: user_identities: export route `GET /me/export` is not in the OpenAPI schema".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unlisted_egress_destination_fails() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    let text = fs::read_to_string(root.join("data-inventory.toml"))?;
+    let without_hub = text.replace("[egress.hub]", "[egress.retired-hub]");
+    fs::write(root.join("data-inventory.toml"), without_hub)?;
+    let problems = messages(&root)?;
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("egress destination `hub`"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("[egress.retired-hub] is stale"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stale_mobile_privacy_manifest_fails() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let options = snapshot_flavors(parent.path())
+        .find(|(flavor, _)| *flavor == "combined")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("combined flavor"))?;
+    let root = generate_new(&options)?;
+    fs::write(root.join(inventory::MOBILE_PRIVACY_MANIFEST), "{}\n")?;
+    assert_eq!(
+        messages(&root)?,
+        vec![
+            "mobile/privacy-manifest.json: missing or stale; run `baukit compliance render`"
+                .to_owned()
+        ]
+    );
+    render(&root, None)?;
+    assert_eq!(messages(&root)?, Vec::<String>::new());
+    Ok(())
+}
+
+fn rust_files(directory: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            files.extend(rust_files(&path)?);
+        } else {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
+#[test]
+fn crate_destinations_match_the_guarded_clients_in_baukit_crates() -> anyhow::Result<()> {
+    let pattern = Regex::new(r#"GuardedClient::(?:new|with_resolver)\(\s*"([^"]+)""#)?;
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/crates");
+    let mut found = BTreeSet::new();
+    for path in rust_files(&crates)? {
+        let path = path.as_path();
+        let in_src = path.components().any(|part| part.as_os_str() == "src");
+        let is_test = path.components().any(|part| part.as_os_str() == "tests")
+            || path.file_name().is_some_and(|name| name == "tests.rs");
+        if !in_src || is_test || path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(path)?;
+        let production: String = source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        found.extend(
+            pattern
+                .captures_iter(&production)
+                .filter_map(|captures| captures.get(1))
+                .map(|name| name.as_str().to_owned()),
+        );
+    }
+    let listed: BTreeSet<String> = CRATE_DESTINATIONS
+        .iter()
+        .map(|(_, _, name)| (*name).to_owned())
+        .collect();
+    assert_eq!(found, listed);
+    Ok(())
+}
+
+#[path = "support/snapshot_compliance.rs"]
+mod snapshot_compliance;
+
+use snapshot_compliance::{COMPLIANCE_FLAVORS, compliance_snapshot_dir, render_compliance};
+
+#[test]
+fn compliance_render_matches_the_golden_documents() -> anyhow::Result<()> {
+    for flavor in COMPLIANCE_FLAVORS {
+        let parent = tempfile::tempdir()?;
+        let options = snapshot_flavors(parent.path())
+            .find(|(name, _)| *name == flavor)
+            .map(|(_, options)| options)
+            .ok_or_else(|| anyhow::anyhow!("{flavor} flavor"))?;
+        let root = generate_new(&options)?;
+        let out = parent.path().join("rendered");
+        render_compliance(&root, &out)?;
+        assert_eq!(
+            read_flat(&out)?,
+            read_flat(&compliance_snapshot_dir(flavor))?,
+            "run `cargo run --example bless_snapshots` and review the diff"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_product_control_with_a_baukit_id_is_rejected() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    fs::create_dir_all(root.join("compliance"))?;
+    fs::write(
+        root.join("compliance/controls.toml"),
+        snapshot_compliance::PRODUCT_CONTROLS.replace("APP-01", "BK-99"),
+    )?;
+    let error = render(&root, None).err().map(|error| format!("{error:#}"));
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|text| text.contains("BK-99 uses the baukit prefix")),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_product_mapping_to_an_unknown_clause_is_rejected() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    fs::create_dir_all(root.join("compliance"))?;
+    fs::write(
+        root.join("compliance/controls.toml"),
+        snapshot_compliance::PRODUCT_CONTROLS.replace("\"8.13\"", "\"A.12.3\""),
+    )?;
+    let error = render(&root, None).err().map(|error| format!("{error:#}"));
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|text| text.contains("APP-01 maps to iso27001 `A.12.3`")),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+/// Every file of a directory, by name.
+fn read_flat(directory: &Path) -> anyhow::Result<Vec<(String, String)>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("file name"))?
+            .to_owned();
+        files.push((name, fs::read_to_string(&path)?));
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[test]
+fn inventory_init_lists_every_column_unclassified_and_never_overwrites() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    assert!(inventory::init(&root).is_err());
+    fs::remove_file(root.join("data-inventory.toml"))?;
+    inventory::init(&root)?;
+    let written = fs::read_to_string(root.join("data-inventory.toml"))?;
+    assert!(written.contains(
+        "# [tables.items.columns]\n# created_at = { category = \"\", personal = true }\n# id ="
+    ));
+    let problems = messages(&root)?;
+    assert!(problems.contains(
+        &"data-inventory.toml: items.owner_id from backend/migrations is not classified".to_owned()
+    ));
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("platform_entitlement_cache.subject"))
+    );
+    assert!(inventory::init(&root).is_err());
+    assert_eq!(
+        fs::read_to_string(root.join("data-inventory.toml"))?,
+        written
+    );
+    Ok(())
+}

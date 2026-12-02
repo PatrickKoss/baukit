@@ -1,5 +1,6 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
+import privacyManifest from './privacy-manifest.json';
 import { buildVariantFrom, withBuildVariant } from './src/build-variant.ts';
 import { PRODUCT_NAME } from './src/product.ts';
 
@@ -37,6 +38,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     bundleIdentifier: `dev.baukit.${PRODUCT_NAME}`,
     supportsTablet: true,
+    privacyManifests: privacyManifest,
   },
   android: {
     package: `dev.baukit.${PRODUCT_NAME.replaceAll('-', '_')}`,

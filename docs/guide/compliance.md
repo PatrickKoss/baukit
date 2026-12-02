@@ -1,0 +1,124 @@
+# Generate compliance documents and keep the data inventory current
+
+A product answers the same questions in every customer security review and every app store
+listing: which measures protect the data, which columns hold personal data, who receives it and
+how a user gets it deleted. Baukit keeps the answers in two files and generates the documents
+from them, so they change in the same commit as the code.
+
+## The two source files
+
+`compliance/controls.toml` holds controls. Baukit ships its own catalog (`BK-nn`, see
+[the control catalog](cli.md#the-control-catalog)). A product adds controls in its own
+`compliance/controls.toml` with no `[catalog]` table. Product ids use their own prefix, such as
+`APP-01`. A product file may declare frameworks the baukit catalog lacks, but it cannot redefine
+one baukit already has.
+
+```toml
+[[control]]
+id = "APP-01"
+title = "Product backups"
+statement = "The operator restores the product database from a nightly backup."
+enforced_by = [{ file = "deploy/backup.yaml" }]
+mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
+```
+
+`data-inventory.toml` at the product root classifies every column of every table the migrations
+create. `baukit new` writes a complete one for the chosen flavor. Each table names a purpose, a
+retention, a GDPR legal basis, and for tables with personal data how it is erased and exported:
+
+```toml
+[tables.items]
+purpose = "service"
+retention = "until the user deletes the item or the account"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "DELETE FROM items WHERE owner_id = $1" }
+export = { route = "GET /items" }
+
+[tables.items.columns]
+id = { category = "identifier", personal = false }
+owner_id = { category = "user-id", personal = true }
+name = { category = "user-content", personal = true }
+created_at = { category = "operational", personal = false }
+```
+
+An existing product without the file runs `baukit compliance inventory init`. It writes
+`data-inventory.toml` with every migrated table and column commented out and unclassified, so
+`baukit check data-inventory` fails on each column until someone fills it in. It refuses to
+overwrite an existing file.
+
+A column can override the table's `purpose`, `retention` and `legal_basis`. Categories are
+`identifier`, `operational`, `user-id`, `name`, `email`, `phone`, `user-content`,
+`pseudonymous`, `credential`, `device-id`, `purchase`, `location` and `health`. Every category
+except `identifier` and `operational` must be marked personal.
+
+Erasure and export coverage lives here. `erasure = { delete = "..." }` names text that must
+appear in the backend's non-test Rust source, usually the `DELETE` statement or the function that
+erases the rows. `export = { route = "GET /me" }` names an OpenAPI operation that returns the
+rows. When neither applies, `{ exempt = "reason" }` states why, and the reason shows up in the
+record of processing for a reviewer to judge.
+
+`[egress.<name>]` lists every outbound destination with its recipient, role (`subprocessor`,
+`own-infrastructure` or `third-party`), purpose, location and the data categories it receives.
+`[store]` holds the app store answers the tables cannot give: the account deletion URL, whether
+the app tracks users, and the iOS required-reason APIs it calls.
+
+## What `baukit check data-inventory` enforces
+
+The rule reads `backend/migrations` (or `doctor.migrations` from `baukit.toml`) in file order and
+fails when:
+
+- a column a migration creates is not classified, or a classified column no migration creates;
+- a migration uses a statement the reader does not follow;
+- a personal table lacks erasure or export, or names a delete text or route the product lacks;
+- the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
+  list, or `[egress]` lists one nothing opens;
+- `mobile/privacy-manifest.json` differs from what the inventory produces.
+
+The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
+`RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It ignores indexes, constraints, comments,
+functions, triggers, roles, grants, row level security and policies, views (materialized ones
+too, since their columns come from classified tables), temporary tables and data statements,
+including `WITH` queries. Anything else, such as `CREATE FOREIGN TABLE` or a `DO`
+block that adds a column, fails with the file and the statement's first words. Rewrite the
+migration in a form the reader follows rather than working around the error.
+
+Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (baukit-auth),
+`keycloak-admin` (baukit-erasure, used for every identity provider), `mcp-introspection`
+(baukit-mcp), `expo` (baukit-push) and `suite-peer` (baukit-suite with `delivery`). The check
+adds them when the backend depends on the crate with the needed feature.
+
+## Render the documents
+
+```bash
+baukit compliance render            # writes compliance/generated/
+baukit compliance render --out docs/compliance
+```
+
+The render merges the product controls into the baukit catalog and writes:
+
+| File | Content |
+|---|---|
+| `tom.md` | The Article 32 TOM document (Technische und organisatorische Maßnahmen) with German headings per Art. 32(1)(a) to (d) and Art. 25. |
+| `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it. |
+| `asvs-l2-checklist.md` | Every ASVS 5.0 level 1 and level 2 requirement, checked when a control maps to it. |
+| `component-definition.json` | The merged catalog as an OSCAL 1.1.3 component definition. |
+| `record-of-processing.md` | The GDPR Art. 30(1) record: purposes, personal columns, recipients, transfers, erasure and export. |
+| `subprocessors.md` | Recipients with the `subprocessor` role. |
+| `play-data-safety.md` | Answers for the Play Console Data safety form. |
+| `PrivacyInfo.xcprivacy` | The iOS privacy manifest. |
+
+With a mobile app it also writes `mobile/privacy-manifest.json`, which `mobile/app.config.ts`
+passes to Expo as `ios.privacyManifests`, so the native build carries the same answers.
+
+A clause no control maps to shows as `open` (`Offen` in the TOM document). The render never
+invents a mapping. Those rows are the work left for the product or its operator. Mappings to an
+ISO 27001, SOC 2 or ASVS clause the CLI does not list fail the render.
+
+The clause lists live in `compliance/frameworks/` in baukit. They hold identifiers and short
+self-written names only. Read each clause's text at the `source` URL in that file.
+
+## Reference
+
+- [CLI](cli.md)
+- [Privacy](privacy.md)
+- `cli/src/compliance/`, `cli/src/check/data_inventory.rs`
