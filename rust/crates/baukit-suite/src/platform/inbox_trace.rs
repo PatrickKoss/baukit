@@ -121,17 +121,13 @@ pub(crate) mod imp {
         }
     }
 
-    #[expect(
-        clippy::needless_pass_by_ref_mut,
-        reason = "the trace-validation build tracks the request state in these calls"
-    )]
     impl Request {
         pub(crate) const fn active(&self) -> bool {
             false
         }
 
         pub(crate) async fn pre_read(
-            &mut self,
+            &self,
             pool: &PgPool,
             sql: &'static str,
             event_id: &str,
@@ -143,12 +139,12 @@ pub(crate) mod imp {
                 .await
         }
 
-        pub(crate) fn lock(&mut self, _conn: &mut PgConnection) -> impl Future<Output = ()> + Send {
+        pub(crate) fn lock(&self, _conn: &mut PgConnection) -> impl Future<Output = ()> + Send {
             ready(())
         }
 
         pub(crate) fn committing(
-            &mut self,
+            &self,
             _conn: &mut PgConnection,
             _outcome: &'static str,
         ) -> impl Future<Output = ()> + Send {
@@ -163,6 +159,7 @@ pub(crate) mod imp {
 
     use baukit_trace::{SelectedTraceSink, TraceRecord, TraceRun, database::DatabaseTrace};
     use sqlx::{Acquire as _, PgConnection, PgPool};
+    use tracing::Instrument as _;
 
     use super::super::{PlatformError, PlatformEvent};
     use super::pre_read_outcome;
@@ -271,7 +268,7 @@ pub(crate) mod imp {
 
         /// Stops logging this request after a lost line, so the trace keeps
         /// what was written and the worker stays in flight.
-        fn lose(&mut self, error: &dyn std::fmt::Display) {
+        fn lose(&mut self, error: impl std::fmt::Display) {
             tracing::warn!(%error, worker = %self.worker, message = "suite inbox trace line lost");
             self.trace = None;
             self.in_flight = false;
@@ -305,12 +302,12 @@ pub(crate) mod imp {
             let outcome = pre_read_outcome(previous.as_deref(), body_hash);
             let record = self.record("PreRead").state("outcome", outcome);
             if let Err(error) = trace.record_next(&mut tx, &record).await {
-                self.lose(&error);
+                self.lose(error);
                 return Ok(previous);
             }
             self.in_flight = false;
             if let Err(error) = tx.commit().await {
-                self.lose(&error);
+                self.lose(error);
                 return Ok(previous);
             }
             self.in_flight = outcome == "prepared";
@@ -324,7 +321,7 @@ pub(crate) mod imp {
                 return;
             }
             if let Err(error) = sqlx::query(EXCLUSIVE_LOCK_SQL).execute(conn).await {
-                self.lose(&error);
+                self.lose(error);
             }
         }
 
@@ -338,7 +335,7 @@ pub(crate) mod imp {
             self.in_flight = false;
             let record = self.record("Commit").state("outcome", outcome);
             if let Err(error) = record_in_savepoint(&trace, conn, &record).await {
-                self.lose(&error);
+                self.lose(error);
             }
         }
     }
@@ -356,15 +353,18 @@ pub(crate) mod imp {
                 return;
             };
             let record = self.record("Cancel");
-            runtime.spawn(async move {
-                let result = match pool.acquire().await {
-                    Ok(mut conn) => trace.record_next(&mut conn, &record).await,
-                    Err(error) => Err(error.into()),
-                };
-                if let Err(error) = result {
-                    tracing::warn!(%error, message = "suite inbox cancel line lost");
+            runtime.spawn(
+                async move {
+                    let result = match pool.acquire().await {
+                        Ok(mut conn) => trace.record_next(&mut conn, &record).await,
+                        Err(error) => Err(error.into()),
+                    };
+                    if let Err(error) = result {
+                        tracing::warn!(%error, message = "suite inbox cancel line lost");
+                    }
                 }
-            });
+                .in_current_span(),
+            );
         }
     }
 

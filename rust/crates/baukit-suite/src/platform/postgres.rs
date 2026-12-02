@@ -88,7 +88,7 @@ impl PlatformInbox for PostgresPlatformInbox {
         // Avoid network work for completed receipts, releasing the connection
         // before prepare. The transactional insert below resolves concurrent claims.
         let event_id = &event.envelope().event_id;
-        let mut request = self.trace.0.request(&self.pool, event).await;
+        let request = &mut self.trace.0.request(&self.pool, event).await;
         let previous = request
             .pre_read(&self.pool, RECEIPT_HASH_SQL, event_id, &body_hash)
             .await
