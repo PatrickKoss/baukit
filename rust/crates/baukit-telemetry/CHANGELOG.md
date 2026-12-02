@@ -4,6 +4,7 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+- `LogLevelControl::validate` checks directives and a TTL the way `raise` does, without a runtime and without touching the filter.
 - `scope_request_id` returns the task-local scope future directly instead of wrapping it in an `async fn`, so the scoped future is stored once, not twice.
 - `Telemetry::log_level` returns a `LogLevelControl` that raises the process filter for a bounded time and reverts it from a Tokio task. Directives naming `rmcp` are refused. `TelemetryError::LogFilter` reports a configured filter the reload layer cannot hold.
 - `init` wraps the Prometheus recorder in `ExemplarRecorder`, which keeps the latest sampled `trace_id` per bucket of `http_request_duration_seconds`, `egress_request_duration_seconds`, `db_pool_acquire_duration_seconds` and `worker_job_duration_seconds`. `Telemetry::exemplars` returns the `ExemplarStore`, whose `render_openmetrics` turns the exporter text into OpenMetrics with those exemplars and escapes `"` in HELP text.

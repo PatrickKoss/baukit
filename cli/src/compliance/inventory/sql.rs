@@ -170,7 +170,7 @@ fn create_table(schema: &mut Schema, statement: &str) -> Result<(), String> {
         }
         if first_upper == "LIKE" {
             return Err(format!(
-                "CREATE TABLE {table} (LIKE ...) is not supported; list the columns"
+                "table {table} copies its columns with LIKE, which is not supported; list the columns"
             ));
         }
         columns.insert(identifier(first));
@@ -220,7 +220,7 @@ fn alter_action(schema: &mut Schema, table: &str, action: &str) -> Result<(), St
     let object = upper.get(1).map_or("", String::as_str);
     let columns = schema
         .get_mut(table)
-        .ok_or_else(|| format!("ALTER TABLE names unknown table {table}"))?;
+        .ok_or_else(|| format!("an alter statement names unknown table {table}"))?;
     match (verb, object) {
         ("ADD", "CONSTRAINT" | "PRIMARY" | "UNIQUE" | "CHECK" | "FOREIGN" | "EXCLUDE")
         | ("DROP", "CONSTRAINT")
@@ -286,8 +286,8 @@ fn drop_tables(schema: &mut Schema, statement_words: &[String]) -> Result<(), St
 fn check_do_block(statement: &str) -> Result<(), String> {
     let mut upper = statement.to_uppercase();
     for temporary in temporary_tables(&upper) {
-        upper = upper.replace(&format!("DROP TABLE {temporary}"), "");
-        upper = upper.replace(&format!("DROP TABLE IF EXISTS {temporary}"), "");
+        upper = upper.replace(&["DROP TABLE ", temporary.as_str()].concat(), "");
+        upper = upper.replace(&["DROP TABLE IF EXISTS ", temporary.as_str()].concat(), "");
     }
     match DO_BLOCK_CHANGES
         .iter()

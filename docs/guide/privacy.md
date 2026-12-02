@@ -214,6 +214,11 @@ what remains still verifies. The worker's daily `audit.maintenance` job verifies
 and applies retention second. A break raises `BaukitAuditChainBroken`; follow the
 [audit chain runbook](../runbooks/app/audit-chain-broken.md).
 
+`data-inventory.toml` in a product with sign-in classifies the three audit tables.
+`baukit_audit_subjects.external_id` is the account subject, so it is personal data, and erasure
+deletes its row through the `ErasureService` wired with `ProductAuditEvents`. The entries keep only
+pseudonym UUIDs and stay, exempt from erasure and export.
+
 The crate README documents the canonical encoding and the database triggers.
 
 ## Reference

@@ -9,6 +9,10 @@
 //! gets `401`. Bodies above [`MAX_BODY_BYTES`] get `413`. Merge the router into the
 //! [`OpsRouter`](crate::OpsRouter) output behind a rate limiter, never into the public router.
 //!
+//! [`audited_log_level_router`] also records a `config_changed` audit event with key
+//! [`AUDIT_KEY`] and actor [`ADMIN_PRINCIPAL`] for every accepted change, before the filter
+//! changes. When recording fails, the filter stays as it was and the route answers `503`.
+//!
 //! ```no_run
 //! # fn compose(ops: axum::Router, telemetry: &baukit_telemetry::Telemetry, token: baukit_config::Secret<String>) -> axum::Router {
 //! use baukit_ops::log_level::log_level_router;
@@ -26,6 +30,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::put,
 };
+use baukit_audit::{AuditAction, AuditEvents, Code, NoAuditEvents};
 use baukit_config::Secret;
 use baukit_http::ApiError;
 use baukit_telemetry::{DEFAULT_LOG_LEVEL_TTL, LogLevelControl, LogLevelError};
@@ -39,11 +44,14 @@ pub const LOG_LEVEL_PATH: &str = "/ops/log-level";
 pub const MAX_BODY_BYTES: usize = 1024;
 /// The principal the log line names: the holder of the operations admin token.
 pub const ADMIN_PRINCIPAL: &str = "ops-admin-token";
+/// The configuration key a log-level change is audited under.
+pub const AUDIT_KEY: &str = "log_level";
 
 #[derive(Clone)]
-struct LogLevelState {
+struct LogLevelState<A> {
     control: LogLevelControl,
     admin_token: Arc<Secret<String>>,
+    audit: A,
 }
 
 #[derive(Deserialize)]
@@ -61,22 +69,38 @@ struct LogLevelResponse {
     ttl_seconds: u64,
 }
 
-/// Builds the log-level route guarded by `admin_token`.
+/// Builds the log-level route guarded by `admin_token`, without an audit log.
 pub fn log_level_router(control: LogLevelControl, admin_token: Secret<String>) -> Router {
+    audited_log_level_router(control, admin_token, NoAuditEvents)
+}
+
+/// Builds the log-level route guarded by `admin_token` that records every change in `audit`.
+pub fn audited_log_level_router<A>(
+    control: LogLevelControl,
+    admin_token: Secret<String>,
+    audit: A,
+) -> Router
+where
+    A: AuditEvents + Clone + 'static,
+{
     Router::new()
-        .route(LOG_LEVEL_PATH, put(set_log_level))
+        .route(LOG_LEVEL_PATH, put(set_log_level::<A>))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(LogLevelState {
             control,
             admin_token: Arc::new(admin_token),
+            audit,
         })
 }
 
-async fn set_log_level(
-    State(state): State<LogLevelState>,
+async fn set_log_level<A>(
+    State(state): State<LogLevelState<A>>,
     headers: HeaderMap,
     request: Result<Json<LogLevelRequest>, JsonRejection>,
-) -> Response {
+) -> Response
+where
+    A: AuditEvents,
+{
     if !bearer_matches(&headers, &state.admin_token) {
         return ApiError::unauthenticated().into_response();
     }
@@ -98,6 +122,18 @@ async fn set_log_level(
     let ttl = request
         .ttl_seconds
         .map_or(DEFAULT_LOG_LEVEL_TTL, Duration::from_secs);
+    if let Err(error) = state.control.validate(&request.filter, ttl) {
+        return ApiError::bad_request(error.to_string()).into_response();
+    }
+    if let Err(error) = record_change(&state.audit).await {
+        tracing::error!(error = %error, "log level change not audited; filter unchanged");
+        return ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "audit_unavailable",
+            "The change could not be recorded. Retry later.",
+        )
+        .into_response();
+    }
     match state.control.raise(&request.filter, ttl) {
         Ok(()) => {
             let filter = request.filter.trim().to_owned();
@@ -119,4 +155,13 @@ async fn set_log_level(
         }
         Err(error) => ApiError::bad_request(error.to_string()).into_response(),
     }
+}
+
+async fn record_change(audit: &impl AuditEvents) -> Result<(), baukit_audit::AuditError> {
+    let key = Code::new(AUDIT_KEY)?;
+    let action = AuditAction::ConfigChanged {
+        actor: Some(ADMIN_PRINCIPAL),
+        key: &key,
+    };
+    audit.record(action, jiff::Timestamp::now()).await
 }
