@@ -604,10 +604,10 @@ then merges forward into `task/assurance`.
 
 - [x] OB-L5 flags only loops whose wake sources are all timers; actors and sessions that also await a
   channel, stream or socket pass; load-test and tooling crates are skipped by path (schlauzug, hebkit) (merged 0221492f on task/patch-0.36.1; 75 product findings left, 71 periodic, 4 in vendor that check skips)
-- [ ] FX-8 and FX-9 policy check layouts (leitbild, heldengang, bauvisite, pruefstand)
-- [ ] `McpConfig::user_requests_per_minute`, a per-principal bucket after the policy (lesezeichen drops
+- [x] FX-8 and FX-9 policy check layouts (leitbild, heldengang, bauvisite, pruefstand) (released in 0.36.1, 2c66c657)
+- [x] `McpConfig::user_requests_per_minute`, a per-principal bucket after the policy (lesezeichen drops
   its vendored baukit-mcp; schlauzug's serde remote mirror must add the field)
-- [ ] Gate, CI, release 0.36.1, notify platform-infra-8a
+- [x] Gate, CI, release 0.36.1, notify platform-infra-8a (PR #53, merge 1d4ada0b, tag v0.36.1, published 2026-12-02)
 
 ### 0.37.0
 
@@ -631,8 +631,8 @@ then merges forward into `task/assurance`.
 - [x] FX-5 template `osv-scanner.toml`: render RUSTSEC-2026-0543 only for flavors that reach it (merged dd653774; rmcp 3.12.0 fixes RUSTSEC-2026-0543, so the ignore is gone instead; template changelog says `cargo update -p rmcp`)
 - [x] FX-6 baukit-test watchdog: bound container create, pull and inspect so a stalled Docker daemon fails fast with a named step (merged 1f1341c2; testcontainers runs create, start and wait in one call, so a stall there reports as create)
 - [x] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7 (merged dd653774; platform-e2e pending on the integration gate)
-- [ ] FX-8 `baukit check policy` handles product deploy layouts: an umbrella `deploy/Chart.yaml` with an aliased baukit-app dependency (leitbild), top-level values for sibling charts (heldengang `suite:`, bauvisite `executor:` and `inventory:`), and a gitops overlay that renders no baukit-app HelmRelease (pruefstand deploys through `deploy/k8s`), which gets a note instead of an error
-- [ ] FX-9 `baukit policy check --resources <file>` evaluates the bundle against a dump of live objects, so platform bumps can preflight live tenants (`kyverno apply --cluster` evaluates zero ValidatingPolicy rules)
+- [x] FX-8 `baukit check policy` handles product deploy layouts: an umbrella `deploy/Chart.yaml` with an aliased baukit-app dependency (leitbild), top-level values for sibling charts (heldengang `suite:`, bauvisite `executor:` and `inventory:`), and a gitops overlay that renders no baukit-app HelmRelease (pruefstand deploys through `deploy/k8s`), which gets a note instead of an error
+- [x] FX-9 `baukit policy check --resources <file>` evaluates the bundle against a dump of live objects, so platform bumps can preflight live tenants (`kyverno apply --cluster` evaluates zero ValidatingPolicy rules)
 - [x] FX-10 baukit-sync paged resync livelock (found by TV-7): `check_pull_cursor` rejects a cursor in (0, horizon), so a full resync's second page fails again whenever an owner has more than one page of rows below the purge horizon; fix in Rust and `sync-client` with a SyncPull progress property (merged 059057b3; ships in 0.37 because `open_pull_window` changes signature and no product uses it)
 - [x] FX-11 `baukit check` walk applied the enclosing repo's `.gitignore`, so a product generated under a gitignored
   directory (CI's `.generated-fixture/`) lost files from every rule (merged 93a335e7; ignored-root detection, `parents(false)`,
@@ -922,6 +922,24 @@ then merges forward into `task/assurance`.
   0.37. Full gate on 0e3a208b2 failed on platform-images (CVE-2026-140044, fixed by cve3), publish
   order, docs index and a template rustfmt line (fixed in 375e6da97) and two stale read-only
   targets.
+- - 2026-12-02: merged webimg and webdep into task/assurance (9cbcd4bfd). The web app ships as one
+  environment-independent nginx image: the entrypoint validates `BAUKIT_WEB_*`, writes
+  `runtime-config.json` and fills the CSP origins; the chart's `web.runtime` sets them; the GitOps
+  release builds, signs and pins `<app>-web`, promote copies the testing digest and refuses while a
+  `REPLACE_ME` is left in production. Clerk and WorkOS overlays leave the issuer as `REPLACE_ME`;
+  Clerk   lists the web origin as an authorized party (deployed Clerk web apps could not call the API
+  before).   platform-e2e `--suite ingress` and the fixture gates still run on the integration gate. -
+  2026-12-02: the suspected baukit-auth bug (detached BFF refresh cut at the request deadline) was a
+  stale build: trace images shared one cargo target cache across fixed and reverted variants, and
+  rsync   kept old mtimes. `trace-e2e.sh` now gives each variant its own cache and rebuilds the CLI
+  from clean   (8afca74a5). On clean builds refresh-cancel's baseline was accepted twice and the
+  `bff-inline-refresh` revert rejected twice at IdpRefresh(loggedOut=true). TV-E4/E5 remaining:
+  ErasureSaga and MembershipCache emission and their scenarios. Decided: no silent
+  `Remove`/`ChangeRole`   or `Login` (a silent hub action lets any stale read pass); the fixture's hub
+  stand-in emits them, and   the Postgres trace sequence moves from baukit-jobs into baukit-trace. -
+  2026-12-02: main CI red on 1d4ada0b (platform-images): CVE-2026-140044 (busybox) in most Alpine
+  images and new PostHog node-tar findings. task/as-cve3 handles all nine; its affected gate waits on
+  the heavy locks.
 
 ## Sources
 
