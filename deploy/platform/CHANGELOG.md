@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- CVE-2026-140044, a BusyBox httpd applet that serves files outside an unconfigured document root (busybox, busybox-binsh, ssl_client), joins the image findings of the twenty-one pulled Alpine images it hits. None of them runs busybox httpd, and as of 2026-12-02 none has been rebuilt with the fixed busybox (1.37.0-r32 on Alpine 3.24, r31 on 3.23, r21 on 3.22). The e2e echo image adds `busybox busybox-binsh ssl_client` to its `apk upgrade` line instead.
+- CVE-2026-140234, CVE-2026-140236, CVE-2026-140238, CVE-2026-140239, CVE-2026-140240, CVE-2026-140244, CVE-2026-140246 and CVE-2026-140247, node-tar flaws fixed in tar 8.0.0 and 8.0.2, join the image findings of `posthog/posthog:release-1.43.1`, which bundles tar 6.1.12 and 6.1.13. No newer PostHog release exists.
+
 ## [0.36.1] - 2026-12-02
 
 - Upgrade note for 0.36: `require-ingress-tls` refuses an Ingress whose host has no `spec.tls` entry. An overlay that enables the PostHog chart ingress must set `ingress.secretName` and a cert-manager issuer, or the HelmRelease stays unready. The PostHog README says so now.
