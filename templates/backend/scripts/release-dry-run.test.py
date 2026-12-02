@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Runs release.sh and promote.sh with --dry-run in a scratch clone of the GitOps files."""
 
-import re
 import shutil
 import subprocess
 import sys
@@ -107,6 +106,7 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.assertIn("promote", git(self.root, "log", "-1", "--format=%s"))
 
     def test_release_builds_each_pinned_image_from_its_dockerfile(self) -> None:
+        source = git(self.root, "rev-parse", "--short=12", "HEAD")
         release = self.script("release.sh")
         self.assertEqual(release.returncode, 0, release.stderr)
         lines = release.stderr.splitlines()
@@ -115,8 +115,8 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.assertEqual(len(builds), len(names), builds)
         for name in names:
             with self.subTest(image=name):
-                tag = re.compile(rf"--tag \S+-{name}:[0-9a-f]{{12}} ")
-                build = next(line for line in builds if tag.search(line))
+                tag = f"-{name}:{source} "
+                build = next(line for line in builds if tag in line)
                 self.assertTrue(build.endswith(f" --push {self.root}"), build)
                 if name == "web":
                     self.assertIn(f"--file {self.root}/web/Dockerfile ", build)

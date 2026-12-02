@@ -34,16 +34,63 @@ both environments. Each overlay's `environment.yaml` sets the values the image r
 |---|---|---|
 | `API_URL` | `https://{{ context.app_name }}-testing.{{ context.gitops.domain }}` | `https://{{ context.app_name }}.{{ context.gitops.domain }}` |
 {% if context.auth_oidc %}| `OIDC_ISSUER` | `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}` | `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}` |
+| `OIDC_CLIENT_ID` | `{{ context.app_name }}-testing` | `{{ context.app_name }}-production` |
+| `OIDC_AUDIENCE` | `{{ context.app_name }}-testing` | `{{ context.app_name }}-production` |
+{% elif context.auth_clerk %}| `CLERK_PUBLISHABLE_KEY` | `REPLACE_ME` | `REPLACE_ME` |
+{% elif context.auth_workos %}| `WORKOS_CLIENT_ID` | `REPLACE_ME` | `REPLACE_ME` |
 {% endif %}
-Add `POSTHOG_HOST`, `MEDIA_ORIGIN` or `SUITE_HUB_API_URL` there when the app uses them{% if context.auth_clerk %}, and
-`CLERK_PUBLISHABLE_KEY` with the Clerk key of each environment{% endif %}. The image refuses to start
-on a missing or invalid value, so a bad value stops the rollout instead of serving a broken app.
+Add `POSTHOG_HOST`, `MEDIA_ORIGIN` or `SUITE_HUB_API_URL` there when the app uses them. The image
+refuses to start on a missing or invalid value, so a bad value stops the rollout instead of serving a
+broken app.
+{% if context.auth_clerk %}Replace `REPLACE_ME` with the publishable key of the Clerk instance each environment signs in
+with, for example `pk_test_...` for testing and `pk_live_...` for production.
+{% elif context.auth_workos %}Replace `REPLACE_ME` with the client ID (`client_...`) of the AuthKit environment each
+environment signs in with.
+{% endif %}
+### Sign-in and CORS
 
-The overlays leave the API's CORS origins unset. Before the web app calls the API, add the web host
-{% if context.auth_oidc %}through the chart's `browserSession` values (`allowedOrigins`, `redirectUris`, `publicApiOrigin` and the
-credential keys Secret, see `deploy/values.yaml`) and register it on the realm's `{{ context.app_name }}-web` client{% else %}as
-`HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, a JSON array such as `'["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'`{% endif %}.
-{% endif %}
+{% if context.auth_oidc %}The web app signs in through the API's browser session routes (`/auth/session/*`). Each
+overlay sets the chart's `browserSession` values to its web host: `allowedOrigins` (the chart passes it
+on as `HTTP__CORS_ALLOWED_ORIGINS`, and the API then answers CORS with credentials), `redirectUris`,
+`postLogoutRedirectUri` and `publicApiOrigin`. The API checks every sign-in return URL and logout
+target against them. `{{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_ID` names the same realm client as
+the web app's `OIDC_CLIENT_ID`, because the API redeems the code the browser receives.
+
+The API sets the session cookie as `__Host-{{ context.app_name }}-session` with `Secure`, `HttpOnly`,
+`SameSite=Strict` and no `Domain`, so only the API host receives it. The web host and the API host
+both sit under `{{ context.gitops.domain }}` and share its registrable domain, so the browser counts a call from the
+web app to the API as same-site and sends the cookie. The API refuses to start when an allowed origin
+is cross-site, for example when the domain is itself a public suffix.
+
+Browser sessions need the shared rate-limit store, so both overlays list `backing/redis-dedicated`.
+The refresh tokens they store are encrypted with the keyring in Secret
+`{{ context.app_name }}-browser-session`, the second document of `runtime-secret.enc.yaml`.
+
+The realm needs one client per environment, `{{ context.app_name }}-testing` and `{{ context.app_name }}-production`, each with:
+
+- standard flow with PKCE S256, and direct access grants off;
+- the valid redirect URI and post-logout redirect URI `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or
+  `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`;
+- the web origin `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}`;
+- an audience mapper that adds the client's own ID. Keycloak ignores the `audience` sign-in
+  parameter, so the mapper is what puts the audience the API checks into the access token.
+
+A confidential client also works. Put its secret into `{{ context.app_name }}-runtime` as
+`{{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_SECRET`.
+{% else %}Each overlay sets `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides` to its web origin, a JSON array such as
+`'["https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}"]'`. {% if context.auth_enabled %}The web app sends its token in the `Authorization`
+header and the API sets no cookie{% else %}The API sets no cookie{% endif %}, so CORS runs without credentials.
+{% if context.auth_clerk %}
+In each Clerk instance, allow `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`
+as a redirect URL for hosted sign-in. The web image signs in with Clerk, while both overlays point
+`{{ context.app_env }}__AUTH__ISSUER` at the lab realm. Set it to the Frontend API URL of the environment's Clerk
+instance before the web app calls the API there.
+{% elif context.auth_workos %}
+In each AuthKit environment, add `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`
+as a redirect URI and the web origin without the trailing slash to the CORS origins. The web image
+signs in with WorkOS, while both overlays point `{{ context.app_env }}__AUTH__ISSUER` at the lab realm. Set it
+and `{{ context.app_env }}__AUTH__CLIENT_ID` to the environment's WorkOS values before the web app calls the API there.
+{% endif %}{% endif %}{% endif %}
 ## Backing services
 
 Each environment picks Postgres and Redis separately. The mode is one entry in that overlay's
@@ -55,9 +102,9 @@ between modes is that one entry plus a data migration.
 |---|---|---|---|
 | Postgres | shared (default) | none | `{{ context.app_env }}__DATABASE__URL` in `{{ context.app_name }}-runtime`, a database and role on the platform cluster `postgres/postgres-cluster` |
 | Postgres | dedicated | `backing/postgres-dedicated` | key `uri` of the CNPG Secret `{{ context.app_name }}-postgres-app` |
-| Redis | off (default) | none | not set |
+| Redis | off (default{% if context.web and context.auth_oidc %} without browser sessions{% endif %}) | none | not set |
 | Redis | shared | `backing/redis-shared` | `{{ context.app_env }}__RATE_LIMIT__REDIS_URL` in Secret `{{ context.app_name }}-redis` |
-| Redis | dedicated | `backing/redis-dedicated` | the chart, pointing at its own Redis |
+| Redis | dedicated{% if context.web and context.auth_oidc %} (default here){% endif %} | `backing/redis-dedicated` | the chart, pointing at its own Redis |
 
 With Redis on, the API keeps its keys under `{{ context.app_env }}__RATE_LIMIT__REDIS_KEY_NAMESPACE`,
 `{{ context.app_name }}-testing:` or `{{ context.app_name }}-production:`.

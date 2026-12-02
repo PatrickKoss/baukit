@@ -5,10 +5,15 @@ resources:
   - ../base
 {% if context.gitops.ghcr_pull_secret %}  - ghcr-pull-secret.enc.yaml
 {% endif %}  - runtime-secret.enc.yaml
-# Backing services (README.md): Postgres is shared and Redis is off. To switch, add
+{% if context.web and context.auth_oidc %}# Backing services (README.md): Postgres is shared and Redis is dedicated, because browser
+# sessions need the shared rate-limit store. To switch, add backing/postgres-dedicated or
+# replace backing/redis-dedicated with backing/redis-shared.
+components:
+  - backing/redis-dedicated
+{% else %}# Backing services (README.md): Postgres is shared and Redis is off. To switch, add
 # backing/postgres-dedicated, backing/redis-shared or backing/redis-dedicated.
 components: []
-patches:
+{% endif %}patches:
   - path: environment.yaml
   - path: release.yaml
   - target:

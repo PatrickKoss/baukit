@@ -13,10 +13,28 @@ spec:
           value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
 {% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__AUDIENCE
           value: {{ context.app_name }}-testing
-{% endif %}{% endif %}{% if context.web %}    web:
+{% if context.web %}        - name: {{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_ID
+          value: {{ context.app_name }}-testing
+{% endif %}{% endif %}{% endif %}{% if context.web %}    web:
       runtime:
         API_URL: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}
 {% if context.auth_oidc %}        OIDC_ISSUER: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
+        OIDC_CLIENT_ID: {{ context.app_name }}-testing
+        OIDC_AUDIENCE: {{ context.app_name }}-testing
+    browserSession:
+      enabled: true
+      allowedOrigins: [https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}]
+      redirectUris: [https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/]
+      postLogoutRedirectUri: https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/
+      publicApiOrigin: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}
+      credentialKeysSecretRef:
+        name: {{ context.app_name }}-browser-session
+        key: keys
+{% else %}{% if context.auth_clerk %}        CLERK_PUBLISHABLE_KEY: REPLACE_ME
+{% elif context.auth_workos %}        WORKOS_CLIENT_ID: REPLACE_ME
+{% endif %}    config:
+      overrides:
+        HTTP__CORS_ALLOWED_ORIGINS: '["https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}"]'
 {% endif %}{% endif %}{% if context.mcp %}    mcp:
       resourceUrl: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}/mcp
       issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}

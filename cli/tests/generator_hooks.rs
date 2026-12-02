@@ -523,6 +523,22 @@ fn generate_gitops_deploys_the_web_image_only_for_web_products() -> anyhow::Resu
                 "production/kustomization.yaml",
                 format!("Host(`{app}-web.lab.example.com`)"),
             ),
+            (
+                "testing/environment.yaml",
+                format!("allowedOrigins: [https://{app}-web-testing.lab.example.com]\n"),
+            ),
+            (
+                "production/environment.yaml",
+                format!("allowedOrigins: [https://{app}-web.lab.example.com]\n"),
+            ),
+            (
+                "testing/kustomization.yaml",
+                "  - backing/redis-dedicated\n".to_owned(),
+            ),
+            (
+                "production/runtime-secret.enc.yaml",
+                format!("name: {app}-browser-session\n"),
+            ),
         ];
         for (path, needle) in expectations {
             let contents = fs::read_to_string(gitops.join(path))?;
