@@ -212,7 +212,7 @@ received_at = { category = "operational", personal = false }
 purpose = "entitlements"
 retention = "until the hub revokes the grant or the account is erased"
 legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { {% if context.auth_enabled %}delete = "forget_in_transaction"{% else %}exempt = "without sign-in the product has no account to erase; the row mirrors the suite hub grant for the subject and changes only when the hub sends a new revision"{% endif %} }
+erasure = { delete = "{% if context.auth_enabled %}forget_in_transaction{% else %}platform erasure handler{% endif %}" }
 export = { exempt = "the suite hub owns entitlement data and answers access requests for it" }
 
 [tables.platform_entitlement_cache.columns]
@@ -226,10 +226,23 @@ grace_until = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
 updated_at = { category = "operational", personal = false }
 
-[egress.hub]
+{% if not context.auth_enabled %}[tables.platform_erasures]
+purpose = "entitlements"
+retention = "until 30 days after the hub acknowledged the erasure report"
+legal_basis = "Art. 6(1)(c) GDPR"
+erasure = { exempt = "holds only a hash of the erased subject, needed to drop late entitlement events" }
+export = { exempt = "holds only a hash of a subject that was already erased" }
+
+[tables.platform_erasures.columns]
+erasure_id = { category = "identifier", personal = false }
+subject_digest = { category = "pseudonymous", personal = true }
+erased_at = { category = "operational", personal = false }
+reported_at = { category = "operational", personal = false }
+
+{% endif %}[egress.hub]
 recipient = "Suite hub"
 role = "own-infrastructure"
-purpose = "fetch entitlements and verify hub tickets"
+purpose = "fetch entitlements and verify hub tickets{% if not context.auth_enabled %}, report completed erasures{% endif %}"
 location = "EU"
 data = ["user-id"]
 {% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
