@@ -895,6 +895,12 @@ then merges forward into `task/assurance`.
   /platform/v1/erasures/{erasureId}/completion; PLATFORM_HUB__API_URL replaces ERASURE_URL; worker
   template NonZeroU32 import fixed for non-auth platform+worker. Template CHANGELOG duplicate 0.36.0
   header removed.
+- tvemit merged (a4e793137): baukit-auth SessionTrace (BffSessionFamily emission from the refresh
+  service, bounded tab pool t1-t3 with a rejected overflow sentinel) and baukit-sync SyncTrace (one
+  ReadRow per row, PageSize in SyncPull.tla); model actions RecoverHead and GraceLapse cite
+  service.rs; new must-pass configs via <Name>_*_fixed.cfg in models/check.sh; mutations rejected
+  (refresh inline-await, merge_pull_page min->max at page 3). Zero-sized and absent from generated
+  products without the feature. Prerequisite for TV-E4/E5.
 
 ## Sources
 
