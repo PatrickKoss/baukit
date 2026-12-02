@@ -155,7 +155,9 @@ impl<'a> Check<'a> {
                 );
                 continue;
             }
-            let files = walk::files(&directory, |path| has_extension(path, SOURCE_EXTENSIONS))?;
+            let files = walk::files_under(self.root, &directory, |path| {
+                has_extension(path, SOURCE_EXTENSIONS)
+            })?;
             for file in files {
                 let display = relative(self.root, &file);
                 if is_test_file(&display) {
@@ -327,7 +329,9 @@ pub(super) fn unlisted_metrics(
         if !directory.is_dir() {
             continue;
         }
-        for file in walk::files(&directory, |path| has_extension(path, SOURCE_EXTENSIONS))? {
+        for file in walk::files_under(root, &directory, |path| {
+            has_extension(path, SOURCE_EXTENSIONS)
+        })? {
             let display = relative(root, &file);
             if is_test_file(&display) {
                 continue;

@@ -37,6 +37,16 @@ pub fn files(root: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>> 
     Ok(found)
 }
 
+/// Lists the files under `directory` that `keep` accepts, applying the ignore files of the
+/// product at `root` from the root down.
+pub fn files_under(
+    root: &Path,
+    directory: &Path,
+    keep: impl Fn(&Path) -> bool,
+) -> Result<Vec<PathBuf>> {
+    files(root, |path| path.starts_with(directory) && keep(path))
+}
+
 fn git_files(root: &Path) -> Option<Vec<PathBuf>> {
     if is_ignored_by_enclosing_repository(root) {
         return None;
@@ -214,6 +224,32 @@ mod tests {
                 root.path().join("src/new.rs"),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_subdirectory_walk_applies_the_product_ignore_files_under_an_ignored_outer_path()
+    -> Result<()> {
+        let outer = tempfile::tempdir()?;
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(outer.path())
+            .args(["init", "-q"])
+            .status()?;
+        anyhow::ensure!(status.success(), "git init failed");
+        fs::write(outer.path().join(".gitignore"), "gen/\n")?;
+        let product = outer.path().join("gen/product");
+        fs::create_dir_all(&product)?;
+        fs::write(product.join(".gitignore"), "target/\nbuild/\n")?;
+        for path in ["sub/target/x.rs", "sub/build/x.rs", "sub/src/kept.rs"] {
+            let file = product.join(path);
+            if let Some(parent) = file.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(file, "")?;
+        }
+        let listed = files_under(&product, &product.join("sub"), |_| true)?;
+        assert_eq!(listed, vec![product.join("sub/src/kept.rs")]);
         Ok(())
     }
 }
