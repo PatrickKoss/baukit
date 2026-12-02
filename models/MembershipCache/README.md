@@ -84,7 +84,51 @@ is in flight and `membership` answers `none`. `no_epoch_check_rejected_at_6.ndjs
 with the epoch comparison in `HubOrganizationPlans::membership` disabled: the stale read stores its role
 and returns `billing`, which line 6 rejects. That mutation was rejected on 5 of the 12 seeds.
 
-Production emission, for TV-E4, would go in `plan_organization.rs`: `CachedRequest` in `cached_member`,
-`StartRead` after `hub_member` answers, `FinishRead` after the epoch check in `membership`, and
-`DeliverEvent` in `evict_member`. The hub-side events (`Remove`, `ChangeRole`) belong to the account hub,
-outside baukit.
+### Production emission
+
+With the `trace-validation` feature, baukit-suite logs the replica side itself. `HubAccountPlan` gets a
+`MembershipTrace` through `with_membership_trace`. `HubOrganizationPlans::membership` logs `CachedRequest`
+on a cache hit, `StartRead` once `hub_member` answered and `FinishRead` after the epoch check.
+`MembershipEvictionHandler::with_trace` logs `DeliverEvent` after the eviction, once per event id, because
+the handler evicts in both `prepare_at` and `handle`. The account hub lives outside baukit, so
+`MembershipHubTrace` logs `Remove` and `ChangeRole` for a hub stand-in. Without the feature every method is
+a no-op that returns a ready future.
+
+Ordering follows the JobLease pattern, with the hub as the serializer. The hub keeps a Lamport clock and
+ticks it on every change and every read answer. A hub change is written at `seq = 2 * clock`. A replica
+keeps the highest hub clock it has seen and writes its own lines at `seq = 2 * seen + 1`, so each replica
+line sorts after the hub change it saw and before the next one. The clock reaches the replica in two ways:
+`SubjectOrganizationPage::trace_clock` on a read answer, and the delivery's `tracestate` (`baukit=lc:N`),
+which `PlatformReceiver` parses onto `PlatformEvent::trace_clock`. A merge sorts by
+`(seq, clock, node, file, line)`.
+
+Every line carries `args.member`, `{organization uuid}-{hex(subject)}`. `MembershipCacheTrace.project`
+names that key, so `trace-check.sh` checks each organization and subject pair as its own trace. The model
+has one member, and no action on one pair reads or writes another pair's state, so the split loses nothing.
+
+The driver is `rust/crates/baukit-suite/tests/membership_hub_trace.rs`: a hub stand-in, two replicas each
+with a real `PostgresPlatformInbox` in its own schema of one testcontainers Postgres, and signed deliveries
+through `PlatformReceiver`. It covers a remove that lands during a read (with a redelivery), a role change
+seen by both replicas, and an eviction after a TTL tick. It writes the merged trace before it compares
+answers, so a reverted bug fails the test and also leaves a trace for TLC.
+
+Ticks are not logged in production. `SilentTick` lets one happen only while some replica holds a fresh entry,
+since later ticks change no guard. Without that bound a rejected trace explored every clock value up to
+`MaxTime` and timed out instead of reporting a line.
+
+Goldens from this driver: `hub_and_replicas.ndjson` is accepted. `no_eviction_rejected_at_5.ndjson` comes
+from `MembershipCache_evict_current.cfg` reverted into the code (the body of
+`HubOrganizationPlans::evict_member` replaced by `let _ = (organization_id, suite_subject);`): the read
+that overlapped the remove stores `member`, and line 5, a `FinishRead`, is rejected.
+`role_dropped_rejected_at_16.ndjson` comes from `MembershipCache_current.cfg` reverted into the code
+(`hub_member` answers `OrganizationRole::Member` for every member instead of `item.account_role`): after
+the role change, line 16, a `StartRead` whose answer still says `member`, is rejected.
+
+Known gaps:
+
+- A delivery that lands between the replica's epoch capture and the hub's answer carries a clock the
+  `StartRead` line does not know yet, so the merge may put `DeliverEvent` before `StartRead` and a correct
+  run gets rejected. The driver avoids it by holding the read until the hub has answered.
+- Organization updates and seat changes evict too, but the model has no action for them.
+- The HTTP `HubOrganizations` client leaves `trace_clock` as `None`. Only a hub stand-in that sets it gives
+  ordered lines.
