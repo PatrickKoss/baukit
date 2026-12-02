@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Renders a generated product's deploy/gitops overlays and the chart with their HelmRelease values.
 
-Usage: scripts/check-gitops-fixture.py <product root>
-Needs kustomize and helm on PATH.
+Usage: scripts/check-gitops-fixture.py <product root> [--deployable]
+Needs kustomize and helm on PATH. A fresh product keeps REPLACE_ME in the production web runtime
+values; the check lists them, and --deployable fails on them.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import re
 import sys
 import tempfile
 import tomllib
@@ -22,11 +25,12 @@ ENVIRONMENTS = ("testing", "production")
 # Every other Deployment runs one.
 SCALED_PROCESSES = ("api", "worker", "web")
 SCALED_REPLICAS = {"testing": 1, "production": 2}
-ARGUMENT_COUNT = 2
-USAGE_EXIT = 2
-# A value the product fills in per environment, such as a vendor key.
-ANY_VALUE = "<any non-empty value>"
-VENDOR_KEYS = {"clerk": "CLERK_PUBLISHABLE_KEY", "workos": "WORKOS_CLIENT_ID"}
+PLACEHOLDER = "REPLACE_ME"
+# The vendor keys the web image accepts; the template ships PLACEHOLDER in their place.
+VENDOR_KEYS = {
+    "clerk": ("CLERK_PUBLISHABLE_KEY", re.compile(r"pk_(live|test)_[A-Za-z0-9+/=_-]+")),
+    "workos": ("WORKOS_CLIENT_ID", re.compile(r"client_[A-Za-z0-9]+")),
+}
 
 
 def output_of(command: list[str]) -> str:
@@ -69,26 +73,42 @@ def api_setting(values: dict, suffix: str) -> str | None:
     return next((item["value"] for item in env if item["name"].endswith(f"__{suffix}")), None)
 
 
-def expected_web_env(manifest: dict, api_host: str, values: dict) -> dict[str, str | None]:
+ExpectedValue = str | re.Pattern[str] | None
+
+
+def expected_web_env(manifest: dict, api_host: str, values: dict) -> dict[str, ExpectedValue]:
     """The web app calls its environment's API host and signs in the way the API expects."""
-    env: dict[str, str | None] = {"BAUKIT_WEB_API_URL": f"https://{api_host}"}
+    env: dict[str, ExpectedValue] = {"BAUKIT_WEB_API_URL": f"https://{api_host}"}
     auth = manifest["capabilities"].get("auth")
     if auth == "oidc":
         env["BAUKIT_WEB_OIDC_ISSUER"] = api_setting(values, "AUTH__ISSUER")
         env["BAUKIT_WEB_OIDC_CLIENT_ID"] = api_setting(values, "AUTH__BROWSER_SESSION__CLIENT_ID")
         env["BAUKIT_WEB_OIDC_AUDIENCE"] = api_setting(values, "AUTH__AUDIENCE")
     elif auth in VENDOR_KEYS:
-        env[f"BAUKIT_WEB_{VENDOR_KEYS[auth]}"] = ANY_VALUE
+        name, shape = VENDOR_KEYS[auth]
+        env[f"BAUKIT_WEB_{name}"] = shape
     return env
 
 
-def env_matches(actual: dict[str, str], expected: dict[str, str | None]) -> bool:
+def value_matches(actual: str, want: ExpectedValue) -> bool:
+    if isinstance(want, re.Pattern):
+        return actual == PLACEHOLDER or want.fullmatch(actual) is not None
+    return actual == want
+
+
+def env_matches(actual: dict[str, str], expected: dict[str, ExpectedValue]) -> bool:
     if actual.keys() != expected.keys():
         return False
-    return all(
-        bool(actual[name]) if want == ANY_VALUE else actual[name] == want
-        for name, want in expected.items()
-    )
+    return all(value_matches(actual[name], want) for name, want in expected.items())
+
+
+def production_placeholders(values: dict, environment: str) -> list[str]:
+    """Production must not go live with a web runtime value the product never filled in."""
+    if environment != "production":
+        return []
+    runtime = values.get("web", {}).get("runtime", {})
+    names = sorted(name for name, value in runtime.items() if value == PLACEHOLDER)
+    return [f"production: web.runtime.{name} is still {PLACEHOLDER}" for name in names]
 
 
 def find(documents: list[dict], kind: str, name: str) -> dict | None:
@@ -202,7 +222,8 @@ def check_route_tls(route: dict, environment: str, domain: str) -> list[str]:
     return []
 
 
-def check_environment(root: Path, manifest: dict, environment: str) -> list[str]:
+def check_environment(root: Path, manifest: dict, environment: str) -> tuple[list[str], list[str]]:
+    """Returns the errors and the placeholders left in the environment."""
     app = manifest["app"]["name"]
     domain = manifest["gitops"]["domain"]
     expected_host = host(app, environment, domain)
@@ -243,7 +264,7 @@ def check_environment(root: Path, manifest: dict, environment: str) -> list[str]
     errors.extend(check_web(routes, values, rendered, manifest, environment))
     errors.extend(check_api_origins(documents, values, rendered, manifest, environment))
     errors.extend(check_replicas(app, rendered, environment))
-    return errors
+    return errors, production_placeholders(values, environment)
 
 
 def expected_replicas(app: str, name: str, environment: str) -> int:
@@ -273,21 +294,35 @@ def check_replicas(app: str, rendered: list[dict], environment: str) -> list[str
     return errors
 
 
-def main() -> int:
-    if len(sys.argv) != ARGUMENT_COUNT:
-        print(__doc__, file=sys.stderr)
-        return USAGE_EXIT
-    root = Path(sys.argv[1])
-    manifest = tomllib.loads((root / "baukit.toml").read_text(encoding="utf-8"))
-    errors = [
-        error
-        for environment in ENVIRONMENTS
-        for error in check_environment(root, manifest, environment)
-    ]
+def parse_arguments(arguments: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, help="product root")
+    parser.add_argument(
+        "--deployable",
+        action="store_true",
+        help=f"fail when production still holds {PLACEHOLDER}",
+    )
+    return parser.parse_args(arguments)
+
+
+def main(arguments: list[str]) -> int:
+    options = parse_arguments(arguments)
+    manifest = tomllib.loads((options.root / "baukit.toml").read_text(encoding="utf-8"))
+    errors: list[str] = []
+    placeholders: list[str] = []
+    for environment in ENVIRONMENTS:
+        found, left = check_environment(options.root, manifest, environment)
+        errors.extend(found)
+        placeholders.extend(left)
+    if options.deployable:
+        errors.extend(placeholders)
+    else:
+        for placeholder in placeholders:
+            print(f"gitops fixture: placeholder left, {placeholder}")
     for error in errors:
         print(f"gitops fixture: {error}", file=sys.stderr)
     return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import io
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 CHECK_PATH = Path(__file__).resolve().parent / "check-gitops-fixture.py"
 SPEC = importlib.util.spec_from_file_location("check_gitops_fixture", CHECK_PATH)
@@ -138,13 +140,25 @@ class CheckWebTest(unittest.TestCase):
 
     def test_vendor_flavors_need_their_key_and_no_oidc_values(self) -> None:
         routes = {"demo-web": web_route()}
-        for auth, name in [("clerk", "CLERK_PUBLISHABLE_KEY"), ("workos", "WORKOS_CLIENT_ID")]:
+        cases = [
+            ("clerk", "CLERK_PUBLISHABLE_KEY", "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k", "sk_test_abc"),
+            ("workos", "WORKOS_CLIENT_ID", "client_01HXYZ", "client_"),
+        ]
+        for auth, name, real, malformed in cases:
             with self.subTest(auth=auth):
                 product = manifest(auth=auth)
                 key = {"name": f"BAUKIT_WEB_{name}", "value": "REPLACE_ME"}
-                passing = [web_deployment([*API_URL_ONLY, key])]
-                self.assertEqual(self.run_check(product, routes, passing), [])
-                for env in [API_URL_ONLY, [*API_URL_ONLY, dict(key, value="")], WEB_ENV]:
+                for value in ["REPLACE_ME", real]:
+                    passing = [web_deployment([*API_URL_ONLY, dict(key, value=value)])]
+                    self.assertEqual(self.run_check(product, routes, passing), [], value)
+                failing = [
+                    API_URL_ONLY,
+                    [*API_URL_ONLY, dict(key, value="")],
+                    [*API_URL_ONLY, dict(key, value=malformed)],
+                    [*API_URL_ONLY, dict(key, value="replace-me")],
+                    WEB_ENV,
+                ]
+                for env in failing:
                     errors = self.run_check(product, routes, [web_deployment(env)])
                     self.assertEqual(len(errors), 1, env)
 
@@ -153,6 +167,61 @@ class CheckWebTest(unittest.TestCase):
         product = manifest(auth=None)
         self.assertEqual(self.run_check(product, routes, [web_deployment(API_URL_ONLY)]), [])
         self.assertEqual(len(self.run_check(product, routes, [web_deployment(WEB_ENV)])), 1)
+
+
+class ProductionPlaceholderTest(unittest.TestCase):
+    def test_production_lists_each_runtime_value_left_as_the_placeholder(self) -> None:
+        values = {
+            "web": {
+                "runtime": {
+                    "API_URL": "https://demo.lab.example.com",
+                    "WORKOS_CLIENT_ID": "REPLACE_ME",
+                    "CLERK_PUBLISHABLE_KEY": "REPLACE_ME",
+                }
+            }
+        }
+        self.assertEqual(
+            check.production_placeholders(values, "production"),
+            [
+                "production: web.runtime.CLERK_PUBLISHABLE_KEY is still REPLACE_ME",
+                "production: web.runtime.WORKOS_CLIENT_ID is still REPLACE_ME",
+            ],
+        )
+
+    def test_filled_values_testing_and_products_without_web_pass(self) -> None:
+        filled = {"web": {"runtime": {"CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZXhhbXBsZS5jb20k"}}}
+        placeholder = {"web": {"runtime": {"CLERK_PUBLISHABLE_KEY": "REPLACE_ME"}}}
+        self.assertEqual(check.production_placeholders(filled, "production"), [])
+        self.assertEqual(check.production_placeholders({}, "production"), [])
+        self.assertEqual(check.production_placeholders(placeholder, "testing"), [])
+
+
+class MainTest(unittest.TestCase):
+    PLACEHOLDER = "production: web.runtime.WORKOS_CLIENT_ID is still REPLACE_ME"
+
+    def run_main(self, *arguments: str) -> tuple[int, str, str]:
+        found = {"testing": ([], []), "production": ([], [self.PLACEHOLDER])}
+        manifest = '[app]\nname = "demo"\n'
+        with (
+            mock.patch.object(check, "check_environment", lambda _r, _m, env: found[env]),
+            mock.patch.object(Path, "read_text", return_value=manifest),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+            mock.patch("sys.stderr", new_callable=io.StringIO) as stderr,
+        ):
+            code = check.main(["product", *arguments])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_a_fresh_fixture_lists_production_placeholders_and_passes(self) -> None:
+        code, stdout, stderr = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual(stdout, f"gitops fixture: placeholder left, {self.PLACEHOLDER}\n")
+        self.assertEqual(stderr, "")
+
+    def test_deployable_fails_on_a_production_placeholder(self) -> None:
+        code, stdout, stderr = self.run_main("--deployable")
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, f"gitops fixture: {self.PLACEHOLDER}\n")
 
 
 class CheckApiOriginsTest(unittest.TestCase):

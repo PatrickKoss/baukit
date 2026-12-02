@@ -30,8 +30,10 @@ spec:
       credentialKeysSecretRef:
         name: {{ context.app_name }}-browser-session
         key: keys
-{% else %}{% if context.auth_clerk %}        CLERK_PUBLISHABLE_KEY: REPLACE_ME
-{% elif context.auth_workos %}        WORKOS_CLIENT_ID: REPLACE_ME
+{% else %}{% if context.auth_clerk %}        # Placeholder: the testing Clerk instance's pk_live_ or pk_test_ key. The image refuses REPLACE_ME.
+        CLERK_PUBLISHABLE_KEY: REPLACE_ME
+{% elif context.auth_workos %}        # Placeholder: the testing WorkOS client_ ID. The image refuses REPLACE_ME.
+        WORKOS_CLIENT_ID: REPLACE_ME
 {% endif %}    config:
       overrides:
         HTTP__CORS_ALLOWED_ORIGINS: '["https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}"]'
