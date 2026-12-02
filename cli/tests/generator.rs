@@ -1078,7 +1078,10 @@ fn generated_environment_reconciler_is_tested_and_setup_is_idempotent() -> anyho
         String::from_utf8_lossy(&tests.stderr)
     );
 
-    fs::write(root.join("web/.env"), "VITE_API_URL=http://local.test")?;
+    fs::write(
+        root.join("web/.env"),
+        "BAUKIT_WEB_API_URL=http://local.test",
+    )?;
     let first = Command::new("sh")
         .arg("scripts/setup.sh")
         .current_dir(&root)
@@ -1086,7 +1089,7 @@ fn generated_environment_reconciler_is_tested_and_setup_is_idempotent() -> anyho
     assert!(first.status.success());
     assert_eq!(
         fs::read(root.join("web/.env"))?,
-        b"VITE_API_URL=http://local.test"
+        b"BAUKIT_WEB_API_URL=http://local.test"
     );
     assert!(root.join("mobile/.env").is_file());
     let before = fs::read(root.join("mobile/.env"))?;
@@ -1213,14 +1216,21 @@ fn combined_generation_applies_port_offset_to_host_ports() -> anyhow::Result<()>
         ),
         ("web/src/product.ts", "PRODUCT_NAME = 'offset-app'"),
         (
-            "web/src/auth.ts",
+            "web/csp/origins.ts",
+            "http://localhost:8181/realms/${PRODUCT_NAME}",
+        ),
+        (
+            "web/src/test-runtime-config.ts",
             "http://localhost:8181/realms/${PRODUCT_NAME}",
         ),
         ("mobile/README.md", "http://localhost:8180"),
-        ("web/.env.example", "VITE_API_URL=http://localhost:8180"),
         (
             "web/.env.example",
-            "VITE_OIDC_ISSUER=http://localhost:8181/realms/offset-app",
+            "BAUKIT_WEB_API_URL=http://localhost:8180",
+        ),
+        (
+            "web/.env.example",
+            "BAUKIT_WEB_OIDC_ISSUER=http://localhost:8181/realms/offset-app",
         ),
         ("web/README.md", "http://localhost:8180"),
         ("README.md", "public API listens on port 8180"),
@@ -2057,7 +2067,7 @@ const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
         "PRODUCT_NAME",
     ),
     (
-        "web/src/auth.ts",
+        "web/csp/origins.ts",
         "localhost:8181",
         "localhost:9999",
         "port offset 100",
@@ -2087,7 +2097,7 @@ const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
         "port offset 100",
     ),
     (
-        "web/src/delete-profile.ts",
+        "web/src/test-runtime-config.ts",
         "localhost:8180",
         "localhost:9999",
         "port offset 100",
@@ -2194,8 +2204,8 @@ fn doctor_accepts_variable_url_configuration_and_formatted_constants() -> anyhow
             "export const issuer = process.env.EXPO_PUBLIC_OIDC_ISSUER;",
         ),
         (
-            "web/src/auth.ts",
-            "export const issuer = import.meta.env.VITE_OIDC_ISSUER;",
+            "web/csp/origins.ts",
+            "export const issuer = process.env.BAUKIT_WEB_OIDC_ISSUER;",
         ),
         (
             "web/e2e/stack/keycloak.ts",
@@ -2441,11 +2451,10 @@ fn rewrite_declared_ports(root: &Path) -> anyhow::Result<()> {
         "mobile/src/api.ts",
         "mobile/src/api-base-url.ts",
         "web/.env.example",
-        "web/src/api.ts",
+        "web/csp/origins.ts",
+        "web/src/test-runtime-config.ts",
         "mobile/src/auth.ts",
         "mobile/src/delete-profile.ts",
-        "web/src/auth.ts",
-        "web/src/delete-profile.ts",
         "web/e2e/stack/keycloak.ts",
         "scripts/pkce-login.py",
         "backend/crates/declared-ports-bin/src/lib.rs",
@@ -2638,9 +2647,9 @@ fn doctor_accepts_loopback_api_defaults_and_rejects_a_stale_port() -> anyhow::Re
     local.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&local)?;
     let path = root.join("web/.env.example");
-    fs::write(&path, "VITE_API_URL=http://127.0.0.1:8180\n")?;
+    fs::write(&path, "BAUKIT_WEB_API_URL=http://127.0.0.1:8180\n")?;
     doctor(&root)?;
-    fs::write(&path, "VITE_API_URL=http://127.0.0.1:8080\n")?;
+    fs::write(&path, "BAUKIT_WEB_API_URL=http://127.0.0.1:8080\n")?;
     let error = doctor(&root).expect_err("configured offsets must check loopback URL ports");
     assert!(
         error

@@ -5,15 +5,15 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { findUnhashedInlineScripts } from './check-build.ts';
-import { contentSecurityPolicy } from '@baukit/csp';
-import { POLICY_FILE, scriptHashSources } from './vite-plugin.ts';
+import { contentSecurityPolicyTemplate, policySlot } from '@baukit/csp';
+import { POLICY_TEMPLATE_FILE, scriptHashSources } from './vite-plugin.ts';
 
 const directories: string[] = [];
 
 async function builtApp(pages: Record<string, string>, policy: string): Promise<string> {
   const outDir = await mkdtemp(join(tmpdir(), 'csp-build-'));
   directories.push(outDir);
-  await writeFile(join(outDir, POLICY_FILE), `${policy}\n`);
+  await writeFile(join(outDir, POLICY_TEMPLATE_FILE), `${policy}\n`);
   for (const [name, html] of Object.entries(pages)) {
     await mkdir(join(outDir, name, '..'), { recursive: true });
     await writeFile(join(outDir, name), html);
@@ -29,7 +29,11 @@ describe('build check', () => {
   const inline = '<script>window.boot = true;</script>';
 
   it('fails on an inline script without a matching hash', async () => {
-    const policy = contentSecurityPolicy({ styles: 'files', origins: {}, scriptHashes: [] });
+    const policy = contentSecurityPolicyTemplate({
+      styles: 'files',
+      origins: { api: policySlot('API_URL') },
+      scriptHashes: [],
+    });
     const outDir = await builtApp({ 'index.html': inline, 'nested/page.html': inline }, policy);
 
     const findings = await findUnhashedInlineScripts(outDir);
@@ -39,9 +43,9 @@ describe('build check', () => {
   });
 
   it('passes when the policy hashes every inline script', async () => {
-    const policy = contentSecurityPolicy({
+    const policy = contentSecurityPolicyTemplate({
       styles: 'files',
-      origins: {},
+      origins: { api: policySlot('API_URL') },
       scriptHashes: scriptHashSources(inline),
     });
     const outDir = await builtApp({ 'index.html': inline }, policy);

@@ -136,9 +136,12 @@ fn report(outcome: Result<Vec<String>>) -> ExitCode {
 fn generate(command: &GenerateCommand) -> Result<Vec<String>> {
     match *command {
         GenerateCommand::Dockerfile { check } => {
-            let path = generate_dockerfile(&env::current_dir()?, check)?;
+            let paths = generate_dockerfile(&env::current_dir()?, check)?;
             let verb = if check { "checked" } else { "generated" };
-            Ok(vec![format!("{verb} {}", path.display())])
+            Ok(paths
+                .iter()
+                .map(|path| format!("{verb} {}", path.display()))
+                .collect())
         }
         GenerateCommand::Gitops => generate_gitops(&env::current_dir()?),
         GenerateCommand::ReleaseAgeExcludes => release_age_excludes(&env::current_dir()?),

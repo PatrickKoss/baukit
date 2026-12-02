@@ -15,5 +15,7 @@ export const englishCatalog = {
     crashed: "Something went wrong",
     crashedDetail: "The page hit an unexpected error. Reload to try again.",
     reload: "Reload",
+    configUnavailable: "The app could not load its configuration",
+    configUnavailableDetail: "Reload to try again. If this keeps happening, the server is misconfigured.",
   },
 } as const;

@@ -1,39 +1,36 @@
-{% if context.auth_clerk %}import { clerkFrontendApiOrigin, originOf, type PolicyOrigins } from '@baukit/csp';
-{% else %}import { originOf, type PolicyOrigins } from '@baukit/csp';
-{% endif %}
-export type BuildEnv = Readonly<Record<string, string | undefined>>;
+import { policySlot, type PolicyOrigins } from '@baukit/csp';
 
-function configured(env: BuildEnv, name: string): string | undefined {
-  const value = env[name];
-  return value === undefined || value.trim() === '' ? undefined : value;
-}
+{% if context.auth_enabled %}import { PRODUCT_NAME } from '../src/product.ts';
+{% endif %}import type { RuntimeEnv } from './runtime-values.ts';
 
-/** The origins the app talks to, resolved the way `src/` resolves them at build time. */
-{% if context.auth_enabled %}export function policyOrigins(env: BuildEnv, mode: string): PolicyOrigins {
-{% else %}export function policyOrigins(env: BuildEnv): PolicyOrigins {
-{% endif %}{% if context.auth_enabled %}  const production = mode === 'production';
+{% if context.auth_enabled %}const LOCAL_ISSUER = `http://localhost:{{ context.keycloak_host_port }}/realms/${PRODUCT_NAME}`;
+
+{% endif %}/**
+ * The policy's runtime slots and the vendor origins that are the same in every environment. The
+ * build writes them into `csp-template.txt` and the image fills the slots at start.
+ */
+{% if context.auth_enabled and not context.auth_oidc %}export function policyOrigins(mode: string): PolicyOrigins {
+{% else %}export function policyOrigins(): PolicyOrigins {
 {% endif %}  return {
-{% if context.auth_enabled %}    api: originOf(
-      configured(env, 'VITE_API_URL') ??
-        (production ? undefined : 'http://localhost:{{ context.api_host_port }}'),
-    ),
-{% else %}    api: originOf(configured(env, 'VITE_API_URL') ?? 'http://localhost:{{ context.api_host_port }}'),
-{% endif %}{% if context.auth_oidc %}    issuer: originOf(
-      configured(env, 'VITE_OIDC_ISSUER') ?? 'http://localhost:{{ context.keycloak_host_port }}',
-    ),
+    api: policySlot('API_URL'),
+{% if context.auth_oidc %}    issuer: policySlot('OIDC_ISSUER'),
 {% elif context.auth_enabled %}    // Production builds drop the local Keycloak adapter, so its issuer stays out.
-    issuer: production
-      ? undefined
-      : originOf(
-          configured(env, 'VITE_LOCAL_OIDC_ISSUER') ?? 'http://localhost:{{ context.keycloak_host_port }}',
-        ),
-{% endif %}    analytics: originOf(configured(env, 'VITE_POSTHOG_HOST')),
-    media: originOf(configured(env, 'VITE_MEDIA_ORIGIN')),
-    suiteHub: originOf(configured(env, 'VITE_SUITE_HUB_API_URL')),
-{% if context.auth_clerk %}    vendorConnect: [clerkFrontendApiOrigin(configured(env, 'VITE_CLERK_PUBLISHABLE_KEY'))].filter(
-      (origin): origin is string => origin !== undefined,
-    ),
+    issuer: mode === 'production' ? undefined : policySlot('LOCAL_OIDC_ISSUER'),
+{% endif %}    analytics: policySlot('POSTHOG_HOST'),
+    media: policySlot('MEDIA_ORIGIN'),
+    suiteHub: policySlot('SUITE_HUB_API_URL'),
+{% if context.auth_clerk %}    vendorConnect: [policySlot('CLERK_PUBLISHABLE_KEY')],
     vendorImages: ['https://img.clerk.com'],
 {% elif context.auth_workos %}    vendorConnect: ['https://api.workos.com'],
 {% endif %}  };
 }
+
+/**
+ * What `vite dev` and `vite preview` serve when neither `BAUKIT_WEB_<NAME>` nor `VITE_<NAME>` is set.
+ * The image never reads these.
+ */
+export const RUNTIME_DEFAULTS: RuntimeEnv = {
+  API_URL: 'http://localhost:{{ context.api_host_port }}',
+{% if context.auth_oidc %}  OIDC_ISSUER: LOCAL_ISSUER,
+{% elif context.auth_enabled %}  LOCAL_OIDC_ISSUER: LOCAL_ISSUER,
+{% endif %}};

@@ -34,6 +34,7 @@ const NONE = "'none'";
 const INLINE = "'unsafe-inline'";
 const INLINE_SCRIPT = /<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script\s*>/giu;
 const HASH_SOURCE = /^'sha256-[A-Za-z0-9+/]+={0,2}'$/u;
+const DIRECTIVE_SEPARATOR = /[;\n]/u;
 
 /** Returns the origin of a configured URL, or `undefined` when it is unset. */
 export function originOf(value: string | undefined): string | undefined {
@@ -90,7 +91,8 @@ function frameSources(options: PolicyOptions): string[] {
   return list.length === 0 ? [NONE] : list;
 }
 
-function directives(options: PolicyOptions): [string, string[]][] {
+/** The directives in policy order, before serialization. */
+export function policyDirectives(options: PolicyOptions): [string, string[]][] {
   const { origins } = options;
   const issuer = origins.issuer;
   return [
@@ -120,6 +122,15 @@ function directives(options: PolicyOptions): [string, string[]][] {
   ];
 }
 
+/** Throws for any script source that is not a `'sha256-...'` hash. */
+export function assertHashSources(scriptHashes: readonly string[]): void {
+  for (const hash of scriptHashes) {
+    if (!HASH_SOURCE.test(hash)) {
+      throw new Error(`not a CSP hash source: ${hash}`);
+    }
+  }
+}
+
 function serialize(entries: readonly [string, readonly string[]][], upgrade: boolean): string {
   const parts = entries.map(([name, values]) => `${name} ${values.join(' ')}`);
   return (upgrade ? [...parts, 'upgrade-insecure-requests'] : parts).join('; ');
@@ -130,12 +141,8 @@ function serialize(entries: readonly [string, readonly string[]][], upgrade: boo
  * origin is plain `http:`, which happens for local builds against localhost.
  */
 export function contentSecurityPolicy(options: PolicyOptions): string {
-  for (const hash of options.scriptHashes) {
-    if (!HASH_SOURCE.test(hash)) {
-      throw new Error(`not a CSP hash source: ${hash}`);
-    }
-  }
-  return serialize(directives(options), !usesPlainHttp(options.origins));
+  assertHashSources(options.scriptHashes);
+  return serialize(policyDirectives(options), !usesPlainHttp(options.origins));
 }
 
 /**
@@ -146,21 +153,24 @@ export function developmentContentSecurityPolicy(
   options: PolicyOptions,
   hmrOrigins: readonly string[],
 ): string {
-  const entries = directives({ ...options, styles: 'runtime-injected' }).map(
+  const entries = policyDirectives({ ...options, styles: 'runtime-injected' }).map(
     ([name, values]): [string, string[]] =>
       name === 'connect-src' ? [name, sources(...values, ...hmrOrigins)] : [name, values],
   );
   return serialize(entries, false);
 }
 
-/** Inline scripts whose hash the policy's `script-src` lacks, as CSP hash sources. */
+/**
+ * Inline scripts whose hash the policy's `script-src` lacks, as CSP hash sources.
+ * Directives may end with `;` or a newline, so a policy template works too.
+ */
 export function unhashedInlineScripts(
   html: string,
   policy: string,
   hash: (script: string) => string,
 ): string[] {
   const scriptSrc = policy
-    .split(';')
+    .split(DIRECTIVE_SEPARATOR)
     .map((directive) => directive.trim().split(/\s+/u))
     .find(([name]) => name === 'script-src');
   const allowed = new Set(scriptSrc?.slice(1) ?? []);

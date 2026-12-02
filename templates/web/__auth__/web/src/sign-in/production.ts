@@ -1,6 +1,7 @@
 {% if context.auth_clerk %}import { ClerkWebClient } from '@baukit/auth-web/clerk';
 {% else %}import { WorkOsWebClient } from '@baukit/auth-web/workos';
 {% endif %}
+import { runtimeConfig } from '../runtime-config';
 import type { SignInPort } from './port';
 import { createSignInPort } from './provider-client';
 
@@ -10,7 +11,7 @@ export function createProductionSignIn(): SignInPort {
     'Clerk',
     () =>
       new ClerkWebClient({
-        publishableKey: import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ?? '',
+        publishableKey: runtimeConfig().clerkPublishableKey ?? '',
         redirectUri: `${window.location.origin}/`,
       }),
   );
@@ -21,7 +22,7 @@ export function createProductionSignIn(): SignInPort {
     'WorkOS',
     () =>
       new WorkOsWebClient({
-        clientId: import.meta.env.VITE_WORKOS_CLIENT_ID ?? '',
+        clientId: runtimeConfig().workosClientId ?? '',
         redirectUri: `${window.location.origin}/`,
       }),
   );

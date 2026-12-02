@@ -5,9 +5,14 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    components::Components, continuity::ContinuityManifest, dockerfile,
-    dockerfile::BackendManifest, doctor_layout::DoctorPaths, gate_settings,
-    gate_worker_caps::GateManifest, ports::PortDeclaration,
+    components::Components,
+    continuity::ContinuityManifest,
+    dockerfile,
+    dockerfile::{BackendManifest, WebManifest},
+    doctor_layout::DoctorPaths,
+    gate_settings,
+    gate_worker_caps::GateManifest,
+    ports::PortDeclaration,
 };
 
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
@@ -62,6 +67,8 @@ pub struct Manifest {
     pub doctor: DoctorPaths,
     #[serde(default, skip_serializing_if = "BackendManifest::is_empty")]
     pub backend: BackendManifest,
+    #[serde(default, skip_serializing_if = "WebManifest::is_empty")]
+    pub web: WebManifest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gitops: Option<GitopsManifest>,
     #[serde(default, skip_serializing_if = "PostgresManifest::is_default")]
@@ -429,6 +436,7 @@ pub fn read_manifest(root: &Path) -> Result<Manifest> {
     let manifest: Manifest =
         toml::from_str(&source).with_context(|| format!("could not parse {}", path.display()))?;
     dockerfile::validate(&manifest)?;
+    dockerfile::validate_web_image(&manifest)?;
     manifest.gate.validate()?;
     if let Some(continuity) = &manifest.continuity {
         continuity.validate()?;

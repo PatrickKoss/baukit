@@ -269,17 +269,18 @@ fn mobile_snippets(ports: &PortConfiguration, auth: bool, oidc_keycloak: bool) -
 fn web_snippets(ports: &PortConfiguration, oidc_keycloak: bool) -> Vec<Snippet> {
     let mut expected = vec![
         ("web/.env.example", format!("localhost:{}", ports.api)),
-        ("web/src/api.ts", format!("localhost:{}", ports.api)),
+        ("web/csp/origins.ts", format!("localhost:{}", ports.api)),
+        (
+            "web/src/test-runtime-config.ts",
+            format!("localhost:{}", ports.api),
+        ),
     ];
     if oidc_keycloak {
         let realm = format!("localhost:{}/realms/", ports.keycloak);
         expected.extend([
             ("web/.env.example", realm.clone()),
-            ("web/src/auth.ts", realm),
-            (
-                "web/src/delete-profile.ts",
-                format!("localhost:{}", ports.api),
-            ),
+            ("web/csp/origins.ts", realm.clone()),
+            ("web/src/test-runtime-config.ts", realm),
             (
                 "web/e2e/stack/keycloak.ts",
                 format!("localhost:{}", ports.keycloak),
@@ -294,7 +295,11 @@ fn provider_snippets(manifest: &Manifest, ports: &PortConfiguration) -> Vec<Snip
     let realm = format!("localhost:{}/realms/", ports.keycloak);
     let mut expected = Vec::new();
     if components.web() {
-        expected.push(("web/.env.example", realm.clone()));
+        expected.extend([
+            ("web/.env.example", realm.clone()),
+            ("web/csp/origins.ts", realm.clone()),
+            ("web/src/test-runtime-config.ts", realm.clone()),
+        ]);
     }
     if components.mobile() {
         expected.push(("mobile/.env.example", realm));
@@ -397,10 +402,7 @@ fn loopback_snippet_mismatches(
     } else {
         source
     };
-    if matches!(
-        relative,
-        "mobile/src/api.ts" | "mobile/src/api-base-url.ts" | "web/src/api.ts"
-    ) {
+    if matches!(relative, "mobile/src/api.ts" | "mobile/src/api-base-url.ts") {
         return Ok(loopback_ports(&source, issuer).iter().any(|port| {
             *port != expected_port && !(issuer && ports.keycloak_extra.contains(port))
         }));
@@ -423,9 +425,8 @@ pub(crate) fn is_environment_capable_source(relative: &str) -> bool {
             | "mobile/src/auth.ts"
             | "mobile/src/delete-profile.ts"
             | "mobile/app.config.ts"
-            | "web/src/api.ts"
-            | "web/src/auth.ts"
-            | "web/src/delete-profile.ts"
+            | "web/csp/origins.ts"
+            | "web/src/test-runtime-config.ts"
             | "web/e2e/stack/keycloak.ts"
             | "scripts/pkce-login.py"
     ) || relative.ends_with("-bin/src/lib.rs")

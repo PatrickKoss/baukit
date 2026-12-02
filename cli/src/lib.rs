@@ -41,7 +41,8 @@ pub use ports::{PortDeclaration, PortMapping};
 pub use components::{Component, Components};
 pub use dockerfile::{
     BackendImage, BackendManifest, BuildInput, Download, ImageVariant, PreBuildStep, RuntimeBinary,
-    RuntimeFile, RuntimePackages, WritableDirectory, generate_dockerfile, render_dockerfile,
+    RuntimeFile, RuntimePackages, WebImage, WebManifest, WritableDirectory, generate_dockerfile,
+    render_dockerfile, render_image_files, render_web_image,
 };
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
@@ -171,6 +172,7 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/vitest.config.ts",
     "web/src/App.tsx",
     "web/src/api.ts",
+    "web/src/runtime-config.ts",
     "web/src/limits.ts",
     "web/src/limits.test.ts",
     "web/src/tokens.css",

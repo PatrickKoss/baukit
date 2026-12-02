@@ -75,7 +75,9 @@ jobs:
         run: |
           git clone --branch v{{ context.template_version }} --depth 1 https://github.com/PatrickKoss/baukit.git "$RUNNER_TEMP/baukit"
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- doctor
-{% if context.backend %}      - name: Install the helm, kustomize and kyverno versions Baukit pins
+{% if context.web %}      - name: Check the generated web image files
+        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- generate dockerfile --check
+{% endif %}{% if context.backend %}      - name: Install the helm, kustomize and kyverno versions Baukit pins
         run: |
           BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
           echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"

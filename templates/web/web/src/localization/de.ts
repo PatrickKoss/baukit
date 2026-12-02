@@ -15,5 +15,7 @@ export const germanCatalog = {
     crashed: "Etwas ist schiefgelaufen",
     crashedDetail: "Die Seite hatte einen unerwarteten Fehler. Lade sie neu, um es erneut zu versuchen.",
     reload: "Neu laden",
+    configUnavailable: "Die App konnte ihre Konfiguration nicht laden",
+    configUnavailableDetail: "Lade die Seite neu. Wenn das wieder passiert, ist der Server falsch konfiguriert.",
   },
 } as const;
