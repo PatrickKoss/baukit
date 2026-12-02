@@ -230,7 +230,12 @@ impl Cluster {
     async fn erase(&self, subject: &str, auth_time: Timestamp) -> Result<(), TestError> {
         let service = self.service(clerk(&self.idp)?)?;
         service
-            .erase(subject, Some(auth_time), &format!("key-{subject}"), &Rows)
+            .erase(
+                subject,
+                Some(auth_time),
+                &format!("erase-key-{subject:0>16}"),
+                &Rows,
+            )
             .await?;
         Ok(())
     }
@@ -355,11 +360,23 @@ fn export(name: &str, lines: &[String]) -> Result<(), TestError> {
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn production_emission_follows_the_model_and_rejects_the_old_bugs() -> Result<(), TestError> {
     let (cluster, _running, shutdown) = Cluster::start().await?;
+    let result = run_scenarios(&cluster).await;
+    shutdown.trigger();
+    // The mock server verifies its expectations on drop, which would hide the error.
+    if let Err(error) = &result {
+        eprintln!("scenario failed: {error}");
+    }
+    result?;
+    cluster.idp.verify().await;
+    Ok(())
+}
+
+async fn run_scenarios(cluster: &Cluster) -> Result<(), TestError> {
     let mut accepted = Vec::new();
-    accepted.extend(inline_deletes_and_fences_later_writes(&cluster).await?);
-    accepted.extend(worker_retries_an_unavailable_provider(&cluster).await?);
-    accepted.extend(bare_not_found_fails_the_operation(&cluster).await?);
-    accepted.extend(erase_waits_for_a_write_holding_the_lock(&cluster).await?);
+    accepted.extend(inline_deletes_and_fences_later_writes(cluster).await?);
+    accepted.extend(worker_retries_an_unavailable_provider(cluster).await?);
+    accepted.extend(bare_not_found_fails_the_operation(cluster).await?);
+    accepted.extend(erase_waits_for_a_write_holding_the_lock(cluster).await?);
     let mut ordered = Vec::new();
     for line in accepted {
         let seq = serde_json::from_str::<Line>(&line)?.seq;
@@ -368,10 +385,8 @@ async fn production_emission_follows_the_model_and_rejects_the_old_bugs() -> Res
     ordered.sort_by_key(|(seq, _)| *seq);
     let accepted: Vec<String> = ordered.into_iter().map(|(_, line)| line).collect();
     export("saga_production", &accepted)?;
-    old_deleter_accepting_any_not_found(&cluster).await?;
-    old_lock_free_request(&cluster).await?;
-    shutdown.trigger();
-    cluster.idp.verify().await;
+    old_deleter_accepting_any_not_found(cluster).await?;
+    old_lock_free_request(cluster).await?;
     Ok(())
 }
 
@@ -473,7 +488,7 @@ async fn erase_waits_for_a_write_holding_the_lock(
     let service = cluster.service(clerk(&cluster.idp)?)?;
     let erase = tokio::spawn(async move {
         service
-            .erase(subject, Some(auth_time), "key-user_concurrent", &Rows)
+            .erase(subject, Some(auth_time), "erase-key-user_concurrent", &Rows)
             .await
     });
     tokio::time::sleep(HOLD).await;
@@ -511,7 +526,7 @@ async fn old_deleter_accepting_any_not_found(cluster: &Cluster) -> Result<(), Te
     let auth_time = cluster.login(subject).await?;
     cluster
         .service(AnyNotFoundDeleter::new(&cluster.idp)?)?
-        .erase(subject, Some(auth_time), "key-user_f40", &Rows)
+        .erase(subject, Some(auth_time), "erase-key-user_f40-0001", &Rows)
         .await?;
     assert_eq!(cluster.settled(subject).await?, "completed");
     let lines = cluster.lines(subject).await?;

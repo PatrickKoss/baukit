@@ -56,7 +56,10 @@ then inserts its row, which survives the erasure, and the session it came from i
 
 `ErasureSagaTrace.tla` checks a trace against the fixed design (`ErasureSagaTrace.cfg`, `MaxAttempts = 2`).
 `Tick` may be silent, because production code cannot see the model's clock. `MaxTime` is 1000 so the trace,
-not the model bound, decides how long the clock runs. Every line carries the subject in `args.subject`, and
+not the model bound, decides how long the clock runs. The model only compares timestamps, so a silent
+tick is allowed only while some stamp (`authAt`, `erasedAt` or a row tag) equals `now`. A second silent
+tick in a row would order every stamp the same way, and without the limit a rejected production trace
+searched every clock value up to 1000 and ran past the 120-second budget. Every line carries the subject in `args.subject`, and
 `ErasureSagaTrace.project` makes `trace-check.sh` check each subject's lines as a trace of their own.
 
 There are two drivers. `tests/saga_trace.rs` emits the lines from the test and logs everything it can see,

@@ -100,9 +100,17 @@ IsRequestRejected ==
     /\ Fenced(authAt)
     /\ UNCHANGED vars
 
+\* The model only compares timestamps, so a second silent tick in a row gives
+\* a state that orders every stamp the same way as after the first. Allowing
+\* a silent tick only while some stamp equals now keeps rejected traces from
+\* searching every clock value up to MaxTime, and accepts the same traces.
+SilentTick ==
+    /\ now \in {authAt, erasedAt} \cup rows
+    /\ Silent(Tick)
+
 TraceNext ==
     \/ IsTick
-    \/ Silent(Tick)
+    \/ SilentTick
     \/ IsLogin
     \/ IsEraseLock
     \/ IsEraseProduct
