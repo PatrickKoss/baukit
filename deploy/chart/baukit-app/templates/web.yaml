@@ -1,43 +1,8 @@
 {{- if .Values.web.enabled }}
-{{- $policy := trim .Values.web.contentSecurityPolicy }}
-{{- if not $policy }}
-{{- fail "web.contentSecurityPolicy is required; pass the build's csp.txt with --set-file" }}
-{{- end }}
-{{- if or (contains "\"" $policy) (contains "\n" $policy) (contains "'unsafe-inline'" (regexFind "script-src[^;]*" $policy)) }}
-{{- fail "web.contentSecurityPolicy must be one line without double quotes and without 'unsafe-inline' scripts" }}
+{{- if not (get (default dict .Values.web.runtime) "API_URL") }}
+{{- fail "web.runtime.API_URL is required when web.enabled; set it to the public origin of the API" }}
 {{- end }}
 {{- $name := printf "%s-web" (include "baukit-app.fullname" .) }}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ $name }}
-  labels:
-    {{- include "baukit-app.processLabels" (dict "root" . "process" "web") | nindent 4 }}
-data:
-  default.conf: |
-    server {
-        listen {{ .Values.web.port }};
-        server_name _;
-        root /usr/share/nginx/html;
-        server_tokens off;
-
-        add_header Content-Security-Policy "{{ $policy }}" always;
-        add_header Cross-Origin-Opener-Policy "same-origin" always;
-        add_header Cross-Origin-Resource-Policy "same-origin" always;
-        add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "no-referrer" always;
-
-        location = /healthz {
-            access_log off;
-            default_type text/plain;
-            return 200 "ok\n";
-        }
-
-        location / {
-            try_files $uri $uri/ /index.html;
-        }
-    }
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,11 +19,10 @@ spec:
       {{- include "baukit-app.processSelectorLabels" (dict "root" . "process" "web") | nindent 6 }}
   template:
     metadata:
+      {{- with .Values.podAnnotations }}
       annotations:
-        checksum/config: {{ $policy | sha256sum }}
-        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
+      {{- end }}
       labels:
         {{- include "baukit-app.processLabels" (dict "root" . "process" "web") | nindent 8 }}
         {{- with .Values.podLabels }}
@@ -80,6 +44,11 @@ spec:
           imagePullPolicy: {{ .Values.web.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            {{- range $key, $value := .Values.web.runtime }}
+            - name: {{ printf "BAUKIT_WEB_%s" $key }}
+              value: {{ $value | quote }}
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.web.port }}
@@ -120,10 +89,6 @@ spec:
           resources:
             {{- include "baukit-app.resources" (dict "name" "web" "resources" .Values.web.resources) | nindent 12 }}
           volumeMounts:
-            - name: config
-              mountPath: /etc/nginx/conf.d/default.conf
-              subPath: default.conf
-              readOnly: true
             - name: tmp
               mountPath: /tmp
             - name: cache
@@ -132,9 +97,6 @@ spec:
       {{- . | nindent 6 }}
       {{- end }}
       volumes:
-        - name: config
-          configMap:
-            name: {{ $name }}
         {{- include "baukit-app.tmpVolume" . | nindent 8 }}
         - name: cache
           emptyDir:

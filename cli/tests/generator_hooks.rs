@@ -385,12 +385,13 @@ fn doctor_requires_dedicated_postgres_for_owner_create_role() -> anyhow::Result<
             .join(environment)
             .join("kustomization.yaml");
         let source = fs::read_to_string(&overlay)?;
-        assert!(source.contains("components: []"), "{source}");
+        let shared_postgres = "components:\n  - backing/redis-dedicated\n";
+        assert!(source.contains(shared_postgres), "{source}");
         fs::write(
             &overlay,
             source.replace(
-                "components: []",
-                "components:\n  - backing/postgres-dedicated",
+                shared_postgres,
+                "components:\n  - backing/postgres-dedicated\n  - backing/redis-dedicated\n",
             ),
         )?;
     }
@@ -481,6 +482,76 @@ fn generate_gitops_adds_missing_files_and_keeps_product_edits() -> anyhow::Resul
         fs::read_to_string(root.join("deploy/gitops/base/edge.yaml"))?,
         "product edit\n"
     );
+    Ok(())
+}
+
+#[test]
+fn generate_gitops_deploys_the_web_image_only_for_web_products() -> anyhow::Result<()> {
+    let seed = tempfile::tempdir()?;
+    let mut backend_only = strict_auth_options(seed.path(), "api-app");
+    backend_only.components = Components::from([Component::Backend]);
+    for (options, web) in [
+        (strict_auth_options(seed.path(), "web-app"), true),
+        (backend_only, false),
+    ] {
+        let root = generate_new(&options)?;
+        fs::remove_dir_all(root.join("deploy/gitops"))?;
+        let lines = generate_gitops(&root)?;
+        assert!(
+            lines.contains(&"added deploy/gitops/base/edge.yaml".to_owned()),
+            "{lines:?}"
+        );
+        let gitops = root.join("deploy/gitops");
+        let app = &options.name;
+        let expectations = [
+            ("testing/release.yaml", "# web image".to_owned()),
+            ("production/release.yaml", "# web image".to_owned()),
+            ("base/helmrelease.yaml", format!("/{app}-web\n")),
+            ("base/edge.yaml", format!("name: {app}-web\n")),
+            (
+                "testing/environment.yaml",
+                format!("API_URL: https://{app}-testing.lab.example.com\n"),
+            ),
+            (
+                "production/environment.yaml",
+                format!("API_URL: https://{app}.lab.example.com\n"),
+            ),
+            (
+                "testing/kustomization.yaml",
+                format!("Host(`{app}-web-testing.lab.example.com`)"),
+            ),
+            (
+                "production/kustomization.yaml",
+                format!("Host(`{app}-web.lab.example.com`)"),
+            ),
+            (
+                "testing/environment.yaml",
+                format!("allowedOrigins: [https://{app}-web-testing.lab.example.com]\n"),
+            ),
+            (
+                "production/environment.yaml",
+                format!("allowedOrigins: [https://{app}-web.lab.example.com]\n"),
+            ),
+            (
+                "testing/kustomization.yaml",
+                "  - backing/redis-dedicated\n".to_owned(),
+            ),
+            (
+                "production/runtime-secret.enc.yaml",
+                format!("name: {app}-browser-session\n"),
+            ),
+        ];
+        for (path, needle) in expectations {
+            let contents = fs::read_to_string(gitops.join(path))?;
+            assert_eq!(contents.contains(&needle), web, "{app} {path}: {needle}");
+        }
+        let release = fs::read_to_string(root.join("scripts/release.sh"))?;
+        assert_eq!(
+            release.contains("\"$repo_root/web/Dockerfile\""),
+            web,
+            "{app}"
+        );
+    }
     Ok(())
 }
 

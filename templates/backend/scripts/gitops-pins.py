@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Read and write the `<tag>@sha256:<digest>` image pins in deploy/gitops/<env>/release.yaml."""
+"""Read and write the `<tag>@sha256:<digest>` image pins in deploy/gitops/<env>/release.yaml,
+and check an overlay for secrets and values a release must not ship."""
 
 from __future__ import annotations
 
@@ -14,6 +15,9 @@ PIN_LINE = re.compile(
     r'(?P<trail>"\s+# (?P<name>[a-z][a-z0-9-]*) image)$'
 )
 SOPS_METADATA = re.compile(r"(?m)^sops:\s*$")
+PLACEHOLDER = "REPLACE_ME"
+KEY_LINE = re.compile(r"^\s*(?:-\s+)?(?P<key>[^\s:#'\"][^:]*?):(?:\s+(?P<value>.*))?$")
+LIST_ITEM = re.compile(r"^\s+-\s+(?P<item>\S+)\s*$")
 
 
 def read_pins(path: pathlib.Path) -> dict[str, str]:
@@ -71,6 +75,45 @@ def unencrypted_files(directory: pathlib.Path) -> list[pathlib.Path]:
     )
 
 
+def listed_components(kustomization: pathlib.Path) -> list[str]:
+    components: list[str] = []
+    inside = False
+    for line in kustomization.read_text(encoding="utf-8").splitlines():
+        if line.startswith("components:"):
+            inside = True
+        elif inside and (item := LIST_ITEM.match(line)):
+            components.append(item["item"])
+        elif inside and line.strip() and not line.lstrip().startswith("#"):
+            inside = False
+    return components
+
+
+def overlay_files(overlay: pathlib.Path) -> list[pathlib.Path]:
+    """The overlay's own YAML files and those of the components its kustomization lists."""
+    files = sorted(overlay.glob("*.yaml"))
+    kustomization = overlay / "kustomization.yaml"
+    if kustomization.is_file():
+        for component in listed_components(kustomization):
+            files.extend(sorted((overlay / component).glob("*.yaml")))
+    return files
+
+
+def placeholder_keys(path: pathlib.Path) -> list[tuple[int, str]]:
+    """(line, key) of every value holding PLACEHOLDER; an env `value` reports its `name`."""
+    found: list[tuple[int, str]] = []
+    name = ""
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        match = KEY_LINE.match(line)
+        if not match:
+            continue
+        key, value = match["key"], match["value"] or ""
+        if key == "name":
+            name = value.strip()
+        if PLACEHOLDER in value:
+            found.append((number, name if key == "value" and name else key))
+    return found
+
+
 def command_set(arguments: argparse.Namespace) -> None:
     write_pins(arguments.file, parse_assignments(arguments.pins))
 
@@ -96,6 +139,17 @@ def command_check_encrypted(arguments: argparse.Namespace) -> None:
         raise SystemExit(f"encrypt these with sops before releasing:\n{listing}")
 
 
+def command_check_placeholders(arguments: argparse.Namespace) -> None:
+    left = [
+        f"  {path}:{number} {key}"
+        for path in overlay_files(arguments.overlay)
+        for number, key in placeholder_keys(path)
+    ]
+    if left:
+        listing = "\n".join(left)
+        raise SystemExit(f"these settings still hold {PLACEHOLDER}:\n{listing}")
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
@@ -116,6 +170,11 @@ def parser() -> argparse.ArgumentParser:
     check_command = commands.add_parser("check-encrypted", help="fail on unencrypted *.enc.yaml")
     check_command.add_argument("directory", type=pathlib.Path)
     check_command.set_defaults(run=command_check_encrypted)
+    placeholder_command = commands.add_parser(
+        "check-placeholders", help=f"fail on {PLACEHOLDER} in an overlay and its components"
+    )
+    placeholder_command.add_argument("overlay", type=pathlib.Path)
+    placeholder_command.set_defaults(run=command_check_placeholders)
     return root
 
 

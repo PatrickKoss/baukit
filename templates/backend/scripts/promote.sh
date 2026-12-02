@@ -2,6 +2,7 @@
 # Copies the signed testing pins to deploy/gitops/production after verifying every signature.
 # Usage: scripts/promote.sh [--dry-run] [TAG]
 # TAG, when given, must be the tag testing pins, so a stale dispatch cannot promote by accident.
+# It refuses while the production overlay or a component it lists still holds REPLACE_ME.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -33,6 +34,7 @@ done
   printf 'promotion requires a clean working tree\n' >&2
   exit 2
 }
+python3 "$repo_root/scripts/gitops-pins.py" check-placeholders "$repo_root/deploy/gitops/production"
 [[ $dry_run == true ]] || {
   require_verification_key
   python3 "$repo_root/scripts/gitops-pins.py" check-encrypted "$repo_root/deploy/gitops"

@@ -14,3 +14,7 @@ spec:
 {% endif %}    migration:
       image:
         tag: "000000000000" # migrate image
+{% if context.web %}    web:
+      image:
+        tag: "000000000000" # web image
+{% endif %}

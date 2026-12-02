@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,7 +8,9 @@ import yaml
 from process_runner import run_process
 
 CHART = Path(__file__).resolve().parent.parent / "deploy/chart/baukit-app"
-POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
+API_URL = "https://api.example.com"
+ISSUER = "https://identity.example.com/realms/example"
+NGINX_CACHE = "/var/cache/nginx"
 
 
 def render(*args: str) -> subprocess.CompletedProcess[str]:
@@ -31,48 +32,108 @@ def render(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def web_documents(*args: str) -> list[dict]:
+    result = render("--set-string", f"web.runtime.API_URL={API_URL}", *args)
+    if result.returncode != 0:
+        raise AssertionError(result.stderr)
+    return [
+        doc
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc and doc["metadata"]["name"].startswith("web-test-baukit-app-web")
+    ]
+
+
+def web_pod(*args: str) -> dict:
+    deployment = next(doc for doc in web_documents(*args) if doc["kind"] == "Deployment")
+    return deployment["spec"]["template"]
+
+
+def api_tmp_mount() -> dict:
+    result = render("--set-string", f"web.runtime.API_URL={API_URL}")
+    api = next(
+        doc
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc
+        and doc["kind"] == "Deployment"
+        and doc["metadata"]["name"] == "web-test-baukit-app-api"
+    )
+    mounts = api["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
+    return next(mount for mount in mounts if mount["name"] == "tmp")
+
+
 class WebChartTest(unittest.TestCase):
-    def test_the_build_policy_reaches_nginx_unchanged(self) -> None:
-        with tempfile.NamedTemporaryFile("w", suffix=".txt") as policy_file:
-            policy_file.write(f"{POLICY}\n")
-            policy_file.flush()
-            result = render(
-                "--set-file",
-                f"web.contentSecurityPolicy={policy_file.name}",
-                "--set",
-                "web.ingress.enabled=true",
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        documents = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
-        config = next(
-            doc
-            for doc in documents
-            if doc["kind"] == "ConfigMap" and doc["metadata"]["name"].endswith("-web")
+    def test_runtime_values_become_prefixed_env_vars(self) -> None:
+        pod = web_pod("--set-string", f"web.runtime.OIDC_ISSUER={ISSUER}")
+        self.assertEqual(
+            pod["spec"]["containers"][0]["env"],
+            [
+                {"name": "BAUKIT_WEB_API_URL", "value": API_URL},
+                {"name": "BAUKIT_WEB_OIDC_ISSUER", "value": ISSUER},
+            ],
         )
-        conf = config["data"]["default.conf"]
-        self.assertIn(f'add_header Content-Security-Policy "{POLICY}" always;', conf)
-        self.assertIn('add_header X-Content-Type-Options "nosniff" always;', conf)
-        self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', conf)
-        self.assertIn('add_header Cross-Origin-Resource-Policy "same-origin" always;', conf)
-        self.assertNotIn("Cross-Origin-Embedder-Policy", conf)
-        kinds = {
-            doc["kind"]
-            for doc in documents
-            if doc["metadata"]["name"].startswith("web-test-baukit-app-web")
-        }
-        self.assertEqual(kinds, {"ConfigMap", "Deployment", "Service", "Ingress", "NetworkPolicy"})
 
-    def test_a_missing_policy_fails_the_render(self) -> None:
-        result = render()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("web.contentSecurityPolicy is required", result.stderr)
-
-    def test_inline_scripts_and_header_breaking_policies_fail_the_render(self) -> None:
-        for policy in ["script-src 'self' 'unsafe-inline'", 'default-src "self"']:
-            with self.subTest(policy=policy):
-                result = render("--set-string", f"web.contentSecurityPolicy={policy}")
+    def test_a_missing_api_url_fails_the_render(self) -> None:
+        for settings in [[], ["--set-string", f"web.runtime.OIDC_ISSUER={ISSUER}"]]:
+            with self.subTest(settings=settings):
+                result = render(*settings)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("must be one line", result.stderr)
+                self.assertIn("web.runtime.API_URL is required", result.stderr)
+
+    def test_schema_rejects_bad_runtime_keys_and_empty_values(self) -> None:
+        cases = {
+            f"web.runtime.api_url={API_URL}": "invalid propertyName 'api_url'",
+            f"web.runtime.1API={API_URL}": "invalid propertyName '1API'",
+            f"web.runtime.API-URL={API_URL}": "invalid propertyName 'API-URL'",
+            "web.runtime.POSTHOG_HOST=": "/web/runtime/POSTHOG_HOST': minLength",
+        }
+        for setting, message in cases.items():
+            with self.subTest(setting=setting):
+                result = render(
+                    "--set-string", f"web.runtime.API_URL={API_URL}", "--set-string", setting
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
+    def test_the_removed_policy_value_is_refused(self) -> None:
+        result = render(
+            "--set-string",
+            f"web.runtime.API_URL={API_URL}",
+            "--set-string",
+            "web.contentSecurityPolicy=default-src 'self'",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("contentSecurityPolicy", result.stderr)
+
+    def test_the_image_owns_the_nginx_config(self) -> None:
+        documents = web_documents("--set", "web.ingress.enabled=true")
+        self.assertEqual(
+            {doc["kind"] for doc in documents},
+            {"Deployment", "Service", "Ingress", "NetworkPolicy"},
+        )
+        pod = next(doc for doc in documents if doc["kind"] == "Deployment")["spec"]["template"]
+        self.assertNotIn("checksum/config", pod["metadata"].get("annotations", {}))
+        self.assertFalse([volume for volume in pod["spec"]["volumes"] if "configMap" in volume])
+        mounts = pod["spec"]["containers"][0]["volumeMounts"]
+        self.assertFalse([mount for mount in mounts if mount["mountPath"].startswith("/etc/nginx")])
+
+    def test_only_tmp_and_the_nginx_cache_are_writable(self) -> None:
+        spec = web_pod()["spec"]
+        container = spec["containers"][0]
+        self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
+        self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]})
+        mounts = {mount["name"]: mount["mountPath"] for mount in container["volumeMounts"]}
+        # The web pod mounts the chart's shared tmp volume where every other process does.
+        self.assertEqual(mounts, {"tmp": api_tmp_mount()["mountPath"], "cache": NGINX_CACHE})
+        volumes = {volume["name"]: volume for volume in spec["volumes"]}
+        self.assertEqual(set(volumes), set(mounts))
+        for name in mounts:
+            self.assertIn("sizeLimit", volumes[name]["emptyDir"], name)
+
+    def test_probes_use_healthz(self) -> None:
+        container = web_pod()["spec"]["containers"][0]
+        for probe in ["startupProbe", "livenessProbe", "readinessProbe"]:
+            with self.subTest(probe=probe):
+                self.assertEqual(container[probe]["httpGet"], {"path": "/healthz", "port": "http"})
 
 
 if __name__ == "__main__":

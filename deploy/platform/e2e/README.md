@@ -122,7 +122,12 @@ and need a cluster that composes it.
 `tests/ingress` installs the echo app with `baukit-app` and the chart's default
 `networkPolicy.ingressController`, reaches it through the Traefik Service by Host header, and reuses
 the probe runner to show that Traefik's pods get in and a pod from another namespace does not, even
-with Traefik's labels.
+with Traefik's labels. The same release enables the chart's `web` component with the stand-in web
+image the runner builds in `web/`. It starts on a read-only root, writes `/tmp/baukit-web/runtime-config.json`
+from `BAUKIT_WEB_API_URL` and exits without it, like a product web image. The suite reaches it on its
+own host through Traefik, reads the runtime config, checks that only `/tmp` and `/var/cache/nginx`
+take writes, and runs the same probe rows against its Service. The image builds from the echo
+image's digest-pinned nginx base; k3d imports it, so it has no registry digest of its own.
 
 ## Disruption suites
 

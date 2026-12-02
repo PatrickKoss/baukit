@@ -483,9 +483,8 @@ browserSession:
     name: ""
     key: keys
 
-# Static web app or Expo web export, served by nginx with the product's CSP
-# (ADR 0006 section 7). Build the image FROM nginxinc/nginx-unprivileged with
-# the build output in /usr/share/nginx/html; the chart owns the server config.
+# The product web image (web/Dockerfile from `baukit generate dockerfile`). The
+# image carries its nginx config and CSP and reads its runtime values from env.
 web:
   enabled: false
   replicas: 1
@@ -527,9 +526,13 @@ web:
   podDisruptionBudget:
     minAvailable: ""
     maxUnavailable: ""
-  # Required when enabled. Pass the build's policy unchanged:
-  # --set-file web.contentSecurityPolicy=web/dist/csp.txt
-  contentSecurityPolicy: ""
+  # Each NAME becomes the env var BAUKIT_WEB_<NAME>, which the image validates
+  # at start and writes to /runtime-config.json and its CSP. API_URL is
+  # required when enabled; the image refuses to start on an invalid value.
+  # runtime:
+  #   API_URL: https://api.example.com
+  #   OIDC_ISSUER: https://identity.example.com/realms/example
+  runtime: {}
   resources:
     requests:
       cpu: 10m

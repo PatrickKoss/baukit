@@ -31,3 +31,21 @@ ingress:
   # No secretName: Traefik serves its default certificate, and require-ingress-tls needs the host listed.
   tls:
     - hosts: [echo-ingress.localhost]
+# A stand-in for a product web image (../../web): the chart's web component on its own host, with the
+# runtime value the chart requires.
+web:
+  enabled: true
+  image:
+    repository: localhost/baukit-e2e/web
+    tag: local
+    pullPolicy: Never
+  # Same reason as api.terminationGracePeriodSeconds above.
+  terminationGracePeriodSeconds: 11
+  runtime:
+    API_URL: https://echo-ingress.localhost
+  ingress:
+    enabled: true
+    hosts:
+      - host: echo-web.localhost
+    tls:
+      - hosts: [echo-web.localhost]

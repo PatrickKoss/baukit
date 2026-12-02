@@ -75,7 +75,10 @@ web:
   replicas: 2
   image:
     tag: 1.0.0
-  contentSecurityPolicy: "default-src 'self'; script-src 'self'; frame-ancestors 'none'"
+  runtime:
+    API_URL: https://api.example.com
+    OIDC_ISSUER: https://identity.example.com/realms/example
+    POSTHOG_HOST: https://posthog.example.com
   ingress:
     enabled: true
     hosts:
