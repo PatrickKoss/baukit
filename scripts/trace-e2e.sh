@@ -249,10 +249,24 @@ scenario_f05() {
   compose stop trace-worker-1 trace-worker-2 >/dev/null
 }
 
-# A client_credentials token for the realm's backend client; its service account is the owner.
+# An access token for the realm's `test` user through the web client, from the product's own
+# headless PKCE helper. The API accepts only tokens whose `azp` is a listed client.
 sync_token() {
-  curl -fsS -d grant_type=client_credentials -d "client_id=$APP-backend" -d client_secret=local-backend-secret \
-    "$KEYCLOAK_URL/realms/$APP/protocol/openid-connect/token" | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
+  python3 - "$FIXTURE/scripts/pkce-login.py" "$KEYCLOAK_URL/realms/$APP" "$APP-web" <<'PY'
+import http.cookiejar, importlib.util, sys, urllib.request
+spec = importlib.util.spec_from_file_location("pkce_login", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+sys.modules["pkce_login"] = helper
+spec.loader.exec_module(helper)
+redirect = "http://localhost:5173/"
+client = urllib.request.build_opener(
+    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy=helper.LocalDevelopmentCookiePolicy())),
+    helper.CallbackRedirectHandler(redirect),
+)
+request = helper.LoginRequest(username="test", password="development-password", client_id=sys.argv[3],
+                              redirect_uri=redirect, scope="openid profile email")
+print(helper.login(client, helper.discover(client, sys.argv[2]), request))
+PY
 }
 
 sync_call() {
@@ -291,20 +305,20 @@ sync_catch_up() {
 scenario_sync() {
   local first second third
   rm -f "$OUT"/phone.* "$OUT"/laptop.*
-  SYNC_TOKEN=$(sync_token)
-  first=$(sync_write POST /items '{"name":"first"}')
-  second=$(sync_write POST /items '{"name":"second"}')
-  sync_pull phone >/dev/null
-  third=$(sync_write POST /items '{"name":"third"}')
-  sync_pull laptop >/dev/null
-  sync_write PUT "/items/$first" '{"name":"first renamed"}' >/dev/null
-  sync_call DELETE "/items/$second" >/dev/null
-  sync_pull phone >/dev/null
-  sync_call DELETE "/items/$third" >/dev/null
-  sync_catch_up phone
-  sync_catch_up laptop
+  SYNC_TOKEN=$(sync_token) || return 1
+  first=$(sync_write POST /items '{"name":"first"}') || return 1
+  second=$(sync_write POST /items '{"name":"second"}') || return 1
+  sync_pull phone >/dev/null || return 1
+  third=$(sync_write POST /items '{"name":"third"}') || return 1
+  sync_pull laptop >/dev/null || return 1
+  sync_write PUT "/items/$first" '{"name":"first renamed"}' >/dev/null || return 1
+  sync_call DELETE "/items/$second" >/dev/null || return 1
+  sync_pull phone >/dev/null || return 1
+  sync_call DELETE "/items/$third" >/dev/null || return 1
+  sync_catch_up phone || return 1
+  sync_catch_up laptop || return 1
   echo "phone applied $(wc -l <"$OUT/phone.changes") changes, laptop $(wc -l <"$OUT/laptop.changes")"
-  [ "$(cut -d' ' -f1 "$OUT/phone.cursor")" = "$(cut -d' ' -f1 "$OUT/laptop.cursor")" ]
+  [ "$(cut -d' ' -f1 "$OUT/phone.cursor")" = "$(cut -d' ' -f1 "$OUT/laptop.cursor")" ] || return 1
 }
 
 collect() {
@@ -341,5 +355,9 @@ echo "scenario_exit=$scenario_status"
 collect_status=0
 collect || collect_status=$?
 report "$collect_status"
+if [ "$SCENARIO" = sync ] && ! grep -q '^ok .*/SyncPull/' "$OUT/collect.log"; then
+  echo "collect accepted no SyncPull trace" >&2
+  exit 1
+fi
 [ "$scenario_status" = 0 ] && [ "$collect_status" = 0 ] && exit 0
 exit 1
