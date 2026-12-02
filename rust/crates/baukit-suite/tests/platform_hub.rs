@@ -911,7 +911,6 @@ async fn subject_organizations_page_through_recorded_responses() -> TestResult {
         SubjectOrganizationPage {
             items: Vec::new(),
             next_cursor: None,
-            trace_clock: None,
         }
     );
     let requests = hub.state.requests();

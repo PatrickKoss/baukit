@@ -10,7 +10,7 @@
 //! The hub orders the protocol, the way PostgreSQL orders JobLease. It keeps a
 //! Lamport clock, ticks it for every change and every membership answer, and
 //! writes a change at `seq = 2 * clock`. The clock travels to the replica in the
-//! read answer (`SubjectOrganizationPage::trace_clock`) and in the delivery's
+//! read answer (`OrganizationGrants::subject_organizations_traced`) and in the delivery's
 //! `tracestate` (`baukit=lc:<n>`), and the replica keeps the highest one it saw.
 //! A replica line takes `seq = 2 * seen + 1`, so it sorts after every hub change
 //! the replica saw and before the next one. `StartRead` takes the answer's own
@@ -151,7 +151,7 @@ impl MembershipHubTrace {
     }
 
     /// The hub answers a membership read: the clock to return in
-    /// `SubjectOrganizationPage::trace_clock`. `None` without the feature.
+    /// `OrganizationGrants::subject_organizations_traced`. `None` without the feature.
     pub fn answered(&self) -> Option<u64> {
         self.0.tick()
     }

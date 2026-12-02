@@ -125,8 +125,18 @@ impl OrganizationGrants for HubLink {
     async fn subject_organizations(
         &self,
         subject: &str,
-        _: Option<&str>,
+        cursor: Option<&str>,
     ) -> Result<SubjectOrganizationPage, OrganizationError> {
+        self.subject_organizations_traced(subject, cursor)
+            .await
+            .map(|(page, _)| page)
+    }
+
+    async fn subject_organizations_traced(
+        &self,
+        subject: &str,
+        _: Option<&str>,
+    ) -> Result<(SubjectOrganizationPage, Option<u64>), OrganizationError> {
         let items: Vec<SubjectOrganization> = [ATELIER, STUDIO]
             .into_iter()
             .filter_map(|organization_id| {
@@ -143,11 +153,11 @@ impl OrganizationGrants for HubLink {
             self.started.notify_one();
             self.gate.notified().await;
         }
-        Ok(SubjectOrganizationPage {
+        let page = SubjectOrganizationPage {
             items,
             next_cursor: None,
-            trace_clock,
-        })
+        };
+        Ok((page, trace_clock))
     }
 }
 

@@ -96,6 +96,24 @@ pub trait OrganizationGrants: OrganizationDirectory {
         suite_subject: &str,
         cursor: Option<&str>,
     ) -> impl Future<Output = Result<SubjectOrganizationPage, OrganizationError>> + Send;
+
+    /// `subject_organizations` plus the hub's Lamport clock at the answer, for
+    /// MembershipCache trace validation. Only a hub stand-in that logs
+    /// `MembershipHubTrace` knows the clock, so the default returns `None`.
+    fn subject_organizations_traced(
+        &self,
+        suite_subject: &str,
+        cursor: Option<&str>,
+    ) -> impl Future<Output = Result<(SubjectOrganizationPage, Option<u64>), OrganizationError>> + Send
+    where
+        Self: Sync,
+    {
+        async move {
+            self.subject_organizations(suite_subject, cursor)
+                .await
+                .map(|page| (page, None))
+        }
+    }
 }
 impl<K: baukit_resilience::Clock + 'static> OrganizationGrants for HubOrganizations<K> {
     async fn subject_organizations(
@@ -395,9 +413,9 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
         let mut seen = HashSet::new();
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_MEMBERSHIP_PAGES {
-            let page = self
+            let (page, trace_clock) = self
                 .grants
-                .subject_organizations(suite_subject, cursor.as_deref())
+                .subject_organizations_traced(suite_subject, cursor.as_deref())
                 .await
                 .map_err(|_| PlanError::EntitlementsUnavailable)?;
             if let Some(item) = page
@@ -407,13 +425,13 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
             {
                 return Ok(HubAnswer {
                     role: Some(item.account_role),
-                    trace_clock: page.trace_clock,
+                    trace_clock,
                 });
             }
             let Some(next) = page.next_cursor else {
                 return Ok(HubAnswer {
                     role: None,
-                    trace_clock: page.trace_clock,
+                    trace_clock,
                 });
             };
             if !seen.insert(next.clone()) {

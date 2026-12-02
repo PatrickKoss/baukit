@@ -44,7 +44,6 @@ impl OrganizationGrants for Directory {
                 .into_iter()
                 .collect(),
             next_cursor: None,
-            trace_clock: None,
         })
     }
 }
@@ -102,7 +101,6 @@ impl OrganizationGrants for GatedHub {
                 account_role: OrganizationRole::Admin,
             }],
             next_cursor: None,
-            trace_clock: None,
         })
     }
 }

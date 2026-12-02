@@ -98,7 +98,7 @@ Ordering follows the JobLease pattern, with the hub as the serializer. The hub k
 ticks it on every change and every read answer. A hub change is written at `seq = 2 * clock`. A replica
 keeps the highest hub clock it has seen and writes its own lines at `seq = 2 * seen + 1`, so each replica
 line sorts after the hub change it saw and before the next one. The clock reaches the replica in two ways:
-`SubjectOrganizationPage::trace_clock` on a read answer, and the delivery's `tracestate` (`baukit=lc:N`),
+`OrganizationGrants::subject_organizations_traced` on a read answer (a default method that returns `None`), and the delivery's `tracestate` (`baukit=lc:N`),
 which `PlatformReceiver` parses onto `PlatformEvent::trace_clock`. A merge sorts by
 `(seq, clock, node, file, line)`.
 

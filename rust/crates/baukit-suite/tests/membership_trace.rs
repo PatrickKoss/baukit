@@ -76,7 +76,6 @@ impl OrganizationGrants for GatedHub {
                 .into_iter()
                 .collect(),
             next_cursor: None,
-            trace_clock: None,
         })
     }
 }
