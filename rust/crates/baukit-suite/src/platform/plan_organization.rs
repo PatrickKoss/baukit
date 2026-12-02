@@ -199,6 +199,13 @@ pub(crate) struct HubOrganizationPlans<G, C, K> {
     cache: Arc<C>,
     clock: Arc<K>,
     members: Mutex<MemberCache>,
+    trace: MembershipTrace,
+}
+
+/// What `hub_member` read: the role, and the hub's trace clock when it answered.
+struct HubAnswer {
+    role: Option<OrganizationRole>,
+    trace_clock: Option<u64>,
 }
 impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizationPlans<G, C, K> {
     pub(crate) fn new(product_id: String, grants: Arc<G>, cache: Arc<C>, clock: Arc<K>) -> Self {
@@ -208,7 +215,13 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
             cache,
             clock,
             members: Mutex::default(),
+            trace: MembershipTrace::disabled(),
         }
+    }
+
+    pub(crate) fn with_trace(mut self, trace: MembershipTrace) -> Self {
+        self.trace = trace;
+        self
     }
 
     pub(crate) fn with_clock<N: PlatformClock>(
@@ -221,6 +234,7 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
             cache: self.cache,
             clock,
             members: self.members,
+            trace: self.trace,
         }
     }
 
@@ -321,20 +335,43 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
     ) -> Result<Option<OrganizationRole>, PlanError> {
         let key = (organization_id, suite_subject.to_owned());
         if let Some(role) = self.cached_member(&key) {
+            self.trace
+                .cached(organization_id, suite_subject, role)
+                .await;
             return Ok(Some(role));
         }
         let started = self.lock_members().epoch(&key);
-        let role = self.hub_member(organization_id, suite_subject).await?;
-        let Some(role) = role else {
-            return Ok(None);
-        };
+        let answer = self.hub_member(organization_id, suite_subject).await?;
+        self.trace
+            .read_started(
+                organization_id,
+                suite_subject,
+                answer.role,
+                answer.trace_clock,
+            )
+            .await;
+        let stored = answer.role.and_then(|role| self.store(key, started, role));
+        self.trace
+            .read_finished(organization_id, suite_subject, stored)
+            .await;
+        Ok(stored)
+    }
+
+    /// Caches a role the hub confirmed, unless an eviction ran since the read
+    /// started. Returns the role when it was stored.
+    fn store(
+        &self,
+        key: MemberKey,
+        started: (u64, u64),
+        role: OrganizationRole,
+    ) -> Option<OrganizationRole> {
         let until = self.now().saturating_add(ORGANIZATION_CACHE_TTL_SECONDS);
         let mut members = self.lock_members();
         if members.epoch(&key) != started {
-            return Ok(None);
+            return None;
         }
         members.roles.insert(key, (role, until));
-        Ok(Some(role))
+        Some(role)
     }
 
     fn lock_members(&self) -> std::sync::MutexGuard<'_, MemberCache> {
@@ -354,7 +391,7 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
         &self,
         organization_id: Uuid,
         suite_subject: &str,
-    ) -> Result<Option<OrganizationRole>, PlanError> {
+    ) -> Result<HubAnswer, PlanError> {
         let mut seen = HashSet::new();
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_MEMBERSHIP_PAGES {
@@ -368,10 +405,16 @@ impl<G: OrganizationGrants, C: EntitlementCache, K: PlatformClock> HubOrganizati
                 .iter()
                 .find(|item| item.organization_id == organization_id)
             {
-                return Ok(Some(item.account_role));
+                return Ok(HubAnswer {
+                    role: Some(item.account_role),
+                    trace_clock: page.trace_clock,
+                });
             }
             let Some(next) = page.next_cursor else {
-                return Ok(None);
+                return Ok(HubAnswer {
+                    role: None,
+                    trace_clock: page.trace_clock,
+                });
             };
             if !seen.insert(next.clone()) {
                 return Err(PlanError::EntitlementsUnavailable);
@@ -404,22 +447,45 @@ pub(crate) fn organization_entitlement(
 pub struct MembershipEvictionHandler<P, N> {
     plan: Arc<P>,
     next: Arc<N>,
+    trace: MembershipTrace,
 }
 impl<P: AccountPlan, N: PlatformEventHandler> MembershipEvictionHandler<P, N> {
     pub fn new(plan: Arc<P>, next: Arc<N>) -> Self {
-        Self { plan, next }
+        Self {
+            plan,
+            next,
+            trace: MembershipTrace::disabled(),
+        }
+    }
+
+    /// Logs `DeliverEvent` after a member eviction. Pass the trace given to
+    /// `HubAccountPlan::with_membership_trace`.
+    #[must_use]
+    pub fn with_trace(mut self, trace: MembershipTrace) -> Self {
+        self.trace = trace;
+        self
+    }
+
+    async fn evict_member(&self, event: &PlatformEvent, organization_id: Uuid, subject: &str) {
+        self.plan.evict_member(organization_id, subject).await;
+        self.trace
+            .delivered(
+                &event.envelope().event_id,
+                organization_id,
+                subject,
+                event.trace_clock(),
+            )
+            .await;
     }
 
     async fn evict(&self, event: &PlatformEvent) -> Result<(), PlatformError> {
         match event.kind() {
             PlatformEventKind::OrganizationMembershipChanged(changed) => {
-                self.plan
-                    .evict_member(changed.organization_id, &changed.suite_subject)
+                self.evict_member(event, changed.organization_id, &changed.suite_subject)
                     .await;
             }
             PlatformEventKind::SeatChanged(changed) => {
-                self.plan
-                    .evict_member(changed.organization_id, &changed.suite_subject)
+                self.evict_member(event, changed.organization_id, &changed.suite_subject)
                     .await;
             }
             PlatformEventKind::OrganizationUpdated(changed) => {

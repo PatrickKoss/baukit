@@ -72,6 +72,7 @@ impl ScriptedGrants {
                     })
                     .collect(),
                 next_cursor: next.map(Into::into),
+                trace_clock: None,
             },
         );
     }
@@ -106,6 +107,7 @@ impl OrganizationGrants for ScriptedGrants {
             .unwrap_or(SubjectOrganizationPage {
                 items: Vec::new(),
                 next_cursor: None,
+                trace_clock: None,
             }))
     }
 }

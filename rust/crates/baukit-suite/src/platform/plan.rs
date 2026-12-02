@@ -425,6 +425,7 @@ pub struct HubAccountPlan<C, V, R, G = NoOrganizationGrants, K = SystemPlatformC
     plans_url: String,
     organizations: Option<HubOrganizationPlans<G, C, K>>,
     clock: Arc<K>,
+    membership_trace: MembershipTrace,
 }
 impl<C: EntitlementCache, V: ClaimsSource, R: Credits> HubAccountPlan<C, V, R> {
     /// `plans_url` is the hub web `/plans` page, as an absolute HTTP(S) URL.
@@ -461,6 +462,7 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits> HubAccountPlan<C, V, R> {
             plans_url: plans_url.into(),
             organizations: None,
             clock: Arc::new(SystemPlatformClock),
+            membership_trace: MembershipTrace::disabled(),
         })
     }
 }
@@ -474,12 +476,15 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
         grants: Arc<H>,
     ) -> HubAccountPlan<C, V, R, H, K> {
         HubAccountPlan {
-            organizations: Some(HubOrganizationPlans::new(
-                self.product_id.clone(),
-                grants,
-                Arc::clone(&self.cache),
-                Arc::clone(&self.clock),
-            )),
+            organizations: Some(
+                HubOrganizationPlans::new(
+                    self.product_id.clone(),
+                    grants,
+                    Arc::clone(&self.cache),
+                    Arc::clone(&self.clock),
+                )
+                .with_trace(self.membership_trace.clone()),
+            ),
             product_id: self.product_id,
             source: self.source,
             cache: self.cache,
@@ -487,6 +492,7 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
             credits: self.credits,
             plans_url: self.plans_url,
             clock: self.clock,
+            membership_trace: self.membership_trace,
         }
     }
     /// Replaces the clock behind organization cache expiry and free snapshots.
@@ -503,7 +509,18 @@ impl<C: EntitlementCache, V: ClaimsSource, R: Credits, G: OrganizationGrants, K:
             credits: self.credits,
             plans_url: self.plans_url,
             clock,
+            membership_trace: self.membership_trace,
         }
+    }
+    /// Logs the MembershipCache steps of organization membership reads. Pass
+    /// the same trace to `MembershipEvictionHandler::with_trace`.
+    #[must_use]
+    pub fn with_membership_trace(mut self, trace: MembershipTrace) -> Self {
+        self.organizations = self
+            .organizations
+            .map(|organizations| organizations.with_trace(trace.clone()));
+        self.membership_trace = trace;
+        self
     }
     fn organizations(&self) -> Result<&HubOrganizationPlans<G, C, K>, PlanError> {
         self.organizations

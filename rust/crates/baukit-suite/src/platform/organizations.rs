@@ -81,6 +81,11 @@ pub struct SubjectOrganizationPage {
     /// Pass to the next `organizations_for_subject` call. `None` on the last page.
     #[serde(default)]
     pub next_cursor: Option<String>,
+    /// The hub's Lamport clock when it answered, for MembershipCache trace
+    /// validation (`MembershipHubTrace::answered`). The HTTP client leaves it
+    /// `None`.
+    #[serde(skip)]
+    pub trace_clock: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
