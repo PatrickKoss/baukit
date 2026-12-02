@@ -638,7 +638,7 @@ then merges forward into `task/assurance`.
   directory (CI's `.generated-fixture/`) lost files from every rule (merged 93a335e7; ignored-root detection, `parents(false)`,
   subdirectory walks anchored at the product root)
 - [ ] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
-- [ ] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
+- [x] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
 - [ ] release 0.37.0
 
 ### 0.38.0
@@ -875,6 +875,12 @@ then merges forward into `task/assurance`.
   ruff fixes on the merged base) and task/as-cp15. tve45 round 2 moves DB-committed trace lines into
   the committing transaction after a worker kill lost a claim line; tvemit emits BffSessionFamily and
   SyncPull from production code so a product e2e can validate them.
+- TV-7b merged (465e74c2d): saga_trace.rs drives the erasure saga on real Postgres with a real
+  WorkerRunner, scripted IdP answers and concurrent product writes; ErasureSagaTrace checks 12 seeds
+  in trace_tests; a fence-skip mutation is rejected. WorkerDelete narrowed to the handler: only a
+  retryable answer with attempts left requeues. Gate 79d943d3c fixes: baukit-audit listed in
+  migrations.toml, testcontainers doc links, continuity ruff format, fuzz lock; audit migration squawk
+  fixes delegated (auditmig).
 
 ## Sources
 
