@@ -27,6 +27,8 @@ pub use listener::{JOB_ENQUEUED_CHANNEL, spawn_enqueue_listener};
 pub use requeue::MAX_REQUEUE_BATCH_SIZE;
 use requeue::{requeue_failed_on, validate_requeue};
 pub use trace::JobTrace;
+#[cfg(feature = "trace-validation")]
+pub use trace::database_trace_lines;
 use trace::{LeaseWrite, Tracer, lease_state_columns};
 
 /// The claim's candidate query, exposed so tests can `EXPLAIN` it.
@@ -209,13 +211,13 @@ impl PostgresJobStore {
         }
     }
 
-    /// Emits a `JobLease` trace event after every claim, sweep, owned-lease
-    /// write and cancellation request this store commits. See
-    /// `models/JobLease/README.md`.
+    /// Records a `JobLease` trace event for every claim, sweep, owned-lease
+    /// write and cancellation request this store commits, in the same
+    /// transaction. See `models/JobLease/README.md`.
     #[cfg(feature = "trace-validation")]
     #[must_use]
     pub fn with_trace_sink(mut self, sink: baukit_trace::SelectedTraceSink) -> Self {
-        self.tracer = Tracer::shared(std::sync::Arc::new(sink));
+        self.tracer = Tracer::shared(sink);
         self
     }
 
@@ -262,11 +264,10 @@ impl PostgresJobStore {
     /// Use this with a domain mutation to implement the transactional outbox
     /// pattern. The transaction remains owned by the caller.
     ///
-    /// A traced store writes the `Enqueue` event before the caller commits.
-    /// Its `seq` still sorts below every claim, because no worker can claim the
-    /// row before the commit and a claim takes its `seq` after that. A rolled
-    /// back transaction leaves an `Enqueue` with no later event, which the
-    /// JobLease model accepts.
+    /// A traced store inserts the `Enqueue` event into this transaction, so it
+    /// commits or rolls back with the row. Its `seq` still sorts below every
+    /// claim, because no worker can claim the row before the commit and a claim
+    /// takes its `seq` after that.
     ///
     /// # Errors
     ///
@@ -279,10 +280,11 @@ impl PostgresJobStore {
         job: NewJob,
     ) -> Result<EnqueueOutcome, StoreError> {
         validate_new_job(&job)?;
+        self.tracer.prepare(&self.pool).await?;
         let job = self.tracer.stamp_clock(job).await;
         let (outcome, seq) = enqueue_on(transaction, job).await?;
         if let Some(seq) = seq {
-            self.tracer.enqueue(&outcome.job, seq).await?;
+            self.tracer.enqueue(transaction, &outcome.job, seq).await?;
         }
         Ok(outcome)
     }
@@ -417,14 +419,18 @@ impl PostgresJobStore {
         now: Timestamp,
     ) -> Result<bool, StoreError> {
         validate_worker_id(&lease.worker_id)?;
-        finish_on(
+        self.tracer.prepare(&self.pool).await?;
+        let row = finish_on(
             transaction,
             LeaseKey::attempt(lease)?,
             JobStatus::Succeeded,
             now,
         )
-        .await
-        .map(|row| row.is_some())
+        .await?;
+        self.tracer
+            .lease_write(transaction, LeaseWrite::Complete, lease, row.as_ref())
+            .await?;
+        Ok(row.is_some())
     }
 
     /// Checks that `lease` still owns the job, locking the row until commit.
@@ -595,13 +601,14 @@ impl JobStore for PostgresJobStore {
         let tracer = self.tracer.clone();
         owned_operation(async move {
             validate_new_job(&job)?;
+            tracer.prepare(&pool).await?;
             let job = tracer.stamp_clock(job).await;
             let mut transaction = pool.begin().await.map_err(StoreError::database)?;
             let (outcome, seq) = enqueue_on(&mut transaction, job).await?;
-            transaction.commit().await.map_err(StoreError::database)?;
             if let Some(seq) = seq {
-                tracer.enqueue(&outcome.job, seq).await?;
+                tracer.enqueue(&mut transaction, &outcome.job, seq).await?;
             }
+            transaction.commit().await.map_err(StoreError::database)?;
             Ok(outcome)
         })
     }
@@ -628,15 +635,19 @@ impl JobStore for PostgresJobStore {
                 locked_until: lease_deadline(now, lease_for)?,
                 max_per_key,
             };
+            tracer.prepare(&pool).await?;
             let mut transaction = pool.begin().await.map_err(StoreError::database)?;
             let outcome = claim_on(&mut transaction, &request).await?;
+            tracer
+                .sweeps(&mut transaction, &worker_id, &outcome.swept)
+                .await?;
+            if let Some((job, seq)) = &outcome.claimed {
+                tracer
+                    .claim(&mut transaction, job, *seq, &worker_id, now)
+                    .await?;
+            }
             transaction.commit().await.map_err(StoreError::database)?;
-            tracer.sweeps(&worker_id, &outcome.swept).await?;
-            let Some((job, seq)) = outcome.claimed else {
-                return Ok(None);
-            };
-            tracer.claim(&job, seq, &worker_id, now).await?;
-            Ok(Some(job))
+            Ok(outcome.claimed.map(|(job, _)| job))
         })
     }
 
@@ -646,17 +657,24 @@ impl JobStore for PostgresJobStore {
         now: Timestamp,
     ) -> Result<bool, StoreError> {
         validate_worker_id(&lease.worker_id)?;
-        let mut connection = self.pool.acquire().await.map_err(StoreError::database)?;
+        self.tracer.prepare(&self.pool).await?;
+        let mut transaction = self.tracer.begin(&self.pool).await?;
         let row = finish_on(
-            &mut connection,
+            transaction.conn(),
             LeaseKey::attempt(lease)?,
             JobStatus::Succeeded,
             now,
         )
         .await?;
         self.tracer
-            .lease_write(&self.pool, LeaseWrite::Complete, lease, row.as_ref())
+            .lease_write(
+                transaction.conn(),
+                LeaseWrite::Complete,
+                lease,
+                row.as_ref(),
+            )
             .await?;
+        transaction.commit().await?;
         Ok(row.is_some())
     }
 
@@ -670,6 +688,8 @@ impl JobStore for PostgresJobStore {
     ) -> Result<Option<FailureDisposition>, StoreError> {
         validate_worker_id(&lease.worker_id)?;
         let attempt = attempt_param(lease.attempt)?;
+        self.tracer.prepare(&self.pool).await?;
+        let mut transaction = self.tracer.begin(&self.pool).await?;
         let row = sqlx::query(concat!(
             "UPDATE job_outbox SET status = CASE WHEN $3 AND attempts < max_attempts THEN 'pending' ELSE 'failed' END, run_after = CASE WHEN $3 AND attempts < max_attempts THEN $4 ELSE run_after END, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = $5, failure_reason = CASE WHEN $3 AND attempts < max_attempts THEN NULL WHEN $3 THEN 'attempts_exhausted' ELSE 'permanent' END, updated_at = $6 WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $6 AND attempts = $7 RETURNING ",
             lease_state_columns!()
@@ -681,12 +701,13 @@ impl JobStore for PostgresJobStore {
         .bind(bound_error(error))
         .bind(now.to_sqlx())
         .bind(attempt)
-        .fetch_optional(&self.pool)
+        .fetch_optional(transaction.conn())
         .await
         .map_err(StoreError::database)?;
         self.tracer
-            .failure(&self.pool, lease, retryable, row.as_ref())
+            .failure(transaction.conn(), lease, retryable, row.as_ref())
             .await?;
+        transaction.commit().await?;
         row.map(|row| match row.try_get::<String, _>("status")?.as_str() {
             "pending" => Ok(FailureDisposition::Retry),
             "failed" => Ok(FailureDisposition::Failed),
@@ -709,6 +730,8 @@ impl JobStore for PostgresJobStore {
     }
 
     async fn request_cancellation(&self, job_id: Uuid, now: Timestamp) -> Result<bool, StoreError> {
+        self.tracer.prepare(&self.pool).await?;
+        let mut transaction = self.tracer.begin(&self.pool).await?;
         let rows = sqlx::query(concat!(
             "UPDATE job_outbox SET ",
             cancellation_assignments!(),
@@ -717,26 +740,31 @@ impl JobStore for PostgresJobStore {
         ))
         .bind(now.to_sqlx())
         .bind(job_id)
-        .fetch_all(&self.pool)
+        .fetch_all(transaction.conn())
         .await
         .map_err(StoreError::database)?;
-        self.tracer.cancel_requests(&rows).await?;
+        self.tracer
+            .cancel_requests(transaction.conn(), &rows)
+            .await?;
+        transaction.commit().await?;
         Ok(rows.len() == 1)
     }
 
     async fn cancel<'a>(&'a self, lease: &'a JobLease, now: Timestamp) -> Result<bool, StoreError> {
         validate_worker_id(&lease.worker_id)?;
-        let mut connection = self.pool.acquire().await.map_err(StoreError::database)?;
+        self.tracer.prepare(&self.pool).await?;
+        let mut transaction = self.tracer.begin(&self.pool).await?;
         let row = finish_on(
-            &mut connection,
+            transaction.conn(),
             LeaseKey::attempt(lease)?,
             JobStatus::Cancelled,
             now,
         )
         .await?;
         self.tracer
-            .lease_write(&self.pool, LeaseWrite::Cancel, lease, row.as_ref())
+            .lease_write(transaction.conn(), LeaseWrite::Cancel, lease, row.as_ref())
             .await?;
+        transaction.commit().await?;
         Ok(row.is_some())
     }
 

@@ -1,6 +1,8 @@
 #![cfg(all(test, feature = "trace-validation"))]
-//! TV-E2: two workers on one queue, each with its own store and trace file, as
-//! two processes would run. Merged by `(seq, clock, node)`, the files form one
+//! TV-E2: two workers on one queue, each with its own store and trace sink, as
+//! two processes would run. The events that changed a row sit in
+//! `baukit_trace_events`, the rest in each process's file. Merged by
+//! `(seq, clock, node)`, they form one
 //! JobLease trace per job; `seq` comes from `baukit_trace_seq` in the statement
 //! that holds the row lock, and the Lamport clock rides on `tracestate`. Half
 //! the jobs go in through `enqueue_in_transaction`, as the product api does.
@@ -19,7 +21,7 @@ use std::{
     time::Duration,
 };
 
-use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore};
+use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore, database_trace_lines};
 use baukit_trace::{NdjsonFileSink, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink as _};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -95,9 +97,16 @@ async fn finish(store: &PostgresJobStore) -> Result<(), String> {
     }
 }
 
-fn read_lines(dir: &Path) -> Result<Vec<Value>, Box<dyn Error>> {
+async fn read_lines(pool: &PgPool, dir: &Path) -> Result<Vec<Value>, Box<dyn Error>> {
     let mut lines = Vec::new();
-    for entry in std::fs::read_dir(dir.join("JobLease"))? {
+    for line in database_trace_lines(pool).await? {
+        lines.push(serde_json::from_str(&line)?);
+    }
+    let files = dir.join("JobLease");
+    if !files.is_dir() {
+        return Ok(lines);
+    }
+    for entry in std::fs::read_dir(files)? {
         for line in std::fs::read_to_string(entry?.path())?.lines() {
             lines.push(serde_json::from_str(line)?);
         }
@@ -171,7 +180,7 @@ async fn two_workers_produce_one_mergeable_trace() -> Result<(), Box<dyn Error>>
     let handled = first.await?? + second.await??;
     assert!(handled > JOBS, "retries should add attempts");
 
-    let mut lines = read_lines(processes.path())?;
+    let mut lines = read_lines(&pool, processes.path()).await?;
     lines.sort_by_key(sort_key);
     let seqs: Vec<u64> = lines.iter().map(|line| sort_key(line).0).collect();
     assert!(

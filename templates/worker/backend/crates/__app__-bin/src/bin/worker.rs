@@ -132,7 +132,10 @@ fn init_telemetry(
     pool: &PgPool,
     trace: &JobTrace,
 ) -> Result<(AppWorkerRunner, &'static [&'static str]), Box<dyn Error>> {
-{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
+{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(
+        pool.clone(),
+        job_store(pool, trace),
+    )?);
     handler.enqueue_initial(jiff::Timestamp::now()).await?;
     let recurring = handler.recurring();
 {% if context.auth_enabled %}    let audit_recurring = handler.audit_recurring();

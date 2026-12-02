@@ -71,6 +71,18 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 
 `e2e/stack/session.spec.ts` covers the browser session against the real backend: a reload restores the session from the HttpOnly cookie, two tabs reloading together send one refresh, a reload with the API unreachable keeps the account, signing out in one tab signs out the other, Web Storage and IndexedDB never hold a token, a foreign origin gets no token by fetch, form post or forged `Origin`, and `/auth/session/*` answers with `Cache-Control: no-store` and `nosniff`. Baukit's fixture gate runs these specs in a disposable Compose project with no host ports.
 
+### Check the backend's traces against the models
+
+Global teardown checks the TLA+ traces the backend wrote during the run when `E2E_TRACE_DIR` is set. Start the API from the Compose `trace` profile, which builds it with `BAUKIT_TRACE_VALIDATION=1` and writes to `.traces/` in the product root, then point the specs at that directory:
+
+```sh
+BAUKIT_TRACE_USER="$(id -u):$(id -g)" docker compose --profile trace up -d --build --wait trace-api
+E2E_TRACE_DIR=../.traces BAUKIT_MODELS_DIR=path/to/baukit/models E2E_WEB_PORT=5183 \
+  corepack pnpm exec playwright test --config e2e/playwright.stack.config.ts
+```
+
+Teardown runs `docker compose run --rm trace-export` against `E2E_TRACE_COMPOSE_FILE` (default `../compose.yaml`), which writes the events PostgreSQL committed into the trace directory, then `baukit models trace --collect` (`BAUKIT_BIN` overrides the binary). When a trace breaks its model, the run fails and prints the rejected file, its first unmatched line and that line's action. Without `E2E_TRACE_DIR` the teardown does nothing.
+
 {% endif %}## Delete profile
 
 The Identity section links to `/?page=delete-profile`. The screen requires a second explicit

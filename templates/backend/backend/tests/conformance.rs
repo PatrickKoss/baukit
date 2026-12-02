@@ -584,7 +584,10 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
         ))?;
     assert_eq!(api.oneshot(request).await?.status(), StatusCode::CREATED);
 
-{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
+{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(
+        pool.clone(),
+        baukit_jobs::PostgresJobStore::new(pool.clone()),
+    )?);
     let _initial = handler.enqueue_initial(jiff::Timestamp::now()).await?;
 {% else %}    let handler = Arc::new(DemoJobHandler::new());
 {% endif %}    let job_types = handler.job_types();

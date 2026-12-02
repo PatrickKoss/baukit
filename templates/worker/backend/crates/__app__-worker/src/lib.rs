@@ -49,16 +49,18 @@ pub mod retention {
 {% endif %}    }
 
     impl RetentionJobHandler {
-        pub fn new(pool: PgPool) -> Result<Self, JobError> {
+        /// `store` completes the handler's own leases, so pass the runner's
+        /// store to keep those writes in the JobLease trace.
+        pub fn new(pool: PgPool, store: PostgresJobStore) -> Result<Self, JobError> {
 {% if context.auth_enabled %}            baukit_audit::describe_metrics();
 {% endif %}            Ok(Self {
-                store: PostgresJobStore::new(pool.clone()),
 {% if context.auth_enabled %}                audit: AuditMaintenanceJob::new(
                     PostgresAuditLog::new(pool.clone()),
-                    PostgresJobStore::new(pool.clone()),
+                    store.clone(),
                     RetentionPolicy::default(),
                 )?,
-{% endif %}                pool,
+{% endif %}                store,
+                pool,
                 recurring: RecurringJob::new(
                     PURGE_JOB_TYPE,
                     FixedUtcInterval::new(DAILY)
