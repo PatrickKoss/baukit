@@ -4,6 +4,7 @@
 
 ## [0.36.1] - 2026-12-02
 
+- Upgrade note for 0.36: `require-ingress-tls` refuses an Ingress whose host has no `spec.tls` entry. An overlay that enables the PostHog chart ingress must set `ingress.secretName` and a cert-manager issuer, or the HelmRelease stays unready. The PostHog README says so now.
 - The local overlay's Prometheus requests and limits 1536Mi of memory, with no CPU limit. At 768Mi with a 600m CPU limit it ran out of memory replaying its WAL after a restart, and each kill left more WAL for the next replay, so it restarted in a loop.
 - Upgrade note for 0.36: `verify-baukit-images` (KY-S9) refuses any new Pod whose image lacks an SLSA provenance v1 attestation. Running Pods keep running, but a node restart, a reschedule, a Helm hook or a release then fails. Attest every image your tenants run (`scripts/generate-provenance.py` from the backend template, then `cosign attest`) before you apply the policy.
 - CVE-2026-85393, a node-forge signature forgery that OSV widened on 2026-12-01, joins the image findings of `posthog/posthog:release-1.43.1`. The image bundles node-forge 1.4.0 or older, and no newer PostHog release exists.
