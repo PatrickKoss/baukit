@@ -79,7 +79,14 @@ statement that writes the row, taken while that statement holds the row lock, so
 get `seq` values in the order their writes committed. A refused write (`owned: false`) returns no row and
 holds no lock; it takes its `seq` from a second `nextval` after the statement, which is above every write
 it could have seen. `enqueue_in_transaction` takes its `seq` before the caller commits, but no claim sees
-the row before the commit, so the claim's `seq` is still higher. Enqueue sends the process's Lamport clock
+the row before the commit, so the claim's `seq` is still higher.
+
+A line for a write that changed a row goes into `baukit_trace_events (seq, process, line)` in the same
+transaction as the write, so it commits or rolls back with the row: a process killed after the commit
+still leaves the line, and a rolled back `enqueue_in_transaction` leaves none. A trace build creates the
+table on first use; no migration adds it, and a release build never writes it. Only refused writes go to
+the process's file. The compose `trace-export` service writes the table to `database.ndjson` in the
+trace directory, and the collector merges it with the files. Enqueue sends the process's Lamport clock
 in the job's `tracestate` (`baukit=lc:<n>`) and claim moves the worker's clock past it.
 `baukit models trace --collect` merges the files by `seq`, then `clock`, and splits by `job`. The
 paired test `postgres_trace_two_workers` runs two workers on separate stores and sinks and checks the
@@ -90,7 +97,7 @@ profile sets them with `[worker] worker_id`.
 
 ### Events
 
-The store emits each event once its statement has committed, from the row that statement returned
+The store writes each event inside the transaction of the statement it describes, from the row that statement returned
 (`RETURNING`), never from a second read that could see a later state. `owned` is the store's answer to
 the owned-lease predicate: a returned row is `true`, none is `false`. `node` is the worker id, or `api`
 for enqueue and cancellation requests.
@@ -102,10 +109,10 @@ row id; the split removes it before the schema check. `locked_by` is
 
 | Event | Model action | Emitted in (`rust/crates/baukit-jobs/src/`) | `args` | `state` |
 |---|---|---|---|---|
-| `Enqueue` | trace spec `IsEnqueue`: the row's insert, only as a part's first line | `store.rs` `enqueue` after commit, or `enqueue_in_transaction` before the caller commits, when the row was created | `job` | `attempt` (0), `status` (`pending`) |
-| `Claim` | `Claim(s)` | `store.rs` `claim_with_key_limit`, after commit, from the `TAKE_SQL` row `store/claim.rs` `claim_on` returned | `attempt`, `job`, `worker` | `attempt`, `lease_live` (`locked_until > now`), `locked_by`, `status` |
-| `Sweep` | `Sweep` | `store.rs` `claim_with_key_limit`, after commit and before `Claim`, once per row `RECLAIM_CANCELLED_SQL` or `FAIL_EXPIRED_FINAL_SQL` returned | `job` | `attempt`, `locked_by`, `status` (`cancelled` or `failed`) |
-| `Complete` | `Complete(s)` | `store.rs` `complete`, from the row `store/lease.rs` `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`succeeded`) when owned, else empty |
+| `Enqueue` | trace spec `IsEnqueue`: the row's insert, only as a part's first line | `store.rs` `enqueue`, or `enqueue_in_transaction` in the caller's transaction, when the row was created | `job` | `attempt` (0), `status` (`pending`) |
+| `Claim` | `Claim(s)` | `store.rs` `claim_with_key_limit`, in its transaction, from the `TAKE_SQL` row `store/claim.rs` `claim_on` returned | `attempt`, `job`, `worker` | `attempt`, `lease_live` (`locked_until > now`), `locked_by`, `status` |
+| `Sweep` | `Sweep` | `store.rs` `claim_with_key_limit`, in its transaction and before `Claim`, once per row `RECLAIM_CANCELLED_SQL` or `FAIL_EXPIRED_FINAL_SQL` returned | `job` | `attempt`, `locked_by`, `status` (`cancelled` or `failed`) |
+| `Complete` | `Complete(s)` | `store.rs` `complete` and `complete_lease_in_transaction`, from the row `store/lease.rs` `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`succeeded`) when owned, else empty |
 | `Fail` | `Fail(s, retry)` | `store.rs` `record_failure`, from its `RETURNING` row | `attempt`, `job`, `owned`, `retry`, `worker` | `attempt`, `locked_by`, `status` (`pending` or `failed`) when owned, else empty |
 | `Cancel` | `Cancel(s)` | `store.rs` `cancel`, from the row `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`cancelled`) when owned, else empty |
 | `RequestCancel` | `RequestCancel` | `store.rs` `request_cancellation`, once per row its update returned | `job` | `attempt`, `cancel_requested`, `locked_by`, `status` (`cancelled` for a pending row, `running` otherwise) |
@@ -119,10 +126,9 @@ model keeps `cancelReq` so a holder that saw the request can still log its refus
 
 Not emitted:
 
-- `complete_lease_in_transaction` and the two `request_cancellation_by_key*_in_transaction` methods run
-  in the caller's transaction, and the store cannot see whether it commits. A test that writes traces
-  must use the pool methods.
-- `heartbeat` (extends `locked_until`), `release` (deferral, which can lower `attempts`),
+- the two `request_cancellation_by_key*_in_transaction` methods. A test that writes traces must use
+  `request_cancellation`.
+- `heartbeat` (extends `locked_until`; `TraceSchema` has no heartbeat event), `release` (deferral, which can lower `attempts`),
   `requeue_failed`, `cleanup_terminal_jobs`, the deduplicating enqueues and the read-only
   `check_lease_held_in_transaction`. The model has no matching action, so a paired test must not call them.
 

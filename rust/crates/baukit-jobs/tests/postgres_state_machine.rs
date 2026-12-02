@@ -10,7 +10,8 @@
 //! attempt.
 //!
 //! With `--features trace-validation` and `BAUKIT_TRACE_DIR` set, each seed
-//! writes `JobLease/postgres_state_machine-<seed>.ndjson`; `models/trace-check.sh`
+//! writes `JobLease/postgres_state_machine-<seed>.ndjson`: its trace file
+//! merged with its rows of `baukit_trace_events`. `models/trace-check.sh`
 //! checks each job's events in it against the model.
 use std::{collections::BTreeMap, error::Error, path::PathBuf, time::Duration};
 
@@ -50,7 +51,7 @@ async fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), B
     for seed in 1..=SEEDS {
         let store = traced_store(&pool, seed)?;
         run(&pool, &store, seed).await?;
-        finish_trace(&store).await?;
+        finish_trace(&pool, &store).await?;
     }
     pool.close().await;
     drop(fixture);
@@ -132,17 +133,61 @@ fn traced_store(pool: &PgPool, _seed: u64) -> Result<PostgresJobStore, Box<dyn E
     Ok(PostgresJobStore::new(pool.clone()))
 }
 
+/// Merges the seed's rows of `baukit_trace_events` into its trace file by `seq`.
 #[cfg(feature = "trace-validation")]
-async fn finish_trace(store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
-    use baukit_trace::TraceSink as _;
-    if let Some(sink) = store.trace_sink() {
-        sink.finish().await?;
+async fn finish_trace(pool: &PgPool, store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
+    use baukit_trace::{TRACE_DIR_ENV, TraceSink as _};
+    let Some(sink) = store.trace_sink() else {
+        return Ok(());
+    };
+    sink.finish().await?;
+    let Some(process) = sink.process() else {
+        return Ok(());
+    };
+    let Some(dir) = std::env::var_os(TRACE_DIR_ENV).filter(|dir| !dir.is_empty()) else {
+        return Ok(());
+    };
+    let path = PathBuf::from(dir)
+        .join("JobLease")
+        .join(format!("{process}.ndjson"));
+    let mut lines: Vec<(u64, String)> = sqlx::query_as::<_, (i64, String)>(
+        "SELECT seq, line FROM baukit_trace_events WHERE process = $1",
+    )
+    .bind(&process)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(seq, line)| Ok::<_, std::num::TryFromIntError>((u64::try_from(seq)?, line)))
+    .collect::<Result<_, _>>()?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            for line in text.lines() {
+                let value: serde_json::Value = serde_json::from_str(line)?;
+                let seq = value
+                    .get("seq")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or("line without seq")?;
+                lines.push((seq, line.to_owned()));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        Err(error) => return Err(error.into()),
     }
+    lines.sort_by_key(|(seq, _)| *seq);
+    let merged: String = lines.into_iter().map(|(_, line)| line + "\n").collect();
+    std::fs::write(&path, merged)?;
     Ok(())
 }
 
 #[cfg(not(feature = "trace-validation"))]
-fn finish_trace(_store: &PostgresJobStore) -> std::future::Ready<Result<(), Box<dyn Error>>> {
+fn finish_trace(
+    _pool: &PgPool,
+    _store: &PostgresJobStore,
+) -> std::future::Ready<Result<(), Box<dyn Error>>> {
     std::future::ready(Ok(()))
 }
 
