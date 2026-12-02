@@ -173,7 +173,7 @@ fn unreachable_erasure(pool: sqlx::PgPool) -> Result<TestErasureApi, Box<dyn Err
                 max_attempts: 3,
             },
         )?,
-        product: Arc::new(PostgresProfileErasure),
+        product: Arc::new(PostgresProfileErasure::default()),
     })
 }
 {% else %}

@@ -201,7 +201,7 @@ async fn pending_erasure(
             "worker-erasure-subject",
             None,
             "worker-erasure-key-001",
-            &PostgresProfileErasure,
+            &PostgresProfileErasure::default(),
         )
         .await?;
     assert_eq!(operation.status, ErasureState::Pending);

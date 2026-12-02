@@ -130,11 +130,12 @@ impl Backend {
                 ..WorkerConfig::default()
             },
         )?;
+        let sync_trace = sync_trace("api")?;
 {% if context.worker %}        let items = PostgresItemRepository::new(pool.clone())
             .with_job_trace(job_trace("api")?)
-            .with_sync_trace(sync_trace("api")?);
+            .with_sync_trace(sync_trace.clone());
         let item_service = ItemService::new(Arc::new(items));
-{% else %}        let items = PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace("api")?);
+{% else %}        let items = PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace.clone());
         let item_service = ItemService::new(Arc::new(items));
 {% endif %}        let users = UserService::new(Arc::new(PostgresUserRepository::new(
             pool.clone(),
@@ -148,7 +149,7 @@ impl Backend {
             auth: auth.clone(),
             erasure: ErasureApi {
                 service: erasure_service,
-                product: Arc::new(PostgresProfileErasure),
+                product: Arc::new(PostgresProfileErasure::default().with_sync_trace(sync_trace)),
             },
             consent: ConsentService::new(
                 consent_store(pool.clone())?,

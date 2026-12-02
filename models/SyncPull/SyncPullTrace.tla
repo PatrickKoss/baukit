@@ -13,6 +13,7 @@ TraceSchema ==
     [WriteOne |-> [args |-> {"live", "row", "table"}, state |-> {"counter"}],
      WriteSameRev |-> [args |-> {"row1", "row2", "table1", "table2"}, state |-> {"counter"}],
      Purge |-> [args |-> {"row"}, state |-> {"horizon"}],
+     Erase |-> [args |-> {}, state |-> {"counter", "horizon"}],
      Begin |-> [args |-> {"isolation", "resync"}, state |-> {"hi"}],
      ReadTable |-> [args |-> {"limit", "rows", "table"}, state |-> {}],
      ReadRow |-> [args |-> {"row", "table"}, state |-> {"live", "rev"}],
@@ -69,6 +70,13 @@ IsPurge ==
     /\ Logged(logline.state, "horizon", horizon')
     /\ UNCHANGED <<iso, lim>>
 
+IsErase ==
+    /\ IsEvent("Erase")
+    /\ Erase
+    /\ Logged(logline.state, "counter", counter')
+    /\ Logged(logline.state, "horizon", horizon')
+    /\ UNCHANGED <<iso, lim>>
+
 \* resync is the guard's answer: the pull stays idle and starts over.
 IsBegin ==
     /\ IsEvent("Begin")
@@ -115,6 +123,7 @@ TraceNext ==
     \/ IsWriteOne
     \/ IsWriteSameRev
     \/ IsPurge
+    \/ IsErase
     \/ IsBegin
     \/ IsReadTable
     \/ IsReadRow

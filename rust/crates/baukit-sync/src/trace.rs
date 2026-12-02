@@ -181,6 +181,15 @@ impl SyncTrace {
         self.0.write(owner_id, revision, rows)
     }
 
+    /// The owner's account erasure deleted every row and raised its counter and
+    /// purge horizon to `revision`: `Erase`. Call it inside the erasure
+    /// transaction, after it locked the owner's `sync_revisions` row
+    /// `FOR UPDATE`, so the line falls between the pulls that lock waited for
+    /// and the pulls that wait for it.
+    pub fn erased(&self, owner_id: Uuid, revision: i64) -> impl Future<Output = ()> + Send {
+        self.0.erase(owner_id, revision)
+    }
+
     /// [`crate::purge::purge_tombstones`], logged as one `Purge` per removed
     /// tombstone after each batch commits, with the owner's horizon on its
     /// last line of the batch.
@@ -271,6 +280,14 @@ mod imp {
             _owner: Uuid,
             _revision: i64,
             _rows: &[TracedRow],
+        ) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
+
+        pub(crate) fn erase(
+            &self,
+            _owner: Uuid,
+            _revision: i64,
         ) -> impl Future<Output = ()> + Send {
             ready(())
         }
@@ -524,6 +541,17 @@ mod imp {
             }
         }
 
+        /// Owners this trace never wrote or read belong to another process
+        /// and are skipped.
+        pub(crate) async fn erase(&self, owner: Uuid, revision: i64) {
+            if !self.seen(owner) {
+                return;
+            }
+            if let Some((sink, ())) = self.numbered(owner, |_| Ok(())) {
+                lines::erase(sink, owner, revision).await;
+            }
+        }
+
         pub(crate) async fn horizons(
             &self,
             transaction: &mut Transaction<'_, Postgres>,
@@ -659,6 +687,12 @@ mod lines {
                 tracing::error!(%owner, rows = rows.len(), "SyncPull has no write of these rows");
             }
         }
+    }
+
+    pub(super) async fn erase<S: TraceSink + Sync>(sink: &S, owner: Uuid, revision: i64) {
+        trace_event!(sink, model: MODEL, node: "eraser", event: "Erase",
+            args: { owner: owner.to_string() },
+            state: { counter: revision, horizon: revision });
     }
 
     /// `rows` in revision order; the horizon goes on the last line.

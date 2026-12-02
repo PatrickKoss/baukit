@@ -29,6 +29,7 @@ API_URL=http://localhost:8080
 KEYCLOAK_URL=http://localhost:8081
 # One row a page, so every pull of the sync scenario crosses page boundaries.
 SYNC_PAGE=1
+ADMIN_PROXY_PORT=8099
 PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
@@ -159,12 +160,17 @@ refresh_cancel_api() {
 }
 
 # The API deletes identities through the proxy, which answers every user deletion with a bare 404:
-# the answer F-40's deleter took for success.
+# the answer F-40's deleter took for success. The Keycloak deleter accepts plain HTTP only on
+# loopback, so the proxy shares trace-net's network namespace with the API and listens on
+# localhost:$ADMIN_PROXY_PORT.
 delete_during_sync_api() {
   local prefix
   prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
   printf '    environment:\n'
-  printf '      %s__AUTH__IDENTITY_ADMIN_BASE_URL: http://trace-idp-delay:8080\n' "$prefix"
+  printf '      %s__AUTH__IDENTITY_ADMIN_BASE_URL: http://localhost:%s\n' "$prefix" "$ADMIN_PROXY_PORT"
+  # Both devices pull one row a page in a loop, past the default 60 a minute per identity.
+  printf '      %s__RATE_LIMIT__IDENTITY__REQUESTS_PER_PERIOD: "6000"\n      %s__RATE_LIMIT__IDENTITY__BURST: "500"\n' \
+    "$prefix" "$prefix"
   printf '    depends_on:\n      trace-idp-delay:\n        condition: service_started\n'
 }
 
@@ -174,10 +180,14 @@ idp_proxy() {
   printf '    user: "65532:65532"\n    volumes:\n      - %s/scripts/idp_delay_proxy.py:/proxy.py:ro\n' "$REPO"
   printf '    command: [python3, /proxy.py, --upstream, "http://keycloak:8080", %s]\n' "$1"
   printf '    depends_on:\n      keycloak:\n        condition: service_healthy\n'
+  [ -z "${2:-}" ] || printf '%s\n' "$2"
 }
 
 refresh_cancel_proxy() { idp_proxy "--hold, \"$REFRESH_CANCEL_IDP_HOLD\", --hold-count, \"1\""; }
-delete_during_sync_proxy() { idp_proxy '--hold, "0", --hold-count, "0", --bare-not-found-deletes'; }
+delete_during_sync_proxy() {
+  idp_proxy "--listen, \"127.0.0.1:$ADMIN_PROXY_PORT\", --hold, \"0\", --hold-count, \"0\", --bare-not-found-deletes" \
+    "$(printf '      trace-net:\n        condition: service_started\n    network_mode: service:trace-net\n')"
+}
 
 prepare() {
   rm -rf "$FIXTURE/baukit-rust" "$TRACES"
@@ -202,7 +212,7 @@ prepare() {
   } >"$OVERRIDE"
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
   compose up -d --wait trace-api trace-worker-1 trace-worker-2 >"$OUT/up.log" 2>&1 \
-    || { tail -20 "$OUT/up.log" >&2; exit 2; }
+    || { tail -20 "$OUT/up.log" >&2; compose logs --no-color trace-api >"$OUT/api.log" 2>&1; tail -20 "$OUT/api.log" >&2; exit 2; }
 }
 
 enqueue() {
@@ -247,12 +257,32 @@ scenario_worker_kill() {
   drain
 }
 
+api_ready() {
+  for _ in $(seq 1 60); do
+    curl -fsS "$API_URL/readyz" >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  echo "the API was not ready again within 60s" >&2
+  return 1
+}
+
+# A device pulls before and after the restart, one request at a time, so SyncPull spans it too.
 scenario_pg_restart() {
+  local first
+  rm -f "$OUT"/tablet.*
+  SYNC_TOKEN=$(sync_token) || return 1
+  first=$(sync_write POST /items '{"name":"before restart"}') || return 1
+  sync_write POST /items '{"name":"second before restart"}' >/dev/null || return 1
+  sync_pull tablet >/dev/null || return 1
   enqueue 2000
   wait_for_running ""
   compose restart postgres >/dev/null
   until sql "SELECT 1" >/dev/null 2>&1; do sleep 1; done
   drain
+  api_ready || return 1
+  sync_write PUT "/items/$first" '{"name":"renamed after restart"}' >/dev/null || return 1
+  sync_catch_up tablet || return 1
+  echo "tablet applied $(wc -l <"$OUT/tablet.changes") changes"
 }
 
 purge_state() { sql "SELECT status || ' attempt ' || attempts FROM job_outbox WHERE id = '$1'"; }
@@ -334,9 +364,8 @@ sync_catch_up() {
   return 1
 }
 
-# One device pulls page by page while its owner creates, renames and deletes items. SyncPull has
-# one client per owner, and collect splits traces by owner, so a second device of the same owner
-# would read as the one client moving its cursor backwards. Requests run one at a time:
+# One device pulls page by page while its owner creates, renames and deletes items. The two-device
+# case runs in delete-during-sync, where each device sends its own deviceId. Requests run one at a time:
 # SyncPull orders trace lines as the API writes them, and a write's line follows its commit, so
 # concurrent requests could log out of order.
 scenario_sync() {
@@ -354,6 +383,71 @@ scenario_sync() {
   sync_call DELETE "/items/$third" >/dev/null || return 1
   sync_catch_up phone || return 1
   echo "phone applied $(wc -l <"$OUT/phone.changes") changes"
+}
+
+# delete-during-sync holds the erase at a barrier between its EraseLock line and its product delete:
+# a statement trigger on `items` DELETE waits for an advisory lock this script holds. The spec keeps
+# creating items while the erase runs. The script lets the erase go once a create met it there:
+# either the create waits for the subject lock the erase holds (the fixed design), or it committed a
+# RequestGuarded line after the erase locked (F-42).
+ERASE_BARRIER_KEY=7311
+ERASE_BARRIER_POLLS=600
+BARRIER_LOCK="locktype = 'advisory' AND classid = 0 AND objid = $ERASE_BARRIER_KEY AND objsubid = 1"
+
+erase_barrier_hold() {
+  sql "CREATE FUNCTION trace_e2e_erase_barrier() RETURNS trigger LANGUAGE plpgsql AS \$\$
+       BEGIN PERFORM pg_advisory_xact_lock_shared($ERASE_BARRIER_KEY); RETURN NULL; END \$\$;
+       CREATE TRIGGER trace_e2e_erase_barrier BEFORE DELETE ON items
+       FOR EACH STATEMENT EXECUTE FUNCTION trace_e2e_erase_barrier()" >/dev/null
+  rm -f "$OUT/barrier.fifo"
+  mkfifo "$OUT/barrier.fifo"
+  compose exec -T postgres psql -U postgres -d "$APP" -q <"$OUT/barrier.fifo" >"$OUT/barrier.log" 2>&1 &
+  exec 7>"$OUT/barrier.fifo"
+  echo "SELECT pg_advisory_lock($ERASE_BARRIER_KEY);" >&7
+  until [ "$(sql "SELECT count(*) FROM pg_locks WHERE $BARRIER_LOCK AND granted")" = 1 ]; do sleep 0.2; done
+}
+
+barrier_polls() {
+  local polls=0
+  until [ "$(sql "$1")" -gt 0 ]; do
+    polls=$((polls + 1))
+    [ "$polls" -lt "$ERASE_BARRIER_POLLS" ] || return 1
+    sleep 0.2
+  done
+}
+
+# Runs beside Playwright and writes the release reason to $OUT/barrier.reason.
+erase_barrier_release() {
+  local seq reason='the erase never reached the barrier'
+  if barrier_polls "SELECT count(*) FROM pg_locks WHERE $BARRIER_LOCK AND NOT granted"; then
+    seq=$(sql "SELECT last_value FROM baukit_trace_seq")
+    reason='no request met the held erase'
+    if barrier_polls "SELECT (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                                AND NOT ($BARRIER_LOCK))
+                           + (SELECT count(*) FROM baukit_trace_events
+                                WHERE seq > $seq AND line LIKE '%\"RequestGuarded\"%')"; then
+      if [ "$(sql "SELECT count(*) FROM baukit_trace_events WHERE seq > $seq AND line LIKE '%\"RequestGuarded\"%'")" -gt 0 ]; then
+        reason='a create was admitted while the erase held the subject lock'
+      else
+        reason='a create waited for the subject lock the erase held'
+      fi
+    fi
+  fi
+  echo "SELECT pg_advisory_unlock($ERASE_BARRIER_KEY);" >&7
+  echo "$reason" >"$OUT/barrier.reason"
+}
+
+scenario_delete_during_sync() {
+  local status=0 releaser
+  erase_barrier_hold
+  erase_barrier_release &
+  releaser=$!
+  # The proxy answers the deletion with a bare 404, which the fixed deleter must not take for success.
+  E2E_ERASURE_STATE=failed playwright e2e/playwright.stack.config.ts --workers 1 e2e/stack/sync.spec.ts || status=$?
+  wait "$releaser"
+  exec 7>&-
+  echo "erase barrier: $(cat "$OUT/barrier.reason")"
+  return "$status"
 }
 
 collect() {
@@ -385,14 +479,23 @@ case $SCENARIO in
   pg-restart) scenario_pg_restart || scenario_status=$? ;;
   f05) scenario_f05 || scenario_status=$? ;;
   sync) scenario_sync || scenario_status=$? ;;
+  delete-during-sync) scenario_delete_during_sync || scenario_status=$? ;;
 esac
 echo "scenario_exit=$scenario_status"
 collect_status=0
 collect || collect_status=$?
 report "$collect_status"
-if [ "$SCENARIO" = sync ] && ! grep -q '^ok .*/SyncPull/' "$OUT/collect.log"; then
-  echo "collect accepted no SyncPull trace" >&2
-  exit 1
-fi
+case $SCENARIO in
+  sync) needed=SyncPull ;;
+  pg-restart) needed="JobLease SyncPull" ;;
+  delete-during-sync) needed="ErasureSaga SyncPull JobLease" ;;
+  *) needed= ;;
+esac
+for model in $needed; do
+  if ! grep -q "^ok .*/$model/" "$OUT/collect.log"; then
+    echo "collect accepted no $model trace" >&2
+    exit 1
+  fi
+done
 [ "$scenario_status" = 0 ] && [ "$collect_status" = 0 ] && exit 0
 exit 1

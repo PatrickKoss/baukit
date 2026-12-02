@@ -337,16 +337,16 @@ impl ItemRepository for PostgresItemRepository {
         trace
             .table_read(owner, ITEMS_TABLE, pull.limit, &traced)
             .await;
-        transaction
-            .commit()
-            .await
-            .map_err(RepositoryError::unavailable)?;
         let page = merge_pull_page(&window, vec![rows], pull.limit, |&(id, revision, ..)| {
             PullCursor::after_row(revision, id)
         });
         trace
             .page_served(owner, &window, &page.next, page.more)
             .await;
+        transaction
+            .commit()
+            .await
+            .map_err(RepositoryError::unavailable)?;
         Ok(ItemPullPage {
             changes: page
                 .rows
@@ -410,7 +410,18 @@ impl UserRepository for PostgresUserRepository {
     }
 }{% endif %}{% if context.auth_enabled %}
 
-pub struct PostgresProfileErasure;
+#[derive(Clone, Debug, Default)]
+pub struct PostgresProfileErasure {
+    sync_trace: SyncTrace,
+}
+
+impl PostgresProfileErasure {
+    #[must_use]
+    pub fn with_sync_trace(mut self, sync_trace: SyncTrace) -> Self {
+        self.sync_trace = sync_trace;
+        self
+    }
+}
 
 impl baukit_erasure::ProductErasure for PostgresProfileErasure {
     #[tracing::instrument(skip_all, err)]
@@ -425,11 +436,17 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
         .await
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
 {% endif %}        let owner = sync_owner_id(subject);
+        sqlx::query("SELECT 1 FROM sync_revisions WHERE owner_id = $1 FOR UPDATE")
+            .bind(owner)
+            .execute(&mut *connection)
+            .await?;
         sqlx::query("DELETE FROM items WHERE owner_id = $1")
             .bind(owner)
             .execute(&mut *connection)
             .await?;
-        retire_sync_cursors(&mut *connection, owner).await?;
+        if let Some(revision) = retire_sync_cursors(&mut *connection, owner).await? {
+            self.sync_trace.erased(owner, revision).await;
+        }
         baukit_auth::browser_session::erase_subject_browser_sessions(&mut *connection, subject)
             .await?;
         baukit_data_subject::consent::erase_consents(&mut *connection, subject).await?;
@@ -443,12 +460,13 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
 
 /// Keeps the erased owner's counter and raises its purge horizon past every revision it handed
 /// out, so a device still holding a cursor from before the erasure gets `resync_required`
-/// instead of pulling nothing after the account comes back.
+/// instead of pulling nothing after the account comes back. Returns that revision, `None` for an
+/// owner that never wrote.
 async fn retire_sync_cursors(
     connection: &mut sqlx::PgConnection,
     owner: Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
         "WITH retired AS ( \
              UPDATE sync_revisions SET last_revision = last_revision + 1 \
              WHERE owner_id = $1 RETURNING owner_id, last_revision \
@@ -456,10 +474,10 @@ async fn retire_sync_cursors(
          INSERT INTO sync_purge_horizons (owner_id, horizon_revision) \
          SELECT owner_id, last_revision FROM retired \
          ON CONFLICT (owner_id) DO UPDATE \
-         SET horizon_revision = EXCLUDED.horizon_revision, updated_at = now()",
+         SET horizon_revision = EXCLUDED.horizon_revision, updated_at = now() \
+         RETURNING horizon_revision",
     )
     .bind(owner)
-    .execute(connection)
+    .fetch_optional(connection)
     .await
-    .map(|_| ())
 }{% endif %}

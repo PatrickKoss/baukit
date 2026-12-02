@@ -121,7 +121,20 @@ Purge(r) ==
     /\ horizon' = IF srv[r].rev > horizon THEN srv[r].rev ELSE horizon
     /\ UNCHANGED counter /\ Unchanged_puller
 
-(* No writer or purge commits from here on. *)
+(* The account erasure deletes every row of the owner and retires its cursors:
+   one more revision, and the horizon raised to it, so every cursor a device
+   holds is stale. It locks sync_revisions FOR UPDATE before it changes
+   anything, so like a purge it waits for an open pull. *)
+Erase ==
+    /\ ~quiet
+    /\ pc = "idle"
+    /\ counter < MaxRev
+    /\ counter' = counter + 1
+    /\ srv' = [r \in Rows |-> Absent]
+    /\ horizon' = counter + 1
+    /\ Unchanged_puller
+
+(* No writer, purge or erasure commits from here on. *)
 Quiesce ==
     /\ ~quiet
     /\ quiet' = TRUE
@@ -236,6 +249,7 @@ Next ==
     \/ \E r1, r2 \in Rows : WriteSameRev(r1, r2)
     \/ \E r1, r2 \in Rows : WriteCross(r1, r2)
     \/ \E r \in Rows : Purge(r)
+    \/ Erase
     \/ Begin
     \/ \E t \in Tables : ReadTable(t)
     \/ Finish

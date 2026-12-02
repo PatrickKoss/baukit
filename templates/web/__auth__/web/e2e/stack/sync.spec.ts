@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { isBoolean, isNonNegativeSafeInteger, isRecord, isString } from '@baukit/type-guards';
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 import { apiUrl, recordIssuedTokens, signInNewUser } from './session';
 
@@ -10,6 +10,18 @@ const PAGE_SIZE = '1';
 const MAX_PAGES = 50;
 const UNAUTHORIZED = 401;
 const ERASURE_POLLS = 60;
+/** A pull caught up with an account keeps pulling until the erase refuses it. */
+const REFUSAL_DEADLINE_MS = 60_000;
+const TEST_MARGIN_MS = 30_000;
+/** Pause between repeated requests while the erase runs. */
+const PACE_MS = 100;
+const CREATED = 201;
+const CONFLICT = 409;
+/**
+ * The state the erasure ends in. A stack whose IdP never confirms the deletion, such as one whose
+ * admin URL answers a bare 404, sets `E2E_ERASURE_STATE=failed`.
+ */
+const expectedErasureState = process.env['E2E_ERASURE_STATE'] ?? 'completed';
 
 interface Change {
   readonly id: string;
@@ -39,6 +51,12 @@ function isChange(value: unknown): value is Change {
     isBoolean(value['deleted']) &&
     (value['name'] === undefined || isString(value['name']))
   );
+}
+
+/** The error code of an API error envelope, `undefined` for any other body. */
+function resyncCode(body: unknown): string | undefined {
+  if (!isRecord(body) || !isRecord(body.error)) return undefined;
+  return isString(body.error.code) ? body.error.code : undefined;
 }
 
 function isPullPage(value: unknown): value is PullPage {
@@ -79,6 +97,12 @@ async function tryPullPage(request: APIRequestContext, token: string, device: De
   }
   const response = await request.get(`${apiUrl}/sync/items?${query.toString()}`, { headers: bearer(token) });
   if (response.status() === UNAUTHORIZED) return undefined;
+  if (response.status() === CONFLICT) {
+    expect(resyncCode(await response.json())).toBe('resync_required');
+    device.cursor = undefined;
+    device.items.clear();
+    return true;
+  }
   expect(response.status()).toBe(200);
   const page: unknown = await response.json();
   if (!isPullPage(page)) {
@@ -98,12 +122,27 @@ async function pullPage(request: APIRequestContext, token: string, device: Devic
   return more;
 }
 
-/** Pulls until the API refuses the erased account; returns how many pages it got. */
-async function pullUntilRefused(request: APIRequestContext, token: string, device: Device): Promise<number> {
-  for (let pages = 0; pages < MAX_PAGES; pages += 1) {
-    if ((await tryPullPage(request, token, device)) === undefined) return pages;
+/**
+ * Repeats `step` until the API refuses the erased account, `PACE_MS` apart so a slow erase does not
+ * flood the trace; returns how many steps it served.
+ */
+async function untilRefused(page: Page, name: string, step: () => Promise<boolean>): Promise<number> {
+  const deadline = Date.now() + REFUSAL_DEADLINE_MS;
+  let served = 0;
+  while (Date.now() < deadline) {
+    if (!(await step())) return served;
+    served += 1;
+    await page.waitForTimeout(PACE_MS);
   }
-  throw new Error(`device ${device.id} was still served after ${String(MAX_PAGES)} pages`);
+  throw new Error(`${name} was still served ${String(REFUSAL_DEADLINE_MS)} ms after the erase started`);
+}
+
+/** Creates an item: `true` when the API stored it, `false` once it refuses the account. */
+async function tryCreate(request: APIRequestContext, token: string, name: string): Promise<boolean> {
+  const response = await request.post(`${apiUrl}/items`, { headers: bearer(token), data: { name } });
+  if (response.status() === UNAUTHORIZED) return false;
+  expect(response.status()).toBe(CREATED);
+  return true;
 }
 
 async function catchUp(request: APIRequestContext, token: string, device: Device): Promise<void> {
@@ -146,9 +185,11 @@ async function erasureState(request: APIRequestContext, token: string, location:
   return body['status'];
 }
 
-// The devices pull while the account is erased: each pull lands before the erase commits or is
-// refused after it. Nobody writes items in this phase.
+// The devices pull and the phone keeps creating items while the account is erased. Each request
+// lands before the erase commits or is refused after it. A create runs under the subject lock, so
+// it either commits before the erase deletes the rows or waits and is refused.
 test('erasing the account while two devices pull stops both devices', async ({ context, page }) => {
+  test.setTimeout(REFUSAL_DEADLINE_MS + TEST_MARGIN_MS);
   const issuedTokens = recordIssuedTokens(context);
   await signInNewUser(page);
   const token = (await issuedTokens()).at(-1);
@@ -163,8 +204,9 @@ test('erasing the account while two devices pull stops both devices', async ({ c
   });
   const [erased] = await Promise.all([
     erase,
-    pullUntilRefused(page.request, token, phone),
-    pullUntilRefused(page.request, token, laptop),
+    untilRefused(page, 'phone pulls', async () => (await tryPullPage(page.request, token, phone)) !== undefined),
+    untilRefused(page, 'laptop pulls', async () => (await tryPullPage(page.request, token, laptop)) !== undefined),
+    untilRefused(page, 'phone creates', async () => tryCreate(page.request, token, `during erase ${randomUUID()}`)),
   ]);
   expect([200, 202]).toContain(erased.status());
   const body: unknown = await erased.json();
@@ -175,7 +217,7 @@ test('erasing the account while two devices pull stops both devices', async ({ c
     await page.waitForTimeout(500);
     state = await erasureState(page.request, token, location);
   }
-  expect(state).toBe('completed');
+  expect(state).toBe(expectedErasureState);
   expect(await tryPullPage(page.request, token, phone)).toBeUndefined();
   expect(await tryPullPage(page.request, token, laptop)).toBeUndefined();
 });

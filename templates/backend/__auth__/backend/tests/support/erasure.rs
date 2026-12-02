@@ -48,6 +48,6 @@ pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
                 max_attempts: 3,
             },
         )?,
-        product: Arc::new(PostgresProfileErasure),
+        product: Arc::new(PostgresProfileErasure::default()),
     })
 }
