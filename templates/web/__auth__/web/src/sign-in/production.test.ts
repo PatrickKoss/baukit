@@ -37,6 +37,8 @@ const sdk = vi.hoisted(() => ({
 {% endif %}
 {% if context.auth_workos %}import { LoginRequiredError } from '@workos-inc/authkit-js';
 {% endif %}
+import { setRuntimeConfig } from '../runtime-config';
+import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
 import { createProductionSignIn } from './production';
 
 function unsignedJwt(payload: unknown): string {
@@ -48,12 +50,12 @@ beforeEach(() => {
   sdk.constructed.length = 0;
   vi.clearAllMocks();
   vi.stubGlobal('window', { location: { origin: 'https://app.example.test' } });
-  vi.stubEnv('{{ "VITE_CLERK_PUBLISHABLE_KEY" if context.auth_clerk else "VITE_WORKOS_CLIENT_ID" }}', 'public-provider-id');
+  setRuntimeConfig({ ...TEST_RUNTIME_CONFIG, {{ "clerkPublishableKey" if context.auth_clerk else "workosClientId" }}: 'public-provider-id' });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
+  setRuntimeConfig(TEST_RUNTIME_CONFIG);
 });
 
 describe('{{ "Clerk" if context.auth_clerk else "WorkOS" }} production sign-in adapter', () => {

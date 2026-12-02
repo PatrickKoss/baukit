@@ -27,6 +27,9 @@ const LOCAL_TRANSITIVE_PACKAGES: [&str; 2] = ["@baukit/type-guards", "@baukit/te
 
 /// Client error reporting for each generated client.
 const WEB_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-web";
+
+/// Guards the web app parses `/runtime-config.json` with.
+const WEB_TYPE_GUARDS_PACKAGE: &str = "@baukit/type-guards";
 const MOBILE_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-native";
 
 /// Lint presets every generated web and mobile client extends.
@@ -62,7 +65,7 @@ impl BaukitPackages {
         let (mobile, web, pwa) = (components.mobile(), components.web(), components.pwa());
         let auth_enabled = options.auth.is_some();
         let mut web_packages = typescript_packages(false, false, web && auth_enabled);
-        web_packages.push(WEB_TELEMETRY_PACKAGE);
+        web_packages.extend([WEB_TELEMETRY_PACKAGE, WEB_TYPE_GUARDS_PACKAGE]);
         if pwa && web {
             web_packages.push("@baukit/pwa-web");
         }

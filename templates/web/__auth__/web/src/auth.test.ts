@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildAuthorizationUrl } from '@baukit/auth-web';
 
+import type { RuntimeConfig } from './runtime-config';
+import { TEST_RUNTIME_CONFIG } from './test-runtime-config';
+
 const oidc = vi.hoisted(() => {
   const unsubscribe = vi.fn();
   return {
@@ -43,8 +46,11 @@ vi.mock('@baukit/auth-web', async (importOriginal) => ({
   {{ "ClerkWebClient" if context.auth_clerk else "WorkOsWebClient" }}: fakeClient(),
 }));
 {% endif %}
-async function loadAuthClient(): Promise<typeof import('./auth').authClient> {
+async function loadAuthClient(
+  config: Partial<RuntimeConfig> = {},
+): Promise<typeof import('./auth').authClient> {
   vi.resetModules();
+  (await import('./runtime-config')).setRuntimeConfig({ ...TEST_RUNTIME_CONFIG, ...config });
   return (await import('./auth')).authClient;
 }
 
@@ -101,9 +107,7 @@ describe('authClient in the browser', () => {
     vi.stubGlobal('window', { location: { origin: 'https://app.example.test' } });
   });
 
-{% if context.auth_oidc %}  it('builds one OIDC client from the local development defaults', async () => {
-    vi.stubEnv('VITE_OIDC_ISSUER', undefined);
-    vi.stubEnv('VITE_OIDC_CLIENT_ID', undefined);
+{% if context.auth_oidc %}  it('builds one OIDC client from the local development config', async () => {
     const authClient = await loadAuthClient();
 
     expect(authClient.hasSession()).toBe(true);
@@ -121,15 +125,16 @@ describe('authClient in the browser', () => {
     });
   });
 
-  it('uses the configured issuer and client ID', async () => {
-    vi.stubEnv('VITE_OIDC_ISSUER', 'https://login.example.test/realms/product');
-    vi.stubEnv('VITE_OIDC_CLIENT_ID', 'product-web');
-    vi.stubEnv('VITE_OIDC_AUDIENCE', 'https://api.example.test');
-    vi.stubEnv('VITE_OIDC_RESOURCE', 'https://api.example.test');
-    vi.stubEnv('VITE_OIDC_SCOPES', 'openid api/read');
-    vi.stubEnv('VITE_OIDC_OFFLINE_ACCESS', 'false');
-    vi.stubEnv('VITE_API_URL', 'https://api.example.test');
-    const authClient = await loadAuthClient();
+  it('uses the issuer, client ID and scopes from the runtime config', async () => {
+    const authClient = await loadAuthClient({
+      oidcIssuer: 'https://login.example.test/realms/product',
+      oidcClientId: 'product-web',
+      oidcAudience: 'https://api.example.test',
+      oidcResource: 'https://api.example.test',
+      oidcScopes: 'openid api/read',
+      oidcOfflineAccess: false,
+      apiUrl: 'https://api.example.test',
+    });
 
     authClient.hasSession();
 
@@ -166,8 +171,7 @@ describe('authClient in the browser', () => {
 
   it('uses the configured provider SDK once in production builds', async () => {
     vi.stubEnv('MODE', 'production');
-    vi.stubEnv('{{ "VITE_CLERK_PUBLISHABLE_KEY" if context.auth_clerk else "VITE_WORKOS_CLIENT_ID" }}', 'public-provider-id');
-    const auth = await loadAuthClient();
+    const auth = await loadAuthClient({ {{ "clerkPublishableKey" if context.auth_clerk else "workosClientId" }}: 'public-provider-id' });
     auth.hasSession();
     auth.hasSession();
     expect(auth.providerLabel).toBe('{{ "Clerk" if context.auth_clerk else "WorkOS" }}');

@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    setupFiles: ['src/test-setup.ts'],
     include: ['src/**/*.test.{ts,tsx}', 'csp/**/*.test.ts'{% if context.auth_enabled and (context.auth_oidc or context.backend) %}, 'e2e/stack/*.test.ts'{% endif %}],
 {% if context.auth_enabled and not context.auth_oidc %}    // Inlined so adapter tests can mock the provider SDK the package imports.
     server: { deps: { inline: ['@baukit/auth-web'] } },
@@ -16,6 +17,7 @@ export default defineConfig({
       // reward jsdom render assertions that prove less than the qa specs do.
       exclude: [
         'src/main.tsx',
+        'src/bootstrap.tsx',
         'src/App.tsx',
         'src/route-state-view.tsx',
         'src/**/*.test.{ts,tsx}',

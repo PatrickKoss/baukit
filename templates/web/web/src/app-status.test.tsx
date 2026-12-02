@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApiAvailabilityStore } from './api-availability';
 import { unavailableMessage } from './api-status';
-import { ApiUnavailableBanner, AppErrorBoundary } from './app-status';
+import { ApiUnavailableBanner, AppErrorBoundary, RuntimeConfigFailure } from './app-status';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
 import { createAppQueryClient } from './query-client';
@@ -77,6 +77,19 @@ describe('app error boundary', () => {
     expect(captureError).toHaveBeenCalledTimes(1);
     await expectNoHighImpactViolations(result.container);
     vi.restoreAllMocks();
+  });
+});
+
+describe('runtime config failure', () => {
+  it('explains the missing configuration in an accessible alert', async () => {
+    const result = render(<RuntimeConfigFailure />);
+
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
+      'The app could not load its configuration',
+    );
+    expect(screen.getByRole('alert').textContent).toContain('the server is misconfigured');
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
+    await expectNoHighImpactViolations(result.container);
   });
 });
 
