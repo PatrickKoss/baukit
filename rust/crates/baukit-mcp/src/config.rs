@@ -28,6 +28,11 @@ pub struct McpConfig {
     pub allowed_origins: Vec<String>,
     pub max_request_body_bytes: usize,
     pub requests_per_minute: u64,
+    /// Requests per minute for one resolved product user, counted after the
+    /// [`AuthenticationPolicy`](crate::AuthenticationPolicy) maps the verified identity.
+    /// Bounds a user reached through several identities, API tokens or OAuth clients.
+    /// `None` (the default) applies only the per-identity `requests_per_minute` bucket.
+    pub user_requests_per_minute: Option<u64>,
 }
 
 impl Default for McpConfig {
@@ -45,6 +50,7 @@ impl Default for McpConfig {
             allowed_origins: Vec::new(),
             max_request_body_bytes: DEFAULT_BODY_LIMIT,
             requests_per_minute: 60,
+            user_requests_per_minute: None,
         }
     }
 }
@@ -58,7 +64,8 @@ impl McpConfig {
     /// allowed origin that is not HTTPS (or loopback HTTP) without credentials, query or
     /// fragment, a resource path other than `/mcp`, an invalid JWKS URL, an empty or
     /// non-exact allowed host, an origin with a path, or a zero body limit.
-    /// [`McpConfigError::Quota`] when `requests_per_minute` is not a valid quota.
+    /// [`McpConfigError::Quota`] when `requests_per_minute` or `user_requests_per_minute` is not
+    /// a valid quota.
     pub fn validate(&self) -> Result<(), McpConfigError> {
         let resource = endpoint(&self.resource_url)?;
         if resource.path() != "/mcp" {
@@ -109,11 +116,16 @@ impl McpConfig {
             ));
         }
         self.quota()?;
+        self.user_quota()?;
         Ok(())
     }
 
     pub(crate) fn quota(&self) -> Result<Quota, QuotaError> {
-        Quota::new(self.requests_per_minute, Duration::from_secs(60), 0)
+        per_minute(self.requests_per_minute)
+    }
+
+    pub(crate) fn user_quota(&self) -> Result<Option<Quota>, QuotaError> {
+        self.user_requests_per_minute.map(per_minute).transpose()
     }
 
     pub(crate) fn metadata_url(&self) -> Result<String, McpConfigError> {
@@ -131,6 +143,10 @@ impl McpConfig {
             scopes_supported: scopes,
         }
     }
+}
+
+fn per_minute(requests: u64) -> Result<Quota, QuotaError> {
+    Quota::new(requests, Duration::from_secs(60), 0)
 }
 
 pub(crate) fn endpoint(value: &str) -> Result<Url, McpConfigError> {
@@ -194,6 +210,30 @@ mod tests {
         let restored: McpConfig = serde_json::from_value(value).expect("deserialize");
         assert_eq!(restored.resource_url, config.resource_url);
         assert_eq!(restored.requests_per_minute, config.requests_per_minute);
+        assert_eq!(restored.user_requests_per_minute, None);
+
+        config.user_requests_per_minute = Some(30);
+        let value = serde_json::to_value(&config).expect("serialize");
+        assert_eq!(value["user_requests_per_minute"], 30);
+        let restored: McpConfig = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(restored.user_requests_per_minute, Some(30));
+    }
+
+    #[test]
+    fn user_quota_is_optional_and_validated() {
+        let config = valid();
+        assert!(config.user_quota().expect("valid").is_none());
+        let limited = McpConfig {
+            user_requests_per_minute: Some(5),
+            ..config.clone()
+        };
+        assert!(limited.validate().is_ok());
+        assert!(limited.user_quota().expect("valid").is_some());
+        let zero = McpConfig {
+            user_requests_per_minute: Some(0),
+            ..config
+        };
+        assert!(matches!(zero.validate(), Err(McpConfigError::Quota(_))));
     }
 
     #[test]

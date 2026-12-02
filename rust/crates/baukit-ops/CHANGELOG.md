@@ -9,6 +9,8 @@ All notable changes to `baukit-ops` are documented here.
 - `OpsRouter::with_exemplars` serves `/metrics` as OpenMetrics with `trace_id` exemplars on the duration histogram buckets when the scraper sends `Accept: application/openmetrics-text`. Other scrapers still get the Prometheus text format.
 - The `jobs_admin` bearer check moved to a shared private module; its behaviour is unchanged.
 
+## [0.36.1] - 2026-12-02
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.

@@ -1,6 +1,6 @@
 {
   "name": "@baukit/eslint-config",
-  "version": "0.36.0",
+  "version": "0.36.1",
   "description": "Shared ESLint flat configs for Baukit packages and the products built on them.",
   "license": "MIT",
   "author": "Patrick Koss",

@@ -6,6 +6,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 - The runner's per-job future holds the handler future once. It awaited the attempt in two match arms, so a debug build carried two copies (a 64 KiB handler future grew to 135 KiB, now 67 KiB) and could overflow a 2 MiB test thread.
 
+## [0.36.1] - 2026-12-02
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.

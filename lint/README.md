@@ -40,7 +40,7 @@ The Rust rules skip tests the same way: `tests/`, `benches/`, `examples/`, `test
 | `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err)]` (`skip_all` alone when the return type has no `Result`); axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span |
 | `ob-service-span` | OB-L3 | the same for a `pub` method of an inherent impl and every method of a trait impl in a service path; the attribute may not set `name =`, so the span carries the method name |
 | `ob-spawn-span` | OB-L4 | `tokio::spawn`, `tokio::task::spawn`, `task::spawn`, `spawn` imported from tokio, and `x.spawn(f)` / `x.spawn_local(f)` (`JoinSet`, `Handle`) whose argument does not end in `.instrument(..)` or `.in_current_span()`; closures (`std::thread`) are not futures and pass |
-| `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()`, outside `baukit-*` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
+| `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()` and neither awaits an event source nor ends with a result, outside `baukit-*`, `*-load`, `load`, `xtask`, `tools`, `test-support` and `*-cli` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
 | `ob-metric-label` | OB-L6 | a `counter!`, `gauge!` or `histogram!` label value that is not a string literal, a SCREAMING_CASE constant, or a call ending in `.as_str()` or `.as_label()` |
 | `ob-log-secret-field` | OB-L7 | a field name in a tracing event or span macro that contains `email`, `token`, `password`, `authorization`, `cookie` or `secret` (any case, so `access_token` and `client_secret` too): `name = v`, `a.name = v`, `%name`, `?name` and the bare `name` shorthand |
 | `ob-raw-fetch` | OB-L8 | a call to the global `fetch`, and `globalThis.fetch`, `window.fetch` or `self.fetch` read as a value, in TypeScript; a function that takes `fetch` as a parameter may call it |
@@ -89,6 +89,34 @@ generated product it is `backend/crates/<app>-postgres`. Service paths (OB-L3) a
 `services`, a file named `services.rs`, and the sources of a crate whose directory ends in
 `-services`: `baukit-suite/src/services` in baukit and `backend/crates/<app>-services` in a product.
 Name new modules after these conventions so the rules see them.
+
+OB-L5 is for periodic work, which stops without anyone noticing. Two kinds of loop that sleep are
+not that.
+
+An actor or a session waits on an event source as well as a timer: a task per game that selects
+over its command channel and a game tick, or a websocket session with a ping tick. It ends when its
+input ends, and a heartbeat per actor would give the metric one series per instance. The rule
+exempts a loop that awaits a method named `recv` or containing it (`try_recv`, `recv_many`,
+`recv_async`, `recv_timeout`), `.next()`, `.accept()`, `.read(..)`, `.notified()` or
+`.join_next()`, either with `.await` or as a `select!` branch (`x = rx.recv() =>`). `.changed()` on
+a watch counts too, unless the loop also waits on a watch named `shutdown`, `stop` or `cancel`, which
+is a stop signal like `cancelled()`.
+
+A bounded wait ends on its own: a poll inside `timeout(..)` or `timeout_at(..)`, a retry loop that
+breaks or returns with a result (`break conn`, `return Ok(body)`, `let x = loop { .. }`), and a
+`while` whose condition names a deadline, `Instant::now`, `elapsed`, an attempt or retry counter, or
+awaits a state check. A bare `break` or `return`, `return Err(..)` and a return under an `if` that
+tests cancellation or shutdown are stop paths, so a loop that only exits through them still fails,
+as does a `select!` over two ticks or over a tick and a shutdown token.
+
+ast-grep cannot see types, so these are text checks on the loop. A method of one of those names on
+something that is not a channel or stream exempts the loop, and so does an event await or a
+returned value inside a closure in the loop. A call with nested parentheses in its arguments is not
+recognized as an event and stays flagged.
+
+Load-test crates (`*-load`, `load`), `xtask`, `tools` and `*-cli` crates pace requests or poll with
+sleeps by design and are not service code, so the rule skips them like tests, examples and
+`test-support`. `baukit check` already skips `vendor/` for every rule.
 
 A label value that is not a literal or an enum, such as a route template, a configured destination
 or a build version, goes through `baukit_telemetry::MetricLabel`. `MetricLabel::fixed` takes a
@@ -196,6 +224,10 @@ type-ignore = 0
 nosec = 0
 shellcheck-disable = 0
 nolint = 0
+
+# Top-level deploy/values.yaml keys that feed another chart, not baukit-app.
+[policy]
+sibling-values = ["suite"]
 ```
 
 Each key and the reason its form needs:

@@ -16,6 +16,17 @@ pub struct CheckConfig {
     #[serde(default)]
     pub suppressions: SuppressionsConfig,
     pub observability: Option<ObservabilityConfig>,
+    #[serde(default)]
+    pub policy: PolicyConfig,
+}
+
+/// How `baukit policy check` reads `deploy/values.yaml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PolicyConfig {
+    /// Top-level `deploy/values.yaml` keys that hold values for another chart, not baukit-app.
+    #[serde(default)]
+    pub sibling_values: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -159,6 +170,18 @@ mod tests {
             .err()
             .context("expected an error")?;
         assert!(error.to_string().contains("only be lowered"));
+        Ok(())
+    }
+
+    #[test]
+    fn policy_sibling_values_parse() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(
+            root.path().join(CONFIG_FILE),
+            "[policy]\nsibling-values = [\"suite\"]\n",
+        )?;
+        let config = CheckConfig::load(root.path())?;
+        assert_eq!(config.policy.sibling_values, ["suite"]);
         Ok(())
     }
 

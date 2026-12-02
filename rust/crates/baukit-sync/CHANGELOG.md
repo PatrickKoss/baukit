@@ -8,6 +8,8 @@ All notable changes to `baukit-sync` are documented here.
 
 - Breaking: `open_pull_window` takes a fourth argument, the client's `horizonRevision`, and `PullWindow` has a `horizon` field. A rebuild from cursor zero used to stop at its second page whenever that page ended below the purge horizon: the guard answered `resync_required`, the client restarted at zero, and an owner with more than one page of rows older than the horizon never finished. A page below the horizon now returns `window.pass_horizon(&page.next)`, and `open_pull_window` accepts a cursor below the horizon while the value sent back still equals the owner's horizon. A purge during the pass still forces a restart. Add `horizon::check_pass_cursor`, `horizon::page_pass_horizon` and `PASS_HORIZON_FIELD`; `fixtures/sync/pull-pass-v1.json` holds the vectors `@baukit/sync-client` shares.
 
+## [0.36.1] - 2026-12-02
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard.

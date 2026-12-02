@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-02
+
 ## [0.36.0] - 2026-12-01
 
 - A process with `replicas: 0` renders with any `strategy.maxUnavailable`; the guard that refuses one taking every pod down only applies when the process has pods.
