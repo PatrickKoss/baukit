@@ -443,8 +443,7 @@ async fn run_receipt_purge(pool: sqlx::PgPool) -> Result<(), Box<dyn Error>> {
     let initial = handler.enqueue_initial(now).await?;
     assert!(initial.created);
     assert_eq!(initial.job.idempotency_key, Some(slot.identifier()));
-    let replica =
-        RetentionJobHandler::new(pool.clone(), PostgresJobStore::new(pool.clone()))?;
+    let replica = RetentionJobHandler::new(pool.clone(), PostgresJobStore::new(pool.clone()))?;
     let duplicate = replica.enqueue_initial(now).await?;
     assert!(!duplicate.created);
     assert_eq!(duplicate.job.id, initial.job.id);
