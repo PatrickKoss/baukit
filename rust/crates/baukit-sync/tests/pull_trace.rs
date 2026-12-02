@@ -4,7 +4,7 @@
 //!
 //! The machine takes only the steps `models/SyncPull` has: one-row writes,
 //! two live rows stamped with one revision, tombstone purges, and pulls with a
-//! page size of 1 at READ COMMITTED or REPEATABLE READ, with a writer that may
+//! page size of 1, 3 or 50 at READ COMMITTED or REPEATABLE READ, with a writer that may
 //! commit between the two table reads. It assembles the pull the way the crate
 //! README describes (`open_pull_window`, one windowed query per table,
 //! `merge_pull_page`) and logs each committed step. With `BAUKIT_TRACE_DIR`
@@ -13,7 +13,8 @@
 //!
 //! Every step goes through `baukit_sync::trace::SyncTrace`, which writes the
 //! lines and numbers rows in id order. One run uses small sequential ids, the
-//! other UUIDv7 ids as products create them. Table `notes` is the model's
+//! other UUIDv7 ids as products create them. Two more runs page 3 and 50 rows
+//! per table query, as `pull_trace_page3` and `pull_trace_page50`. Table `notes` is the model's
 //! table 1, `tags` table 2.
 use std::{
     collections::BTreeMap,
@@ -39,6 +40,8 @@ type TestError = Box<dyn Error + Send + Sync>;
 
 const TABLES: [&str; 2] = ["notes", "tags"];
 const PAGE: NonZeroUsize = NonZeroUsize::MIN;
+const PAGE_3: NonZeroUsize = NonZeroUsize::new(3).expect("three is not zero");
+const PAGE_50: NonZeroUsize = NonZeroUsize::new(50).expect("fifty is not zero");
 const PURGE_LIMIT: NonZeroU32 = NonZeroU32::new(50).expect("fifty is not zero");
 const SEEDS: u64 = 8;
 const STEPS: usize = 40;
@@ -76,7 +79,19 @@ struct Row {
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn sync_pull_trace_replica_matches_reference() -> Result<(), TestError> {
-    run_seeds("pull_trace", Ids::Sequential).await
+    run_seeds("pull_trace", Ids::Sequential, PAGE).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn sync_pull_trace_pages_of_three_match_the_model() -> Result<(), TestError> {
+    run_seeds("pull_trace_page3", Ids::Sequential, PAGE_3).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn sync_pull_trace_pages_of_fifty_match_the_model() -> Result<(), TestError> {
+    run_seeds("pull_trace_page50", Ids::Sequential, PAGE_50).await
 }
 
 /// The same machine with UUIDv7 row ids: the trace numbers rows the way it
@@ -84,14 +99,17 @@ async fn sync_pull_trace_replica_matches_reference() -> Result<(), TestError> {
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn sync_pull_v7_ids_trace_matches_the_model() -> Result<(), TestError> {
-    run_seeds("pull_v7", Ids::V7).await
+    run_seeds("pull_v7", Ids::V7, PAGE).await
 }
 
-async fn run_seeds(name: &str, ids: Ids) -> Result<(), TestError> {
+async fn run_seeds(name: &str, ids: Ids, page: NonZeroUsize) -> Result<(), TestError> {
     let (_fixture, pool) = fixture().await?;
     for seed in 1..=SEEDS {
         let trace = SyncTrace::from_sink(SelectedTraceSink::from_env(TraceRun::new(name, seed)?));
-        Machine::new(&pool, seed, &trace, ids).await?.run().await?;
+        Machine::new(&pool, seed, &trace, ids, page)
+            .await?
+            .run()
+            .await?;
         trace.finish().await?;
     }
     Ok(())
@@ -109,6 +127,7 @@ struct Machine<'a> {
     pool: &'a PgPool,
     trace: &'a SyncTrace,
     id_kind: Ids,
+    page: NonZeroUsize,
     random: Random,
     owner: Uuid,
     ids: Vec<(usize, Uuid)>,
@@ -134,11 +153,13 @@ impl<'a> Machine<'a> {
         seed: u64,
         trace: &'a SyncTrace,
         id_kind: Ids,
+        page: NonZeroUsize,
     ) -> Result<Self, TestError> {
         Ok(Self {
             pool,
             trace,
             id_kind,
+            page,
             random: Random(seed),
             owner: create_owner(pool).await?,
             ids: Vec::new(),
@@ -310,20 +331,25 @@ impl<'a> Machine<'a> {
             {
                 self.write(writes).await?;
             }
-            let rows = read_table(&mut transaction, self.owner, table, &window).await?;
-            let first = rows.first().map(|row| {
-                let traced = TracedRow {
-                    table: index,
-                    id: row.id,
-                    live: !row.deleted,
-                };
-                (traced, row.revision)
-            });
-            self.trace.table_read(self.owner, index, first).await;
+            let rows = read_table(&mut transaction, self.owner, table, &window, self.page).await?;
+            let traced: Vec<(TracedRow, i64)> = rows
+                .iter()
+                .map(|row| {
+                    let traced = TracedRow {
+                        table: index,
+                        id: row.id,
+                        live: !row.deleted,
+                    };
+                    (traced, row.revision)
+                })
+                .collect();
+            self.trace
+                .table_read(self.owner, index, self.page, &traced)
+                .await;
             per_table.push(rows);
         }
         transaction.commit().await?;
-        let page = merge_pull_page(&window, per_table, PAGE, |row: &Row| {
+        let page = merge_pull_page(&window, per_table, self.page, |row: &Row| {
             PullCursor::after_row(row.revision, row.id)
         });
         let pass_horizon = window.pass_horizon(&page.next);
@@ -410,13 +436,14 @@ async fn read_table(
     owner: Uuid,
     table: &'static str,
     window: &PullWindow,
+    page: NonZeroUsize,
 ) -> Result<Vec<Row>, TestError> {
     let sql = format!(
         "SELECT revision, id, value, deleted_at IS NOT NULL FROM {table}
          WHERE owner_id = $1 AND revision <= $2 AND (revision, id) > ($3, $4)
          ORDER BY revision, id LIMIT $5"
     );
-    let limit = i64::try_from(PAGE.get())?;
+    let limit = i64::try_from(page.get())?;
     let rows: Vec<(i64, Uuid, i64, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(owner)
         .bind(window.hi)

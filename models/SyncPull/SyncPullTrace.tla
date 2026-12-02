@@ -7,17 +7,18 @@
    View is replaced by TraceView. See README.md. *)
 EXTENDS SyncPull, Naturals
 
-VARIABLES l, iso
+VARIABLES l, iso, lim
 
 TraceSchema ==
     [WriteOne |-> [args |-> {"live", "row", "table"}, state |-> {"counter"}],
      WriteSameRev |-> [args |-> {"row1", "row2", "table1", "table2"}, state |-> {"counter"}],
      Purge |-> [args |-> {"row"}, state |-> {"horizon"}],
      Begin |-> [args |-> {"isolation", "resync"}, state |-> {"hi"}],
-     ReadTable |-> [args |-> {"row", "table"}, state |-> {"live", "rev"}],
+     ReadTable |-> [args |-> {"limit", "rows", "table"}, state |-> {}],
+     ReadRow |-> [args |-> {"row", "table"}, state |-> {"live", "rev"}],
      Finish |-> [args |-> {"drained"}, state |-> {"cursor_rev", "cursor_row", "pass"}]]
 
-INSTANCE BaukitTrace WITH traceVars <- <<vars, iso>>, Schema <- TraceSchema
+INSTANCE BaukitTrace WITH traceVars <- <<vars, iso, lim>>, Schema <- TraceSchema
 
 ASSUME TraceSchemaValid
 
@@ -34,12 +35,18 @@ TraceTableOf == [r \in TraceRows |-> (r % 2) + 1]
 
 TraceView == IF iso = "RR" THEN snap ELSE srv
 
+\* A table query logs its LIMIT; the pull's Finish cuts with the last one.
+TraceLimit ==
+    IF l \in 1..Len(TraceLog) /\ logline.event = "ReadTable"
+    THEN logline.args.limit
+    ELSE lim
+
 IsWriteOne ==
     /\ IsEvent("WriteOne")
     /\ TableOf[logline.args.row] = logline.args.table
     /\ WriteOne(logline.args.row, logline.args.live)
     /\ Logged(logline.state, "counter", counter')
-    /\ UNCHANGED iso
+    /\ UNCHANGED <<iso, lim>>
 
 IsWriteSameRev ==
     /\ IsEvent("WriteSameRev")
@@ -47,13 +54,13 @@ IsWriteSameRev ==
     /\ TableOf[logline.args.row2] = logline.args.table2
     /\ WriteSameRev(logline.args.row1, logline.args.row2)
     /\ Logged(logline.state, "counter", counter')
-    /\ UNCHANGED iso
+    /\ UNCHANGED <<iso, lim>>
 
 IsPurge ==
     /\ IsEvent("Purge")
     /\ Purge(logline.args.row)
     /\ Logged(logline.state, "horizon", horizon')
-    /\ UNCHANGED iso
+    /\ UNCHANGED <<iso, lim>>
 
 \* resync is the guard's answer: the pull stays idle and starts over.
 IsBegin ==
@@ -62,19 +69,27 @@ IsBegin ==
     /\ Begin
     /\ (pc' = "idle") = logline.args.resync
     /\ Logged(logline.state, "hi", hi')
+    /\ UNCHANGED lim
 
-\* row 0 is an empty page. Otherwise the query returned that row, at the
-\* logged version.
+\* The query returned rows rows; a ReadRow line follows for each.
 IsReadTable ==
     /\ IsEvent("ReadTable")
+    /\ logline.args.limit \in Nat \ {0}
     /\ ReadTable(logline.args.table)
-    /\ IF logline.args.row = 0
-       THEN page' = page
-       ELSE \E p \in page' :
-                /\ p.row = logline.args.row
-                /\ Logged(logline.state, "rev", p.ver.rev)
-                /\ Logged(logline.state, "live", p.ver.live)
+    /\ Cardinality({p \in page' : p.table = logline.args.table}) = logline.args.rows
+    /\ lim' = logline.args.limit
     /\ UNCHANGED iso
+
+\* One row the last query returned, at the logged version. No model step.
+IsReadRow ==
+    /\ IsEvent("ReadRow")
+    /\ pc = "reading"
+    /\ \E p \in page :
+           /\ p.row = logline.args.row
+           /\ p.table = logline.args.table
+           /\ Logged(logline.state, "rev", p.ver.rev)
+           /\ Logged(logline.state, "live", p.ver.live)
+    /\ UNCHANGED <<vars, iso, lim>>
 
 \* A drained page stores (hi, the id past every row); the trace logs it as
 \* drained, because no row number stands for Uuid::max. pass is the
@@ -87,7 +102,7 @@ IsFinish ==
     /\ IF logline.args.drained
        THEN cursor'[2] = MaxId
        ELSE Logged(logline.state, "cursor_row", cursor'[2])
-    /\ UNCHANGED iso
+    /\ UNCHANGED <<iso, lim>>
 
 TraceNext ==
     \/ IsWriteOne
@@ -95,9 +110,10 @@ TraceNext ==
     \/ IsPurge
     \/ IsBegin
     \/ IsReadTable
+    \/ IsReadRow
     \/ IsFinish
 
-TraceInit == Init /\ iso = "RC" /\ TraceCursorInit
+TraceInit == Init /\ iso = "RC" /\ lim = 1 /\ TraceCursorInit
 
-TraceSpec == TraceInit /\ [][TraceNext]_<<vars, iso, l>>
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, iso, lim, l>>
 ==============================================================================

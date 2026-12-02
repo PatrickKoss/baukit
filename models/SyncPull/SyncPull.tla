@@ -9,7 +9,8 @@ CONSTANTS
     Design,      \* "current" or "fixed"
     Isolation,   \* "RC" or "RR"
     SameRevWrites, \* whether a push may stamp one revision on two rows
-    Paged,       \* TRUE: LIMIT 1 per table query; FALSE: each query returns every eligible row
+    Paged,       \* TRUE: LIMIT PageSize per table query; FALSE: each query returns every eligible row
+    PageSize,    \* the LIMIT, at least 1; the current design is modelled at 1 only
     PassHorizon  \* TRUE: a resync pass carries the horizon it started at
 
 ASSUME SameRevWrites \in BOOLEAN /\ Paged \in BOOLEAN /\ PassHorizon \in BOOLEAN
@@ -19,6 +20,8 @@ ASSUME Design \in {"current", "fixed"} /\ Isolation \in {"RC", "RR"}
 Tables == {1, 2}
 TableOf == [r \in Rows |-> IF \A o \in Rows : o <= r THEN 2 ELSE 1]
 
+\* For pages above 1 row: a row's table is its parity, so both tables can fill.
+ParityTableOf == [r \in Rows |-> (r % 2) + 1]
 Absent == [rev |-> 0, live |-> FALSE]
 MaxId == CHOOSE m \in Rows : \A r \in Rows : r <= m
 Max(S) == CHOOSE m \in S : \A x \in S : x <= m
@@ -167,25 +170,47 @@ Firsts(v, t) ==
     THEN {r \in E : \A o \in E : v[r].rev <= v[o].rev}
     ELSE {r \in E : \A o \in E : KeyLe(<<v[r].rev, r>>, <<v[o].rev, o>>)}
 
-\* One table query (page size 1) as its own statement.
+\* The LIMIT of a table query. A trace spec replaces it with the logged one.
+Limit == PageSize
+\* Fixed design: the Limit smallest keys, ORDER BY revision, id LIMIT Limit.
+FirstPage(v, t) ==
+    LET E == Eligible(v, t) IN
+    {r \in E : Cardinality({o \in E : KeyLt(<<v[o].rev, o>>, <<v[r].rev, r>>)}) < Limit}
+Entry(v, t, r) == [row |-> r, ver |-> v[r], table |-> t]
+\* One table query as its own statement.
 ReadTable(t) ==
     /\ pc = "reading"
     /\ t \in toRead
     /\ LET v == View IN
        IF ~Paged
-       THEN page' = page \cup {[row |-> r, ver |-> v[r]] : r \in Eligible(v, t)}
+       THEN page' = page \cup {Entry(v, t, r) : r \in Eligible(v, t)}
+       ELSE IF Design = "fixed"
+       THEN page' = page \cup {Entry(v, t, r) : r \in FirstPage(v, t)}
        ELSE IF Firsts(v, t) = {}
        THEN page' = page
-       ELSE \E r \in Firsts(v, t) : page' = page \cup {[row |-> r, ver |-> v[r]]}
+       ELSE \E r \in Firsts(v, t) : page' = page \cup {Entry(v, t, r)}
     /\ toRead' = toRead \ {t}
     /\ UNCHANGED <<counter, srv, horizon, cursor, replica, pc, snap, hi, pass, quiet>>
 
 KeyOf(p) == <<p.ver.rev, p.row>>
 
+\* merge_pull_page: a table that returned Limit rows may have more, so its
+\* last key bounds the page. The cut is the smallest such bound.
+TableRows(t) == {p \in page : p.table = t}
+Filled == {t \in Tables : Paged /\ Cardinality(TableRows(t)) >= Limit}
+LastKey(t) == CHOOSE k \in {KeyOf(p) : p \in TableRows(t)} :
+                  \A p \in TableRows(t) : KeyLe(KeyOf(p), k)
+Cuts == {LastKey(t) : t \in Filled}
+Cut == CHOOSE k \in Cuts : \A o \in Cuts : KeyLe(k, o)
+Apply(rows) == [r \in Rows |->
+                   IF \E p \in rows : p.row = r
+                   THEN (CHOOSE p \in rows : p.row = r).ver
+                   ELSE replica[r]]
 \* Commit and apply. Current: the client stores the largest revision it saw
-\* and applies every returned row. Fixed: apply only the smallest key across
-\* tables (a merged page of 1), or jump to (hi, MaxId) when nothing is left.
-\* The page carries the pass horizon while the cursor is still below it.
+\* and applies every returned row. Fixed: apply the rows up to the cut and
+\* move the cursor to it, or apply every row and jump to (hi, MaxId) when no
+\* table filled its page. The page carries the pass horizon while the cursor
+\* is still below it.
 Finish ==
     /\ pc = "reading"
     /\ toRead = {}
@@ -196,12 +221,11 @@ Finish ==
                     ELSE replica[r]]
             /\ cursor' = IF page = {} THEN cursor
                          ELSE <<Max({cursor[1]} \cup {p.ver.rev : p \in page}), MaxId>>
-       ELSE IF page = {}
+       ELSE IF Cuts = {}
             THEN /\ cursor' = IF KeyLt(cursor, <<hi, MaxId>>) THEN <<hi, MaxId>> ELSE cursor
-                 /\ replica' = replica
-            ELSE LET m == CHOOSE p \in page : \A o \in page : KeyLe(KeyOf(p), KeyOf(o))
-                 IN /\ replica' = [replica EXCEPT ![m.row] = m.ver]
-                    /\ cursor' = KeyOf(m)
+                 /\ replica' = Apply(page)
+            ELSE /\ replica' = Apply({p \in page : KeyLe(KeyOf(p), Cut)})
+                 /\ cursor' = Cut
     /\ pass' = IF cursor'[1] < horizon THEN pass ELSE NoPass
     /\ pc' = "idle"
     /\ page' = {}

@@ -1,7 +1,8 @@
 ------------------------ MODULE BffSessionFamilyTrace ------------------------
 (* Trace spec for BffSessionFamily, fixed design with response loss. Each
-   refresh logs its steps in order: Begin, then Replay, or IdpRefresh followed
-   by CommitStore when the IdP rotated. The logged state is what the driver
+   refresh logs its steps in order: Begin, then Replay, or IdpRefresh or
+   RecoverHead followed by CommitStore when the IdP rotated. GraceLapse comes
+   before the Replay or RecoverHead that found the grace passed. The logged state is what the driver
    observed in the store and at the IdP, and the service leaves out what it
    cannot observe (idpCur, delivered). Nothing is silent. See README.md. *)
 EXTENDS BffSessionFamily
@@ -12,7 +13,9 @@ TraceSchema ==
     [Begin |-> [args |-> {"tab"}, state |-> {"cookie", "nrows"}],
      Replay |-> [args |-> {"tab"}, state |-> {"access", "loggedOut"}],
      IdpRefresh |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
-     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}]]
+     CommitStore |-> [args |-> {"tab"}, state |-> {"nrows", "cookie", "delivered"}],
+     RecoverHead |-> [args |-> {"tab"}, state |-> {"idpCur", "loggedOut"}],
+     GraceLapse |-> [args |-> {"row"}, state |-> {}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 
@@ -20,8 +23,10 @@ ASSUME TraceSchemaValid
 
 \* cookie: the row the request presented. The service logs it because it
 \* cannot see whether the browser kept the previous response's cookie.
+\* A tab outside Tabs is the service's overflow sentinel: every tab was in use.
 IsBegin ==
     /\ IsEvent("Begin")
+    /\ logline.args.tab \in Tabs
     /\ Begin(logline.args.tab)
     /\ Logged(logline.state, "cookie", cookie)
     /\ Logged(logline.state, "nrows", nrows)
@@ -49,11 +54,25 @@ IsCommitStore ==
     /\ Logged(logline.state, "nrows", nrows')
     /\ Logged(logline.state, "cookie", cookie')
 
+IsRecoverHead ==
+    /\ IsEvent("RecoverHead")
+    /\ RecoverHead(logline.args.tab)
+    /\ Logged(logline.state, "idpCur", idpCur')
+    /\ Logged(logline.state, "loggedOut", loggedOut')
+
+\* The service logs a lapse when a replay finds the successor's grace passed.
+IsGraceLapse ==
+    /\ IsEvent("GraceLapse")
+    /\ logline.args.row \in Rows
+    /\ GraceLapse(logline.args.row)
+
 TraceNext ==
     \/ IsBegin
     \/ IsReplay
     \/ IsIdpRefresh
     \/ IsCommitStore
+    \/ IsRecoverHead
+    \/ IsGraceLapse
 
 TraceInit == Init /\ TraceCursorInit
 

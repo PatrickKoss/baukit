@@ -20,7 +20,10 @@
 //! step, so moving them into the committing statement is a change in one
 //! place.
 
-use std::{future::Future, num::NonZeroU32};
+use std::{
+    future::Future,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 use jiff::Timestamp;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -132,15 +135,17 @@ impl SyncTrace {
         window
     }
 
-    /// One windowed table query returned `first` as its first row (with its
-    /// revision), or nothing: `ReadTable`. The model pages one row at a time.
+    /// One windowed table query with `LIMIT limit` returned `rows`, each with
+    /// its revision, in key order: `ReadTable` with the row count, then one
+    /// `ReadRow` per row.
     pub fn table_read(
         &self,
         owner_id: Uuid,
         table: usize,
-        first: Option<(TracedRow, i64)>,
+        limit: NonZeroUsize,
+        rows: &[(TracedRow, i64)],
     ) -> impl Future<Output = ()> + Send {
-        self.0.read(owner_id, table, first)
+        self.0.read(owner_id, table, limit, rows)
     }
 
     /// The pull committed and served a page ending at `next`: `Finish`.
@@ -186,7 +191,10 @@ pub(crate) use imp::Tracer;
 
 #[cfg(not(feature = "trace-validation"))]
 mod imp {
-    use std::future::{Future, ready};
+    use std::{
+        future::{Future, ready},
+        num::NonZeroUsize,
+    };
 
     use sqlx::{Postgres, Transaction};
     use uuid::Uuid;
@@ -227,7 +235,8 @@ mod imp {
             &self,
             _owner: Uuid,
             _table: usize,
-            _first: Option<(TracedRow, i64)>,
+            _limit: NonZeroUsize,
+            _rows: &[(TracedRow, i64)],
         ) -> impl Future<Output = ()> + Send {
             ready(())
         }
@@ -273,6 +282,7 @@ mod imp {
 mod imp {
     use std::{
         collections::{BTreeMap, HashMap},
+        num::NonZeroUsize,
         sync::{Arc, Mutex, MutexGuard},
     };
 
@@ -428,19 +438,22 @@ mod imp {
             &self,
             owner: Uuid,
             table: usize,
-            first: Option<(TracedRow, i64)>,
+            limit: NonZeroUsize,
+            read: &[(TracedRow, i64)],
         ) {
             let numbered = self.numbered(owner, |rows| {
                 let model_table = lines::model_table(table)?;
-                let row = first
+                let limit = i64::try_from(limit.get()).map_err(|error| error.to_string())?;
+                let read = read
+                    .iter()
                     .map(|(row, revision)| {
-                        rows.number(&row).map(|number| (number, revision, row.live))
+                        rows.number(row).map(|number| (number, *revision, row.live))
                     })
-                    .transpose()?;
-                Ok((model_table, row))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((model_table, limit, read))
             });
-            if let Some((sink, (model_table, row))) = numbered {
-                lines::read_table(sink, owner, model_table, row).await;
+            if let Some((sink, (model_table, limit, read))) = numbered {
+                lines::read_table(sink, owner, model_table, limit, &read).await;
             }
         }
 
@@ -631,24 +644,22 @@ mod lines {
         }
     }
 
-    /// `row` is `(row, rev, live)`; `None` is an empty page, row 0.
+    /// Each row is `(row, rev, live)`, in key order.
     pub(super) async fn read_table<S: TraceSink + Sync>(
         sink: &S,
         owner: Uuid,
         table: i64,
-        row: Option<(i64, i64, bool)>,
+        limit: i64,
+        rows: &[(i64, i64, bool)],
     ) {
         let owner = owner.to_string();
-        match row {
-            Some((number, rev, live)) => {
-                trace_event!(sink, model: MODEL, node: "client", event: "ReadTable",
-                    args: { owner: owner, row: number, table: table },
-                    state: { live: live, rev: rev });
-            }
-            None => {
-                trace_event!(sink, model: MODEL, node: "client", event: "ReadTable",
-                    args: { owner: owner, row: 0, table: table }, state: {});
-            }
+        let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        trace_event!(sink, model: MODEL, node: "client", event: "ReadTable",
+            args: { limit: limit, owner: &owner, rows: count, table: table }, state: {});
+        for &(number, rev, live) in rows {
+            trace_event!(sink, model: MODEL, node: "client", event: "ReadRow",
+                args: { owner: &owner, row: number, table: table },
+                state: { live: live, rev: rev });
         }
     }
 

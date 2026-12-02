@@ -295,6 +295,7 @@ async fn bff_session_service_trace_matches_the_model() -> TestResult {
 /// Three tabs and one cookie jar against a traced state. Nothing here logs.
 struct Browser3 {
     random: Random,
+    clock: Arc<FakeClock>,
     app: Router,
     idp: Arc<ReuseDetectingIdp>,
     store: Arc<MemoryStore>,
@@ -305,12 +306,13 @@ impl Browser3 {
     async fn new(seed: u64, trace: SessionTrace) -> Result<Self, TestError> {
         let store = Arc::new(MemoryStore::default());
         let idp = Arc::new(ReuseDetectingIdp::default());
+        let clock = Arc::new(FakeClock::new());
         let state = BrowserSessionState::from_parts(
             local_config()?.with_insecure_local_cookie(true),
             &http_options(&[WEB_ORIGIN])?,
             Arc::clone(&store),
             Arc::clone(&idp),
-            Arc::new(FakeClock::new()),
+            Arc::clone(&clock),
             Arc::new(RecordingLimiter::default()),
         )?
         .with_trace(trace)?;
@@ -319,6 +321,7 @@ impl Browser3 {
         let jar = cookie_pair(&set_cookie(&response).ok_or("exchange set no cookie")?)?;
         Ok(Self {
             random: Random(seed),
+            clock,
             app,
             idp,
             store,
@@ -375,6 +378,74 @@ impl Browser3 {
             format!("replay request failed: {error}")
         })??))
     }
+}
+
+/// The grace lapse paths, one per seed. Seed 1: a response is lost and the
+/// old cookie comes back after the grace window, so `rotate_unused_head`
+/// recovers the head. Seed 2: it comes back after `LOST_RESPONSE_CAP`, so the
+/// family is revoked. With `BAUKIT_TRACE_DIR` set, each seed writes
+/// `BffSessionFamily/bff_session_lapse-<seed>.ndjson`.
+#[tokio::test]
+async fn bff_session_grace_lapse_trace_matches_the_model() -> TestResult {
+    for (seed, wait, recovered) in [
+        (1, SignedDuration::from_secs(30), true),
+        (2, SignedDuration::from_mins(6), false),
+    ] {
+        let sink = SelectedTraceSink::from_env(TraceRun::new("bff_session_lapse", seed)?);
+        let trace = SessionTrace::from_sink(sink);
+        let browser = Browser3::new(seed, trace.clone()).await?;
+        let lost = refreshed_with(&browser.app, &browser.jar).await?;
+        assert!(lost.set_cookie.is_some(), "the first refresh rotates");
+        browser.clock.advance(wait);
+        let retried = refreshed_with(&browser.app, &browser.jar).await?;
+        if recovered {
+            assert_eq!(retried.status, StatusCode::OK);
+            let head = cookie_pair(&retried.set_cookie.ok_or("no recovered cookie")?)?;
+            assert_eq!(
+                refreshed_with(&browser.app, &head).await?.status,
+                StatusCode::OK
+            );
+        } else {
+            assert_eq!(retried.status, StatusCode::UNAUTHORIZED);
+        }
+        trace.finish().await?;
+    }
+    Ok(())
+}
+
+/// Two refreshes of one cookie in flight at once take tabs t1 and t2. The
+/// first rotates; the second waits for its turn and gets a grace replay. With
+/// `BAUKIT_TRACE_DIR` set the trace stays there as
+/// `BffSessionFamily/bff_session_concurrent-1.ndjson`.
+#[tokio::test]
+async fn bff_session_concurrent_refreshes_take_two_tabs() -> TestResult {
+    let env_dir = std::env::var_os("BAUKIT_TRACE_DIR").filter(|dir| !dir.is_empty());
+    let dir = env_dir.clone().map_or_else(
+        || std::env::temp_dir().join(format!("bff-concurrent-{}", Uuid::new_v4())),
+        std::path::PathBuf::from,
+    );
+    let run = || TraceRun::new("bff_session_concurrent", 1);
+    let trace = SessionTrace::from_sink(SelectedTraceSink::from_dir(Some(dir.as_os_str()), run()?));
+    let browser = Browser3::new(1, trace.clone()).await?;
+    browser.idp.slow.store(true, Ordering::SeqCst);
+    let (app, jar) = (browser.app.clone(), browser.jar.clone());
+    let first = tokio::spawn(async move { refreshed_with(&app, &jar).await });
+    let (app, jar) = (browser.app.clone(), browser.jar.clone());
+    let second = tokio::spawn(async move { refreshed_with(&app, &jar).await });
+    let (first, second) = (first.await??, second.await??);
+    trace.finish().await?;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(second.status, StatusCode::OK);
+    let lines = std::fs::read_to_string(run()?.file_path(&dir, "BffSessionFamily"))?;
+    if env_dir.is_none() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    let tabs: Vec<&str> = ["\"tab\":\"t1\"", "\"tab\":\"t2\""]
+        .into_iter()
+        .filter(|tab| lines.contains(tab))
+        .collect();
+    assert_eq!(tabs.len(), 2, "both tabs appear in {lines}");
+    Ok(())
 }
 
 async fn refreshed_with(app: &Router, cookie: &str) -> Result<Refreshed, TestError> {
