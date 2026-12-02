@@ -144,6 +144,7 @@ pub struct PlatformEvent {
     envelope: EventEnvelope,
     kind: PlatformEventKind,
     trace_clock: Option<u64>,
+    trace_delivery: Option<String>,
 }
 impl PlatformEvent {
     pub fn envelope(&self) -> &EventEnvelope {
@@ -160,6 +161,17 @@ impl PlatformEvent {
     #[must_use]
     pub fn with_trace_clock(mut self, clock: u64) -> Self {
         self.trace_clock = Some(clock);
+        self
+    }
+    /// The delivery attempt ID from `x-suite-delivery-id`, which names the
+    /// request in SuiteInbox trace lines. The receiver sets it only with the
+    /// `trace-validation` feature.
+    pub fn trace_delivery(&self) -> Option<&str> {
+        self.trace_delivery.as_deref()
+    }
+    #[must_use]
+    pub fn with_trace_delivery(mut self, delivery_id: &str) -> Self {
+        self.trace_delivery = Some(delivery_id.to_owned());
         self
     }
 }
@@ -253,6 +265,7 @@ impl PlatformEventDecoder {
             envelope,
             kind,
             trace_clock: None,
+            trace_delivery: None,
         })
     }
 }
