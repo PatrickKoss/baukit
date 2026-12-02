@@ -637,7 +637,7 @@ then merges forward into `task/assurance`.
 - [x] FX-11 `baukit check` walk applied the enclosing repo's `.gitignore`, so a product generated under a gitignored
   directory (CI's `.generated-fixture/`) lost files from every rule (merged 93a335e7; ignored-root detection, `parents(false)`,
   subdirectory walks anchored at the product root)
-- [ ] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
+- [x] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
 - [x] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
 - [ ] release 0.37.0
 
@@ -889,6 +889,12 @@ then merges forward into `task/assurance`.
   erase and export), consent_changed audit event, analytics-core honours GPC, auth templates migration
   0019 (platform moves 0018 -> 0020), threat-model rows A-07/A-08/E-07/E-08. Orchestrator fix: consent
   migration timeouts and re-runnable DDL; 86 data-subject tests incl. Docker green.
+- CP-7b merged (6388bfd11): hub erasure erases the entitlement cache in the receipt transaction,
+  platform_erasures table (template 0009, non-auth platform), ErasedSubjectFilter drops late
+  entitlement events, HubClient::report_erasure_completed POSTs
+  /platform/v1/erasures/{erasureId}/completion; PLATFORM_HUB__API_URL replaces ERASURE_URL; worker
+  template NonZeroU32 import fixed for non-auth platform+worker. Template CHANGELOG duplicate 0.36.0
+  header removed.
 
 ## Sources
 
