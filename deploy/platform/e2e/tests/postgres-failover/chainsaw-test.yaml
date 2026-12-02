@@ -10,6 +10,10 @@ spec:
     succeed again without the client restarting. The suite uses its own cluster so the shared
     postgres-cluster keeps serving the other suites, and one instance because a real switchover
     needs a second instance (another 192Mi request and a base backup) on a cluster sized for one.
+    The client inserts one row per second, so the suite measures the recovery time (outage to first
+    acknowledged write) and the data-loss window (acknowledged writes missing afterwards) and writes
+    them with continuity.py as a result record. A value above its target fails the suite;
+    BAUKIT_E2E_FAILOVER_RTO_SECONDS (240) and BAUKIT_E2E_FAILOVER_RPO_SECONDS (0) set the targets.
   timeouts:
     exec: 15m
   steps:
@@ -24,6 +28,9 @@ spec:
               client=e2e-failover-client
               as=system:serviceaccount:$ns:flux-reconciler
               recovery_seconds=240
+              rto_target=${BAUKIT_E2E_FAILOVER_RTO_SECONDS:-$recovery_seconds}
+              rpo_target=${BAUKIT_E2E_FAILOVER_RPO_SECONDS:-0}
+              record=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/continuity/postgres-failover.json
               image="$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')"
               [ -n "$image" ] || { printf 'postgres-cluster reports no image in its status\n' >&2; exit 1; }
               node_ip="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
@@ -156,8 +163,8 @@ spec:
                         args:
                           - |
                             while :; do
-                              if out="\$(psql -XtAq -v ON_ERROR_STOP=1 -c 'select 1' 2>&1)"; then
-                                echo "\$(date +%T) ok"
+                              if out="\$(psql -XtAq -v ON_ERROR_STOP=1 -F ' ' -c 'set client_min_messages = warning; create table if not exists baukit_continuity_probe (id bigserial primary key, written_at timestamptz not null default clock_timestamp()); insert into baukit_continuity_probe default values returning id, extract(epoch from written_at)' 2>&1)"; then
+                                echo "\$(date +%T) ok \$out"
                               else
                                 echo "\$(date +%T) fail: \$(printf %s "\$out" | head -c 200)"
                               fi
@@ -181,7 +188,7 @@ spec:
                           capabilities: {drop: [ALL]}
               YAML
 
-              oks() { kubectl -n "$ns" logs job/"$client" 2>/dev/null | grep -c ' ok$' || true; }
+              oks() { kubectl -n "$ns" logs job/"$client" 2>/dev/null | grep -c ' ok ' || true; }
               deadline=$(($(date +%s) + 120))
               until [ "$(oks)" -gt 0 ]; do
                 [ "$(date +%s)" -lt "$deadline" ] || { echo 'the client never reached the primary' >&2; kubectl -n "$ns" logs job/"$client" >&2 || true; exit 1; }
@@ -190,6 +197,7 @@ spec:
 
               primary="$(kubectl -n "$ns" get cluster "$name" -o jsonpath='{.status.currentPrimary}')"
               old_uid="$(kubectl -n "$ns" get pod "$primary" -o jsonpath='{.metadata.uid}')"
+              outage_start="$(date +%s.%N)"
               kubectl -n "$ns" delete pod "$primary" --wait=false
               echo "deleted primary $primary"
 
@@ -211,6 +219,21 @@ spec:
               kubectl -n "$ns" get pod -l batch.kubernetes.io/job-name="$client" -o jsonpath='{range .items[*]}{.status.phase} {.status.containerStatuses[0].restartCount}{"\n"}{end}' |
                 grep -qx 'Running 0' || { echo 'the client pod did not keep running' >&2; exit 1; }
               echo 'the client reconnected to the recreated primary without restarting'
+
+              client_log="$(mktemp)"
+              kubectl -n "$ns" logs job/"$client" >"$client_log"
+              measured="$(python3 ../../continuity.py client-log --log "$client_log" --outage-start "$outage_start")"
+              rm -f "$client_log"
+              read -r last_id last_acknowledged recovered_at <<EOF
+              $measured
+              EOF
+              last_recovered="$(kubectl -n "$ns" exec "$primary" -c postgres -- psql -U postgres -d app -XtAq -c \
+                "select extract(epoch from written_at) from baukit_continuity_probe where id <= $last_id order by id desc limit 1")"
+              [ -n "$last_recovered" ] || { echo "no probe row up to id $last_id survived" >&2; exit 1; }
+              python3 ../../continuity.py record --suite postgres-failover --cluster "${BAUKIT_E2E_CLUSTER:-unknown}" \
+                --out "$record" --outage-start "$outage_start" --recovered-at "$recovered_at" \
+                --last-acknowledged-write "$last_acknowledged" --last-recovered-write "$last_recovered" \
+                --rto-target-seconds "$rto_target" --rpo-target-seconds "$rpo_target"
       catch:
         - script:
             content: |

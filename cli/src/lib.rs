@@ -2,6 +2,7 @@ pub mod check;
 pub mod cli;
 pub mod compliance;
 mod components;
+pub mod continuity;
 mod dockerfile;
 mod doctor;
 mod doctor_auth;

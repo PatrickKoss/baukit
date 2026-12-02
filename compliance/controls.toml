@@ -6,8 +6,8 @@
 [catalog]
 title = "Baukit engineering controls"
 description = "Technical controls that baukit crates, templates, gate steps and platform policies enforce by default in every product."
-revision = "3"
-last_modified = "2026-12-01T00:00:00Z"
+revision = "4"
+last_modified = "2026-12-02T00:00:00Z"
 
 [frameworks.bsig]
 title = "BSIG 2025 (NIS2 implementation), sections 30 and 32"
@@ -52,6 +52,14 @@ source = "https://www.aicpa-cima.com/resources/download/2017-trust-services-crit
 [frameworks.masvs]
 title = "OWASP MASVS 2.1.0"
 source = "https://github.com/OWASP/masvs/tree/v2.1.0/controls"
+
+[frameworks.iso22301]
+title = "ISO 22301:2019 business continuity management systems"
+source = "https://www.iso.org/standard/75106.html"
+
+[frameworks.c5]
+title = "BSI C5:2020 Cloud Computing Compliance Criteria Catalogue"
+source = "https://www.bsi.bund.de/EN/Themen/Unternehmen-und-Organisationen/Informationen-und-Empfehlungen/Empfehlungen-nach-Angriffszielen/Cloud-Computing/Kriterienkatalog-C5/kriterienkatalog-c5_node.html"
 
 [[control]]
 id = "BK-01"
@@ -164,3 +172,10 @@ title = "Static analysis and panic-free code"
 statement = "Clippy runs with warnings as errors, production code may not panic, and suppressions need a reason and stay within a budget that only goes down."
 enforced_by = [{ step = "rust-clippy" }, { step = "baukit-check" }, { file = "lint/rust/lints.toml" }, { file = "baukit-check.toml" }]
 mappings = { scorecard = ["SAST"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 5"], cra = ["Annex I Part II (3)"], iso27001 = ["8.28", "8.29"], soc2 = ["CC8.1"] }
+
+[[control]]
+id = "BK-17"
+title = "Recovery objectives and disaster recovery"
+statement = "Every product with a database states its recovery time and recovery point objectives in baukit.toml and ships a disaster recovery runbook. The platform failover and restore tests measure both values on every run, write a result record and fail when a value exceeds its target."
+enforced_by = [{ step = "baukit-check" }, { test = "cli/tests/check_continuity.rs", name = "a_backend_without_objectives_fails" }, { file = "templates/backend/docs/runbooks/disaster-recovery.md" }, { file = "deploy/platform/e2e/tests/postgres-failover/chainsaw-test.yaml" }, { test = "deploy/platform/e2e/test_continuity.py", name = "test_a_slow_recovery_fails_the_rto" }, { step = "platform-e2e" }]
+mappings = { iso22301 = ["8.2.2", "8.4.4", "8.4.5", "8.5"], soc2 = ["A1.2", "A1.3"], c5 = ["BCM-02", "BCM-03", "BCM-04"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 3"], iso27001 = ["5.29", "5.30", "8.14"] }
