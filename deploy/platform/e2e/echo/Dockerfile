@@ -3,7 +3,7 @@
 ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.10-alpine@sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a
 FROM ${NGINX_IMAGE}
 USER root
-RUN apk upgrade --no-cache libssl3 libcrypto3
+RUN apk upgrade --no-cache libssl3 libcrypto3 busybox busybox-binsh ssl_client
 # faulty.conf builds the image the canary e2e rolls back.
 ARG ECHO_CONF=default.conf
 COPY ${ECHO_CONF} /etc/nginx/conf.d/default.conf

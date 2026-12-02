@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-## [0.36.1] - 2026-12-02
+{% if context.web %}- `web/Dockerfile` adds `busybox busybox-binsh ssl_client` to its `apk upgrade --no-cache` line, which pulls 1.37.0-r32 for CVE-2026-140044, a flaw in the BusyBox httpd applet. Copy the `RUN apk upgrade` line into a forked Dockerfile.
+
+{% endif %}## [0.36.1] - 2026-12-02
 
 - `baukit check operability` no longer reports OB-L5 for actors, sessions and listeners that await a channel, stream, socket or `try_recv` beside a timer, for bounded waits and retries, or for code under `tools/`, `test-support/`, `*-load/`, `*-cli/` and `xtask/`. Loops that only tick or sleep until shutdown still need `baukit_runtime::supervised_loop` or a recurring job.
 - `baukit check policy` reads product deploy layouts: an umbrella `deploy/Chart.yaml` renders baukit-app from its dependency alias, keys of a `deploy/<key>-chart/` directory are skipped, and other top-level keys that belong to a sibling chart go into `baukit-check.toml` as `[policy] sibling-values = ["<key>"]`. `baukit policy check --resources FILE` checks a dump of live objects.
