@@ -75,7 +75,7 @@ generate_fixture() {
   local parent=$1 name=$2
   build_cli
   mkdir -p "$parent"
-  rm -rf "${parent:?}/$name"
+  rm -rf "${parent:?}/${name:?}"
   "$CLI_TARGET/debug/baukit" new "$name" --backend --worker --web --auth oidc --dir "$parent" --baukit-path "$REPO/rust"
   if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
     corepack pnpm --dir "$REPO/typescript" install --frozen-lockfile
