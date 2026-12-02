@@ -172,7 +172,7 @@ fn web_only_products_generate_the_web_image_and_honour_extra_inputs() -> Result<
     ensure!(cli(&root, &["generate", "dockerfile"])?.status.success());
     assert!(
         fs::read_to_string(root.join("web/Dockerfile"))?
-            .contains("COPY [\"generated\", \"/workspace/generated\"]")
+            .contains("COPY [\"generated\", \"generated\"]")
     );
     assert!(
         fs::read_to_string(root.join("web/Dockerfile.dockerignore"))?.contains("\n!generated\n")

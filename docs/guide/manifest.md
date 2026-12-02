@@ -479,7 +479,7 @@ extra_inputs = ["backend/openapi.json", "generated/"]
 ```
 
 The build always copies `limits.json` and `tests/fixtures/resource-budget-measurements-v1.json`.
-Each extra input is copied to the same path under `/workspace` and re-included in the
+Each extra input is copied to the same path in the build stage and re-included in the
 dockerignore, which still drops `node_modules`, `target` and `.git` below it. Entries use the
 backend path rules, with no `..`, no leading `/`, no empty or `.` segments and no repeats. The table
 needs `capabilities.web = true`.

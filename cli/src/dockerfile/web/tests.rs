@@ -41,6 +41,9 @@ fn renders_the_contract_image_without_extra_inputs() -> Result<()> {
     assert!(dockerfile.contains("ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.31.10-alpine@sha256:"));
     assert!(dockerfile.contains("RUN npm install --global corepack@0.36.0\n"));
     assert!(dockerfile.contains(
+        "WORKDIR ${BAUKIT_WORKSPACE}/web\nRUN corepack pnpm install --frozen-lockfile \\\n    && corepack pnpm build\n"
+    ));
+    assert!(dockerfile.contains(
         "COPY --chmod=0755 web/nginx/30-baukit-runtime.sh /docker-entrypoint.d/30-baukit-runtime.sh\n"
     ));
     assert!(dockerfile.ends_with("USER 101\nEXPOSE 8080\n"));
@@ -59,10 +62,12 @@ fn copies_and_includes_each_extra_input() -> Result<()> {
         r#"extra_inputs = ["generated/", "backend/openapi.json"]"#,
     )?;
     let dockerfile = rendered(&manifest, WEB_DOCKERFILE)?;
-    assert!(dockerfile.contains("COPY [\"generated\", \"/workspace/generated\"]\n"));
-    assert!(dockerfile.contains(
-        "COPY [\"backend/openapi.json\", \"/workspace/backend/openapi.json\"]\nCOPY web/ /workspace/web/\n"
-    ));
+    assert!(dockerfile.contains("COPY [\"generated\", \"generated\"]\n"));
+    assert!(
+        dockerfile.contains(
+            "COPY [\"backend/openapi.json\", \"backend/openapi.json\"]\nCOPY web/ web/\n"
+        )
+    );
     let dockerignore = rendered(&manifest, WEB_DOCKERIGNORE)?;
     let included = dockerignore
         .find("!backend/openapi.json\n")

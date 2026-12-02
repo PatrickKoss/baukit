@@ -36,8 +36,10 @@ build() {
         [ "$(printf '%s\n' "$packages" | wc -l)" -eq 1 ] || fail "file: dependencies point at more than one directory"
         mkdir "$work/packages"
         tar -C "$packages" --exclude=node_modules -cf - . | tar -C "$work/packages" -xf -
+        # pnpm accepts the lockfile only when its relative file: paths and package.json's absolute
+        # ones name the same directories, so the build mirrors the host paths.
         set -- "$@" --build-context "baukit-typescript=$work/packages" \
-            --build-arg "BAUKIT_TYPESCRIPT_PACKAGES=$packages"
+            --build-arg "BAUKIT_TYPESCRIPT_PACKAGES=$packages" --build-arg "BAUKIT_WORKSPACE=$root"
     fi
     docker build "$@" "$root"
 }
