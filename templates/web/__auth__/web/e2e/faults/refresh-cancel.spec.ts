@@ -3,28 +3,34 @@ import { expect, test } from '@playwright/test';
 import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
 import { compose } from './compose';
 
-const IDP_STALL_MS = 3_000;
+// Longer than the API request timeout the trace run sets, shorter than the 10 s IdP timeout.
+const IDP_STALL_MS = 6_000;
+const COMMIT_SETTLE_MS = 2_000;
 
-test('a refresh the browser abandons while the IdP stalls keeps the account signed in', async ({ browser }) => {
-  const first = await browser.newContext();
-  const page = await first.newPage();
+test('a refresh the API times out while the IdP stalls keeps the account signed in', async ({ page }) => {
   const user = await signInNewUser(page);
-  const saved = await first.storageState();
+
+  const refreshOutcomes: string[] = [];
+  page.context().on('response', (response) => {
+    if (response.url() === refreshUrl) refreshOutcomes.push(String(response.status()));
+  });
+  page.context().on('requestfailed', (request) => {
+    if (request.url() === refreshUrl) refreshOutcomes.push('failed');
+  });
 
   compose('pause', 'keycloak');
   try {
-    const sent = page.waitForRequest(refreshUrl);
-    void page.reload().catch(() => undefined);
-    await sent;
+    await page.reload();
     await page.waitForTimeout(IDP_STALL_MS);
-    await first.close();
   } finally {
     compose('unpause', 'keycloak');
   }
+  // The request deadline ended the stalled refresh: the timeout layer's 504 reaches the browser as a failed
+  // request, and an IdP call bounded by the deadline answers 503.
+  expect(refreshOutcomes).toHaveLength(1);
+  expect(['failed', '503', '504']).toContain(refreshOutcomes[0]);
+  await page.waitForTimeout(COMMIT_SETTLE_MS);
 
-  const retry = await browser.newContext({ storageState: saved });
-  const again = await retry.newPage();
-  await again.goto('/');
-  await expect(signedIn(again, user)).toBeVisible();
-  await retry.close();
+  await page.reload();
+  await expect(signedIn(page, user)).toBeVisible();
 });

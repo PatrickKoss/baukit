@@ -84,8 +84,9 @@ E2E_TRACE_DIR=../.traces BAUKIT_MODELS_DIR=path/to/baukit/models E2E_WEB_PORT=51
 Teardown runs `docker compose run --rm trace-export` against `E2E_TRACE_COMPOSE_FILE` (default `../compose.yaml`), which writes the events PostgreSQL committed into the trace directory, then `baukit models trace --collect` (`BAUKIT_BIN` overrides the binary). When a trace breaks its model, the run fails and prints the rejected file, its first unmatched line and that line's action. Without `E2E_TRACE_DIR` the teardown does nothing.
 
 `e2e/faults` holds specs that stop Compose services, so they run only against a disposable trace project
-through `e2e/playwright.faults.config.ts`. `refresh-cancel.spec.ts` pauses Keycloak while a reload's refresh
-waits on it, closes the tab, resumes Keycloak and expects the saved cookie and account hint to stay signed in. The teardown
+through `e2e/playwright.faults.config.ts`. `refresh-cancel.spec.ts` pauses Keycloak while a reload's refresh waits on it. The API's request timeout
+answers 504 and drops the request, Keycloak resumes and rotates the token, and the next reload must still be
+signed in. Run it with an API request timeout shorter than 6 s (`scripts/trace-e2e.sh` in baukit sets 3 s). The teardown
 then checks the BffSessionFamily trace.
 
 {% endif %}## Delete profile

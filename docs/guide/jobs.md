@@ -335,7 +335,7 @@ detection (`revokeRefreshToken`), which is the IdP the model assumes.
 
 `scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against a product generated
 with `--backend --worker --web --auth oidc --baukit-path rust`: `stack` (the Playwright stack specs),
-`refresh-cancel` (`e2e/faults`: the browser abandons a refresh while Keycloak is paused), `two-workers`,
+`refresh-cancel` (`e2e/faults`: with a 3 s API request timeout, the timeout drops a refresh while Keycloak is paused), `two-workers`,
 `worker-kill`, `pg-restart` and `f05` (two processes as `w1`, one holding a slow purge past its
 lease). It builds the trace images from a copy of `rust/`, runs the scenario, collects, prints the
 accepted parts per model and removes the compose project. `REVERT` puts a fixed design back into that

@@ -18,6 +18,8 @@ SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel"
 REVERTS="joblease-attempt bff-inline-refresh"
 DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
+REFRESH_CANCEL_REQUEST_TIMEOUT=3
+REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 
 usage() {
   sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -88,6 +90,15 @@ cleanup() {
   bash "$REPO/scripts/reap-test-containers.sh" >/dev/null 2>&1 || true
 }
 
+# The request timeout drops the refresh handler while Keycloak is paused; the statement timeout must stay
+# below it.
+refresh_cancel_timeouts() {
+  local prefix
+  prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
+  printf '    environment:\n      %s__HTTP__REQUEST_TIMEOUT: "%s"\n      %s__DATABASE__STATEMENT_TIMEOUT: "%s"\n' \
+    "$prefix" "$REFRESH_CANCEL_REQUEST_TIMEOUT" "$prefix" "$REFRESH_CANCEL_STATEMENT_TIMEOUT"
+}
+
 prepare() {
   rm -rf "$FIXTURE/baukit-rust" "$TRACES"
   mkdir -p "$TRACES"
@@ -98,6 +109,7 @@ prepare() {
     for service in $TRACED_SERVICES; do
       printf '  %s:\n    build:\n      args:\n        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s/rust\n' \
         "$service" "$REPO"
+      [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_timeouts
     done
   } >"$OVERRIDE"
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
