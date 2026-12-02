@@ -111,5 +111,102 @@ class GitopsPinsTest(unittest.TestCase):
             pins.main(["check-encrypted", str(self.root)])
 
 
+ENVIRONMENT = """spec:
+  values:
+    api:
+      env:
+        # Placeholder: the issuer. The API refuses REPLACE_ME.
+        - name: APP__AUTH__ISSUER
+          value: REPLACE_ME
+        - name: APP__AUTH__AUDIENCE
+          value: app-production
+    web:
+      runtime:
+        API_URL: https://app.example.com
+        CLERK_PUBLISHABLE_KEY: REPLACE_ME
+"""
+FILLED_ENVIRONMENT = ENVIRONMENT.replace(
+    "value: REPLACE_ME", "value: https://clerk.example.com"
+).replace("KEY: REPLACE_ME", "KEY: pk_live_abc")
+SECRETS = """apiVersion: v1
+kind: Secret
+stringData:
+  APP__DATABASE__URL: postgres://app@db/app
+---
+kind: Secret
+metadata:
+  name: app-browser-session
+stringData:
+  keys: REPLACE_ME
+"""
+KUSTOMIZATION = """components:
+  # Redis is dedicated.
+  - backing/redis-dedicated
+resources:
+  - runtime-secret.enc.yaml
+patches:
+  - path: environment.yaml
+"""
+UNLISTED = "spec:\n  backup:\n    destinationPath: s3://REPLACE_ME/app\n"
+LISTED = 'auth: \'{"auths":{"ghcr.io":{"auth":"REPLACE_ME"}}}\'\n'
+
+
+class PlaceholderTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.overlay = Path(self.directory.name) / "production"
+        for relative, text in {
+            "kustomization.yaml": KUSTOMIZATION,
+            "environment.yaml": ENVIRONMENT,
+            "runtime-secret.enc.yaml": SECRETS,
+            "backing/redis-dedicated/redis.yaml": LISTED,
+            "backing/postgres-dedicated/postgres.yaml": UNLISTED,
+        }.items():
+            path = self.overlay / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_each_placeholder_is_named_by_file_line_and_key(self) -> None:
+        environment = self.overlay / "environment.yaml"
+        secrets = self.overlay / "runtime-secret.enc.yaml"
+        redis = self.overlay / "backing/redis-dedicated/redis.yaml"
+        self.assertEqual(
+            pins.placeholder_keys(environment),
+            [(7, "APP__AUTH__ISSUER"), (13, "CLERK_PUBLISHABLE_KEY")],
+        )
+        self.assertEqual(pins.placeholder_keys(secrets), [(10, "keys")])
+        self.assertEqual(pins.placeholder_keys(redis), [(1, "auth")])
+        with self.assertRaises(SystemExit) as refused:
+            pins.main(["check-placeholders", str(self.overlay)])
+        message = str(refused.exception.code)
+        self.assertIn(f"{environment}:7 APP__AUTH__ISSUER", message)
+        self.assertIn(f"{environment}:13 CLERK_PUBLISHABLE_KEY", message)
+        self.assertIn(f"{secrets}:10 keys", message)
+        self.assertIn(f"{redis}:1 auth", message)
+        self.assertNotIn("postgres", message)
+
+    def test_a_filled_overlay_passes_and_unlisted_components_are_ignored(self) -> None:
+        (self.overlay / "environment.yaml").write_text(FILLED_ENVIRONMENT, encoding="utf-8")
+        (self.overlay / "runtime-secret.enc.yaml").write_text(
+            SECRETS.replace("REPLACE_ME", "1:a2V5"), encoding="utf-8"
+        )
+        (self.overlay / "backing/redis-dedicated/redis.yaml").write_text(
+            "auth: none\n", encoding="utf-8"
+        )
+        self.assertIsNone(pins.main(["check-placeholders", str(self.overlay)]))
+
+    def test_only_listed_components_count(self) -> None:
+        self.assertEqual(
+            pins.listed_components(self.overlay / "kustomization.yaml"),
+            ["backing/redis-dedicated"],
+        )
+        empty = self.overlay / "empty.yaml"
+        empty.write_text("components: []\npatches:\n  - path: x.yaml\n", encoding="utf-8")
+        self.assertEqual(pins.listed_components(empty), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -85,6 +85,8 @@ A product with the web component deploys its web app next to the API, from one i
 
 The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because browser sessions need the shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-browser-session`, with the keyring for stored refresh tokens. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. Clerk, WorkOS and products without auth get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie for them. The Clerk and WorkOS web apps send a bearer token.
 
+The Clerk and WorkOS web images sign in with the vendor, so their overlays do not point the API at the lab Keycloak realm. `<APP>__AUTH__ISSUER` holds `REPLACE_ME` in both environments, and WorkOS adds `<APP>__AUTH__CLIENT_ID` the same way. Clerk overlays also set `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts.
+
 The identity provider must allow the web host as a redirect target. The product's `deploy/gitops/README.md` lists the redirect URI, web origin and audience mapper for its flavor.
 
 ## Where the chart comes from
@@ -111,7 +113,7 @@ The `*.enc.yaml` files under `deploy/gitops/` start as plaintext placeholders. P
 sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 ```
 
-Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `scripts/promote.sh` refuse to run while any `*.enc.yaml` lacks SOPS metadata, so a plaintext secret cannot reach the GitOps branch through them.
+Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `scripts/promote.sh` refuse to run while any `*.enc.yaml` lacks SOPS metadata, so a plaintext secret cannot reach the GitOps branch through them. `scripts/promote.sh` also refuses while the production overlay, or a backing component it lists, still holds `REPLACE_ME`, and names each file, line and key. Encrypted values are opaque to that check, so replace a secret's placeholders before encrypting it.
 
 ## Release and promote
 

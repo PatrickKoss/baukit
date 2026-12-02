@@ -82,14 +82,17 @@ A confidential client also works. Put its secret into `{{ context.app_name }}-ru
 header and the API sets no cookie{% else %}The API sets no cookie{% endif %}, so CORS runs without credentials.
 {% if context.auth_clerk %}
 In each Clerk instance, allow `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`
-as a redirect URL for hosted sign-in. The web image signs in with Clerk, while both overlays point
-`{{ context.app_env }}__AUTH__ISSUER` at the lab realm. Set it to the Frontend API URL of the environment's Clerk
-instance before the web app calls the API there.
+as a redirect URL for hosted sign-in. The web image signs in with Clerk, so the API verifies Clerk
+session tokens. Each overlay sets `AUTH__AUTHORIZED_PARTIES` to its web origin, because the API accepts
+only tokens whose `azp` is in that list. Add your native app's authorized parties there if it calls the API.
+Set the `REPLACE_ME` in `{{ context.app_env }}__AUTH__ISSUER` to the Frontend API URL of the environment's
+Clerk instance. The API refuses to start with the placeholder.
 {% elif context.auth_workos %}
 In each AuthKit environment, add `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`
 as a redirect URI and the web origin without the trailing slash to the CORS origins. The web image
-signs in with WorkOS, while both overlays point `{{ context.app_env }}__AUTH__ISSUER` at the lab realm. Set it
-and `{{ context.app_env }}__AUTH__CLIENT_ID` to the environment's WorkOS values before the web app calls the API there.
+signs in with WorkOS, so the API verifies WorkOS access tokens. Set the `REPLACE_ME` in
+`{{ context.app_env }}__AUTH__ISSUER` to the environment's AuthKit issuer, `https://api.workos.com/` unless it has a
+custom one, and in `{{ context.app_env }}__AUTH__CLIENT_ID` to the same client ID as `WORKOS_CLIENT_ID`.
 {% endif %}{% endif %}{% endif %}
 ## Backing services
 
@@ -182,7 +185,9 @@ sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testin
 ```
 
 `scripts/release.sh` and `scripts/promote.sh` refuse to run while any `*.enc.yaml` lacks sops
-metadata.
+metadata. `scripts/promote.sh` also refuses while the production overlay, or a backing component its
+`kustomization.yaml` lists, still holds `REPLACE_ME`. It names each file, line and key. Replace the
+placeholders in a secret before you encrypt it, because the check cannot read encrypted values.
 
 ## Releases
 

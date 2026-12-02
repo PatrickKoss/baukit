@@ -10,9 +10,18 @@ spec:
     api:
       replicas: 2
 {% if context.auth_enabled %}      env:
-        - name: {{ context.app_env }}__AUTH__ISSUER
+{% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__ISSUER
           value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
-{% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__AUDIENCE
+{% elif context.auth_clerk %}        # Placeholder: the Frontend API URL of the production Clerk instance. scripts/promote.sh refuses REPLACE_ME.
+        - name: {{ context.app_env }}__AUTH__ISSUER
+          value: REPLACE_ME
+{% else %}        # Placeholders: the production AuthKit issuer, https://api.workos.com/ unless it has a custom one,
+        # and its client_ ID, which equals WORKOS_CLIENT_ID. scripts/promote.sh refuses REPLACE_ME.
+        - name: {{ context.app_env }}__AUTH__ISSUER
+          value: REPLACE_ME
+        - name: {{ context.app_env }}__AUTH__CLIENT_ID
+          value: REPLACE_ME
+{% endif %}{% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__AUDIENCE
           value: {{ context.app_name }}-production
 {% if context.web %}        - name: {{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_ID
           value: {{ context.app_name }}-production
@@ -41,7 +50,8 @@ spec:
 {% endif %}    config:
       overrides:
         HTTP__CORS_ALLOWED_ORIGINS: '["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'
-{% endif %}{% endif %}{% if context.mcp %}    mcp:
+{% if context.auth_clerk %}        AUTH__AUTHORIZED_PARTIES: '["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'
+{% endif %}{% endif %}{% endif %}{% if context.mcp %}    mcp:
       resourceUrl: https://{{ context.app_name }}.{{ context.gitops.domain }}/mcp
       issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
       allowedHosts: [{{ context.app_name }}.{{ context.gitops.domain }}]

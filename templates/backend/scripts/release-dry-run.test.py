@@ -19,6 +19,8 @@ COPIED = [
 ]
 TESTING = "deploy/gitops/testing/release.yaml"
 PRODUCTION = "deploy/gitops/production/release.yaml"
+PRODUCTION_OVERLAY = "deploy/gitops/production"
+PLACEHOLDER = "REPLACE_ME"
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -57,7 +59,13 @@ class ReleaseDryRunTest(unittest.TestCase):
                 shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__"))
             else:
                 shutil.copy2(source, target)
+        for path in (self.root / PRODUCTION_OVERLAY).glob("*.yaml"):
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace(PLACEHOLDER, "filled-in"), encoding="utf-8")
         git(self.root, "init", "--quiet", "--initial-branch=main")
+        self.commit("fixture")
+
+    def commit(self, message: str) -> None:
         git(self.root, "add", ".")
         git(
             self.root,
@@ -68,7 +76,7 @@ class ReleaseDryRunTest(unittest.TestCase):
             "commit",
             "--quiet",
             "-m",
-            "fixture",
+            message,
         )
 
     def tearDown(self) -> None:
@@ -141,6 +149,32 @@ class ReleaseDryRunTest(unittest.TestCase):
             self.assertRegex(line, r"--predicate \S+\.slsa\.json \S+@sha256:[0-9a-f]{64}$")
         for line in verifies:
             self.assertIn("--key ", line)
+
+    def test_promote_refuses_production_placeholders_and_names_them(self) -> None:
+        self.assertEqual(self.script("release.sh").returncode, 0)
+        shipped = sorted((ROOT / PRODUCTION_OVERLAY).glob("*.yaml"))
+        for source in shipped:
+            shutil.copy2(source, self.root / PRODUCTION_OVERLAY / source.name)
+        self.commit("restore the shipped production overlay")
+        before = (self.root / PRODUCTION).read_text(encoding="utf-8")
+
+        promote = self.script("promote.sh")
+        self.assertNotEqual(promote.returncode, 0)
+        held = [path for path in shipped if PLACEHOLDER in path.read_text(encoding="utf-8")]
+        self.assertTrue(held)
+        for path in held:
+            self.assertIn(f"{self.root / PRODUCTION_OVERLAY / path.name}:", promote.stderr)
+        secret = (ROOT / PRODUCTION_OVERLAY / "runtime-secret.enc.yaml").read_text(encoding="utf-8")
+        line = next(
+            number
+            for number, text in enumerate(secret.splitlines(), start=1)
+            if text.strip().endswith(f"__DATABASE__URL: {PLACEHOLDER}")
+        )
+        key = secret.splitlines()[line - 1].strip().partition(":")[0]
+        self.assertIn(f"runtime-secret.enc.yaml:{line} {key}\n", promote.stderr)
+        self.assertNotIn("postgres-dedicated", promote.stderr)
+        self.assertEqual((self.root / PRODUCTION).read_text(encoding="utf-8"), before)
+        self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
     def test_release_refuses_a_dirty_tree(self) -> None:
         (self.root / "untracked").write_text("x\n", encoding="utf-8")
