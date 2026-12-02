@@ -911,6 +911,17 @@ then merges forward into `task/assurance`.
   second device's sync, and the remaining _current.cfg reverts caught by their scenarios. Verified by
   me: baukit-jobs and baukit-trace with --include-ignored, models, model-traces, baukit-check, clippy
   --all-features.
+- 2026-12-02: merged tvefin (782eaabdb), mcpq, cve3-int into task/assurance. TV-E4 partial: products
+  now emit BffSessionFamily (template `with_trace`), and the stack scenario validated BffSessionFamily
+  (5 parts) and JobLease (4 parts); SyncPull is not validated because no template exposes a sync pull
+  route. TV-E5 partial: `scripts/trace-e2e.sh` drives stack, refresh-cancel, two-workers, worker-kill,
+  pg-restart and f05; the reverted JobLease bug is caught by f05, the reverted BffSessionFamily bug is
+  not (HTTP/1 does not cancel the handler), and ErasureSaga, MembershipCache, SuiteInbox and
+  ClientAccountSwitch have no production emission yet. User decision: web apps deploy to the cluster
+  and the homelab from a baukit-owned image, not Vercel; agents web-image and web-deploy started for
+  0.37. Full gate on 0e3a208b2 failed on platform-images (CVE-2026-140044, fixed by cve3), publish
+  order, docs index and a template rustfmt line (fixed in 375e6da97) and two stale read-only
+  targets.
 
 ## Sources
 
