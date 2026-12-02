@@ -611,29 +611,33 @@ then merges forward into `task/assurance`.
 
 ### 0.37.0
 
-- [ ] OB-3 debug controls on the ops listener
+- [x] OB-3 debug controls on the ops listener (merged f117edfc; `PUT /ops/log-level` on API and worker, real-Prometheus exemplar test, platform exemplar storage and Grafana trace links)
 - [x] OB-4 `@baukit/telemetry-web`, `@baukit/telemetry-native` (merged b6494d49; relay `POST /telemetry/v1/logs` in baukit-http, unauthenticated inside the IP limiter; the Loki arrival proof waits for platform-e2e; npm trusted publishers needed for `@baukit/telemetry-web` and `-native`)
 - [x] OB-5 wire telemetry into templates and fixtures (merged b6494d49; `telemetry.test.tsx` in the web and mobile templates)
 - [x] OB-L8 to OB-L12 (merged 45d8b78a; `no-console` at error, metric lint `--runbooks`/`--require-used`, `lint/log-fields.toml` with Rust and TS field rules; integration gate pending)
-- [ ] TV-7 remaining Rust models
-- [ ] TV-9 drift rule in `baukit check`
+- [x] TV-7 remaining Rust models (merged 059057b3; SyncPull, MembershipCache, BffSessionFamily, SuiteLink, SuiteInbox, each with a mutation the trace check rejects; no new bug beyond FX-10)
+- [x] TV-9 drift rule in `baukit check` (merged 059057b3; model-traces counts in-crate test modules)
 - [ ] TV-E4 product e2e hook
 - [ ] TV-E5 fault scenarios
-- [ ] CP-2 generated compliance documents
-- [ ] CP-4 crate `baukit-audit`
-- [ ] CP-7 data inventory
+- [x] CP-2 generated compliance documents (merged 1b8e99c0; `baukit compliance render`, migrations of all 13 products read)
+- [~] CP-4 crate `baukit-audit` (merged c4850422; emitters for erasure, export, login and API tokens keyed by the auth subject; data-inventory rows and the config-change event in `task/as-integ`)
+- [x] CP-7 data inventory (merged 1b8e99c0; `baukit compliance inventory init`; laufbefund must move the EXECUTE ADD COLUMN loops in 0065 and 0072 out of DO blocks)
 - [ ] CP-8 consent record and GPC
 - [ ] CP-15 business continuity
-- [ ] FX-1 gate: every cargo step sets `RUSTC_WRAPPER`; `rust-msrv` builds with the global kache wrapper and leaves read-only outputs later sccache steps cannot overwrite
-- [ ] FX-2 template `android-env.sh`: android-boot trusts the gate's emulator reservation instead of host load at boot time (hebkit booted one emulator, schlauzug waited 1500 s)
+- [x] FX-1 gate: every cargo step sets `RUSTC_WRAPPER`; `rust-msrv` builds with the global kache wrapper and leaves read-only outputs later sccache steps cannot overwrite (merged dd653774)
+- [x] FX-2 template `android-env.sh`: android-boot trusts the gate's emulator reservation instead of host load at boot time (hebkit booted one emulator, schlauzug waited 1500 s) (merged dd653774)
 - [x] FX-3 baukit-jobs `process_claimed_job`: one await with an optional request-id scope, and a test that bounds the future's size against the handler's (merged 1f1341c2; scope_request_id returns the scope future too; 67 KB for a 65 KB handler, was 135 KB)
 - [x] FX-4 `baukit check template-files`: compare template-owned files against the render, and `--update` refuses to record a hash that differs from it (merged 1f1341c2)
-- [ ] FX-5 template `osv-scanner.toml`: render RUSTSEC-2026-0543 only for flavors that reach it
+- [x] FX-5 template `osv-scanner.toml`: render RUSTSEC-2026-0543 only for flavors that reach it (merged dd653774; rmcp 3.12.0 fixes RUSTSEC-2026-0543, so the ignore is gone instead; template changelog says `cargo update -p rmcp`)
 - [x] FX-6 baukit-test watchdog: bound container create, pull and inspect so a stalled Docker daemon fails fast with a named step (merged 1f1341c2; testcontainers runs create, start and wait in one call, so a stall there reports as create)
-- [ ] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7
+- [x] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7 (merged dd653774; platform-e2e pending on the integration gate)
 - [ ] FX-8 `baukit check policy` handles product deploy layouts: an umbrella `deploy/Chart.yaml` with an aliased baukit-app dependency (leitbild), top-level values for sibling charts (heldengang `suite:`, bauvisite `executor:` and `inventory:`), and a gitops overlay that renders no baukit-app HelmRelease (pruefstand deploys through `deploy/k8s`), which gets a note instead of an error
 - [ ] FX-9 `baukit policy check --resources <file>` evaluates the bundle against a dump of live objects, so platform bumps can preflight live tenants (`kyverno apply --cluster` evaluates zero ValidatingPolicy rules)
-- [ ] FX-10 baukit-sync paged resync livelock (found by TV-7): `check_pull_cursor` rejects a cursor in (0, horizon), so a full resync's second page fails again whenever an owner has more than one page of rows below the purge horizon; fix in Rust and `sync-client` with a SyncPull progress property
+- [x] FX-10 baukit-sync paged resync livelock (found by TV-7): `check_pull_cursor` rejects a cursor in (0, horizon), so a full resync's second page fails again whenever an owner has more than one page of rows below the purge horizon; fix in Rust and `sync-client` with a SyncPull progress property (merged 059057b3; ships in 0.37 because `open_pull_window` changes signature and no product uses it)
+- [x] FX-11 `baukit check` walk applied the enclosing repo's `.gitignore`, so a product generated under a gitignored
+  directory (CI's `.generated-fixture/`) lost files from every rule (merged 93a335e7; ignored-root detection, `parents(false)`,
+  subdirectory walks anchored at the product root)
+- [ ] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
 - [ ] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
 - [ ] release 0.37.0
 
@@ -863,6 +867,10 @@ then merges forward into `task/assurance`.
   property tests, but only for critical kernels, guided by a new skill. Three read-only research agents
   covered baukit's own tooling, what adopters get today, and selection criteria; the orchestrator checked
   their claims against the repo. Scheduled as 0.39.0.
+- 2026-12-02: merged wave 1 into task/assurance (cpdoc, fxgate, ob3, tv7, walk, audit) and re-blessed.
+  The first integration gate never ran: full-gate.sh was edited while bash was reading it. A generated
+  auth product failed data-inventory on the 19 audit columns, since CP-4 and CP-7 merged separately;
+  task/as-integ classifies them and wires the config-change audit event. Gate after that.
 
 ## Sources
 
