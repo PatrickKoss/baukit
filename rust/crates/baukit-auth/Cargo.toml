@@ -18,9 +18,14 @@ workspace = true
 sqlx-postgres = ["dep:sqlx", "dep:jiff-sqlx"]
 # Hidden hooks for the fuzz targets. Not a public API.
 fuzzing = []
-# Compiles the BffSessionFamily trace test (src/browser_session/trace_tests.rs).
-# Tests only: the crate itself emits nothing.
-trace-validation = ["browser-session", "baukit-trace/trace-validation"]
+# Emits BffSessionFamily trace events from the browser session service. Tests
+# and local e2e trace builds only, never a release build.
+trace-validation = [
+    "browser-session",
+    "dep:baukit-trace",
+    "baukit-trace/trace-validation",
+    "baukit-telemetry/trace-validation",
+]
 browser-session = [
   "sqlx-postgres",
   "dep:baukit-credential-vault",
@@ -34,6 +39,7 @@ baukit-telemetry.workspace = true
 axum.workspace = true
 base64.workspace = true
 baukit-credential-vault = { workspace = true, optional = true }
+baukit-trace = { workspace = true, optional = true }
 baukit-egress.workspace = true
 baukit-resilience = { workspace = true, features = ["startup"] }
 baukit-http.workspace = true

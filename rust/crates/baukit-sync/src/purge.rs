@@ -138,10 +138,12 @@ pub enum PullGuardError {
     Database(#[from] sqlx::Error),
 }
 
-struct Candidate {
-    id: Uuid,
-    owner_id: Uuid,
-    revision: i64,
+/// A tombstone a purge batch selected, and removed once its owner locked.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Candidate {
+    pub(crate) id: Uuid,
+    pub(crate) owner_id: Uuid,
+    pub(crate) revision: i64,
 }
 
 /// Purges at most `limit` tombstones of one table in the caller's transaction.
@@ -162,6 +164,17 @@ pub async fn purge_tombstone_batch(
     cutoff: Timestamp,
     limit: NonZeroU32,
 ) -> Result<PurgeBatch, PurgeError> {
+    purge_batch_rows(transaction, table, cutoff, limit)
+        .await
+        .map(|(batch, _)| batch)
+}
+
+async fn purge_batch_rows(
+    transaction: &mut Transaction<'_, Postgres>,
+    table: &TombstoneTable,
+    cutoff: Timestamp,
+    limit: NonZeroU32,
+) -> Result<(PurgeBatch, Vec<Candidate>), PurgeError> {
     let candidates = select_candidates(transaction, table, cutoff, limit).await?;
     let selected = candidates.len();
     let locked_owners = lock_owner_counters(transaction, &candidates).await?;
@@ -170,10 +183,11 @@ pub async fn purge_tombstone_batch(
         .filter(|candidate| locked_owners.contains(&candidate.owner_id))
         .collect::<Vec<_>>();
     if purged.is_empty() {
-        return Ok(PurgeBatch {
+        let batch = PurgeBatch {
             selected,
             deleted: 0,
-        });
+        };
+        return Ok((batch, purged));
     }
     let (ids, owners): (Vec<Uuid>, Vec<Uuid>) = purged
         .iter()
@@ -186,7 +200,7 @@ pub async fn purge_tombstone_batch(
         .await?
         .rows_affected();
     raise_horizons(transaction, &purged).await?;
-    Ok(PurgeBatch { selected, deleted })
+    Ok((PurgeBatch { selected, deleted }, purged))
 }
 
 /// Drains each table in order, committing one bounded batch per transaction.
@@ -205,9 +219,19 @@ pub async fn purge_tombstones(
     cutoff: Timestamp,
     limit: NonZeroU32,
 ) -> Result<Vec<PurgedTable>, PurgeError> {
+    purge_tombstones_with(pool, tables, cutoff, limit, &crate::trace::Tracer::none()).await
+}
+
+pub(crate) async fn purge_tombstones_with(
+    pool: &PgPool,
+    tables: &[TombstoneTable],
+    cutoff: Timestamp,
+    limit: NonZeroU32,
+    trace: &crate::trace::Tracer,
+) -> Result<Vec<PurgedTable>, PurgeError> {
     let mut report = Vec::with_capacity(tables.len());
     for table in tables {
-        let deleted = drain_table(pool, table, cutoff, limit).await?;
+        let deleted = drain_table(pool, table, cutoff, limit, trace).await?;
         report.push(PurgedTable {
             table: table.name,
             deleted,
@@ -269,12 +293,15 @@ async fn drain_table(
     table: &TombstoneTable,
     cutoff: Timestamp,
     limit: NonZeroU32,
+    trace: &crate::trace::Tracer,
 ) -> Result<u64, PurgeError> {
     let mut deleted = 0_u64;
     loop {
         let mut transaction = pool.begin().await?;
-        let batch = purge_tombstone_batch(&mut transaction, table, cutoff, limit).await?;
+        let (batch, purged) = purge_batch_rows(&mut transaction, table, cutoff, limit).await?;
+        let horizons = trace.horizons(&mut transaction, &purged).await?;
         transaction.commit().await?;
+        trace.committed(&purged, horizons).await;
         deleted = deleted.saturating_add(batch.deleted);
         if !batch.may_have_more(limit) {
             return Ok(deleted);

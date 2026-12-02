@@ -94,24 +94,43 @@ the old cookie. `MemoryStore::begin` holds the store lock for the whole transact
 the driver sends one refresh at a time and the model's other tabs wait at `Begin`. `model-traces` runs 10
 seeds (`baukit-auth:lib/trace_tests` in `scripts/ci-gate.sh`).
 
-| Event | Model action | Emitted in `trace_tests.rs` | `args` | `state` |
+Every line comes from `browser_session/trace.rs`: `SessionTrace` for the service and its `lines` module,
+which the driver calls too. Lines carry the family id in `args.family`, and
+`BffSessionFamilyTrace.project` splits a trace on it, so each family is checked on its own.
+
+| Event | Model action | Emitted by `SessionTrace` | `args` | `state` |
 |---|---|---|---|---|
-| `Begin` | `Begin(t)` | `Machine::refresh` and `Machine::lost_refresh` once the request is sent | `tab` | |
-| `Replay` | `Replay(t)` | when the IdP saw no call | `tab` | `access` (200 with a token), `loggedOut` (401) |
-| `IdpRefresh` | `IdpRefresh(t)` | when the IdP saw one call | `tab` | `idpCur` (IdP serial + 1), `loggedOut` |
-| `CommitStore` | `CommitStore(t, d)` | after the store row count settled | `tab`, `delivered` | `nrows`, `cookie` (the jar's row) |
+| `Begin` | `Begin(t)` | `refresh_detached` once the refresh resolved, before its `Replay` or `IdpRefresh` | `family`, `tab` | `cookie` and `nrows`, when known |
+| `Replay` | `Replay(t)` | `replay`: a grace replay (`access`) or a revoke after a replay outside grace (`loggedOut`, after the commit) | `family`, `tab` | `access`, `loggedOut` |
+| `IdpRefresh` | `IdpRefresh(t)` | after `idp.refresh` returns, or after `invalid_grant` revoked the family | `family`, `tab` | `idpCur` (driver only), `loggedOut` |
+| `CommitStore` | `CommitStore(t, d)` | after the rotation committed | `family`, `tab` | `nrows`, and `delivered` and `cookie` from the driver |
+
+`Begin`, `CommitStore` and the revoking `Replay` and `IdpRefresh` follow a database commit. `revoked` and
+`committed` in `trace.rs` are the only places that log them.
+
+The service logs every refresh as tab `t1`, since it cannot tell browser tabs apart, and numbers a family's
+rows in commit order in process memory. A refresh holds a trace lock from start to end, so lines from one
+process never interleave. Two processes, or an API with more than one replica, give lines in no common order.
+Families the process never saw exchanged are skipped. `rotate_unused_head` and a lapsed grace window have no
+model action, so a trace that contains them is rejected.
+
+A product turns it on with the `trace-validation` feature and
+`BrowserSessionState::with_trace(SessionTrace::from_env("api")?)`. Without the feature `SessionTrace` is a
+zero-sized type and every call is an empty ready future.
+
+`bff_session_service_trace_matches_the_model` sends lost responses and refreshes through a router built with
+`with_trace` and writes `BffSessionFamily/bff_session_service-<seed>.ndjson` for 10 seeds. Its own code logs
+nothing.
 
 The model has no recovery path for a lost response (see above), and the grace window never lapses in this
 cfg, so after a lost response every later refresh is a grace replay. The traces show one rotation chain, one
 lost response and then replays.
 
-Goldens in `traces/`: `lost_response_then_grace_replays.ndjson` is seed 1.
-`refresh_not_detached_rejected_at_30.ndjson` is seed 1 with `refresh` awaiting `refresh_detached` inline
+Goldens in `traces/`: `lost_response_then_grace_replays.ndjson` is driver seed 1.
+`refresh_not_detached_rejected_at_30.ndjson` is driver seed 1 with `refresh` awaiting `refresh_detached` inline
 instead of in `tokio::spawn` (the code before `fc8e89c7`). The aborted request rolls back, the row count
 stays at 10, and line 30 (`CommitStore` with `nrows` 10) is rejected. The driver also fails on its own there:
 the next refresh sends the rotated token and the IdP logs the browser out.
-
-Production emission, for TV-E4, would go in `service.rs`: `Begin` after `locked_match` in
-`refresh_detached`, `Replay` in `replay`, `IdpRefresh` after `idp.refresh` returns, and `CommitStore` after the
-commit in `rotate`. Whether the browser received the response is only known at the router, so `delivered`
-would come from the response future completing.
+`service_lost_responses_then_grace_replays.ndjson` is service seed 1, and
+`service_refresh_not_detached_rejected_at_32.ndjson` is the same mutation written by the service: line 32 is an
+`IdpRefresh` that logs the browser out.

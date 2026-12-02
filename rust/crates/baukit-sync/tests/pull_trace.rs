@@ -11,10 +11,10 @@
 //! set, every seed writes `SyncPull/pull_trace-<seed>.ndjson`, and
 //! `models/trace-check.sh` checks it against `SyncPullTrace.tla`.
 //!
-//! Row ids are `Uuid::from_u128(2k + t)` for the k-th new row of table index
-//! `t`, so the trace's row number follows the id order the queries sort by and
-//! its parity names the table. Table `notes` is the model's table 1, `tags`
-//! table 2.
+//! Every step goes through `baukit_sync::trace::SyncTrace`, which writes the
+//! lines and numbers rows in id order. One run uses small sequential ids, the
+//! other UUIDv7 ids as products create them. Table `notes` is the model's
+//! table 1, `tags` table 2.
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -24,11 +24,12 @@ use std::{
 
 use baukit_sync::{
     horizon::PullCursorError,
-    pull::{PullCursor, PullWindow, merge_pull_page, open_pull_window},
-    purge::{PullGuardError, TombstoneTable, purge_tombstones},
+    pull::{PullCursor, PullWindow, merge_pull_page},
+    purge::{PullGuardError, TombstoneTable},
+    trace::{PullIsolation, SyncTrace, TracedRow},
 };
 use baukit_test::PostgresTestContainer;
-use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
+use baukit_trace::{SelectedTraceSink, TraceRun};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -36,16 +37,11 @@ use uuid::Uuid;
 
 type TestError = Box<dyn Error + Send + Sync>;
 
-const MODEL: &str = "SyncPull";
 const TABLES: [&str; 2] = ["notes", "tags"];
 const PAGE: NonZeroUsize = NonZeroUsize::MIN;
 const PURGE_LIMIT: NonZeroU32 = NonZeroU32::new(50).expect("fifty is not zero");
 const SEEDS: u64 = 8;
-/// `RowBound` in `SyncPullTrace.tla`: every row number stays below it.
-const ROW_BOUND: u128 = 512;
 const STEPS: usize = 40;
-/// `NoPass` in `SyncPull.tla`: the page returned no `horizonRevision`.
-const NO_PASS: i64 = -1;
 
 const PURGEABLE: [TombstoneTable; 2] = [
     TombstoneTable::new(
@@ -80,18 +76,39 @@ struct Row {
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn sync_pull_trace_replica_matches_reference() -> Result<(), TestError> {
+    run_seeds("pull_trace", Ids::Sequential).await
+}
+
+/// The same machine with UUIDv7 row ids: the trace numbers rows the way it
+/// does for a product.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn sync_pull_v7_ids_trace_matches_the_model() -> Result<(), TestError> {
+    run_seeds("pull_v7", Ids::V7).await
+}
+
+async fn run_seeds(name: &str, ids: Ids) -> Result<(), TestError> {
     let (_fixture, pool) = fixture().await?;
     for seed in 1..=SEEDS {
-        let sink = SelectedTraceSink::from_env(TraceRun::new("pull_trace", seed)?);
-        Machine::new(&pool, seed, &sink).await?.run().await?;
-        sink.finish().await?;
+        let trace = SyncTrace::from_sink(SelectedTraceSink::from_env(TraceRun::new(name, seed)?));
+        Machine::new(&pool, seed, &trace, ids).await?.run().await?;
+        trace.finish().await?;
     }
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Ids {
+    /// `Uuid::from_u128(2k + t)` for the k-th new row of table index `t`.
+    Sequential,
+    /// `Uuid::now_v7()`.
+    V7,
+}
+
 struct Machine<'a> {
     pool: &'a PgPool,
-    sink: &'a SelectedTraceSink,
+    trace: &'a SyncTrace,
+    id_kind: Ids,
     random: Random,
     owner: Uuid,
     ids: Vec<(usize, Uuid)>,
@@ -115,11 +132,13 @@ impl<'a> Machine<'a> {
     async fn new(
         pool: &'a PgPool,
         seed: u64,
-        sink: &'a SelectedTraceSink,
+        trace: &'a SyncTrace,
+        id_kind: Ids,
     ) -> Result<Self, TestError> {
         Ok(Self {
             pool,
-            sink,
+            trace,
+            id_kind,
             random: Random(seed),
             owner: create_owner(pool).await?,
             ids: Vec::new(),
@@ -160,7 +179,10 @@ impl<'a> Machine<'a> {
             }
             machine.next_id += 1;
             let table = machine.random.below(TABLES.len());
-            let id = Uuid::from_u128(2 * machine.next_id + u128::from(table == 1));
+            let id = match machine.id_kind {
+                Ids::Sequential => Uuid::from_u128(2 * machine.next_id + u128::from(table == 1)),
+                Ids::V7 => Uuid::now_v7(),
+            };
             let fresh = (table, id);
             machine.ids.push(fresh);
             fresh
@@ -198,49 +220,25 @@ impl<'a> Machine<'a> {
     async fn write(&mut self, writes: &[Write]) -> Result<(), TestError> {
         let revision = write(self.pool, self.owner, writes).await?;
         record(&mut self.reference, writes);
-        let counter = revision;
-        match writes {
-            [one] => {
-                let (row, table, live) =
-                    (row_number(one.id)?, model_table(one.table)?, !one.deleted);
-                trace_event!(self.sink, model: MODEL, node: "writer", event: "WriteOne",
-                    args: { live: live, row: row, table: table },
-                    state: { counter: counter });
-            }
-            [first, second] => {
-                let (row1, row2) = (row_number(first.id)?, row_number(second.id)?);
-                let (table1, table2) = (model_table(first.table)?, model_table(second.table)?);
-                trace_event!(self.sink, model: MODEL, node: "writer", event: "WriteSameRev",
-                    args: { row1: row1, row2: row2, table1: table1, table2: table2 },
-                    state: { counter: counter });
-            }
-            _ => return Err("a model write stamps one or two rows".into()),
-        }
+        let rows: Vec<TracedRow> = writes
+            .iter()
+            .map(|write| TracedRow {
+                table: write.table,
+                id: write.id,
+                live: !write.deleted,
+            })
+            .collect();
+        self.trace
+            .committed_write(self.owner, revision, &rows)
+            .await;
         Ok(())
     }
 
-    /// `purge_tombstones`, logged as one `Purge` per tombstone of this owner it
-    /// removed, with the horizon it left on the last one.
     async fn purge(&self) -> Result<(), TestError> {
-        let before = tombstones(self.pool, self.owner).await?;
         let cutoff = Timestamp::now() - SignedDuration::from_hours(24);
-        purge_tombstones(self.pool, &PURGEABLE, cutoff, PURGE_LIMIT).await?;
-        let after = tombstones(self.pool, self.owner).await?;
-        let purged: Vec<Uuid> = before
-            .into_iter()
-            .filter(|id| !after.contains(id))
-            .collect();
-        let horizon = horizon(self.pool, self.owner).await?;
-        for (index, id) in purged.iter().enumerate() {
-            let row = row_number(*id)?;
-            if index + 1 == purged.len() {
-                trace_event!(self.sink, model: MODEL, node: "purger", event: "Purge",
-                    args: { row: row }, state: { horizon: horizon });
-            } else {
-                trace_event!(self.sink, model: MODEL, node: "purger", event: "Purge",
-                    args: { row: row }, state: {});
-            }
-        }
+        self.trace
+            .purge_tombstones(self.pool, &PURGEABLE, cutoff, PURGE_LIMIT)
+            .await?;
         Ok(())
     }
 
@@ -273,32 +271,38 @@ impl<'a> Machine<'a> {
         repeatable: bool,
         concurrent: Option<&[Write]>,
     ) -> Result<Option<Served>, TestError> {
-        let isolation = if repeatable { "RR" } else { "RC" };
+        let isolation = if repeatable {
+            PullIsolation::RepeatableRead
+        } else {
+            PullIsolation::ReadCommitted
+        };
         let mut transaction = self.pool.begin().await?;
         if repeatable {
             sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 .execute(&mut *transaction)
                 .await?;
         }
-        let window =
-            match open_pull_window(&mut transaction, self.owner, self.cursor, self.pass_horizon)
-                .await
-            {
-                Ok(window) => window,
-                Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { .. })) => {
-                    transaction.rollback().await?;
-                    trace_event!(self.sink, model: MODEL, node: "client", event: "Begin",
-                    args: { isolation: isolation, resync: true }, state: {});
-                    if let Some(writes) = concurrent {
-                        self.write(writes).await?;
-                    }
-                    return Ok(None);
+        let window = self
+            .trace
+            .open_pull_window(
+                &mut transaction,
+                self.owner,
+                self.cursor,
+                self.pass_horizon,
+                isolation,
+            )
+            .await;
+        let window = match window {
+            Ok(window) => window,
+            Err(PullGuardError::Cursor(PullCursorError::ResyncRequired { .. })) => {
+                transaction.rollback().await?;
+                if let Some(writes) = concurrent {
+                    self.write(writes).await?;
                 }
-                Err(error) => return Err(error.into()),
-            };
-        let hi = window.hi;
-        trace_event!(self.sink, model: MODEL, node: "client", event: "Begin",
-            args: { isolation: isolation, resync: false }, state: { hi: hi });
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
         let mut per_table = Vec::new();
         for (index, table) in TABLES.iter().enumerate() {
             if index == 1
@@ -307,7 +311,15 @@ impl<'a> Machine<'a> {
                 self.write(writes).await?;
             }
             let rows = read_table(&mut transaction, self.owner, table, &window).await?;
-            self.trace_read(index, rows.first()).await?;
+            let first = rows.first().map(|row| {
+                let traced = TracedRow {
+                    table: index,
+                    id: row.id,
+                    live: !row.deleted,
+                };
+                (traced, row.revision)
+            });
+            self.trace.table_read(self.owner, index, first).await;
             per_table.push(rows);
         }
         transaction.commit().await?;
@@ -315,39 +327,15 @@ impl<'a> Machine<'a> {
             PullCursor::after_row(row.revision, row.id)
         });
         let pass_horizon = window.pass_horizon(&page.next);
-        let cursor_rev = page.next.revision;
-        let pass = pass_horizon.unwrap_or(NO_PASS);
-        if page.more {
-            let cursor_row = row_number(page.next.id)?;
-            trace_event!(self.sink, model: MODEL, node: "client", event: "Finish",
-                args: { drained: false },
-                state: { cursor_rev: cursor_rev, cursor_row: cursor_row, pass: pass });
-        } else {
-            trace_event!(self.sink, model: MODEL, node: "client", event: "Finish",
-                args: { drained: true }, state: { cursor_rev: cursor_rev, pass: pass });
-        }
+        self.trace
+            .page_served(self.owner, &window, &page.next, page.more)
+            .await;
         Ok(Some(Served {
             rows: page.rows,
             next: page.next,
             pass_horizon,
             more: page.more,
         }))
-    }
-
-    async fn trace_read(&self, index: usize, row: Option<&Row>) -> Result<(), TestError> {
-        let table = model_table(index)?;
-        match row {
-            Some(row) => {
-                let (number, rev, live) = (row_number(row.id)?, row.revision, !row.deleted);
-                trace_event!(self.sink, model: MODEL, node: "client", event: "ReadTable",
-                    args: { row: number, table: table }, state: { live: live, rev: rev });
-            }
-            None => {
-                trace_event!(self.sink, model: MODEL, node: "client", event: "ReadTable",
-                    args: { row: 0, table: table }, state: {});
-            }
-        }
-        Ok(())
     }
 }
 
@@ -360,18 +348,6 @@ impl Random {
         self.0 ^= self.0 << 17;
         usize::try_from(self.0 % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
     }
-}
-
-fn row_number(id: Uuid) -> Result<i64, TestError> {
-    let row = id.as_u128();
-    if row >= ROW_BOUND {
-        return Err(format!("row number {row} is not below RowBound {ROW_BOUND}").into());
-    }
-    Ok(i64::try_from(row)?)
-}
-
-fn model_table(index: usize) -> Result<i64, TestError> {
-    Ok(i64::try_from(index)? + 1)
 }
 
 fn record(reference: &mut BTreeMap<Uuid, i64>, writes: &[Write]) {
@@ -458,30 +434,6 @@ async fn read_table(
             deleted,
         })
         .collect())
-}
-
-/// This owner's tombstones in both tables, in revision and id order.
-async fn tombstones(pool: &PgPool, owner: Uuid) -> Result<Vec<Uuid>, TestError> {
-    let ids = sqlx::query_scalar(
-        "SELECT id FROM (
-             SELECT id, revision FROM notes WHERE owner_id = $1 AND deleted_at IS NOT NULL
-             UNION ALL
-             SELECT id, revision FROM tags WHERE owner_id = $1 AND deleted_at IS NOT NULL
-         ) t ORDER BY revision, id",
-    )
-    .bind(owner)
-    .fetch_all(pool)
-    .await?;
-    Ok(ids)
-}
-
-async fn horizon(pool: &PgPool, owner: Uuid) -> Result<i64, TestError> {
-    let horizon: Option<i64> =
-        sqlx::query_scalar("SELECT horizon_revision FROM sync_purge_horizons WHERE owner_id = $1")
-            .bind(owner)
-            .fetch_optional(pool)
-            .await?;
-    Ok(horizon.unwrap_or(0))
 }
 
 async fn create_owner(pool: &PgPool) -> Result<Uuid, TestError> {

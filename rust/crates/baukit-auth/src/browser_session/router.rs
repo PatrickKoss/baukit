@@ -76,6 +76,23 @@ impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
     }
 }
 
+impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
+    /// Writes BffSessionFamily trace events for the refreshes this state
+    /// serves. Without the `trace-validation` feature the trace is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BrowserSessionError::SharedState`] when the state was cloned
+    /// before; attach the trace right after building it.
+    pub fn with_trace(mut self, trace: super::SessionTrace) -> Result<Self, BrowserSessionError> {
+        let service = Arc::get_mut(&mut self.inner)
+            .and_then(|inner| Arc::get_mut(&mut inner.service))
+            .ok_or(BrowserSessionError::SharedState)?;
+        service.set_trace(trace);
+        Ok(self)
+    }
+}
+
 struct StateInner<L, S, P, C> {
     service: Arc<SessionService<S, P, C>>,
     cookie: CookieSettings,
@@ -115,6 +132,9 @@ pub enum BrowserSessionError {
     /// IdP discovery failed.
     #[error(transparent)]
     Discovery(#[from] IdpDiscoveryError),
+    /// [`BrowserSessionState::with_trace`] ran after the state was cloned.
+    #[error("attach the session trace before the browser session state is cloned")]
+    SharedState,
 }
 
 impl<L: BrowserSessionRateLimiter> BrowserSessionState<L> {

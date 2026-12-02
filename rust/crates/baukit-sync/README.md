@@ -15,6 +15,7 @@ should. The clock orders timestamps. It does not choose which record wins.
 |---|---|---|
 | none | `hlc`, the `horizon` cursor rule and wire constants, and the reference SQL constants | `serde`, `thiserror` |
 | `sqlx-postgres` | `next_revision`, `ensure_owner`, `current_revision`, `current_revision_for_update`, and the `purge` module | SQLx 0.9 with PostgreSQL, `jiff`, `jiff-sqlx`, `uuid` |
+| `trace-validation` | `trace::SyncTrace` writes `models/SyncPull` trace lines to `BAUKIT_TRACE_DIR` (see `models/SyncPull/README.md`). Without it `SyncTrace` only runs the steps it wraps | `sqlx-postgres`, `baukit-trace` |
 
 A backend that allocates revisions or purges tombstones enables the feature:
 

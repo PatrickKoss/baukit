@@ -70,27 +70,34 @@ differ from `SyncPull.cfg`:
 - Rows are `1..512` (`RowBound`). TLC evaluates a constant that a cfg replaces with a definition at every
   use, so the bound is a literal instead of the largest row in the trace. `MaxId` is 512, the row number
   that stands for `Uuid::max()` in a drained cursor.
-- A row's table is its parity (`TraceTableOf`): the test gives the k-th new row of table index `t` the id
-  `Uuid::from_u128(2k + t)`, so row numbers follow the id order the queries sort by.
+- A row's table is its parity (`TraceTableOf`), and row numbers follow the id order the queries sort by.
 
 ### Emission points
 
 baukit-sync has the building blocks of a pull (`next_revision`, `open_pull_window`, `merge_pull_page`,
-`purge_tombstones`), but the caller writes the rows and the per-table queries. So the emission points sit in
-the driver that assembles them, `rust/crates/baukit-sync/tests/pull_trace.rs`, right after the step
-commits. The crate emits nothing, and its `trace-validation` feature only compiles that test.
+`purge_tombstones`), and the product writes the rows and the per-table queries. `baukit_sync::trace::SyncTrace`
+wraps the crate's steps and takes the product's as calls, and its `lines` module is the only code that writes
+SyncPull lines. `tests/pull_trace.rs` uses the same `SyncTrace`. Without the `trace-validation` feature each
+method only runs the step it wraps.
 
-`TraceSchema` in `SyncPullTrace.tla` enforces the key sets (see ../README.md). Row numbers are as above;
-`table` is 1 for `notes` and 2 for `tags`.
+`SyncTrace` numbers an owner's rows in the order it first sees their ids, skipping one number when needed so
+the parity names the table. Ids must therefore arrive in increasing order, as UUIDv7 ids from one process do.
+An id below one already numbered, a third table, or more than 511 rows stops that owner's lines, and
+`SyncTrace::finish` returns the first such error. Every line carries `args.owner`, and
+`SyncPullTrace.project` splits the trace on it. `ReadTable` logs only the first row of a page, so the model
+matches a product only at page size 1.
 
-| Event | Model action | Emitted in `tests/pull_trace.rs` | `args` | `state` |
+`WriteOne`, `WriteSameRev` and `Purge` follow a database commit. They are logged only by
+`SyncTrace::committed_write` and by the purge's `committed` step in `trace.rs`.
+
+| Event | Model action | Logged by | `args` | `state` |
 |---|---|---|---|---|
-| `WriteOne` | `WriteOne(row, live)` | `Machine::write` after the write transaction commits, for a one-row write | `live`, `row`, `table` | `counter` (the revision `next_revision` returned) |
-| `WriteSameRev` | `WriteSameRev(row1, row2)` | `Machine::write`, for two live rows stamped with one revision, `row1 < row2` | `row1`, `row2`, `table1`, `table2` | `counter` |
-| `Purge` | `Purge(row)` | `Machine::purge`, once per tombstone of the owner that `purge_tombstones` removed, in revision order | `row` | `horizon` on the last line of a purge |
-| `Begin` | `Begin` | `Machine::pull` after `open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `resync` | `hi` (the window's `hi`) unless resync |
-| `ReadTable` | `ReadTable(table)` | `Machine::trace_read` after each windowed table query; `row` 0 is an empty page | `row`, `table` | `live`, `rev` of the returned row |
-| `Finish` | `Finish` | `Machine::pull` after commit and `merge_pull_page` | `drained` (`more` is false) | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
+| `WriteOne` | `WriteOne(row, live)` | `committed_write` with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
+| `WriteSameRev` | `WriteSameRev(row1, row2)` | `committed_write` with two live rows, `row1 < row2` | `owner`, `row1`, `row2`, `table1`, `table2` | `counter` |
+| `Purge` | `Purge(row)` | `SyncTrace::purge_tombstones`, after each batch commits, once per removed tombstone in revision order; owners the trace never saw are skipped | `owner`, `row` | `horizon` on the owner's last line of the batch |
+| `Begin` | `Begin` | `SyncTrace::open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `owner`, `resync` | `hi` (the window's `hi`) unless resync |
+| `ReadTable` | `ReadTable(table)` | `table_read` after each windowed table query; `row` 0 is an empty page | `owner`, `row`, `table` | `live`, `rev` of the returned row |
+| `Finish` | `Finish` | `page_served` after commit and `merge_pull_page` | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
 
 ### Paired test
 
@@ -101,7 +108,8 @@ between the two table reads. P-11 itself also writes three rows per revision, mi
 multi-row writes, erases the owner and pages two rows at a time; the model has none of those. After every
 full pull the replica must equal the reference, as in P-11. With `--features trace-validation` and
 `BAUKIT_TRACE_DIR` set, each seed writes `SyncPull/pull_trace-<seed>.ndjson`, and `make model-traces`
-checks all eight.
+checks all eight. `sync_pull_v7_ids_trace_matches_the_model` runs the same machine with `Uuid::now_v7()` ids
+and writes `SyncPull/pull_v7-<seed>.ndjson`.
 
 Reverting the merged-page fix in `merge_pull_page` (cutting at the highest last position across full tables
 instead of the lowest) fails the test's replica assertion on seed 1, and trace validation rejects the same
