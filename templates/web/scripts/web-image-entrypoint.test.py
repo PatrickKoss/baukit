@@ -121,17 +121,41 @@ class EntrypointTest(unittest.TestCase):
     def test_a_value_that_could_break_the_header_is_refused(self):
         for value in ("https://x;y", "https://x y", "https://x,y", "api.example.test", "ftp://x"):
             with self.subTest(value=value):
-                self.assert_refused("BAUKIT_WEB_API_URL must be an absolute http(s) URL", API_URL=value)
+                self.assert_refused(
+                    "BAUKIT_WEB_API_URL must be an absolute http(s) URL", API_URL=value
+                )
 
     def test_quotes_backslashes_and_newlines_are_refused(self):
         self.assert_refused("BAUKIT_WEB_CLIENT contains a quote", API_URL=API, CLIENT='client_"a')
         self.assert_refused("BAUKIT_WEB_CLIENT contains a quote", API_URL=API, CLIENT="client_\\a")
-        self.assert_refused("BAUKIT_WEB_CLIENT contains a newline", API_URL=API, CLIENT="client_a\nb")
+        self.assert_refused(
+            "BAUKIT_WEB_CLIENT contains a newline", API_URL=API, CLIENT="client_a\nb"
+        )
+
+    def test_a_permissive_product_pattern_cannot_break_the_json(self):
+        (self.product / "notes.values").write_text("NOTE pattern:.+ optional note\n")
+        for value in ('a","admin":true,"x":"', "a\\u0022b", "a\tb", "a\x7fb"):
+            with self.subTest(value=value):
+                self.assert_refused(
+                    "BAUKIT_WEB_NOTE contains a quote, backslash or control character",
+                    API_URL=API,
+                    NOTE=value,
+                )
+        config, _, _ = self.started(API_URL=API, NOTE="it's <b>$5</b> & more")
+        self.assertEqual(config["note"], "it's <b>$5</b> & more")
+
+    def test_a_pattern_value_never_reaches_the_policy(self):
+        (self.product / "notes.values").write_text("NOTE pattern:.+ optional note\n")
+        self.template.write_text("connect-src 'self' @NOTE@\n")
+        _, policy, _ = self.started(API_URL=API, NOTE="https://evil.example.test")
+        self.assertEqual(policy, "connect-src 'self'")
 
     def test_http_needs_an_explicit_opt_in_and_drops_the_upgrade(self):
         local = "http://localhost:8180"
         self.assert_refused("BAUKIT_WEB_API_URL must use https", API_URL=local)
-        self.assert_refused("BAUKIT_WEB_ALLOW_HTTP must be true or false", API_URL=API, ALLOW_HTTP="yes")
+        self.assert_refused(
+            "BAUKIT_WEB_ALLOW_HTTP must be true or false", API_URL=API, ALLOW_HTTP="yes"
+        )
         config, policy, _ = self.started(API_URL=local, ALLOW_HTTP="true")
         self.assertEqual(config, {"apiUrl": local})
         self.assertIn("connect-src 'self' http://localhost:8180;", policy)
@@ -139,8 +163,12 @@ class EntrypointTest(unittest.TestCase):
 
     def test_kinds_reject_values_of_the_wrong_shape(self):
         self.assert_refused("BAUKIT_WEB_OFFLINE must be true or false", API_URL=API, OFFLINE="yes")
-        self.assert_refused("BAUKIT_WEB_SCOPES must be scopes", API_URL=API, SCOPES="openid  profile")
-        self.assert_refused("BAUKIT_WEB_CLIENT must match client_[a-z]+", API_URL=API, CLIENT="other")
+        self.assert_refused(
+            "BAUKIT_WEB_SCOPES must be scopes", API_URL=API, SCOPES="openid  profile"
+        )
+        self.assert_refused(
+            "BAUKIT_WEB_CLIENT must match client_[a-z]+", API_URL=API, CLIENT="other"
+        )
 
     def test_a_clerk_key_fills_its_frontend_api_origin(self):
         self.spec.write_text(SPEC + "CLERK_KEY clerk-key required clerkKey\n")
@@ -149,7 +177,11 @@ class EntrypointTest(unittest.TestCase):
         config, policy, _ = self.started(API_URL=API, CLERK_KEY=f"pk_live_{encoded}")
         self.assertEqual(config["clerkKey"], f"pk_live_{encoded}")
         self.assertEqual(policy, "connect-src 'self' https://clerk.example.test")
-        self.assert_refused("BAUKIT_WEB_CLERK_KEY must be a Clerk publishable key", API_URL=API, CLERK_KEY="sk_live_abc")
+        self.assert_refused(
+            "BAUKIT_WEB_CLERK_KEY must be a Clerk publishable key",
+            API_URL=API,
+            CLERK_KEY="sk_live_abc",
+        )
         bad_host = base64.b64encode(b"clerk.example.test/x$").decode()
         self.assert_refused(
             "BAUKIT_WEB_CLERK_KEY does not encode a Clerk frontend API host",
@@ -172,7 +204,9 @@ class EntrypointTest(unittest.TestCase):
 
     def test_a_template_slot_without_a_runtime_value_is_refused(self):
         self.template.write_text("connect-src 'self' @UNKNOWN@\n")
-        self.assert_refused("the CSP template uses @UNKNOWN@, which no runtime value declares", API_URL=API)
+        self.assert_refused(
+            "the CSP template uses @UNKNOWN@, which no runtime value declares", API_URL=API
+        )
 
     def test_a_broken_value_list_is_refused(self):
         for line, message in (
