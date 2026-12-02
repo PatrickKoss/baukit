@@ -10,8 +10,9 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 {% endif %}{% if context.backend and context.auth_enabled %}| Identity links (provider subject to internal user) | personal | PostgreSQL `user_identities` (`backend/migrations/0002_create_user_identities.sql`) | `DELETE /me` erasure, `backend/tests/identity_erasure_conformance.rs` |
 | Web browser sessions | credential | PostgreSQL `baukit_auth_browser_sessions`, refresh token sealed server side by the `/auth/session` backend-for-frontend (`backend/crates/{{ context.app_name }}-bin/src/browser_session.rs`) | 30 day idle and 90 day absolute timeout by default; erased with the profile (`backend/tests/browser_session_erasure.rs`) |
 {% endif %}{% if context.mobile and context.auth_enabled %}| Native session tokens | credential | device secure store through `mobile/src/auth-storage.ts` | token lifetime; cleared on sign-out |
-{% endif %}{% if context.platform %}| Platform entitlements and inbound receipts | operational | PostgreSQL `platform_entitlement_cache` and `platform_inbound_receipts` (`{{ context.platform_migration }}`) | receipts older than 30 days purged, `backend/tests/platform_integration.rs::signed_fixture_event_reads_entitlements_and_retains_receipts` |
-{% endif %}{% if context.web or context.mobile %}| Local device data | product content | device storage scoped to the signed-in subject | TODO(owner) |
+{% endif %}{% if context.platform %}| Platform entitlements and inbound receipts | operational | PostgreSQL `platform_entitlement_cache` and `platform_inbound_receipts` (`{{ context.platform_migration }}`) | receipts older than 30 days purged, `backend/tests/platform_integration.rs::signed_fixture_event_reads_entitlements_and_retains_receipts`{% if not context.auth_enabled %}; hub erasure requests delete the subject's entitlement rows, `backend/tests/platform_integration.rs::signed_erasure_event_forgets_only_that_subject_and_reports_completion`{% endif %} |
+{% if not context.auth_enabled %}| Platform erasure fences | personal (pseudonymous) | PostgreSQL `platform_erasures` (`backend/migrations/0009_platform_erasures.sql`), SHA-256 of the erased subject | deleted 30 days after the hub acknowledged the report |
+{% endif %}{% endif %}{% if context.web or context.mobile %}| Local device data | product content | device storage scoped to the signed-in subject | TODO(owner) |
 {% endif %}| Telemetry and logs | operational | TODO(owner) | TODO(owner) |
 | Product data classes | TODO(owner) | TODO(owner) | TODO(owner) |
 
@@ -29,7 +30,7 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 {% endif %}{% if context.mcp %}| MCP client to MCP endpoint | `/mcp` and `/.well-known/oauth-protected-resource/mcp` | bearer token for the MCP resource audience |
 {% endif %}{% if context.worker %}| API to worker queue | `job_outbox` rows consumed by the worker | database role |
 {% endif %}{% if context.platform %}| platform hub to API | `POST /platform/inbound` | HMAC signature with the receiver secret |
-| API to platform hub | entitlement ticket pull | service token out, ticket signed with the hub JWKS in |
+| API to platform hub | entitlement ticket pull{% if not context.auth_enabled %}, erasure completion report{% endif %} | service token out, ticket signed with the hub JWKS in |
 {% endif %}| API to third parties | TODO(owner) | TODO(owner) |
 
 ## Threats
@@ -63,4 +64,5 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 {% if context.platform %}| P-01 | platform hub to API | S, R | Forged or replayed hub delivery | HMAC signature with the receiver secret, receipts deduplicate deliveries | `backend/tests/platform_integration.rs::signed_fixture_event_reads_entitlements_and_retains_receipts` | covered |
 | P-02 | API to platform hub | S | Entitlement ticket for another subject accepted | ticket verified against the hub JWKS and bound to the subject | `backend/tests/platform_integration.rs::ticket_source_rejects_a_signed_ticket_for_another_subject` | covered |
 | P-03 | platform hub to API | D | `/platform/*` routes skip the rate limiter | platform routes merged inside the limiter | `backend/tests/platform_integration.rs::platform_routes_sit_inside_the_rate_limiter`, `baukit check security` | covered |
-{% endif %}| T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | open |
+{% if not context.auth_enabled %}| P-04 | platform hub to API | I, R | A hub erasure request leaves the subject's entitlement rows, a late `entitlements.changed` stores them again, or the hub never learns the erasure finished | the erasure handler deletes the rows and records the erasure in the receipt transaction; an erased-subject fence acknowledges later entitlement events without a pull; a reporter posts each committed erasure to the hub until it answers 2xx | `backend/tests/platform_integration.rs::signed_erasure_event_forgets_only_that_subject_and_reports_completion` | covered |
+{% endif %}{% endif %}| T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | open |

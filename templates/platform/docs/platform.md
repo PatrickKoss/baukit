@@ -29,7 +29,8 @@ source settings as `ProductConfig.platform_hub`. All environment keys start with
 | `PLATFORM__STANDALONE_DEFAULT__FEATURES` | JSON array of standalone feature keys, initially `[]`. |
 | `PLATFORM_HUB__TICKET_URL` | Full hub ticket endpoint URL. |
 | `PLATFORM_HUB__SERVICE_TOKEN` | Server-side bearer token with entitlement-read scope. |
-| `PLATFORM_HUB__ALLOW_LOCAL_HTTP` | Allow loopback HTTP for tests and local development, initially `false`. |
+{% if not context.auth_enabled %}| `PLATFORM_HUB__ERASURE_URL` | Full hub endpoint for erasure completion reports. Required in hub mode. |
+{% endif %}| `PLATFORM_HUB__ALLOW_LOCAL_HTTP` | Allow loopback HTTP for tests and local development, initially `false`. |
 
 With no hub settings, `platform::compose` exposes an `Entitlements` service that
 returns the standalone defaults. It mounts no inbound route. PostgreSQL still
@@ -76,8 +77,9 @@ current state when enabling a receiver, because the hub does not backfill.
 
 Implement the product's `PlatformEvents` port in the ports crate, and pass it to
 `platform::compose_with`. The default `LoggingPlatformEvents` logs event types.
-It returns a retryable error for erasure requests until the product implements
-its erasure policy. Entitlement events use `EntitlementEventHandler`; other
+{% if context.auth_enabled %}It returns a retryable error for erasure requests until the product implements
+its erasure policy.{% else %}Erasure requests never reach it: `ProductPlatformHandler` handles them, as the
+next section describes.{% endif %} Entitlement events use `EntitlementEventHandler`; other
 known events reach the product handler with `EventContext`. Use
 `context.postgres()` for writes that must commit with the receipt.
 
@@ -96,10 +98,31 @@ routes with `require_role`. A `StandaloneAccountPlan` needs an
 same transaction as profile deletion. The generated test covers commit and
 rollback. Hub erasure handling must call the product erasure service and report
 completion to the hub after product erasure finishes.
-{% else %}This flavor has no account-erasure flow. Call
-`PostgresEntitlementCache::forget_in_transaction(subject, connection)` in a future
-product erasure transaction, or `EntitlementCache::forget(subject)` outside one.
-{% endif %}
+{% else %}This flavor has no account of its own, so the hub erasure request is the
+erasure path. On `account.erasure_requested`, `ProductPlatformHandler` calls
+`PostgresEntitlementCache::forget_in_transaction(subject, connection)` on
+`context.postgres()` and inserts the `erasureId` with a SHA-256 digest of the
+subject into `platform_erasures`. Both writes commit with the receipt, so a
+failed delivery rolls back and the hub retries it.
+
+`ErasedSubjectFilter` wraps the receiver's handler. For `entitlements.changed`
+it checks the digest before `EntitlementEventHandler::prepare_at` pulls a ticket,
+and again in the receipt transaction. An erased subject's event is acknowledged
+without a pull, so a late event cannot store the row again. Read-through calls
+bypass the receiver: call `PostgresPlatformErasures::is_erased(subject)` before
+`entitlements.current(subject, now)` in product handlers.
+
+In hub mode the API process runs `platform::spawn_erasure_reports`. Every
+60 seconds it POSTs `{"erasureId", "productId"}` to `PLATFORM_HUB__ERASURE_URL`
+with the service token and the erasure ID as `Idempotency-Key`, oldest first,
+and marks the row reported after a 2xx answer. A failed report stays pending
+for the next run. Replicas can report the same erasure twice, so the hub must
+deduplicate on the erasure ID. Reported rows are deleted 30 days later. The
+fence then lapses, which matches the receipt replay window.
+The loop runs under `baukit_runtime::supervised_loop` and sets
+`{{ context.app_crate }}_loop_last_success_timestamp_seconds{loop="platform_erasure_reports"}`
+after each successful run. Alert when it falls behind.
+{% endif %}{% if context.auth_enabled %}
 Both methods delete snapshots and revision cursors for every product of the
 subject. A late `entitlements.changed` can pull and store a row again. Add a
 subject-existence filter outside `EntitlementEventHandler`, before its
@@ -107,7 +130,7 @@ subject-existence filter outside `EntitlementEventHandler`, before its
 refreshing. Filtering inside `PlatformEvents::handle` is too late because
 entitlement events bypass that handler. Also check subject existence before
 read-through calls. The product owns its suite-subject mapping and this filter.
-
+{% endif %}
 ## Receipt retention
 
 {% if context.worker %}The durable worker registers `RetentionJobHandler` alongside the demo job handler.
