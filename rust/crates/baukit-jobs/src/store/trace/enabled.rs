@@ -1,14 +1,12 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 
 use baukit_trace::{
-    SelectedTraceSink, TraceRecord, TraceSink as _, trace_event, tracestate_clock,
-    tracestate_with_clock,
+    SelectedTraceSink, TraceError, TraceRecord, TraceSink as _,
+    database::{self, DatabaseTrace},
+    trace_event, tracestate_clock, tracestate_with_clock,
 };
 use jiff::Timestamp;
-use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction, postgres::PgRow};
+use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
 
 use super::LeaseWrite;
 use crate::store::validation::status_name;
@@ -18,13 +16,13 @@ const MODEL: &str = "JobLease";
 const API_NODE: &str = "api";
 /// The model's `None` for a NULL `locked_by`.
 const NO_WORKER: &str = "none";
-const NEXT_SEQ_SQL: &str = "SELECT nextval('baukit_trace_seq')";
-const TABLE_LOCK_SQL: &str =
-    "SELECT pg_advisory_xact_lock(hashtextextended('baukit-trace:events', 0))";
-const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS baukit_trace_events (seq BIGINT PRIMARY KEY, process TEXT NOT NULL, line TEXT NOT NULL)";
-const INSERT_SQL: &str = "INSERT INTO baukit_trace_events (seq, process, line) VALUES ($1, $2, $3)";
-const TABLE_EXISTS_SQL: &str = "SELECT to_regclass('baukit_trace_events') IS NOT NULL";
-const EXPORT_SQL: &str = "SELECT line FROM baukit_trace_events ORDER BY seq";
+
+fn store_error(error: TraceError) -> StoreError {
+    match error {
+        TraceError::Database(error) => StoreError::database(error),
+        other => StoreError::InvalidData(format!("trace event: {other}")),
+    }
+}
 
 /// Every line in `baukit_trace_events`, ordered by `seq`; empty when no
 /// traced process created the table. Write them next to the trace files
@@ -33,28 +31,14 @@ const EXPORT_SQL: &str = "SELECT line FROM baukit_trace_events ORDER BY seq";
 /// # Errors
 /// [`StoreError::Database`] when a query fails.
 pub async fn database_trace_lines(pool: &PgPool) -> Result<Vec<String>, StoreError> {
-    let exists: bool = sqlx::query_scalar(TABLE_EXISTS_SQL)
-        .fetch_one(pool)
+    database::database_trace_lines(pool)
         .await
-        .map_err(StoreError::database)?;
-    if !exists {
-        return Ok(Vec::new());
-    }
-    sqlx::query_scalar(EXPORT_SQL)
-        .fetch_all(pool)
-        .await
-        .map_err(StoreError::database)
-}
-
-#[derive(Debug)]
-struct Shared {
-    sink: SelectedTraceSink,
-    table_ready: AtomicBool,
+        .map_err(store_error)
 }
 
 /// The sink a store emits to. `None` emits nothing.
 #[derive(Clone, Debug, Default)]
-pub(in crate::store) struct Tracer(Option<Arc<Shared>>);
+pub(in crate::store) struct Tracer(Option<Arc<DatabaseTrace>>);
 
 /// `trace_seq` of the row an emitting statement returned.
 #[derive(Clone, Copy, Debug)]
@@ -62,38 +46,31 @@ pub(in crate::store) struct TraceSeq(u64);
 
 impl TraceSeq {
     pub(in crate::store) fn of(row: &PgRow) -> Result<Self, StoreError> {
-        seq_value(row.try_get("trace_seq")?).map(Self)
+        database::seq_value(row.try_get("trace_seq")?)
+            .map(Self)
+            .map_err(store_error)
     }
 }
 
 /// The transaction a single-statement write runs in, so its trace line
 /// commits with it.
-pub(in crate::store) struct TraceTx(Transaction<'static, Postgres>);
+pub(in crate::store) struct TraceTx(database::TraceTx);
 
 impl TraceTx {
     pub(in crate::store) fn conn(&mut self) -> &mut PgConnection {
-        &mut self.0
+        self.0.conn()
     }
 
     pub(in crate::store) async fn commit(self) -> Result<(), StoreError> {
-        self.0.commit().await.map_err(StoreError::database)
+        self.0.commit().await.map_err(store_error)
     }
-}
-
-fn seq_value(value: i64) -> Result<u64, StoreError> {
-    u64::try_from(value)
-        .map_err(|_| StoreError::InvalidData(format!("negative trace sequence {value}")))
 }
 
 /// A write whose predicate matched no row changed nothing and holds no lock.
 /// Its sequence value comes after the statement returned, so it is above the
 /// value of every conflicting write that statement saw.
 async fn unlocked_seq(conn: &mut PgConnection) -> Result<u64, StoreError> {
-    let value: i64 = sqlx::query_scalar(NEXT_SEQ_SQL)
-        .fetch_one(conn)
-        .await
-        .map_err(StoreError::database)?;
-    seq_value(value)
+    database::next_seq(conn).await.map_err(store_error)
 }
 
 struct LeaseState {
@@ -133,10 +110,7 @@ impl Tracer {
     }
 
     pub(in crate::store) fn shared(sink: SelectedTraceSink) -> Self {
-        Self(Some(Arc::new(Shared {
-            sink,
-            table_ready: AtomicBool::new(false),
-        })))
+        Self(Some(Arc::new(DatabaseTrace::new(sink))))
     }
 
     pub(in crate::store) fn from_env(process: &str) -> Result<Self, StoreError> {
@@ -146,35 +120,23 @@ impl Tracer {
     }
 
     pub(in crate::store) fn sink(&self) -> Option<&SelectedTraceSink> {
-        self.0.as_deref().map(|shared| &shared.sink)
+        self.0.as_deref().map(DatabaseTrace::sink)
     }
 
     /// Creates `baukit_trace_events` once per process when this tracer
     /// writes lines. Concurrent processes serialize on an advisory lock.
     pub(in crate::store) async fn prepare(&self, pool: &PgPool) -> Result<(), StoreError> {
-        let Some(shared) = self.0.as_deref() else {
-            return Ok(());
-        };
-        if shared.sink.process().is_none() || shared.table_ready.load(Ordering::Acquire) {
-            return Ok(());
+        match self.0.as_deref() {
+            Some(trace) => trace.prepare(pool).await.map_err(store_error),
+            None => Ok(()),
         }
-        let mut transaction = pool.begin().await.map_err(StoreError::database)?;
-        for sql in [TABLE_LOCK_SQL, CREATE_TABLE_SQL] {
-            sqlx::query(sql)
-                .execute(&mut *transaction)
-                .await
-                .map_err(StoreError::database)?;
-        }
-        transaction.commit().await.map_err(StoreError::database)?;
-        shared.table_ready.store(true, Ordering::Release);
-        Ok(())
     }
 
     pub(in crate::store) async fn begin(&self, pool: &PgPool) -> Result<TraceTx, StoreError> {
-        pool.begin()
+        database::TraceTx::begin(pool)
             .await
             .map(TraceTx)
-            .map_err(StoreError::database)
+            .map_err(store_error)
     }
 
     /// Inserts the event on `conn`, in the transaction of the change it describes.
@@ -184,26 +146,10 @@ impl Tracer {
         record: &TraceRecord,
         seq: u64,
     ) -> Result<(), StoreError> {
-        let Some(sink) = self.sink() else {
-            return Ok(());
-        };
-        let (Some(line), Some(process)) = (
-            sink.encode_with_seq(record, seq)
-                .map_err(|error| StoreError::InvalidData(format!("trace event: {error}")))?,
-            sink.process(),
-        ) else {
-            return Ok(());
-        };
-        let seq = i64::try_from(seq)
-            .map_err(|_| StoreError::InvalidData(format!("trace sequence {seq} exceeds BIGINT")))?;
-        sqlx::query(INSERT_SQL)
-            .bind(seq)
-            .bind(process)
-            .bind(line)
-            .execute(conn)
-            .await
-            .map_err(StoreError::database)?;
-        Ok(())
+        match self.0.as_deref() {
+            Some(trace) => trace.record(conn, record, seq).await.map_err(store_error),
+            None => Ok(()),
+        }
     }
 
     /// Carries this process's Lamport clock in the job's `tracestate`, so

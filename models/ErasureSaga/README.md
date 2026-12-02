@@ -55,7 +55,16 @@ then inserts its row, which survives the erasure, and the session it came from i
 ## Trace validation
 
 `ErasureSagaTrace.tla` checks a trace against the fixed design (`ErasureSagaTrace.cfg`, `MaxAttempts = 2`).
-Nothing is silent. `MaxTime` is 1000 so the trace, not the model bound, decides how long the clock runs.
+`Tick` may be silent, because production code cannot see the model's clock. `MaxTime` is 1000 so the trace,
+not the model bound, decides how long the clock runs. The model only compares timestamps, so a silent
+tick is allowed only while some stamp (`authAt`, `erasedAt` or a row tag) equals `now`. A second silent
+tick in a row would order every stamp the same way, and without the limit a rejected production trace
+searched every clock value up to 1000 and ran past the 120-second budget. Every line carries the subject in `args.subject`, and
+`ErasureSagaTrace.project` makes `trace-check.sh` check each subject's lines as a trace of their own.
+
+There are two drivers. `tests/saga_trace.rs` emits the lines from the test and logs everything it can see,
+including the clock, the rows and the IdP account. `tests/saga_production_trace.rs` checks what production
+code emits on its own (below).
 
 The driver is `rust/crates/baukit-erasure/tests/saga_trace.rs`, on Postgres with one subject per seed. It
 holds every process at a gate and picks the next step at random among the ones the model enables:
@@ -89,7 +98,7 @@ at or before the fence and no IdP account. `model-traces` runs it with 12 seeds.
 | `RequestGuarded` | `RequestGuarded` | `Saga::answer_request` after the write committed | | `rows` |
 | `RequestRejected` | stutter, `Fenced(authAt)` | `Saga::answer_request` after `ProfileErased` | | |
 
-`job` is `done` once the job row is gone, which is how both completion paths leave it.
+Every line also carries `subject` in `args`. `job` is `done` once the job row is gone, which is how both completion paths leave it.
 
 Not driven, so not in any trace:
 
@@ -108,6 +117,49 @@ commits while a parked write waits on the lock and is rejected, the inline attem
 get a 503, and the second worker attempt deletes the account. `skipped_fence_rejected_at_7.ndjson` comes from
 seed 1 with the fence INSERT in `ErasureService::erase` removed: a write that waited on the erase's lock is
 admitted after the commit, which line 7 rejects (the test's own assertion fails on the same write).
+
+## Production emission
+
+With the `trace-validation` feature, `PostgresErasureStore::with_trace` makes baukit-erasure write these
+lines into `baukit_trace_events`, and baukit-auth's `SessionTrace::with_subject_logins` adds `Login`. The
+`seq` comes from `baukit_trace_seq`, so lines from the api, the worker and auth processes merge into one
+order. A line that describes a database change is inserted in that change's transaction.
+
+| Event | Where | `state` |
+|---|---|---|
+| `Login` | baukit-auth `exchange`, after the session commits | |
+| `EraseLock` | `erase`, after `guard_subject`, in the erase transaction | |
+| `EraseProduct` | `erase`, after `product.erase`, in the erase transaction | |
+| `EraseCommit` | `erase`, just before the commit (delete mode only) | `op`, `job` |
+| `Inline(answer)` | `complete_reserved` in its transaction, or `release_reservation` before the release | `op`, `job`, none when a worker had claimed the job |
+| `Claim`, `WorkerDelete(answer)` | `IdentityDeletionHandler`, once the provider answered: in the completion transaction, after a requeue, or after `fail_operation` | `attempts`; `op`, `job` |
+| `RequestGuarded` | `guard_subject`, in the request's transaction | |
+| `RequestRejected` | `guard_subject` on `ProfileErased` | |
+
+The answer is what the provider said, as `observe_deletion_status` saw it: a bare 404 is `404other` even
+when a deleter accepts it. An inline timeout or an unreachable provider logs `retryable`.
+
+Not emitted, by design:
+
+- `EraseCrash`. A rolled-back erase takes its lines with it, so the trace shows an erase that never started.
+- `Tick`, and the `authAt`, `rows`, `deleted` and `account` state, which the code cannot see.
+- A deferred worker attempt (`Unavailable`), which consumes no attempt and is no model step. Its `Claim` is
+  dropped with it.
+
+Known gaps: an inline attempt that ends right as its reservation runs out can find the job claimed. It then
+logs `Inline` before the worker's `Claim`, which the spec may reject. An inline timeout after the provider
+already deleted the account logs `retryable`, and the worker's later `404missing` is then not possible in the
+model. Both need the provider to answer at the timeout's edge.
+
+`tests/saga_production_trace.rs` runs the api, worker and auth processes on one Postgres with the real
+`ClerkAccountDeleter` against a mock IdP: an inline deletion with writes before and after, a provider down
+for the inline attempt and the first claim, a bare 404 that fails the operation, and a write that holds the
+subject lock while the erase starts. With `BAUKIT_TRACE_DIR` set it writes them to
+`ErasureSaga/saga_production.ndjson`. It also runs the two bugs of `ErasureSaga_current.cfg` as copies of
+the old code: F-40 as a deleter that accepts any 404, rejected at its `Inline(404other)` line, and F-42 as a
+`reject_fenced_subject` check followed by an insert in a later transaction, rejected at its
+`RequestGuarded` line. Those land in `saga_production_f40_rejected_at_<N>.ndjson` and
+`saga_production_f42_rejected_at_<N>.ndjson`.
 
 ## Paired tests
 

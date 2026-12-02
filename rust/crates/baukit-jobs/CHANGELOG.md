@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+- The trace table and sequence code moved to `baukit_trace::database`; the `trace-validation` feature enables `baukit-trace/postgres`. JobLease lines and `database_trace_lines` are unchanged.
+
 - The runner's per-job future holds the handler future once. It awaited the attempt in two match arms, so a debug build carried two copies (a 64 KiB handler future grew to 135 KiB, now 67 KiB) and could overflow a 2 MiB test thread.
 
 ## [0.36.1] - 2026-12-02

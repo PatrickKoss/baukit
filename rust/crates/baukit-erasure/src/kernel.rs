@@ -35,6 +35,46 @@ pub const fn deletion_status_outcome(
     Err(IdentityDeletionError::Permanent)
 }
 
+/// An identity provider's answer to a user deletion, before the deleter decides what it means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeletionAnswer {
+    /// A `2xx`: the provider deleted the account now.
+    Deleted,
+    /// A `404` whose body names a missing user: the account was already gone.
+    MissingAccount,
+    /// Any other answer that is not worth a retry, such as a bare `404` from a wrong base URL.
+    Rejected,
+    /// `429` or `5xx`.
+    Retryable,
+}
+
+impl DeletionAnswer {
+    /// The answer's name in the ErasureSaga model (`Answers` in `ErasureSaga.tla`).
+    pub const fn model_name(self) -> &'static str {
+        match self {
+            Self::Deleted => "ok",
+            Self::MissingAccount => "404missing",
+            Self::Rejected => "404other",
+            Self::Retryable => "retryable",
+        }
+    }
+}
+
+/// Names the answer a status and body make, independent of how a deleter classifies it.
+pub const fn deletion_answer(status: u16, body_says_missing: bool) -> DeletionAnswer {
+    if status >= *SUCCESS.start() && status <= *SUCCESS.end() {
+        DeletionAnswer::Deleted
+    } else if status == NOT_FOUND && body_says_missing {
+        DeletionAnswer::MissingAccount
+    } else if status == TOO_MANY_REQUESTS
+        || (status >= *SERVER_ERROR.start() && status <= *SERVER_ERROR.end())
+    {
+        DeletionAnswer::Retryable
+    } else {
+        DeletionAnswer::Rejected
+    }
+}
+
 /// Returns whether `subject` can name exactly one provider user path segment.
 pub fn is_well_formed_subject(subject: &str) -> bool {
     !subject.is_empty()
@@ -157,6 +197,31 @@ mod tests {
             deletion_status_outcome(503, true),
             Err(IdentityDeletionError::Retryable)
         );
+    }
+
+    #[test]
+    fn answers_follow_the_outcome_except_that_they_name_the_bare_not_found() {
+        let cases = [
+            (204, false, DeletionAnswer::Deleted),
+            (404, true, DeletionAnswer::MissingAccount),
+            (404, false, DeletionAnswer::Rejected),
+            (403, true, DeletionAnswer::Rejected),
+            (429, false, DeletionAnswer::Retryable),
+            (503, true, DeletionAnswer::Retryable),
+        ];
+        for (status, missing, answer) in cases {
+            assert_eq!(
+                deletion_answer(status, missing),
+                answer,
+                "{status} {missing}"
+            );
+            let accepted = matches!(
+                answer,
+                DeletionAnswer::Deleted | DeletionAnswer::MissingAccount
+            );
+            assert_eq!(deletion_status_outcome(status, missing).is_ok(), accepted);
+        }
+        assert_eq!(DeletionAnswer::Rejected.model_name(), "404other");
     }
 
     #[test]

@@ -6,7 +6,9 @@
    Logged state is what the database and the fake IdP held after the step.
    Production emission (feature trace-validation) cannot see the clock or the
    IdP's account: it logs no Tick, so a tick may be silent, and it leaves out
-   "authAt" and "account", which Logged then does not check. See README.md. *)
+   "authAt" and "account", which Logged then does not check. Every line
+   carries args.subject; ErasureSagaTrace.project splits the trace on it and
+   removes it before this spec sees a line. See README.md. *)
 EXTENDS ErasureSaga, Naturals, Sequences
 
 VARIABLES l
@@ -98,9 +100,17 @@ IsRequestRejected ==
     /\ Fenced(authAt)
     /\ UNCHANGED vars
 
+\* The model only compares timestamps, so a second silent tick in a row gives
+\* a state that orders every stamp the same way as after the first. Allowing
+\* a silent tick only while some stamp equals now keeps rejected traces from
+\* searching every clock value up to MaxTime, and accepts the same traces.
+SilentTick ==
+    /\ now \in {authAt, erasedAt} \cup rows
+    /\ Silent(Tick)
+
 TraceNext ==
     \/ IsTick
-    \/ Silent(Tick)
+    \/ SilentTick
     \/ IsLogin
     \/ IsEraseLock
     \/ IsEraseProduct

@@ -877,6 +877,7 @@ name = "baukit-trace"
 version = "0.36.1"
 dependencies = [
  "serde_json",
+ "sqlx",
  "tempfile",
  "thiserror",
  "tokio",

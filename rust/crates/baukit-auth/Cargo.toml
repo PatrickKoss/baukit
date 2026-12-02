@@ -24,6 +24,7 @@ trace-validation = [
     "browser-session",
     "dep:baukit-trace",
     "baukit-trace/trace-validation",
+    "baukit-trace/postgres",
     "baukit-telemetry/trace-validation",
 ]
 browser-session = [
