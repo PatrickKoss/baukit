@@ -34,6 +34,14 @@ Keep a tamper-evident record of sign-ins, API token changes, data exports, erasu
 | `baukit_audit_subjects.external_id` | user id | Art. 6(1)(f) GDPR | until the account is erased |
 | `baukit_audit_subjects.subject` | pseudonymous id | Art. 6(1)(f) GDPR | until the account is erased |
 
+## Purpose: consent
+
+Record each grant and withdrawal of consent, and Global Privacy Control opt-outs, to prove them under GDPR Art. 7(1).
+
+| Column | Category | Legal basis | Retention |
+|---|---|---|---|
+| `consent_records.account` | user id | Art. 6(1)(c) GDPR with Art. 7(1) GDPR | until the account is erased; the audit chain keeps a pseudonymous proof |
+
 ## Purpose: entitlements
 
 Apply the plan and features the suite hub grants a user.
@@ -75,6 +83,7 @@ Store and return the items a user saves.
 | `baukit_audit_entries` | exempt: entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies | exempt: pseudonymous security records; the entries hold no data the user provided |
 | `baukit_audit_subjects` | deleted by `ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>` | exempt: maps the account subject to a random pseudonym; GET /me already returns the subject |
 | `baukit_auth_browser_sessions` | deleted by `erase_subject_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |
+| `consent_records` | deleted by `erase_consents` | `GET /me/consents/history` |
 | `erasure_fences` | exempt: holds only a hash of the erased subject, needed to keep the erasure in force | exempt: holds no data about a living account |
 | `erasure_operations` | exempt: holds only hashes of the erased subject, kept to prove Art. 17 erasure | exempt: holds no data about a living account |
 | `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /items` |

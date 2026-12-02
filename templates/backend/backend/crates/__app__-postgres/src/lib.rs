@@ -260,6 +260,7 @@ impl baukit_erasure::ProductErasure for PostgresProfileErasure {
             .await?;
         baukit_auth::browser_session::erase_subject_browser_sessions(&mut *connection, subject)
             .await?;
+        baukit_data_subject::consent::erase_consents(&mut *connection, subject).await?;
         sqlx::query("DELETE FROM user_identities WHERE subject = $1")
             .bind(subject)
             .execute(connection)

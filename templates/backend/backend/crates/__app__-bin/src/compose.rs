@@ -48,6 +48,7 @@ impl ApiPorts for ProductPorts {
     type IdentityDeleter = Arc<IdentityDeleter>;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = crate::ProductAuditEvents;
+    type Consent = crate::ProductConsentStore;
 {% elif context.platform %}    type Items = PostgresItemRepository;
 {% else %}    type Items = ItemStore;
 {% endif %}}

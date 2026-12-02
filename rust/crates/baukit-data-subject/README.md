@@ -258,6 +258,43 @@ entry. Every part parses independently as JSON. Pending downloads return 409;
 known expired parts return 410, including after purge. Unknown numbers return 404.
 Receipts remain available until operation retention ends.
 
+## Consent records
+
+The `consent` module keeps the proof of consent that GDPR Art. 7(1) asks for. Every grant and
+withdrawal is a row in `consent_records` with the account, the purpose, the policy version the
+account saw, the source (`user` or `global_privacy_control`) and the time. Triggers refuse `UPDATE`
+and `TRUNCATE`; only erasure deletes rows, by account. Copy `CONSENT_MIGRATION_SQL` into the product's
+migrations.
+
+It lives in this crate because consent is a data subject right next to export and erasure, and the
+erasure and export conventions here apply to it. The audit chain in `baukit-audit` keeps a
+pseudonymous `consent_changed` entry for each row, so the proof that a decision happened outlives the
+erased rows without naming the person.
+
+`ConsentPolicy` comes from configuration:
+
+- the current policy version; a decision under any other version gets `consent_policy_version_stale`,
+- the purposes,
+- the exempt purposes, which need no consent (strictly necessary storage). This list is configuration
+  because the Digital Omnibus may move the cookie rule from TDDDG section 25 into GDPR Art. 88a,
+- the purposes a `Sec-GPC: 1` request opts out of, usually `sale` and `share` for the CCPA.
+
+`consent_routes` serves three routes for the authenticated caller. Each one reads or writes only the
+principal's own rows (`WHERE account = $1`), so there is no id another caller could guess.
+
+| Route | Result |
+|---|---|
+| `GET /me/consents` | policy version, purposes, exempt purposes and the latest decision per purpose |
+| `GET /me/consents/history` | every decision, oldest first: the export and the proof |
+| `PUT /me/consents/{purpose}` | `{"decision": "granted" \| "withdrawn", "policyVersion": "..."}` |
+
+A request with `Sec-GPC: 1` records a withdrawal for each covered purpose that is not withdrawn yet,
+and a grant for a covered purpose in the same request gets `409 consent_global_privacy_control_conflict`.
+Layer `record_global_privacy_control` on the other authenticated routes so the signal counts wherever
+it arrives. When the store cannot record the opt-out, the middleware answers 503 instead of running the
+handler. Mount the routes inside the authentication and rate-limit layers and merge `ConsentOpenApi`
+into the product's OpenAPI document. Call `erase_consents` from the product's erasure transaction.
+
 ## Metrics
 
 `data_subject_requests_total{kind,outcome}` counts each request the

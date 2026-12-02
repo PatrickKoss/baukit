@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 {% if context.platform %}baukit-suite = { workspace = true, features = ["platform", "postgres"] }
 {% endif %}{% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
+baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
 jiff.workspace = true
 {% endif %}baukit-ops = { workspace = true, features = ["sqlx-postgres"] }

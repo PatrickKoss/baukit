@@ -3,7 +3,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{
     AuditError, AuditEvent, DataClass, SubjectRef, TenantId,
-    event::{Actor, LoginMethod, Outcome, RoleChange},
+    event::{Actor, ConsentChange, LoginMethod, Outcome, RoleChange},
 };
 
 /// A SHA-256 digest.
@@ -146,6 +146,13 @@ const fn change(change: RoleChange) -> &'static str {
     }
 }
 
+const fn consent(change: ConsentChange) -> &'static str {
+    match change {
+        ConsentChange::Granted => "granted",
+        ConsentChange::Withdrawn => "withdrawn",
+    }
+}
+
 fn some(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
@@ -215,5 +222,16 @@ fn payload_fields(event: &AuditEvent) -> Vec<(&'static str, Option<String>)> {
         AuditEvent::ConfigChanged { actor: by, key } => {
             vec![("actor", actor(*by)), ("key", some(key.as_str()))]
         }
+        AuditEvent::ConsentChanged {
+            subject: who,
+            purpose,
+            policy_version,
+            change: what,
+        } => vec![
+            ("subject", subject(*who)),
+            ("purpose", some(purpose.as_str())),
+            ("policy_version", some(policy_version.as_str())),
+            ("change", some(consent(*what))),
+        ],
     }
 }

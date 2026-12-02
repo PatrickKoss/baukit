@@ -127,12 +127,19 @@ pub enum RoleChange {
     Revoked,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsentChange {
+    Granted,
+    Withdrawn,
+}
+
 /// The retention class of an entry. [`crate::RetentionPolicy`] maps each to a retention period.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DataClass {
     /// Sign-ins and credentials.
     Security,
-    /// Data subject requests: export and erasure.
+    /// Data subject requests and consent: export, erasure, grants and withdrawals.
     Privacy,
     /// Roles, admin actions and configuration.
     Administration,
@@ -206,6 +213,13 @@ pub enum AuditEvent {
         actor: Actor,
         key: Code,
     },
+    /// A consent grant or withdrawal for one purpose under one policy version.
+    ConsentChanged {
+        subject: SubjectRef,
+        purpose: Code,
+        policy_version: Code,
+        change: ConsentChange,
+    },
 }
 
 /// The schema version of every event type in this release.
@@ -223,6 +237,7 @@ impl AuditEvent {
             Self::SubjectErased { .. } => "subject_erased",
             Self::AdminAction { .. } => "admin_action",
             Self::ConfigChanged { .. } => "config_changed",
+            Self::ConsentChanged { .. } => "consent_changed",
         }
     }
 
@@ -232,7 +247,9 @@ impl AuditEvent {
             Self::Login { .. } | Self::ApiTokenCreated { .. } | Self::ApiTokenRevoked { .. } => {
                 DataClass::Security
             }
-            Self::DataExported { .. } | Self::SubjectErased { .. } => DataClass::Privacy,
+            Self::DataExported { .. }
+            | Self::SubjectErased { .. }
+            | Self::ConsentChanged { .. } => DataClass::Privacy,
             Self::RoleChanged { .. } | Self::AdminAction { .. } | Self::ConfigChanged { .. } => {
                 DataClass::Administration
             }
@@ -248,7 +265,8 @@ impl AuditEvent {
             | Self::ApiTokenCreated { subject, .. }
             | Self::ApiTokenRevoked { subject, .. }
             | Self::DataExported { subject, .. }
-            | Self::SubjectErased { subject, .. } => Some(*subject),
+            | Self::SubjectErased { subject, .. }
+            | Self::ConsentChanged { subject, .. } => Some(*subject),
             Self::AdminAction { actor, .. } | Self::ConfigChanged { actor, .. } => match actor {
                 Actor::Subject(subject) => Some(*subject),
                 Actor::System => None,

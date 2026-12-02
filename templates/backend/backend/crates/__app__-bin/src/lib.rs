@@ -43,10 +43,12 @@ pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
+mod consent;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
+pub use consent::ConsentConfig;
 {% if context.mcp %}pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 {% else %}pub use identity::auth_verifier;
 {% endif %}
@@ -56,6 +58,7 @@ const PRODUCT: &str = "{{ context.app_name }}";
 #[serde(default)]
 {% if context.auth_enabled or context.worker or context.platform %}pub struct ProductConfig {
 {% if context.auth_enabled %}    pub auth: AuthConfig,
+    pub consent: ConsentConfig,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
 {% endif %}{% endif %}{% if context.worker %}    pub worker: WorkerProductConfig,
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
@@ -69,6 +72,7 @@ impl Validate for ProductConfig {
 {% if context.auth_enabled %}        if let Err(auth) = self.auth.validate() {
             errors.extend(auth.into_errors());
         }
+        errors.extend(self.consent.validation_error());
 {% endif %}{% if context.worker %}        if let Err(worker) = self.worker.validate() {
             errors.extend(worker.into_errors());
         }
@@ -655,6 +659,18 @@ pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_aud
         pool,
         baukit_audit::TenantId::new(AUDIT_TENANT)?,
     ))
+}
+
+/// The consent store the API runs on; every change lands in the audit chain.
+pub type ProductConsentStore =
+    baukit_data_subject::consent::PostgresConsentStore<ProductAuditEvents>;
+
+/// Consent records in PostgreSQL, audited in the same transaction.
+pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_audit::AuditError> {
+    Ok(
+        baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
+            .with_audit_events(audit_events(pool)?),
+    )
 }
 
 pub type IdentityErasureService =

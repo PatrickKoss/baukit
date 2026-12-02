@@ -7,6 +7,7 @@ use axum::{
 };
 use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
 use baukit_config::{Environment, HttpConfig, Secret};
+use baukit_data_subject::consent::{ConsentService, PostgresConsentStore};
 use baukit_erasure::{
     ErasureService, ErasureState, IdentityDeletionHandler, IdentityRetention, NoAccountDeleter,
     PostgresErasureStore,
@@ -26,6 +27,7 @@ use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::AuthConfig;
+use {{ context.app_crate }}_bin::ConsentConfig;
 use {{ context.app_crate }}_bin::identity_erasure;
 use {{ context.app_crate }}_ports::RepositoryError;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
@@ -46,6 +48,7 @@ impl ApiPorts for DeletingPorts {
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
+    type Consent = PostgresConsentStore;
 }
 
 /// Postgres repositories in identity retain mode.
@@ -57,6 +60,7 @@ impl ApiPorts for RetainingPorts {
     type IdentityDeleter = NoAccountDeleter;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
+    type Consent = PostgresConsentStore;
 }
 type TestError = Box<dyn Error + Send + Sync>;
 
@@ -167,6 +171,10 @@ impl IdentityErasureAdapter for EndpointAdapter {
                         service,
                         product: Arc::new(PostgresProfileErasure),
                     },
+                    consent: ConsentService::new(
+                        PostgresConsentStore::new(self.pool.clone()),
+                        ConsentConfig::default().policy()?,
+                    ),
                 },
                 &HttpConfig::default(),
                 baukit_config::Environment::Local,
@@ -457,6 +465,10 @@ async fn retaining_adapter()
                 service,
                 product: Arc::new(PostgresProfileErasure),
             },
+            consent: ConsentService::new(
+                PostgresConsentStore::new(pool.clone()),
+                ConsentConfig::default().policy()?,
+            ),
         },
         &HttpConfig::default(),
         baukit_config::Environment::Local,

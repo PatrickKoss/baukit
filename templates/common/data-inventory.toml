@@ -16,6 +16,10 @@ store = "app-functionality"
 description = "Sign users in, keep their sessions and erase their account on request."
 store = "account-management"
 
+[purposes.consent]
+description = "Record each grant and withdrawal of consent, and Global Privacy Control opt-outs, to prove them under GDPR Art. 7(1)."
+store = "account-management"
+
 [purposes.audit]
 description = "Keep a tamper-evident record of sign-ins, API token changes, data exports, erasures and configuration changes."
 store = "app-functionality"
@@ -136,6 +140,22 @@ payload = { category = "pseudonymous", personal = true }
 payload_digest = { category = "operational", personal = false }
 prev_hash = { category = "operational", personal = false }
 hash = { category = "operational", personal = false }
+
+[tables.consent_records]
+purpose = "consent"
+retention = "until the account is erased; the audit chain keeps a pseudonymous proof"
+legal_basis = "Art. 6(1)(c) GDPR with Art. 7(1) GDPR"
+erasure = { delete = "erase_consents" }
+export = { route = "GET /me/consents/history" }
+
+[tables.consent_records.columns]
+id = { category = "identifier", personal = false }
+account = { category = "user-id", personal = true }
+purpose = { category = "operational", personal = false }
+decision = { category = "operational", personal = false }
+policy_version = { category = "operational", personal = false }
+source = { category = "operational", personal = false }
+recorded_at = { category = "operational", personal = false }
 
 [tables.baukit_audit_subjects]
 purpose = "audit"

@@ -9,7 +9,8 @@ use std::{
 use axum::Router;
 {% if context.auth_enabled %}use baukit_auth::AuthState;
 {% endif %}use baukit_config::{BaukitConfig, Environment};
-{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
+{% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
+{% endif %}{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
     DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
@@ -33,7 +34,8 @@ use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::auth_verifier;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::config_loader;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::consent_store;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
@@ -144,6 +146,10 @@ impl Backend {
                 service: erasure_service,
                 product: Arc::new(PostgresProfileErasure),
             },
+            consent: ConsentService::new(
+                consent_store(pool.clone())?,
+                config.product.consent.policy()?,
+            ),
         };
         Ok(Self {
             api: ApiDependencies {

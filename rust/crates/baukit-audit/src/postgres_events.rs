@@ -123,6 +123,17 @@ async fn resolve(
             actor: actor_in(connection, tenant, actor).await?,
             key: key.clone(),
         },
+        AuditAction::ConsentChanged {
+            account,
+            purpose,
+            policy_version,
+            change,
+        } => AuditEvent::ConsentChanged {
+            subject: pseudonym_in(connection, tenant, account).await?,
+            purpose: purpose.clone(),
+            policy_version: policy_version.clone(),
+            change,
+        },
     })
 }
 

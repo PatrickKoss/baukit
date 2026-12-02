@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Honour Global Privacy Control from `navigator.globalPrivacyControl` and `Sec-GPC: 1`, with a
+  configurable consent policy and exempt purposes.
+
 ## 0.36.0
 
 ### Minor Changes

@@ -2,7 +2,7 @@
 
 Provider-neutral, privacy-first product analytics for Baukit TypeScript applications. The package
 defines the port and the safety policy; PostHog support belongs in the separate web and native
-adapter packages. It has no runtime dependencies.
+adapter packages. Its one runtime dependency is `@baukit/type-guards`.
 
 ## Why a port, not a provider wrapper
 
@@ -100,6 +100,28 @@ the client. On React Native, `HydratedAnalyticsStorage` from
 
 Withdrawal clears commands that have not been handed to the transport. A batch already in flight
 cannot be recalled, which is a transport boundary rather than hidden buffering.
+
+## Global Privacy Control
+
+A browser that sends `navigator.globalPrivacyControl === true`, or a request with `Sec-GPC: 1`,
+opts out of every purpose in `globalPrivacyControlPurposes`. The signal wins over a stored grant
+and is read on every call, so toggling it takes effect at once without touching stored consent.
+
+The policy is configuration. `parseConsentPolicy` checks untrusted input with
+`@baukit/type-guards` and rejects a purpose that is both exempt and GPC-covered:
+
+```ts
+const analytics = new AnalyticsClient<ProductEvent>({
+  context,
+  allowlist,
+  transport,
+  consentPolicy: parseConsentPolicy(config.analyticsConsent),
+});
+```
+
+`DEFAULT_CONSENT_POLICY` captures for `analytics`, exempts nothing and lets GPC cover `analytics`,
+`sale` and `share`. A purpose listed in `exemptPurposes` captures without a grant. Server code
+passes `globalPrivacyControl: secGpcOptOut(request.headers['sec-gpc'])`.
 
 ## Identity
 

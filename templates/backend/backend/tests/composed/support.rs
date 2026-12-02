@@ -15,7 +15,8 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use crate::ports::InMemoryPorts;
-
+{% if context.auth_enabled %}use crate::ports::test_consent;
+{% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
@@ -144,6 +145,7 @@ pub async fn compose_with<V: IdentityVerifier>(
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&state_verifier){% else %}state_verifier{% endif %}),
             erasure,
+            consent: test_consent()?,
         },
         auth: AuthState::from_shared(verifier),
 {% if context.mcp %}        verifier: state_verifier,
