@@ -385,12 +385,13 @@ fn doctor_requires_dedicated_postgres_for_owner_create_role() -> anyhow::Result<
             .join(environment)
             .join("kustomization.yaml");
         let source = fs::read_to_string(&overlay)?;
-        assert!(source.contains("components: []"), "{source}");
+        let shared_postgres = "components:\n  - backing/redis-dedicated\n";
+        assert!(source.contains(shared_postgres), "{source}");
         fs::write(
             &overlay,
             source.replace(
-                "components: []",
-                "components:\n  - backing/postgres-dedicated",
+                shared_postgres,
+                "components:\n  - backing/postgres-dedicated\n  - backing/redis-dedicated\n",
             ),
         )?;
     }
