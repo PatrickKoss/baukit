@@ -19,8 +19,10 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
 ///
 /// Inside a git work tree it lists the tracked files plus the untracked ones that are not
 /// ignored, so a force-added file under an ignored directory is still checked. Elsewhere it
-/// walks the tree honouring `.gitignore` files. Either way it skips symlinks and build, VCS,
-/// vendored and fixture directories.
+/// walks the tree honouring the ignore files from `root` down. A `root` that an enclosing
+/// repository ignores, such as a fixture generated under a gitignored directory, counts as
+/// outside any repository. Either way it skips symlinks and build, VCS, vendored and fixture
+/// directories.
 pub fn files(root: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>> {
     let listed = match git_files(root) {
         Some(listed) => listed,
@@ -36,6 +38,9 @@ pub fn files(root: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>> 
 }
 
 fn git_files(root: &Path) -> Option<Vec<PathBuf>> {
+    if is_ignored_by_enclosing_repository(root) {
+        return None;
+    }
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -62,6 +67,19 @@ fn git_files(root: &Path) -> Option<Vec<PathBuf>> {
     )
 }
 
+fn is_ignored_by_enclosing_repository(root: &Path) -> bool {
+    let Ok(absolute) = root.canonicalize() else {
+        return false;
+    };
+    Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["check-ignore", "-q", "--"])
+        .arg(absolute)
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 fn walked_files(root: &Path) -> Result<Vec<PathBuf>> {
     let walker = WalkBuilder::new(root)
         .hidden(false)
@@ -69,6 +87,7 @@ fn walked_files(root: &Path) -> Result<Vec<PathBuf>> {
         .git_exclude(true)
         .git_global(true)
         .require_git(false)
+        .parents(false)
         .follow_links(false)
         .filter_entry(|entry| !is_skipped(entry.path()))
         .build();

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check` reads ignore files only from the product root down. A product generated under a gitignored directory of another repository, such as baukit's `.generated-fixture/`, used to list no files at all, which showed up as a false `security-txt` finding. A `.gitignore` in a directory above a product outside any repository no longer hides its files either.
 - `baukit check operability` runs OB-L8 to OB-L12. `ob-raw-fetch` fails a global `fetch` in TypeScript outside the transport packages. `ob-domain-tracing` fails a `tracing` dependency in a `*-domain` crate or `baukit-core`. `ob-log-debug-field`, `ob-log-never-field`, `ob-ts-debug-field` and `ob-ts-never-field` keep the debug-only fields of `lint/log-fields.toml` at `debug` on the server and inside `buildDebugAttributes` on the client, and keep IP addresses, user agents and device ids out of logs and telemetry.
 - The web template's `csp/check-build.ts` writes to `process.stdout` and `process.stderr`, since `no-console` is now an error.
 - `check-metric-names.py --runbooks DIR` requires a `runbook_url` that resolves to a file in the repository on every alert, and `--require-used` fails an allowlist metric that no dashboard or alert uses (OB-L11). It also lints product `rules/`. The product quality gate passes both flags.
