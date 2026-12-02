@@ -59,8 +59,8 @@ are JSON arrays in the environment.
 | `allowed_hosts` | empty | Exact `Host` values to accept |
 | `allowed_origins` | empty | Browser origins to accept |
 | `max_request_body_bytes` | 32768 | Request body limit |
-| `requests_per_minute` | 60 | Quota per issuer and subject |
-| `user_requests_per_minute` | unset | Quota per product user after the `AuthenticationPolicy` resolves the principal |
+| `requests_per_minute` | 60 | Quota per API token, or per issuer, subject and OAuth client |
+| `user_requests_per_minute` | `requests_per_minute` | Quota per product user after the `AuthenticationPolicy` resolves the principal, shared by all of that user's tokens and clients |
 
 `McpConfig::validate` rejects the configuration at startup when the resource URL, issuer or an
 origin is not HTTPS or loopback HTTP, when the resource path is not `/mcp`, when `allowed_hosts` is
@@ -120,7 +120,11 @@ of these responses sends `WWW-Authenticate`:
 - Invalid provider metadata or JWKS, other provider 4xx responses and server configuration errors
   answer 500 `{"error":"identity_misconfigured"}`.
 
-Every verified request counts against a quota keyed by resource, issuer and subject. Over the quota
+Every verified request spends two buckets. The identity bucket belongs to one API token, or to one
+issuer, subject and OAuth client, and holds `requests_per_minute`. The user bucket belongs to the
+subject the `AuthenticationPolicy` resolves, so all of a user's tokens and clients share it. It holds
+`user_requests_per_minute`, or `requests_per_minute` when that is unset. Store keys are
+`mcp:<bucket>:<sha256 hex>`, so no issuer, subject or client id lands in Redis. Over either quota
 the server answers 429 `rate_limited` with `Retry-After`. If the store is down it answers 503
 `rate_limit_unavailable`. Rejected bearer tokens count against one shared bucket per resource, so a
 flood of bad tokens turns into 429 as well.
