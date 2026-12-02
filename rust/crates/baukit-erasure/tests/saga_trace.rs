@@ -530,8 +530,10 @@ impl<'a> Saga<'a> {
         }
     }
 
+    /// A pending job is claimed next; the runner may already have claimed it.
     async fn await_claim(&mut self) -> Result<(), TestError> {
-        if self.job().await? != "pending" {
+        let job = self.job().await?;
+        if job != "pending" && job != "running" {
             return Ok(());
         }
         let call = recv(&mut self.worker_calls).await?;
