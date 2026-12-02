@@ -88,6 +88,8 @@ const ITEMS_TABLE: usize = 0;
 /// Namespace of the UUIDv5 that keys an owner's sync counter and rows.
 const OWNER_NAMESPACE: Uuid = Uuid::from_u128(0x6a3f_2c1e_8d4b_4f7a_9e05_b1c2_d3e4_f5a6);
 
+const TOMBSTONE_ITEM: &str = "UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL";
+
 /// The `owner_id` of an owner's items and sync counter: a UUIDv5 of the owner key, so every
 /// replica derives the same partition without a lookup.
 #[must_use]
@@ -267,16 +269,13 @@ impl ItemRepository for PostgresItemRepository {
         let owner = sync_owner_id(owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
         let revision = allocate_revision(&mut transaction, owner).await?;
-        let tombstoned = sqlx::query(
-            "UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 \
-             WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL",
-        )
-        .bind(owner)
-        .bind(id)
-        .bind(revision)
-        .execute(&mut *transaction)
-        .await
-        .map_err(RepositoryError::unavailable)?;
+        let tombstoned = sqlx::query(TOMBSTONE_ITEM)
+            .bind(owner)
+            .bind(id)
+            .bind(revision)
+            .execute(&mut *transaction)
+            .await
+            .map_err(RepositoryError::unavailable)?;
         if tombstoned.rows_affected() != 1 {
             return Ok(false);
         }

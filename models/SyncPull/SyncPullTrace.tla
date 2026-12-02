@@ -33,6 +33,13 @@ TraceMaxId == RowBound
 \* table is its parity and row numbers still follow id order.
 TraceTableOf == [r \in TraceRows |-> (r % 2) + 1]
 
+\* The tables the trace names in a write or a read. A table the trace never
+\* names never had a row, so the client pulls exactly these.
+TableArgs == {"table", "table1", "table2"}
+TraceTables ==
+    UNION {{TraceLog[i].args[k] : k \in TableArgs \cap DOMAIN TraceLog[i].args} :
+           i \in 1..Len(TraceLog)}
+
 TraceView == IF iso = "RR" THEN snap ELSE srv
 
 \* A table query logs its LIMIT; the pull's Finish cuts with the last one.

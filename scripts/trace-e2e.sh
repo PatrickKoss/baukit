@@ -299,26 +299,26 @@ sync_catch_up() {
   return 1
 }
 
-# Two devices of one owner pull page by page while the owner creates, renames and deletes items.
-# Requests run one at a time: SyncPull orders trace lines as the API writes them, and a write's
-# line follows its commit, so concurrent requests could log out of order.
+# One device pulls page by page while its owner creates, renames and deletes items. SyncPull has
+# one client per owner, and collect splits traces by owner, so a second device of the same owner
+# would read as the one client moving its cursor backwards. Requests run one at a time:
+# SyncPull orders trace lines as the API writes them, and a write's line follows its commit, so
+# concurrent requests could log out of order.
 scenario_sync() {
   local first second third
-  rm -f "$OUT"/phone.* "$OUT"/laptop.*
+  rm -f "$OUT"/phone.*
   SYNC_TOKEN=$(sync_token) || return 1
   first=$(sync_write POST /items '{"name":"first"}') || return 1
   second=$(sync_write POST /items '{"name":"second"}') || return 1
   sync_pull phone >/dev/null || return 1
   third=$(sync_write POST /items '{"name":"third"}') || return 1
-  sync_pull laptop >/dev/null || return 1
+  sync_pull phone >/dev/null || return 1
   sync_write PUT "/items/$first" '{"name":"first renamed"}' >/dev/null || return 1
   sync_call DELETE "/items/$second" >/dev/null || return 1
   sync_pull phone >/dev/null || return 1
   sync_call DELETE "/items/$third" >/dev/null || return 1
   sync_catch_up phone || return 1
-  sync_catch_up laptop || return 1
-  echo "phone applied $(wc -l <"$OUT/phone.changes") changes, laptop $(wc -l <"$OUT/laptop.changes")"
-  [ "$(cut -d' ' -f1 "$OUT/phone.cursor")" = "$(cut -d' ' -f1 "$OUT/laptop.cursor")" ] || return 1
+  echo "phone applied $(wc -l <"$OUT/phone.changes") changes"
 }
 
 collect() {

@@ -36,7 +36,7 @@ store = "app-functionality"
 purpose = "service"
 retention = "until the user deletes the item{% if context.auth_enabled %} or the account{% endif %}"
 legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { delete = "{% if context.auth_enabled %}DELETE FROM items WHERE owner_id = $1{% else %}UPDATE items SET name = NULL, deleted_at = now(){% endif %}" }
+erasure = { delete = "{% if context.auth_enabled %}DELETE FROM items WHERE owner_id = $1{% else %}UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL{% endif %}" }
 export = { route = "GET /items" }
 
 [tables.items.columns]
