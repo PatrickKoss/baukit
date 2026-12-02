@@ -123,7 +123,10 @@ async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn E
     insert_browser_session(&pool, "expired", now - three_days).await?;
     insert_browser_session(&pool, "active", now + three_days).await?;
 
-    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
+    let handler = Arc::new(RetentionJobHandler::new(
+        pool.clone(),
+        PostgresJobStore::new(pool.clone()),
+    )?);
     let job_id = handler.enqueue_initial(now).await?.job.id;
     let runner = WorkerRunner::new(
         Arc::new(PostgresJobStore::new(pool.clone())),

@@ -117,8 +117,9 @@ row id; the split removes it before the schema check. `locked_by` is
 | `Cancel` | `Cancel(s)` | `store.rs` `cancel`, from the row `finish_on` returned | `attempt`, `job`, `owned`, `worker` | `attempt`, `locked_by`, `status` (`cancelled`) when owned, else empty |
 | `RequestCancel` | `RequestCancel` | `store.rs` `request_cancellation`, once per row its update returned | `job` | `attempt`, `cancel_requested`, `locked_by`, `status` (`cancelled` for a pending row, `running` otherwise) |
 | none | `Expire` | no emission point: time passes `locked_until` | | |
+| none | `Abandon(s)` | no emission point: `runner/attempt.rs` `process_in_span` drops the attempt when the store call that records its outcome fails (`Unsettled::Store`); the row keeps its lease until it expires | | |
 
-`Expire` is the silent action: before every line the trace spec may take one `Expire` step or none.
+`Expire` and `Abandon(s)` are the silent actions: before every line the trace spec may take one of them or none.
 `state` logs only what the model tracks. `locked_until` appears as `lease_live` on `Claim`, the one event
 where the model sets `leaseLive`; the terminal writes clear the column, while the model leaves `leaseLive`
 alone once the row is terminal. `Sweep` leaves out `cancel_requested`: the sweep clears the column, but the

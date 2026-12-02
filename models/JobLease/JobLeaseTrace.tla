@@ -2,7 +2,8 @@
 (* Trace spec for JobLease. Each trace line names a store event; the matching
    model action must fire with the logged worker and attempt, and the logged
    state fields must hold afterwards. Fields the line omits stay free. Lease
-   expiry has no emission point, so it is the silent action between lines.
+   expiry and a slot abandoning its attempt after a store error have no
+   emission point, so they are the silent actions between lines.
    See README.md for the event table. *)
 EXTENDS JobLease
 
@@ -91,6 +92,7 @@ IsSweep ==
 
 TraceNext ==
     \/ Silent(Expire)
+    \/ \E s \in Slots : Silent(Abandon(s))
     \/ IsClaim
     \/ IsComplete
     \/ IsFail
