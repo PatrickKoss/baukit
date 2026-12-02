@@ -2,15 +2,16 @@
 # Runs a generated product's Compose `trace` profile through one TLA+ trace scenario and checks the
 # traces with `baukit models trace --collect`. See docs/guide/jobs.md.
 #
+#   scripts/trace-e2e.sh fixture PARENT NAME
 #   scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]
 #   scripts/trace-e2e.sh revert NAME RUST_DIR
 #
-# FIXTURE is a product generated with --backend --worker --web --auth oidc --baukit-path rust.
-# SCENARIO is one of: stack, two-workers, worker-kill, pg-restart, f05, refresh-cancel.
-# REVERT puts a fixed design back into a copy of rust/ before the build: joblease-attempt (F-05,
-# JobLease_current.cfg) or bff-inline-refresh (BffSessionFamily_current.cfg). The checkout is never
-# changed. Exit status: 0 when every trace is accepted, 1 when collect rejects one, 2 on usage or
-# setup errors.
+# fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
+# FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
+# pg-restart, f05, refresh-cancel. REVERT puts a fixed design back into a copy of rust/ before the
+# build: joblease-attempt (F-05, JobLease_current.cfg) or bff-inline-refresh
+# (BffSessionFamily_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
+# accepted, 1 when collect rejects one, 2 on usage or setup errors.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,9 +24,10 @@ REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 # Longer than the request timeout, shorter than the 10 s IdP timeout.
 REFRESH_CANCEL_IDP_HOLD=6
 PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
 usage() {
-  sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -62,6 +64,32 @@ apply_revert() {
   fi
 }
 
+# The global cargo wrapper can keep serving a CLI whose include_dir! holds old templates, so the CLI
+# is rebuilt from clean without a wrapper.
+build_cli() {
+  RUSTC_WRAPPER=sccache cargo clean -p baukit-cli --manifest-path "$REPO/cli/Cargo.toml" --target-dir "$CLI_TARGET"
+  RUSTC_WRAPPER='' cargo build --manifest-path "$REPO/cli/Cargo.toml" --bin baukit --target-dir "$CLI_TARGET"
+}
+
+generate_fixture() {
+  local parent=$1 name=$2
+  build_cli
+  mkdir -p "$parent"
+  rm -rf "${parent:?}/$name"
+  "$CLI_TARGET/debug/baukit" new "$name" --backend --worker --web --auth oidc --dir "$parent" --baukit-path "$REPO/rust"
+  if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
+    corepack pnpm --dir "$REPO/typescript" install --frozen-lockfile
+    "$REPO/scripts/build-fixture-ts-packages.sh"
+  fi
+  corepack pnpm --dir "$parent/$name/web" install --frozen-lockfile
+  corepack pnpm --dir "$parent/$name/web" exec playwright install chromium
+}
+
+if [ "${1:-}" = fixture ]; then
+  [ $# -eq 3 ] || usage
+  generate_fixture "$2" "$3"
+  exit 0
+fi
 if [ "${1:-}" = revert ]; then
   [ $# -eq 3 ] || usage
   apply_revert "$2" "$3"
@@ -119,11 +147,16 @@ prepare() {
   mkdir -p "$TRACES"
   rsync -a --exclude target "$REPO/rust/" "$FIXTURE/baukit-rust/"
   [ -z "$REVERT" ] || apply_revert "$REVERT" "$FIXTURE/baukit-rust"
+  # Cargo in the image decides freshness by mtime. rsync keeps the checkout's old mtimes, so a build
+  # after a revert build in the same target cache would reuse the reverted crates; each variant gets
+  # its own cache.
+  local cache_prefix=$PROJECT-${REVERT:-fixed}
   {
     echo "services:"
     for service in $TRACED_SERVICES; do
       printf '  %s:\n    build:\n      args:\n        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s/rust\n' \
         "$service" "$REPO"
+      printf '        CARGO_TARGET_CACHE_PREFIX: %s\n' "$cache_prefix"
       [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_api
     done
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
