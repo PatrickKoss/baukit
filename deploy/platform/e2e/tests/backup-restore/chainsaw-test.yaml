@@ -38,7 +38,7 @@ spec:
               psql_as_owner() {
                 printf '%s\n' "$password" |
                   kubectl -n "$ns" exec -i "$1" -c postgres -- sh -ec \
-                    'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d product -v ON_ERROR_STOP=1 -tAX -c "$2"' \
+                    'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d product -v ON_ERROR_STOP=1 -tAXq -c "$2"' \
                     sentinel "$user" "$2"
               }
               primary() { kubectl -n "$ns" get cluster "$1" -o jsonpath='{.status.currentPrimary}'; }
@@ -136,7 +136,13 @@ spec:
               printf 'backup completed\n'
 
               last_acknowledged="$(psql_as_owner "$(primary "$source")" \
-                "INSERT INTO baukit_e2e_sentinel (token) VALUES ('last-$token') RETURNING extract(epoch from written_at)" | head -n 1)"
+                "INSERT INTO baukit_e2e_sentinel (token) VALUES ('last-$token') RETURNING extract(epoch from written_at)")"
+              case "$last_acknowledged" in
+                ''|*[!0-9.]*|*.*.*)
+                  printf 'expected one epoch from the last insert, got: %s\n' "${last_acknowledged:-<empty>}" >&2
+                  exit 1
+                  ;;
+              esac
               outage_start="$(date +%s.%N)"
               kubectl -n "$ns" delete cluster "$source" --wait=true --timeout=5m
               deadline=$(($(date +%s) + 300))
