@@ -622,7 +622,7 @@ then merges forward into `task/assurance`.
 - [x] CP-2 generated compliance documents (merged 1b8e99c0; `baukit compliance render`, migrations of all 13 products read)
 - [x] CP-4 crate `baukit-audit` (merged c4850422 and 7d4d7bba; emitters for erasure, export, login, API tokens and `PUT /ops/log-level`, all keyed by the auth subject; role changes have no baukit code, products emit `RoleChanged`)
 - [x] CP-7 data inventory (merged 1b8e99c0; `baukit compliance inventory init`; laufbefund must move the EXECUTE ADD COLUMN loops in 0065 and 0072 out of DO blocks)
-- [ ] CP-8 consent record and GPC
+- [x] CP-8 consent record and GPC
 - [x] CP-15 business continuity (merged ac2925b9; `[continuity] rto`/`rpo` and a check rule, DR runbook template, failover and restore e2e write `continuity/<suite>.json`; existing products must add `[continuity]`)
 - [x] FX-1 gate: every cargo step sets `RUSTC_WRAPPER`; `rust-msrv` builds with the global kache wrapper and leaves read-only outputs later sccache steps cannot overwrite (merged dd653774)
 - [x] FX-2 template `android-env.sh`: android-boot trusts the gate's emulator reservation instead of host load at boot time (hebkit booted one emulator, schlauzug waited 1500 s) (merged dd653774)
@@ -884,6 +884,11 @@ then merges forward into `task/assurance`.
 - auditmig merged (8f46d432a): baukit-audit 0001 sets lock/statement timeouts, event_version bigint
   with a u32 CHECK, re-runnable DDL; template copy identical; two Docker tests (range, rerun);
   chain-v1 vectors unchanged (hash encodes the Rust u32).
+- CP-8 merged (fec7840f1): consent store in baukit-data-subject (port, Postgres adapter with a
+  per-account advisory lock and conditional insert, append-only history, /me/consents, Sec-GPC layer,
+  erase and export), consent_changed audit event, analytics-core honours GPC, auth templates migration
+  0019 (platform moves 0018 -> 0020), threat-model rows A-07/A-08/E-07/E-08. Orchestrator fix: consent
+  migration timeouts and re-runnable DDL; 86 data-subject tests incl. Docker green.
 
 ## Sources
 
