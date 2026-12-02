@@ -89,8 +89,8 @@ Source: https://www.aicpa-cima.com/resources/download/2017-trust-services-criter
 | Clause | Name | Controls |
 |---|---|---|
 | A1.1 | Capacity planning | open |
-| A1.2 | Environmental protection, backup and recovery infrastructure | BK-14 |
-| A1.3 | Recovery plan testing | BK-14 |
+| A1.2 | Environmental protection, backup and recovery infrastructure | BK-14, BK-17 |
+| A1.3 | Recovery plan testing | BK-14, BK-17 |
 
 ### Confidentiality
 
@@ -134,7 +134,7 @@ Source: https://www.aicpa-cima.com/resources/download/2017-trust-services-criter
 
 ## ISO/IEC 27001:2022 Annex A
 
-Source: https://www.iso.org/standard/27001. 18 of 93 mapped.
+Source: https://www.iso.org/standard/27001. 21 of 93 mapped.
 
 ### Organizational controls
 
@@ -168,8 +168,8 @@ Source: https://www.iso.org/standard/27001. 18 of 93 mapped.
 | 5.26 | Response to information security incidents | BK-07 |
 | 5.27 | Learning from information security incidents | open |
 | 5.28 | Collection of evidence | open |
-| 5.29 | Information security during disruption | open |
-| 5.30 | ICT readiness for business continuity | open |
+| 5.29 | Information security during disruption | BK-17 |
+| 5.30 | ICT readiness for business continuity | BK-17 |
 | 5.31 | Legal, statutory, regulatory and contractual requirements | open |
 | 5.32 | Intellectual property rights | open |
 | 5.33 | Protection of records | open |
@@ -227,7 +227,7 @@ Source: https://www.iso.org/standard/27001. 18 of 93 mapped.
 | 8.11 | Data masking | BK-12 |
 | 8.12 | Data leakage prevention | open |
 | 8.13 | Information backup | BK-14, APP-01 |
-| 8.14 | Redundancy of information processing facilities | open |
+| 8.14 | Redundancy of information processing facilities | BK-17 |
 | 8.15 | Logging | BK-12 |
 | 8.16 | Monitoring activities | open |
 | 8.17 | Clock synchronization | open |

@@ -5,8 +5,9 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    components::Components, dockerfile, dockerfile::BackendManifest, doctor_layout::DoctorPaths,
-    gate_settings, gate_worker_caps::GateManifest, ports::PortDeclaration,
+    components::Components, continuity::ContinuityManifest, dockerfile,
+    dockerfile::BackendManifest, doctor_layout::DoctorPaths, gate_settings,
+    gate_worker_caps::GateManifest, ports::PortDeclaration,
 };
 
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
@@ -65,6 +66,8 @@ pub struct Manifest {
     pub gitops: Option<GitopsManifest>,
     #[serde(default, skip_serializing_if = "PostgresManifest::is_default")]
     pub postgres: PostgresManifest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<ContinuityManifest>,
 }
 
 /// How the database owner that runs migrations is set up in the dev stack, the tests and a
@@ -427,5 +430,8 @@ pub fn read_manifest(root: &Path) -> Result<Manifest> {
         toml::from_str(&source).with_context(|| format!("could not parse {}", path.display()))?;
     dockerfile::validate(&manifest)?;
     manifest.gate.validate()?;
+    if let Some(continuity) = &manifest.continuity {
+        continuity.validate()?;
+    }
     Ok(manifest)
 }

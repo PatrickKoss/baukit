@@ -620,10 +620,10 @@ then merges forward into `task/assurance`.
 - [ ] TV-E4 product e2e hook
 - [ ] TV-E5 fault scenarios
 - [x] CP-2 generated compliance documents (merged 1b8e99c0; `baukit compliance render`, migrations of all 13 products read)
-- [~] CP-4 crate `baukit-audit` (merged c4850422; emitters for erasure, export, login and API tokens keyed by the auth subject; data-inventory rows and the config-change event in `task/as-integ`)
+- [x] CP-4 crate `baukit-audit` (merged c4850422 and 7d4d7bba; emitters for erasure, export, login, API tokens and `PUT /ops/log-level`, all keyed by the auth subject; role changes have no baukit code, products emit `RoleChanged`)
 - [x] CP-7 data inventory (merged 1b8e99c0; `baukit compliance inventory init`; laufbefund must move the EXECUTE ADD COLUMN loops in 0065 and 0072 out of DO blocks)
 - [ ] CP-8 consent record and GPC
-- [ ] CP-15 business continuity
+- [x] CP-15 business continuity (merged ac2925b9; `[continuity] rto`/`rpo` and a check rule, DR runbook template, failover and restore e2e write `continuity/<suite>.json`; existing products must add `[continuity]`)
 - [x] FX-1 gate: every cargo step sets `RUSTC_WRAPPER`; `rust-msrv` builds with the global kache wrapper and leaves read-only outputs later sccache steps cannot overwrite (merged dd653774)
 - [x] FX-2 template `android-env.sh`: android-boot trusts the gate's emulator reservation instead of host load at boot time (hebkit booted one emulator, schlauzug waited 1500 s) (merged dd653774)
 - [x] FX-3 baukit-jobs `process_claimed_job`: one await with an optional request-id scope, and a test that bounds the future's size against the handler's (merged 1f1341c2; scope_request_id returns the scope future too; 67 KB for a 65 KB handler, was 135 KB)
@@ -638,7 +638,7 @@ then merges forward into `task/assurance`.
   directory (CI's `.generated-fixture/`) lost files from every rule (merged 93a335e7; ignored-root detection, `parents(false)`,
   subdirectory walks anchored at the product root)
 - [ ] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
-- [ ] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
+- [x] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
 - [ ] release 0.37.0
 
 ### 0.38.0
@@ -871,6 +871,16 @@ then merges forward into `task/assurance`.
   The first integration gate never ran: full-gate.sh was edited while bash was reading it. A generated
   auth product failed data-inventory on the 19 audit columns, since CP-4 and CP-7 merged separately;
   task/as-integ classifies them and wires the config-change audit event. Gate after that.
+- 2026-12-02: merged task/as-integ (audit inventory rows, config-change audit event, sql-format and
+  ruff fixes on the merged base) and task/as-cp15. tve45 round 2 moves DB-committed trace lines into
+  the committing transaction after a worker kill lost a claim line; tvemit emits BffSessionFamily and
+  SyncPull from production code so a product e2e can validate them.
+- TV-7b merged (465e74c2d): saga_trace.rs drives the erasure saga on real Postgres with a real
+  WorkerRunner, scripted IdP answers and concurrent product writes; ErasureSagaTrace checks 12 seeds
+  in trace_tests; a fence-skip mutation is rejected. WorkerDelete narrowed to the handler: only a
+  retryable answer with attempts left requeues. Gate 79d943d3c fixes: baukit-audit listed in
+  migrations.toml, testcontainers doc links, continuity ruff format, fuzz lock; audit migration squawk
+  fixes delegated (auditmig).
 
 ## Sources
 

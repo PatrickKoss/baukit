@@ -29,7 +29,8 @@ use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_bin::ItemStore;
 {% endif %}use {{ context.app_crate }}_bin::ProductApiDependencies;
 use {{ context.app_crate }}_bin::ProductConfig;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::auth_verifier;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::audit_events;
+use {{ context.app_crate }}_bin::auth_verifier;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::config_loader;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
@@ -214,6 +215,7 @@ async fn serve(
         move || traffic_gate.stop_accepting()
     });
 {% if context.auth_enabled %}    let erasure = backend.api.api_state.erasure.service.clone();
+    let audit = audit_events(backend.api.pool.clone())?;
 {% endif %}{% if context.platform and not context.auth_enabled %}    let erasure_reports = {{ context.app_crate }}_bin::platform::spawn_erasure_reports(
         backend.api.pool.clone(),
         &config.product,
@@ -230,7 +232,8 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-    )?;
+{% if context.auth_enabled %}        audit,
+{% endif %}    )?;
 {% if context.auth_enabled %}    if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {

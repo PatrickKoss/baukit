@@ -15,6 +15,10 @@ store = "app-functionality"
 [purposes.account]
 description = "Sign users in, keep their sessions and erase their account on request."
 store = "account-management"
+
+[purposes.audit]
+description = "Keep a tamper-evident record of sign-ins, API token changes, data exports, erasures and configuration changes."
+store = "app-functionality"
 {% endif %}{% if context.platform %}
 [purposes.entitlements]
 description = "Apply the plan and features the suite hub grants a user."
@@ -101,6 +105,49 @@ export = { exempt = "holds no data about a living account" }
 [tables.erasure_fences.columns]
 subject_hash = { category = "pseudonymous", personal = true }
 erased_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_heads]
+purpose = "audit"
+retention = "for the life of the deployment; heads only move forward and are never deleted"
+
+[tables.baukit_audit_heads.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+hash = { category = "operational", personal = false }
+anchor_seq = { category = "operational", personal = false }
+anchor_prev_hash = { category = "operational", personal = false }
+
+[tables.baukit_audit_entries]
+purpose = "audit"
+retention = "security and administration entries 400 days, privacy entries 3 years; the daily audit.maintenance job redacts expired payloads and deletes rows below the tenant's anchor"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { exempt = "entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies" }
+export = { exempt = "pseudonymous security records; the entries hold no data the user provided" }
+
+[tables.baukit_audit_entries.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+occurred_at = { category = "operational", personal = false }
+data_class = { category = "operational", personal = false }
+event_type = { category = "operational", personal = false }
+event_version = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+payload = { category = "pseudonymous", personal = true }
+payload_digest = { category = "operational", personal = false }
+prev_hash = { category = "operational", personal = false }
+hash = { category = "operational", personal = false }
+
+[tables.baukit_audit_subjects]
+purpose = "audit"
+retention = "until the account is erased"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { delete = "ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>" }
+export = { exempt = "maps the account subject to a random pseudonym; GET /me already returns the subject" }
+
+[tables.baukit_audit_subjects.columns]
+tenant_id = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+external_id = { category = "user-id", personal = true }
 {% endif %}{% if context.backend and (context.auth_enabled or context.worker) %}
 [tables.job_outbox]
 purpose = "operations"
