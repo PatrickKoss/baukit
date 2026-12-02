@@ -901,6 +901,16 @@ then merges forward into `task/assurance`.
   service.rs; new must-pass configs via <Name>_*_fixed.cfg in models/check.sh; mutations rejected
   (refresh inline-await, merge_pull_page min->max at page 3). Zero-sized and absent from generated
   products without the feature. Prerequisite for TV-E4/E5.
+- TV-E4/TV-E5 JobLease part merged (8e68f95ac): compose trace profile for every backend flavor exports
+  baukit_trace_events, and the Playwright stack teardown runs baukit models trace --collect. JobLease
+  lines commit with their row, refused writes are emitted, JobLease.tla gains Abandon(s) for a store
+  failure during a PostgreSQL outage. Accepted e2e scenarios: two workers, worker kill, PG restart.
+  F-05 revert rejected at line 3 after RetentionJobHandler took the runner's traced store. Still open:
+  TV-E4 needs one e2e run that validates BffSessionFamily and SyncPull too (tvemit emission merged
+  after tve45 forked); TV-E5 needs the suite peer leaving mid-delivery and account deletion during a
+  second device's sync, and the remaining _current.cfg reverts caught by their scenarios. Verified by
+  me: baukit-jobs and baukit-trace with --include-ignored, models, model-traces, baukit-check, clippy
+  --all-features.
 
 ## Sources
 
