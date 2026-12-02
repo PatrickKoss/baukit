@@ -77,7 +77,7 @@ pub async fn append_in_transaction(
     .bind(occurred_at.to_sqlx())
     .bind(header.data_class.as_str())
     .bind(header.event_type)
-    .bind(i32::try_from(EVENT_VERSION).map_err(|_| AuditError::InvalidInput("event version"))?)
+    .bind(i64::from(EVENT_VERSION))
     .bind(header.subject.map(|subject| subject.as_uuid()))
     .bind(&payload)
     .bind(header.payload_digest.as_slice())
@@ -283,7 +283,7 @@ fn entry_from_row(row: &PgRow) -> Result<StoredEntry, AuditError> {
     let tenant: String = row.try_get("tenant_id")?;
     let occurred_at: SqlxTimestamp = row.try_get("occurred_at")?;
     let data_class: String = row.try_get("data_class")?;
-    let event_version: i32 = row.try_get("event_version")?;
+    let event_version: i64 = row.try_get("event_version")?;
     let subject: Option<Uuid> = row.try_get("subject")?;
     Ok(StoredEntry {
         tenant: TenantId::new(&tenant)?,
@@ -292,7 +292,7 @@ fn entry_from_row(row: &PgRow) -> Result<StoredEntry, AuditError> {
         data_class: DataClass::parse(&data_class)?,
         event_type: row.try_get("event_type")?,
         event_version: u32::try_from(event_version)
-            .map_err(|_| AuditError::Corrupt("negative event version"))?,
+            .map_err(|_| AuditError::Corrupt("event version out of range"))?,
         subject: subject.map(SubjectRef::from_uuid),
         payload: row.try_get("payload")?,
         payload_digest: to_hash(&row.try_get::<Vec<u8>, _>("payload_digest")?)?,

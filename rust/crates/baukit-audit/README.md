@@ -106,7 +106,11 @@ computed by a separate reference encoder. `tests/vectors.rs` replays them.
 ## Database guards
 
 `migrations/0001_baukit_audit.sql` creates the tables and triggers. Copy it into the product's
-migrations directory. The triggers raise SQLSTATE `42501` for:
+migrations directory. It follows `docs/migrations/authoring-sql-migrations.md`: it sets
+`lock_timeout` and `statement_timeout` first, and a second run changes nothing. `event_version` is
+a `bigint` whose CHECK keeps it between 1 and `u32::MAX`, the range the entry bytes encode.
+
+The triggers raise SQLSTATE `42501` for:
 
 - any `UPDATE` of an entry, except setting a present payload to `NULL` with every other column
   unchanged (retention redaction; the digest stays, so the chain still verifies);

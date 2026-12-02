@@ -315,3 +315,71 @@ async fn verification_reports_a_tampered_chain() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+const COPY_FIRST_ENTRY_WITH_VERSION: &str = "INSERT INTO baukit_audit_entries \
+     (tenant_id, seq, occurred_at, data_class, event_type, event_version, subject, payload, \
+      payload_digest, prev_hash, hash) \
+     SELECT tenant_id, 2, occurred_at, data_class, event_type, $1, subject, payload, \
+      payload_digest, hash, hash FROM baukit_audit_entries WHERE tenant_id = 'tenant-a' AND seq = 1";
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn event_version_column_holds_exactly_the_u32_range() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool.clone());
+    let tenant = tenant("tenant-a")?;
+    log.append(&tenant, &login(subject()), Timestamp::now())
+        .await?;
+
+    for rejected in [0_i64, i64::from(u32::MAX) + 1] {
+        let error = sqlx::query(COPY_FIRST_ENTRY_WITH_VERSION)
+            .bind(rejected)
+            .execute(&pool)
+            .await
+            .err()
+            .ok_or_else(|| format!("event_version {rejected} was stored"))?;
+        let code = error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .ok_or("no SQLSTATE")?;
+        assert_eq!(code, "23514", "event_version {rejected}");
+    }
+
+    sqlx::query(COPY_FIRST_ENTRY_WITH_VERSION)
+        .bind(i64::from(u32::MAX))
+        .execute(&pool)
+        .await?;
+    let entries = log.entries(&tenant, 1, 10).await?;
+    let versions: Vec<u32> = entries.iter().map(|entry| entry.event_version).collect();
+    assert_eq!(versions, [u32::MAX]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn rerunning_the_migration_keeps_entries_and_guards() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = fixture().await?;
+    let log = PostgresAuditLog::new(pool.clone());
+    let tenant = tenant("tenant-a")?;
+    log.append(&tenant, &login(subject()), Timestamp::now())
+        .await?;
+
+    sqlx::raw_sql(baukit_audit::POSTGRES_MIGRATION_SQL)
+        .execute(&pool)
+        .await?;
+
+    let error = sqlx::query("DELETE FROM baukit_audit_entries WHERE seq = 1")
+        .execute(&pool)
+        .await
+        .err()
+        .ok_or("the rerun dropped the entry guard")?;
+    let code = error
+        .as_database_error()
+        .and_then(|database| database.code())
+        .ok_or("no SQLSTATE")?;
+    assert_eq!(code, "42501");
+    log.append(&tenant, &login(subject()), Timestamp::now())
+        .await?;
+    assert_eq!(intact_count(&log, &tenant).await?, 2);
+    Ok(())
+}
