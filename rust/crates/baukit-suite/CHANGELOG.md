@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The router mounts the signed routes as `/suite/inbound/{linkId}` and `/suite/links/{remoteLinkId}/revoke`, the names `SuiteOpenApi` documents, instead of `{id}`. A product test that matches OpenAPI paths to router templates no longer has to rewrite them. A test now fails when any router template and its OpenAPI path differ.
+
 ## [0.36.1] - 2026-12-02
 
 ## [0.36.0] - 2026-12-01
