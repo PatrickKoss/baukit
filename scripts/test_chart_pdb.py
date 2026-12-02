@@ -155,7 +155,7 @@ class PodDisruptionBudgetChartTest(unittest.TestCase):
         return labels
 
     def test_web_budget_selects_the_web_pods(self) -> None:
-        web_settings = ["web.enabled=true", "web.contentSecurityPolicy=default-src 'self'"]
+        web_settings = ["web.enabled=true", "web.runtime.API_URL=https://api.example.com"]
         self.assertEqual(self.budgets(*web_settings), {})
         result = self.render(*web_settings, "web.replicas=2")
         self.assertEqual(result.returncode, 0, result.stderr)

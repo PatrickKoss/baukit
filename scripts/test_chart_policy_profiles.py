@@ -435,7 +435,7 @@ class ChartRefusesTest(unittest.TestCase):
             ("api.ports.http=80",): "/api/ports/http",
             (
                 "web.enabled=true",
-                "web.contentSecurityPolicy=default-src",
+                "web.runtime.API_URL=https://api.example.com",
                 "web.port=443",
             ): "/web/port",
             ("revisionHistoryLimit=6",): "/revisionHistoryLimit",

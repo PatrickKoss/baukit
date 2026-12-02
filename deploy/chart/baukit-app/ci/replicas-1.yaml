@@ -17,7 +17,8 @@ web:
   replicas: 1
   image:
     tag: 1.0.0
-  contentSecurityPolicy: "default-src 'self'"
+  runtime:
+    API_URL: https://api.example.com
 backing:
   redis:
     mode: dedicated
