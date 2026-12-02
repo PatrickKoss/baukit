@@ -13,7 +13,9 @@ const baseURL = `http://localhost:${String(port)}`;
  */
 export default defineConfig({
   testDir: './stack',
+  testMatch: '*.spec.ts',
   globalSetup: './stack/global-setup.ts',
+  globalTeardown: './stack/global-teardown.ts',
   fullyParallel: true,
   forbidOnly: Boolean(process.env['CI']),
   reporter: [['line']],
