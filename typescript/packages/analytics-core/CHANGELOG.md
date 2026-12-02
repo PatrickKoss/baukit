@@ -5,6 +5,12 @@
 - Honour Global Privacy Control from `navigator.globalPrivacyControl` and `Sec-GPC: 1`, with a
   configurable consent policy and exempt purposes.
 
+## 0.36.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.36.1 train.
+
 ## 0.36.0
 
 ### Minor Changes

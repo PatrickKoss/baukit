@@ -4,9 +4,10 @@
 
 [images."curlimages/curl"]
 expires = 2027-01-16
-reason = "curlimages/curl: no fixed upstream release exists as of 2026-11-17. falcosidekick chart 0.14.1 hardcodes this untagged image in its helm test pod and offers no values key, so it cannot be pinned or bumped (see image-digest-exempt.toml); the HelmRelease test filter excludes falco-falcosidekick-test-connection, so Flux never runs this image. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; Flux never runs this test pod. Follow-up RF29."
+reason = "curlimages/curl: no fixed upstream release exists as of 2026-11-17. falcosidekick chart 0.14.1 hardcodes this untagged image in its helm test pod and offers no values key, so it cannot be pinned or bumped (see image-digest-exempt.toml); the HelmRelease test filter excludes falco-falcosidekick-test-connection, so Flux never runs this image. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; Flux never runs this test pod. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (curlimages/curl:latest was last built on 2026-10-28); Flux never runs this test pod. Follow-up RF29."
 ids = [
   "CVE-2026-107364",
+  "CVE-2026-107494",
   "CVE-2026-112315",
   "CVE-2026-112316",
   "CVE-2026-112317",
@@ -27,8 +28,9 @@ ids = [
 
 [images."docker.io/bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f"]
 expires = 2027-01-16
-reason = "docker.io/bats/bats:1.14.0: no fixed upstream release exists as of 2026-11-17. 1.14.0 is the newest bats image; the findings are Alpine openssl, musl, perl and zlib packages in the short-lived Grafana Helm test pod, which runs only against the in-cluster Grafana service. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (the tag still resolves to the pinned digest); bats makes no QUIC connections. Follow-up RF29."
+reason = "docker.io/bats/bats:1.14.0: no fixed upstream release exists as of 2026-11-17. 1.14.0 is the newest bats image; the findings are Alpine openssl, musl, perl and zlib packages in the short-lived Grafana Helm test pod, which runs only against the in-cluster Grafana service. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (the tag still resolves to the pinned digest); bats makes no QUIC connections. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.14.0 is the newest tag and still resolves to the pinned digest, built 2026-07-21); bats makes no QUIC connections. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-107891",
   "CVE-2026-124709",
   "CVE-2026-13221",
@@ -54,8 +56,9 @@ ids = [
 
 [images."docker.io/falcosecurity/falcosidekick:2.35.1@sha256:a9bb60d2c7742febd912315ca1155839abc0199bf322c58d3adbb8b0849fadb9"]
 expires = 2027-01-13
-reason = "docker.io/falcosecurity/falcosidekick:2.35.1: no fixed upstream release exists as of 2026-11-19. 2.35.1 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the falcosidekick server is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. Follow-up RF29."
+reason = "docker.io/falcosecurity/falcosidekick:2.35.1: no fixed upstream release exists as of 2026-11-19. 2.35.1 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the falcosidekick server is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (2.35.1 is the newest release and still resolves to the pinned digest, built 2026-10-26); the falcosidekick server is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-116587",
   "CVE-2026-124709",
   "CVE-2026-78661",
@@ -103,8 +106,9 @@ ids = [
 
 [images."docker.io/hetznercloud/hcloud-cloud-controller-manager:v1.39.3@sha256:9d739ba54a13f1de79d6dbb93cbda5a2ed4a5bdb9bf2936e2687e24fa9ccfaf7"]
 expires = 2027-01-16
-reason = "docker.io/hetznercloud/hcloud-cloud-controller-manager:v1.39.3: no fixed upstream release exists as of 2026-11-19. v1.39.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (v1.39.3 still resolves to the pinned digest); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
+reason = "docker.io/hetznercloud/hcloud-cloud-controller-manager:v1.39.3: no fixed upstream release exists as of 2026-11-19. v1.39.3 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (v1.39.3 still resolves to the pinned digest); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v1.39.3 is the newest release and still resolves to the pinned digest, built 2026-11-06); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
   "CVE-2026-78661",
   "CVE-2026-97054",
@@ -112,15 +116,17 @@ ids = [
 
 [images."docker.io/hetznercloud/hcloud-csi-driver:v2.24.3@sha256:3cb24d853d637893512c5a289956c19dd9f5ecefb3ceabb79a42f95fd7614b73"]
 expires = 2026-12-31
-reason = "docker.io/hetznercloud/hcloud-csi-driver:v2.24.3: no fixed upstream release exists as of 2026-12-01. v2.24.3 is the newest upstream release; it drops the Go findings of v2.24.2 but still ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the driver is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
+reason = "docker.io/hetznercloud/hcloud-csi-driver:v2.24.3: no fixed upstream release exists as of 2026-12-01. v2.24.3 is the newest upstream release; it drops the Go findings of v2.24.2 but still ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the driver is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v2.24.3, the newest release, was built on 2026-11-25, before the fix); the driver is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
 ]
 
 [images."docker.io/nginx/nginx-unprivileged@sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a"]
 expires = 2026-12-31
-reason = "nginx/nginx-unprivileged:1.31.10-alpine (Loki gateway): no fixed upstream release exists as of 2026-12-01; this rebuild of 1.31.10-alpine fixes libxml2 but still ships OpenSSL 3.5.9-r1. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the gateway serves HTTP/1.1 to Loki clients and enables no QUIC listener. Follow-up RF29."
+reason = "nginx/nginx-unprivileged:1.31.10-alpine (Loki gateway): no fixed upstream release exists as of 2026-12-01; this rebuild of 1.31.10-alpine fixes libxml2 but still ships OpenSSL 3.5.9-r1. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the gateway serves HTTP/1.1 to Loki clients and enables no QUIC listener. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.31.10-alpine is the newest tag and still resolves to the pinned digest, built 2026-11-30); the gateway serves HTTP/1.1 to Loki clients and enables no QUIC listener. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
 ]
 
@@ -133,8 +139,9 @@ ids = [
 
 [images."docker.io/traefik@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"]
 expires = 2026-12-31
-reason = "traefik v3.8.0: no fixed upstream release exists as of 2026-12-01. v3.8.0 is the newest release and ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; Traefik is a Go binary whose HTTP/3 support uses quic-go and Go's crypto/tls, not OpenSSL. Follow-up RF29."
+reason = "traefik v3.8.0: no fixed upstream release exists as of 2026-12-01. v3.8.0 is the newest release and ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; Traefik is a Go binary whose HTTP/3 support uses quic-go and Go's crypto/tls, not OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v3.8.0, the newest release, was built on 2026-11-23, before the fix); Traefik's HTTP/3 support uses quic-go and Go's crypto/tls, not OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
 ]
 
@@ -152,8 +159,9 @@ ids = [
 
 [images."ghcr.io/fluxcd/flagger:1.45.0@sha256:15b372d35012f9ae450f9030bc82217369c0aee082ed5a5225830010cf972b2b"]
 expires = 2027-01-13
-reason = "ghcr.io/fluxcd/flagger:1.45.0: no fixed upstream release exists as of 2026-11-19. 1.45.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.7, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL 3.5.7-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the flagger controller is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. Follow-up RF29."
+reason = "ghcr.io/fluxcd/flagger:1.45.0: no fixed upstream release exists as of 2026-11-19. 1.45.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.7, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL 3.5.7-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the flagger controller is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.45.0 is the newest release and still resolves to the pinned digest, built 2026-09-01); the flagger controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-107891",
   "CVE-2026-111943",
   "CVE-2026-124709",
@@ -174,32 +182,36 @@ ids = [
 
 [images."ghcr.io/fluxcd/helm-controller:v1.7.2@sha256:cc944eff709767f9a4d22de6b52dfa330f872962465868ed7787320b056b84f8"]
 expires = 2026-12-31
-reason = "ghcr.io/fluxcd/helm-controller:v1.7.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
+reason = "ghcr.io/fluxcd/helm-controller:v1.7.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.7.2, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
   "CVE-2026-78661",
 ]
 
 [images."ghcr.io/fluxcd/kustomize-controller:v1.10.2@sha256:e122808057ef0f6a3cb7fbd8e256b5a528d8a59f41d237f2d6664f54481c26d9"]
 expires = 2026-12-31
-reason = "ghcr.io/fluxcd/kustomize-controller:v1.10.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release; v1.10.2 drops the git, libexpat and openssh findings of v1.10.1. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
+reason = "ghcr.io/fluxcd/kustomize-controller:v1.10.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release; v1.10.2 drops the git, libexpat and openssh findings of v1.10.1. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.10.2, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
   "CVE-2026-78661",
 ]
 
 [images."ghcr.io/fluxcd/notification-controller:v1.10.1@sha256:229b0685768aec0adf7f0d9536890c93bcffc06b17336e1c1fdd4372c4c27dca"]
 expires = 2026-12-31
-reason = "ghcr.io/fluxcd/notification-controller:v1.10.1: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
+reason = "ghcr.io/fluxcd/notification-controller:v1.10.1: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.10.1, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
   "CVE-2026-78661",
 ]
 
 [images."ghcr.io/fluxcd/source-controller:v1.10.2@sha256:1405a9e460833df9aff920664243c0df271f42be05e0bf38db31d2b7e9ebbaab"]
 expires = 2026-12-31
-reason = "ghcr.io/fluxcd/source-controller:v1.10.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release; v1.10.2 drops the Go findings of v1.10.1 but still ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
+reason = "ghcr.io/fluxcd/source-controller:v1.10.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release; v1.10.2 drops the Go findings of v1.10.1 but still ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.10.2, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
 ]
 
@@ -220,8 +232,9 @@ ids = [
 
 [images."ghcr.io/kubereboot/kured:1.23.0@sha256:8dfd3c2e889337595731d801afc5c031b545876a29427897b3f711d2983f30c4"]
 expires = 2027-01-16
-reason = "ghcr.io/kubereboot/kured:1.23.0: no fixed upstream release exists as of 2026-11-19. 1.23.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.4, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (1.23.0 is the newest release and still resolves to the pinned digest); kured is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
+reason = "ghcr.io/kubereboot/kured:1.23.0: no fixed upstream release exists as of 2026-11-19. 1.23.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.4, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (1.23.0 is the newest release and still resolves to the pinned digest); kured is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.23.0 is the newest release and still resolves to the pinned digest, built 2026-06-30); the kured daemon is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-107891",
   "CVE-2026-111943",
   "CVE-2026-124709",
@@ -346,7 +359,7 @@ ids = [
 
 [images."posthog/posthog:release-1.43.1@sha256:36c2712b569ca5693d88117a20a588cc03f52f4e5962967f7c6781ed29e5ec84"]
 expires = 2027-01-16
-reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). CVE-2026-137199 is in the bundled Node.js cross-spawn 7.0.3, fixed in 7.1.0; as of 2026-12-01 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. Follow-up RF29. CVE-2026-85393 is in the bundled node-forge, fixed after 1.4.0; OSV widened the record on 2026-12-01 and release-1.43.1 still ships the old node-forge, so no fixed image exists."
+reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). CVE-2026-137199 is in the bundled Node.js cross-spawn 7.0.3, fixed in 7.1.0; as of 2026-12-01 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. Follow-up RF29. CVE-2026-85393 is in the bundled node-forge, fixed after 1.4.0; OSV widened the record on 2026-12-01 and release-1.43.1 still ships the old node-forge, so no fixed image exists. CVE-2026-140009 is the ws 7.4.6 memory exhaustion through unbounded automatic Pong replies, fixed in ws 7.5.14. ws comes in through ethers 5.7.2 (@ethersproject/providers 5.7.2) in the plugin server, which uses it only as the outbound client of ethers' WebSocketProvider; as of 2026-12-02 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. A hostile peer needs a plugin that opens a wss connection to it, the plugin server reaches only public addresses on 443, and the worst case is an out-of-memory restart of the plugin server pod."
 ids = [
   "CVE-2015-20107",
   "CVE-2020-10735",
@@ -1458,6 +1471,7 @@ ids = [
   "CVE-2026-128132",
   "CVE-2026-13149",
   "CVE-2026-137199",
+  "CVE-2026-140009",
   "CVE-2026-14257",
   "CVE-2026-1526",
   "CVE-2026-15307",
@@ -1920,9 +1934,10 @@ ids = [
 
 [images."python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd"]
 expires = 2027-01-16
-reason = "python:3.15.2-alpine3.24: no fixed upstream release exists as of 2026-11-17. 3.15.2-alpine3.24 is the newest Python image; the findings sit in pip's vendored msgpack, setuptools and urllib3, which the stdlib-only alert sink never imports. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (the tag still resolves to the pinned digest); the alert sink and the netpol ipset check use only plain HTTP and the Kubernetes API, never QUIC. Follow-up RF29."
+reason = "python:3.15.2-alpine3.24: no fixed upstream release exists as of 2026-11-17. 3.15.2-alpine3.24 is the newest Python image; the findings sit in pip's vendored msgpack, setuptools and urllib3, which the stdlib-only alert sink never imports. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (the tag still resolves to the pinned digest); the alert sink and the netpol ipset check use only plain HTTP and the Kubernetes API, never QUIC. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (3.15.2-alpine3.24 is the newest Python image and still resolves to the pinned digest, built 2026-11-05); the alert sink and the netpol ipset check use only plain HTTP and the Kubernetes API, and Python's ssl module has no QUIC support. Follow-up RF29."
 ids = [
   "CVE-2025-47273",
+  "CVE-2026-107494",
   "CVE-2026-114613",
   "CVE-2026-124709",
   "CVE-2026-97687",
@@ -1965,9 +1980,10 @@ ids = [
 
 [images."quay.io/kiwigrid/k8s-sidecar:2.14.3@sha256:52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880"]
 expires = 2027-01-16
-reason = "quay.io/kiwigrid/k8s-sidecar:2.14.3: no fixed upstream release exists as of 2026-11-17. 2.14.3 is the newest upstream release and still ships these. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (2.14.3 is the newest release and still resolves to the pinned digest); the sidecar talks to the Kubernetes API over TCP, never QUIC. Follow-up RF29."
+reason = "quay.io/kiwigrid/k8s-sidecar:2.14.3: no fixed upstream release exists as of 2026-11-17. 2.14.3 is the newest upstream release and still ships these. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (2.14.3 is the newest release and still resolves to the pinned digest); the sidecar talks to the Kubernetes API over TCP, never QUIC. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (2.14.3 is the newest release and still resolves to the pinned digest, built 2026-11-02); the sidecar talks to the Kubernetes API over TCP, never QUIC. Follow-up RF29."
 ids = [
   "CVE-2025-47273",
+  "CVE-2026-107494",
   "CVE-2026-114613",
   "CVE-2026-124709",
   "CVE-2026-97687",
@@ -2050,8 +2066,17 @@ ids = [
 
 [images."redis:6.2.24-alpine@sha256:3f9c6e23ed6bea3b41d0ef709fc164c1a0b7c00d5a21a60e0e9c33ada5496881"]
 expires = 2027-01-13
-reason = "redis:6.2.24-alpine: no fixed upstream release exists as of 2026-11-25. 6.2.24 is the newest 6.2 release and the tag still resolves to the pinned digest. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2. Redis has no QUIC support, and PostHog's redis-server runs without TLS options, serving plain TCP inside the cluster. Follow-up RF29."
+reason = "redis:6.2.24-alpine: no fixed upstream release exists as of 2026-11-25. 6.2.24 is the newest 6.2 release and the tag still resolves to the pinned digest. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2. Redis has no QUIC support, and PostHog's redis-server runs without TLS options, serving plain TCP inside the cluster. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (6.2.24-alpine is the newest 6.2 tag and still resolves to the pinned digest, built 2026-11-09); Redis has no QUIC support, and PostHog's redis-server serves plain TCP inside the cluster. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
+  "CVE-2026-124709",
+]
+
+[images."redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3"]
+expires = 2027-01-13
+reason = "redis:8.10.3-alpine (platform redis and redis-ha, the baukit-app chart default): no fixed upstream release exists as of 2026-12-02. CVE-2026-107494 (unbounded RETIRE_CONNECTION_ID frames) and CVE-2026-124709 (QUIC stream memory leak) are OpenSSL QUIC denial-of-service flaws in libcrypto3 and libssl3 3.5.9-r0; Alpine 3.23 fixes both in openssl 3.5.10-r0, published on 2026-12-01. As of 2026-12-02 no upstream image ships it: 8.10.3-alpine still resolves to the pinned digest, built 2026-11-05, and 8.12.0-alpine, the newest release, built on 2026-11-23, ships openssl 3.5.9-r0 as well. Redis has no QUIC support, and no Redis container in the platform or the chart sets a TLS option, so each serves plain TCP inside the cluster. Follow-up RF29."
+ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
 ]
 
@@ -2209,23 +2234,26 @@ ids = [
 
 [images."rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"]
 expires = 2026-12-31
-reason = "rustfs/rustfs:1.0.7: no fixed upstream release exists as of 2026-12-01. 1.0.7 is the newest release and ships OpenSSL 3.5.9-r1. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; RustFS serves S3 over plain TCP inside the local overlay and does not use QUIC. Follow-up RF29."
+reason = "rustfs/rustfs:1.0.7: no fixed upstream release exists as of 2026-12-01. 1.0.7 is the newest release and ships OpenSSL 3.5.9-r1. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; RustFS serves S3 over plain TCP inside the local overlay and does not use QUIC. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.0.7, the newest release, was built on 2026-11-26, before the fix); RustFS serves S3 over plain TCP inside the local overlay and does not use QUIC. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
 ]
 
 [images."tailscale/k8s-operator@sha256:51ba104ff02afcc39f93189415c8b2f44fb6037e8592d626bfa52c3c8afc02f6"]
 expires = 2027-01-13
-reason = "tailscale/k8s-operator 1.104.7: no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and the operator talks only to the Kubernetes API and the Tailscale control plane, and parses no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the operator is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. Follow-up RF29."
+reason = "tailscale/k8s-operator 1.104.7: no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and the operator talks only to the Kubernetes API and the Tailscale control plane, and parses no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the operator is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v1.104.7 is the newest release and still resolves to the pinned digest, built 2026-11-12); the operator is a Go binary that uses Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
   "CVE-2026-78661",
 ]
 
 [images."tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4"]
 expires = 2027-01-13
-reason = "tailscale/tailscale 1.104.7 (operator proxies): no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and containerboot, tailscale and tailscaled forward TCP and parse no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the containerboot, tailscale and tailscaled each is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. Follow-up RF29."
+reason = "tailscale/tailscale 1.104.7 (operator proxies): no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and containerboot, tailscale and tailscaled forward TCP and parse no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the containerboot, tailscale and tailscaled each is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v1.104.7 is the newest release and still resolves to the pinned digest, built 2026-11-12); containerboot, tailscale and tailscaled are Go binaries that use Go's crypto/tls rather than OpenSSL. Follow-up RF29."
 ids = [
+  "CVE-2026-107494",
   "CVE-2026-124709",
   "CVE-2026-78661",
 ]
@@ -2244,7 +2272,7 @@ ids = [
 
 [images."postgres:14.25-alpine3.23@sha256:cbc8ffe87bbf8118c4a211ffa57801b0dbb6f7e13a381a1fea449d47fb1abe0c"]
 expires = 2027-01-16
-reason = "postgres:14.25-alpine3.23: no fixed upstream release exists as of 2026-11-28. 14.25 is the newest PostgreSQL 14 release, the major PostHog 1.43 supports. Both the Alpine 3.23 build (libxml2 2.13.9-r1) and the Alpine 3.24 build (libxml2 2.13.9-r2) carry CVE-2026-11979 and CVE-2026-86138 to CVE-2026-86144, which Alpine fixes in libxml2 2.13.9-r5, and no rebuild has taken it yet. The other ids are Go standard library CVEs in the bundled gosu binary. Follow-up RF29."
+reason = "postgres:14.25-alpine3.23: no fixed upstream release exists as of 2026-11-28. 14.25 is the newest PostgreSQL 14 release, the major PostHog 1.43 supports. Both the Alpine 3.23 build (libxml2 2.13.9-r1) and the Alpine 3.24 build (libxml2 2.13.9-r2) carry CVE-2026-11979 and CVE-2026-86138 to CVE-2026-86144, which Alpine fixes in libxml2 2.13.9-r5, and no rebuild has taken it yet. The other ids are Go standard library CVEs in the bundled gosu binary. CVE-2026-107494 (unbounded RETIRE_CONNECTION_ID frames) and CVE-2026-124709 (QUIC stream memory leak) are OpenSSL QUIC denial-of-service flaws in libcrypto3 and libssl3 3.5.9-r0; Alpine 3.23 fixes both in openssl 3.5.10-r0, published on 2026-12-01. As of 2026-12-02 no upstream image ships it: 14.25-alpine3.23 still resolves to the pinned digest, built 2026-11-12, and 14.25-alpine3.24, built the same day, ships openssl 3.5.9-r0 as well. PostgreSQL and libpq speak TLS over TCP only and have no QUIC code path. Follow-up RF29."
 ids = [
   "CVE-2025-61726",
   "CVE-2025-61729",
@@ -2280,6 +2308,8 @@ ids = [
   "CVE-2026-97031",
   "CVE-2026-97054",
   "CVE-2026-111943",
+  "CVE-2026-107494",
+  "CVE-2026-124709",
 ]
 
 [images."docker.io/adorsys/keycloak-config-cli:6.5.1-26.5.5@sha256:0955d98c8a341898b7aa177477edf8a1e90569ae50bbe7598141c1270b773274"]

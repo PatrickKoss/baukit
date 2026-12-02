@@ -220,6 +220,242 @@ async fn supervised() {
 }
 
 #[test]
+fn ob_l5_skips_loops_woken_by_events_and_load_test_crates() -> Result<()> {
+    let actors = r"async fn game(mut commands: Receiver<Command>, mut clock: Interval) {
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(command) => apply(command),
+                None => break,
+            },
+            _ = clock.tick() => advance(),
+        }
+    }
+}
+async fn session(mut socket: WebSocket, mut ping: Interval) {
+    loop {
+        tokio::select! {
+            frame = socket.next() => handle(frame),
+            _ = ping.tick() => send_ping().await,
+        }
+    }
+}
+async fn reap(mut tasks: JoinSet<()>) {
+    loop {
+        tokio::select! {
+            done = tasks.join_next() => record(done),
+            _ = tokio::time::sleep(PERIOD) => report(),
+        }
+    }
+}
+";
+    let timers_only = r"async fn twin(mut fast: Interval, mut slow: Interval, stop: CancellationToken) {
+    loop {
+        tokio::select! {
+            _ = fast.tick() => quick().await,
+            _ = slow.tick() => full().await,
+        }
+    }
+    loop {
+        tokio::select! {
+            _ = fast.tick() => quick().await,
+            _ = stop.cancelled() => break,
+        }
+    }
+}
+";
+    let pacing = r"async fn pace() {
+    loop {
+        fire().await;
+        tokio::time::sleep(PERIOD).await;
+    }
+}
+";
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-bin/src/actors.rs", actors),
+        ("backend/crates/shop-bin/src/twin.rs", timers_only),
+        ("backend/crates/shop-load/src/main.rs", pacing),
+        ("tools/load/src/main.rs", pacing),
+        ("xtask/src/main.rs", pacing),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-bin/src/twin.rs:2: ob-loop-heartbeat",
+            "backend/crates/shop-bin/src/twin.rs:8: ob-loop-heartbeat",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l5_skips_bounded_waits_retries_and_try_recv_listeners() -> Result<()> {
+    let bounded = r"async fn ready() {
+    timeout(LIMIT, async {
+        loop {
+            if probe().await {
+                return;
+            }
+            sleep(STEP).await;
+        }
+    })
+    .await;
+}
+async fn connect() -> Conn {
+    let conn = loop {
+        match dial().await {
+            Ok(conn) => break conn,
+            Err(_) => sleep(BACKOFF).await,
+        }
+    };
+    conn
+}
+async fn fetch() -> Result<Body> {
+    loop {
+        if let Ok(body) = get().await {
+            return Ok(body);
+        }
+        sleep(STEP).await;
+    }
+}
+async fn settle(deadline: Instant) {
+    while Instant::now() < deadline {
+        if done().await {
+            return;
+        }
+        sleep(STEP).await;
+    }
+}
+async fn send(mut attempts: u32) {
+    while attempts < MAX_ATTEMPTS {
+        attempts += 1;
+        sleep(BACKOFF).await;
+    }
+}
+async fn listen(mut listener: PgListener, mut probe: Interval) {
+    loop {
+        tokio::select! {
+            note = listener.try_recv() => forward(note),
+            _ = probe.tick() => check().await,
+        }
+    }
+}
+";
+    let (code, findings) = operability(&[("backend/crates/shop-bin/src/bounded.rs", bounded)])?;
+    assert_eq!(code, CLEAN_EXIT);
+    assert!(findings.is_empty(), "{findings:?}");
+    Ok(())
+}
+
+#[test]
+fn ob_l5_flags_stop_signal_exits_and_skips_tooling_paths() -> Result<()> {
+    let stopping = r"async fn purge(mut shutdown: watch::Receiver<bool>, mut ticks: Interval) {
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => return,
+            _ = ticks.tick() => sweep().await,
+        }
+    }
+}
+async fn poll(stop: CancellationToken) -> Result<()> {
+    loop {
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        refresh().await?;
+        sleep(PERIOD).await;
+    }
+}
+";
+    let pacing = r"async fn pace() {
+    loop {
+        fire().await;
+        tokio::time::sleep(PERIOD).await;
+    }
+}
+";
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-bin/src/stopping.rs", stopping),
+        ("backend/crates/shop-cli/src/main.rs", pacing),
+        ("backend/tools/bench/src/main.rs", pacing),
+        ("backend/test-support/fake.rs", pacing),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-bin/src/stopping.rs:2: ob-loop-heartbeat",
+            "backend/crates/shop-bin/src/stopping.rs:10: ob-loop-heartbeat",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn ob_l5_skips_deadline_checked_polls_and_test_fakes() -> Result<()> {
+    let deadline = r#"async fn approve(client: &mut Client) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        let response = client.exchange(request()).await?;
+        if response.pending() {
+            assert!(started.elapsed() < POLL_DEADLINE);
+            tokio::time::sleep(POLL_INTERVAL).await;
+            continue;
+        }
+        break;
+    }
+    Ok(())
+}
+async fn settle(deadline: Instant) -> Result<()> {
+    loop {
+        if Instant::now() >= deadline {
+            bail!("not settled");
+        }
+        refresh().await?;
+        sleep(STEP).await;
+    }
+}
+"#;
+    let metrics_only = r#"async fn poll() {
+    loop {
+        let started = Instant::now();
+        refresh().await;
+        histogram!("shop_poll_seconds").record(started.elapsed());
+        if started.elapsed() > SLOW_POLL {
+            warn!("slow poll");
+        }
+        sleep(PERIOD).await;
+    }
+}
+"#;
+    let pacing = r"async fn pace() {
+    loop {
+        fire().await;
+        tokio::time::sleep(PERIOD).await;
+    }
+}
+";
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-bin/src/deadline.rs", deadline),
+        ("backend/crates/shop-bin/src/metrics_only.rs", metrics_only),
+        ("infra/fake-fints/src/probe/raw.rs", pacing),
+        ("backend/crates/bank-fake/src/main.rs", pacing),
+        ("backend/crates/shop-bin/src/fakes/bank.rs", pacing),
+        ("backend/crates/fakery/src/main.rs", pacing),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/fakery/src/main.rs:2: ob-loop-heartbeat",
+            "backend/crates/shop-bin/src/metrics_only.rs:2: ob-loop-heartbeat",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn ob_l6_accepts_literal_constant_and_enum_label_values_only() -> Result<()> {
     let (code, findings) = operability(&[(
         "backend/src/metrics.rs",

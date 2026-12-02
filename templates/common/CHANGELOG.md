@@ -33,6 +33,15 @@
 
 {% endif %}## [0.36.0] - 2026-12-01
 
+## [0.36.1] - 2026-12-02
+
+- `baukit check operability` no longer reports OB-L5 for actors, sessions and listeners that await a channel, stream, socket or `try_recv` beside a timer, for bounded waits and retries, or for code under `tools/`, `test-support/`, `*-load/`, `*-cli/` and `xtask/`. Loops that only tick or sleep until shutdown still need `baukit_runtime::supervised_loop` or a recurring job.
+- `baukit check policy` reads product deploy layouts: an umbrella `deploy/Chart.yaml` renders baukit-app from its dependency alias, keys of a `deploy/<key>-chart/` directory are skipped, and other top-level keys that belong to a sibling chart go into `baukit-check.toml` as `[policy] sibling-values = ["<key>"]`. `baukit policy check --resources FILE` checks a dump of live objects.
+{% if context.mcp %}- `McpConfig::user_requests_per_minute` adds a per-user bucket after the authentication policy maps the caller. It is off by default. A struct that mirrors `McpConfig` with `#[serde(remote = ...)]` must add the field.
+{% endif %}
+
+## [0.36.0] - 2026-12-01
+
 {% if context.quality_strict %}- `scripts/gate.py` no longer fails with `RuntimeError: cannot join thread before it is started` when SIGINT or SIGTERM arrives while it starts the lane threads; it joins only the lanes that started. Copy `Runner.run` from the template if you forked `scripts/gate.py`.
 {% endif %}{% if context.web %}- `web/Dockerfile` moves to the nginx-unprivileged 1.31.10-alpine rebuild `sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a`, which fixes the Alpine libxml2 findings, and runs `apk upgrade --no-cache libssl3 libcrypto3` as root before `USER 101`. That pulls OpenSSL 3.5.9-r2 for CVE-2026-124709, which no upstream nginx image ships yet. Copy the `FROM`, `USER root` and `RUN` lines into a forked Dockerfile.
 {% endif %}- `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml` override `cross-spawn@7` to 7.1.2 (GHSA-ghv9-86vm-4v8m) and `glob@14` to 14.0.7 (GHSA-qxr8-q827-836c), move `minimatch@10` and the new `minimatch@11` override to 11.0.9 (GHSA-c859-jr93-m5j4, GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75), and add `ws@7: 7.5.14`, `ws@8: 8.23.1` (GHSA-37g9-w4hg-h9qr), `terser@5: 5.51.4` (GHSA-6jpm-p5cq-9q44) and `node-forge@1: 1.4.4` (GHSA-w73w-hhm4-q25p). Add or change these lines in the `overrides` block of a forked workspace file and run `corepack pnpm install`.
@@ -76,6 +85,7 @@
 {% endif %}{% if context.worker %}- `backend/tests/worker_process.rs` starts the worker binary against Postgres with only environment config and the default job timeout and drain, waits for `/readyz`, sends `SIGTERM` and expects a clean exit inside the drain. It is Docker-gated. Copy it, `backend/tests/support/service_process.rs` and its `[[test]]` entry in `backend/crates/{{ context.app_name }}-bin/Cargo.toml`.
 {% endif %}{% if context.backend and not context.auth_enabled %}- `backend/tests/api_process.rs` does the same for the API binary. Copy it, `backend/tests/support/service_process.rs` and its `[[test]]` entry.
 {% endif %}
+
 ## [0.32.0] - 2026-11-27
 
 {% if context.auth_enabled and context.backend %}- `backend/migrations/0011_identity_erasure_operation_id_guard.sql` replaces `erasure_job_failed()` so a failed identity deletion job whose `operationId` is not a UUID no longer aborts the job's status update. Apply it after `0006_identity_erasure_reonboarding.sql`.
@@ -85,6 +95,7 @@
 {% endif %}{% if context.quality_strict %}- `scripts/gate.py` reads `[quality.min_cores]` from `baukit.toml`, a table of step names to core counts. Once such a step's dependencies passed, the gate holds its minimum back from the other heavy steps, the way it holds the emulator reserve, and the step waits until it gets at least that many cores. The minimum is clamped to the core budget, and the hold always leaves one core for the other steps. Under a shared core pool the held slots stay free in the pool. Before, a step that asked after the other lanes could get 1 core: baukit's 19-target `fuzz` step ran on 1 core for 2236 s. Without the key nothing changes. Copy `scripts/gate.py` and `scripts/gate.test.py` from the template.
 {% endif %}{% if context.quality_strict %}- `scripts/gate.py` skips a step that passed on the same inputs and prints `cached (passed at <sha>, <age>)`. The inputs are the tracked files `--affected` would send to the step, the gate scripts, `baukit.toml` and the run's `BAUKIT_*` settings. The cache works only on a clean tree, keeps passes for `[quality.cache] max_age_days` (7 by default) in `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/gate-results/`, and never serves the steps in `[quality.cache] never`. It is off in CI, with `--no-cache`, with `BAUKIT_GATE_CACHE=off` and for a path dependency on baukit. Copy `scripts/gate.py`, `scripts/gate.test.py`, `scripts/gate_results.py`, `scripts/gate_results.test.py` and `scripts/quality-gate.sh` from the template, add `python3 scripts/gate_results.test.py` to `step_scripts_tests` in a forked `scripts/quality-gate.sh`, and add `[quality.cache]` with `never = ["secret-scan", "osv"{% if context.backend %}, "cargo-deny", "migrations"{% endif %}]` to `baukit.toml`, plus any product step that reads data from outside the repository. `gate.py` now needs `scripts/gate_results.py` next to it, and `baukit doctor` requires both files.
 {% endif %}
+
 ## [0.31.0] - 2026-11-26
 
 {% if context.auth_oidc and context.backend %}- `config/local.toml` sets `auth.authorized_parties` to this product's web, mobile and local client IDs. Access tokens from other clients now fail locally even with the backend audience. Set the same list in staging and production.
@@ -121,6 +132,7 @@
 {% endif %}
 {% if context.mobile %}- `mobile/scripts/qa/android-env.sh prepare` checks `adb devices` first and exits 1 within seconds when an expected emulator is not booted, naming the serials and `sh scripts/quality-gate.sh --step android-boot`. Products that split `android-boot` from `android-e2e` waited about 20 minutes for `adb device not found` when they ran `--step android-e2e` alone. The template's own `android-e2e` still boots its emulators through `android-env.sh start` and is unchanged. Copy `android-env.sh` from the template.
 {% endif %}
+
 ## [0.30.3] - 2026-11-24
 
 {% if context.mobile %}- `mobile/scripts/qa/run-maestro.sh` passes the device target before `test`. Maestro 2.8.0 accepts `--host`, `--port` and `--device` only as global options, so since 0.30.2 every single-device Android run failed with `Unknown options: '--host', '--port'`. The sharded run moves `--device` in front of `test` as well. Products that hand-merged 0.30.2 must move `"${target[@]}"` in front of `test` at the three `run_maestro` calls (`run_declared_shard`, `run_device_flows` and the single-device loop), and `--device "$device_list"` in front of `test` in the sharded run.
@@ -130,6 +142,7 @@
 {% endif %}{% if context.mobile and context.quality_strict %}- `scripts/quality-gate.sh` step `mobile-unit` runs `pnpm --dir mobile run test:scripts` before jest, in full and affected mode. The step ran only jest, so the `node --test` script tests in `mobile/scripts/*.test.mjs` never ran in the gate. `mobile/package.json` gains `test:scripts` with the `node --test` command that `test` ran, and `test` becomes `jest && pnpm run test:scripts`. Products that copied the template move their `node --test` list into `test:scripts` and copy `step_mobile_unit`.
 {% endif %}{% if context.mobile %}- With `BAUKIT_QA_DEVICE_PORT_FORWARD` set to a kube context, `mobile/scripts/qa/android-env.sh` leases emulators through `pruefstand lease --port-forward <context>` running in the background, so a host outside the cluster network gets `127.0.0.1:<port>` serials. The CLI heartbeats and releases its own leases on SIGTERM, which `stop`, a failed `start` or the death of the calling shell sends. Before, passing `--port-forward` in `BAUKIT_QA_DEVICE_BROKER_ARGS` hung `start`. Copy `mobile/scripts/qa/android-broker.sh`.
 {% endif %}
+
 ## [0.30.2] - 2026-11-24
 
 {% if context.mobile and context.auth_enabled %}- `mobile/scripts/qa/android-env.sh` starts Chrome once on every emulator before the first flow (`am start -W` on `about:blank`, then Home) and once while it saves the quick-boot snapshot, so the snapshot holds a Chrome profile that has done its first start. Chrome's first start in a fresh profile kept its main thread busy for seconds; inside the login flow that work landed on the Custom Tab's first input, and at host load 60 to 80 Android raised `Input dispatching timed out` for `CustomTabActivity` after 5 s. `snapshot_schema` goes to 2, so the next start saves a new snapshot once.
@@ -139,6 +152,7 @@
 {% endif %}{% if context.mobile %}- `mobile/scripts/qa/run-maestro.sh` passes the device count as the second argument of `qa_maestro_flows`, so a hook that shards flows no longer reads the script's `devices` array.
 {% endif %}{% if context.mobile %}- `mobile/app.config.ts` reads `APP_VARIANT=dev|lab` together with `BAUKIT_LAB_DOMAIN`, the lab's DNS name (for example `lab.example.com`); a variant without the domain fails the build. `dev` appends `.dev` to the Android package and iOS bundle identifier, " Dev" to the name and `-dev` to the scheme, layers a dot over the launcher icon through `plugins/with-variant-badge.cjs` and points the API at `https://<app>-testing.<domain>`. `lab` keeps the plain identity and needs an https `EXPO_PUBLIC_API_URL`. Both take the version code from `BAUKIT_VERSION_CODE` or `GITHUB_RUN_NUMBER` (default 1){% if context.auth_enabled %} and sign in with `offline_access` against `https://id.<domain>/realms/<app>`, overridable with `EXPO_PUBLIC_LAB_OIDC_ISSUER` and `EXPO_PUBLIC_LAB_OIDC_CLIENT_ID`. Add `<app>-dev://oauth` next to `<app>://oauth` to the realm's mobile client. Sign-in redirects and `app/+native-intent.ts` read the scheme from `src/app-scheme.ts`; copy it with its test{% endif %}. Without `APP_VARIANT` the config is unchanged. To adopt it, copy `src/build-variant.ts`, `src/build-variant.test.ts`, `src/app-config-variant.test.ts`, `plugins/with-variant-badge.cjs` and `scripts/variant-badge.test.mjs`, add the test to the `test` script, set `allowImportingTsExtensions` in `tsconfig.json` if it is missing, and wrap your `app.config.ts` export as the template does{% if context.auth_enabled and not context.auth_oidc %}. Copy `src/sign-in/lab.ts`, `src/sign-in/lab.test.ts` and the `metro.config.js` resolver, which swaps the local adapter for `lab.ts` whenever `APP_VARIANT` is set; `scripts/check-production-bundle.mjs` then accepts the lab realm URL but still rejects loopback URLs and the local adapter{% endif %}. Run `baukit check template-files --update` after copying.{% if context.auth_enabled %} The dev variant signs in through `<app>-dev://oauth`, so add `"{{ context.app_name }}-dev"` to `allowedCustomSchemes` in `keycloak/realm-policy.json` and `"{{ context.app_name }}-dev://oauth"` to the mobile client's `redirectUris` in `keycloak/realm.json` and its `activeRedirectUris` in `keycloak/reconcile.json`; without them `keycloak_policy.py` fails with "uses custom scheme '{{ context.app_name }}-dev', which the policy does not allow".{% endif %}
 {% endif %}
+
 ## [0.30.1] - 2026-11-24
 
 {% if context.mobile %}- Each local Android emulator boots its own writable AVD: index 0 keeps `<avd>`, index N uses `<avd>-N`, created from `<avd>`'s `config.ini` and recreated when that file changes. Extra emulators no longer launch `-read-only` from one shared AVD, which crashed about once in 30 starts. Each AVD saves and keeps one quick-boot snapshot, so an extra AVD costs its own userdata and snapshot on disk, and the first start of an extra emulator cold-boots it. Copy `mobile/scripts/qa/android-env.sh` from the template and run `baukit check template-files --update`.
@@ -155,6 +169,7 @@
 {% if context.mobile %}- The Android quick-boot snapshot is keyed on the system image, the AVD hardware settings, the GPU mode, the emulator features and `snapshot_schema` in `mobile/scripts/qa/android-env.sh`, not on the baukit version, so later re-pins reuse it. The first boot after this re-pin still saves one new snapshot, and saving it removes the older baukit snapshots of that AVD. Copy `mobile/scripts/qa/android-env.sh` and `android-adb.py` from the template and run `baukit check template-files --update`.
 
 {% endif %}
+
 ## [0.30.0] - 2026-11-23
 
 {% if context.backend %}- Breaking: migrations run as a non-superuser owner in the dev stack and the tests, as the migrate Job does on CNPG. Copy `postgres/initdb/10-owner.sql` and the `./postgres/initdb:/docker-entrypoint-initdb.d:ro` mount on the `postgres` service in `compose.yaml` from the template, switch local `__DATABASE__URL` values{% if context.mcp %} in `compose.yaml`{% endif %}{% if context.platform %}, `.env.example`{% endif %}{% if context.mobile %}, `mobile/scripts/qa/services.sh`{% endif %} and your `.env` to `postgres://app:app@...`, and run `docker compose down -v` once, because the init script runs only on an empty volume. Postgres tests call `baukit_test::start_postgres_with_owner_migrations(&migrations, baukit_test::PostgresMigrationOwner::default())` and connect with `owner_connection_url()`. Fix any migration that then fails: it needed a superuser and would fail in the cluster too. A migration that creates roles needs `[postgres] owner_create_role = true` and dedicated Postgres; `deploy/gitops/README.md` under "Migrations and roles" lists the rules. Run `baukit check template-files --update` after copying the files.
@@ -183,6 +198,7 @@
 {% if context.backend %}- New `deploy/gitops/{base,testing,production}` overlays and `release.yml`/`promote.yml` workflows. A push to `main` builds the backend images, pushes `<registry>/<app>-<process>:<sha12>`, signs them by digest with cosign and commits the pins to `deploy/gitops/testing/release.yaml` with the `GITOPS_DEPLOY_KEY` deploy key; the manual promote workflow verifies the signatures and copies the pins to production. Add `[gitops]` with `domain` and `registry` to `baukit.toml`, run `baukit generate gitops` to add the missing files, then `baukit check template-files --update`, and follow `deploy/gitops/README.md` for the GitHub environments, secrets and SOPS encryption. `baukit generate gitops` never overwrites a file; it lists the ones that differ from the template as kept.
 
 {% endif %}
+
 ## [0.28.4] - 2026-11-19
 
 {% if context.mobile %}- `run-maestro.sh` waits until `adb devices` lists every serial in state `device` right before each Maestro start, through the new `--await-devices` mode of `mobile/scripts/qa/android-adb.py`. Maestro 2.8.0 opens a transport to every serial the shared adb server on port 5037 lists and, when one of them is booting or offline, reports every Android device as not connected. A gate printed `Device emulator-5662 was requested, but it is not connected.` while that emulator kept streaming logcat. The run's own emulators get `BAUKIT_QA_DETACH_GRACE_SECONDS` to return, other sessions' emulators `BAUKIT_QA_BOOT_TIMEOUT_SECONDS`, and the failure names the serial and its adb state. After a failed Maestro run the script also prints any serial that is not ready. Copy `run-maestro.sh`, `android-adb.py`, `test_android.py` and, in strict products, `docs/quality-gate.md` from the template.
@@ -239,6 +255,7 @@
 {% if context.quality_strict %}- `scripts/gate.py` refuses to start when the filesystem of the checkout or of Docker's data root (`docker info`) has less free space than the floor. It exits with status 2, names the free GB and the floor, and lists the largest `target/` directories and Docker's reclaimable space. It deletes nothing. A run at 91% disk failed lanes 50 minutes in with pod evictions and Testcontainers timeouts. `[quality.disk] floor_gb` sets the floor (default 40), `[quality.disk.step_floor_gb]` raises it for named steps, and `BAUKIT_GATE_DISK_FLOOR_GB` overrides it for one run (0 turns the check off). `sh scripts/quality-gate.sh --step NAME` does not check. Copy `scripts/gate.py`, `scripts/gate.test.py`, `scripts/gate_locks.test.py`, `scripts/gate_disk.py`, `scripts/gate_disk.test.py` and `scripts/quality-gate.sh` from the template.
 - `scripts/gate.py` passes ruff with the product's `ruff.toml` again: 0.26.2 left `CoreBudget` with six parameters and a line over 100 characters, so repo-lint failed after copying it. `CoreBudget` now takes an `EmulatorReserve(cores, steps)`.
 {% endif %}
+
 ## [0.26.3] - 2026-11-16
 
 ## [0.26.2] - 2026-11-16
@@ -248,10 +265,12 @@
 
 {% if context.mobile %}- `mobile/scripts/qa/test_android.py` starts its fake worker with the absolute path of the running interpreter. It used `exec -a "$0" python3`, and when mise shims are on `PATH` the `python3` shim dispatches on `argv[0]`, saw `worker`, exited with "worker is not a valid shim" and printed nothing, so `test_stop_pid_file_stops_the_expected_binary_for_workers` failed. Copy the file from the template.
 {% endif %}
+
 ## [0.26.0] - 2026-11-16
 
 {% if context.quality_strict %}- `scripts/gate_locks.test.py` no longer expects `CorePool.acquire` to receive every released core at once. `release` closes its slot files one at a time, so a waiting step may start with any count between its minimum and its request, and `test_a_step_waits_for_its_minimum` failed under load with fewer cores than it asked for. The new `test_a_waiter_may_start_with_part_of_a_release` pins that case. Threads in the suite now finish through a `time.monotonic` loop instead of `Thread.join(timeout)`, which times out on the wall clock on Pythons without `sem_clockwait`. Copy the file from the template.
 {% endif %}
+
 ## [0.25.2] - 2026-11-13
 
 {% if context.mobile %}- `mobile/pnpm-workspace.yaml` no longer lists `minimumReleaseAgeExclude`. The Expo SDK 57 pins from 0.25.0 and 0.25.1 are past pnpm's one-day window, so a product deletes that block from its `mobile/pnpm-workspace.yaml`.
@@ -259,6 +278,7 @@
 {% endif %}{% if context.quality_strict %}- `scripts/gate_locks.test.py` waits with `time.sleep` instead of `threading.Timer` in `test_a_resource_step_waits_for_a_held_lock_before_taking_cores`. Python builds without `sem_clockwait`, such as mise's python-build-standalone 3.14, time out `Event.wait` and `Timer` on the wall clock, and WSL steps the wall clock forward by about 1.7 s every 34 s, so the 1.5 s timer could fire after 0.2 s and fail the test. Copy the file from the template.
 - `scripts/gate.py` exits with status 2 before it runs anything when a `fast` step runs after a step that takes a lock, directly or through other steps. That step waits for the `fast` lane to pass, and the `fast` lane waited for it, so the gate hung with no step running. Move such a step out of the `fast` lane in `scripts/quality-gate.local.sh`.
 {% endif %}
+
 ## [0.25.1] - 2026-11-13
 
 {% if context.mobile %}- `mobile/package.json` builds expo-sqlite from source on Android (`expo.autolinking.android.buildFromSource`). The prebuilt expo-sqlite 57.0.5 AAR on npm ships `libexpo-sqlite.so` for arm64-v8a only, so on x86_64 emulators and 32-bit devices the app fails with `UnsatisfiedLinkError` when it opens the database and never leaves the loading screen. Copy the `autolinking` block into the product's `mobile/package.json` and rebuild the APK. Products that set an `expo.sqlite.*` Gradle property (SQLCipher, libSQL) already build from source.
@@ -271,12 +291,14 @@
 {% endif %}- `mise.toml` pins Rust 1.99.0 with clippy and rustfmt, and the four `toolchain: stable` inputs in `.github/workflows/ci.yml` install 1.99.0. New `scripts/rust-toolchain-pin.test.py` fails when a workflow installs another toolchain than the mise pin, the MSRV output or nightly; `ci.yml` and the strict `scripts-tests` step run it.
 {% if context.mobile %}- Generated mobile apps pin Expo 57.0.33, expo-router 57.0.31, expo-linking 57.0.14, expo-sqlite 57.0.5 and expo-constants 57.0.24 in the catalog{% if context.auth_enabled %}, and expo-auth-session 57.0.17{% endif %}, the SDK 57 patch releases of 2026-11-12, and list them in `minimumReleaseAgeExclude` until they are a day old.
 {% endif %}
+
 ## [0.24.0] - 2026-11-12
 
 {% if context.mobile %}- `expo install --check` in `ci.yml` and the `expo-doctor` step of `scripts/quality-gate.sh` run with `EXPO_OFFLINE=1`, so they compare against `bundledNativeModules.json` of the installed `expo` package instead of the Expo API. The API's expected versions change when Expo ships a patch, and `minimumReleaseAge` blocks a product from following it for a day. Expo prints "Dependency validation is unreliable in offline-mode", yet a native module outside the installed SDK's range still fails both checks. The step runs `expo-doctor@1.20.5` instead of the newest release. Copy both changes.
 - Mobile QA scripts. `android-env.sh` starts every emulator with `-feature -Vulkan` (joined with `-WiFiPacketStream` by a comma when `BAUKIT_QA_ANDROID_WIFI` is on), so Chrome renders through GL instead of a guest SwiftShader Vulkan instance, which crashed qemu during Custom Tab flows. The quick-boot snapshot name includes the feature string, so existing snapshots rebuild once. `run-maestro.sh` records `logcat -v threadtime` and the Chrome `versionName` per device for every Android run, keeps them as `maestro-debug/logcat-<serial>.txt` and `chrome-version-<serial>.txt` for a device whose flow failed, deletes them when the run passes, and stops the logcat processes on exit. `services.sh` `stop_pid_file` takes a third argument, the expected binary: `stop_pid_file "$state_dir/worker.pid" worker "$qa_backend_bin_dir/worker"`. It stops the PID only when its command line starts with that path, and otherwise refuses and keeps the pid file. Update every `qa_stop_services` hook that calls it. The iOS Maestro step in `native.yml` puts `$HOME/.maestro/bin` on `PATH` and calls `maestro`.
 {% endif %}{% if context.web %}- `scripts/with-loopback-network.sh` is new. The strict gate's `playwright` and `webkit-repeats` steps run through it, so Chromium no longer sees host network changes (`net::ERR_NETWORK_CHANGED`, "Unable to preload CSS") while another gate creates or removes Docker networks. It exits 69 when unprivileged user namespaces are unavailable instead of falling back to the host network; `BAUKIT_E2E_NETWORK_ISOLATION=0` is the explicit opt-out. `ci.yml` runs `sysctl kernel.apparmor_restrict_unprivileged_userns=0` before the gate and before the `e2e-web` Playwright step, which now uses the helper too. Copy the script and its `with-loopback-network.test.py`, and add the sysctl step to any job of your own that runs the Playwright gate.
 {% endif %}
+
 ## [0.23.0] - 2026-11-12
 
 {% if context.web %}- `web/scripts/check-production-bundle.mjs` builds through Vite's JS API and a `generateBundle` plugin, and names each finding as `chunk: module: marker`. The loopback URL marker applies only to modules outside `node_modules`, because third-party code such as `@tanstack/router-core` carries a `http://localhost` fallback. The Keycloak adapter, `/realms/` and env canary markers still apply to every module, and source maps are scanned for them only. Copy the new script and its test.
@@ -293,6 +315,7 @@
 
 {% if context.mobile %}- Mobile QA scripts take product needs through `mobile/scripts/qa/local.sh`. `android-env.sh` has `boot` and `prepare` next to `start`, a `qa_app_id` (or `BAUKIT_QA_APP_ID`) shared with `run-maestro.sh`, `qa_apk_path`, `qa_build_apk`, `qa_prepare_device`, the `api_port` and `keycloak_port` variables, and `BAUKIT_QA_ANDROID_GPU`. `services.sh` has `qa_services_start` and `qa_services_stop`, `BAUKIT_QA_STATE_DIR` and `BAUKIT_QA_COMPOSE_OVERRIDE`, and its Keycloak pins `KC_HOSTNAME` to the QA port. `run-maestro.sh` has `qa_maestro_shards`, `qa_maestro_env` and `BAUKIT_QA_MAESTRO_DEADLINE_SECONDS`. `build-android.sh` and `build-ios.sh` have `qa_build_env`, `qa_install_dependencies` and, for Android, `qa_gradle_args`; the debug assemble builds one ABI. `android-sdk.sh` reads `BAUKIT_QA_ANDROID_PLATFORM` and `BAUKIT_QA_ANDROID_BUILD_TOOLS`, and iOS builds read `BAUKIT_QA_IOS_SCHEME`. A failing `adb install` or `am start` prints the adb output.
 {% endif %}
+
 ## [0.21.0] - 2026-11-10
 
 - `scripts/process_runner.py` has `start_process(command, **options)`, which returns a `subprocess.Popen` for long-lived children such as port-forwards and supervised children that need `pass_fds` or `start_new_session`. It resolves the executable with `shutil.which` and holds the single reasoned `noqa: S603`. `run_process` keeps its signature and is built on `start_process` with the `subprocess.run` semantics: `capture_output` and `input` map to pipes, `timeout` kills the child and re-raises, `check` raises `CalledProcessError`. {% if context.quality_strict %}`quality-gate.sh` runs the new `scripts/process_runner.test.py`. {% endif %}Replace direct `subprocess.Popen` calls in your own scripts with `start_process`.
@@ -327,6 +350,7 @@
 {% if context.auth_enabled and context.pwa and not context.web %}- Security: the backend serves the `/auth/session` browser-session routes, CORS for the web origin and the `-web` Keycloak client when `pwa` is set, not only with `web`. Migration: copy the `[auth.browser_session]` and `[http] cors_allowed_origins` blocks from `local.toml`, the `BROWSER_SESSION` compose variable, the `browserSession` Helm values and the `-web` client in `keycloak/realm.json`, then run the browser-session migration.
 
 {% endif %}
+
 ## [0.19.1] - 2026-11-08
 
 {% if context.quality_strict %}- `scripts/quality-gate.sh` fuzz step passes the nightly host triple to `cargo fuzz`. The prebuilt cargo-fuzz from `install-action` is a musl binary and otherwise builds the targets for musl, which ASan rejects.
@@ -349,12 +373,14 @@
 {% if context.web or context.mobile %}- Web and mobile lint with `@baukit/eslint-config`; every `eslint-disable` needs `-- reason`. The Content Security Policy comes from `@baukit/csp`: delete the local `policy.ts` copy and keep only the origins.
 {% endif %}{% if context.web %}- `vite preview` and the chart's `web` component send `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` `same-origin` next to the CSP. COEP stays unset.
 {% endif %}
+
 ## [0.18.3] - 2026-11-07
 
 {% if context.web %}- Web source reads every `VITE_*` key with static `import.meta.env.VITE_...` access, declared in `web/src/vite-env.d.ts`, so Vite no longer inlines the whole env object into a production bundle.
 {% endif %}{% if context.mobile %}- `mobile/eslint.config.js` turns on `preserve-caught-error` and `@typescript-eslint/no-dynamic-delete`, and `pnpm lint` checks `mobile/scripts`.
 {% endif %}{% if context.mobile and context.quality_strict %}- `baukit.toml` maps `mobile/.maestro/**` to `android-build` and `android-e2e`, so `--affected` runs the flows for a Maestro-only change.
 {% endif %}
+
 ## [0.18.2] - 2026-11-06
 
 {% if context.mobile %}- Metro refuses to bundle when a `mobile/.env*` file sets `BAUKIT_QA_BUILD`, and the app config passes `apiBaseUrl` only when `EXPO_PUBLIC_API_URL` is set.
@@ -364,7 +390,6 @@
 {% endif %}{% if context.quality_strict %}- `scripts/quality-gate.sh` runs `baukit doctor` as the `baukit-doctor` step in the `fast` lane.
 {% else %}- `.github/workflows/ci.yml` gains a `baukit-doctor` job that runs `baukit doctor` from the pinned Baukit tag.
 {% endif %}- `scripts/setup.sh` warns about keys in a local `.env` that its `.env.example` no longer lists, and leaves them in place.
-
 
 ## [0.18.1] - 2026-11-05
 
@@ -573,6 +598,7 @@
 {% endif %}{% if context.web %}- Store Playwright browsers in web/.playwright-browsers so dependency reinstalls preserve them. Exclude the cache from Docker contexts.
 - Bind the web preview server to 127.0.0.1 so Playwright readiness uses the same address.
 {% endif %}
+
 ## [0.7.2] - 2026-10-05
 
 {% if context.quality_strict and context.backend %}
@@ -589,6 +615,7 @@
 - Replace Android emulator config keys with spaces around `=` without leaving duplicate entries.
 {% if context.auth_oidc %}- Return mobile OIDC callbacks to the app root after sign-in.
 {% endif %}{% endif %}{% endif %}
+
 ## [0.7.1] - 2026-10-04
 
 {% if context.web %}- Center generated web content beside the navigation rail. Keep action links at least 44 pixels high.

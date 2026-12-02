@@ -19,7 +19,7 @@ async fn peer(status: StatusCode) -> Result<(ActivePeer, Arc<AtomicUsize>), std:
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&hits);
     let app = Router::new().route(
-        "/suite/inbound/{id}",
+        "/suite/inbound/{linkId}",
         post(move || {
             counter.fetch_add(1, Ordering::SeqCst);
             async move { status }

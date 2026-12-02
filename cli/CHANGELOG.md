@@ -15,6 +15,13 @@
 - New `baukit compliance inventory init` writes an unclassified `data-inventory.toml` from the migrations and never overwrites one.
 - The control catalog maps controls to ISO/IEC 27001:2022 Annex A and SOC 2. Control ids may use any upper-case prefix, so products can add `APP-01`.
 - Products with auth depend on the new `baukit-audit` crate and wire its PostgreSQL adapter into erasure and the browser session exchange. The auth template adds `0018_baukit_audit.sql`, and the worker runs the daily `audit.maintenance` job next to `retention.purge`. New platform products get `backend/migrations/0020_platform.sql`; existing products keep the path recorded in `baukit.toml`.
+- `ob-loop-heartbeat` (OB-L5) passes a loop that checks a deadline: an `assert!` or `ensure!` whose condition names `elapsed()`, `Instant::now()` or a deadline, or an `if` on such a condition that breaks, returns, bails or panics. A loop that only records or logs `elapsed()` still fails. The rule also skips `fake-*`, `*-fake` and `fakes` directories.
+
+## [0.36.1] - 2026-12-02
+
+- `ob-loop-heartbeat` (OB-L5) no longer flags a loop that also awaits an event source (`.recv()`, a stream or websocket `.next()`, `.changed()`, `.accept()`, `.read(..)`, `.notified()`, `.join_next()`), so per-game actors and websocket sessions with a ping tick pass. It also passes bounded waits: a loop inside `timeout(..)`, a loop that breaks or returns with a result, and a `while` on a deadline, attempt counter or awaited state. `try_recv`, `recv_async` and `recv_timeout` count as events; `.changed()` on a shutdown or stop watch does not. It skips `*-load`, `load`, `xtask`, `tools`, `test-support` and `*-cli` directories.
+- `baukit check policy` handles product deploy layouts. An umbrella `deploy/Chart.yaml` renders baukit-app from the values under its dependency's alias. Top-level `deploy/values.yaml` keys of a `deploy/<key>-chart/` directory or of `[policy] sibling-values` in `baukit-check.toml` stay out of the baukit-app render, while any other unknown key still fails the schema. A gitops overlay that renders no baukit-app HelmRelease gets a note instead of an error (FX-8).
+- New `baukit policy check --resources FILE` checks a dump of live objects, a YAML stream or a `kubectl get -o yaml` List, one namespace at a time (FX-9).
 
 ## [0.36.0] - 2026-12-01
 

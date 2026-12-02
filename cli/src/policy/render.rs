@@ -7,85 +7,132 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::tools::{Tools, stdout_of};
+use super::{
+    tools::{Tools, stdout_of},
+    values,
+};
 
 const CHART_NAME: &str = "baukit-app";
 const SKIPPED_OVERLAYS: [&str; 1] = ["base"];
 const DEFAULT_RELEASE: &str = "product";
 const DEFAULT_NAMESPACE: &str = "product";
 
-/// One `baukit-app` render: the product's `deploy/values.yaml` or one gitops overlay.
+/// One set of objects for `kyverno apply`: a `baukit-app` render or a namespace of a dump.
 #[derive(Debug)]
 pub struct Profile {
     pub name: String,
     pub namespace: String,
     pub objects: Vec<Value>,
+    /// Renders carry placeholder tags that a release pins; live objects are checked as they are.
+    pub pin_digests: bool,
+}
+
+/// The profiles to check and the notes about what was left out.
+#[derive(Debug, Default)]
+pub struct Profiles {
+    pub profiles: Vec<Profile>,
+    pub notes: Vec<String>,
 }
 
 pub fn profiles(
     root: &Path,
     chart: &Path,
     work: &Path,
+    siblings: &[String],
     tools: &impl Tools,
-) -> Result<Vec<Profile>> {
-    let values = root.join("deploy/values.yaml");
-    let release = product_name(&values)?;
-    let mut profiles = vec![render(
-        tools,
-        chart,
-        "values".to_owned(),
-        &release,
-        DEFAULT_NAMESPACE,
-        &values,
-    )?];
-    for overlay in overlays(root)? {
-        let name = overlay
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let built = stdout_of(
+) -> Result<Profiles> {
+    let app = values::app_values(root, siblings)?;
+    let mut found = Profiles {
+        notes: app.notes,
+        ..Profiles::default()
+    };
+    if let Some(app_values) = app.values {
+        let release = app_values
+            .get("product")
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_RELEASE)
+            .to_owned();
+        let values_file = write_values(work, "values-values.json", &app_values)?;
+        found.profiles.push(render(
             tools,
-            "kustomize",
-            &["build".to_owned(), overlay.display().to_string()],
-        )?;
-        let releases = documents(&built)?
-            .into_iter()
-            .filter(is_app_release)
-            .collect::<Vec<_>>();
-        if releases.is_empty() {
-            anyhow::bail!("deploy/gitops/{name} renders no HelmRelease of the {CHART_NAME} chart");
-        }
-        for (index, helm_release) in releases.iter().enumerate() {
-            let values_file = work.join(format!("values-{name}-{index}.json"));
-            let release_values = helm_release
-                .pointer("/spec/values")
-                .cloned()
-                .unwrap_or(Value::Null);
-            fs::write(&values_file, serde_json::to_string(&release_values)?)
-                .with_context(|| format!("writing {}", values_file.display()))?;
-            let text = |pointer: &str| helm_release.pointer(pointer).and_then(Value::as_str);
-            let release_name = text("/spec/releaseName")
-                .or_else(|| text("/metadata/name"))
-                .unwrap_or(DEFAULT_RELEASE);
-            let namespace = text("/spec/targetNamespace")
-                .or_else(|| text("/metadata/namespace"))
-                .unwrap_or(DEFAULT_NAMESPACE);
-            let label = if releases.len() == 1 {
-                name.clone()
-            } else {
-                format!("{name}-{release_name}")
-            };
-            profiles.push(render(
-                tools,
-                chart,
-                label,
-                release_name,
-                namespace,
-                &values_file,
-            )?);
-        }
+            chart,
+            "values".to_owned(),
+            &release,
+            DEFAULT_NAMESPACE,
+            &values_file,
+        )?);
     }
-    Ok(profiles)
+    for overlay in overlays(root)? {
+        overlay_profiles(tools, chart, work, &overlay, &mut found)?;
+    }
+    Ok(found)
+}
+
+fn overlay_profiles(
+    tools: &impl Tools,
+    chart: &Path,
+    work: &Path,
+    overlay: &Path,
+    found: &mut Profiles,
+) -> Result<()> {
+    let name = overlay
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let built = stdout_of(
+        tools,
+        "kustomize",
+        &["build".to_owned(), overlay.display().to_string()],
+    )?;
+    let releases = documents(&built)?
+        .into_iter()
+        .filter(is_app_release)
+        .collect::<Vec<_>>();
+    if releases.is_empty() {
+        found.notes.push(format!(
+            "deploy/gitops/{name} renders no HelmRelease of the {CHART_NAME} chart, so no policy runs on it"
+        ));
+        return Ok(());
+    }
+    for (index, helm_release) in releases.iter().enumerate() {
+        let release_values = helm_release
+            .pointer("/spec/values")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let values_file = write_values(
+            work,
+            &format!("values-{name}-{index}.json"),
+            &release_values,
+        )?;
+        let text = |pointer: &str| helm_release.pointer(pointer).and_then(Value::as_str);
+        let release_name = text("/spec/releaseName")
+            .or_else(|| text("/metadata/name"))
+            .unwrap_or(DEFAULT_RELEASE);
+        let namespace = text("/spec/targetNamespace")
+            .or_else(|| text("/metadata/namespace"))
+            .unwrap_or(DEFAULT_NAMESPACE);
+        let label = if releases.len() == 1 {
+            name.clone()
+        } else {
+            format!("{name}-{release_name}")
+        };
+        found.profiles.push(render(
+            tools,
+            chart,
+            label,
+            release_name,
+            namespace,
+            &values_file,
+        )?);
+    }
+    Ok(())
+}
+
+fn write_values(work: &Path, file: &str, values: &Value) -> Result<PathBuf> {
+    let path = work.join(file);
+    fs::write(&path, serde_json::to_string(values)?)
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(path)
 }
 
 fn render(
@@ -112,22 +159,8 @@ fn render(
         name,
         namespace: namespace.to_owned(),
         objects: documents(&text)?,
+        pin_digests: true,
     })
-}
-
-#[derive(Deserialize)]
-struct ProductValues {
-    product: Option<String>,
-}
-
-fn product_name(values: &Path) -> Result<String> {
-    let text =
-        fs::read_to_string(values).with_context(|| format!("reading {}", values.display()))?;
-    let parsed: Option<ProductValues> =
-        serde_yaml_ng::from_str(&text).with_context(|| format!("parsing {}", values.display()))?;
-    Ok(parsed
-        .and_then(|values| values.product)
-        .unwrap_or_else(|| DEFAULT_RELEASE.to_owned()))
 }
 
 fn overlays(root: &Path) -> Result<Vec<PathBuf>> {

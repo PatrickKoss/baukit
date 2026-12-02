@@ -1,14 +1,18 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use axum::{
     body::Body,
+    extract::MatchedPath,
     http::{Method, Request, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    routing::post as route_post,
 };
 use baukit_ratelimit::{
     InMemoryRateLimitStore, Quota, RateLimitDecision, RateLimitStore, RateLimitStoreError,
 };
 use baukit_suite::{
-    adapters::public_limit::SuitePublicRateLimit,
+    adapters::{http::SuiteOpenApi, public_limit::SuitePublicRateLimit},
     compose::{
         DefaultSuitePeer, NoSuiteErasure, PostgresSuite, PostgresSuiteBuilder, SuiteComposeError,
         SuiteSettings, Unset,
@@ -19,12 +23,14 @@ use baukit_suite::{
 };
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt as _;
+use utoipa::OpenApi as _;
 use uuid::Uuid;
 
 const PEERS: &str = include_str!("../../../../fixtures/suite-events/v1/peers.json");
 const CATALOG: &str = include_str!("../../../../fixtures/suite-events/v1/catalog.json");
 const APP_ID: &str = "alpha";
 const PUBLIC_LIMIT: u64 = 3;
+const ROUTER_SOURCE: &str = include_str!("../src/adapters/http.rs");
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -285,5 +291,78 @@ async fn build_takes_share_xp_from_config_unless_overridden() -> TestResult {
         .build()?;
     assert!(!overridden.context.share_xp);
     assert!(overridden.erasure.is_none() && overridden.notifier().is_none());
+    Ok(())
+}
+
+fn mounted_templates() -> BTreeSet<String> {
+    ROUTER_SOURCE
+        .split(".route(")
+        .skip(1)
+        .filter_map(|call| call.trim_start().strip_prefix('"')?.split('"').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn documented_templates() -> BTreeSet<String> {
+    SuiteOpenApi::openapi().paths.paths.into_keys().collect()
+}
+
+fn concrete(template: &str) -> String {
+    let id = Uuid::nil().to_string();
+    template
+        .split('/')
+        .map(|segment| {
+            if segment.starts_with('{') {
+                id.as_str()
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+async fn matched_template(request: axum::extract::Request, _next: Next) -> Response {
+    match request.extensions().get::<MatchedPath>() {
+        Some(path) => path.as_str().to_owned().into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn template_serving(
+    router: &axum::Router,
+    template: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let request = Request::post(concrete(template)).body(Body::empty())?;
+    let response = router
+        .clone()
+        .layer(axum::middleware::from_fn(matched_template))
+        .oneshot(request)
+        .await?;
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    Ok(String::from_utf8(body.to_vec())?)
+}
+
+#[tokio::test]
+async fn router_templates_match_the_openapi_paths_param_for_param() -> TestResult {
+    let documented = documented_templates();
+    assert_eq!(mounted_templates(), documented);
+    let suite = suite()?;
+    let router = suite.router(suite.api());
+    for template in &documented {
+        assert_eq!(template_serving(&router, template).await?, *template);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn template_probe_reports_a_renamed_router_param() -> TestResult {
+    let drifted = axum::Router::new().route("/suite/inbound/{id}", route_post(|| async {}));
+    assert_eq!(
+        template_serving(&drifted, "/suite/inbound/{linkId}").await?,
+        "/suite/inbound/{id}"
+    );
+    let unmounted = template_serving(&drifted, "/suite/peers").await?;
+    assert_ne!(unmounted, "/suite/peers");
     Ok(())
 }

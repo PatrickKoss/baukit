@@ -986,7 +986,7 @@ pub(super) fn public_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Rout
     axum::Router::new()
         .route("/suite/links/callback", route_get(callback::<A>))
         .route("/suite/links/exchange", post(exchange::<A>))
-        .route("/suite/links/{id}/revoke", post(revoke::<A>))
+        .route("/suite/links/{remoteLinkId}/revoke", post(revoke::<A>))
         .layer(DefaultBodyLimit::max(SUITE_MAX_BODY_BYTES))
         .with_state(state)
 }
@@ -994,7 +994,7 @@ pub(super) fn public_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Rout
 /// Signed inbound events, limited per link and source by the ingest service.
 pub fn inbound_router<A: SuiteApi>(state: SuiteHttpState<A>) -> axum::Router {
     axum::Router::new()
-        .route("/suite/inbound/{id}", axum::routing::post(inbound::<A>))
+        .route("/suite/inbound/{linkId}", axum::routing::post(inbound::<A>))
         .layer(DefaultBodyLimit::max(SUITE_MAX_BODY_BYTES))
         .with_state(state)
 }

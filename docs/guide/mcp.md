@@ -60,10 +60,11 @@ are JSON arrays in the environment.
 | `allowed_origins` | empty | Browser origins to accept |
 | `max_request_body_bytes` | 32768 | Request body limit |
 | `requests_per_minute` | 60 | Quota per issuer and subject |
+| `user_requests_per_minute` | unset | Quota per product user after the `AuthenticationPolicy` resolves the principal |
 
 `McpConfig::validate` rejects the configuration at startup when the resource URL, issuer or an
 origin is not HTTPS or loopback HTTP, when the resource path is not `/mcp`, when `allowed_hosts` is
-empty or when the body limit is zero. Use HTTPS outside loopback development and the shared Redis
+empty, when the body limit is zero or when either quota is zero. Use HTTPS outside loopback development and the shared Redis
 rate-limit store outside local development.
 
 `jwks_uri` helps when containers cannot reach the public issuer. It changes where keys come from,

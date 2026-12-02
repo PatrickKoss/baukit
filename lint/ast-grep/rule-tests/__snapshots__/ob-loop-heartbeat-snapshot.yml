@@ -1,11 +1,63 @@
 id: ob-loop-heartbeat
 snapshots:
+  "async fn f() -> Result<()> { loop { if let Err(e) = poll().await { return Err(e); } sleep(d).await; } }\n":
+    labels:
+    - source: loop { if let Err(e) = poll().await { return Err(e); } sleep(d).await; }
+      style: primary
+      start: 29
+      end: 101
   "async fn f() { let mut ticks = interval(d); loop { ticks.tick().await; poll().await; } }\n":
     labels:
     - source: loop { ticks.tick().await; poll().await; }
       style: primary
       start: 44
       end: 86
+  "async fn f() { let started = Instant::now(); loop { poll().await; debug_assert!(started.elapsed() < POLL_DEADLINE); sleep(d).await; } }\n":
+    labels:
+    - source: >-
+        loop { poll().await; debug_assert!(started.elapsed() < POLL_DEADLINE);
+        sleep(d).await; }
+      style: primary
+      start: 45
+      end: 133
+  "async fn f() { loop { let next = items.iter().next(); use_it(next); sleep(d).await; } }\n":
+    labels:
+    - source: loop { let next = items.iter().next(); use_it(next); sleep(d).await; }
+      style: primary
+      start: 15
+      end: 85
+  "async fn f() { loop { let started = Instant::now(); let ok = poll().await; assert!(ok, \"poll failed after {:?}\", started.elapsed()); sleep(d).await; } }\n":
+    labels:
+    - source: >-
+        loop { let started = Instant::now(); let ok = poll().await; assert!(ok, "poll
+        failed after {:?}", started.elapsed()); sleep(d).await; }
+      style: primary
+      start: 15
+      end: 150
+  "async fn f() { loop { let started = Instant::now(); poll().await; histogram!(\"poll_seconds\").record(started.elapsed()); sleep(d).await; } }\n":
+    labels:
+    - source: >-
+        loop { let started = Instant::now(); poll().await;
+        histogram!("poll_seconds").record(started.elapsed()); sleep(d).await; }
+      style: primary
+      start: 15
+      end: 137
+  "async fn f() { loop { let started = Instant::now(); poll().await; if started.elapsed() > SLOW_POLL { warn!(\"slow poll\"); } sleep(d).await; } }\n":
+    labels:
+    - source: >-
+        loop { let started = Instant::now(); poll().await; if started.elapsed() >
+        SLOW_POLL { warn!("slow poll"); } sleep(d).await; }
+      style: primary
+      start: 15
+      end: 140
+  "async fn f() { loop { let started = Instant::now(); poll().await; info!(elapsed = ?started.elapsed(), \"polled\"); sleep(d).await; } }\n":
+    labels:
+    - source: >-
+        loop { let started = Instant::now(); poll().await; info!(elapsed =
+        ?started.elapsed(), "polled"); sleep(d).await; }
+      style: primary
+      start: 15
+      end: 130
   "async fn f() { loop { loop { sleep(d).await; } } }\n":
     labels:
     - source: loop { loop { sleep(d).await; } }
@@ -18,6 +70,20 @@ snapshots:
       style: primary
       start: 15
       end: 66
+  "async fn f() { loop { rx.recv().await; loop { poll().await; sleep(d).await; } } }\n":
+    labels:
+    - source: loop { poll().await; sleep(d).await; }
+      style: primary
+      start: 39
+      end: 77
+  "async fn f() { loop { tokio::select! { _ = fast.tick() => a().await, _ = slow.tick() => b().await } } }\n":
+    labels:
+    - source: >-
+        loop { tokio::select! { _ = fast.tick() => a().await, _ = slow.tick() =>
+        b().await } }
+      style: primary
+      start: 15
+      end: 101
   "async fn f() { loop { tokio::select! { _ = interval.tick() => poll().await, _ = stop.cancelled() => break } } }\n":
     labels:
     - source: >-
@@ -32,3 +98,33 @@ snapshots:
       style: primary
       start: 15
       end: 50
+  "async fn f() { while running.load(Relaxed) { poll().await; sleep(d).await; } }\n":
+    labels:
+    - source: while running.load(Relaxed) { poll().await; sleep(d).await; }
+      style: primary
+      start: 15
+      end: 76
+  "async fn f(mut shutdown: watch::Receiver<bool>) { loop { tokio::select! { _ = shutdown.changed() => return, _ = ticks.tick() => sweep().await } } }\n":
+    labels:
+    - source: >-
+        loop { tokio::select! { _ = shutdown.changed() => return, _ = ticks.tick() =>
+        sweep().await } }
+      style: primary
+      start: 50
+      end: 145
+  "async fn f(stop: CancellationToken) -> Result<()> { loop { if stop.is_cancelled() { return Ok(()); } poll().await?; sleep(d).await; } }\n":
+    labels:
+    - source: >-
+        loop { if stop.is_cancelled() { return Ok(()); } poll().await?; sleep(d).await;
+        }
+      style: primary
+      start: 52
+      end: 133
+  "async fn f(stop: CancellationToken) { loop { tokio::select! { _ = stop.cancelled() => break, _ = sleep(d) => poll().await } } }\n":
+    labels:
+    - source: >-
+        loop { tokio::select! { _ = stop.cancelled() => break, _ = sleep(d) =>
+        poll().await } }
+      style: primary
+      start: 38
+      end: 125

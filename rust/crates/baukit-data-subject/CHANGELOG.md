@@ -5,6 +5,8 @@
 - Add the `consent` module and feature (on by default): an append-only consent record per account and purpose with the policy version, the source and the time of every grant and withdrawal (GDPR Art. 7(1)). `ConsentPolicy` reads the purposes, the exempt purposes and the purposes a `Sec-GPC: 1` request opts out of from configuration. `PostgresConsentStore` writes `consent_records` (migration `CONSENT_MIGRATION_SQL`) and appends a `consent_changed` audit entry in the same transaction. `consent_routes` serves `GET /me/consents`, `GET /me/consents/history` and `PUT /me/consents/{purpose}` for the caller, `record_global_privacy_control` records the GPC opt-out on any authenticated route, and `erase_consents` deletes an account's rows from the erasure transaction.
 - `DataSubjectConfig`, `PostgresDataSubjectStore`, `DataSubjectHandler` and the router take a third type parameter `A` from the erasure service. A completed export records one `data_exported` entry per exported subject, in the transaction that stores the signed result. Set it with `ErasureService::with_audit_events` before building the config.
 
+## [0.36.1] - 2026-12-02
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.

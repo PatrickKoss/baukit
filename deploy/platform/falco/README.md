@@ -90,6 +90,10 @@ tests trigger on purpose. To tune a noisy rule:
    (`deploy/platform/e2e/run.sh --suite tests/falco`) and check that the noise step passes and
    the detection steps still fire.
 
+Every process a runtime exec starts first shows up as runc's own init, `6 init` with parent `runc`,
+sometimes as the memfd clone `/proc/self/fd/6`. The `baukit_runc_init` macro matches exactly that
+event; process rules on app containers exclude it so the exec'd command, not runc, raises the alert.
+
 ## Adding an exception macro
 
 Exceptions are macros, appended to the upstream rule with `override`. The comment above the macro
