@@ -71,31 +71,36 @@ The generated web app ships without a service worker. To add one, follow the ste
 
 `@baukit/csp` builds the policy that web builds and mobile web exports serve. The package owns the directives. The product only lists its origins. ADR [0006](../adr/0006-browser-token-handling.md) section 7 records why scripts never get `'unsafe-inline'`.
 
-In the web template the origins live in `csp/origins.ts`. Each one comes from a `VITE_*` value through `originOf`:
+The web image is the same in every environment, so the policy is split. The build fixes everything that the bundle decides, and the image fills in the origins when it starts.
 
-- `api` from `VITE_API_URL`
-- `issuer` from `VITE_OIDC_ISSUER` for OIDC products
-- `analytics` from `VITE_POSTHOG_HOST`
-- `media` from `VITE_MEDIA_ORIGIN`
-- `suiteHub` from `VITE_SUITE_HUB_API_URL`
+In the web template, `csp/origins.ts` names a slot for each runtime origin with `policySlot`:
 
-Clerk and WorkOS products add vendor origins there too. Clerk's comes from `clerkFrontendApiOrigin`.
+- `api` is `@API_URL@`
+- `issuer` is `@OIDC_ISSUER@` for OIDC products, and `@LOCAL_OIDC_ISSUER@` outside production builds for Clerk and WorkOS
+- `analytics` is `@POSTHOG_HOST@`
+- `media` is `@MEDIA_ORIGIN@`
+- `suiteHub` is `@SUITE_HUB_API_URL@`
 
-The build then does three things:
+Clerk and WorkOS products add vendor origins there too. Clerk's frontend API is the `@CLERK_PUBLISHABLE_KEY@` slot, which the image fills with the host the key encodes.
 
-1. The Vite plugin in `csp/vite-plugin.ts` hashes every inline script with `inlineScripts` and `hashSource`, calls `contentSecurityPolicy` and writes `dist/csp.txt`.
-2. `node csp/check-build.ts dist` runs as part of `pnpm build` and fails when an inline script has no hash.
-3. `vite preview` sends the built policy with `SECURITY_HEADERS`: COOP and CORP `same-origin` and `nosniff`. The dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
+The build then does two things:
 
-`contentSecurityPolicy` throws on any script source that is not a `'sha256-...'` hash. `assertProductionOrigins` throws for `http:` origins, embedded credentials and loopback hosts, so a production build fails when a local `.env` leaks in.
+1. The Vite plugin in `csp/vite-plugin.ts` hashes every inline script with `inlineScripts` and `hashSource`, calls `contentSecurityPolicyTemplate` and writes `dist/csp-template.txt`, one directive per line.
+2. `node csp/check-build.ts dist` runs as part of `pnpm build` and fails when an inline script has no hash in the template.
 
-The chart's web component requires the policy and fails to render without it. Deploy with:
+`contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
-```bash
-helm upgrade --install app deploy/chart/baukit-app --set-file web.contentSecurityPolicy=web/dist/csp.txt
-```
+At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
 
-When your app talks to a new origin, add it to `csp/origins.ts`. Do not edit the directives. The [deploying guide](deploying.md) covers the rest of the chart.
+When your app talks to a new origin, add a line to `web/nginx/product.d/<name>.values`, a slot to `csp/origins.ts` and a key to `src/runtime-config.ts`. Do not edit the directives.
+
+## Web image
+
+`baukit generate dockerfile` renders `web/Dockerfile` and `web/Dockerfile.dockerignore`, and doctor fails when either drifts from the render. Build from the product root with `docker build -f web/Dockerfile .`. The build runs `pnpm install --frozen-lockfile` and `pnpm build` on Node, then copies `dist/` into an unprivileged nginx image that runs as uid 101 on port 8080. `[web.image] extra_inputs` in `baukit.toml` lists files outside `web/` that the build reads; the [manifest guide](manifest.md) has the rules.
+
+The image runs with a read-only root filesystem and no capabilities. Only `/tmp` and `/var/cache/nginx` need to be writable. `/healthz` answers 200, `/runtime-config.json` is `no-store`, `/assets/*` is immutable for a year, and every other path serves `index.html` with `no-cache`, so deep links work. Product routes and headers go in `web/nginx/product.d/*.conf`; the template owns the rest of `web/nginx/`.
+
+`sh web/scripts/image-smoke.sh` builds the image, runs it read-only as uid 101 and checks those routes and headers with curl. It also checks that a missing `BAUKIT_WEB_API_URL` and the value `https://x;y` both stop the start. The chart's web component sets the `BAUKIT_WEB_*` variables from `web.runtime`; the [deploying guide](deploying.md) covers the rest of the chart.
 
 ## Parse untrusted data with `@baukit/type-guards`
 

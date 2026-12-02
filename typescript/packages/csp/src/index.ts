@@ -12,3 +12,10 @@ export {
   type PolicyOrigins,
   type StyleSources,
 } from './policy.js';
+export {
+  contentSecurityPolicyTemplate,
+  policySlot,
+  renderPolicyTemplate,
+  resolvePolicySlots,
+  type SlotValues,
+} from './template.js';

@@ -462,6 +462,28 @@ sh scripts/docker.sh build --target api -f backend/Dockerfile \
 
 Bind addresses, ports and log settings belong in Helm or Compose. The image has no `EXPOSE`.
 
+## `[web.image]`
+
+`baukit generate dockerfile` also renders `web/Dockerfile` and `web/Dockerfile.dockerignore` for a
+Vite web app, and doctor fails when either differs from the render. The image builds `web/` with
+the repository root as context and serves `dist/` from nginx as uid 101 on port 8080. A `web/` that
+renders the Expo routes gets no web image.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `extra_inputs` | `[]` | Files or directories outside `web/` that the web build reads, relative to the product root. |
+
+```toml
+[web.image]
+extra_inputs = ["backend/openapi.json", "generated/"]
+```
+
+The build always copies `limits.json` and `tests/fixtures/resource-budget-measurements-v1.json`.
+Each extra input is copied to the same path in the build stage and re-included in the
+dockerignore, which still drops `node_modules`, `target` and `.git` below it. Entries use the
+backend path rules, with no `..`, no leading `/`, no empty or `.` segments and no repeats. The table
+needs `capabilities.web = true`.
+
 ## Reference
 
 - `cli/src/manifest.rs`, `cli/src/ports.rs`, `cli/src/dockerfile.rs`, `cli/src/gate_settings.rs`,

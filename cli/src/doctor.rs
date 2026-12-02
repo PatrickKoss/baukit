@@ -380,6 +380,7 @@ fn validate_web(
     if !capabilities.components.web() {
         return Ok(());
     }
+    crate::dockerfile::validate_rendered_web_image(root, manifest, failures)?;
     let mut dependencies = WEB_RUNTIME_DEPENDENCIES.to_vec();
     if capabilities.analytics != AnalyticsAdapter::None {
         dependencies.push("@baukit/analytics-core");

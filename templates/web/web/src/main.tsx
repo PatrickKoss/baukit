@@ -1,29 +1,25 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { installWebErrorHandlers } from '@baukit/telemetry-web';
+import { createApiFetch } from '@baukit/api-runtime';
+import { createRoot, type Root } from 'react-dom/client';
 
-import { App } from './App';
-import { telemetry } from './api';
-import { ApiUnavailableBanner, AppErrorBoundary } from './app-status';
-import { createAppQueryClient } from './query-client';
+import { RuntimeConfigFailure } from './app-status';
+import { loadRuntimeConfig, setRuntimeConfig } from './runtime-config';
 import './styles.css';
 
-const root = document.querySelector<HTMLDivElement>('#root');
-if (root === null) {
+const element = document.querySelector<HTMLDivElement>('#root');
+if (element === null) {
   throw new Error('Missing #root element.');
 }
 
-installWebErrorHandlers(telemetry);
-const queryClient = createAppQueryClient();
+async function start(root: Root): Promise<void> {
+  try {
+    const sameOrigin = createApiFetch({ baseUrl: window.location.origin, environment: import.meta.env.MODE });
+    setRuntimeConfig(await loadRuntimeConfig(sameOrigin));
+  } catch {
+    root.render(<RuntimeConfigFailure />);
+    return;
+  }
+  const { renderApp } = await import('./bootstrap');
+  renderApp(root);
+}
 
-createRoot(root).render(
-  <StrictMode>
-    <AppErrorBoundary telemetry={telemetry}>
-      <QueryClientProvider client={queryClient}>
-        <ApiUnavailableBanner />
-        <App />
-      </QueryClientProvider>
-    </AppErrorBoundary>
-  </StrictMode>,
-);
+void start(createRoot(element));

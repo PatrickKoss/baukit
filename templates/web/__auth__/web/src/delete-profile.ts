@@ -13,6 +13,7 @@ import { authClient } from './auth';
 import { profileErasureMarker } from './erasure-marker';
 
 import { PRODUCT_NAME } from './product';
+import { runtimeConfig } from './runtime-config';
 
 async function storageKey(slot: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(slot));
@@ -63,14 +64,8 @@ function trackCooldown(fetch: FetchImplementation, origin: string): FetchImpleme
 
 export async function createDeleteProfileClient(subject: string): Promise<ProfileErasureClient> {
   const token = await authClient.accessToken();
-  const configuredBaseUrl: unknown = import.meta.env.VITE_API_URL;
   const runtime = createApiRuntime({
-    baseUrl:
-      typeof configuredBaseUrl === 'string'
-        ? configuredBaseUrl
-        : import.meta.env.MODE === 'production'
-          ? window.location.origin
-          : 'http://localhost:{{ context.api_host_port }}',
+    baseUrl: runtimeConfig().apiUrl,
     environment: import.meta.env.MODE,
     tokenProvider: () => Promise.resolve(token ?? null),
     retry: false,

@@ -1,0 +1,195 @@
+#!/bin/sh
+# Builds the web image, runs it read-only as uid 101 without capabilities and checks its routes,
+# headers and runtime config. Then checks that a missing or unsafe BAUKIT_WEB_API_URL stops the
+# start. Required values other than URLs and Clerk keys come from BAUKIT_WEB_<NAME> in the caller's
+# environment. Usage: sh web/scripts/image-smoke.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+web="$root/web"
+spec="$web/nginx/runtime-values.conf"
+tag="baukit-web-smoke:$$"
+api_url=https://api.smoke.example.test/v1
+api_origin=https://api.smoke.example.test
+posthog_host=https://posthog.smoke.example.test
+work=$(mktemp -d)
+: >"$work/containers"
+
+cleanup() {
+    while read -r container; do
+        docker rm -f "$container" >/dev/null 2>&1 || true
+    done <"$work/containers"
+    docker image rm -f "$tag" >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() {
+    printf 'image smoke: %s\n' "$1" >&2
+    exit 1
+}
+
+build() {
+    packages=$(sed -n 's|.*"file:\(/[^"]*\)/[^/"]*".*|\1|p' "$web/package.json" | sort -u)
+    set -- -f "$web/Dockerfile" -t "$tag"
+    if [ -n "$packages" ]; then
+        [ "$(printf '%s\n' "$packages" | wc -l)" -eq 1 ] || fail "file: dependencies point at more than one directory"
+        mkdir "$work/packages"
+        tar -C "$packages" --exclude=node_modules -cf - . | tar -C "$work/packages" -xf -
+        # pnpm accepts the lockfile only when its relative file: paths and package.json's absolute
+        # ones name the same directories, so the build mirrors the host paths.
+        set -- "$@" --build-context "baukit-typescript=$work/packages" \
+            --build-arg "BAUKIT_TYPESCRIPT_PACKAGES=$packages" --build-arg "BAUKIT_WORKSPACE=$root"
+    fi
+    docker build "$@" "$root"
+}
+
+clerk_key() {
+    printf 'pk_test_%s' "$(printf 'clerk.smoke.example.test$' | base64 | tr -d '=\n')"
+}
+
+# Writes one --env argument per line for the required values, plus POSTHOG_HOST.
+start_env() {
+    without=$1
+    printf 'BAUKIT_WEB_POSTHOG_HOST=%s\n' "$posthog_host"
+    while read -r name kind required _; do
+        case $name in '' | '#'*) continue ;; esac
+        [ "$required" = required ] && [ "$name" != "$without" ] || continue
+        eval "value=\${BAUKIT_WEB_$name-}"
+        if [ -z "$value" ]; then
+            case $name:$kind in
+                API_URL:*) value=$api_url ;;
+                *:url) value="https://$(printf '%s' "$name" | tr 'A-Z_' 'a-z-').smoke.example.test" ;;
+                *:clerk-key) value=$(clerk_key) ;;
+                *) fail "set BAUKIT_WEB_$name for the smoke run" ;;
+            esac
+        fi
+        printf 'BAUKIT_WEB_%s=%s\n' "$name" "$value"
+    done <"$spec"
+}
+
+# Starts the image the way the chart runs it and prints the container id.
+start() {
+    start_env "${1:-}" >"$work/env"
+    shift $(($# > 0 ? 1 : 0))
+    container=$(docker run -d --read-only --tmpfs /tmp --tmpfs /var/cache/nginx --user 101 \
+        --cap-drop ALL --env-file "$work/env" "$@" -p 127.0.0.1::8080 "$tag")
+    printf '%s\n' "$container" >>"$work/containers"
+    printf '%s' "$container"
+}
+
+refused() {
+    description=$1
+    shift
+    container=$(start "$@")
+    status=$(timeout 60 docker wait "$container") || fail "the start with $description did not stop"
+    logs=$(docker logs "$container" 2>&1)
+    [ "$status" -ne 0 ] || fail "the start with $description exited 0"
+    case $logs in
+        *BAUKIT_WEB_API_URL*) ;;
+        *) fail "the log for $description does not name BAUKIT_WEB_API_URL: $logs" ;;
+    esac
+    printf 'image smoke: %s stops the start with exit %s: %s\n' "$description" "$status" \
+        "$(printf '%s\n' "$logs" | grep BAUKIT_WEB_API_URL | head -n 1)"
+}
+
+header() {
+    tr -d '\r' <"$1" | grep -i "^$2: " | head -n 1 | cut -d ' ' -f 2-
+}
+
+check_headers() {
+    path=$1
+    headers=$2
+    policy=$(header "$headers" content-security-policy)
+    [ -n "$policy" ] || fail "$path has no Content-Security-Policy"
+    case $policy in *@*) fail "$path keeps an unfilled policy slot: $policy" ;; esac
+    script_src=$(printf '%s' "$policy" | tr ';' '\n' | sed -n 's/^ *script-src //p')
+    [ "$script_src" = "$built_script_src" ] || fail "$path script-src differs from the image's csp-template.txt"
+    for hash in $inline_hashes; do
+        case " $script_src " in *" $hash "*) ;; *) fail "$path script-src lacks $hash" ;; esac
+    done
+    printf '%s' "$policy" | tr ';' '\n' | grep -q "^ *connect-src .*$api_origin" ||
+        fail "$path connect-src lacks $api_origin"
+    printf '%s' "$policy" | tr ';' '\n' | grep -qx " *frame-ancestors 'none'" ||
+        fail "$path frame-ancestors is not 'none'"
+    [ "$(header "$headers" cross-origin-opener-policy)" = same-origin ] || fail "$path lacks COOP same-origin"
+    [ "$(header "$headers" cross-origin-resource-policy)" = same-origin ] || fail "$path lacks CORP same-origin"
+    [ "$(header "$headers" x-content-type-options)" = nosniff ] || fail "$path lacks nosniff"
+    [ "$(header "$headers" referrer-policy)" = no-referrer ] || fail "$path lacks Referrer-Policy no-referrer"
+}
+
+fetch() {
+    curl -sS -o "$work/body" -D "$work/headers" -w '%{http_code}' "$base$1"
+}
+
+build
+built_script_src=$(docker run --rm --entrypoint cat "$tag" /etc/nginx/baukit-web/csp-template.txt |
+    sed -n 's/^script-src //p')
+[ -n "$built_script_src" ] || fail "the image has no script-src in csp-template.txt"
+
+container=$(start)
+base="http://$(docker port "$container" 8080/tcp | head -n 1)"
+attempt=0
+until curl -sf "$base/healthz" >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 100 ] || [ -z "$(docker ps -q --filter "id=$container")" ]; then
+        docker logs "$container" >&2
+        fail "the image did not answer /healthz"
+    fi
+    sleep 0.2
+done
+[ "$(fetch /healthz)" = 200 ] || fail "/healthz is not 200"
+
+[ "$(fetch /)" = 200 ] || fail "/ is not 200"
+cp "$work/body" "$work/index.html"
+cp "$work/headers" "$work/index.headers"
+# The hash source of every inline script in the served index.html.
+inline_hashes=$(python3 - "$work/index.html" <<'PY'
+import base64
+import hashlib
+import re
+import sys
+
+html = open(sys.argv[1], encoding="utf-8").read()
+for attributes, body in re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.S):
+    if "src=" not in attributes:
+        digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+        print(f"'sha256-{digest}'")
+PY
+)
+check_headers / "$work/index.headers"
+[ "$(header "$work/index.headers" cache-control)" = no-cache ] || fail "/ is not no-cache"
+
+[ "$(fetch /runtime-config.json)" = 200 ] || fail "/runtime-config.json is not 200"
+[ "$(header "$work/headers" cache-control)" = no-store ] || fail "/runtime-config.json is not no-store"
+python3 - "$work/body" "$api_url" "$posthog_host" <<'PY' || fail "/runtime-config.json does not hold the passed values"
+import json
+import sys
+
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+assert config["apiUrl"] == sys.argv[2], config
+assert config["posthogHost"] == sys.argv[3], config
+assert "mediaOrigin" not in config, config
+PY
+check_headers /runtime-config.json "$work/headers"
+
+for path in "/suite/authorize?x=1" "/smoke-$$/deep/link"; do
+    [ "$(fetch "$path")" = 200 ] || fail "$path is not 200"
+    cmp -s "$work/body" "$work/index.html" || fail "$path does not serve index.html"
+    [ "$(header "$work/headers" cache-control)" = no-cache ] || fail "$path is not no-cache"
+done
+
+asset=$(grep -o '/assets/[^"]*\.js' "$work/index.html" | head -n 1)
+[ -n "$asset" ] || fail "index.html references no /assets/*.js"
+[ "$(fetch "$asset")" = 200 ] || fail "$asset is not 200"
+[ "$(header "$work/headers" cache-control)" = "public, max-age=31536000, immutable" ] ||
+    fail "$asset is not immutable"
+check_headers "$asset" "$work/headers"
+[ "$(fetch /assets/missing-$$.js)" = 404 ] || fail "a missing asset does not answer 404"
+printf 'image smoke: %s inline script hash(es) checked; served %s\n' \
+    "$(printf '%s' "$inline_hashes" | grep -c sha256 || true)" \
+    "$(header "$work/headers" content-security-policy)"
+
+refused "BAUKIT_WEB_API_URL unset" API_URL
+refused "BAUKIT_WEB_API_URL='https://x;y'" API_URL --env 'BAUKIT_WEB_API_URL=https://x;y'
+printf 'image smoke: passed\n'

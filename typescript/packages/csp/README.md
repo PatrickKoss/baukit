@@ -17,6 +17,10 @@ same policy.
 | `unhashedInlineScripts(html, policy, hash)`             | The inline scripts whose hash `script-src` lacks.                                                                   |
 | `clerkFrontendApiOrigin(publishableKey)`                | Decodes the Clerk frontend API origin from a publishable key.                                                       |
 | `SECURITY_HEADERS`                                      | The headers sent next to the policy.                                                                                |
+| `contentSecurityPolicyTemplate(options)`                | The production policy with `@NAME@` slots left in, one directive per line.                                          |
+| `renderPolicyTemplate(template, values)`                | Fills the slots of a template with the origins of runtime values and serializes it.                                 |
+| `resolvePolicySlots(origins, values)`                   | Replaces slots in `PolicyOrigins` with the origins of their values.                                                 |
+| `policySlot(name)`                                      | Formats `@NAME@` for a name matching `^[A-Z][A-Z0-9_]*$`.                                                           |
 
 `PolicyOptions` takes `styles` (`'files'` or `'runtime-injected'`), `origins`, `scriptHashes` and
 an optional `blobFrames`. `PolicyOrigins` names `api`, `issuer`, `analytics`, `media` and
@@ -50,8 +54,29 @@ export const headers: Record<string, string> = {
 `frame-src`. A production export calls `assertProductionOrigins`, so the build fails when a local
 `.env` leaks into it.
 
+## Runtime origins
+
+A web image that runs unchanged in every environment cannot bake its origins in at build time. The
+build calls `contentSecurityPolicyTemplate` with slots such as `api: policySlot('API_URL')` and
+writes the result next to the app. Origins that are not slots must be public HTTPS origins. At start
+the server fills the slots from its runtime values:
+
+```ts
+import { renderPolicyTemplate } from '@baukit/csp';
+
+const policy = renderPolicyTemplate(template, {
+  API_URL: 'https://api.example.com',
+  POSTHOG_HOST: undefined,
+});
+```
+
+An unset slot drops out of its directive. A directive left without sources, such as `frame-src`
+without an issuer, becomes `'none'`. `upgrade-insecure-requests` drops out when a value is plain
+`http:`. A slot without an entry in `values` throws, so a template and its server cannot drift apart
+silently.
+
 `SECURITY_HEADERS` sets `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` to
-`same-origin`, and `X-Content-Type-Options` to `nosniff`. COEP stays unset because `require-corp`
+`same-origin`, `X-Content-Type-Options` to `nosniff`, and `Referrer-Policy` to `no-referrer`. COEP stays unset because `require-corp`
 blocks third-party images and analytics that do not opt in.
 
 See the [frontend guide](../../../docs/guide/frontend.md) and

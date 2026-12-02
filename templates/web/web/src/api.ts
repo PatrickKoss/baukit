@@ -2,6 +2,7 @@ import { createApiRuntime } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
 
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { runtimeConfig } from './runtime-config';
 import { createAppTelemetry } from './telemetry';
 
 export interface Item {
@@ -9,9 +10,7 @@ export interface Item {
   readonly name: string;
 }
 
-const configuredBaseUrl: unknown = import.meta.env.VITE_API_URL;
-const baseUrl =
-  typeof configuredBaseUrl === 'string' ? configuredBaseUrl : 'http://localhost:{{ context.api_host_port }}';
+const baseUrl = runtimeConfig().apiUrl;
 
 export const telemetry = createAppTelemetry(baseUrl);
 

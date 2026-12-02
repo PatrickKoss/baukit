@@ -1,6 +1,8 @@
 import type { BrowserSessionEnvironment } from '@baukit/auth-web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setRuntimeConfig } from '../runtime-config';
+import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
 import { createLocalSignIn } from './local';
 
 const ORIGIN = 'https://app.example.test';
@@ -120,6 +122,15 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  setRuntimeConfig(TEST_RUNTIME_CONFIG);
+});
+
+it('refuses to sign in without a local issuer in the runtime config', () => {
+  setRuntimeConfig({ ...TEST_RUNTIME_CONFIG, localOidcIssuer: undefined });
+
+  expect(() => createLocalSignIn(harness().environment).hasSession()).toThrow(
+    'local sign-in needs localOidcIssuer in the runtime config',
+  );
 });
 
 describe('local Keycloak sign-in adapter', () => {

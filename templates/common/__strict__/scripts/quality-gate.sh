@@ -204,6 +204,7 @@ step_scripts_tests() {
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
 {% if context.web %}  python3 scripts/with-loopback-network.test.py
+  python3 scripts/web-image-entrypoint.test.py
 {% endif %}}
 
 step_markdown_links() {
@@ -222,7 +223,8 @@ run_baukit_cli() {
 step_baukit_doctor() {
   use_baukit_root
   run_baukit_cli doctor
-}
+{% if context.web %}  run_baukit_cli generate dockerfile --check
+{% endif %}}
 
 step_baukit_check() {
   use_baukit_root

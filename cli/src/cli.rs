@@ -227,9 +227,9 @@ impl NewCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum GenerateCommand {
-    /// Render the backend Dockerfile from baukit.toml.
+    /// Render the backend Dockerfile and the web Dockerfile with its .dockerignore from baukit.toml.
     Dockerfile {
-        /// Fail if the committed file differs from the render.
+        /// Fail if a committed file differs from the render.
         #[arg(long)]
         check: bool,
     },

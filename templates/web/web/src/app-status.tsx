@@ -35,11 +35,32 @@ export function AppErrorBoundary({
 
 function AppCrashed(): ReactElement {
   const copy = statusCopy();
+  return <FailurePanel id="app-crashed-title" title={copy.crashed} detail={copy.crashedDetail} />;
+}
+
+/** Shown instead of the app when `/runtime-config.json` is missing or invalid. */
+export function RuntimeConfigFailure(): ReactElement {
+  const copy = statusCopy();
+  return (
+    <FailurePanel id="config-unavailable-title" title={copy.configUnavailable} detail={copy.configUnavailableDetail} />
+  );
+}
+
+function FailurePanel({
+  id,
+  title,
+  detail,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly detail: string;
+}): ReactElement {
+  const copy = statusCopy();
   return (
     <main className="shell">
-      <section className="panel" role="alert" aria-labelledby="app-crashed-title">
-        <h1 id="app-crashed-title">{copy.crashed}</h1>
-        <p>{copy.crashedDetail}</p>
+      <section className="panel" role="alert" aria-labelledby={id}>
+        <h1 id={id}>{title}</h1>
+        <p>{detail}</p>
         <button
           type="button"
           onClick={() => {

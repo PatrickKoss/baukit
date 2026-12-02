@@ -32,6 +32,8 @@ baukit generate dockerfile --check   # fails if the committed file differs from 
 
 Each process gets its own image: `api`, `migrate`, and `worker` when the product has one.
 
+A product with a Vite web app also gets `web/Dockerfile` and `web/Dockerfile.dockerignore` from the same command, and `--check` covers them too. The web image is the same in every environment; it reads its origins from `BAUKIT_WEB_*` variables at start. [Build the web and mobile frontend](frontend.md#web-image) describes the image and its variables.
+
 ## Add the GitOps files
 
 A product generated with `--backend` already has `deploy/gitops/` and both workflows. An older product adds whatever is missing:

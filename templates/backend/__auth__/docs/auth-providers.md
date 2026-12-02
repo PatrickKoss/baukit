@@ -26,7 +26,7 @@ audience = "{{ context.app_name }}-backend"
 Copy the exact issuer from the provider's discovery document, including its
 path and trailing slash. Create public authorization-code clients with PKCE S256.
 Grant the backend audience in access tokens. ID tokens do not authenticate the
-API. Configure the web `VITE_OIDC_ISSUER` and `VITE_OIDC_CLIENT_ID`, and mobile
+API. Configure the web image's `BAUKIT_WEB_OIDC_ISSUER` and `BAUKIT_WEB_OIDC_CLIENT_ID`, and mobile
 `EXPO_PUBLIC_OIDC_ISSUER` and `EXPO_PUBLIC_OIDC_CLIENT_ID` with those clients.
 Register the generated web callback and mobile `{{ context.app_name }}://{{ context.mobile_redirect_path }}`
 redirect. The native adapter needs UserInfo and supports refresh-token rotation.
@@ -42,8 +42,8 @@ when their tokens contain the backend audience. The environment key is
 `{{ context.app_env }}__AUTH__AUTHORIZED_PARTIES`, a JSON array. MCP keeps its
 separate resource verifier and does not inherit this REST allowlist.
 
-The web `VITE_OIDC_AUDIENCE`, `VITE_OIDC_RESOURCE` and space-separated
-`VITE_OIDC_SCOPES` configure authorization requests. Mobile uses the matching
+The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
+`BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching
 `EXPO_PUBLIC_OIDC_*` variables. Set `OIDC_OFFLINE_ACCESS=false` under each prefix
 if the provider issues refresh tokens without the `offline_access` scope.
 Restart Expo after changing its configuration.
@@ -133,7 +133,7 @@ while MCP uses separate OAuth access tokens. Set `mcp.oauth_client_id` for a
 dedicated OAuth client, or `mcp.required_scopes` for clients that register
 dynamically; see the remote MCP docs.
 
-Set `VITE_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
+Set `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
 The web adapter uses `@clerk/clerk-js`. Mobile uses `@clerk/expo` hosted sign-in
 and SecureStore through `@baukit/auth-native/clerk-expo`. Enable hosted sign-in
 in Clerk and register the mobile app's redirect and native identifiers.
@@ -167,7 +167,7 @@ remain pending and retry through the durable erasure worker.
 Set `auth.issuer` to `https://api.workos.com/` (or your configured issuer) and
 `auth.client_id` to the AuthKit application client ID. The verifier requires the
 signed `client_id` and uses WorkOS's client-specific JWKS endpoint. Session
-access tokens need no audience. Set `VITE_WORKOS_CLIENT_ID` and the mobile
+access tokens need no audience. Set `BAUKIT_WEB_WORKOS_CLIENT_ID` and the mobile
 `EXPO_PUBLIC_WORKOS_CLIENT_ID`. Enable public-client authentication, configure
 redirect URIs and permit the web origin in WorkOS's CORS settings.
 
@@ -275,7 +275,7 @@ QA builds, and adds `apiBaseUrl` only when `EXPO_PUBLIC_API_URL` is set. The
 loopback API fallback lives in the app code under `__DEV__`. The web build picks
 its adapter from Vite's `--mode`, which no `web/.env` file can set.
 
-`VITE_LOCAL_OIDC_ISSUER` and `EXPO_PUBLIC_LOCAL_OIDC_ISSUER` override the
+`BAUKIT_WEB_LOCAL_OIDC_ISSUER` and `EXPO_PUBLIC_LOCAL_OIDC_ISSUER` override the
 realm URL, for example for a physical device on the LAN. Both default to
 `http://localhost:{{ context.keycloak_host_port }}/realms/{{ context.app_name }}`.
 

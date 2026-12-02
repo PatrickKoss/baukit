@@ -2,20 +2,24 @@ import { BrowserSessionClient, type BrowserSessionEnvironment } from '@baukit/au
 
 import { apiBaseUrl } from '../api-base-url';
 import { PRODUCT_NAME } from '../product';
+import { runtimeConfig, RuntimeConfigError } from '../runtime-config';
 import type { SignInPort } from './port';
 import { createSignInPort } from './provider-client';
 
-const configuredIssuer: unknown = import.meta.env.VITE_LOCAL_OIDC_ISSUER;
+function localIssuer(): string {
+  const issuer = runtimeConfig().localOidcIssuer;
+  if (issuer === undefined) {
+    throw new RuntimeConfigError('local sign-in needs localOidcIssuer in the runtime config');
+  }
+  return issuer;
+}
 
 /** Authorization code with PKCE against the product's local Keycloak realm. */
 export function createLocalSignIn(environment?: BrowserSessionEnvironment): SignInPort {
   return createSignInPort('local Keycloak', () => {
     const config = {
       apiBaseUrl,
-      issuer:
-        typeof configuredIssuer === 'string' && configuredIssuer !== ''
-          ? configuredIssuer
-          : `http://localhost:{{ context.keycloak_host_port }}/realms/${PRODUCT_NAME}`,
+      issuer: localIssuer(),
       clientId: `${PRODUCT_NAME}-web`,
       redirectUri: `${window.location.origin}/`,
       scopes: [],

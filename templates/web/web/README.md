@@ -16,7 +16,7 @@ cp .env.example .env
 pnpm dev
 ```
 
-`VITE_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. The item query calls `/items` through `@baukit/api-runtime` and TanStack Query.
+`src/main.tsx` fetches `/runtime-config.json` before it renders and parses it with `@baukit/type-guards` in `src/runtime-config.ts`. A missing or invalid config shows an error screen instead of the app. `vite dev` and `vite preview` serve that file from `BAUKIT_WEB_<NAME>` variables in the environment or `.env`, then the older `VITE_<NAME>` names, then the defaults in `csp/origins.ts`. `BAUKIT_WEB_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. The item query calls `/items` through `@baukit/api-runtime` and TanStack Query.
 
 `@baukit/ui-tokens` compiles the shared token fixture to `src/tokens.css`, which the root stylesheet imports. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the privacy banner changes consent only after an explicit grant or denial. Configure a provider transport only when the product is ready to send consented analytics.
 
@@ -43,12 +43,46 @@ The generated manifest keeps `capabilities.pwa = false`. To add a PWA, first add
 routes, cache names, offline copy, or identity partition keys.
 
 Load the copied artifact with `importScripts('/baukit-pwa-worker.js')` in a product-owned `sw.js`. Pass the fetch event's `Request` to the handler unchanged. The decider reads its headers, so requests carrying `Authorization` and every `/auth/session/*` call stay network-only and never land in a cache.
+The worker must never cache `/runtime-config.json`, so add `'/runtime-config.json'` to the `neverCachedPathPrefixes` cache strategy option.
 Run `pnpm build:sw:check` in CI to reject a missing or stale copy. When PWA support remains disabled,
 the check verifies that no copied artifact is present.
 
 ## Content Security Policy
 
-`vite build` writes `dist/csp.txt` with `@baukit/csp` from `csp/origins.ts` and the `VITE_*` values the app uses, with a `'sha256-...'` source for every inline script, and `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`; CSS ships as files, so `style-src` is `'self'`. `vite preview` sends the built policy with COOP and CORP `same-origin`; COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in, and only `vite` dev sends the relaxed variant with inline styles and the HMR socket. Set `VITE_POSTHOG_HOST`, `VITE_MEDIA_ORIGIN` or `VITE_SUITE_HUB_API_URL` when the app talks to those origins. Deploy with the `Dockerfile` here and the chart's `web` component: `--set-file web.contentSecurityPolicy=web/dist/csp.txt`.
+`vite build` writes `dist/csp-template.txt` with `@baukit/csp` from `csp/origins.ts`. It holds a `'sha256-...'` source for every inline script and an `@NAME@` slot for every runtime origin, such as `@API_URL@`. `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`. CSS ships as files, so `style-src` is `'self'`. `frame-ancestors` is `'none'`, so no other site can frame the app.
+
+The image fills the slots at start from the same `BAUKIT_WEB_*` values it writes to `/runtime-config.json`. A URL fills its slot with its origin, an unset value drops out, and a directive left empty becomes `'none'`. `vite preview` fills the template the same way and sends it with COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in. Only `vite` dev sends the relaxed variant with inline styles and the HMR socket.
+
+## Image
+
+`baukit generate dockerfile` writes `Dockerfile` and `Dockerfile.dockerignore` here from `baukit.toml`, and `baukit generate dockerfile --check` fails when either drifts. Build from the product root:
+
+```sh
+docker build -f web/Dockerfile .
+```
+
+The image is the same in every environment. nginx serves `dist/` as uid 101 on port 8080 with a read-only root; only `/tmp` and `/var/cache/nginx` need to be writable. `nginx/30-baukit-runtime.sh` runs before nginx starts. It checks every value listed in `nginx/runtime-values.conf`, then writes `/runtime-config.json` and the CSP header. A missing required value or one that is not a plain absolute URL stops the start with the variable's name in the log. Values must use https unless `BAUKIT_WEB_ALLOW_HTTP=true`.
+
+| Variable | Required | JSON key |
+| --- | --- | --- |
+| `BAUKIT_WEB_API_URL` | yes | `apiUrl` |
+| `BAUKIT_WEB_POSTHOG_HOST` | no | `posthogHost` |
+| `BAUKIT_WEB_MEDIA_ORIGIN` | no | `mediaOrigin` |
+| `BAUKIT_WEB_SUITE_HUB_API_URL` | no | `suiteHubApiUrl` |
+{% if context.auth_oidc %}| `BAUKIT_WEB_OIDC_ISSUER` | yes | `oidcIssuer` |
+| `BAUKIT_WEB_OIDC_CLIENT_ID` | no | `oidcClientId` |
+| `BAUKIT_WEB_OIDC_AUDIENCE` | no | `oidcAudience` |
+| `BAUKIT_WEB_OIDC_RESOURCE` | no | `oidcResource` |
+| `BAUKIT_WEB_OIDC_SCOPES` | no | `oidcScopes` |
+| `BAUKIT_WEB_OIDC_OFFLINE_ACCESS` | no | `oidcOfflineAccess` |
+{% elif context.auth_clerk %}| `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` | yes, `pk_live_...` or `pk_test_...` | `clerkPublishableKey` |
+| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, non-production only | `localOidcIssuer` |
+{% elif context.auth_workos %}| `BAUKIT_WEB_WORKOS_CLIENT_ID` | yes | `workosClientId` |
+| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, non-production only | `localOidcIssuer` |
+{% endif %}
+`/healthz` answers 200, `/runtime-config.json` is `no-store`, `/assets/*` is `public, max-age=31536000, immutable`, and every other path falls back to `index.html` with `no-cache`. Every response carries the CSP and the headers above. Custom routes and headers go in `nginx/product.d/*.conf`, which nginx includes inside the server block. Product runtime values go in `nginx/product.d/*.values`, in the `runtime-values.conf` format. The chart's `web` component sets the variables from `web.runtime`.
+
+`sh scripts/image-smoke.sh` builds the image, runs it the way the chart does and checks the routes, the headers and two refused starts. It needs Docker.
 
 ## Checks
 

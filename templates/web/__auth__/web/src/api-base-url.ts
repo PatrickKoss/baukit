@@ -1,9 +1,4 @@
-const configuredBaseUrl: unknown = import.meta.env.VITE_API_URL;
+import { runtimeConfig } from './runtime-config';
 
 /** The backend origin that serves the API and `/auth/session/*`. */
-export const apiBaseUrl: string =
-  typeof configuredBaseUrl === 'string' && configuredBaseUrl !== ''
-    ? configuredBaseUrl
-    : import.meta.env.MODE === 'production'
-      ? window.location.origin
-      : 'http://localhost:{{ context.api_host_port }}';
+export const apiBaseUrl: string = runtimeConfig().apiUrl;
