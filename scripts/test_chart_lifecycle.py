@@ -104,7 +104,9 @@ class WebLifecycleTest(unittest.TestCase):
 
     def test_web_liveness_and_readiness_probes_differ(self) -> None:
         nginx = container(deployment(render(), "web"))
-        self.assertNotEqual(nginx["livenessProbe"], nginx["readinessProbe"])
+        self.assertEqual(nginx["livenessProbe"]["tcpSocket"], {"port": "http"})
+        self.assertNotIn("httpGet", nginx["livenessProbe"])
+        self.assertEqual(nginx["readinessProbe"]["httpGet"], {"path": "/healthz", "port": "http"})
 
     def test_web_pre_stop_must_stay_below_the_grace_period(self) -> None:
         with self.assertRaisesRegex(AssertionError, "web.preStopSleepSeconds"):
