@@ -1,5 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
+use baukit_audit::NoAuditEvents;
 use baukit_config::Secret;
 use baukit_erasure::ErasureService;
 use jiff::SignedDuration;
@@ -14,8 +15,9 @@ use super::{DataSubjectExportProduct, NoExport};
 /// Explicit product configuration. Secrets have no debug representation here.
 ///
 /// `D` is the erasure service's identity deleter and `X` the export product, [`NoExport`]
-/// until [`Self::with_export`] sets one.
-pub struct DataSubjectConfig<D, X = NoExport> {
+/// until [`Self::with_export`] sets one. `A` is the erasure service's audit sink, which also
+/// records completed exports.
+pub struct DataSubjectConfig<D, X = NoExport, A = NoAuditEvents> {
     /// Service identity signed into every receipt.
     pub service: Service,
     /// OAuth client IDs allowed to use authenticated routes.
@@ -40,10 +42,10 @@ pub struct DataSubjectConfig<D, X = NoExport> {
     /// Wait for identity deletion after local erasure, default 24 hours, at most 30 days.
     pub identity_deletion_timeout: SignedDuration,
     /// Product fence store and explicit identity retention policy, using the same database.
-    pub erasure: ErasureService<D>,
+    pub erasure: ErasureService<D, A>,
 }
 
-impl<D> DataSubjectConfig<D> {
+impl<D, A> DataSubjectConfig<D, NoExport, A> {
     /// Starts with default limits, 400-day retention and five job attempts.
     pub fn new(
         service: Service,
@@ -51,7 +53,7 @@ impl<D> DataSubjectConfig<D> {
         identifier_types: Vec<IdentifierType>,
         signer: ReceiptSigner,
         hash_key: Secret<String>,
-        erasure: ErasureService<D>,
+        erasure: ErasureService<D, A>,
     ) -> Self {
         Self {
             service,
@@ -71,13 +73,13 @@ impl<D> DataSubjectConfig<D> {
     }
 }
 
-impl<D, X> DataSubjectConfig<D, X> {
+impl<D, X, A> DataSubjectConfig<D, X, A> {
     /// Enables export discovery and routes using a product that implements the export port.
     #[must_use]
     pub fn with_export<E: DataSubjectExportProduct>(
         self,
         product: Arc<E>,
-    ) -> DataSubjectConfig<D, E> {
+    ) -> DataSubjectConfig<D, E, A> {
         DataSubjectConfig {
             service: self.service,
             allowed_client_ids: self.allowed_client_ids,
@@ -205,4 +207,4 @@ impl From<serde_json::Error> for DataSubjectError {
     }
 }
 
-pub(super) type SharedConfig<D, X> = Arc<DataSubjectConfig<D, X>>;
+pub(super) type SharedConfig<D, X, A> = Arc<DataSubjectConfig<D, X, A>>;

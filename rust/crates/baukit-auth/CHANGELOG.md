@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- `ApiTokenService<S, A = NoAuditEvents>` and `BrowserSessionState<L, S, P, C, A = NoAuditEvents>` take a `baukit_audit::AuditEvents` through `with_audit_events`. Issuing and revoking a token record `api_token_created` and `api_token_revoked` after the store write; the session exchange records `login` after the session commits and answers 503 `audit_unavailable` without a cookie when the write fails. baukit-auth has no role-change code, so `role_changed` stays with the product.
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.

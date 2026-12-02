@@ -1165,3 +1165,33 @@ fn forge_signature(token: &str) -> Result<String, TestError> {
 
 #[path = "refresh_tests.rs"]
 mod refresh;
+
+#[tokio::test]
+async fn exchange_records_one_login_per_issued_session() -> TestResult {
+    let audit = baukit_audit::RecordingAuditEvents::new();
+    let state = BrowserSessionState::from_parts(
+        local_config()?.with_insecure_local_cookie(true),
+        &http_options(&[WEB_ORIGIN])?,
+        Arc::new(MemoryStore::default()),
+        Arc::new(FakeIdp::default()),
+        Arc::new(FakeClock::new()),
+        Arc::new(RecordingLimiter::default()),
+    )?
+    .with_audit_events(audit.clone());
+    let app: Router = router(state);
+    let mut rejected = exchange_body();
+    rejected["code"] = "bad-code".into();
+    let response = send(&app, request("exchange", None, Some(&rejected))?).await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = send(&app, request("exchange", None, Some(&exchange_body()))?).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert_eq!(
+        audit.actions(),
+        [baukit_audit::RecordedAction {
+            event_type: "login",
+            accounts: vec![SUBJECT.to_owned()],
+        }]
+    );
+    Ok(())
+}

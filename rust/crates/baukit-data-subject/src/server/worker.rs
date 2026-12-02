@@ -4,6 +4,7 @@ use std::{
     sync::Arc,
 };
 
+use baukit_audit::{AuditAction, NoAuditEvents, TransactionalAuditEvents};
 use baukit_erasure::{ErasureState, IdentityAccountDeleter};
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, NewJob, PostgresJobStore};
 use jiff::{RoundMode, SignedDuration, Timestamp, TimestampRound, Unit};
@@ -40,12 +41,12 @@ struct FinalizationPayload {
 /// Register with the product's `baukit_jobs::WorkerRunner`.
 ///
 /// `P` is the product adapter, `D` and `X` the deleter and export product of the store.
-pub struct DataSubjectHandler<P, D, X = NoExport> {
-    store: PostgresDataSubjectStore<D, X>,
+pub struct DataSubjectHandler<P, D, X = NoExport, A = NoAuditEvents> {
+    store: PostgresDataSubjectStore<D, X, A>,
     product: Arc<P>,
 }
 
-impl<P, D, X> Clone for DataSubjectHandler<P, D, X> {
+impl<P, D, X, A> Clone for DataSubjectHandler<P, D, X, A> {
     fn clone(&self) -> Self {
         Self {
             store: self.store.clone(),
@@ -54,14 +55,15 @@ impl<P, D, X> Clone for DataSubjectHandler<P, D, X> {
     }
 }
 
-impl<P, D, X> DataSubjectHandler<P, D, X>
+impl<P, D, X, A> DataSubjectHandler<P, D, X, A>
 where
     P: DataSubjectProduct,
     D: IdentityAccountDeleter,
     X: DataSubjectExportProduct,
+    A: TransactionalAuditEvents + 'static,
 {
     /// Uses the same store and product adapter as the authenticated router.
-    pub fn new(store: PostgresDataSubjectStore<D, X>, product: Arc<P>) -> Self {
+    pub fn new(store: PostgresDataSubjectStore<D, X, A>, product: Arc<P>) -> Self {
         Self { store, product }
     }
 
@@ -307,8 +309,39 @@ where
                 .bind(part.bytes).bind(part.metadata.sha256).bind(i64::try_from(part.metadata.bytes).map_err(|_| DataSubjectError::Result)?).bind(expires_at.to_sqlx())
                 .execute(&mut *execution).await?;
         }
+        let exported_at = completed_at;
+        let operation_id = operation.operation_id;
         self.sign_result(&mut execution, operation).await?;
+        self.record_exports(&mut execution, &subjects, operation_id, exported_at)
+            .await?;
         execution.commit().await?;
+        Ok(())
+    }
+
+    /// One `data_exported` entry per exported subject, named by its authentication subject when it
+    /// has one, so the erasure of that account unlinks the entry too.
+    async fn record_exports(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        subjects: &[LocalSubject],
+        operation_id: Uuid,
+        at: Timestamp,
+    ) -> Result<(), DataSubjectError> {
+        let audit = self.store.config.erasure.audit_events();
+        for subject in subjects {
+            let account = subject
+                .authentication_subject
+                .as_deref()
+                .unwrap_or(&subject.subject_id);
+            let action = AuditAction::DataExported {
+                account,
+                request_id: operation_id,
+            };
+            audit
+                .record_in(connection, action, at)
+                .await
+                .map_err(|_| DataSubjectError::Database)?;
+        }
         Ok(())
     }
 
@@ -374,11 +407,12 @@ fn result_status(not_found: bool, operation: &OperationResource) -> OperationSta
     }
 }
 
-impl<P, D, X> JobHandler for DataSubjectHandler<P, D, X>
+impl<P, D, X, A> JobHandler for DataSubjectHandler<P, D, X, A>
 where
     P: DataSubjectProduct,
     D: IdentityAccountDeleter,
     X: DataSubjectExportProduct,
+    A: TransactionalAuditEvents + 'static,
 {
     fn job_types(&self) -> &'static [&'static str] {
         &[ERASURE_JOB_TYPE, EXPORT_JOB_TYPE, FINALIZATION_JOB_TYPE]
