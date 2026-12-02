@@ -5,6 +5,8 @@
 - Add `HubClient::report_erasure_completed(erasure_id)`, which sends `POST /platform/v1/erasures/{erasureId}/completion` with `{"productId"}` and the erasure id as `Idempotency-Key`. `docs/platform/platform-receiver.md` documents the hub contract.
 - The router mounts the signed routes as `/suite/inbound/{linkId}` and `/suite/links/{remoteLinkId}/revoke`, the names `SuiteOpenApi` documents, instead of `{id}`. A product test that matches OpenAPI paths to router templates no longer has to rewrite them. A test now fails when any router template and its OpenAPI path differ.
 
+- With the `trace-validation` feature, `HubAccountPlan` and `MembershipEvictionHandler` log MembershipCache trace events (`CachedRequest`, `StartRead`, `FinishRead`, `DeliverEvent`), and `MembershipHubTrace` logs `Remove` and `ChangeRole` for a hub stand-in. `PlatformReceiver` reads the Lamport clock from the delivery's `tracestate` onto `PlatformEvent::trace_clock`. `OrganizationGrants` gains `subject_organizations_traced`, whose default body returns the page with no clock, so existing implementations compile unchanged. Without the feature all of it is a no-op.
+
 ## [0.36.1] - 2026-12-02
 
 ## [0.36.0] - 2026-12-01

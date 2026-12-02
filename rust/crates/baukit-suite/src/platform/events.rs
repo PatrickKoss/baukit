@@ -143,6 +143,7 @@ pub enum PlatformEventKind {
 pub struct PlatformEvent {
     envelope: EventEnvelope,
     kind: PlatformEventKind,
+    trace_clock: Option<u64>,
 }
 impl PlatformEvent {
     pub fn envelope(&self) -> &EventEnvelope {
@@ -150,6 +151,16 @@ impl PlatformEvent {
     }
     pub fn kind(&self) -> &PlatformEventKind {
         &self.kind
+    }
+    /// The hub's Lamport clock from the delivery's `tracestate`. The receiver
+    /// reads it only with the `trace-validation` feature.
+    pub fn trace_clock(&self) -> Option<u64> {
+        self.trace_clock
+    }
+    #[must_use]
+    pub fn with_trace_clock(mut self, clock: u64) -> Self {
+        self.trace_clock = Some(clock);
+        self
     }
 }
 /// A hub's source and event prefix are deployment settings, not payload rules.
@@ -238,7 +249,11 @@ impl PlatformEventDecoder {
                 }
             }
         };
-        Ok(PlatformEvent { envelope, kind })
+        Ok(PlatformEvent {
+            envelope,
+            kind,
+            trace_clock: None,
+        })
     }
 }
 impl From<PlatformEvent> for EventEnvelope {

@@ -3,8 +3,8 @@
    one event delivery, one clock tick, or one step of a membership request on
    a replica; the matching model action must fire and the logged answer must
    match. One tick is half the cache TTL. Production emission (feature
-   trace-validation) does not log the clock, so a tick may be silent. See
-   README.md. *)
+   trace-validation) does not log the clock, so a tick may be silent while a
+   cache entry is fresh. See README.md. *)
 EXTENDS MembershipCache, Naturals
 
 VARIABLES l
@@ -62,9 +62,17 @@ IsFinishRead ==
            stored == x.member /\ x.epoch = epoch[logline.args.replica]
        IN Logged(logline.state, "role", IF stored THEN x.role ELSE None)
 
+\* An unlogged tick only matters while some replica holds a fresh entry: once
+\* every entry expired, more ticks change no guard, and a later FinishRead
+\* stores now + TTL either way. Without this bound a rejected trace explores
+\* every clock value up to MaxTime.
+SilentTick ==
+    /\ \E r \in Replicas : now < until[r]
+    /\ Silent(Tick)
+
 TraceNext ==
     \/ IsTick
-    \/ Silent(Tick)
+    \/ SilentTick
     \/ IsRemove
     \/ IsChangeRole
     \/ IsDeliverEvent
