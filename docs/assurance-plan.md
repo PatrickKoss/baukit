@@ -949,6 +949,11 @@ then merges forward into `task/assurance`.
   CVE-2026-124709; newest Falco, Wolfi openssl-4.0 4.0.3-r8). Gitleaks flagged the base64 Clerk keys
   from the web merge in the template runtime-config test and the GitOps fixture test; products scan
   their own history, so 91abf779 uses pk_test_example and allowlists the three commits by commit+path.
+- 2026-12-02, full gate on as-int 91abf779: all lanes green except platform-images (Falco QUIC
+  findings, fixed in as-cve3/PR #54) and verus (equivalence Cargo.lock lacked baukit-audit after CP-4;
+  refreshed in d62a4d11). The web image changes passed platform-e2e and every fixture flavor;
+  platform-infra-8a told to plan in-cluster and homelab frontend deploys with the BAUKIT_WEB_* values,
+  the `# web image` pin and the REPLACE_ME vendor values.
 
 ## Sources
 
