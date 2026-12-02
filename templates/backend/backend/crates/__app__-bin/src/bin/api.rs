@@ -9,7 +9,8 @@ use std::{
 use axum::Router;
 {% if context.auth_enabled %}use baukit_auth::AuthState;
 {% endif %}use baukit_config::{BaukitConfig, Environment};
-{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
+{% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
+{% endif %}{% if context.auth_enabled %}use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 {% endif %}use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
     DrainBudget, ProcessKind, ServiceInfo, ShutdownOrder, ShutdownToken, build_info,
@@ -29,10 +30,12 @@ use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_bin::ItemStore;
 {% endif %}use {{ context.app_crate }}_bin::ProductApiDependencies;
 use {{ context.app_crate }}_bin::ProductConfig;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::auth_verifier;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::audit_events;
+use {{ context.app_crate }}_bin::auth_verifier;
 {% endif %}use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::config_loader;
-{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::consent_store;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::identity_erasure;
 {% endif %}{% if context.worker %}use {{ context.app_crate }}_bin::job_trace;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
@@ -143,6 +146,10 @@ impl Backend {
                 service: erasure_service,
                 product: Arc::new(PostgresProfileErasure),
             },
+            consent: ConsentService::new(
+                consent_store(pool.clone())?,
+                config.product.consent.policy()?,
+            ),
         };
         Ok(Self {
             api: ApiDependencies {
@@ -214,6 +221,12 @@ async fn serve(
         move || traffic_gate.stop_accepting()
     });
 {% if context.auth_enabled %}    let erasure = backend.api.api_state.erasure.service.clone();
+    let audit = audit_events(backend.api.pool.clone())?;
+{% endif %}{% if context.platform and not context.auth_enabled %}    let erasure_reports = {{ context.app_crate }}_bin::platform::spawn_erasure_reports(
+        backend.api.pool.clone(),
+        &config.product,
+        shutdown.clone(),
+    )?;
 {% endif %}    let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
@@ -225,7 +238,8 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-    )?;
+{% if context.auth_enabled %}        audit,
+{% endif %}    )?;
 {% if context.auth_enabled %}    if config.environment == Environment::Local {
         drop((readiness, erasure));
     } else {
@@ -267,6 +281,9 @@ async fn serve(
     }
     let _signal_result = signal_task.await;
 {% if context.auth_enabled %}    shutdown.run_during_drain(erasure_task).await???;
+{% endif %}{% if context.platform and not context.auth_enabled %}    if let Some(erasure_reports) = erasure_reports {
+        shutdown.run_during_drain(erasure_reports).await??;
+    }
 {% endif %}    if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }

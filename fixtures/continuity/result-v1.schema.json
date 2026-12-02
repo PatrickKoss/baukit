@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/PatrickKoss/baukit/fixtures/continuity/result-v1.schema.json",
+  "title": "Baukit continuity result v1",
+  "description": "One measured recovery: how long the outage lasted (RTO) and how much acknowledged data it lost (RPO), each against its target. The platform e2e suites postgres-failover and backup-restore write it; times are UTC RFC 3339 with milliseconds.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "suite",
+    "cluster",
+    "outage_started_at",
+    "recovered_at",
+    "last_acknowledged_write_at",
+    "last_recovered_write_at",
+    "rto",
+    "rpo",
+    "passed"
+  ],
+  "properties": {
+    "schema": { "const": "baukit.continuity-result/v1" },
+    "suite": { "type": "string", "minLength": 1 },
+    "cluster": { "type": "string", "minLength": 1 },
+    "outage_started_at": { "$ref": "#/$defs/time" },
+    "recovered_at": { "$ref": "#/$defs/time" },
+    "last_acknowledged_write_at": { "$ref": "#/$defs/time" },
+    "last_recovered_write_at": { "$ref": "#/$defs/time" },
+    "rto": { "$ref": "#/$defs/objective" },
+    "rpo": { "$ref": "#/$defs/objective" },
+    "passed": { "type": "boolean" }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+    },
+    "objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_seconds", "achieved_seconds", "met"],
+      "properties": {
+        "target_seconds": { "type": "number", "minimum": 0 },
+        "achieved_seconds": { "type": "number", "minimum": 0 },
+        "met": { "type": "boolean" }
+      }
+    }
+  }
+}

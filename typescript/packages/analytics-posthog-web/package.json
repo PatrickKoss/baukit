@@ -42,7 +42,7 @@
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },
   "devDependencies": {
-    "@baukit/analytics-core": "file:../analytics-core",
+    "@baukit/analytics-core": "workspace:*",
     "posthog-js": "1.435.8",
     "typescript": "6.0.3"
   },

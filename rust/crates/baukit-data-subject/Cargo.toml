@@ -15,7 +15,8 @@ readme = "README.md"
 workspace = true
 
 [features]
-default = ["server"]
+default = ["server", "consent"]
+consent = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-http", "dep:sqlx", "dep:jiff-sqlx", "dep:tracing", "dep:utoipa"]
 server = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-config", "dep:baukit-erasure", "dep:baukit-http", "dep:baukit-jobs", "dep:sqlx", "dep:jiff-sqlx", "dep:metrics", "dep:tracing"]
 
 [dependencies]
@@ -37,6 +38,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
+utoipa = { workspace = true, optional = true }
 uuid.workspace = true
 zeroize.workspace = true
 

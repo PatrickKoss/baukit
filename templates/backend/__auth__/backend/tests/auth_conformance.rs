@@ -20,6 +20,7 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use ports::InMemoryPorts;
+use ports::test_consent;
 
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::finalize_api;
@@ -85,6 +86,7 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
+            consent: test_consent()?,
         },
         &HttpConfig::default(),
         baukit_config::Environment::Local,
@@ -224,6 +226,7 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
         users: UserService::new(Arc::new(InMemoryUserRepository::new())),
         auth: auth.clone(),
         erasure: fixture.erasure.clone(),
+        consent: test_consent()?,
     });
     let mut options = RateLimitOptions::default();
     options.identity.quota = Quota::new(1, Duration::from_secs(60), 0)?;

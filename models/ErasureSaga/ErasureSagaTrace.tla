@@ -1,0 +1,115 @@
+------------------------- MODULE ErasureSagaTrace --------------------------
+(* Trace spec for ErasureSaga, fixed design. Each line is one step of the
+   erase request, the inline attempt, the identity-deletion worker, a guarded
+   product request, a login or a clock tick, as the driver in
+   rust/crates/baukit-erasure/tests/saga_trace.rs observed it on Postgres.
+   Nothing is silent. Logged state is what the database and the fake IdP held
+   after the step. See README.md. *)
+EXTENDS ErasureSaga, Naturals, Sequences
+
+VARIABLES l
+
+TraceSchema ==
+    [Tick |-> [args |-> {}, state |-> {"now"}],
+     Login |-> [args |-> {}, state |-> {"authAt"}],
+     EraseLock |-> [args |-> {}, state |-> {}],
+     EraseProduct |-> [args |-> {}, state |-> {"deleted"}],
+     EraseCommit |-> [args |-> {}, state |-> {"op", "job", "rows"}],
+     EraseCrash |-> [args |-> {}, state |-> {"rows"}],
+     Inline |-> [args |-> {"answer"}, state |-> {"op", "job", "account"}],
+     Claim |-> [args |-> {}, state |-> {"attempts"}],
+     WorkerDelete |-> [args |-> {"answer"}, state |-> {"op", "job", "account"}],
+     RequestGuarded |-> [args |-> {}, state |-> {"rows"}],
+     RequestRejected |-> [args |-> {}, state |-> {}]]
+
+INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
+
+ASSUME TraceSchemaValid
+
+SetOf(s) == {s[i] : i \in DOMAIN s}
+
+\* A logged list of row tags equals the model's set.
+LoggedSet(r, k, v) == k \in DOMAIN r => SetOf(r[k]) = v
+
+LoggedSaga ==
+    /\ Logged(logline.state, "op", op')
+    /\ Logged(logline.state, "job", job')
+    /\ Logged(logline.state, "account", account')
+
+IsTick ==
+    /\ IsEvent("Tick")
+    /\ Tick
+    /\ Logged(logline.state, "now", now')
+
+IsLogin ==
+    /\ IsEvent("Login")
+    /\ Login
+    /\ Logged(logline.state, "authAt", authAt')
+
+IsEraseLock ==
+    /\ IsEvent("EraseLock")
+    /\ EraseLock
+
+IsEraseProduct ==
+    /\ IsEvent("EraseProduct")
+    /\ EraseProduct
+    /\ LoggedSet(logline.state, "deleted", eDeleted')
+
+IsEraseCommit ==
+    /\ IsEvent("EraseCommit")
+    /\ EraseCommit
+    /\ LoggedSaga
+    /\ LoggedSet(logline.state, "rows", rows')
+
+IsEraseCrash ==
+    /\ IsEvent("EraseCrash")
+    /\ EraseCrash
+    /\ LoggedSet(logline.state, "rows", rows')
+
+IsInline ==
+    /\ IsEvent("Inline")
+    /\ Inline(logline.args.answer)
+    /\ LoggedSaga
+
+IsClaim ==
+    /\ IsEvent("Claim")
+    /\ Claim
+    /\ Logged(logline.state, "attempts", attempts')
+
+IsWorkerDelete ==
+    /\ IsEvent("WorkerDelete")
+    /\ WorkerDelete(logline.args.answer)
+    /\ LoggedSaga
+
+IsRequestGuarded ==
+    /\ IsEvent("RequestGuarded")
+    /\ RequestGuarded
+    /\ LoggedSet(logline.state, "rows", rows')
+
+\* guard_subject rejected the request: a model stutter, but only while the
+\* session is fenced. A request that waited on the erase's subject lock is
+\* answered after the erase commits or rolls back.
+IsRequestRejected ==
+    /\ IsEvent("RequestRejected")
+    /\ Requests = "guarded"
+    /\ lockHeld = None
+    /\ Fenced(authAt)
+    /\ UNCHANGED vars
+
+TraceNext ==
+    \/ IsTick
+    \/ IsLogin
+    \/ IsEraseLock
+    \/ IsEraseProduct
+    \/ IsEraseCommit
+    \/ IsEraseCrash
+    \/ IsInline
+    \/ IsClaim
+    \/ IsWorkerDelete
+    \/ IsRequestGuarded
+    \/ IsRequestRejected
+
+TraceInit == Init /\ TraceCursorInit
+
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
+==============================================================================

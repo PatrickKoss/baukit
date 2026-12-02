@@ -125,6 +125,11 @@ async fn serve(
         let traffic_gate = traffic_gate.clone();
         move || traffic_gate.stop_accepting()
     });
+    let erasure_reports = snapshot_app_bin::platform::spawn_erasure_reports(
+        backend.api.pool.clone(),
+        &config.product,
+        shutdown.clone(),
+    )?;
     let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
@@ -162,6 +167,9 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
+    if let Some(erasure_reports) = erasure_reports {
+        shutdown.run_during_drain(erasure_reports).await??;
+    }
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }

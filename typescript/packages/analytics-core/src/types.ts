@@ -1,3 +1,5 @@
+import type { ConsentPolicy } from './privacy-signals.js';
+
 /** A product-owned, statically typed analytics event. */
 export interface AnalyticsEvent {
   readonly name: string;
@@ -111,4 +113,11 @@ export interface AnalyticsClientOptions<E extends AnalyticsEvent> {
   readonly now?: () => Date;
   readonly onWarning?: (message: string) => void;
   readonly onTransportFailure?: (failure: TransportFailure<E>) => void;
+  /** Purposes, exemptions and GPC coverage; defaults to `DEFAULT_CONSENT_POLICY`. */
+  readonly consentPolicy?: ConsentPolicy;
+  /**
+   * The Global Privacy Control signal. Defaults to reading `navigator.globalPrivacyControl` on
+   * every call. Server code passes `secGpcOptOut(request.headers['sec-gpc'])`.
+   */
+  readonly globalPrivacyControl?: boolean | (() => boolean);
 }

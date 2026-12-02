@@ -430,6 +430,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "utoipa",
  "uuid",
  "zeroize",
 ]
@@ -474,6 +475,7 @@ dependencies = [
  "baukit-jobs",
  "baukit-runtime",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -632,6 +634,7 @@ name = "baukit-ops"
 version = "0.36.0"
 dependencies = [
  "axum",
+ "baukit-audit",
  "baukit-config",
  "baukit-core",
  "baukit-http",
@@ -640,6 +643,7 @@ dependencies = [
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
+ "jiff 1.0.0",
  "metrics-exporter-prometheus",
  "serde",
  "serde_json",

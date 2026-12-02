@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add `HubClient::report_erasure_completed(erasure_id)`, which sends `POST /platform/v1/erasures/{erasureId}/completion` with `{"productId"}` and the erasure id as `Idempotency-Key`. `docs/platform/platform-receiver.md` documents the hub contract.
+
 ## [0.36.0] - 2026-12-01
 
 ## [0.35.1] - 2026-12-01

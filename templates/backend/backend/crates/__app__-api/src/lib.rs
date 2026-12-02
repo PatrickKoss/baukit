@@ -5,7 +5,7 @@ pub use platform::*;
 
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{FromRef, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -17,7 +17,10 @@ use baukit_auth::{AuthState, HasAuthState, Principal, ProviderVerifier};
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 {% endif %}use baukit_config::{Environment, HttpConfig};
-{% if context.auth_enabled %}use baukit_erasure::{
+{% if context.auth_enabled %}use baukit_data_subject::consent::{
+    ConsentOpenApi, ConsentService, ConsentStore, consent_routes, record_global_privacy_control,
+};
+use baukit_erasure::{
     ErasureError, ErasureOutcome, ErasureService, IdentityAccountDeleter, ProductErasure,
     WriteFence, reject_fenced_subject, with_write_fence,
 };
@@ -51,6 +54,7 @@ pub trait ApiPorts: Send + Sync + 'static {
     type IdentityDeleter: IdentityAccountDeleter + Clone;
     type ProductErasure: ProductErasure;
     type AuditEvents: TransactionalAuditEvents + Clone + 'static;
+    type Consent: ConsentStore + Clone + 'static;
 {% endif %}}
 
 pub struct ApiState<P: ApiPorts> {
@@ -58,6 +62,7 @@ pub struct ApiState<P: ApiPorts> {
 {% if context.auth_enabled %}    pub users: UserService<P::Users>,
     pub auth: AuthState<ProviderVerifier>,
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
+    pub consent: ConsentService<P::Consent>,
 {% endif %}}
 
 impl<P: ApiPorts> Clone for ApiState<P> {
@@ -67,6 +72,7 @@ impl<P: ApiPorts> Clone for ApiState<P> {
 {% if context.auth_enabled %}            users: self.users.clone(),
             auth: self.auth.clone(),
             erasure: self.erasure.clone(),
+            consent: self.consent.clone(),
 {% endif %}        }
     }
 }
@@ -82,6 +88,12 @@ impl<D: Clone, E, A: Clone> Clone for ErasureApi<D, E, A> {
             service: self.service.clone(),
             product: Arc::clone(&self.product),
         }
+    }
+}
+
+impl<P: ApiPorts> FromRef<ApiState<P>> for ConsentService<P::Consent> {
+    fn from_ref(state: &ApiState<P>) -> Self {
+        state.consent.clone()
     }
 }
 
@@ -111,8 +123,14 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
                 .delete(delete_item::<P>),
         );
 {% if context.auth_enabled %}    let fence = middleware::from_fn_with_state(state.clone(), erasure_fence::<P>);
+    let privacy_signal = middleware::from_fn_with_state(
+        state.consent.clone(),
+        record_global_privacy_control::<P::Consent>,
+    );
     let protected = protected
         .route("/me", get(current_user::<P>))
+        .merge(consent_routes::<ApiState<P>, P::Consent>())
+        .route_layer(privacy_signal)
         .route_layer(fence);
     let reconciliation = Router::new()
         .route("/me", delete(erase_current_user::<P>))
@@ -523,6 +541,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% else %}        "Generated Baukit item service.",
 {% endif %}    );
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
+    document.merge(ConsentOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
     error_response_rules().apply(&mut document);
 {% if context.platform %}    document.merge(baukit_suite::platform::PlatformOpenApi::openapi());

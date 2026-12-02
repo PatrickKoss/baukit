@@ -178,7 +178,7 @@ async fn create<I: Image>(
 /// Bounded host and port inspects for a started container.
 pub trait InspectContainer {
     /// Returns the host the container's ports are mapped on as text, like
-    /// [`ContainerAsync::get_host`].
+    /// `ContainerAsync::get_host`.
     ///
     /// # Errors
     ///
@@ -187,7 +187,7 @@ pub trait InspectContainer {
     fn inspect_host(&self) -> impl Future<Output = Result<String, TestcontainersError>> + Send;
 
     /// Returns the IPv4 host port mapped to `port`, like
-    /// [`ContainerAsync::get_host_port_ipv4`].
+    /// `ContainerAsync::get_host_port_ipv4`.
     ///
     /// # Errors
     ///

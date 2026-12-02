@@ -10,6 +10,7 @@ use std::{
 use axum::Router;
 use baukit_auth::AuthState;
 use baukit_config::{BaukitConfig, Environment};
+use baukit_data_subject::consent::ConsentService;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -28,9 +29,11 @@ use snapshot_app_bin::ApiDependencies;
 use snapshot_app_bin::IdentityDeletionHandler;
 use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
+use snapshot_app_bin::audit_events;
 use snapshot_app_bin::auth_verifier;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
+use snapshot_app_bin::consent_store;
 use snapshot_app_bin::identity_erasure;
 use snapshot_app_bin::job_trace;
 use snapshot_app_bin::mount_log_level_route;
@@ -141,6 +144,10 @@ impl Backend {
                 service: erasure_service,
                 product: Arc::new(PostgresProfileErasure),
             },
+            consent: ConsentService::new(
+                consent_store(pool.clone())?,
+                config.product.consent.policy()?,
+            ),
         };
         Ok(Self {
             api: ApiDependencies {
@@ -173,6 +180,7 @@ async fn serve(
         move || traffic_gate.stop_accepting()
     });
     let erasure = backend.api.api_state.erasure.service.clone();
+    let audit = audit_events(backend.api.pool.clone())?;
     let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
@@ -184,6 +192,7 @@ async fn serve(
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
+        audit,
     )?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
@@ -276,6 +285,7 @@ impl ApiPorts for ProductPorts {
     type IdentityDeleter = Arc<IdentityDeleter>;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = crate::ProductAuditEvents;
+    type Consent = crate::ProductConsentStore;
 }
 
 /// The API state the binary serves.
@@ -855,10 +865,12 @@ pub use rate_limits::{RateLimits, protect_routes, rate_limited};
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 mod browser_session;
+mod consent;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
+pub use consent::ConsentConfig;
 pub use identity::auth_verifier;
 
 const PRODUCT: &str = "snapshot-app";
@@ -867,6 +879,7 @@ const PRODUCT: &str = "snapshot-app";
 #[serde(default)]
 pub struct ProductConfig {
     pub auth: AuthConfig,
+    pub consent: ConsentConfig,
     pub worker: WorkerProductConfig,
     pub platform: baukit_suite::platform::PlatformConfig,
     pub platform_hub: snapshot_app_api::PlatformHubConfig,
@@ -878,6 +891,7 @@ impl Validate for ProductConfig {
         if let Err(auth) = self.auth.validate() {
             errors.extend(auth.into_errors());
         }
+        errors.extend(self.consent.validation_error());
         if let Err(worker) = self.worker.validate() {
             errors.extend(worker.into_errors());
         }
@@ -1212,21 +1226,27 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
-/// The route sits behind its own in-memory IP limiter.
+/// The route sits behind its own in-memory IP limiter. Every accepted change records a
+/// `config_changed` event in `audit` first; when that fails the filter stays and the route
+/// answers 503.
 ///
 /// # Errors
 ///
 /// Returns an error when the log-level quota is invalid.
-pub fn mount_log_level_route(
+pub fn mount_log_level_route<A>(
     operations: Router,
     control: baukit_telemetry::LogLevelControl,
     admin_token: Option<&baukit_config::Secret<String>>,
-) -> Result<Router, baukit_ratelimit::QuotaError> {
+    audit: A,
+) -> Result<Router, baukit_ratelimit::QuotaError>
+where
+    A: baukit_audit::AuditEvents + Clone + 'static,
+{
     let Some(token) = admin_token else {
         return Ok(operations);
     };
     let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
-    let route = baukit_ops::log_level::log_level_router(control, token.clone());
+    let route = baukit_ops::log_level::audited_log_level_router(control, token.clone(), audit);
     Ok(operations.merge(rate_limited(route, Some(&limits))))
 }
 
@@ -1353,12 +1373,24 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "snapshot-app";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures and sign-ins in the hash-chained audit log.
+/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,
         baukit_audit::TenantId::new(AUDIT_TENANT)?,
     ))
+}
+
+/// The consent store the API runs on; every change lands in the audit chain.
+pub type ProductConsentStore =
+    baukit_data_subject::consent::PostgresConsentStore<ProductAuditEvents>;
+
+/// Consent records in PostgreSQL, audited in the same transaction.
+pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_audit::AuditError> {
+    Ok(
+        baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
+            .with_audit_events(audit_events(pool)?),
+    )
 }
 
 pub type IdentityErasureService =

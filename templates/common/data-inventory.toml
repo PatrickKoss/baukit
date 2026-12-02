@@ -15,6 +15,14 @@ store = "app-functionality"
 [purposes.account]
 description = "Sign users in, keep their sessions and erase their account on request."
 store = "account-management"
+
+[purposes.consent]
+description = "Record each grant and withdrawal of consent, and Global Privacy Control opt-outs, to prove them under GDPR Art. 7(1)."
+store = "account-management"
+
+[purposes.audit]
+description = "Keep a tamper-evident record of sign-ins, API token changes, data exports, erasures and configuration changes."
+store = "app-functionality"
 {% endif %}{% if context.platform %}
 [purposes.entitlements]
 description = "Apply the plan and features the suite hub grants a user."
@@ -101,6 +109,65 @@ export = { exempt = "holds no data about a living account" }
 [tables.erasure_fences.columns]
 subject_hash = { category = "pseudonymous", personal = true }
 erased_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_heads]
+purpose = "audit"
+retention = "for the life of the deployment; heads only move forward and are never deleted"
+
+[tables.baukit_audit_heads.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+hash = { category = "operational", personal = false }
+anchor_seq = { category = "operational", personal = false }
+anchor_prev_hash = { category = "operational", personal = false }
+
+[tables.baukit_audit_entries]
+purpose = "audit"
+retention = "security and administration entries 400 days, privacy entries 3 years; the daily audit.maintenance job redacts expired payloads and deletes rows below the tenant's anchor"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { exempt = "entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies" }
+export = { exempt = "pseudonymous security records; the entries hold no data the user provided" }
+
+[tables.baukit_audit_entries.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+occurred_at = { category = "operational", personal = false }
+data_class = { category = "operational", personal = false }
+event_type = { category = "operational", personal = false }
+event_version = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+payload = { category = "pseudonymous", personal = true }
+payload_digest = { category = "operational", personal = false }
+prev_hash = { category = "operational", personal = false }
+hash = { category = "operational", personal = false }
+
+[tables.consent_records]
+purpose = "consent"
+retention = "until the account is erased; the audit chain keeps a pseudonymous proof"
+legal_basis = "Art. 6(1)(c) GDPR with Art. 7(1) GDPR"
+erasure = { delete = "erase_consents" }
+export = { route = "GET /me/consents/history" }
+
+[tables.consent_records.columns]
+id = { category = "identifier", personal = false }
+account = { category = "user-id", personal = true }
+purpose = { category = "operational", personal = false }
+decision = { category = "operational", personal = false }
+policy_version = { category = "operational", personal = false }
+source = { category = "operational", personal = false }
+recorded_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_subjects]
+purpose = "audit"
+retention = "until the account is erased"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { delete = "ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>" }
+export = { exempt = "maps the account subject to a random pseudonym; GET /me already returns the subject" }
+
+[tables.baukit_audit_subjects.columns]
+tenant_id = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+external_id = { category = "user-id", personal = true }
 {% endif %}{% if context.backend and (context.auth_enabled or context.worker) %}
 [tables.job_outbox]
 purpose = "operations"
@@ -145,7 +212,7 @@ received_at = { category = "operational", personal = false }
 purpose = "entitlements"
 retention = "until the hub revokes the grant or the account is erased"
 legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { {% if context.auth_enabled %}delete = "forget_in_transaction"{% else %}exempt = "without sign-in the product has no account to erase; the row mirrors the suite hub grant for the subject and changes only when the hub sends a new revision"{% endif %} }
+erasure = { delete = "{% if context.auth_enabled %}forget_in_transaction{% else %}platform erasure handler{% endif %}" }
 export = { exempt = "the suite hub owns entitlement data and answers access requests for it" }
 
 [tables.platform_entitlement_cache.columns]
@@ -159,10 +226,23 @@ grace_until = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
 updated_at = { category = "operational", personal = false }
 
-[egress.hub]
+{% if not context.auth_enabled %}[tables.platform_erasures]
+purpose = "entitlements"
+retention = "until 30 days after the hub acknowledged the erasure report"
+legal_basis = "Art. 6(1)(c) GDPR"
+erasure = { exempt = "holds only a hash of the erased subject, needed to drop late entitlement events" }
+export = { exempt = "holds only a hash of a subject that was already erased" }
+
+[tables.platform_erasures.columns]
+erasure_id = { category = "identifier", personal = false }
+subject_digest = { category = "pseudonymous", personal = true }
+erased_at = { category = "operational", personal = false }
+reported_at = { category = "operational", personal = false }
+
+{% endif %}[egress.hub]
 recipient = "Suite hub"
 role = "own-infrastructure"
-purpose = "fetch entitlements and verify hub tickets"
+purpose = "fetch entitlements and verify hub tickets{% if not context.auth_enabled %}, report completed erasures{% endif %}"
 location = "EU"
 data = ["user-id"]
 {% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}

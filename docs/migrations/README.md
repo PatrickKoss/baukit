@@ -16,6 +16,10 @@ crates and packages your product uses.
    `baukit_events::EventEnvelope` struct literals that do not end in `..`. `NewJob::new` fills the new
    `NewJob::trace_context` field, so code that builds jobs through it does not change.
 4. Implementors of `baukit_trace::TraceSink` add `emit_with_seq` and `send_clock`.
+5. Products with a backend add recovery objectives to `baukit.toml`, or `baukit check continuity`
+   fails. Start from the defaults `[continuity]` with `rto = "4h"` and `rpo = "15m"`, set the values
+   the business agrees to, and copy `docs/runbooks/disaster-recovery.md` from a product that
+   `baukit new` renders with the same name.
 
 ## Upgrading 0.33 to 0.34
 

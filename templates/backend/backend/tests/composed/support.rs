@@ -15,7 +15,8 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use crate::ports::InMemoryPorts;
-
+{% if context.auth_enabled %}use crate::ports::test_consent;
+{% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::ErasureApi;
 {% endif %}use {{ context.app_crate }}_bin::ApiDependencies;
@@ -94,7 +95,8 @@ pub fn config(quota: &Quota) -> BaukitConfig<ProductConfig> {
     config.product.platform.receiver_secret =
         Some(Secret::new("composed-receiver-secret".to_owned()));
     config.product.platform_hub.ticket_url = Some(format!("{HUB}/tickets"));
-    config.product.platform_hub.service_token =
+{% if not context.auth_enabled %}    config.product.platform_hub.api_url = Some(HUB.to_owned());
+{% endif %}    config.product.platform_hub.service_token =
         Some(Secret::new("composed-service-token".to_owned()));
 {% endif %}    config
 }
@@ -144,6 +146,7 @@ pub async fn compose_with<V: IdentityVerifier>(
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&state_verifier){% else %}state_verifier{% endif %}),
             erasure,
+            consent: test_consent()?,
         },
         auth: AuthState::from_shared(verifier),
 {% if context.mcp %}        verifier: state_verifier,

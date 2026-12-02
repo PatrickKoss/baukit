@@ -43,10 +43,12 @@ pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
+mod consent;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
+pub use consent::ConsentConfig;
 {% if context.mcp %}pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 {% else %}pub use identity::auth_verifier;
 {% endif %}
@@ -56,6 +58,7 @@ const PRODUCT: &str = "{{ context.app_name }}";
 #[serde(default)]
 {% if context.auth_enabled or context.worker or context.platform %}pub struct ProductConfig {
 {% if context.auth_enabled %}    pub auth: AuthConfig,
+    pub consent: ConsentConfig,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
 {% endif %}{% endif %}{% if context.worker %}    pub worker: WorkerProductConfig,
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
@@ -69,6 +72,7 @@ impl Validate for ProductConfig {
 {% if context.auth_enabled %}        if let Err(auth) = self.auth.validate() {
             errors.extend(auth.into_errors());
         }
+        errors.extend(self.consent.validation_error());
 {% endif %}{% if context.worker %}        if let Err(worker) = self.worker.validate() {
             errors.extend(worker.into_errors());
         }
@@ -488,7 +492,27 @@ pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs
 
 /// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
 ///
-/// The route sits behind its own in-memory IP limiter.
+{% if context.auth_enabled %}/// The route sits behind its own in-memory IP limiter. Every accepted change records a
+/// `config_changed` event in `audit` first; when that fails the filter stays and the route
+/// answers 503.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route<A>(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+    audit: A,
+) -> Result<Router, baukit_ratelimit::QuotaError>
+where
+    A: baukit_audit::AuditEvents + Clone + 'static,
+{
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::audited_log_level_router(control, token.clone(), audit);{% else %}/// The route sits behind its own in-memory IP limiter.
 ///
 /// # Errors
 ///
@@ -502,7 +526,7 @@ pub fn mount_log_level_route(
         return Ok(operations);
     };
     let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
-    let route = baukit_ops::log_level::log_level_router(control, token.clone());
+    let route = baukit_ops::log_level::log_level_router(control, token.clone());{% endif %}
     Ok(operations.merge(rate_limited(route, Some(&limits))))
 }
 
@@ -629,12 +653,24 @@ impl IdentityAccountDeleter for IdentityDeleter {
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
 pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
 
-/// Records erasures and sign-ins in the hash-chained audit log.
+/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
     Ok(baukit_audit::PostgresAuditEvents::new(
         pool,
         baukit_audit::TenantId::new(AUDIT_TENANT)?,
     ))
+}
+
+/// The consent store the API runs on; every change lands in the audit chain.
+pub type ProductConsentStore =
+    baukit_data_subject::consent::PostgresConsentStore<ProductAuditEvents>;
+
+/// Consent records in PostgreSQL, audited in the same transaction.
+pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_audit::AuditError> {
+    Ok(
+        baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
+            .with_audit_events(audit_events(pool)?),
+    )
 }
 
 pub type IdentityErasureService =

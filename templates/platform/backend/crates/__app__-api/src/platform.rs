@@ -4,6 +4,8 @@ use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, Gu
 use baukit_suite::platform::{
     EntitlementSnapshot, EntitlementSource, EntitlementSourceError, PlatformConfig, TicketVerifier,
 };
+{% if not context.auth_enabled %}use baukit_suite::platform::{HubClient, HubClientConfig};
+{% endif %}
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -18,34 +20,77 @@ pub struct PlatformHubConfig {
     #[serde(skip_serializing)]
     pub service_token: Option<Secret<String>>,
     pub allow_local_http: bool,
-}
+{% if not context.auth_enabled %}    /// Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/...`.
+    pub api_url: Option<String>,
+{% endif %}}
 
 impl PlatformHubConfig {
     pub fn validate_for(&self, platform: &PlatformConfig) -> Result<(), ValidationErrors> {
         let valid = if platform.standalone() {
-            self.ticket_url.is_none() && self.service_token.is_none() && !self.allow_local_http
+            self.hub_urls().all(|url| url.is_none())
+                && self.service_token.is_none()
+                && !self.allow_local_http
         } else {
-            self.ticket_url.as_deref().is_some_and(|value| {
-                Url::parse(value).is_ok_and(|url| {
-                    (url.scheme() == "https" || self.allow_local_http && url.scheme() == "http")
-                        && url.host_str().is_some()
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                        && url.fragment().is_none()
+            self.hub_urls()
+                .all(|url| url.is_some_and(|value| self.valid_hub_url(value)))
+                && self.service_token.as_ref().is_some_and(|token| {
+                    !token.expose().is_empty()
+                        && HeaderValue::from_str(&format!("Bearer {}", token.expose())).is_ok()
                 })
-            }) && self.service_token.as_ref().is_some_and(|token| {
-                !token.expose().is_empty()
-                    && HeaderValue::from_str(&format!("Bearer {}", token.expose())).is_ok()
-            })
         };
         if valid {
             Ok(())
         } else {
             Err(ValidationErrors::new(vec![ValidationError::new(
                 "platform_hub",
-                "hub mode requires a ticket URL and service token; standalone mode requires neither",
+                "hub mode requires a ticket URL{% if not context.auth_enabled %}, an API URL{% endif %} and service token; standalone mode requires none of them",
             )]))
         }
+    }
+
+    fn hub_urls(&self) -> impl Iterator<Item = Option<&str>> {
+        [self.ticket_url.as_deref(){% if not context.auth_enabled %}, self.api_url.as_deref(){% endif %}].into_iter()
+    }
+
+    fn valid_hub_url(&self, value: &str) -> bool {
+        Url::parse(value).is_ok_and(|url| {
+            (url.scheme() == "https" || self.allow_local_http && url.scheme() == "http")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+        })
+    }
+
+    fn hub_client(&self) -> Result<GuardedClient, Box<dyn std::error::Error>> {
+        let policy = if self.allow_local_http {
+            AddressPolicy::AllowLoopback
+        } else {
+            AddressPolicy::PublicOnly
+        };
+        Ok(GuardedClient::new(
+            "hub",
+            EgressOptions::default()
+                .with_policy(policy)
+                .with_max_response_bytes(RESPONSE_LIMIT)?
+                .with_error_body_limit(RESPONSE_LIMIT)?,
+        )?)
+    }
+
+    fn json_headers(&self) -> Result<HeaderMap, Box<dyn std::error::Error>> {
+        let token = self
+            .service_token
+            .as_ref()
+            .ok_or("hub service token is required")?;
+        let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.expose()))?;
+        authorization.set_sensitive(true);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, authorization);
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        Ok(headers)
     }
 }
 
@@ -68,33 +113,11 @@ impl HubTicketSource {
                 .as_deref()
                 .ok_or("hub ticket URL is required")?,
         )?;
-        let policy = if hub.allow_local_http {
-            AddressPolicy::AllowLoopback
-        } else {
-            AddressPolicy::PublicOnly
-        };
-        let client = GuardedClient::new(
-            "hub",
-            EgressOptions::default()
-                .with_policy(policy)
-                .with_max_response_bytes(RESPONSE_LIMIT)?
-                .with_error_body_limit(RESPONSE_LIMIT)?,
-        )?;
+        let client = hub.hub_client()?;
         let verifier = platform
             .ticket_verifier(client.clone())?
             .ok_or("hub mode is required")?;
-        let token = hub
-            .service_token
-            .as_ref()
-            .ok_or("hub service token is required")?;
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.expose()))?;
-        authorization.set_sensitive(true);
-        let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, authorization);
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        );
+        let headers = hub.json_headers()?;
         Ok(Self {
             client,
             url,
@@ -143,7 +166,46 @@ impl EntitlementSource for HubTicketSource {
     }
 }
 
-/// Maps a failed hub call. An open breaker or a full bulkhead cools the
+{% if not context.auth_enabled %}/// Reports finished erasures through `HubClient::report_erasure_completed`, with the
+/// hub service token as the bearer.
+pub struct HubErasureCompletions {
+    client: HubClient,
+}
+
+impl HubErasureCompletions {
+    pub fn new(
+        platform: &PlatformConfig,
+        hub: &PlatformHubConfig,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        hub.validate_for(platform)?;
+        let config = HubClientConfig {
+            api_url: hub.api_url.clone().ok_or("hub API URL is required")?,
+            token: hub.service_token.clone(),
+            ..HubClientConfig::default()
+        };
+        Ok(Self {
+            client: HubClient::new(&config, &platform.product_id, hub.hub_client()?)?,
+        })
+    }
+}
+
+impl {{ context.app_crate }}_ports::ErasureCompletions for HubErasureCompletions {
+    #[tracing::instrument(skip_all, err)]
+    async fn report(
+        &self,
+        erasure_id: uuid::Uuid,
+    ) -> Result<(), baukit_suite::platform::PlatformError> {
+        self.client
+            .report_erasure_completed(erasure_id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(error = %error, message = "hub erasure completion report failed");
+                baukit_suite::platform::PlatformError::Unavailable
+            })
+    }
+}
+
+{% endif %}/// Maps a failed hub call. An open breaker or a full bulkhead cools the
 /// entitlement path down instead of reporting the hub as broken.
 fn source_error(error: &EgressError) -> EntitlementSourceError {
     match error {

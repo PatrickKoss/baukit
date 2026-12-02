@@ -23,7 +23,8 @@ use axum::{
 };
 {% if context.auth_enabled %}use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
 {% endif %}use baukit_config::HttpConfig;
-use baukit_ops::TrafficGate;
+{% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
+{% endif %}use baukit_ops::TrafficGate;
 use baukit_runtime::{DeploymentEnvironment, ProcessKind, ServiceInfo, build_info};
 use baukit_telemetry::{PrometheusHandle, TelemetryBuilder};
 use baukit_test::{
@@ -35,11 +36,13 @@ use tower::ServiceExt as _;
 
 use failing::{FailingItemRepository, FailingPorts};
 use ports::InMemoryPorts;
-
+{% if context.auth_enabled %}use ports::test_consent;
+{% endif %}
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::map_limit_error;
 use {{ context.app_crate }}_api::router;
-use {{ context.app_crate }}_bin::InMemoryItemRepository;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::ConsentConfig;
+{% endif %}use {{ context.app_crate }}_bin::InMemoryItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::InMemoryUserRepository;
 {% endif %}use {{ context.app_crate }}_bin::operations_router;
 use {{ context.app_crate }}_domain::limits::{LimitError, check_range};
@@ -95,6 +98,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
+            consent: test_consent()?,
 {% endif %}        },
         &HttpConfig::default(),
         baukit_config::Environment::Local,
@@ -150,6 +154,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
+            consent: test_consent()?,
 {% endif %}        },
         &config,
         baukit_config::Environment::Local,
@@ -288,6 +293,11 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
                 "delete",
                 "/me",
                 "acts only on the caller and would end bob's session mid-probe",
+            )
+            .exclude(
+                "put",
+                "/me/consents/{purpose}",
+                "purpose is a policy code, not an owned id; consent_conformance.rs proves the caller scope",
             ),
     )
     .await;
@@ -332,6 +342,7 @@ async fn composed_router(
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::from_shared(Arc::clone(&verifier)),
             erasure,
+            consent: test_consent()?,
         },
         auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %}),
 {% if context.mcp %}        verifier,
@@ -431,6 +442,7 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: auth.clone(),
             erasure: fixture.erasure.clone(),
+            consent: test_consent()?,
 {% endif %}        },
         &HttpConfig::default(),
         baukit_config::Environment::Local,
@@ -441,6 +453,10 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(failing::FailingUserRepository)),
             auth,
             erasure: erasure::erasure_api(unreachable_pool()?)?,
+            consent: ConsentService::new(
+                failing::FailingConsentStore,
+                ConsentConfig::default().policy()?,
+            ),
 {% endif %}        },
         &HttpConfig::default(),
         baukit_config::Environment::Local,
@@ -450,6 +466,12 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
         .body("post", "/items", serde_json::json!({"name": "observed"}))
         .body("put", "/items/{id}", serde_json::json!({"name": "renamed"})){% if context.auth_enabled %}
         .path_value("operationId", ZERO_ID)
+        .path_value("purpose", "analytics")
+        .body(
+            "put",
+            "/me/consents/{purpose}",
+            serde_json::json!({"decision": "granted", "policyVersion": "1"}),
+        )
         .header("authorization", format!("Bearer {token}"))
         .header("idempotency-key", "route-observability-erasure"){% endif %};
     let report = baukit_test::assert_route_observability(
@@ -518,6 +540,7 @@ impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
     type IdentityDeleter = Arc<baukit_test::FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
+    type Consent = baukit_data_subject::consent::InMemoryConsentStore;
 {% endif %}}
 
 #[tokio::test]
@@ -544,6 +567,7 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(pool.clone())?,
+            consent: test_consent()?,
 {% endif %}        },
         &HttpConfig::default(),
         baukit_config::Environment::Local,

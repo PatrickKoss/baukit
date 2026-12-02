@@ -20,6 +20,7 @@ impl ApiPorts for FailingPorts {
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
+    type Consent = FailingConsentStore;
 {% endif %}}
 
 fn outage() -> RepositoryError {
@@ -68,4 +69,35 @@ impl UserRepository for FailingUserRepository {
     ) -> Result<InternalUser, RepositoryError> {
         Err(outage())
     }
+}
+
+/// A consent store that fails every call, so the consent routes answer 5xx.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FailingConsentStore;
+
+impl baukit_data_subject::consent::ConsentStore for FailingConsentStore {
+    async fn record(
+        &self,
+        _account: &str,
+        _changes: &[baukit_data_subject::consent::ConsentChange],
+        _at: jiff::Timestamp,
+    ) -> Result<usize, baukit_data_subject::consent::ConsentError> {
+        Err(consent_outage())
+    }
+
+    async fn history(
+        &self,
+        _account: &str,
+    ) -> Result<
+        Vec<baukit_data_subject::consent::ConsentRecord>,
+        baukit_data_subject::consent::ConsentError,
+    > {
+        Err(consent_outage())
+    }
+}
+
+fn consent_outage() -> baukit_data_subject::consent::ConsentError {
+    baukit_data_subject::consent::ConsentError::Store(Box::new(std::io::Error::other(
+        "forced outage in the test wiring",
+    )))
 }{% endif %}

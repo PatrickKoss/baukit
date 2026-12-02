@@ -1,5 +1,11 @@
 -- Append-only, per-tenant hash-chained audit log. See baukit-audit/README.md for the encoding.
-CREATE TABLE baukit_audit_heads (
+--
+-- event_version is bigint, and its CHECK keeps it inside the u32 that the chain hash encodes.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+CREATE TABLE IF NOT EXISTS baukit_audit_heads (
     tenant_id text PRIMARY KEY CHECK (length(tenant_id) BETWEEN 1 AND 128),
     seq bigint NOT NULL CHECK (seq >= 0),
     hash bytea NOT NULL CHECK (length(hash) = 32),
@@ -8,13 +14,13 @@ CREATE TABLE baukit_audit_heads (
     CHECK (anchor_seq <= seq + 1)
 );
 
-CREATE TABLE baukit_audit_entries (
+CREATE TABLE IF NOT EXISTS baukit_audit_entries (
     tenant_id text NOT NULL REFERENCES baukit_audit_heads (tenant_id),
     seq bigint NOT NULL CHECK (seq >= 1),
     occurred_at timestamptz NOT NULL,
     data_class text NOT NULL,
     event_type text NOT NULL,
-    event_version integer NOT NULL CHECK (event_version >= 1),
+    event_version bigint NOT NULL CHECK (event_version BETWEEN 1 AND 4294967295),
     subject uuid NULL,
     payload jsonb NULL,
     payload_digest bytea NOT NULL CHECK (length(payload_digest) = 32),
@@ -23,10 +29,10 @@ CREATE TABLE baukit_audit_entries (
     PRIMARY KEY (tenant_id, seq)
 );
 
-CREATE INDEX baukit_audit_entries_subject ON baukit_audit_entries (tenant_id, subject)
+CREATE INDEX IF NOT EXISTS baukit_audit_entries_subject ON baukit_audit_entries (tenant_id, subject)
     WHERE subject IS NOT NULL;
 
-CREATE TABLE baukit_audit_subjects (
+CREATE TABLE IF NOT EXISTS baukit_audit_subjects (
     tenant_id text NOT NULL,
     subject uuid NOT NULL,
     external_id text NOT NULL CHECK (length(external_id) BETWEEN 1 AND 256),
@@ -36,7 +42,7 @@ CREATE TABLE baukit_audit_subjects (
 
 -- Rows change only two ways: retention redacts an expired payload (the digest stays in the chain),
 -- and retention deletes rows below the tenant's anchor.
-CREATE FUNCTION baukit_audit_entries_guard() RETURNS trigger
+CREATE OR REPLACE FUNCTION baukit_audit_entries_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
@@ -61,16 +67,16 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER baukit_audit_entries_guard
+CREATE OR REPLACE TRIGGER baukit_audit_entries_guard
     BEFORE UPDATE OR DELETE ON baukit_audit_entries
     FOR EACH ROW EXECUTE FUNCTION baukit_audit_entries_guard();
 
-CREATE TRIGGER baukit_audit_entries_no_truncate
+CREATE OR REPLACE TRIGGER baukit_audit_entries_no_truncate
     BEFORE TRUNCATE ON baukit_audit_entries
     FOR EACH STATEMENT EXECUTE FUNCTION baukit_audit_entries_guard();
 
 -- Heads only move forward and are never deleted.
-CREATE FUNCTION baukit_audit_heads_guard() RETURNS trigger
+CREATE OR REPLACE FUNCTION baukit_audit_heads_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' AND NEW.tenant_id = OLD.tenant_id
@@ -84,10 +90,10 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER baukit_audit_heads_guard
+CREATE OR REPLACE TRIGGER baukit_audit_heads_guard
     BEFORE UPDATE OR DELETE ON baukit_audit_heads
     FOR EACH ROW EXECUTE FUNCTION baukit_audit_heads_guard();
 
-CREATE TRIGGER baukit_audit_heads_no_truncate
+CREATE OR REPLACE TRIGGER baukit_audit_heads_no_truncate
     BEFORE TRUNCATE ON baukit_audit_heads
     FOR EACH STATEMENT EXECUTE FUNCTION baukit_audit_heads_guard();

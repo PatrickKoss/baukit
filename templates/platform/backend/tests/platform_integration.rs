@@ -33,7 +33,8 @@ const SECRET: &str = "fixture-receiver-secret";
 
 struct Hub {
     base: String,
-    task: tokio::task::JoinHandle<std::io::Result<()>>,
+{% if not context.auth_enabled %}    erasure_reports: ErasureReports,
+{% endif %}    task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 impl Drop for Hub {
     fn drop(&mut self) {
@@ -41,13 +42,17 @@ impl Drop for Hub {
     }
 }
 
-async fn hub() -> Result<Hub, Box<dyn Error>> {
+{% if not context.auth_enabled %}type ErasureReports = Arc<std::sync::Mutex<Vec<(String, Option<String>, Value)>>>;
+
+{% endif %}async fn hub() -> Result<Hub, Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}", listener.local_addr()?);
     let key = SigningKey::from_bytes(&[19; 32]);
     let jwks = json!({"keys": [{"kid": "fixture", "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "x": URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes())}]});
     let issuer = base.clone();
-    let app = Router::new()
+{% if not context.auth_enabled %}    let erasure_reports = ErasureReports::default();
+    let recorded = Arc::clone(&erasure_reports);
+{% endif %}    let app = Router::new()
         .route("/keys", get(move || async move { Json(jwks) }))
         .route(
             "/tickets",
@@ -56,12 +61,56 @@ async fn hub() -> Result<Hub, Box<dyn Error>> {
                 let key = key.clone();
                 async move { issue_ticket(&headers, &body, &issuer, &key).map(Json) }
             }),
-        );
+        ){% if not context.auth_enabled %}
+        .route(
+            "/platform/v1/erasures/{erasure_id}/completion",
+            post(
+                move |uri: axum::http::Uri, headers: HeaderMap, Json(body): Json<Value>| {
+                    let recorded = Arc::clone(&recorded);
+                    async move { record_erasure(&recorded, uri.path(), &headers, body) }
+                },
+            ),
+        )
+        .route(
+            "/down/platform/v1/erasures/{erasure_id}/completion",
+            post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        ){% endif %};
     let task = tokio::spawn(async move { axum::serve(listener, app).await });
-    Ok(Hub { base, task })
+{% if context.auth_enabled %}    Ok(Hub { base, task })
+{% else %}    Ok(Hub {
+        base,
+        erasure_reports,
+        task,
+    })
+{% endif %}}
+
+{% if not context.auth_enabled %}fn record_erasure(
+    recorded: &ErasureReports,
+    path: &str,
+    headers: &HeaderMap,
+    body: Value,
+) -> StatusCode {
+    if headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        != Some("Bearer fixture-service-token")
+    {
+        return StatusCode::UNAUTHORIZED;
+    }
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    match recorded.lock() {
+        Ok(mut reports) => {
+            reports.push((path.to_owned(), key, body));
+            StatusCode::NO_CONTENT
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
 }
 
-fn issue_ticket(
+{% endif %}fn issue_ticket(
     headers: &HeaderMap,
     body: &Value,
     issuer: &str,
@@ -102,7 +151,8 @@ fn settings(base: &str) -> ProductConfig {
     config.platform.source_app = "identity_hub".into();
     config.platform.receiver_secret = Some(Secret::new(SECRET.into()));
     config.platform_hub.ticket_url = Some(format!("{base}/tickets"));
-    config.platform_hub.service_token = Some(Secret::new("fixture-service-token".into()));
+{% if not context.auth_enabled %}    config.platform_hub.api_url = Some(base.into());
+{% endif %}    config.platform_hub.service_token = Some(Secret::new("fixture-service-token".into()));
     config.platform_hub.allow_local_http = true;
     config
 }
@@ -157,7 +207,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
             .await?;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
-    event["eventId"] = json!("platform-fixture-erasure");
+{% if context.auth_enabled %}    event["eventId"] = json!("platform-fixture-erasure");
     event["type"] = json!("identity_hub.account.erasure_requested");
     event["payload"] =
         json!({"suiteSubject": SUBJECT, "erasureId": "018f1234-5678-7abc-8def-012345678901"});
@@ -168,7 +218,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
         .oneshot(request(&erasure, SECRET)?)
         .await?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let cache = PostgresEntitlementCache::new(pool.clone());
+{% endif %}    let cache = PostgresEntitlementCache::new(pool.clone());
     let now = jiff::Timestamp::now().as_second();
     assert_verified_entitlements(&cache, &services, now).await?;
     let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_inbound_receipts")
@@ -200,7 +250,157 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
     Ok(())
 }
 
-async fn assert_verified_entitlements(
+{% if not context.auth_enabled %}const OTHER_SUBJECT: &str = "suite|person-456";
+const ERASURE_ID: &str = "018f1234-5678-7abc-8def-012345678901";
+
+fn platform_event(
+    event_id: &str,
+    kind: &str,
+    subject: &str,
+    payload: &Value,
+) -> Result<String, Box<dyn Error>> {
+    let occurred_at = jiff::Timestamp::now().round(jiff::Unit::Second)?;
+    Ok(serde_json::to_string(&json!({
+        "eventId": event_id,
+        "type": format!("identity_hub.{kind}"),
+        "userId": subject,
+        "occurredAt": occurred_at.to_string(),
+        "sourceApp": "identity_hub",
+        "schemaVersion": 1,
+        "payload": payload,
+    }))?)
+}
+
+fn entitlements_changed(
+    event_id: &str,
+    subject: &str,
+    revision: u64,
+) -> Result<String, Box<dyn Error>> {
+    platform_event(
+        event_id,
+        "entitlements.changed",
+        subject,
+        &json!({"suiteSubject": subject, "product": PRODUCT, "revision": revision}),
+    )
+}
+
+fn erasure_requested(event_id: &str) -> Result<String, Box<dyn Error>> {
+    platform_event(
+        event_id,
+        "account.erasure_requested",
+        SUBJECT,
+        &json!({"suiteSubject": SUBJECT, "erasureId": ERASURE_ID}),
+    )
+}
+
+async fn deliver(services: &PlatformServices, body: &str) -> Result<StatusCode, Box<dyn Error>> {
+    Ok(services
+        .router
+        .clone()
+        .oneshot(request(body, SECRET)?)
+        .await?
+        .status())
+}
+
+async fn cached_rows(pool: &sqlx::PgPool, subject: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM platform_entitlement_cache WHERE subject = $1")
+        .bind(subject)
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
+-> Result<(), Box<dyn Error>> {
+    use baukit_suite::platform::{EventContext, PlatformEventDecoder, PlatformEventHandler};
+    use {{ context.app_crate }}_api::HubErasureCompletions;
+    use {{ context.app_crate }}_bin::platform::{purge_erasure_fences, report_erasures};
+    use {{ context.app_crate }}_postgres::{PostgresPlatformErasures, ProductPlatformHandler};
+    use {{ context.app_crate }}_services::LoggingPlatformEvents;
+
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    let fixture = baukit_test::start_postgres_with_owner_migrations(
+        &migrations,
+        baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %},
+    )
+    .await?;
+    let owner_url = fixture.owner_connection_url().ok_or("missing owner URL")?;
+    let pool = sqlx::PgPool::connect(owner_url).await?;
+    let hub = hub().await?;
+    let config = settings(&hub.base);
+    config.validate()?;
+    let services = compose(pool.clone(), &config)?;
+    for (event_id, subject) in [("grant-subject", SUBJECT), ("grant-other", OTHER_SUBJECT)] {
+        let body = entitlements_changed(event_id, subject, 7)?;
+        assert_eq!(deliver(&services, &body).await?, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 1);
+
+    let erasure = erasure_requested("erase-subject")?;
+    let decoder = PlatformEventDecoder::new("identity_hub".into(), None)?;
+    let event = decoder.decode(erasure.as_bytes(), jiff::Timestamp::now())?;
+    let handler = ProductPlatformHandler(LoggingPlatformEvents);
+    let mut tx = pool.begin().await?;
+    handler
+        .handle(&event, &mut EventContext::with_postgres(&mut tx))
+        .await?;
+    tx.rollback().await?;
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 1);
+    let erasures = PostgresPlatformErasures::new(pool.clone());
+    assert!(!erasures.is_erased(SUBJECT).await?);
+
+    assert_eq!(deliver(&services, &erasure).await?, StatusCode::NO_CONTENT);
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 0);
+    assert_eq!(cached_rows(&pool, OTHER_SUBJECT).await?, 1);
+    assert!(erasures.is_erased(SUBJECT).await?);
+    assert!(!erasures.is_erased(OTHER_SUBJECT).await?);
+
+    let late = entitlements_changed("late-grant", SUBJECT, 7)?;
+    assert_eq!(deliver(&services, &late).await?, StatusCode::NO_CONTENT);
+    assert_eq!(cached_rows(&pool, SUBJECT).await?, 0);
+    sqlx::query("DELETE FROM platform_entitlement_cache WHERE subject = $1")
+        .bind(OTHER_SUBJECT)
+        .execute(&pool)
+        .await?;
+    let fresh = entitlements_changed("fresh-grant", OTHER_SUBJECT, 7)?;
+    assert_eq!(deliver(&services, &fresh).await?, StatusCode::NO_CONTENT);
+    assert_eq!(cached_rows(&pool, OTHER_SUBJECT).await?, 1);
+
+    let mut down = config.platform_hub.clone();
+    down.api_url = Some(format!("{}/down", hub.base));
+    let failing = HubErasureCompletions::new(&config.platform, &down)?;
+    assert!(report_erasures(&erasures, &failing).await.is_err());
+    assert_eq!(erasures.unreported(10).await?.len(), 1);
+
+    let completions = HubErasureCompletions::new(&config.platform, &config.platform_hub)?;
+    assert_eq!(report_erasures(&erasures, &completions).await?, 1);
+    assert_eq!(report_erasures(&erasures, &completions).await?, 0);
+    let reports = hub
+        .erasure_reports
+        .lock()
+        .map_err(|_| "erasure reports lock poisoned")?
+        .clone();
+    assert_eq!(
+        reports,
+        [(
+            format!("/platform/v1/erasures/{ERASURE_ID}/completion"),
+            Some(ERASURE_ID.to_owned()),
+            json!({"productId": PRODUCT})
+        )]
+    );
+
+    assert_eq!(purge_erasure_fences(&erasures).await?, 0);
+    sqlx::query("UPDATE platform_erasures SET reported_at = now() - interval '31 days'")
+        .execute(&pool)
+        .await?;
+    assert_eq!(purge_erasure_fences(&erasures).await?, 1);
+    assert!(!erasures.is_erased(SUBJECT).await?);
+    pool.close().await;
+    Ok(())
+}
+
+{% endif %}async fn assert_verified_entitlements(
     cache: &PostgresEntitlementCache,
     services: &PlatformServices,
     now: i64,
@@ -364,8 +564,13 @@ async fn ticket_source_keeps_authentication_and_unrelated_missing_resources_retr
             }),
         );
         let task = tokio::spawn(async move { axum::serve(listener, app).await });
-        let hub = Hub { base, task };
-        let config = settings(&hub.base);
+{% if context.auth_enabled %}        let hub = Hub { base, task };
+{% else %}        let hub = Hub {
+            base,
+            erasure_reports: ErasureReports::default(),
+            task,
+        };
+{% endif %}        let config = settings(&hub.base);
         let source = HubTicketSource::new(&config.platform, &config.platform_hub)?;
         assert_eq!(source.pull(SUBJECT, PRODUCT).await, Err(expected));
     }
@@ -402,7 +607,20 @@ fn hub_runtime_settings_require_a_valid_url_and_service_credential() {
     assert!(hub.validate_for(&config.platform).is_err());
     hub.service_token = None;
     assert!(hub.validate_for(&config.platform).is_err());
-}
+{% if not context.auth_enabled %}    let mut hub = config.platform_hub.clone();
+    hub.api_url = None;
+    assert!(hub.validate_for(&config.platform).is_err());
+    hub.api_url = Some("https://user:password@hub.example".into());
+    assert!(hub.validate_for(&config.platform).is_err());
+    let mut standalone = ProductConfig::default();
+    standalone.platform_hub.api_url = Some("https://hub.example".into());
+    assert!(
+        standalone
+            .platform_hub
+            .validate_for(&standalone.platform)
+            .is_err()
+    );
+{% endif %}}
 
 #[tokio::test]
 async fn platform_routes_sit_inside_the_rate_limiter() -> Result<(), Box<dyn Error>> {

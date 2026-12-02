@@ -115,6 +115,7 @@ fn baukit_crates(options: &NewOptions) -> Vec<&'static str> {
             "baukit-audit",
             "baukit-auth",
             "baukit-credential-vault",
+            "baukit-data-subject",
             "baukit-erasure",
         ]);
     }

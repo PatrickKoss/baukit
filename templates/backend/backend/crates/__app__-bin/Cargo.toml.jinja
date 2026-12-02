@@ -16,6 +16,7 @@ baukit-core.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
 baukit-credential-vault.workspace = true
 baukit-audit.workspace = true
+baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
 {% endif %}baukit-http.workspace = true
 baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = ["browser-session"]{% endif %} }
@@ -130,6 +131,10 @@ path = "../../tests/worker_integration.rs"
 [[test]]
 name = "auth_conformance"
 path = "../../tests/auth_conformance.rs"
+
+[[test]]
+name = "consent_conformance"
+path = "../../tests/consent_conformance.rs"
 {% endif -%}
 {% if context.auth_enabled %}
 [[test]]

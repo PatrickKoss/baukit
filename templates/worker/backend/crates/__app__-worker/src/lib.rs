@@ -16,8 +16,9 @@ impl DemoJobHandler {
 }
 {% if context.platform or context.auth_enabled %}
 pub mod retention {
-    use std::{num::NonZeroU32, time::Duration};
-
+{% if context.auth_enabled %}    use std::{num::NonZeroU32, time::Duration};
+{% else %}    use std::time::Duration;
+{% endif %}
 {% if context.auth_enabled %}    use baukit_audit::{
         AuditMaintenanceJob, MAINTENANCE_JOB_TYPE, PostgresAuditLog, RetentionPolicy,
     };
