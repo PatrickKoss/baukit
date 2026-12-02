@@ -13,7 +13,11 @@
 //! process do). A new id below one already numbered, a third table, or more
 //! than 511 rows per owner stops that owner's lines and is returned by
 //! [`SyncTrace::finish`]. Every line carries the owner in `args.owner`, which
-//! `SyncPullTrace.project` splits on.
+//! `SyncPullTrace.project` splits on. A trace made with
+//! [`SyncTrace::for_client`] also names the pulling device in `args.client` on
+//! `Begin`, `ReadTable`, `ReadRow` and `Finish`. The projection gives each
+//! device its own part with the owner's writes and purges, so two devices of
+//! one owner check as two clients of the model's one-client view.
 //!
 //! `WriteOne`, `WriteSameRev` and `Purge` are committed to the database. They
 //! go through [`SyncTrace::committed_write`] and the purge's `committed`
@@ -107,6 +111,13 @@ impl SyncTrace {
     #[must_use]
     pub fn from_sink(sink: baukit_trace::SelectedTraceSink) -> Self {
         Self(imp::Tracer::from_sink(sink))
+    }
+
+    /// The same output, with every pull line naming `client`, the device that
+    /// pulls. Writes and purges stay shared by all of the owner's devices.
+    #[must_use]
+    pub fn for_client(&self, client: &str) -> Self {
+        Self(self.0.for_client(client))
     }
 
     /// The first problem since the trace was created.
@@ -218,6 +229,10 @@ mod imp {
             Ok(Self)
         }
 
+        pub(crate) const fn for_client(&self, _client: &str) -> Self {
+            Self
+        }
+
         pub(crate) fn finish(&self) -> impl Future<Output = Result<(), SyncTraceError>> + Send {
             ready(Ok(()))
         }
@@ -300,7 +315,10 @@ mod imp {
     const ROW_BOUND: i64 = 512;
 
     #[derive(Clone, Debug, Default)]
-    pub(crate) struct Tracer(Option<Arc<Inner>>);
+    pub(crate) struct Tracer {
+        inner: Option<Arc<Inner>>,
+        client: Option<Arc<str>>,
+    }
 
     #[derive(Debug)]
     struct Inner {
@@ -361,7 +379,17 @@ mod imp {
 
     impl Tracer {
         pub(crate) const fn none() -> Self {
-            Self(None)
+            Self {
+                inner: None,
+                client: None,
+            }
+        }
+
+        pub(crate) fn for_client(&self, client: &str) -> Self {
+            Self {
+                inner: self.inner.clone(),
+                client: Some(Arc::from(client)),
+            }
         }
 
         pub(crate) fn from_env(process: &str) -> Result<Self, SyncTraceError> {
@@ -371,14 +399,19 @@ mod imp {
         }
 
         pub(crate) fn from_sink(sink: SelectedTraceSink) -> Self {
-            Self(Some(Arc::new(Inner {
-                sink,
-                state: Mutex::new(State::default()),
-            })))
+            Self {
+                inner: Some(Arc::new(Inner {
+                    sink,
+                    state: Mutex::new(State::default()),
+                })),
+                client: None,
+            }
         }
 
         pub(crate) async fn finish(&self) -> Result<(), SyncTraceError> {
-            let Some(inner) = &self.0 else { return Ok(()) };
+            let Some(inner) = &self.inner else {
+                return Ok(());
+            };
             inner
                 .sink
                 .finish()
@@ -395,7 +428,7 @@ mod imp {
             owner: Uuid,
             number: impl FnOnce(&mut Rows) -> Result<T, String>,
         ) -> Option<(&SelectedTraceSink, T)> {
-            let inner = self.0.as_ref()?;
+            let inner = self.inner.as_ref()?;
             let mut state = lock(&inner.state).ok()?;
             let State { owners, error } = &mut *state;
             let rows = owners.entry(owner).or_default();
@@ -430,7 +463,7 @@ mod imp {
                 Err(_) => return,
             };
             if let Some((sink, ())) = self.numbered(owner, |_| Ok(())) {
-                lines::begin(sink, owner, isolation, hi).await;
+                lines::begin(sink, self.puller(owner), isolation, hi).await;
             }
         }
 
@@ -453,7 +486,7 @@ mod imp {
                 Ok((model_table, limit, read))
             });
             if let Some((sink, (model_table, limit, read))) = numbered {
-                lines::read_table(sink, owner, model_table, limit, &read).await;
+                lines::read_table(sink, self.puller(owner), model_table, limit, &read).await;
             }
         }
 
@@ -468,7 +501,7 @@ mod imp {
                 self.numbered(owner, |rows| more.then(|| rows.known(next.id)).transpose());
             if let Some((sink, cursor_row)) = numbered {
                 let pass = window.pass_horizon(&next);
-                lines::finish(sink, owner, next.revision, cursor_row, pass).await;
+                lines::finish(sink, self.puller(owner), next.revision, cursor_row, pass).await;
             }
         }
 
@@ -497,7 +530,7 @@ mod imp {
             purged: &[PurgedRow],
         ) -> Result<Horizons, sqlx::Error> {
             let mut horizons = Horizons::new();
-            if self.0.is_none() {
+            if self.inner.is_none() {
                 return Ok(horizons);
             }
             for row in purged {
@@ -537,8 +570,15 @@ mod imp {
     }
 
     impl Tracer {
+        fn puller(&self, owner: Uuid) -> lines::Puller<'_> {
+            lines::Puller {
+                owner,
+                client: self.client.as_deref(),
+            }
+        }
+
         fn seen(&self, owner: Uuid) -> bool {
-            self.0.as_ref().is_some_and(|inner| {
+            self.inner.as_ref().is_some_and(|inner| {
                 lock(&inner.state).is_ok_and(|state| state.owners.contains_key(&owner))
             })
         }
@@ -554,7 +594,7 @@ mod imp {
 /// One trace line per model step, shared by [`SyncTrace`] and the driver.
 #[cfg(feature = "trace-validation")]
 mod lines {
-    use baukit_trace::{TraceSink, trace_event};
+    use baukit_trace::{TraceRecord, TraceSink, trace_event};
     use uuid::Uuid;
 
     use super::PullIsolation;
@@ -562,6 +602,23 @@ mod lines {
     const MODEL: &str = "SyncPull";
     /// `NoPass` in `SyncPull.tla`: the page returned no `horizonRevision`.
     const NO_PASS: i64 = -1;
+
+    /// The owner a pull line belongs to and the device that pulls, if named.
+    pub(super) struct Puller<'a> {
+        pub(super) owner: Uuid,
+        pub(super) client: Option<&'a str>,
+    }
+
+    impl Puller<'_> {
+        fn record(&self, event: &str) -> TraceRecord {
+            let record =
+                TraceRecord::new(MODEL, "client", event).arg("owner", self.owner.to_string());
+            match self.client {
+                Some(client) => record.arg("client", client),
+                None => record,
+            }
+        }
+    }
 
     /// The model's table, 1 or 2, of a table index.
     pub(super) fn model_table(table: usize) -> Result<i64, String> {
@@ -626,63 +683,64 @@ mod lines {
     /// `hi` is `None` when the guard answered `resync_required`.
     pub(super) async fn begin<S: TraceSink + Sync>(
         sink: &S,
-        owner: Uuid,
+        puller: Puller<'_>,
         isolation: PullIsolation,
         hi: Option<i64>,
     ) {
-        let (owner, isolation) = (owner.to_string(), isolation_name(isolation));
-        match hi {
-            Some(hi) => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Begin",
-                    args: { isolation: isolation, owner: owner, resync: false },
-                    state: { hi: hi });
-            }
-            None => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Begin",
-                    args: { isolation: isolation, owner: owner, resync: true }, state: {});
-            }
-        }
+        let record = puller
+            .record("Begin")
+            .arg("isolation", isolation_name(isolation))
+            .arg("resync", hi.is_none());
+        let record = match hi {
+            Some(hi) => record.state("hi", hi),
+            None => record,
+        };
+        sink.emit(record).await;
     }
 
     /// Each row is `(row, rev, live)`, in key order.
     pub(super) async fn read_table<S: TraceSink + Sync>(
         sink: &S,
-        owner: Uuid,
+        puller: Puller<'_>,
         table: i64,
         limit: i64,
         rows: &[(i64, i64, bool)],
     ) {
-        let owner = owner.to_string();
         let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-        trace_event!(sink, model: MODEL, node: "client", event: "ReadTable",
-            args: { limit: limit, owner: &owner, rows: count, table: table }, state: {});
+        let record = puller
+            .record("ReadTable")
+            .arg("limit", limit)
+            .arg("rows", count)
+            .arg("table", table);
+        sink.emit(record).await;
         for &(number, rev, live) in rows {
-            trace_event!(sink, model: MODEL, node: "client", event: "ReadRow",
-                args: { owner: &owner, row: number, table: table },
-                state: { live: live, rev: rev });
+            let record = puller
+                .record("ReadRow")
+                .arg("row", number)
+                .arg("table", table)
+                .state("live", live)
+                .state("rev", rev);
+            sink.emit(record).await;
         }
     }
 
     /// `cursor_row` is `None` for a drained page.
     pub(super) async fn finish<S: TraceSink + Sync>(
         sink: &S,
-        owner: Uuid,
+        puller: Puller<'_>,
         cursor_rev: i64,
         cursor_row: Option<i64>,
         pass: Option<i64>,
     ) {
-        let (owner, pass) = (owner.to_string(), pass.unwrap_or(NO_PASS));
-        match cursor_row {
-            Some(cursor_row) => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Finish",
-                    args: { drained: false, owner: owner },
-                    state: { cursor_rev: cursor_rev, cursor_row: cursor_row, pass: pass });
-            }
-            None => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Finish",
-                    args: { drained: true, owner: owner },
-                    state: { cursor_rev: cursor_rev, pass: pass });
-            }
-        }
+        let record = puller
+            .record("Finish")
+            .arg("drained", cursor_row.is_none())
+            .state("cursor_rev", cursor_rev)
+            .state("pass", pass.unwrap_or(NO_PASS));
+        let record = match cursor_row {
+            Some(cursor_row) => record.state("cursor_row", cursor_row),
+            None => record,
+        };
+        sink.emit(record).await;
     }
 }

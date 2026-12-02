@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
-pub use merge::{TraceLine, merge_dir, split};
+pub use merge::{Projection, TraceLine, merge_dir, split};
 
 /// Inputs of one collect run.
 #[derive(Clone, Debug)]
@@ -52,8 +52,8 @@ pub fn collect(request: &CollectRequest) -> Result<CollectReport> {
     }
     let mut written = Vec::new();
     for (model, lines) in &merged {
-        let key = entity_key(&request.models, model)?;
-        for (entity, part) in split(lines, key.as_deref()) {
+        let projection = projection(&request.models, model)?;
+        for (entity, part) in split(lines, projection.as_ref()) {
             let path = request.out.join(model).join(format!("{entity}.ndjson"));
             write_part(&path, &part)?;
             written.push(path);
@@ -73,14 +73,14 @@ pub fn collect(request: &CollectRequest) -> Result<CollectReport> {
     })
 }
 
-/// The `args` key `models/<Model>/<Model>Trace.project` names, if any.
-fn entity_key(models: &Path, model: &str) -> Result<Option<String>> {
+/// The split `models/<Model>/<Model>Trace.project` names, if any.
+fn projection(models: &Path, model: &str) -> Result<Option<Projection>> {
     let path = models.join(model).join(format!("{model}Trace.project"));
     if !path.is_file() {
         return Ok(None);
     }
     let key = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    Ok(Some(key.trim().to_owned()).filter(|key| !key.is_empty()))
+    Ok(Projection::parse(&key))
 }
 
 fn write_part(path: &Path, part: &[TraceLine]) -> Result<()> {

@@ -87,8 +87,14 @@ method only runs the step it wraps.
 `SyncTrace` numbers an owner's rows in the order it first sees their ids, skipping one number when needed so
 the parity names the table. Ids must therefore arrive in increasing order, as UUIDv7 ids from one process do.
 An id below one already numbered, a third table, or more than 511 rows stops that owner's lines, and
-`SyncTrace::finish` returns the first such error. Every line carries `args.owner`, and
-`SyncPullTrace.project` splits the trace on it. `ReadTable` logs the query's `LIMIT` and row count, and one
+`SyncTrace::finish` returns the first such error. Every line carries `args.owner`. A trace from
+`SyncTrace::for_client(device)` also puts `args.client` on `Begin`, `ReadTable`, `ReadRow` and `Finish`.
+`SyncPullTrace.project` reads `owner client`: the trace splits by owner, then each owner splits by client,
+and the owner's writes and purges, which carry no client, go into every client's part. Each part is then
+one client against the owner's whole server history, which is what the model describes. The split is sound
+because the model's client state (cursor, replica, pass) belongs to one device and devices share nothing
+but the server rows, and a pull's reads never change those rows. Without `client` an owner stays one part,
+so traces from one device and the golden traces check as before. `ReadTable` logs the query's `LIMIT` and row count, and one
 `ReadRow` line follows per returned row, so a trace matches at any page size.
 
 `WriteOne`, `WriteSameRev` and `Purge` follow a database commit. They are logged only by

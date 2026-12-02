@@ -14,8 +14,10 @@
 //! Every step goes through `baukit_sync::trace::SyncTrace`, which writes the
 //! lines and numbers rows in id order. One run uses small sequential ids, the
 //! other UUIDv7 ids as products create them. Two more runs page 3 and 50 rows
-//! per table query, as `pull_trace_page3` and `pull_trace_page50`. Table `notes` is the model's
-//! table 1, `tags` table 2.
+//! per table query, as `pull_trace_page3` and `pull_trace_page50`. `pull_two_devices` pulls
+//! for two devices of one owner, each with its own cursor and replica; their lines name the
+//! device in `args.client`, and `SyncPullTrace.project` checks each device as the model's one
+//! client. Table `notes` is the model's table 1, `tags` table 2.
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -102,11 +104,28 @@ async fn sync_pull_v7_ids_trace_matches_the_model() -> Result<(), TestError> {
     run_seeds("pull_v7", Ids::V7, PAGE).await
 }
 
+/// Two devices of one owner pull in turns while the writer and purger run.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn sync_pull_two_devices_trace_matches_the_model() -> Result<(), TestError> {
+    run_devices("pull_two_devices", Ids::V7, PAGE_3, &["phone", "laptop"]).await
+}
+
 async fn run_seeds(name: &str, ids: Ids, page: NonZeroUsize) -> Result<(), TestError> {
+    run_devices(name, ids, page, &[]).await
+}
+
+/// No device names: one device whose lines carry no `client`.
+async fn run_devices(
+    name: &str,
+    ids: Ids,
+    page: NonZeroUsize,
+    devices: &[&str],
+) -> Result<(), TestError> {
     let (_fixture, pool) = fixture().await?;
     for seed in 1..=SEEDS {
         let trace = SyncTrace::from_sink(SelectedTraceSink::from_env(TraceRun::new(name, seed)?));
-        Machine::new(&pool, seed, &trace, ids, page)
+        Machine::new(&pool, seed, &trace, ids, page, devices)
             .await?
             .run()
             .await?;
@@ -133,10 +152,27 @@ struct Machine<'a> {
     ids: Vec<(usize, Uuid)>,
     next_id: u128,
     reference: BTreeMap<Uuid, i64>,
+    devices: Vec<Device>,
+    next_value: i64,
+}
+
+/// One device's trace, replica and cursor.
+struct Device {
+    trace: SyncTrace,
     replica: BTreeMap<Uuid, i64>,
     cursor: PullCursor,
     pass_horizon: Option<i64>,
-    next_value: i64,
+}
+
+impl Device {
+    fn new(trace: SyncTrace) -> Self {
+        Self {
+            trace,
+            replica: BTreeMap::new(),
+            cursor: PullCursor::START,
+            pass_horizon: None,
+        }
+    }
 }
 
 /// A served page: rows, the cursor and pass horizon to send next, and `more`.
@@ -154,7 +190,16 @@ impl<'a> Machine<'a> {
         trace: &'a SyncTrace,
         id_kind: Ids,
         page: NonZeroUsize,
+        names: &[&str],
     ) -> Result<Self, TestError> {
+        let devices = if names.is_empty() {
+            vec![Device::new(trace.clone())]
+        } else {
+            names
+                .iter()
+                .map(|name| Device::new(trace.for_client(name)))
+                .collect()
+        };
         Ok(Self {
             pool,
             trace,
@@ -165,9 +210,7 @@ impl<'a> Machine<'a> {
             ids: Vec::new(),
             next_id: 0,
             reference: BTreeMap::new(),
-            replica: BTreeMap::new(),
-            cursor: PullCursor::START,
-            pass_horizon: None,
+            devices,
             next_value: 0,
         })
     }
@@ -181,13 +224,20 @@ impl<'a> Machine<'a> {
                 }
                 5 => self.purge().await?,
                 _ => {
-                    self.full_pull().await?;
-                    assert_eq!(self.replica, self.reference, "seed {}", self.random.0);
+                    let device = self.random.below(self.devices.len());
+                    self.full_pull(device).await?;
+                    assert_eq!(
+                        self.devices[device].replica, self.reference,
+                        "seed {}",
+                        self.random.0
+                    );
                 }
             }
         }
-        self.full_pull().await?;
-        assert_eq!(self.replica, self.reference);
+        for device in 0..self.devices.len() {
+            self.full_pull(device).await?;
+            assert_eq!(self.devices[device].replica, self.reference);
+        }
         Ok(())
     }
 
@@ -263,22 +313,23 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
-    async fn full_pull(&mut self) -> Result<(), TestError> {
+    async fn full_pull(&mut self, device: usize) -> Result<(), TestError> {
         let repeatable = self.random.below(2) == 0;
         loop {
             let concurrent = (self.random.below(3) == 0).then(|| self.writes());
-            let page = self.pull(repeatable, concurrent.as_deref()).await?;
+            let page = self.pull(device, repeatable, concurrent.as_deref()).await?;
+            let state = &mut self.devices[device];
             let Some(page) = page else {
-                self.replica.clear();
-                self.cursor = PullCursor::START;
-                self.pass_horizon = None;
+                state.replica.clear();
+                state.cursor = PullCursor::START;
+                state.pass_horizon = None;
                 continue;
             };
             for row in &page.rows {
-                apply_row(&mut self.replica, row);
+                apply_row(&mut state.replica, row);
             }
-            self.cursor = page.next;
-            self.pass_horizon = page.pass_horizon;
+            state.cursor = page.next;
+            state.pass_horizon = page.pass_horizon;
             if !page.more && concurrent.is_none() {
                 return Ok(());
             }
@@ -289,6 +340,7 @@ impl<'a> Machine<'a> {
     /// between the two table reads. `None` is a resync.
     async fn pull(
         &mut self,
+        device: usize,
         repeatable: bool,
         concurrent: Option<&[Write]>,
     ) -> Result<Option<Served>, TestError> {
@@ -303,13 +355,14 @@ impl<'a> Machine<'a> {
                 .execute(&mut *transaction)
                 .await?;
         }
-        let window = self
-            .trace
+        let state = &self.devices[device];
+        let (trace, cursor, pass_horizon) = (state.trace.clone(), state.cursor, state.pass_horizon);
+        let window = trace
             .open_pull_window(
                 &mut transaction,
                 self.owner,
-                self.cursor,
-                self.pass_horizon,
+                cursor,
+                pass_horizon,
                 isolation,
             )
             .await;
@@ -343,7 +396,7 @@ impl<'a> Machine<'a> {
                     (traced, row.revision)
                 })
                 .collect();
-            self.trace
+            trace
                 .table_read(self.owner, index, self.page, &traced)
                 .await;
             per_table.push(rows);
@@ -353,7 +406,7 @@ impl<'a> Machine<'a> {
             PullCursor::after_row(row.revision, row.id)
         });
         let pass_horizon = window.pass_horizon(&page.next);
-        self.trace
+        trace
             .page_served(self.owner, &window, &page.next, page.more)
             .await;
         Ok(Some(Served {

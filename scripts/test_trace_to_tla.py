@@ -143,6 +143,24 @@ class ProjectTest(unittest.TestCase):
         first = [json.loads(text)["args"] for _, text in parts[0]]
         self.assertEqual(first, [{"attempt": 1}, {"attempt": 2}])
 
+    def test_a_view_key_shares_lines_without_it(self) -> None:
+        lines = [
+            LINE % '{"owner":"o","row":1}',
+            LINE % '{"owner":"o","client":"phone"}',
+            LINE % '{"owner":"o","client":"laptop"}',
+            LINE % '{"owner":"o","row":2}',
+            LINE % '{"owner":"p","row":3}',
+        ]
+        parts = trace_to_tla.project(lines, "owner", "client")
+        self.assertEqual(
+            [[number for number, _ in part] for part in parts], [[1, 2, 4], [1, 3, 4], [5]]
+        )
+        self.assertEqual(json.loads(parts[1][1][1])["args"], {})
+
+    def test_rejects_a_structured_view(self) -> None:
+        with self.assertRaisesRegex(ValueError, "line 1: args.client must be a scalar"):
+            trace_to_tla.project([LINE % '{"owner":"o","client":{}}'], "owner", "client")
+
     def test_rejects_a_structured_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "line 1: args.job must be a scalar"):
             trace_to_tla.project([LINE % '{"job":[1]}'], "job")
