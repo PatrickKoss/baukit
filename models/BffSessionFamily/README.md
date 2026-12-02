@@ -80,3 +80,38 @@ What is still a residual:
 
 C-07 (auth-web `BrowserSessionClient` command model) and a service test that cancels `refresh` after the IdP
 call and checks the next refresh succeeds.
+
+## Trace validation
+
+`BffSessionFamilyTrace.tla` checks a trace against the fixed design with `ResponseLoss` on and
+`GraceCanLapse` off (`BffSessionFamilyTrace.cfg`, three tabs, `MaxRows = 64`). Nothing is silent.
+
+The driver is `rust/crates/baukit-auth/src/browser_session/trace_tests.rs`, a unit test so it can use the
+in-crate `MemoryStore`, `FakeClock` and request helpers. It sends refreshes through the real router and
+service. Its IdP has one live refresh token and revokes the family when a rotated token comes back, which
+`FakeIdp` does not do. A lost response is a request the browser aborts once the IdP rotated; the jar keeps
+the old cookie. `MemoryStore::begin` holds the store lock for the whole transaction, as `FOR UPDATE` does, so
+the driver sends one refresh at a time and the model's other tabs wait at `Begin`. `model-traces` runs 10
+seeds (`baukit-auth:lib/trace_tests` in `scripts/ci-gate.sh`).
+
+| Event | Model action | Emitted in `trace_tests.rs` | `args` | `state` |
+|---|---|---|---|---|
+| `Begin` | `Begin(t)` | `Machine::refresh` and `Machine::lost_refresh` once the request is sent | `tab` | |
+| `Replay` | `Replay(t)` | when the IdP saw no call | `tab` | `access` (200 with a token), `loggedOut` (401) |
+| `IdpRefresh` | `IdpRefresh(t)` | when the IdP saw one call | `tab` | `idpCur` (IdP serial + 1), `loggedOut` |
+| `CommitStore` | `CommitStore(t, d)` | after the store row count settled | `tab`, `delivered` | `nrows`, `cookie` (the jar's row) |
+
+The model has no recovery path for a lost response (see above), and the grace window never lapses in this
+cfg, so after a lost response every later refresh is a grace replay. The traces show one rotation chain, one
+lost response and then replays.
+
+Goldens in `traces/`: `lost_response_then_grace_replays.ndjson` is seed 1.
+`refresh_not_detached_rejected_at_30.ndjson` is seed 1 with `refresh` awaiting `refresh_detached` inline
+instead of in `tokio::spawn` (the code before `fc8e89c7`). The aborted request rolls back, the row count
+stays at 10, and line 30 (`CommitStore` with `nrows` 10) is rejected. The driver also fails on its own there:
+the next refresh sends the rotated token and the IdP logs the browser out.
+
+Production emission, for TV-E4, would go in `service.rs`: `Begin` after `locked_match` in
+`refresh_detached`, `Replay` in `replay`, `IdpRefresh` after `idp.refresh` returns, and `CommitStore` after the
+commit in `rotate`. Whether the browser received the response is only known at the router, so `delivered`
+would come from the response future completing.

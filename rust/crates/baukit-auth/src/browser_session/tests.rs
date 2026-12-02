@@ -1165,3 +1165,7 @@ fn forge_signature(token: &str) -> Result<String, TestError> {
 
 #[path = "refresh_tests.rs"]
 mod refresh;
+
+#[cfg(feature = "trace-validation")]
+#[path = "trace_tests.rs"]
+mod trace_tests;

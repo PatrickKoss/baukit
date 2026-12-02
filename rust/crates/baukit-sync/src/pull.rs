@@ -31,7 +31,10 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    horizon::{FULL_RESYNC_CURSOR, PullCursorError, check_pull_cursor},
+    horizon::{
+        FULL_RESYNC_CURSOR, PullCursorError, check_pass_cursor, check_pull_cursor,
+        page_pass_horizon,
+    },
     purge::{PullGuardError, purge_horizon},
 };
 
@@ -73,6 +76,8 @@ pub struct PullWindow {
     pub hi: i64,
     /// Exclusive lower bound of the rows this pull returns.
     pub after: PullCursor,
+    /// The owner's purge horizon when the window opened.
+    pub horizon: i64,
 }
 
 impl PullWindow {
@@ -80,6 +85,15 @@ impl PullWindow {
     #[must_use]
     pub const fn drained_cursor(&self) -> PullCursor {
         PullCursor::after_revision(self.hi)
+    }
+
+    /// The `horizonRevision` to return with a page that ends at `next`.
+    ///
+    /// The client sends it back with `next` while its resync pass is below the
+    /// horizon. See [`crate::horizon`].
+    #[must_use]
+    pub const fn pass_horizon(&self, next: &PullCursor) -> Option<i64> {
+        page_pass_horizon(next.revision, self.horizon)
     }
 }
 
@@ -138,6 +152,10 @@ pub fn merge_pull_page<T>(
 /// Opens a pull window: checks the cursor against the purge horizon and reads
 /// the owner's high-water mark.
 ///
+/// `pass_horizon` is the `horizonRevision` the client sent with `after`, the
+/// value [`PullWindow::pass_horizon`] returned with the previous page of its
+/// resync pass, or `None`. See [`check_pass_cursor`].
+///
 /// Call it first in the pull transaction and read every table in that same
 /// transaction with the predicate from the [module docs](self). It takes
 /// `FOR KEY SHARE` on the owner's counter row, which does not block
@@ -158,6 +176,7 @@ pub async fn open_pull_window(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
     after: PullCursor,
+    pass_horizon: Option<i64>,
 ) -> Result<PullWindow, PullGuardError> {
     check_pull_cursor(after.revision, FULL_RESYNC_CURSOR)?;
     let hi: Option<i64> = sqlx::query_scalar(
@@ -169,7 +188,7 @@ pub async fn open_pull_window(
     let horizon = purge_horizon(transaction, owner_id)
         .await?
         .unwrap_or(FULL_RESYNC_CURSOR);
-    check_pull_cursor(after.revision, horizon)?;
+    check_pass_cursor(after.revision, horizon, pass_horizon)?;
     let hi = hi.unwrap_or(FULL_RESYNC_CURSOR);
     if after.revision > hi {
         return Err(PullCursorError::ResyncRequired {
@@ -177,7 +196,7 @@ pub async fn open_pull_window(
         }
         .into());
     }
-    Ok(PullWindow { hi, after })
+    Ok(PullWindow { hi, after, horizon })
 }
 
 #[cfg(test)]
@@ -199,6 +218,7 @@ mod tests {
         let window = PullWindow {
             hi: 9,
             after: PullCursor::START,
+            horizon: 0,
         };
         let id = Uuid::nil();
         let notes = vec![(8, id), (9, id)];
@@ -216,6 +236,7 @@ mod tests {
         let window = PullWindow {
             hi: 9,
             after: PullCursor::START,
+            horizon: 0,
         };
         let page = merge_pull_page(
             &window,
@@ -234,6 +255,7 @@ mod tests {
         let window = PullWindow {
             hi: 9,
             after: PullCursor::START,
+            horizon: 0,
         };
         let row = (1, Uuid::max());
         let page = merge_pull_page(&window, vec![vec![row]], NonZeroUsize::MIN, |&(r, id)| {
@@ -242,5 +264,19 @@ mod tests {
         assert_eq!(page.rows, vec![row]);
         assert_eq!(page.next, PullCursor::after_row(1, Uuid::max()));
         assert!(page.more);
+    }
+
+    #[test]
+    fn window_returns_the_pass_horizon_until_the_cursor_reaches_it() {
+        let window = PullWindow {
+            hi: 9,
+            after: PullCursor::START,
+            horizon: 6,
+        };
+        assert_eq!(
+            window.pass_horizon(&PullCursor::after_row(5, Uuid::nil())),
+            Some(6)
+        );
+        assert_eq!(window.pass_horizon(&window.drained_cursor()), None);
     }
 }

@@ -30,7 +30,7 @@ run_tlc() {
 }
 
 summary() {
-    grep -E '^[0-9]+ states generated|is violated|No error has been found|^Finished in' "$1" | tr '\n' ' '
+    grep -E '^[0-9]+ states generated|is violated|was violated|were violated|No error has been found|^Finished in' "$1" | tr '\n' ' '
 }
 
 check() {
@@ -41,7 +41,7 @@ check() {
     log=$(run_tlc "$dir" "$spec" "$cfg")
     if [ "$expect" = pass ] && grep -q 'No error has been found' "$log"; then
         printf 'ok    %s/%s: %s\n' "$spec" "$cfg" "$(summary "$log")"
-    elif [ "$expect" = violation ] && grep -q 'is violated' "$log"; then
+    elif [ "$expect" = violation ] && grep -qE 'is violated|was violated|were violated' "$log"; then
         printf 'ok    %s/%s (expected violation): %s\n' "$spec" "$cfg" "$(summary "$log")"
     else
         printf 'FAIL  %s/%s expected %s\n' "$spec" "$cfg" "$expect"

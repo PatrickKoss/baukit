@@ -353,9 +353,10 @@ the product's schema and payloads.
 The cases cover replay, transaction rollback, paged cursor progress, stalled and regressing
 cursors, complete push outcomes, late accepted and rejected responses, stale pulls over pending
 writes, pending state after failures, dependency-safe push order, and two-client convergence with
-a tombstone. When `fullResync` is present, five more cases cover monotonic purge horizons, cursor
+a tombstone. When `fullResync` is present, six more cases cover monotonic purge horizons, cursor
 zero, parent and child cleanup, pull-only rows, pending edits, rejection records, reset rollback,
-reset deferral, and the repeated-stale stop condition. `wire.decodePush` must call
+reset deferral, the repeated-stale stop condition, and a rebuild with more than one page of rows
+below the horizon. `wire.decodePush` must call
 `validatePushOutcomeCoverage` before returning acknowledged rows. It returns decoded
 `rejectedRows` when a rejection contains an authoritative server row.
 
@@ -396,6 +397,19 @@ remain in the product.
 After reset, the suite submits retained pending work and pulls from zero. The full snapshot must
 not overwrite a newer pending edit. It must remove server-backed parent, child, and pull-only rows
 whose tombstones are no longer available.
+
+### Resync passes
+
+A rebuild from cursor zero is a resync pass, and while its cursor is below the purge horizon a
+plain revision cursor is indistinguishable from a stale one. The server returns `horizonRevision`
+with every page whose next cursor is still below the horizon. Store it with the cursor, send it back
+on the next pull, and drop it on reset. The server accepts the cursor while the owner's horizon
+still equals that value, so a product `TCursor` used with `fullResync` must carry it. Never copy
+the horizon of a `resync_required` answer into it: that skips the rebuild and keeps stale rows.
+
+`checkPassCursor` and `pagePassHorizon` are the same rules as `check_pass_cursor` and
+`page_pass_horizon` in `baukit_sync::horizon`; `fixtures/sync/pull-pass-v1.json` holds the vectors
+both test against.
 
 ### Tombstone-horizon migration
 

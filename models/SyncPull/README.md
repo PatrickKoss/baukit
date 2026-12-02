@@ -32,7 +32,8 @@ across tables (a merged page), or jumps to `(hi, max id)` when nothing is left.
 
 | Config | Expect | Constants |
 |---|---|---|
-| `SyncPull.cfg` | pass | fixed, RC, paged, same-revision writes on |
+| `SyncPull.cfg` | pass, with `ResyncCompletes` | fixed, RC, paged, same-revision writes on, `PassHorizon` on |
+| `SyncPull_resync_current.cfg` | violation (`ResyncCompletes`) | as `SyncPull.cfg` with `PassHorizon` off |
 | `SyncPull_current.cfg` | violation (F-06) | current, RC, paged, same-revision writes on |
 | `SyncPull_crossTable_current.cfg` | violation (F-07) | current, RC, unpaged, same-revision writes off |
 
@@ -57,3 +58,84 @@ skips the rest of table 1. The fixed design's merged page avoids it.
 
 P-11 (sync state machine on Postgres) runs the same actions against the real tables at RC and RR and checks
 that the replica equals the reference after a full pull.
+
+## Trace validation
+
+`SyncPullTrace.tla` checks a trace of one owner against the fixed design (`SyncPullTrace.cfg`, page size 1,
+same-revision writes on). Nothing is silent: every write, purge and pull step logs a line. Three things
+differ from `SyncPull.cfg`:
+
+- The isolation level is chosen per pull. `Begin` logs it, the trace spec keeps it in `iso`, and the cfg
+  replaces `View` with `TraceView`, which reads `snap` under `RR` and `srv` under `RC`.
+- Rows are `1..512` (`RowBound`). TLC evaluates a constant that a cfg replaces with a definition at every
+  use, so the bound is a literal instead of the largest row in the trace. `MaxId` is 512, the row number
+  that stands for `Uuid::max()` in a drained cursor.
+- A row's table is its parity (`TraceTableOf`): the test gives the k-th new row of table index `t` the id
+  `Uuid::from_u128(2k + t)`, so row numbers follow the id order the queries sort by.
+
+### Emission points
+
+baukit-sync has the building blocks of a pull (`next_revision`, `open_pull_window`, `merge_pull_page`,
+`purge_tombstones`), but the caller writes the rows and the per-table queries. So the emission points sit in
+the driver that assembles them, `rust/crates/baukit-sync/tests/pull_trace.rs`, right after the step
+commits. The crate emits nothing, and its `trace-validation` feature only compiles that test.
+
+`TraceSchema` in `SyncPullTrace.tla` enforces the key sets (see ../README.md). Row numbers are as above;
+`table` is 1 for `notes` and 2 for `tags`.
+
+| Event | Model action | Emitted in `tests/pull_trace.rs` | `args` | `state` |
+|---|---|---|---|---|
+| `WriteOne` | `WriteOne(row, live)` | `Machine::write` after the write transaction commits, for a one-row write | `live`, `row`, `table` | `counter` (the revision `next_revision` returned) |
+| `WriteSameRev` | `WriteSameRev(row1, row2)` | `Machine::write`, for two live rows stamped with one revision, `row1 < row2` | `row1`, `row2`, `table1`, `table2` | `counter` |
+| `Purge` | `Purge(row)` | `Machine::purge`, once per tombstone of the owner that `purge_tombstones` removed, in revision order | `row` | `horizon` on the last line of a purge |
+| `Begin` | `Begin` | `Machine::pull` after `open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `resync` | `hi` (the window's `hi`) unless resync |
+| `ReadTable` | `ReadTable(table)` | `Machine::trace_read` after each windowed table query; `row` 0 is an empty page | `row`, `table` | `live`, `rev` of the returned row |
+| `Finish` | `Finish` | `Machine::pull` after commit and `merge_pull_page` | `drained` (`more` is false) | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
+
+### Paired test
+
+`sync_pull_trace_replica_matches_reference` (`tests/pull_trace.rs`) is P-11 in model shape. It runs eight
+seeds of 40 steps and only takes the steps the model has: one-row writes (live or tombstone), two live rows
+at one revision, purges between pulls, and pulls with page size 1 at `RC` or `RR`, where a writer may commit
+between the two table reads. P-11 itself also writes three rows per revision, mixes tombstones into
+multi-row writes, erases the owner and pages two rows at a time; the model has none of those. After every
+full pull the replica must equal the reference, as in P-11. With `--features trace-validation` and
+`BAUKIT_TRACE_DIR` set, each seed writes `SyncPull/pull_trace-<seed>.ndjson`, and `make model-traces`
+checks all eight.
+
+Reverting the merged-page fix in `merge_pull_page` (cutting at the highest last position across full tables
+instead of the lowest) fails the test's replica assertion on seed 1, and trace validation rejects the same
+trace at the `Finish` on line 144: the logged cursor is past the smaller row the model applies.
+
+### Golden traces
+
+| File | Expect | Shows |
+|---|---|---|
+| `traces/same_revision_paged.ndjson` | accepted | two rows at one revision, paged one at a time with the tuple cursor |
+| `traces/revision_only_cursor_skips_row_rejected_at_7.ndjson` | rejected at 7 | F-06: the second page comes back empty, as with a revision-only cursor |
+| `traces/repeatable_read_snapshot.ndjson` | accepted | a write commits between the table reads; the `RR` pull still sees the old version |
+| `traces/read_committed_sees_old_version_rejected_at_6.ndjson` | rejected at 6 | the same run at `RC`: the newer version is above `hi`, so the old one cannot come back |
+| `traces/purge_forces_resync.ndjson` | accepted | a purge raises the horizon past the cursor, the next pull resyncs |
+| `traces/stale_cursor_skips_resync_rejected_at_9.ndjson` | rejected at 9 | the pull after the purge is served without a resync |
+| `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
+| `traces/pull_trace_seed1_highest_cut_rejected_at_144.ndjson` | rejected at 144 | the first 144 lines of seed 1 with the merged-page fix reverted |
+
+### Resync passes (was: a paged resync can restart forever)
+
+A pull at cursor `(r, id)` with `0 < r < horizon` got `resync_required`, and the client restarted from 0.
+With page size 1 its next cursor is the first live row's position, and if that row's revision is below the
+horizon the following pull got `resync_required` again. The trace test showed long runs of resyncs (seed 6
+logged 101).
+
+The model now has `quiet` (a `Quiesce` action stops writers and purges) and the progress property
+`ResyncCompletes == quiet ~> Synced` under `WF_vars(PullStep)`. With `PassHorizon = FALSE`
+(`SyncPull_resync_current.cfg`) TLC reports the livelock: `WriteCross(3, 2)`, `WriteOne(1, FALSE)`,
+`Purge(1)` to horizon 3, `Quiesce`, then `Begin`, `ReadTable`, `Finish` from cursor `<<1, 2>>` loop back to
+the same state.
+
+The fix is the pass: a page whose next revision is below the horizon returns that horizon as
+`horizonRevision` (`pass` in the model), and the client sends it back. The server accepts a cursor below the
+horizon only while that value equals the current horizon; a purge that moves the horizon still forces a
+restart. `SyncPull.cfg` passes the safety invariants and `ResyncCompletes`. `Finish` logs `pass` (-1 for
+none), and `tests/pull_window.rs` has `resync_over_several_pages_below_the_horizon_completes`, which fails
+its bound of 50 pulls without the field and matches the reference with it.

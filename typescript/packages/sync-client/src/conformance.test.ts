@@ -11,10 +11,23 @@ import {
   type SyncConformanceRow,
 } from './conformance.js';
 import { SyncNetworkError, SyncServerError } from './error.js';
+import { checkPassCursor, pagePassHorizon } from './pull-pass.js';
 import { validatePushOutcomeCoverage } from './push-batch.js';
 
+/** A revision cursor plus the `horizonRevision` of the resync pass it belongs to. */
+interface FakeCursor {
+  revision: number;
+  horizonRevision: number | null;
+}
+
+const ZERO_CURSOR: FakeCursor = { revision: 0, horizonRevision: null };
+
+function revisionCursor(revision: number): FakeCursor {
+  return { revision, horizonRevision: null };
+}
+
 interface FakeClient {
-  cursor: number;
+  cursor: FakeCursor;
   outbox: SyncConformanceChange[];
   rejected: SyncConformanceRejection[];
   resetCount: number;
@@ -54,7 +67,7 @@ interface FakePushResponse {
   outcomes: readonly FakePushOutcome[];
 }
 
-type FakePullResponse = SyncConformancePullPage<SyncConformanceRow, number>;
+type FakePullResponse = SyncConformancePullPage<SyncConformanceRow, FakeCursor>;
 
 class FakeStaleCursorError extends Error {
   constructor(readonly horizon: number) {
@@ -72,7 +85,7 @@ function clone<T>(value: T): T {
 
 function createClient(): FakeClient {
   return {
-    cursor: 0,
+    cursor: ZERO_CURSOR,
     outbox: [],
     rejected: [],
     resetCount: 0,
@@ -163,7 +176,7 @@ const adapter: SyncConformanceAdapter<
   FakePushResponse,
   FakePullResponse,
   SyncConformanceRow,
-  number
+  FakeCursor
 > = {
   createScenario: () => ({ clients: [createClient(), createClient()], server: createServer() }),
   outbox: {
@@ -238,7 +251,7 @@ const adapter: SyncConformanceAdapter<
       };
     },
     decodePull: (response) => clone(response),
-    compareCursors: (left, right) => left - right,
+    compareCursors: (left, right) => left.revision - right.revision,
   },
   server: {
     acceptPush(server, request) {
@@ -254,30 +267,37 @@ const adapter: SyncConformanceAdapter<
       return Promise.resolve({ outcomes: clone(outcomes) });
     },
     servePull(server, cursor, pageSize) {
-      if (cursor === 0 && server.rejectNextZeroHorizon !== null) {
+      if (cursor.revision === 0 && server.rejectNextZeroHorizon !== null) {
         const horizon = server.rejectNextZeroHorizon;
         server.rejectNextZeroHorizon = null;
         throw new FakeStaleCursorError(horizon);
       }
-      if (cursor > 0 && cursor < server.purgeHorizon) {
-        throw new FakeStaleCursorError(server.purgeHorizon);
-      }
+      const verdict = checkPassCursor(cursor.revision, server.purgeHorizon, cursor.horizonRevision);
+      if (verdict !== 'accept') throw new FakeStaleCursorError(server.purgeHorizon);
       const fault = server.nextPullFault;
       server.nextPullFault = null;
       if (fault === 'stall') {
         return Promise.resolve({ changes: [], nextCursor: cursor, hasMore: true });
       }
       if (fault === 'regress') {
-        return Promise.resolve({ changes: [], nextCursor: cursor - 1, hasMore: false });
+        return Promise.resolve({
+          changes: [],
+          nextCursor: revisionCursor(cursor.revision - 1),
+          hasMore: false,
+        });
       }
       const available = [...server.rows.values()]
-        .filter(({ revision }) => revision > cursor)
+        .filter(({ revision }) => revision > cursor.revision)
         .sort((left, right) => left.revision - right.revision);
       const selected = available.slice(0, pageSize);
       const hasMore = available.length > selected.length;
+      const next = hasMore ? (selected.at(-1)?.revision ?? cursor.revision) : server.revision;
       return Promise.resolve({
         changes: clone(selected.map(({ row }) => row)),
-        nextCursor: hasMore ? (selected.at(-1)?.revision ?? cursor) : server.revision,
+        nextCursor: {
+          revision: next,
+          horizonRevision: pagePassHorizon(next, server.purgeHorizon),
+        },
         hasMore,
       });
     },
@@ -297,10 +317,10 @@ const adapter: SyncConformanceAdapter<
     },
   },
   fullResync: {
-    zeroCursor: 0,
+    zeroCursor: ZERO_CURSOR,
     decodeStaleCursor(error) {
       return error instanceof FakeStaleCursorError
-        ? { code: 'resync_required', horizon: error.horizon }
+        ? { code: 'resync_required', horizon: revisionCursor(error.horizon) }
         : null;
     },
     isResetSafe: (client) => client.resetSafe,
@@ -324,7 +344,7 @@ const adapter: SyncConformanceAdapter<
         }
       }
       client.rows = rows;
-      client.cursor = 0;
+      client.cursor = ZERO_CURSOR;
     },
     readResetCount: (client) => client.resetCount,
     purgeTombstones(server, rows) {
@@ -333,10 +353,10 @@ const adapter: SyncConformanceAdapter<
         server.rows.delete(key(row));
         server.purgeHorizon = Math.max(server.purgeHorizon, server.revision);
       }
-      return server.purgeHorizon;
+      return revisionCursor(server.purgeHorizon);
     },
     rejectNextZeroCursor(server, horizon) {
-      server.rejectNextZeroHorizon = horizon;
+      server.rejectNextZeroHorizon = horizon.revision;
     },
   },
 };
