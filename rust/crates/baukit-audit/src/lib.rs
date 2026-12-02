@@ -28,7 +28,7 @@ pub use emit::TransactionalAuditEvents;
 pub use emit::{AuditAction, AuditEvents, NoAuditEvents};
 pub use error::AuditError;
 pub use event::{
-    Actor, AuditEvent, Code, DataClass, EVENT_VERSION, LoginMethod, Outcome, RoleChange,
+    Actor, AuditEvent, Code, ConsentChange, DataClass, EVENT_VERSION, LoginMethod, Outcome, RoleChange,
     SubjectRef, TenantId,
 };
 #[cfg(feature = "maintenance")]

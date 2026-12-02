@@ -25,13 +25,14 @@ with the change it records.
 |---|---|
 | `login` | security |
 | `api_token_created`, `api_token_revoked` | security |
-| `data_exported`, `subject_erased` | privacy |
+| `data_exported`, `subject_erased`, `consent_changed` | privacy |
 | `role_changed`, `admin_action`, `config_changed` | administration |
 
 Events hold pseudonymous subject ids (`SubjectRef`), opaque ids (token id, request id) and codes.
 A `Code` accepts only `a-z`, `0-9` and `._:-`, up to 64 bytes, so a name, an email address or a
 token cannot go into a role, action or config key. There is no field for IP addresses or user
-agents. A new field or event type bumps `EVENT_VERSION`.
+agents. A new field in an existing event bumps `EVENT_VERSION`. A new event type starts at the
+current version, because no stored entry of that type exists yet.
 
 ## Pseudonymous subjects and erasure
 
@@ -57,6 +58,7 @@ only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditA
 `OwnerIdIsSubject` matches `ApiTokenVerifier`, which uses the owner id as the subject.
 | `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
 | `data_exported` | data-subject export worker | in the result transaction, once per subject |
+| `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |
 
 Crates that already hold a PostgreSQL transaction call `TransactionalAuditEvents::record_in` (the
 `postgres` feature), so the entry commits or rolls back with the action. `PostgresAuditEvents`
@@ -85,9 +87,10 @@ then for each field, in the order of the table below:
 | `data_exported`, `subject_erased` | `actor`, `subject`, `request_id` |
 | `admin_action` | `actor`, `action`, `target` |
 | `config_changed` | `actor`, `key` |
+| `consent_changed` | `subject`, `purpose`, `policy_version`, `change` |
 
 UUIDs are lowercase hyphenated text. `actor` is absent for the system and the subject UUID otherwise.
-Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`).
+Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
 
 The entry bytes are:
 

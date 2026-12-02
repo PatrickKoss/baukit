@@ -18,7 +18,8 @@ impl RecordedAction {
             | AuditAction::ApiTokenCreated { account, .. }
             | AuditAction::ApiTokenRevoked { account, .. }
             | AuditAction::DataExported { account, .. }
-            | AuditAction::SubjectErased { account, .. } => vec![account.to_owned()],
+            | AuditAction::SubjectErased { account, .. }
+            | AuditAction::ConsentChanged { account, .. } => vec![account.to_owned()],
             AuditAction::RoleChanged { actor, account, .. } => actor
                 .into_iter()
                 .chain([account])

@@ -3,7 +3,7 @@ use std::fmt;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{AuditError, Code, LoginMethod, Outcome, RoleChange};
+use crate::{AuditError, Code, ConsentChange, LoginMethod, Outcome, RoleChange};
 
 /// An action to record, named by account ids. The adapter swaps each account id for its
 /// pseudonym before anything reaches the chain.
@@ -46,6 +46,13 @@ pub enum AuditAction<'a> {
         actor: Option<&'a str>,
         key: &'a Code,
     },
+    /// `account` granted or withdrew consent for `purpose` under `policy_version`.
+    ConsentChanged {
+        account: &'a str,
+        purpose: &'a Code,
+        policy_version: &'a Code,
+        change: ConsentChange,
+    },
 }
 
 impl AuditAction<'_> {
@@ -60,6 +67,7 @@ impl AuditAction<'_> {
             Self::DataExported { .. } => "data_exported",
             Self::SubjectErased { .. } => "subject_erased",
             Self::ConfigChanged { .. } => "config_changed",
+            Self::ConsentChanged { .. } => "consent_changed",
         }
     }
 }
