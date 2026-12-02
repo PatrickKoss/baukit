@@ -148,15 +148,16 @@ Claim ==
                    lockHeld, rPc, staleAdmit, crashed>>
 
 \* delete_account, then complete_in_transaction + store.complete + delete job,
-\* or a retryable/permanent failure. The 0001 trigger marks the operation
-\* failed when the job fails.
+\* or a failure. A retryable answer with attempts left requeues the job; a
+\* permanent one (a 404 the deleter does not accept) or the last attempt fails
+\* the job and the operation (fail_operation and the 0001 trigger).
 WorkerDelete(ans) ==
     /\ job = "running"
     /\ Possible(ans)
     /\ account' = IF ans = "ok" THEN "deleted" ELSE account
     /\ IF Accepts(ans)
        THEN op' = "completed" /\ job' = "done"
-       ELSE IF attempts < MaxAttempts
+       ELSE IF ans = "retryable" /\ attempts < MaxAttempts
             THEN job' = "pending" /\ UNCHANGED op
             ELSE job' = "failed" /\ op' = "failed"
     /\ UNCHANGED <<now, rows, erasedAt, attempts, authAt, ePc, eDeleted,
