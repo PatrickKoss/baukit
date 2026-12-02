@@ -81,8 +81,12 @@ class RecordTest(unittest.TestCase):
     def test_a_recovery_within_both_targets_passes(self) -> None:
         record = continuity.build_record(measurement())
         self.assertTrue(record["passed"])
-        self.assertEqual(record["rto"], {"target_seconds": 240.0, "achieved_seconds": 42.5, "met": True})
-        self.assertEqual(record["rpo"], {"target_seconds": 0.0, "achieved_seconds": 0.0, "met": True})
+        self.assertEqual(
+            record["rto"], {"target_seconds": 240.0, "achieved_seconds": 42.5, "met": True}
+        )
+        self.assertEqual(
+            record["rpo"], {"target_seconds": 0.0, "achieved_seconds": 0.0, "met": True}
+        )
 
     def test_a_slow_recovery_fails_the_rto(self) -> None:
         record = continuity.build_record(measurement(recovered_at=OUTAGE + 300))
@@ -145,7 +149,9 @@ class RecordTest(unittest.TestCase):
             ]
             code, stdout, _ = run(*args, "--rpo-target-seconds", "900")
             self.assertEqual(code, 0, stdout)
-            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["rpo"]["achieved_seconds"], 60.0)
+            self.assertEqual(
+                json.loads(out.read_text(encoding="utf-8"))["rpo"]["achieved_seconds"], 60.0
+            )
             code, stdout, _ = run(*args, "--rpo-target-seconds", "30")
             self.assertEqual(code, continuity.EXCEEDED_EXIT)
             self.assertIn("backup-restore RPO 60.0s, target 30.0s: EXCEEDED", stdout)

@@ -49,7 +49,9 @@ def around_outage(writes: list[Write], outage_start: float) -> tuple[Write, Writ
 
 
 def timestamp(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return (
+        datetime.fromtimestamp(epoch, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    )
 
 
 def objective(target: float, achieved: float) -> dict[str, float | bool]:
@@ -77,7 +79,9 @@ def build_record(measurement: Measurement) -> dict[str, object]:
         raise ValueError("recovery cannot end before the outage started")
     if measurement.last_recovered_write > measurement.last_acknowledged_write:
         raise ValueError("the recovered write is newer than the last acknowledged one")
-    rto = objective(measurement.rto_target_seconds, measurement.recovered_at - measurement.outage_start)
+    rto = objective(
+        measurement.rto_target_seconds, measurement.recovered_at - measurement.outage_start
+    )
     rpo = objective(
         measurement.rpo_target_seconds,
         measurement.last_acknowledged_write - measurement.last_recovered_write,
@@ -148,7 +152,9 @@ def parser() -> argparse.ArgumentParser:
     client_log.add_argument("--log", required=True)
     client_log.add_argument("--outage-start", type=float, required=True)
     client_log.set_defaults(handler=client_log_command)
-    record = commands.add_parser("record", help="write the result record; exit 1 on a missed target")
+    record = commands.add_parser(
+        "record", help="write the result record; exit 1 on a missed target"
+    )
     record.add_argument("--suite", required=True)
     record.add_argument("--cluster", required=True)
     record.add_argument("--out", required=True)
