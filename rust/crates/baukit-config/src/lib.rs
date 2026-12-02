@@ -131,6 +131,8 @@ pub struct OpsConfig {
     pub bind_address: IpAddr,
     /// TCP port for the operations listener.
     pub port: u16,
+    /// Bearer token for operator routes such as `PUT /ops/log-level`. Unset turns them off.
+    pub admin_token: Option<Secret<String>>,
 }
 
 impl Default for OpsConfig {
@@ -138,6 +140,7 @@ impl Default for OpsConfig {
         Self {
             bind_address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             port: 9090,
+            admin_token: None,
         }
     }
 }

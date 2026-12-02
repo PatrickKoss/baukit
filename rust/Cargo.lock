@@ -611,6 +611,7 @@ dependencies = [
  "baukit-core",
  "baukit-http",
  "baukit-jobs",
+ "baukit-ops",
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
@@ -619,9 +620,11 @@ dependencies = [
  "serde_json",
  "sqlx",
  "subtle",
+ "testcontainers",
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

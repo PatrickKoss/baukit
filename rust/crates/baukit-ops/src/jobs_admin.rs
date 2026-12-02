@@ -27,7 +27,7 @@ use std::{future::Future, sync::Arc};
 use axum::{
     Json, Router,
     extract::{State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -35,13 +35,13 @@ use baukit_config::Secret;
 use baukit_http::ApiError;
 use baukit_jobs::{PostgresJobStore, StoreError};
 use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
+
+use crate::admin_auth::bearer_matches;
 
 /// Path of the requeue route.
 pub const REQUEUE_PATH: &str = "/admin/jobs/requeue";
 
-const BEARER_PREFIX: &str = "Bearer ";
 const STORE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Port that returns failed jobs to pending.
@@ -106,18 +106,6 @@ pub fn requeue_failed_jobs_router<R: FailedJobRequeue>(
             job_types,
             admin_token: Arc::new(admin_token),
         })
-}
-
-fn bearer_matches(headers: &HeaderMap, expected: &Secret<String>) -> bool {
-    let Some(presented) = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix(BEARER_PREFIX))
-    else {
-        return false;
-    };
-    let expected = expected.expose().as_bytes();
-    !expected.is_empty() && bool::from(presented.as_bytes().ct_eq(expected))
 }
 
 async fn requeue_failed<R: FailedJobRequeue>(

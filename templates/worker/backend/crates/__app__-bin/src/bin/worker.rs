@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use {{ context.app_crate }}_bin::ProductConfig;
 use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::job_trace;
+use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::mount_requeue_route;
 use {{ context.app_crate }}_bin::worker_drain_budget;
 use {{ context.app_crate }}_bin::worker_operations_router;
@@ -74,6 +75,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
         runner.clone(),
         service_info.telemetry_identity().clone(),
         telemetry.prometheus_handle().clone(),
+        telemetry.exemplars().clone(),
         traffic_gate,
     )?;
     let operations = mount_requeue_route(
@@ -81,6 +83,11 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
         Arc::new(job_store(&pool, &trace)),
         job_types,
         config.product.worker.admin_token.as_ref(),
+    )?;
+    let operations = mount_log_level_route(
+        operations,
+        telemetry.log_level().clone(),
+        config.ops.admin_token.as_ref(),
     )?;
     let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;

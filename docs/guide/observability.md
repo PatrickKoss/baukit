@@ -48,6 +48,45 @@ and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
 gauges when the database feature is on, and the worker runtime adds the
 `worker_*` metrics. You do not record these yourself.
 
+## Raise the log level for a while
+
+Production runs at `info`, so the `debug` fields from the plan's level table stay in the process.
+To see them for one target, set `ops.admin_token` (`<PREFIX>__OPS__ADMIN_TOKEN`) and call the ops
+port:
+
+```sh
+curl -X PUT http://localhost:9090/ops/log-level \
+  -H "Authorization: Bearer $OPS_ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"filter":"orders_services=debug","ttlSeconds":600}'
+```
+
+`filter` takes `tracing` directives, at most 256 bytes, and they sit on top of the configured
+filter. `ttlSeconds` defaults to 300 and caps at 3600. The configured filter comes back when the
+TTL ends, and the next `PUT` replaces the previous override and its timer. Directives that name
+`rmcp` get 400, because its `trace` output carries tool arguments. The route answers 401 without
+the token, 413 for a body over 1 KiB, and 429 after 10 calls a minute from one IP. Every change
+leaves one INFO line `log level raised` with `principal`, `filter` and `ttl_seconds`. Without
+`ops.admin_token` the route does not exist. Hand-written binaries mount it with
+`baukit_ops::log_level::log_level_router(telemetry.log_level().clone(), token)` behind a rate
+limiter, with the `log-level` feature of `baukit-ops` on.
+
+## Jump from a metric or a log line to its trace
+
+`TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of the duration
+histograms. Pass `telemetry.exemplars().clone()` to `OpsRouter::with_exemplars`, and a scrape
+with `Accept: application/openmetrics-text` gets lines such as
+`http_request_duration_seconds_bucket{...,le="0.25"} 4 # {trace_id="4bf9..."} 0.2 1764600000.123`.
+Prometheus 3 asks for OpenMetrics first, so every scrape of a template service goes through this
+conversion. Prometheus stores the exemplars only with `--enable-feature=exemplar-storage`, and
+Grafana shows them on a panel once the Prometheus datasource has an exemplar link to the trace
+datasource. The local platform sets both. The worker's operations listener serves the same
+exemplars for `worker_job_duration_seconds` and mounts the same log-level route.
+
+For logs, both packs can provision a Loki datasource whose `trace_id` field links to the trace
+datasource: set `traceLinks.enabled=true` and `traceLinks.loki.url`, and change
+`traceLinks.tracesDatasourceUid` when the trace datasource is not `tempo`. Leave it off on the
+local platform, whose Grafana already defines that Loki datasource with the same link.
+
 ## Add a product metric
 
 Product metrics use the `metrics` crate macros `counter!`, `gauge!` and

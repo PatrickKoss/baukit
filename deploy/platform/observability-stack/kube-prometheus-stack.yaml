@@ -142,6 +142,9 @@ spec:
           enabled: true
           defaultDatasourceEnabled: true
           uid: prometheus
+          exemplarTraceIdDestinations:
+            datasourceUid: tempo
+            traceIdLabelName: trace_id
       additionalDataSources:
         - name: Loki
           uid: loki
@@ -414,6 +417,9 @@ spec:
           tag: v3.16.0-distroless
         replicas: 1
         shards: 1
+        # Keeps the trace_id exemplars baukit services expose over OpenMetrics.
+        enableFeatures:
+          - exemplar-storage
         # Metrics retention budget (§8.5): the single source of truth.
         retention: 30d
         # About 85% of the 30Gi PVC, in Prometheus base-2 units. Change both together.

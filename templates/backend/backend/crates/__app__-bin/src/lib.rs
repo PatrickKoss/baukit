@@ -460,6 +460,7 @@ impl ItemRepository for ItemStore {
     service: ItemService<R>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -474,15 +475,62 @@ impl ItemRepository for ItemStore {
     })?;
     let router = OpsRouter::new(identity, metrics)
         .with_readiness(readiness.clone())
+        .with_exemplars(exemplars)
         .with_traffic_gate(traffic_gate)
         .into_router();
     Ok((router, readiness))
-}{% if context.worker %}
+}
+
+/// Log-level changes one client IP may make per [`LOG_LEVEL_PERIOD`] before the route answers 429.
+pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
+/// Refill period of the log-level route's IP quota.
+pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
+///
+/// The route sits behind its own in-memory IP limiter.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+) -> Result<Router, baukit_ratelimit::QuotaError> {
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::log_level_router(control, token.clone());
+    Ok(operations.merge(rate_limited(route, Some(&limits))))
+}
+
+fn operator_ip_limits(
+    requests: u64,
+    period: std::time::Duration,
+) -> Result<RateLimits, baukit_ratelimit::QuotaError> {
+    let mut options = baukit_ratelimit::RateLimitOptions::default();
+    options.identity.enabled = false;
+    options.ip = baukit_ratelimit::RateLimitScopeOptions {
+        enabled: true,
+        quota: baukit_ratelimit::Quota::new(requests, period, OPERATOR_BURST)?,
+    };
+    Ok(RateLimits {
+        store: baukit_ratelimit::SharedRateLimitStore::new(
+            baukit_ratelimit::InMemoryRateLimitStore::default(),
+        ),
+        options,
+    })
+}
+
+const OPERATOR_BURST: u64 = 0;{% if context.worker %}
 
 pub fn worker_operations_router<H: JobHandler>(
     runner: WorkerRunner<H>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -501,6 +549,7 @@ pub fn worker_operations_router<H: JobHandler>(
         }
     })?;
     let router = OpsRouter::new(identity, metrics)
+        .with_exemplars(exemplars)
         .with_readiness(readiness.clone())
         .with_traffic_gate(traffic_gate)
         .into_router();
@@ -511,7 +560,6 @@ pub fn worker_operations_router<H: JobHandler>(
 pub const REQUEUE_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the requeue route's IP quota.
 pub const REQUEUE_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
-const REQUEUE_BURST: u64 = 0;
 
 /// Merges the failed-job requeue route into `operations` only when an admin token is configured.
 ///
@@ -536,22 +584,7 @@ pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
 }
 
 fn requeue_limits() -> Result<RateLimits, baukit_ratelimit::QuotaError> {
-    let mut options = baukit_ratelimit::RateLimitOptions::default();
-    options.identity.enabled = false;
-    options.ip = baukit_ratelimit::RateLimitScopeOptions {
-        enabled: true,
-        quota: baukit_ratelimit::Quota::new(
-            REQUEUE_REQUESTS_PER_PERIOD,
-            REQUEUE_PERIOD,
-            REQUEUE_BURST,
-        )?,
-    };
-    Ok(RateLimits {
-        store: baukit_ratelimit::SharedRateLimitStore::new(
-            baukit_ratelimit::InMemoryRateLimitStore::default(),
-        ),
-        options,
-    })
+    operator_ip_limits(REQUEUE_REQUESTS_PER_PERIOD, REQUEUE_PERIOD)
 }{% endif %}{% if context.auth_enabled %}
 
 /// The identity provider's account deleter, picked from `auth.provider` at startup.

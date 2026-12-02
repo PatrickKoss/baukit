@@ -22,3 +22,18 @@ prometheusRule:
   enabled: true
   labels: {}
   annotations: {}
+
+# Provisions a Loki datasource whose `trace_id` field links to the trace datasource. Grafana's
+# datasource sidecar picks up the ConfigMap by label. Leave it off where Grafana already defines a
+# Loki datasource with the same uid, as the local platform's kube-prometheus-stack does.
+traceLinks:
+  enabled: false
+  labels:
+    grafana_datasource: "1"
+  loki:
+    name: Loki
+    uid: loki
+    url: ""
+  tracesDatasourceUid: tempo
+  # Baukit's JSON log lines write the id as "trace_id":"<32 hex>".
+  matcherRegex: '"trace_id":"([a-f0-9]{32})"'

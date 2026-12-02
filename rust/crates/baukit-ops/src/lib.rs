@@ -12,7 +12,9 @@
 //!   concurrently and also evaluates the manual [`TrafficGate`]. Diagnostic
 //!   failures are reported but never make the process unready.
 //! - `GET /metrics` renders the [`PrometheusHandle`] created by
-//!   `baukit-telemetry`.
+//!   `baukit-telemetry`. With [`OpsRouter::with_exemplars`], a scraper that sends
+//!   `Accept: application/openmetrics-text` gets OpenMetrics with a `trace_id`
+//!   exemplar on the duration histogram buckets.
 //! - `GET /buildinfo` returns service name, version, commit, and Rust version.
 //!
 //! # PostgreSQL acquisition instrumentation
@@ -88,19 +90,24 @@ use std::{
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::IntoResponse,
     routing::get,
 };
 pub use baukit_core::ServiceIdentity;
-pub use baukit_telemetry::PrometheusHandle;
+use baukit_telemetry::OPENMETRICS_CONTENT_TYPE;
+pub use baukit_telemetry::{ExemplarStore, PrometheusHandle};
 pub use readiness_metrics::READINESS_CHECK_STATUS;
 use serde::Serialize;
 use tokio::task::JoinSet;
 use tracing::Instrument as _;
 
+#[cfg(any(feature = "jobs", feature = "log-level"))]
+mod admin_auth;
 #[cfg(feature = "jobs")]
 pub mod jobs_admin;
+#[cfg(feature = "log-level")]
+pub mod log_level;
 mod readiness_metrics;
 #[cfg(feature = "sqlx-postgres")]
 pub use baukit_resilience::startup::{RetryAttempt, StartupError};
@@ -128,6 +135,7 @@ pub const DEFAULT_READINESS_TIMEOUT: Duration = Duration::from_secs(2);
 
 const MAX_ERROR_LENGTH: usize = 256;
 const PROMETHEUS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+const OPENMETRICS_MEDIA_TYPE: &str = "application/openmetrics-text";
 const RUST_VERSION: &str = env!("BAUKIT_RUST_VERSION");
 
 /// An asynchronous dependency check used by the readiness endpoint.
@@ -595,6 +603,7 @@ struct OpsState {
     readiness: ReadinessRegistry,
     traffic_gate: TrafficGate,
     metrics: PrometheusHandle,
+    exemplars: Option<ExemplarStore>,
     build_info: BuildInfoResponse,
 }
 
@@ -608,6 +617,7 @@ pub struct OpsRouter {
     readiness: ReadinessRegistry,
     traffic_gate: TrafficGate,
     metrics: PrometheusHandle,
+    exemplars: Option<ExemplarStore>,
 }
 
 impl OpsRouter {
@@ -618,7 +628,15 @@ impl OpsRouter {
             readiness: ReadinessRegistry::new(),
             traffic_gate: TrafficGate::new(),
             metrics,
+            exemplars: None,
         }
+    }
+
+    /// Serves OpenMetrics with these histogram exemplars to scrapers that ask for it.
+    #[must_use]
+    pub fn with_exemplars(mut self, exemplars: ExemplarStore) -> Self {
+        self.exemplars = Some(exemplars);
+        self
     }
 
     /// Uses a shared readiness registry.
@@ -652,6 +670,7 @@ impl OpsRouter {
             readiness: self.readiness,
             traffic_gate: self.traffic_gate,
             metrics: self.metrics,
+            exemplars: self.exemplars,
         };
 
         Router::new()
@@ -779,7 +798,21 @@ async fn run_check<R: DynReadinessCheck + ?Sized>(
     )
 }
 
-async fn metrics(State(state): State<OpsState>) -> impl IntoResponse {
+async fn metrics(State(state): State<OpsState>, headers: HeaderMap) -> impl IntoResponse {
+    let wants_openmetrics = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| value.contains(OPENMETRICS_MEDIA_TYPE));
+    if let Some(exemplars) = state.exemplars.as_ref().filter(|_| wants_openmetrics) {
+        return (
+            [(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(OPENMETRICS_CONTENT_TYPE),
+            )],
+            exemplars.render_openmetrics(&state.metrics.render()),
+        );
+    }
     (
         [(
             header::CONTENT_TYPE,

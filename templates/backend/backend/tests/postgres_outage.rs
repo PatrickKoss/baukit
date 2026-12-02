@@ -87,6 +87,7 @@ fn ops_router(pool: &PgPool) -> Result<Router, Box<dyn Error>> {
         service,
         service_info().telemetry_identity().clone(),
         prometheus_handle()?,
+        baukit_ops::ExemplarStore::new(&[]),
         TrafficGate::new(),
     )?;
     Ok(router)

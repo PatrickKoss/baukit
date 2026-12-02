@@ -93,6 +93,8 @@ use tracing_subscriber::{
 
 #[cfg(any(test, feature = "test-support"))]
 mod capture;
+mod exemplars;
+mod log_level;
 mod process;
 pub mod propagation;
 #[cfg(feature = "test-support")]
@@ -100,7 +102,12 @@ pub mod testing;
 use redaction::{RedactingExporter, redact_json};
 
 pub use baukit_core::{DeploymentEnvironment, LogFormat, ProcessKind, ServiceIdentity};
+pub use exemplars::{ExemplarRecorder, ExemplarStore, OPENMETRICS_CONTENT_TYPE};
 pub use label::MetricLabel;
+pub use log_level::{
+    DEFAULT_LOG_LEVEL_TTL, LogLevelControl, LogLevelError, MAX_LOG_FILTER_BYTES, MAX_LOG_LEVEL_TTL,
+    ReloadableFilter,
+};
 pub use metrics;
 pub use metrics_exporter_prometheus::PrometheusHandle;
 pub use opentelemetry;
@@ -219,6 +226,9 @@ pub enum TelemetryError {
     /// A process-wide metrics recorder was already installed elsewhere.
     #[error("a process-wide metrics recorder is already installed: {0}")]
     MetricsAlreadyInitialized(String),
+    /// The resolved log filter could not back a reloadable filter.
+    #[error("invalid log filter: {0}")]
+    LogFilter(#[source] LogLevelError),
     /// Flushing and shutting down the tracer provider failed.
     #[error("failed to shut down the OpenTelemetry tracer provider: {0}")]
     TraceShutdown(String),
@@ -356,6 +366,13 @@ impl TelemetryBuilder {
             return Err(TelemetryError::TracingAlreadyInitialized);
         }
 
+        let directives = resolve_filter(
+            self.filter.clone(),
+            std::env::var(EnvFilter::DEFAULT_ENV).ok(),
+        )
+        .to_string();
+        let (filter, log_level) =
+            LogLevelControl::reloadable(&directives).map_err(TelemetryError::LogFilter)?;
         let sdk_disabled = self.sdk_disabled.unwrap_or_else(otel_sdk_disabled_from_env);
         let mut provider = if sdk_disabled {
             None
@@ -368,14 +385,16 @@ impl TelemetryBuilder {
         });
         let recorder = prometheus_builder().build_recorder();
         let prometheus_handle = recorder.handle();
-        if let Err(error) = metrics::set_global_recorder(recorder) {
+        let exemplars = ExemplarStore::new(&METRIC_BUCKETS);
+        if let Err(error) =
+            metrics::set_global_recorder(ExemplarRecorder::new(recorder, exemplars.clone()))
+        {
             if let Some(provider) = provider.take() {
                 let _ = provider.shutdown();
             }
             return Err(TelemetryError::MetricsAlreadyInitialized(error.to_string()));
         }
 
-        let filter = resolve_filter(self.filter, std::env::var(EnvFilter::DEFAULT_ENV).ok());
         let format = resolve_log_format(self.log_format, self.identity.environment());
         let subscriber = Registry::default()
             .with(filter)
@@ -407,6 +426,8 @@ impl TelemetryBuilder {
 
         Ok(Telemetry {
             prometheus_handle,
+            exemplars,
+            log_level,
             _process_metrics: process_metrics,
             provider: Mutex::new(provider),
             sdk_disabled,
@@ -438,6 +459,8 @@ impl TelemetryBuilder {
 /// value is dropped.
 pub struct Telemetry {
     prometheus_handle: PrometheusHandle,
+    exemplars: ExemplarStore,
+    log_level: LogLevelControl,
     _process_metrics: process::ProcessMetricsTask,
     provider: Mutex<Option<SdkTracerProvider>>,
     sdk_disabled: bool,
@@ -447,6 +470,16 @@ impl Telemetry {
     /// Returns the handle used by an operations endpoint to render `/metrics`.
     pub const fn prometheus_handle(&self) -> &PrometheusHandle {
         &self.prometheus_handle
+    }
+
+    /// Returns the exemplars of the request, egress, pool and job duration histograms.
+    pub const fn exemplars(&self) -> &ExemplarStore {
+        &self.exemplars
+    }
+
+    /// Returns the control that raises the log filter for a bounded time.
+    pub const fn log_level(&self) -> &LogLevelControl {
+        &self.log_level
     }
 
     /// Returns whether OpenTelemetry SDK initialization was disabled.
