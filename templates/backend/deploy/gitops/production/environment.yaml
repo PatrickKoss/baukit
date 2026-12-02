@@ -16,7 +16,12 @@ spec:
           value: {{ context.app_name }}-production
 {% endif %}{% endif %}{% if context.worker %}    worker:
       replicas: 2
-{% endif %}{% if context.mcp %}    mcp:
+{% endif %}{% if context.web %}    web:
+      replicas: 2
+      runtime:
+        API_URL: https://{{ context.app_name }}.{{ context.gitops.domain }}
+{% if context.auth_oidc %}        OIDC_ISSUER: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
+{% endif %}{% endif %}{% if context.mcp %}    mcp:
       resourceUrl: https://{{ context.app_name }}.{{ context.gitops.domain }}/mcp
       issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
       allowedHosts: [{{ context.app_name }}.{{ context.gitops.domain }}]

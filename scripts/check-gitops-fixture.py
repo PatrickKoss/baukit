@@ -17,9 +17,9 @@ from process_runner import run_process
 
 CHART = Path(__file__).resolve().parents[1] / "deploy" / "chart" / "baukit-app"
 ENVIRONMENTS = ("testing", "production")
-# Production runs two API and worker pods so a node drain keeps one serving.
+# Production runs two API, worker and web pods so a node drain keeps one serving.
 # Every other Deployment runs one.
-SCALED_PROCESSES = ("api", "worker")
+SCALED_PROCESSES = ("api", "worker", "web")
 SCALED_REPLICAS = {"testing": 1, "production": 2}
 ARGUMENT_COUNT = 2
 USAGE_EXIT = 2
@@ -47,6 +47,63 @@ def host(app: str, environment: str, domain: str) -> str:
     return f"{app}-testing.{domain}" if environment == "testing" else f"{app}.{domain}"
 
 
+def web_host(app: str, environment: str, domain: str) -> str:
+    return f"{app}-web-testing.{domain}" if environment == "testing" else f"{app}-web.{domain}"
+
+
+def check_route(route: dict, environment: str, domain: str, expected_host: str) -> list[str]:
+    name = route["metadata"]["name"]
+    match = route["spec"]["routes"][0]["match"]
+    errors = []
+    if match != f"Host(`{expected_host}`)":
+        errors.append(f"{environment}: {name} route matches {match}")
+    return errors + check_route_tls(route, environment, domain)
+
+
+def api_issuer(values: dict) -> str | None:
+    env = values.get("api", {}).get("env", [])
+    return next((item["value"] for item in env if item["name"].endswith("__AUTH__ISSUER")), None)
+
+
+def expected_web_env(manifest: dict, api_host: str, values: dict) -> list[dict]:
+    """The web app calls its environment's API host and signs in at the issuer the API trusts."""
+    env = [{"name": "BAUKIT_WEB_API_URL", "value": f"https://{api_host}"}]
+    if manifest["capabilities"].get("auth") == "oidc":
+        env.append({"name": "BAUKIT_WEB_OIDC_ISSUER", "value": api_issuer(values)})
+    return env
+
+
+def find(documents: list[dict], kind: str, name: str) -> dict | None:
+    return next(
+        (doc for doc in documents if doc["kind"] == kind and doc["metadata"]["name"] == name),
+        None,
+    )
+
+
+def check_web(
+    routes: dict[str, dict], values: dict, rendered: list[dict], manifest: dict, environment: str
+) -> list[str]:
+    app = manifest["app"]["name"]
+    domain = manifest["gitops"]["domain"]
+    web = manifest["capabilities"].get("web", False)
+    route = routes.get(f"{app}-web")
+    deployment = find(rendered, "Deployment", f"{app}-web")
+    if not web:
+        if route or deployment:
+            return [f"{environment}: deploys a web app without capabilities.web"]
+        return []
+    if not route or not deployment:
+        return [
+            f"{environment}: capabilities.web is set but the web route or Deployment is missing"
+        ]
+    errors = check_route(route, environment, domain, web_host(app, environment, domain))
+    env = deployment["spec"]["template"]["spec"]["containers"][0].get("env", [])
+    expected = expected_web_env(manifest, host(app, environment, domain), values)
+    if env != expected:
+        errors.append(f"{environment}: web env is {env}, want {expected}")
+    return errors
+
+
 def check_route_tls(route: dict, environment: str, domain: str) -> list[str]:
     expected = [{"main": domain, "sans": [f"*.{domain}"]}]
     tls = route["spec"].get("tls")
@@ -69,10 +126,13 @@ def check_environment(root: Path, manifest: dict, environment: str) -> list[str]
     for document in documents:
         if document["metadata"].get("namespace") != f"{app}-{environment}":
             errors.append(f"{environment}: {document['kind']} is outside {app}-{environment}")
-    route = next(document for document in documents if document["kind"] == "IngressRoute")
-    if route["spec"]["routes"][0]["match"] != f"Host(`{expected_host}`)":
-        errors.append(f"{environment}: route matches {route['spec']['routes'][0]['match']}")
-    errors.extend(check_route_tls(route, environment, domain))
+    routes = {
+        document["metadata"]["name"]: document
+        for document in documents
+        if document["kind"] == "IngressRoute"
+    }
+    route = routes[app]
+    errors.extend(check_route(route, environment, domain, expected_host))
     release = next(document for document in documents if document["kind"] == "HelmRelease")
     values = release["spec"]["values"]
     if values["deploymentEnvironment"] != environment:
@@ -82,15 +142,17 @@ def check_environment(root: Path, manifest: dict, environment: str) -> list[str]
         errors.append(f"{environment}: mcp.enabled differs from capabilities.mcp")
     if mcp and values["mcp"]["resourceUrl"] != f"https://{expected_host}/mcp":
         errors.append(f"{environment}: mcp.resourceUrl is {values['mcp']['resourceUrl']}")
-    service = route["spec"]["routes"][0]["services"][0]["name"]
     rendered = helm_template(app, values)
     services = {
         document["metadata"]["name"] for document in rendered if document["kind"] == "Service"
     }
-    if service not in services:
-        errors.append(
-            f"{environment}: route targets Service {service}, chart renders {sorted(services)}"
-        )
+    for each in routes.values():
+        service = each["spec"]["routes"][0]["services"][0]["name"]
+        if service not in services:
+            errors.append(
+                f"{environment}: route targets Service {service}, chart renders {sorted(services)}"
+            )
+    errors.extend(check_web(routes, values, rendered, manifest, environment))
     errors.extend(check_replicas(app, rendered, environment))
     return errors
 

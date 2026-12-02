@@ -8,12 +8,12 @@ Certificate. The route still lists `tls.domains` for `{{ context.gitops.domain }
 server-side apply turns an empty `tls: {}` into `null`, which the IngressRoute CRD rejects. The tenant itself (namespace, Flux registration, database, age identity) lives in the
 platform repository.
 
-| Environment | Namespace | Host |
-|---|---|---|
-| testing | `{{ context.app_name }}-testing` | `{{ context.app_name }}-testing.{{ context.gitops.domain }}` |
-| production | `{{ context.app_name }}-production` | `{{ context.app_name }}.{{ context.gitops.domain }}` |
+| Environment | Namespace | Host |{% if context.web %} Web host |{% endif %}
+|---|---|---|{% if context.web %}---|{% endif %}
+| testing | `{{ context.app_name }}-testing` | `{{ context.app_name }}-testing.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web-testing.{{ context.gitops.domain }}` |{% endif %}
+| production | `{{ context.app_name }}-production` | `{{ context.app_name }}.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web.{{ context.gitops.domain }}` |{% endif %}
 
-Testing runs one API{% if context.worker %} and one worker{% endif %} pod. Production runs two{% if context.worker %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. Neither uses an HPA. Both use their own database through `{{ context.app_name }}-runtime`. The IngressRoute retries a request once through the `{{ context.app_name }}-retry` Middleware when Traefik cannot reach an API pod.
+Testing runs one API{% if context.worker and context.web %}, one worker{% elif context.worker %} and one worker{% endif %}{% if context.web %} and one web{% endif %} pod. Production runs two{% if context.worker or context.web %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. Neither uses an HPA. Both use their own database through `{{ context.app_name }}-runtime`. The IngressRoute retries a request once through the `{{ context.app_name }}-retry` Middleware when Traefik cannot reach an API pod.
 {% if context.auth_enabled %}The API trusts `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}`{% if context.auth_oidc %}
 with the audience `{{ context.app_name }}-testing` or `{{ context.app_name }}-production`, one realm client
 per environment{% endif %}.
@@ -21,7 +21,29 @@ per environment{% endif %}.
 The domain, registry, identity URL and realm come from `[gitops]` in `baukit.toml`
 (`domain`, `registry`, optional `identity_url` and `realm`). Change them there and regenerate, or
 edit these files directly; they belong to the product.
+{% if context.web %}
+## Web app
 
+The HelmRelease turns on the chart's `web` component with the `{{ context.app_name }}-web` image. The
+`{{ context.app_name }}-web` IngressRoute in `base/edge.yaml` serves it on the web host above, with an
+HSTS-only Middleware, because the image sends its own CSP and security headers. One image runs in
+both environments. Each overlay's `environment.yaml` sets the values the image reads at start under
+`web.runtime`, and the chart passes each one as `BAUKIT_WEB_<NAME>`:
+
+| Name | testing | production |
+|---|---|---|
+| `API_URL` | `https://{{ context.app_name }}-testing.{{ context.gitops.domain }}` | `https://{{ context.app_name }}.{{ context.gitops.domain }}` |
+{% if context.auth_oidc %}| `OIDC_ISSUER` | `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}` | `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}` |
+{% endif %}
+Add `POSTHOG_HOST`, `MEDIA_ORIGIN` or `SUITE_HUB_API_URL` there when the app uses them{% if context.auth_clerk %}, and
+`CLERK_PUBLISHABLE_KEY` with the Clerk key of each environment{% endif %}. The image refuses to start
+on a missing or invalid value, so a bad value stops the rollout instead of serving a broken app.
+
+The overlays leave the API's CORS origins unset. Before the web app calls the API, add the web host
+{% if context.auth_oidc %}through the chart's `browserSession` values (`allowedOrigins`, `redirectUris`, `publicApiOrigin` and the
+credential keys Secret, see `deploy/values.yaml`) and register it on the realm's `{{ context.app_name }}-web` client{% else %}as
+`HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, a JSON array such as `'["https://{{ context.app_name }}-web.{{ context.gitops.domain }}"]'`{% endif %}.
+{% endif %}
 ## Backing services
 
 Each environment picks Postgres and Redis separately. The mode is one entry in that overlay's
@@ -118,11 +140,13 @@ metadata.
 ## Releases
 
 `.github/workflows/release.yml` runs `scripts/release.sh` on every push to `main` outside
-`deploy/gitops/`. It builds the `api`, `migrate`{% if context.worker %} and `worker`{% endif %} images, pushes
+`deploy/gitops/`. It builds the `api`, `migrate`{% if context.worker and context.web %}, `worker`{% elif context.worker %} and `worker`{% endif %}{% if context.web %} and `web`{% endif %} images, pushes
 `{{ context.gitops.registry }}/{{ context.app_name }}-<process>:<sha12>`, signs each by digest with cosign,
 attests a CycloneDX SBOM and an OpenVEX document of the accepted advisories onto each digest with
 `cosign attest`, and commits the `<sha12>@sha256:<digest>` pins to `testing/release.yaml`.
-{% if context.gitops.lab_registry %}With `lab_registry` set in `[gitops]`, the release then copies each image and its signature by digest with `cosign copy` to
+{% if context.web %}The backend images are targets of `backend/Dockerfile`; the web image is `web/Dockerfile`. Both
+build with the repository root as context.
+{% endif %}{% if context.gitops.lab_registry %}With `lab_registry` set in `[gitops]`, the release then copies each image and its signature by digest with `cosign copy` to
 `{{ context.gitops.lab_registry }}/{{ context.app_name }}-<process>:<sha12>`. The digest does not change, so
 the pins and signatures hold in both registries. Both overlays pull from the lab registry, so they
 ship no GHCR pull secret; give the lab cluster pull access to that registry outside this repository.

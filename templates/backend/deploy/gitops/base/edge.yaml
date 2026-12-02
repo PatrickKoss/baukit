@@ -51,3 +51,41 @@ spec:
       - main: {{ context.gitops.domain }}
         sans:
           - "*.{{ context.gitops.domain }}"
+{% if context.web %}---
+# The web image sends its own CSP and security headers; the edge adds only HSTS.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ context.app_name }}-web-headers
+  labels:
+    app.kubernetes.io/part-of: {{ context.app_name }}
+    baukit.dev/product: {{ context.app_name }}
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ context.app_name }}-web
+  labels:
+    app.kubernetes.io/part-of: {{ context.app_name }}
+    baukit.dev/product: {{ context.app_name }}
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`{{ context.app_name }}-web.invalid`)
+      middlewares:
+        - name: {{ context.app_name }}-web-headers
+      services:
+        - kind: Service
+          name: {{ context.app_name }}-web
+          port: 80
+  tls:
+    domains:
+      - main: {{ context.gitops.domain }}
+        sans:
+          - "*.{{ context.gitops.domain }}"
+{% endif %}

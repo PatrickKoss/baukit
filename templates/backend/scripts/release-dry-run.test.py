@@ -36,7 +36,17 @@ def tag(root: Path, release_file: str) -> str:
     ).stdout.strip()
 
 
-class ReleaseDryRunTest(unittest.TestCase):
+{% if context.web %}def pins(root: Path, release_file: str) -> dict[str, str]:
+    listing = subprocess.run(
+        [sys.executable, str(root / "scripts/gitops-pins.py"), "list", str(root / release_file)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return dict(line.split("=", 1) for line in listing.splitlines())
+
+
+{% endif %}class ReleaseDryRunTest(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -95,8 +105,22 @@ class ReleaseDryRunTest(unittest.TestCase):
         self.assertEqual(tag(self.root, PRODUCTION), source)
         self.assertIn("promote", git(self.root, "log", "-1", "--format=%s"))
 
-    def assert_provenance(self, stderr: str) -> None:
-        builds = stderr.count("--target ")
+{% if context.web %}    def test_release_builds_signs_and_pins_the_web_image_and_promote_copies_it(self) -> None:
+        release = self.script("release.sh")
+        self.assertEqual(release.returncode, 0, release.stderr)
+        builds = [line for line in release.stderr.splitlines() if " buildx build " in line]
+        web = [line for line in builds if f"--file {self.root}/web/Dockerfile " in line]
+        self.assertEqual(len(web), 1, builds)
+        self.assertNotIn("--target", web[0])
+        self.assertTrue(web[0].endswith(f" --push {self.root}"), web[0])
+        signs = [line for line in release.stderr.splitlines() if line.startswith("+ cosign sign ")]
+        self.assertTrue([line for line in signs if "-web@sha256:" in line], signs)
+        promote = self.script("promote.sh")
+        self.assertEqual(promote.returncode, 0, promote.stderr)
+        self.assertEqual(pins(self.root, TESTING)["web"], pins(self.root, PRODUCTION)["web"])
+
+{% endif %}    def assert_provenance(self, stderr: str) -> None:
+        builds = len([line for line in stderr.splitlines() if " buildx build " in line])
         lines = [line for line in stderr.splitlines() if "--type slsaprovenance1" in line]
         attests = [line for line in lines if line.startswith("+ cosign attest ")]
         verifies = [line for line in lines if line.startswith("+ cosign verify-attestation ")]

@@ -485,6 +485,60 @@ fn generate_gitops_adds_missing_files_and_keeps_product_edits() -> anyhow::Resul
 }
 
 #[test]
+fn generate_gitops_deploys_the_web_image_only_for_web_products() -> anyhow::Result<()> {
+    let seed = tempfile::tempdir()?;
+    let mut backend_only = strict_auth_options(seed.path(), "api-app");
+    backend_only.components = Components::from([Component::Backend]);
+    for (options, web) in [
+        (strict_auth_options(seed.path(), "web-app"), true),
+        (backend_only, false),
+    ] {
+        let root = generate_new(&options)?;
+        fs::remove_dir_all(root.join("deploy/gitops"))?;
+        let lines = generate_gitops(&root)?;
+        assert!(
+            lines.contains(&"added deploy/gitops/base/edge.yaml".to_owned()),
+            "{lines:?}"
+        );
+        let gitops = root.join("deploy/gitops");
+        let app = &options.name;
+        let expectations = [
+            ("testing/release.yaml", "# web image".to_owned()),
+            ("production/release.yaml", "# web image".to_owned()),
+            ("base/helmrelease.yaml", format!("/{app}-web\n")),
+            ("base/edge.yaml", format!("name: {app}-web\n")),
+            (
+                "testing/environment.yaml",
+                format!("API_URL: https://{app}-testing.lab.example.com\n"),
+            ),
+            (
+                "production/environment.yaml",
+                format!("API_URL: https://{app}.lab.example.com\n"),
+            ),
+            (
+                "testing/kustomization.yaml",
+                format!("Host(`{app}-web-testing.lab.example.com`)"),
+            ),
+            (
+                "production/kustomization.yaml",
+                format!("Host(`{app}-web.lab.example.com`)"),
+            ),
+        ];
+        for (path, needle) in expectations {
+            let contents = fs::read_to_string(gitops.join(path))?;
+            assert_eq!(contents.contains(&needle), web, "{app} {path}: {needle}");
+        }
+        let release = fs::read_to_string(root.join("scripts/release.sh"))?;
+        assert_eq!(
+            release.contains("\"$repo_root/web/Dockerfile\""),
+            web,
+            "{app}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn generate_gitops_needs_a_backend() -> anyhow::Result<()> {
     let seed = tempfile::tempdir()?;
     let mut options = strict_auth_options(seed.path(), "web-only-app");
