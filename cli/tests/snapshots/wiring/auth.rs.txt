@@ -543,7 +543,7 @@ use std::{error::Error, time::Duration};
 use axum::Router;
 use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
-    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState,
+    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
 };
 use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_credential_vault::CredentialCipher;
@@ -738,7 +738,8 @@ pub async fn browser_session_router(
     let state =
         BrowserSessionState::discover(config, dependencies.http, dependencies.pool, limiter)
             .await?
-            .with_audit_events(audit);
+            .with_audit_events(audit)
+            .with_trace(SessionTrace::from_env("api")?)?;
     Ok(Some(browser_session::router(state)))
 }
 

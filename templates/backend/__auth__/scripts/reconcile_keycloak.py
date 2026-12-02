@@ -57,6 +57,8 @@ RECONCILABLE_REALM_FIELDS = SCOPE_REALM_FIELDS | {
     "maxFailureWaitSeconds",
     "maxDeltaTimeSeconds",
     "accessTokenLifespan",
+    "revokeRefreshToken",
+    "refreshTokenMaxReuse",
     "offlineSessionIdleTimeout",
     "offlineSessionMaxLifespanEnabled",
     "offlineSessionMaxLifespan",
