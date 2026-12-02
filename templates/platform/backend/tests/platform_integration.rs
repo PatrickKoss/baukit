@@ -42,7 +42,7 @@ impl Drop for Hub {
     }
 }
 
-{% if not context.auth_enabled %}type ErasureReports = Arc<std::sync::Mutex<Vec<(Option<String>, Value)>>>;
+{% if not context.auth_enabled %}type ErasureReports = Arc<std::sync::Mutex<Vec<(String, Option<String>, Value)>>>;
 
 {% endif %}async fn hub() -> Result<Hub, Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -63,14 +63,16 @@ impl Drop for Hub {
             }),
         ){% if not context.auth_enabled %}
         .route(
-            "/erasures",
-            post(move |headers: HeaderMap, Json(body): Json<Value>| {
-                let recorded = Arc::clone(&recorded);
-                async move { record_erasure(&recorded, &headers, body) }
-            }),
+            "/platform/v1/erasures/{erasure_id}/completion",
+            post(
+                move |uri: axum::http::Uri, headers: HeaderMap, Json(body): Json<Value>| {
+                    let recorded = Arc::clone(&recorded);
+                    async move { record_erasure(&recorded, uri.path(), &headers, body) }
+                },
+            ),
         )
         .route(
-            "/erasures-down",
+            "/down/platform/v1/erasures/{erasure_id}/completion",
             post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
         ){% endif %};
     let task = tokio::spawn(async move { axum::serve(listener, app).await });
@@ -82,7 +84,12 @@ impl Drop for Hub {
     })
 {% endif %}}
 
-{% if not context.auth_enabled %}fn record_erasure(recorded: &ErasureReports, headers: &HeaderMap, body: Value) -> StatusCode {
+{% if not context.auth_enabled %}fn record_erasure(
+    recorded: &ErasureReports,
+    path: &str,
+    headers: &HeaderMap,
+    body: Value,
+) -> StatusCode {
     if headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
@@ -96,7 +103,7 @@ impl Drop for Hub {
         .map(str::to_owned);
     match recorded.lock() {
         Ok(mut reports) => {
-            reports.push((key, body));
+            reports.push((path.to_owned(), key, body));
             StatusCode::NO_CONTENT
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -144,7 +151,7 @@ fn settings(base: &str) -> ProductConfig {
     config.platform.source_app = "identity_hub".into();
     config.platform.receiver_secret = Some(Secret::new(SECRET.into()));
     config.platform_hub.ticket_url = Some(format!("{base}/tickets"));
-{% if not context.auth_enabled %}    config.platform_hub.erasure_url = Some(format!("{base}/erasures"));
+{% if not context.auth_enabled %}    config.platform_hub.api_url = Some(base.into());
 {% endif %}    config.platform_hub.service_token = Some(Secret::new("fixture-service-token".into()));
     config.platform_hub.allow_local_http = true;
     config
@@ -361,7 +368,7 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
     assert_eq!(cached_rows(&pool, OTHER_SUBJECT).await?, 1);
 
     let mut down = config.platform_hub.clone();
-    down.erasure_url = Some(format!("{}/erasures-down", hub.base));
+    down.api_url = Some(format!("{}/down", hub.base));
     let failing = HubErasureCompletions::new(&config.platform, &down)?;
     assert!(report_erasures(&erasures, &failing).await.is_err());
     assert_eq!(erasures.unreported(10).await?.len(), 1);
@@ -377,8 +384,9 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
     assert_eq!(
         reports,
         [(
+            format!("/platform/v1/erasures/{ERASURE_ID}/completion"),
             Some(ERASURE_ID.to_owned()),
-            json!({"erasureId": ERASURE_ID, "productId": PRODUCT})
+            json!({"productId": PRODUCT})
         )]
     );
 
@@ -596,12 +604,12 @@ fn hub_runtime_settings_require_a_valid_url_and_service_credential() {
     hub.service_token = None;
     assert!(hub.validate_for(&config.platform).is_err());
 {% if not context.auth_enabled %}    let mut hub = config.platform_hub.clone();
-    hub.erasure_url = None;
+    hub.api_url = None;
     assert!(hub.validate_for(&config.platform).is_err());
-    hub.erasure_url = Some("https://user:password@hub.example/erasures".into());
+    hub.api_url = Some("https://user:password@hub.example".into());
     assert!(hub.validate_for(&config.platform).is_err());
     let mut standalone = ProductConfig::default();
-    standalone.platform_hub.erasure_url = Some("https://hub.example/erasures".into());
+    standalone.platform_hub.api_url = Some("https://hub.example".into());
     assert!(
         standalone
             .platform_hub

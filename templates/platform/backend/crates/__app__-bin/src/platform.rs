@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use axum::Router;
-{% if not context.auth_enabled %}use baukit_telemetry::tracing::Instrument as _;
-{% endif %}use baukit_suite::platform::{
+use baukit_suite::platform::{
     EitherHandler, EntitlementEventHandler, EntitlementSource, Entitlements,
     PostgresEntitlementCache, PostgresPlatformInbox,
 };
-{% if not context.auth_enabled %}use {{ context.app_crate }}_api::HubErasureCompletions;
+{% if not context.auth_enabled %}use baukit_telemetry::tracing::Instrument as _;
+{% endif %}{% if not context.auth_enabled %}use {{ context.app_crate }}_api::HubErasureCompletions;
 {% endif %}use {{ context.app_crate }}_api::HubTicketSource;
 {% if not context.auth_enabled %}use {{ context.app_crate }}_ports::ErasureCompletions;
 {% endif %}use {{ context.app_crate }}_ports::PlatformEvents;

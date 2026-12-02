@@ -4,15 +4,15 @@ use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, Gu
 use baukit_suite::platform::{
     EntitlementSnapshot, EntitlementSource, EntitlementSourceError, PlatformConfig, TicketVerifier,
 };
-
+{% if not context.auth_enabled %}use baukit_suite::platform::{HubClient, HubClientConfig};
+{% endif %}
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 const RESPONSE_LIMIT: usize = 64 * 1024;
 /// Retry hint when the hub client sheds load without naming a delay.
 const SATURATED_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
-{% if not context.auth_enabled %}const IDEMPOTENCY_KEY: header::HeaderName = header::HeaderName::from_static("idempotency-key");
-{% endif %}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PlatformHubConfig {
@@ -20,8 +20,8 @@ pub struct PlatformHubConfig {
     #[serde(skip_serializing)]
     pub service_token: Option<Secret<String>>,
     pub allow_local_http: bool,
-{% if not context.auth_enabled %}    /// Hub endpoint that receives `{erasureId, productId}` once an erasure committed.
-    pub erasure_url: Option<String>,
+{% if not context.auth_enabled %}    /// Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/...`.
+    pub api_url: Option<String>,
 {% endif %}}
 
 impl PlatformHubConfig {
@@ -43,13 +43,13 @@ impl PlatformHubConfig {
         } else {
             Err(ValidationErrors::new(vec![ValidationError::new(
                 "platform_hub",
-                "hub mode requires a ticket URL{% if not context.auth_enabled %}, an erasure URL{% endif %} and service token; standalone mode requires none of them",
+                "hub mode requires a ticket URL{% if not context.auth_enabled %}, an API URL{% endif %} and service token; standalone mode requires none of them",
             )]))
         }
     }
 
     fn hub_urls(&self) -> impl Iterator<Item = Option<&str>> {
-        [self.ticket_url.as_deref(){% if not context.auth_enabled %}, self.erasure_url.as_deref(){% endif %}].into_iter()
+        [self.ticket_url.as_deref(){% if not context.auth_enabled %}, self.api_url.as_deref(){% endif %}].into_iter()
     }
 
     fn valid_hub_url(&self, value: &str) -> bool {
@@ -166,13 +166,10 @@ impl EntitlementSource for HubTicketSource {
     }
 }
 
-{% if not context.auth_enabled %}/// POSTs `{erasureId, productId}` to the hub erasure URL with the service token and the
-/// erasure id as `Idempotency-Key`. Any 2xx answer counts as reported.
+{% if not context.auth_enabled %}/// Reports finished erasures through `HubClient::report_erasure_completed`, with the
+/// hub service token as the bearer.
 pub struct HubErasureCompletions {
-    client: GuardedClient,
-    url: Url,
-    headers: HeaderMap,
-    product_id: String,
+    client: HubClient,
 }
 
 impl HubErasureCompletions {
@@ -181,45 +178,30 @@ impl HubErasureCompletions {
         hub: &PlatformHubConfig,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         hub.validate_for(platform)?;
-        let url = Url::parse(
-            hub.erasure_url
-                .as_deref()
-                .ok_or("hub erasure URL is required")?,
-        )?;
+        let config = HubClientConfig {
+            api_url: hub.api_url.clone().ok_or("hub API URL is required")?,
+            token: hub.service_token.clone(),
+            ..HubClientConfig::default()
+        };
         Ok(Self {
-            client: hub.hub_client()?,
-            url,
-            headers: hub.json_headers()?,
-            product_id: platform.product_id.clone(),
+            client: HubClient::new(&config, &platform.product_id, hub.hub_client()?)?,
         })
     }
 }
 
 impl {{ context.app_crate }}_ports::ErasureCompletions for HubErasureCompletions {
+    #[tracing::instrument(skip_all, err)]
     async fn report(
         &self,
         erasure_id: uuid::Uuid,
     ) -> Result<(), baukit_suite::platform::PlatformError> {
-        let body = serde_json::to_vec(&serde_json::json!({
-            "erasureId": erasure_id.to_string(),
-            "productId": self.product_id,
-        }))
-        .map_err(|_| baukit_suite::platform::PlatformError::Invalid)?;
-        let mut headers = self.headers.clone();
-        headers.insert(
-            IDEMPOTENCY_KEY,
-            HeaderValue::from_str(&erasure_id.to_string())
-                .map_err(|_| baukit_suite::platform::PlatformError::Invalid)?,
-        );
         self.client
-            .execute(
-                EgressRequest::post(self.url.clone())
-                    .with_headers(headers)
-                    .with_body(body),
-            )
+            .report_erasure_completed(erasure_id)
             .await
-            .map_err(|_| baukit_suite::platform::PlatformError::Unavailable)?;
-        Ok(())
+            .map_err(|error| {
+                tracing::warn!(error = %error, message = "hub erasure completion report failed");
+                baukit_suite::platform::PlatformError::Unavailable
+            })
     }
 }
 

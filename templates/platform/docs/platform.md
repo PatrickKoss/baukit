@@ -29,7 +29,7 @@ source settings as `ProductConfig.platform_hub`. All environment keys start with
 | `PLATFORM__STANDALONE_DEFAULT__FEATURES` | JSON array of standalone feature keys, initially `[]`. |
 | `PLATFORM_HUB__TICKET_URL` | Full hub ticket endpoint URL. |
 | `PLATFORM_HUB__SERVICE_TOKEN` | Server-side bearer token with entitlement-read scope. |
-{% if not context.auth_enabled %}| `PLATFORM_HUB__ERASURE_URL` | Full hub endpoint for erasure completion reports. Required in hub mode. |
+{% if not context.auth_enabled %}| `PLATFORM_HUB__API_URL` | Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/erasures/{erasureId}/completion`. Required in hub mode. |
 {% endif %}| `PLATFORM_HUB__ALLOW_LOCAL_HTTP` | Allow loopback HTTP for tests and local development, initially `false`. |
 
 With no hub settings, `platform::compose` exposes an `Entitlements` service that
@@ -113,11 +113,13 @@ bypass the receiver: call `PostgresPlatformErasures::is_erased(subject)` before
 `entitlements.current(subject, now)` in product handlers.
 
 In hub mode the API process runs `platform::spawn_erasure_reports`. Every
-60 seconds it POSTs `{"erasureId", "productId"}` to `PLATFORM_HUB__ERASURE_URL`
-with the service token and the erasure ID as `Idempotency-Key`, oldest first,
-and marks the row reported after a 2xx answer. A failed report stays pending
-for the next run. Replicas can report the same erasure twice, so the hub must
-deduplicate on the erasure ID. Reported rows are deleted 30 days later. The
+60 seconds it calls `HubClient::report_erasure_completed` for each pending
+erasure, oldest first. That sends
+`POST <api_url>/platform/v1/erasures/{erasureId}/completion` with the service
+token and the erasure ID as `Idempotency-Key`. The row is marked reported after
+a 2xx answer. A failed report stays pending for the next run. Replicas can report
+the same erasure twice, and the hub treats a repeat as one report. The Baukit
+guide `docs/platform/platform-receiver.md` has the full hub contract. Reported rows are deleted 30 days later. The
 fence then lapses, which matches the receipt replay window.
 The loop runs under `baukit_runtime::supervised_loop` and sets
 `{{ context.app_crate }}_loop_last_success_timestamp_seconds{loop="platform_erasure_reports"}`
