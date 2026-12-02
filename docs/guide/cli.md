@@ -28,7 +28,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | --- | --- |
 | `baukit new NAME` | Renders a new product from the templates. |
 | `baukit doctor` | Validates the product in the current directory against its `baukit.toml`. |
-| `baukit generate dockerfile` | Renders `backend/Dockerfile` from `[backend.image]`. |
+| `baukit generate dockerfile` | Renders `backend/Dockerfile` from `[backend.image]` and the web image files from `[web.image]`. |
 | `baukit generate openapi-client` | Writes TypeScript declarations for every `openapi.consumers` entry. |
 | `baukit generate gitops` | Adds the GitOps overlays and release workflows a product is missing. |
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
@@ -143,6 +143,10 @@ Renders `backend/Dockerfile` from `[backend.image]` in `baukit.toml`. With `--ch
 file alone and fails when the committed file is missing or differs from the render. Doctor runs
 the same comparison. The output path is `doctor.backend_dockerfile`, or the directory of
 `doctor.backend_manifest`. See [`[backend.image]`](manifest.md#backendimage).
+
+A product with a Vite web app also gets `web/Dockerfile` and `web/Dockerfile.dockerignore`, and
+`--check` covers both. See [`[web.image]`](manifest.md#webimage). The command fails when the
+product has neither a backend nor a Vite web app.
 
 ### `baukit generate openapi-client`
 
