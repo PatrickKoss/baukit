@@ -6,6 +6,7 @@
 mod domain;
 #[cfg(feature = "consent")]
 mod http;
+mod memory;
 mod policy;
 #[cfg(feature = "consent")]
 mod postgres;
@@ -17,6 +18,7 @@ pub use domain::{
 };
 #[cfg(feature = "consent")]
 pub use http::{ConsentOpenApi, GPC_HEADER, consent_routes, record_global_privacy_control};
+pub use memory::InMemoryConsentStore;
 pub use policy::{ConsentPolicy, global_privacy_control};
 #[cfg(feature = "consent")]
 pub use postgres::{CONSENT_MIGRATION_SQL, PostgresConsentStore, erase_consents};

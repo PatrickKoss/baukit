@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use baukit_data_subject::consent::{
     ConsentDecision, ConsentError, ConsentPolicy, ConsentRecord, ConsentService, ConsentSource,
-    PolicyVersion, Purpose, current_consents, global_privacy_control,
+    InMemoryConsentStore, PolicyVersion, Purpose, current_consents, global_privacy_control,
 };
 use jiff::Timestamp;
 use memory::{MemoryConsentStore, TestResult, policy, purpose, version};
@@ -374,5 +374,27 @@ async fn store_failures_surface_as_errors() -> TestResult {
         Err(ConsentError::Store(_))
     ));
     assert!(store.rows().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_memory_erase_removes_only_that_account() -> TestResult {
+    let store = InMemoryConsentStore::default();
+    let service = ConsentService::new(store.clone(), policy()?);
+    for account in ["alice", "bob"] {
+        service
+            .decide(
+                account,
+                purpose("analytics")?,
+                ConsentDecision::Granted,
+                version("2026-12")?,
+                false,
+                at(1)?,
+            )
+            .await?;
+    }
+    assert_eq!(store.erase("alice"), 1);
+    assert!(service.history("alice").await?.is_empty());
+    assert_eq!(service.history("bob").await?.len(), 1);
     Ok(())
 }
