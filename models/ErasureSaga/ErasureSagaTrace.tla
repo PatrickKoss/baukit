@@ -6,7 +6,9 @@
    Logged state is what the database and the fake IdP held after the step.
    Production emission (feature trace-validation) cannot see the clock or the
    IdP's account: it logs no Tick, so a tick may be silent, and it leaves out
-   "authAt" and "account", which Logged then does not check. See README.md. *)
+   "authAt" and "account", which Logged then does not check. Every line
+   carries args.subject; ErasureSagaTrace.project splits the trace on it and
+   removes it before this spec sees a line. See README.md. *)
 EXTENDS ErasureSaga, Naturals, Sequences
 
 VARIABLES l

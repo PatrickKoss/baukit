@@ -195,6 +195,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         transaction.insert(&row).await?;
         transaction.commit().await?;
         self.trace.exchanged(row.family_id, row.id);
+        self.trace.signed_in(&subject).await?;
         Ok(Issued {
             access_token: tokens.access_token.clone(),
             expires_at: after(now, tokens.expires_in),

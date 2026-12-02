@@ -188,6 +188,21 @@ answer, `is_well_formed_subject` checks a subject, `fence_rejects` decides
 whether a fence rejects a session, and `replay_decision` decides how a repeated
 key is handled.
 
+## Trace validation
+
+With the `trace-validation` feature the store writes the ErasureSaga trace (`models/ErasureSaga`) into
+`baukit_trace_events`. Attach an `ErasureTrace::from_env("<process>")` with
+`PostgresErasureStore::with_trace` in every process that erases, runs the identity worker or makes guarded
+writes, and set `BAUKIT_TRACE_DIR`. A sign-in logs `Login` through baukit-auth's
+`SessionTrace::with_subject_logins`. Each line carries the subject in `args.subject`, so
+`baukit models trace --collect` checks every account on its own. Retain mode writes nothing, because the
+model covers delete mode only.
+
+A custom `IdentityAccountDeleter` should classify the provider's answer with `observe_deletion_status`
+rather than `kernel::deletion_status_outcome`. Both return the same result, but only the first tells the
+trace which answer the provider gave. Without the feature the trace types are empty and every call is a
+no-op.
+
 ## See also
 
 See the [privacy guide](../../../docs/guide/privacy.md) for setup in a product, and [the erasure contract](../../../docs/platform/product-profile-erasure-contract.md)

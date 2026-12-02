@@ -337,11 +337,11 @@ impl<'a> Saga<'a> {
     async fn login(&mut self) -> Result<(), TestError> {
         self.now += 1;
         trace_event!(self.sink, model: MODEL, node: "clock", event: "Tick",
-            args: {}, state: { now: self.now });
+            args: { subject: self.subject.as_str() }, state: { now: self.now });
         self.auth_at = self.now;
         self.auth_time = Timestamp::now();
         trace_event!(self.sink, model: MODEL, node: "user", event: "Login",
-            args: {}, state: { authAt: self.auth_at });
+            args: { subject: self.subject.as_str() }, state: { authAt: self.auth_at });
         Ok(())
     }
 
@@ -381,12 +381,12 @@ impl<'a> Saga<'a> {
                 || (self.erased_at.is_some() && self.op().await? != "completed");
             let rows = self.rows().await?;
             trace_event!(self.sink, model: MODEL, node: "request", event: "RequestGuarded",
-                args: {}, state: { rows: rows });
+                args: { subject: self.subject.as_str() }, state: { rows: rows });
             // Logged first, so a broken fence leaves the line TLC rejects.
             assert!(!stale, "seed {}: admitted a fenced session", self.seed);
         } else {
             trace_event!(self.sink, model: MODEL, node: "request", event: "RequestRejected",
-                args: {}, state: {});
+                args: { subject: self.subject.as_str() }, state: {});
         }
         Ok(())
     }
@@ -420,7 +420,7 @@ impl<'a> Saga<'a> {
             "erase must stop at the lock first"
         );
         trace_event!(self.sink, model: MODEL, node: "erase", event: "EraseLock",
-            args: {}, state: {});
+            args: { subject: self.subject.as_str() }, state: {});
         self.phase = Phase::Locked(gate, task);
         Ok(())
     }
@@ -436,7 +436,7 @@ impl<'a> Saga<'a> {
             return Err("erase must stop after its DELETE".into());
         };
         trace_event!(self.sink, model: MODEL, node: "erase", event: "EraseProduct",
-            args: {}, state: { deleted: deleted });
+            args: { subject: self.subject.as_str() }, state: { deleted: deleted });
         self.phase = Phase::Erased(gate, task);
         Ok(())
     }
@@ -455,7 +455,7 @@ impl<'a> Saga<'a> {
         self.crashed = true;
         let rows = self.rows().await?;
         trace_event!(self.sink, model: MODEL, node: "erase", event: "EraseCrash",
-            args: {}, state: { rows: rows });
+            args: { subject: self.subject.as_str() }, state: { rows: rows });
         self.phase = Phase::Idle;
         self.answer_parked().await
     }
@@ -471,7 +471,7 @@ impl<'a> Saga<'a> {
         self.erased_at = Some(self.now);
         let (op, job, rows) = (self.op().await?, self.job().await?, self.rows().await?);
         trace_event!(self.sink, model: MODEL, node: "erase", event: "EraseCommit",
-            args: {}, state: { op: op, job: job, rows: rows });
+            args: { subject: self.subject.as_str() }, state: { op: op, job: job, rows: rows });
         self.phase = Phase::Committed(call, task);
         self.answer_parked().await
     }
@@ -543,7 +543,7 @@ impl<'a> Saga<'a> {
     async fn log_claim(&mut self, call: oneshot::Sender<Answer>) -> Result<(), TestError> {
         let attempts = self.attempts().await?;
         trace_event!(self.sink, model: MODEL, node: "worker", event: "Claim",
-            args: {}, state: { attempts: attempts });
+            args: { subject: self.subject.as_str() }, state: { attempts: attempts });
         self.worker_call = Some(call);
         Ok(())
     }
@@ -552,7 +552,7 @@ impl<'a> Saga<'a> {
         let job = self.job().await?;
         let (op, account) = (self.op().await?, self.account());
         trace_event!(self.sink, model: MODEL, node: node, event: event,
-            args: { answer: answer.name() },
+            args: { subject: self.subject.as_str(), answer: answer.name() },
             state: { op: op, job: job, account: account });
         Ok(())
     }
@@ -560,7 +560,7 @@ impl<'a> Saga<'a> {
     async fn log_job(&self, event: &str, answer: Answer, job: &str) -> Result<(), TestError> {
         let (op, account) = (self.op().await?, self.account());
         trace_event!(self.sink, model: MODEL, node: "worker", event: event,
-            args: { answer: answer.name() },
+            args: { subject: self.subject.as_str(), answer: answer.name() },
             state: { op: op, job: job, account: account });
         Ok(())
     }

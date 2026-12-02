@@ -23,6 +23,7 @@ use std::future::Future;
 
 use uuid::Uuid;
 
+use super::login_trace::Logins;
 pub(crate) use imp::Turn;
 
 /// A trace process name that is not ASCII letters, digits, `_` and `-`.
@@ -30,18 +31,25 @@ pub(crate) use imp::Turn;
 #[error("invalid trace process name {0:?}")]
 pub struct SessionTraceError(String);
 
+#[cfg(feature = "trace-validation")]
+impl SessionTraceError {
+    pub(crate) fn new(process: &str) -> Self {
+        Self(process.to_owned())
+    }
+}
+
 /// The BffSessionFamily trace output of one process. Attach it with
 /// `BrowserSessionState::with_trace`.
 ///
 /// Without the `trace-validation` feature it is empty and changes nothing.
 #[derive(Clone, Debug, Default)]
-pub struct SessionTrace(imp::Tracer);
+pub struct SessionTrace(imp::Tracer, Logins);
 
 impl SessionTrace {
     /// A trace that writes nothing.
     #[must_use]
     pub const fn disabled() -> Self {
-        Self(imp::Tracer::none())
+        Self(imp::Tracer::none(), Logins::none())
     }
 
     /// With the `trace-validation` feature and `BAUKIT_TRACE_DIR` set, writes
@@ -53,12 +61,52 @@ impl SessionTrace {
     /// [`SessionTraceError`] when the feature is on and `process` is not ASCII
     /// letters, digits, `_` and `-`.
     pub fn from_env(process: &str) -> Result<Self, SessionTraceError> {
-        imp::Tracer::from_env(process).map(Self)
+        Ok(Self(imp::Tracer::from_env(process)?, Logins::none()))
+    }
+
+    /// Also writes an ErasureSaga `Login` line for every sign-in into
+    /// `baukit_trace_events` on `pool`, so an erasure trace sees the subject's
+    /// sessions. Needs the `trace-validation` feature and `BAUKIT_TRACE_DIR`;
+    /// otherwise it writes nothing. `process` names these lines, as in
+    /// [`Self::from_env`].
+    ///
+    /// # Errors
+    /// [`SessionTraceError`] when the feature is on and `process` is not ASCII
+    /// letters, digits, `_` and `-`.
+    pub fn with_subject_logins(
+        self,
+        process: &str,
+        pool: sqlx::PgPool,
+    ) -> Result<Self, SessionTraceError> {
+        Ok(Self(self.0, Logins::from_env(process, pool)?))
+    }
+
+    /// [`Self::with_subject_logins`] through `sink`, for trace tests.
+    #[cfg(feature = "trace-validation")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_subject_login_sink(
+        self,
+        sink: baukit_trace::SelectedTraceSink,
+        pool: sqlx::PgPool,
+    ) -> Self {
+        Self(self.0, Logins::from_sink(sink, pool))
+    }
+
+    /// The ErasureSaga `Login` of a sign-in by `subject`. The exchange calls it
+    /// after the session committed. Public for trace tests of other crates,
+    /// which sign in without a browser.
+    #[doc(hidden)]
+    pub fn signed_in<'a>(
+        &'a self,
+        subject: &'a str,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a {
+        self.1.signed_in(subject)
     }
 
     #[cfg(all(test, feature = "trace-validation"))]
     pub(crate) fn from_sink(sink: baukit_trace::SelectedTraceSink) -> Self {
-        Self(imp::Tracer::from_sink(sink))
+        Self(imp::Tracer::from_sink(sink), Logins::none())
     }
 
     #[cfg(all(test, feature = "trace-validation"))]
@@ -297,8 +345,7 @@ mod imp {
         }
 
         pub(crate) fn from_env(process: &str) -> Result<Self, SessionTraceError> {
-            let run =
-                TraceRun::new(process, 0).map_err(|_| SessionTraceError(process.to_owned()))?;
+            let run = TraceRun::new(process, 0).map_err(|_| SessionTraceError::new(process))?;
             Ok(Self::from_sink(SelectedTraceSink::from_env(run)))
         }
 

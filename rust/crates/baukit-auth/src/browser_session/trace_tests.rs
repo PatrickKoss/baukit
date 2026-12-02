@@ -468,3 +468,30 @@ impl Random {
         usize::try_from(self.0 % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
     }
 }
+
+/// The exchange logs the ErasureSaga `Login` into `baukit_trace_events`, and
+/// a trace without a run logs nothing.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_exchange_logs_the_subjects_login_in_the_database() -> TestResult {
+    let postgres = baukit_test::start_postgres().await?;
+    let pool = sqlx::PgPool::connect(postgres.connection_url()).await?;
+    sqlx::raw_sql("CREATE SEQUENCE baukit_trace_seq")
+        .execute(&pool)
+        .await?;
+    let dir = std::env::temp_dir().join(format!("bff-login-{}", Uuid::new_v4()));
+    let sink = SelectedTraceSink::from_dir(Some(dir.as_os_str()), TraceRun::new("auth", 0)?);
+    let traced = SessionTrace::disabled().with_subject_login_sink(sink, pool.clone());
+    Browser3::new(1, traced).await?;
+    let silent = SelectedTraceSink::from_dir(None, TraceRun::new("auth", 1)?);
+    let untraced = SessionTrace::disabled().with_subject_login_sink(silent, pool.clone());
+    Browser3::new(2, untraced).await?;
+    let lines = baukit_trace::database::database_trace_lines(&pool).await?;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line: Value = serde_json::from_str(lines.first().ok_or("no Login line")?)?;
+    assert_eq!(line["model"], "ErasureSaga");
+    assert_eq!(line["event"], "Login");
+    assert_eq!(line["args"], serde_json::json!({ "subject": SUBJECT }));
+    assert_eq!(line["state"], serde_json::json!({}));
+    Ok(())
+}

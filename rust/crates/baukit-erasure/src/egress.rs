@@ -86,7 +86,7 @@ pub(crate) fn deletion_outcome(
     (status, body): &(StatusCode, Vec<u8>),
 ) -> Result<(), IdentityDeletionError> {
     let missing = *status == StatusCode::NOT_FOUND && body_says_missing(dialect, body);
-    crate::kernel::deletion_status_outcome(status.as_u16(), missing)
+    crate::trace::observe_deletion_status(status.as_u16(), missing)
 }
 
 /// Builds a client that reaches only the scheme, host and port of `base`.

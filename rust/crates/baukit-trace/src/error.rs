@@ -17,4 +17,7 @@ pub enum TraceError {
     },
     #[error("trace sink lock poisoned by a panicking writer")]
     Poisoned,
+    #[cfg(feature = "postgres")]
+    #[error("trace database: {0}")]
+    Database(#[from] sqlx::Error),
 }

@@ -50,6 +50,7 @@ mod crypto;
 mod idp;
 #[cfg(test)]
 mod idp_tests;
+mod login_trace;
 mod rate_limit;
 #[cfg(test)]
 mod redirect_tests;

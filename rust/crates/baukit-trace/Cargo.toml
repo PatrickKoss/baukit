@@ -17,8 +17,12 @@ workspace = true
 [features]
 # Turns trace_event! into a real emission. Without it the macro expands to nothing.
 trace-validation = []
+# The shared PostgreSQL trace order: `baukit_trace_seq`, `baukit_trace_events`
+# and `DatabaseTrace`, for events several processes write.
+postgres = ["trace-validation", "dep:sqlx"]
 
 [dependencies]
+sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
