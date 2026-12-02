@@ -7,7 +7,7 @@ const VALID = {
   posthogHost: 'https://eu.posthog.example.test',
 {% if context.auth_oidc %}  oidcIssuer: 'https://login.example.test/realms/product',
   oidcOfflineAccess: false,
-{% elif context.auth_clerk %}  clerkPublishableKey: 'pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA',
+{% elif context.auth_clerk %}  clerkPublishableKey: 'pk_test_example',
 {% elif context.auth_workos %}  workosClientId: 'client_123',
 {% endif %}};
 
@@ -33,7 +33,7 @@ describe('parseRuntimeConfig', () => {
       oidcResource: undefined,
       oidcScopes: undefined,
       oidcOfflineAccess: false,
-{% elif context.auth_clerk %}      clerkPublishableKey: 'pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA',
+{% elif context.auth_clerk %}      clerkPublishableKey: 'pk_test_example',
       localOidcIssuer: undefined,
 {% elif context.auth_workos %}      workosClientId: 'client_123',
       localOidcIssuer: undefined,
