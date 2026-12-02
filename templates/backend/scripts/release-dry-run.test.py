@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs release.sh and promote.sh with --dry-run in a scratch clone of the GitOps files."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -36,7 +37,7 @@ def tag(root: Path, release_file: str) -> str:
     ).stdout.strip()
 
 
-{% if context.web %}def pins(root: Path, release_file: str) -> dict[str, str]:
+def pins(root: Path, release_file: str) -> dict[str, str]:
     listing = subprocess.run(
         [sys.executable, str(root / "scripts/gitops-pins.py"), "list", str(root / release_file)],
         check=True,
@@ -46,7 +47,7 @@ def tag(root: Path, release_file: str) -> str:
     return dict(line.split("=", 1) for line in listing.splitlines())
 
 
-{% endif %}class ReleaseDryRunTest(unittest.TestCase):
+class ReleaseDryRunTest(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -105,21 +106,30 @@ def tag(root: Path, release_file: str) -> str:
         self.assertEqual(tag(self.root, PRODUCTION), source)
         self.assertIn("promote", git(self.root, "log", "-1", "--format=%s"))
 
-{% if context.web %}    def test_release_builds_signs_and_pins_the_web_image_and_promote_copies_it(self) -> None:
+    def test_release_builds_each_pinned_image_from_its_dockerfile(self) -> None:
         release = self.script("release.sh")
         self.assertEqual(release.returncode, 0, release.stderr)
-        builds = [line for line in release.stderr.splitlines() if " buildx build " in line]
-        web = [line for line in builds if f"--file {self.root}/web/Dockerfile " in line]
-        self.assertEqual(len(web), 1, builds)
-        self.assertNotIn("--target", web[0])
-        self.assertTrue(web[0].endswith(f" --push {self.root}"), web[0])
-        signs = [line for line in release.stderr.splitlines() if line.startswith("+ cosign sign ")]
-        self.assertTrue([line for line in signs if "-web@sha256:" in line], signs)
+        lines = release.stderr.splitlines()
+        builds = [line for line in lines if " buildx build " in line]
+        names = pins(self.root, TESTING)
+        self.assertEqual(len(builds), len(names), builds)
+        for name in names:
+            with self.subTest(image=name):
+                tag = re.compile(rf"--tag \S+-{name}:[0-9a-f]{{12}} ")
+                build = next(line for line in builds if tag.search(line))
+                self.assertTrue(build.endswith(f" --push {self.root}"), build)
+                if name == "web":
+                    self.assertIn(f"--file {self.root}/web/Dockerfile ", build)
+                    self.assertNotIn("--target", build)
+                else:
+                    self.assertIn(f"--file {self.root}/backend/Dockerfile --target {name} ", build)
+                signed = [line for line in lines if line.startswith("+ cosign sign ")]
+                self.assertTrue([line for line in signed if f"-{name}@sha256:" in line], signed)
         promote = self.script("promote.sh")
         self.assertEqual(promote.returncode, 0, promote.stderr)
-        self.assertEqual(pins(self.root, TESTING)["web"], pins(self.root, PRODUCTION)["web"])
+        self.assertEqual(pins(self.root, PRODUCTION), pins(self.root, TESTING))
 
-{% endif %}    def assert_provenance(self, stderr: str) -> None:
+    def assert_provenance(self, stderr: str) -> None:
         builds = len([line for line in stderr.splitlines() if " buildx build " in line])
         lines = [line for line in stderr.splitlines() if "--type slsaprovenance1" in line]
         attests = [line for line in lines if line.startswith("+ cosign attest ")]

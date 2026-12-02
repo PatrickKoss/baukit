@@ -10,7 +10,7 @@ from process_runner import run_process
 CHART = Path(__file__).resolve().parent.parent / "deploy/chart/baukit-app"
 API_URL = "https://api.example.com"
 ISSUER = "https://identity.example.com/realms/example"
-WRITABLE_MOUNTS = {"/tmp", "/var/cache/nginx"}
+NGINX_CACHE = "/var/cache/nginx"
 
 
 def render(*args: str) -> subprocess.CompletedProcess[str]:
@@ -46,6 +46,19 @@ def web_documents(*args: str) -> list[dict]:
 def web_pod(*args: str) -> dict:
     deployment = next(doc for doc in web_documents(*args) if doc["kind"] == "Deployment")
     return deployment["spec"]["template"]
+
+
+def api_tmp_mount() -> dict:
+    result = render("--set-string", f"web.runtime.API_URL={API_URL}")
+    api = next(
+        doc
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc
+        and doc["kind"] == "Deployment"
+        and doc["metadata"]["name"] == "web-test-baukit-app-api"
+    )
+    mounts = api["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
+    return next(mount for mount in mounts if mount["name"] == "tmp")
 
 
 class WebChartTest(unittest.TestCase):
@@ -109,7 +122,8 @@ class WebChartTest(unittest.TestCase):
         self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
         self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]})
         mounts = {mount["name"]: mount["mountPath"] for mount in container["volumeMounts"]}
-        self.assertEqual(set(mounts.values()), WRITABLE_MOUNTS)
+        # The web pod mounts the chart's shared tmp volume where every other process does.
+        self.assertEqual(mounts, {"tmp": api_tmp_mount()["mountPath"], "cache": NGINX_CACHE})
         volumes = {volume["name"]: volume for volume in spec["volumes"]}
         self.assertEqual(set(volumes), set(mounts))
         for name in mounts:
