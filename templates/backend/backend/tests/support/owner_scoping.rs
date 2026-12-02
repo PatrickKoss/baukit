@@ -12,6 +12,7 @@ const FROM_ZERO: ItemPull = ItemPull {
     after: SyncCursor::after_revision(0),
     horizon_revision: None,
     limit: DEFAULT_PULL_LIMIT,
+    device: None,
 };
 
 /// A second owner can neither read, list, update nor delete the first owner's item.

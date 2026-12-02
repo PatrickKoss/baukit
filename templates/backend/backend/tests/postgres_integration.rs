@@ -39,6 +39,7 @@ fn pull(after: SyncCursor, horizon_revision: Option<i64>) -> ItemPull {
         after,
         horizon_revision,
         limit: PAGE_OF_ONE,
+        device: None,
     }
 }
 

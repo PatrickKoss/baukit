@@ -296,8 +296,11 @@ impl ItemRepository for PostgresItemRepository {
             .await
             .map_err(RepositoryError::unavailable)?;
         let after = PullCursor::after_row(pull.after.revision, pull.after.id);
-        let window = self
-            .sync_trace
+        let trace = match pull.device {
+            Some(device) => self.sync_trace.for_client(&device.to_string()),
+            None => self.sync_trace.clone(),
+        };
+        let window = trace
             .open_pull_window(
                 &mut transaction,
                 owner,
@@ -331,7 +334,7 @@ impl ItemRepository for PostgresItemRepository {
                 (row, revision)
             })
             .collect();
-        self.sync_trace
+        trace
             .table_read(owner, ITEMS_TABLE, pull.limit, &traced)
             .await;
         transaction
@@ -341,7 +344,7 @@ impl ItemRepository for PostgresItemRepository {
         let page = merge_pull_page(&window, vec![rows], pull.limit, |&(id, revision, ..)| {
             PullCursor::after_row(revision, id)
         });
-        self.sync_trace
+        trace
             .page_served(owner, &window, &page.next, page.more)
             .await;
         Ok(ItemPullPage {

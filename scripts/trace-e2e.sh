@@ -8,15 +8,17 @@
 #
 # fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
 # FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
-# pg-restart, f05, refresh-cancel, sync. REVERT puts a fixed design back into a copy of rust/ before the
-# build: joblease-attempt (F-05, JobLease_current.cfg) or bff-inline-refresh
-# (BffSessionFamily_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
-# accepted, 1 when collect rejects one, 2 on usage or setup errors.
+# pg-restart, f05, refresh-cancel, sync, delete-during-sync. REVERT puts a fixed design back into a
+# copy of rust/ before the build: joblease-attempt (F-05, JobLease_current.cfg), bff-inline-refresh
+# (BffSessionFamily_current.cfg), erasure-any-not-found (F-40) or erasure-lock-free-guard (F-42, both
+# ErasureSaga_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
+# accepted, 1 when collect rejects one or a model the scenario needs has no accepted trace, 2 on
+# usage or setup errors.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync"
-REVERTS="joblease-attempt bff-inline-refresh"
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync"
+REVERTS="joblease-attempt bff-inline-refresh erasure-any-not-found erasure-lock-free-guard"
 DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
 REFRESH_CANCEL_REQUEST_TIMEOUT=3
@@ -54,6 +56,22 @@ revert_bff_inline_refresh() {
   grep -q 'self.refresh_detached(credential).await' "$service"
 }
 
+# F-40: a bare 404 from the IdP counts as a deleted account.
+revert_erasure_any_not_found() {
+  local kernel=$1/crates/baukit-erasure/src/kernel.rs
+  perl -0pi -e 's/if status == NOT_FOUND && body_says_missing \{\n(\s*)return Ok\(\(\)\);/if status == NOT_FOUND {\n$1return Ok(());/' \
+    "$kernel"
+  grep -q 'if status == NOT_FOUND {' "$kernel"
+}
+
+# F-42: the request checks the fence without the subject lock, outside its write transaction.
+revert_erasure_lock_free_guard() {
+  local store=$1/crates/baukit-erasure/src/store.rs
+  perl -0pi -e 's/self\.lock_subject\(transaction, subject\)\.await\?;\n(\s*let fenced: bool = sqlx::query_scalar\(REJECTED_SESSION_SQL\)\n(?:.*\n){2}\s*)\.fetch_one\(&mut \*\*transaction\)/$1.fetch_one(&self.pool)/' \
+    "$store"
+  grep -q '\.fetch_one(&self\.pool)' "$store" && ! grep -q 'self.lock_subject(transaction, subject).await?;' "$store"
+}
+
 apply_revert() {
   local name=$1 rust=$2
   contains "$REVERTS" "$name" || { echo "unknown revert $name (one of: $REVERTS)" >&2; exit 2; }
@@ -61,6 +79,8 @@ apply_revert() {
   case $name in
     joblease-attempt) revert_joblease_attempt "$rust" || applied=$? ;;
     bff-inline-refresh) revert_bff_inline_refresh "$rust" || applied=$? ;;
+    erasure-any-not-found) revert_erasure_any_not_found "$rust" || applied=$? ;;
+    erasure-lock-free-guard) revert_erasure_lock_free_guard "$rust" || applied=$? ;;
   esac
   if [ "$applied" != 0 ]; then
     echo "revert $name did not apply to $rust; the fixed code moved" >&2
@@ -138,13 +158,26 @@ refresh_cancel_api() {
   printf '    depends_on:\n      trace-idp-delay:\n        condition: service_started\n'
 }
 
-refresh_cancel_proxy() {
+# The API deletes identities through the proxy, which answers every user deletion with a bare 404:
+# the answer F-40's deleter took for success.
+delete_during_sync_api() {
+  local prefix
+  prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
+  printf '    environment:\n'
+  printf '      %s__AUTH__IDENTITY_ADMIN_BASE_URL: http://trace-idp-delay:8080\n' "$prefix"
+  printf '    depends_on:\n      trace-idp-delay:\n        condition: service_started\n'
+}
+
+# $1 is the proxy's extra arguments, as YAML list items.
+idp_proxy() {
   printf '  trace-idp-delay:\n    profiles: [trace]\n    image: %s\n' "$PROXY_IMAGE"
   printf '    user: "65532:65532"\n    volumes:\n      - %s/scripts/idp_delay_proxy.py:/proxy.py:ro\n' "$REPO"
-  printf '    command: [python3, /proxy.py, --upstream, "http://keycloak:8080", --hold, "%s", --hold-count, "1"]\n' \
-    "$REFRESH_CANCEL_IDP_HOLD"
+  printf '    command: [python3, /proxy.py, --upstream, "http://keycloak:8080", %s]\n' "$1"
   printf '    depends_on:\n      keycloak:\n        condition: service_healthy\n'
 }
+
+refresh_cancel_proxy() { idp_proxy "--hold, \"$REFRESH_CANCEL_IDP_HOLD\", --hold-count, \"1\""; }
+delete_during_sync_proxy() { idp_proxy '--hold, "0", --hold-count, "0", --bare-not-found-deletes'; }
 
 prepare() {
   rm -rf "$FIXTURE/baukit-rust" "$TRACES"
@@ -162,8 +195,10 @@ prepare() {
         "$service" "$REPO"
       printf '        CARGO_TARGET_CACHE_PREFIX: %s\n' "$cache_prefix"
       [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_api
+      [ "$service" != trace-api ] || [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_api
     done
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
+    [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
   } >"$OVERRIDE"
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
   compose up -d --wait trace-api trace-worker-1 trace-worker-2 >"$OUT/up.log" 2>&1 \
@@ -196,7 +231,7 @@ wait_for_running() {
 
 playwright() {
   (cd "$FIXTURE/web" && E2E_TRACE_DIR=$TRACES BAUKIT_MODELS_DIR=$REPO/models BAUKIT_BIN=$BAUKIT_BIN \
-    E2E_TRACE_COMPOSE_FILE=$FIXTURE/compose.yaml CI=true corepack pnpm exec playwright test --config "$1")
+    E2E_TRACE_COMPOSE_FILE=$FIXTURE/compose.yaml CI=true corepack pnpm exec playwright test --config "$@")
 }
 
 scenario_two_workers() {

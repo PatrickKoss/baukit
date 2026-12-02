@@ -900,6 +900,16 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device.",
+            "in": "query",
+            "name": "deviceId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "responses": {

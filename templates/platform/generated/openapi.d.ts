@@ -667,6 +667,8 @@ export interface operations {
                 horizonRevision?: number;
                 /** @description Page size, 1 to 500. Defaults to 100. */
                 limit?: number;
+                /** @description Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device. */
+                deviceId?: string;
             };
             header?: never;
             path?: never;
