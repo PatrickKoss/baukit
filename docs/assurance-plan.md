@@ -954,6 +954,11 @@ then merges forward into `task/assurance`.
   refreshed in d62a4d11). The web image changes passed platform-e2e and every fixture flavor;
   platform-infra-8a told to plan in-cluster and homelab frontend deploys with the BAUKIT_WEB_* values,
   the `# web image` pin and the REPLACE_ME vendor values.
+- 2026-12-02, PR #54 merged (3d2312c3); main CI green again. Main merged into as-int (f4c84a65). Verus
+  passes after the lockfile refresh. The web pod's liveness and readiness probes differed only in
+  period, which passed require-startup-probe without meeting its intent; 842b859a makes web liveness a
+  TCP check. platform-infra-8a plans lab-only in-cluster frontends at the 0.37 re-pin (user confirmed
+  to the peer; prod waits for the separate cluster).
 
 ## Sources
 
