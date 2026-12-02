@@ -384,12 +384,48 @@ step_expo_notifications() {
   make expo-notifications-conformance
 }
 
+# ~/.cargo/config.toml may name another rustc wrapper (kache). Two wrappers on one target dir
+# leave read-only outputs that the next build cannot overwrite, so every step pins one.
+pin_rustc_wrapper() {
+  if [ -z "${RUSTC_WRAPPER+set}" ]; then
+    RUSTC_WRAPPER=$(command -v sccache >/dev/null 2>&1 && echo sccache || true)
+  fi
+  export RUSTC_WRAPPER
+}
+
+step_target_dirs() {
+  if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    echo "$CARGO_TARGET_DIR"
+    return
+  fi
+  case "$1" in
+    rust-* | suite-features | model-traces | kani | kani-full) echo rust/target ;;
+    cli-* | baukit-check) echo cli/target ;;
+    examples-test) echo examples/minimal-api/target ;;
+    fuzz | fuzz-nightly) echo rust/fuzz/target ;;
+    verus) echo rust/verus/target rust/verus/equivalence/target ;;
+  esac
+}
+
+require_writable_targets() {
+  for target in $(step_target_dirs "$1"); do
+    [ -d "$target" ] || continue
+    readonly_file=$(find "$target" ! -perm -u+w -print -quit)
+    [ -z "$readonly_file" ] && continue
+    echo "gate: $target holds read-only build outputs such as $readonly_file, left by another rustc wrapper." >&2
+    echo "gate: run 'rm -rf $target' and rerun the step; deleting only the read-only files breaks the other wrapper's cache." >&2
+    return 1
+  done
+}
+
 case "${1:-}" in
   --list-steps)
     list_steps
     ;;
   --step)
     [ "$#" -eq 2 ] || usage
+    pin_rustc_wrapper
+    require_writable_targets "$2"
     "step_$(printf %s "$2" | tr - _)"
     ;;
   "" | --affected | --plan | --no-cache)
