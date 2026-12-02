@@ -1,3 +1,4 @@
+import { createApiFetch } from '@baukit/api-runtime';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { RuntimeConfigFailure } from './app-status';
@@ -11,7 +12,8 @@ if (element === null) {
 
 async function start(root: Root): Promise<void> {
   try {
-    setRuntimeConfig(await loadRuntimeConfig());
+    const sameOrigin = createApiFetch({ baseUrl: window.location.origin, environment: import.meta.env.MODE });
+    setRuntimeConfig(await loadRuntimeConfig(sameOrigin));
   } catch {
     root.render(<RuntimeConfigFailure />);
     return;

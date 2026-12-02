@@ -1,0 +1,196 @@
+import base64
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from process_runner import run_process
+
+ROOT = Path(__file__).resolve().parents[1]
+ENTRYPOINT = ROOT / "web/nginx/30-baukit-runtime.sh"
+RUNTIME_VALUES = ROOT / "web/nginx/runtime-values.conf"
+SPEC = """# comment
+API_URL url required apiUrl
+POSTHOG_HOST url optional posthogHost
+OFFLINE bool optional offline
+SCOPES scopes optional scopes
+CLIENT pattern:client_[a-z]+ optional client
+"""
+TEMPLATE = """default-src 'self'
+connect-src 'self' @API_URL@ @POSTHOG_HOST@
+img-src @POSTHOG_HOST@
+frame-ancestors 'none'
+upgrade-insecure-requests
+"""
+API = "https://api.example.test/v1"
+
+
+class EntrypointTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.product = self.root / "product.d"
+        self.product.mkdir()
+        self.spec = self.root / "runtime-values.conf"
+        self.spec.write_text(SPEC)
+        self.template = self.root / "csp-template.txt"
+        self.template.write_text(TEMPLATE)
+        self.out = self.root / "out"
+
+    def start(self, spec=None, **values):
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key in ("PATH", "LANG", "LC_ALL", "HOME")
+        }
+        env.update(
+            BAUKIT_RUNTIME_SPEC=str(spec or self.spec),
+            BAUKIT_PRODUCT_DIR=str(self.product),
+            BAUKIT_CSP_TEMPLATE=str(self.template),
+            BAUKIT_RUNTIME_DIR=str(self.out),
+        )
+        env.update({f"BAUKIT_WEB_{key}": value for key, value in values.items()})
+        return run_process(
+            ["sh", str(ENTRYPOINT)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+            timeout=60,
+        )
+
+    def started(self, **values):
+        result = self.start(**values)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = json.loads((self.out / "runtime-config.json").read_text())
+        header = (self.out / "csp.conf").read_text()
+        prefix = 'add_header Content-Security-Policy "'
+        self.assertTrue(header.startswith(prefix), header)
+        self.assertTrue(header.endswith('" always;\n'), header)
+        return config, header[len(prefix) : -len('" always;\n')], result
+
+    def assert_refused(self, message, spec=None, **values):
+        shutil.rmtree(self.out, ignore_errors=True)
+        result = self.start(spec=spec, **values)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(message, result.stderr)
+        self.assertFalse((self.out / "csp.conf").exists())
+        self.assertFalse((self.out / "runtime-config.json").exists())
+
+    def test_set_values_fill_the_json_and_the_policy(self):
+        config, policy, _ = self.started(
+            API_URL=API,
+            POSTHOG_HOST="https://EU.posthog.example.test:443/ingest",
+            OFFLINE="false",
+            SCOPES="openid profile",
+            CLIENT="client_web",
+        )
+        self.assertEqual(
+            config,
+            {
+                "apiUrl": API,
+                "posthogHost": "https://EU.posthog.example.test:443/ingest",
+                "offline": False,
+                "scopes": "openid profile",
+                "client": "client_web",
+            },
+        )
+        self.assertEqual(
+            policy,
+            "default-src 'self'; "
+            "connect-src 'self' https://api.example.test https://eu.posthog.example.test; "
+            "img-src https://eu.posthog.example.test; "
+            "frame-ancestors 'none'; upgrade-insecure-requests",
+        )
+
+    def test_unset_values_stay_out_of_the_json_and_the_policy(self):
+        config, policy, _ = self.started(API_URL=API, POSTHOG_HOST="")
+        self.assertEqual(config, {"apiUrl": API})
+        self.assertIn("connect-src 'self' https://api.example.test;", policy)
+        self.assertIn("img-src 'none';", policy)
+
+    def test_a_missing_required_value_names_the_variable(self):
+        self.assert_refused("BAUKIT_WEB_API_URL is required")
+
+    def test_the_template_list_requires_the_api_url(self):
+        self.assert_refused("BAUKIT_WEB_API_URL is required", spec=RUNTIME_VALUES)
+
+    def test_a_value_that_could_break_the_header_is_refused(self):
+        for value in ("https://x;y", "https://x y", "https://x,y", "api.example.test", "ftp://x"):
+            with self.subTest(value=value):
+                self.assert_refused("BAUKIT_WEB_API_URL must be an absolute http(s) URL", API_URL=value)
+
+    def test_quotes_backslashes_and_newlines_are_refused(self):
+        self.assert_refused("BAUKIT_WEB_CLIENT contains a quote", API_URL=API, CLIENT='client_"a')
+        self.assert_refused("BAUKIT_WEB_CLIENT contains a quote", API_URL=API, CLIENT="client_\\a")
+        self.assert_refused("BAUKIT_WEB_CLIENT contains a newline", API_URL=API, CLIENT="client_a\nb")
+
+    def test_http_needs_an_explicit_opt_in_and_drops_the_upgrade(self):
+        local = "http://localhost:8180"
+        self.assert_refused("BAUKIT_WEB_API_URL must use https", API_URL=local)
+        self.assert_refused("BAUKIT_WEB_ALLOW_HTTP must be true or false", API_URL=API, ALLOW_HTTP="yes")
+        config, policy, _ = self.started(API_URL=local, ALLOW_HTTP="true")
+        self.assertEqual(config, {"apiUrl": local})
+        self.assertIn("connect-src 'self' http://localhost:8180;", policy)
+        self.assertNotIn("upgrade-insecure-requests", policy)
+
+    def test_kinds_reject_values_of_the_wrong_shape(self):
+        self.assert_refused("BAUKIT_WEB_OFFLINE must be true or false", API_URL=API, OFFLINE="yes")
+        self.assert_refused("BAUKIT_WEB_SCOPES must be scopes", API_URL=API, SCOPES="openid  profile")
+        self.assert_refused("BAUKIT_WEB_CLIENT must match client_[a-z]+", API_URL=API, CLIENT="other")
+
+    def test_a_clerk_key_fills_its_frontend_api_origin(self):
+        self.spec.write_text(SPEC + "CLERK_KEY clerk-key required clerkKey\n")
+        self.template.write_text("connect-src 'self' @CLERK_KEY@\n")
+        encoded = base64.b64encode(b"clerk.example.test$").decode().rstrip("=")
+        config, policy, _ = self.started(API_URL=API, CLERK_KEY=f"pk_live_{encoded}")
+        self.assertEqual(config["clerkKey"], f"pk_live_{encoded}")
+        self.assertEqual(policy, "connect-src 'self' https://clerk.example.test")
+        self.assert_refused("BAUKIT_WEB_CLERK_KEY must be a Clerk publishable key", API_URL=API, CLERK_KEY="sk_live_abc")
+        bad_host = base64.b64encode(b"clerk.example.test/x$").decode()
+        self.assert_refused(
+            "BAUKIT_WEB_CLERK_KEY does not encode a Clerk frontend API host",
+            API_URL=API,
+            CLERK_KEY=f"pk_test_{bad_host}",
+        )
+
+    def test_product_values_extend_the_list(self):
+        (self.product / "maps.values").write_text("MAPS_URL url required mapsUrl\n")
+        (self.product / "routes.conf").write_text("location /x { return 404; }\n")
+        self.template.write_text("connect-src 'self' @MAPS_URL@\n")
+        self.assert_refused("BAUKIT_WEB_MAPS_URL is required", API_URL=API)
+        config, policy, _ = self.started(API_URL=API, MAPS_URL="https://maps.example.test/tiles")
+        self.assertEqual(config["mapsUrl"], "https://maps.example.test/tiles")
+        self.assertEqual(policy, "connect-src 'self' https://maps.example.test")
+
+    def test_undeclared_variables_only_warn(self):
+        _, _, result = self.started(API_URL=API, LEGACY_FLAG="1")
+        self.assertIn("ignoring BAUKIT_WEB_LEGACY_FLAG", result.stderr)
+
+    def test_a_template_slot_without_a_runtime_value_is_refused(self):
+        self.template.write_text("connect-src 'self' @UNKNOWN@\n")
+        self.assert_refused("the CSP template uses @UNKNOWN@, which no runtime value declares", API_URL=API)
+
+    def test_a_broken_value_list_is_refused(self):
+        for line, message in (
+            ("api_url url required apiUrl", "not upper snake case"),
+            ("EXTRA link optional extra", "unknown kind link"),
+            ("EXTRA url maybe extra", "must be required or optional"),
+            ("EXTRA url optional extra-key", "invalid JSON key"),
+            ("EXTRA url optional extra more", "extra columns"),
+            ("API_URL url optional apiUrl", "API_URL is listed twice"),
+        ):
+            with self.subTest(line=line):
+                self.spec.write_text(SPEC + line + "\n")
+                self.assert_refused(message, API_URL=API)
+
+    def test_a_missing_template_is_refused(self):
+        self.template.unlink()
+        self.assert_refused("missing CSP template", API_URL=API)
+
+
+if __name__ == "__main__":
+    unittest.main()

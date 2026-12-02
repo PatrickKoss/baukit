@@ -32,7 +32,7 @@ origin_of() {
   scheme=${1%%://*}
   authority=${1#*://}
   authority=${authority%%[/?#]*}
-  authority=$(printf '%s' "$authority" | tr 'A-Z' 'a-z')
+  authority=$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')
   case "$scheme:$authority" in
     https:*:443) authority=${authority%:443} ;;
     http:*:80) authority=${authority%:80} ;;

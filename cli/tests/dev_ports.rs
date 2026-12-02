@@ -1032,7 +1032,7 @@ fn add_suite_issuer(root: &Path) -> anyhow::Result<()> {
     let source = fs::read_to_string(&path)?;
     fs::write(
         path,
-        source + "VITE_SUITE_ISSUER=http://localhost:8181/realms/suite\n",
+        source + "BAUKIT_WEB_SUITE_ISSUER=http://localhost:8181/realms/suite\n",
     )?;
     Ok(())
 }
@@ -1306,6 +1306,7 @@ fn drop_vite_web_client(root: &Path, expo_routes: bool) -> anyhow::Result<()> {
     }
     fs::write(package_path, serde_json::to_string_pretty(&package)?)?;
     fs::remove_file(root.join("web/src/api.ts"))?;
+    fs::remove_file(root.join("web/src/runtime-config.ts"))?;
     Ok(())
 }
 
@@ -1360,6 +1361,7 @@ fn doctor_requires_the_vite_client_for_a_vite_web_app() -> anyhow::Result<()> {
         .expect_err("a Vite web app without its client must fail")
         .to_string();
     assert!(error.contains("web/src/api.ts"), "{error}");
+    assert!(error.contains("web/src/runtime-config.ts"), "{error}");
     assert!(error.contains("`@baukit/auth-web`"), "{error}");
     Ok(())
 }

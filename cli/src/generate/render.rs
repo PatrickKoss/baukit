@@ -10,10 +10,17 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use crate::{
     BACKEND_TEMPLATE, COMMON_TEMPLATE, MCP_REMOTE_TEMPLATE, MOBILE_TEMPLATE, PLATFORM_TEMPLATE,
-    WEB_TEMPLATE, WORKER_TEMPLATE, components::Components, dockerfile::render_dockerfile,
-    generate::NewOptions, generate::manifest_source::render_manifest,
-    generate::template_files::add_template_files_manifest, manifest::AuthProvider,
-    manifest::Manifest, security_txt::api_canonicals,
+    WEB_TEMPLATE, WORKER_TEMPLATE,
+    components::Components,
+    dockerfile::{
+        WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, render_dockerfile, render_web_image,
+    },
+    generate::NewOptions,
+    generate::manifest_source::render_manifest,
+    generate::template_files::add_template_files_manifest,
+    manifest::AuthProvider,
+    manifest::Manifest,
+    security_txt::api_canonicals,
 };
 
 /// Template variables for the selected auth provider.
@@ -225,6 +232,12 @@ pub(crate) fn render_product(
             render_dockerfile(&manifest)?.into_bytes(),
         );
     }
+    if components.web() {
+        let manifest: Manifest = toml::from_str(&source)?;
+        for (path, content) in render_web_image(&manifest)? {
+            rendered.insert(path, content.into_bytes());
+        }
+    }
     rendered.insert(PathBuf::from("baukit.toml"), source.into_bytes());
     add_template_files_manifest(&mut rendered)?;
     Ok(rendered)
@@ -368,7 +381,10 @@ pub(crate) fn render_directory(
 ) -> Result<()> {
     for file in directory.files() {
         let relative = file.path();
-        if relative == Path::new("backend/Dockerfile.jinja") {
+        if relative == Path::new("backend/Dockerfile.jinja")
+            || relative == Path::new(WEB_DOCKERFILE_TEMPLATE)
+            || relative == Path::new(WEB_DOCKERIGNORE_TEMPLATE)
+        {
             continue;
         }
         if !context.auth.is(AuthProvider::Oidc)

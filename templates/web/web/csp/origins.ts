@@ -1,8 +1,9 @@
 import { policySlot, type PolicyOrigins } from '@baukit/csp';
 
-import type { RuntimeEnv } from './runtime-values.ts';
+{% if context.auth_enabled %}import { PRODUCT_NAME } from '../src/product.ts';
+{% endif %}import type { RuntimeEnv } from './runtime-values.ts';
 
-{% if context.auth_enabled %}const LOCAL_ISSUER = 'http://localhost:{{ context.keycloak_host_port }}/realms/{{ context.app_name }}';
+{% if context.auth_enabled %}const LOCAL_ISSUER = `http://localhost:{{ context.keycloak_host_port }}/realms/${PRODUCT_NAME}`;
 
 {% endif %}/**
  * The policy's runtime slots and the vendor origins that are the same in every environment. The

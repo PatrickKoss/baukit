@@ -115,8 +115,8 @@ export function runtimeConfig(): RuntimeConfig {
 
 type ConfigFetch = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Fetches and parses `/runtime-config.json`, bypassing every cache. */
-export async function loadRuntimeConfig(fetch: ConfigFetch = globalThis.fetch.bind(globalThis)): Promise<RuntimeConfig> {
+/** Fetches and parses `/runtime-config.json` through `fetch`, bypassing every cache. */
+export async function loadRuntimeConfig(fetch: ConfigFetch): Promise<RuntimeConfig> {
   const response = await fetch(RUNTIME_CONFIG_PATH, { cache: 'no-store', credentials: 'omit' });
   if (!response.ok) {
     throw new RuntimeConfigError(`${RUNTIME_CONFIG_PATH} answered ${String(response.status)}`);

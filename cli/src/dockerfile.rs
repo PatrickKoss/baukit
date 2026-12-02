@@ -545,53 +545,93 @@ pub(crate) fn output_path(root: &Path, manifest: &Manifest) -> Result<PathBuf> {
         .join("Dockerfile"))
 }
 
-/// Writes the backend Dockerfile, or with `check` compares it to the committed file.
+/// The generated image files for the product at `root`, as absolute paths with their content:
+/// the backend Dockerfile when the product has a backend, the web Dockerfile and its
+/// `.dockerignore` when it has a Vite web app.
+///
+/// # Errors
+///
+/// Fails when the product has neither component, or a section of `baukit.toml` does not render.
+pub fn render_image_files(root: &Path, manifest: &Manifest) -> Result<Vec<(PathBuf, String)>> {
+    let mut files = Vec::new();
+    if manifest.capabilities.components.backend() {
+        files.push((output_path(root, manifest)?, render_dockerfile(manifest)?));
+    }
+    if web::builds_web_image(root, manifest)? {
+        files.extend(
+            render_web_image(manifest)?
+                .into_iter()
+                .map(|(path, content)| (root.join(path), content)),
+        );
+    }
+    ensure!(
+        !files.is_empty(),
+        "Dockerfile generation requires capabilities.backend = true or a Vite web app"
+    );
+    Ok(files)
+}
+
+fn first_difference(existing: &[u8], rendered: &str) -> usize {
+    existing
+        .split(|byte| *byte == b'\n')
+        .zip(rendered.as_bytes().split(|byte| *byte == b'\n'))
+        .position(|(left, right)| left != right)
+        .map_or_else(
+            || {
+                existing
+                    .split(|byte| *byte == b'\n')
+                    .count()
+                    .min(rendered.lines().count())
+            },
+            |line| line + 1,
+        )
+}
+
+fn check_file(root: &Path, output: &Path, rendered: &str) -> Result<()> {
+    let relative = output.strip_prefix(root)?.display();
+    let existing = fs::read(output).with_context(|| {
+        format!("missing or unreadable `{relative}`; run `baukit generate dockerfile`")
+    })?;
+    if existing != rendered.as_bytes() {
+        let line = first_difference(&existing, rendered);
+        bail!(
+            "`{relative}` differs from the render near line {line}; run `baukit generate dockerfile` and review `git diff -- {relative}`"
+        );
+    }
+    Ok(())
+}
+
+/// Writes the backend and web image files, or with `check` compares them to the committed files.
 ///
 /// # Errors
 ///
 /// Fails when `baukit.toml` cannot be read or rendered, the backend manifest path
-/// is invalid, or the file cannot be written. With `check`, also fails when the
-/// Dockerfile is missing, unreadable, or differs from the rendered output.
-pub fn generate_dockerfile(root: &Path, check: bool) -> Result<PathBuf> {
+/// is invalid, or a file cannot be written. With `check`, also fails when a file is
+/// missing, unreadable, or differs from the rendered output.
+pub fn generate_dockerfile(root: &Path, check: bool) -> Result<Vec<PathBuf>> {
     let manifest = read_manifest(root)?;
-    let rendered = render_dockerfile(&manifest)?;
-    let output = output_path(root, &manifest)?;
-    if check {
-        let existing = fs::read(&output).with_context(|| {
-            format!(
-                "missing or unreadable Dockerfile `{}`; run `baukit generate dockerfile`",
-                output.display()
-            )
-        })?;
-        if existing != rendered.as_bytes() {
-            let line = existing
-                .split(|byte| *byte == b'\n')
-                .zip(rendered.as_bytes().split(|byte| *byte == b'\n'))
-                .position(|(left, right)| left != right)
-                .map_or_else(
-                    || {
-                        existing
-                            .split(|byte| *byte == b'\n')
-                            .count()
-                            .min(rendered.lines().count())
-                    },
-                    |line| line + 1,
-                );
-            bail!(
-                "Dockerfile `{}` differs from the render near line {line}; run `baukit generate dockerfile` and review `git diff -- {}`",
-                output.strip_prefix(root)?.display(),
-                output.strip_prefix(root)?.display()
-            );
+    let files = render_image_files(root, &manifest)?;
+    for (output, rendered) in &files {
+        if check {
+            check_file(root, output, rendered)?;
+            continue;
         }
-    } else {
         if let Some(parent) = output.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&output, rendered)
+        fs::write(output, rendered)
             .with_context(|| format!("could not write {}", output.display()))?;
     }
-    Ok(output)
+    Ok(files.into_iter().map(|(path, _)| path).collect())
 }
+
+mod web;
+
+pub(crate) use web::{
+    WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, validate as validate_web_image,
+    validate_rendered_web_image,
+};
+pub use web::{WebImage, WebManifest, render_web_image};
 
 #[cfg(test)]
 mod tests;

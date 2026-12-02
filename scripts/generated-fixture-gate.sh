@@ -82,6 +82,10 @@ for flavor in "${flavors[@]}"; do
         corepack pnpm --dir "$fixture/web" test
         corepack pnpm --dir "$fixture/web" run test:coverage
         scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
+        (cd "$fixture" && "$repo_root/cli/target/debug/baukit" generate dockerfile --check)
+        if [[ "$flavor" == web ]]; then
+            sh "$fixture/web/scripts/image-smoke.sh"
+        fi
         corepack pnpm --dir "$fixture/web" exec playwright install chromium
         scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
     fi
