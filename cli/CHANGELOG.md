@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `ob-loop-heartbeat` (OB-L5) passes a loop that checks a deadline: an `assert!` or `ensure!` whose condition names `elapsed()`, `Instant::now()` or a deadline, or an `if` on such a condition that breaks, returns, bails or panics. A loop that only records or logs `elapsed()` still fails. The rule also skips `fake-*`, `*-fake` and `fakes` directories.
+
 ## [0.36.1] - 2026-12-02
 
 - `ob-loop-heartbeat` (OB-L5) no longer flags a loop that also awaits an event source (`.recv()`, a stream or websocket `.next()`, `.changed()`, `.accept()`, `.read(..)`, `.notified()`, `.join_next()`), so per-game actors and websocket sessions with a ping tick pass. It also passes bounded waits: a loop inside `timeout(..)`, a loop that breaks or returns with a result, and a `while` on a deadline, attempt counter or awaited state. `try_recv`, `recv_async` and `recv_timeout` count as events; `.changed()` on a shutdown or stop watch does not. It skips `*-load`, `load`, `xtask`, `tools`, `test-support` and `*-cli` directories.

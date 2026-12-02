@@ -16,6 +16,9 @@ ignores:
   - "**/xtask/**"
   - "**/tools/**"
   - "**/*-cli/**"
+  - "**/fake-*/**"
+  - "**/*-fake/**"
+  - "**/fakes/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
   - "**/tests.rs"
@@ -33,10 +36,43 @@ utils:
       - regex: '\.changed\s*\(\s*\)\s*(\.await|=>)'
         not:
           regex: '(?i)(shutdown|stop|cancel|terminat)\w*\.changed\s*\('
+  deadline:
+    regex: '\belapsed\s*\(\s*\)|Instant::now\s*\(\s*\)|(?i:deadline)'
+  exit:
+    any:
+      - kind: break_expression
+      - kind: return_expression
+      - kind: macro_invocation
+        regex: '^(\w+::)*(bail|panic)!'
+  # A condition that ends the loop once a deadline passes. The condition of `assert!` and `ensure!`
+  # is the text before the first comma, so a deadline named only in the message does not count. An
+  # `if` counts when one of its branches breaks, returns, bails or panics. `debug_assert!` is
+  # compiled out of release builds and does not count.
+  deadline-check:
+    any:
+      - kind: macro_invocation
+        regex: '^(\w+::)*(assert|ensure)!\s*[(\[{][^,]*?(\belapsed\s*\(\s*\)|Instant::now\s*\(\s*\)|(?i:deadline))'
+      - kind: if_expression
+        all:
+          - has:
+              field: condition
+              matches: deadline
+          - any:
+              - has:
+                  field: consequence
+                  has:
+                    stopBy: end
+                    matches: exit
+              - has:
+                  field: alternative
+                  has:
+                    stopBy: end
+                    matches: exit
   # A wait with an end is not background work: a poll inside timeout(..), a loop that breaks or
-  # returns with a result (a retry or a wait for a state), or a while bounded by a deadline, an
-  # attempt counter or an awaited state check. `break` and `return` alone are stop paths, and so are
-  # `return Err(..)` and a return under an `if` that tests cancellation or shutdown.
+  # returns with a result (a retry or a wait for a state), a loop that checks a deadline, or a while
+  # bounded by a deadline, an attempt counter or an awaited state check. `break` and `return` alone
+  # are stop paths, and so are `return Err(..)` and a return under an `if` that tests cancellation or
+  # shutdown.
   bounded:
     any:
       - inside:
@@ -61,6 +97,9 @@ utils:
                   has:
                     field: condition
                     regex: '(?i)cancel|shutdown|stop'
+      - has:
+          stopBy: end
+          matches: deadline-check
       - kind: while_expression
         has:
           field: condition

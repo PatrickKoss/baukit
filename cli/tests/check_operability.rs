@@ -393,6 +393,69 @@ async fn poll(stop: CancellationToken) -> Result<()> {
 }
 
 #[test]
+fn ob_l5_skips_deadline_checked_polls_and_test_fakes() -> Result<()> {
+    let deadline = r#"async fn approve(client: &mut Client) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        let response = client.exchange(request()).await?;
+        if response.pending() {
+            assert!(started.elapsed() < POLL_DEADLINE);
+            tokio::time::sleep(POLL_INTERVAL).await;
+            continue;
+        }
+        break;
+    }
+    Ok(())
+}
+async fn settle(deadline: Instant) -> Result<()> {
+    loop {
+        if Instant::now() >= deadline {
+            bail!("not settled");
+        }
+        refresh().await?;
+        sleep(STEP).await;
+    }
+}
+"#;
+    let metrics_only = r#"async fn poll() {
+    loop {
+        let started = Instant::now();
+        refresh().await;
+        histogram!("shop_poll_seconds").record(started.elapsed());
+        if started.elapsed() > SLOW_POLL {
+            warn!("slow poll");
+        }
+        sleep(PERIOD).await;
+    }
+}
+"#;
+    let pacing = r"async fn pace() {
+    loop {
+        fire().await;
+        tokio::time::sleep(PERIOD).await;
+    }
+}
+";
+    let (code, findings) = operability(&[
+        ("backend/crates/shop-bin/src/deadline.rs", deadline),
+        ("backend/crates/shop-bin/src/metrics_only.rs", metrics_only),
+        ("infra/fake-fints/src/probe/raw.rs", pacing),
+        ("backend/crates/bank-fake/src/main.rs", pacing),
+        ("backend/crates/shop-bin/src/fakes/bank.rs", pacing),
+        ("backend/crates/fakery/src/main.rs", pacing),
+    ])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/fakery/src/main.rs:2: ob-loop-heartbeat",
+            "backend/crates/shop-bin/src/metrics_only.rs:2: ob-loop-heartbeat",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn ob_l6_accepts_literal_constant_and_enum_label_values_only() -> Result<()> {
     let (code, findings) = operability(&[(
         "backend/src/metrics.rs",
