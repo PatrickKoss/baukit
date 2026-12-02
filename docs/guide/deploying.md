@@ -6,8 +6,8 @@ At the end of this page your product builds signed images on every push to `main
 
 A deploy combines four things from baukit:
 
-- `backend/Dockerfile`, rendered from `[backend.image]` in `baukit.toml`.
-- The `baukit-app` Helm chart in `deploy/chart/baukit-app/`. It runs the API, an optional worker, the migration Job, an opt-in seed Job and optional Redis.
+- `backend/Dockerfile`, rendered from `[backend.image]` in `baukit.toml`, and `web/Dockerfile` for a product with the web component.
+- The `baukit-app` Helm chart in `deploy/chart/baukit-app/`. It runs the API, an optional worker, the migration Job, an opt-in seed Job, optional Redis and the optional web app.
 - `deploy/gitops/` in the product, with a shared `base/` and one overlay each for `testing/` and `production/`. Flux applies them.
 - `.github/workflows/release.yml` and `promote.yml` in the product, with `scripts/release.sh` and `scripts/promote.sh` behind them.
 
@@ -63,7 +63,22 @@ Both environments run in their own namespace on the same platform:
 | testing | `<app>-testing` | `<app>-testing.<domain>` |
 | production | `<app>-production` | `<app>.<domain>` |
 
-Each runs one replica and has its own database, reached through the `<app>-runtime` Secret. Postgres defaults to a database on the shared platform cluster. Redis defaults to off. Each overlay can switch either one to a shared or dedicated mode by adding one entry from `backing/` to its `components` list. The product's `deploy/gitops/README.md` lists the modes and the Secrets each needs.
+Testing runs one replica of each process and production runs two of the API, worker and web app. Each environment has its own database, reached through the `<app>-runtime` Secret. Postgres defaults to a database on the shared platform cluster. Redis defaults to off. Each overlay can switch either one to a shared or dedicated mode by adding one entry from `backing/` to its `components` list. The product's `deploy/gitops/README.md` lists the modes and the Secrets each needs.
+
+## The web app
+
+A product with the web component deploys its web app next to the API, from one image in both environments. The release builds `web/Dockerfile` with the repository root as context and pushes `<registry>/<app>-web:<sha12>`. The image carries its nginx config and the CSP, so nothing about an environment is in it. The overlays add:
+
+- `web.enabled: true` and the image repository in `base/helmrelease.yaml`, and a `# web image` pin line in each `release.yaml`, which release and promote treat like the other pins.
+- An `<app>-web` IngressRoute in `base/edge.yaml` on `<app>-web-testing.<domain>` and `<app>-web.<domain>`, with a Middleware that adds only HSTS, because the image sends its own security headers.
+- `web.runtime` in each `environment.yaml`. The chart passes every entry as `BAUKIT_WEB_<NAME>`, and the image validates the values at start and serves them as `/runtime-config.json`.
+
+| Name | Value in the overlays |
+|---|---|
+| `API_URL` | the API host of that environment, `https://<app>-testing.<domain>` or `https://<app>.<domain>` |
+| `OIDC_ISSUER` | `<identity_url>/realms/<realm>`, OIDC products only |
+
+`POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL`, `LOCAL_OIDC_ISSUER` and `CLERK_PUBLISHABLE_KEY` are optional and left out. Add them to `web.runtime` when the app uses them. The chart refuses to render without `API_URL`, and the image exits at start on a missing or invalid value, so a bad value stops the rollout. The overlays do not set the API's CORS origins or browser-session values for the web host; the product's `deploy/gitops/README.md` says where to add them.
 
 ## Where the chart comes from
 
@@ -95,7 +110,7 @@ Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `s
 
 `release.yml` runs `scripts/release.sh` on every push to `main` that changes something outside `deploy/gitops/`. The script:
 
-1. builds each process image,
+1. builds each process image, and the web image when the product has one,
 2. pushes `<registry>/<app>-<process>:<sha12>`,
 3. signs each image by digest with cosign,
 4. attests a CycloneDX SBOM (`trivy image`), an OpenVEX document and a SLSA v1 provenance predicate onto each digest with `cosign attest --type cyclonedx`, `--type openvex` and `--type slsaprovenance1`, signed with the same key, then verifies all three,
