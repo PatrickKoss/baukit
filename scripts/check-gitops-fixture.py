@@ -2,8 +2,9 @@
 """Renders a generated product's deploy/gitops overlays and the chart with their HelmRelease values.
 
 Usage: scripts/check-gitops-fixture.py <product root> [--deployable]
-Needs kustomize and helm on PATH. A fresh product keeps REPLACE_ME in the production web runtime
-values; the check lists them, and --deployable fails on them.
+Needs kustomize and helm on PATH. A fresh product keeps REPLACE_ME in the web runtime and API
+values it cannot know, such as vendor keys and issuers; the check lists them, and --deployable
+fails on them.
 """
 
 from __future__ import annotations
@@ -102,13 +103,37 @@ def env_matches(actual: dict[str, str], expected: dict[str, ExpectedValue]) -> b
     return all(value_matches(actual[name], want) for name, want in expected.items())
 
 
-def production_placeholders(values: dict, environment: str) -> list[str]:
-    """Production must not go live with a web runtime value the product never filled in."""
-    if environment != "production":
-        return []
+def placeholders(values: dict, environment: str) -> list[str]:
+    """The web runtime values and API env entries the product has not filled in yet."""
     runtime = values.get("web", {}).get("runtime", {})
-    names = sorted(name for name, value in runtime.items() if value == PLACEHOLDER)
-    return [f"production: web.runtime.{name} is still {PLACEHOLDER}" for name in names]
+    env = values.get("api", {}).get("env", [])
+    left = [f"web.runtime.{name}" for name, value in runtime.items() if value == PLACEHOLDER]
+    left += [f"api env {item['name']}" for item in env if item.get("value") == PLACEHOLDER]
+    return [f"{environment}: {name} is still {PLACEHOLDER}" for name in sorted(left)]
+
+
+def lab_identity_url(manifest: dict) -> str:
+    gitops = manifest["gitops"]
+    return gitops.get("identity_url", f"https://id.{gitops['domain']}").rstrip("/")
+
+
+def check_vendor_auth(values: dict, manifest: dict, environment: str) -> list[str]:
+    """Clerk and WorkOS tokens come from the vendor, so the API must not trust the lab realm."""
+    auth = manifest["capabilities"].get("auth")
+    if auth not in VENDOR_KEYS:
+        return []
+    errors = []
+    issuer = api_setting(values, "AUTH__ISSUER")
+    lab = lab_identity_url(manifest)
+    vendor_issuer = issuer is not None and issuer.startswith("https://")
+    if issuer != PLACEHOLDER and (not vendor_issuer or issuer.startswith(lab)):
+        errors.append(f"{environment}: API issuer is {issuer}, want the {auth} issuer")
+    if auth == "workos":
+        client_id = api_setting(values, "AUTH__CLIENT_ID")
+        web = values.get("web", {}).get("runtime", {}).get("WORKOS_CLIENT_ID", client_id)
+        if not client_id or web != client_id:
+            errors.append(f"{environment}: API client ID {client_id} differs from the web's {web}")
+    return errors
 
 
 def find(documents: list[dict], kind: str, name: str) -> dict | None:
@@ -152,6 +177,8 @@ def expected_api_settings(manifest: dict, environment: str) -> dict[str, object]
     domain = manifest["gitops"]["domain"]
     origin = f"https://{web_host(app, environment, domain)}"
     settings: dict[str, object] = {"HTTP__CORS_ALLOWED_ORIGINS": [origin]}
+    if manifest["capabilities"].get("auth") == "clerk":
+        settings["AUTH__AUTHORIZED_PARTIES"] = [origin]
     if manifest["capabilities"].get("auth") == "oidc":
         settings |= {
             "AUTH__BROWSER_SESSION__ENABLED": "true",
@@ -263,8 +290,9 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
             )
     errors.extend(check_web(routes, values, rendered, manifest, environment))
     errors.extend(check_api_origins(documents, values, rendered, manifest, environment))
+    errors.extend(check_vendor_auth(values, manifest, environment))
     errors.extend(check_replicas(app, rendered, environment))
-    return errors, production_placeholders(values, environment)
+    return errors, placeholders(values, environment)
 
 
 def expected_replicas(app: str, name: str, environment: str) -> int:
@@ -300,7 +328,7 @@ def parse_arguments(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--deployable",
         action="store_true",
-        help=f"fail when production still holds {PLACEHOLDER}",
+        help=f"fail when an environment still holds {PLACEHOLDER}",
     )
     return parser.parse_args(arguments)
 

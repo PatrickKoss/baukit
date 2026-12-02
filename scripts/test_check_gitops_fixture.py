@@ -169,35 +169,112 @@ class CheckWebTest(unittest.TestCase):
         self.assertEqual(len(self.run_check(product, routes, [web_deployment(WEB_ENV)])), 1)
 
 
-class ProductionPlaceholderTest(unittest.TestCase):
-    def test_production_lists_each_runtime_value_left_as_the_placeholder(self) -> None:
+class PlaceholderTest(unittest.TestCase):
+    def test_each_environment_lists_runtime_and_api_values_left_as_the_placeholder(self) -> None:
         values = {
+            "api": {
+                "env": [
+                    {"name": "DEMO__AUTH__ISSUER", "value": "REPLACE_ME"},
+                    {"name": "DEMO__AUTH__CLIENT_ID", "value": "client_01HXYZ"},
+                ]
+            },
             "web": {
                 "runtime": {
                     "API_URL": "https://demo.lab.example.com",
                     "WORKOS_CLIENT_ID": "REPLACE_ME",
                     "CLERK_PUBLISHABLE_KEY": "REPLACE_ME",
                 }
-            }
+            },
         }
+        for environment in ["testing", "production"]:
+            with self.subTest(environment=environment):
+                self.assertEqual(
+                    check.placeholders(values, environment),
+                    [
+                        f"{environment}: api env DEMO__AUTH__ISSUER is still REPLACE_ME",
+                        f"{environment}: web.runtime.CLERK_PUBLISHABLE_KEY is still REPLACE_ME",
+                        f"{environment}: web.runtime.WORKOS_CLIENT_ID is still REPLACE_ME",
+                    ],
+                )
+
+    def test_filled_values_and_products_without_web_or_auth_list_none(self) -> None:
+        filled = {
+            "api": {"env": [{"name": "DEMO__AUTH__ISSUER", "value": "https://clerk.example.com"}]},
+            "web": {"runtime": {"CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZXhhbXBsZS5jb20k"}},
+        }
+        secret_ref = {"name": "DEMO__KEYS", "valueFrom": {"secretKeyRef": {"name": "s"}}}
+        self.assertEqual(check.placeholders(filled, "production"), [])
+        self.assertEqual(check.placeholders({}, "production"), [])
+        self.assertEqual(check.placeholders({"api": {"env": [secret_ref]}}, "testing"), [])
+
+
+def vendor_values(issuer: str, client_id: str | None = None, web_client: str | None = None) -> dict:
+    env = [{"name": "DEMO__AUTH__ISSUER", "value": issuer}]
+    if client_id is not None:
+        env.append({"name": "DEMO__AUTH__CLIENT_ID", "value": client_id})
+    values: dict = {"api": {"env": env}}
+    if web_client is not None:
+        values["web"] = {"runtime": {"WORKOS_CLIENT_ID": web_client}}
+    return values
+
+
+class VendorAuthTest(unittest.TestCase):
+    LAB = "https://id.lab.example.com/realms/demo"
+
+    def run_check(self, auth: str | None, values: dict) -> list[str]:
+        return check.check_vendor_auth(values, manifest(auth=auth), "production")
+
+    def test_a_vendor_issuer_is_the_placeholder_or_a_vendor_url(self) -> None:
+        for issuer in ["REPLACE_ME", "https://clerk.demo.example.com"]:
+            with self.subTest(issuer=issuer):
+                self.assertEqual(self.run_check("clerk", vendor_values(issuer)), [])
+        for issuer in [self.LAB, "http://clerk.demo.example.com", ""]:
+            with self.subTest(issuer=issuer):
+                self.assertEqual(
+                    self.run_check("clerk", vendor_values(issuer)),
+                    [f"production: API issuer is {issuer}, want the clerk issuer"],
+                )
         self.assertEqual(
-            check.production_placeholders(values, "production"),
-            [
-                "production: web.runtime.CLERK_PUBLISHABLE_KEY is still REPLACE_ME",
-                "production: web.runtime.WORKOS_CLIENT_ID is still REPLACE_ME",
-            ],
+            self.run_check("clerk", {}),
+            ["production: API issuer is None, want the clerk issuer"],
         )
 
-    def test_filled_values_testing_and_products_without_web_pass(self) -> None:
-        filled = {"web": {"runtime": {"CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZXhhbXBsZS5jb20k"}}}
-        placeholder = {"web": {"runtime": {"CLERK_PUBLISHABLE_KEY": "REPLACE_ME"}}}
-        self.assertEqual(check.production_placeholders(filled, "production"), [])
-        self.assertEqual(check.production_placeholders({}, "production"), [])
-        self.assertEqual(check.production_placeholders(placeholder, "testing"), [])
+    def test_the_lab_realm_counts_when_the_manifest_names_its_own_identity_url(self) -> None:
+        product = manifest(auth="clerk")
+        product["gitops"]["identity_url"] = "https://login.example.org/"
+        lab = vendor_values("https://login.example.org/realms/demo")
+        errors = check.check_vendor_auth(lab, product, "testing")
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(check.check_vendor_auth(vendor_values(self.LAB), product, "testing"), [])
+
+    def test_workos_needs_one_client_id_for_the_api_and_the_web(self) -> None:
+        for client_id, web_client in [
+            ("REPLACE_ME", "REPLACE_ME"),
+            ("client_01HXYZ", "client_01HXYZ"),
+            ("client_01HXYZ", None),
+        ]:
+            with self.subTest(client_id=client_id, web_client=web_client):
+                values = vendor_values("https://api.workos.com/", client_id, web_client)
+                self.assertEqual(self.run_check("workos", values), [])
+        for client_id, web_client in [
+            (None, None),
+            ("", None),
+            ("client_01HXYZ", "client_other"),
+            ("REPLACE_ME", "client_01HXYZ"),
+        ]:
+            with self.subTest(client_id=client_id, web_client=web_client):
+                values = vendor_values("https://api.workos.com/", client_id, web_client)
+                errors = self.run_check("workos", values)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("API client ID", errors[0])
+
+    def test_oidc_and_no_auth_products_are_not_checked(self) -> None:
+        self.assertEqual(self.run_check("oidc", vendor_values(self.LAB)), [])
+        self.assertEqual(self.run_check(None, {}), [])
 
 
 class MainTest(unittest.TestCase):
-    PLACEHOLDER = "production: web.runtime.WORKOS_CLIENT_ID is still REPLACE_ME"
+    PLACEHOLDER = "production: api env DEMO__AUTH__ISSUER is still REPLACE_ME"
 
     def run_main(self, *arguments: str) -> tuple[int, str, str]:
         found = {"testing": ([], []), "production": ([], [self.PLACEHOLDER])}
@@ -211,13 +288,13 @@ class MainTest(unittest.TestCase):
             code = check.main(["product", *arguments])
         return code, stdout.getvalue(), stderr.getvalue()
 
-    def test_a_fresh_fixture_lists_production_placeholders_and_passes(self) -> None:
+    def test_a_fresh_fixture_lists_its_placeholders_and_passes(self) -> None:
         code, stdout, stderr = self.run_main()
         self.assertEqual(code, 0)
         self.assertEqual(stdout, f"gitops fixture: placeholder left, {self.PLACEHOLDER}\n")
         self.assertEqual(stderr, "")
 
-    def test_deployable_fails_on_a_production_placeholder(self) -> None:
+    def test_deployable_fails_on_a_placeholder(self) -> None:
         code, stdout, stderr = self.run_main("--deployable")
         self.assertEqual(code, 1)
         self.assertEqual(stdout, "")
@@ -269,12 +346,23 @@ class CheckApiOriginsTest(unittest.TestCase):
         self.assertIn("browser session keys come from None", errors[0])
 
     def test_vendor_and_no_auth_products_set_only_the_cors_origin(self) -> None:
-        for auth in ["clerk", "workos", None]:
+        for auth in ["workos", None]:
             with self.subTest(auth=auth):
                 product = manifest(auth=auth)
                 self.assertEqual(self.run_check(product, CORS_ENV, documents=[]), [])
                 errors = self.run_check(product, [], documents=[])
                 want = f"testing: API HTTP__CORS_ALLOWED_ORIGINS is None, want {[WEB_ORIGIN]}"
+                self.assertEqual(errors, [want])
+
+    def test_clerk_also_trusts_the_web_origin_as_authorized_party(self) -> None:
+        product = manifest(auth="clerk")
+        parties = {"name": "DEMO__AUTH__AUTHORIZED_PARTIES", "value": f'["{WEB_ORIGIN}"]'}
+        self.assertEqual(self.run_check(product, [*CORS_ENV, parties], documents=[]), [])
+        localhost = dict(parties, value='["http://localhost:5173"]')
+        for env, actual in [(CORS_ENV, None), ([*CORS_ENV, localhost], ["http://localhost:5173"])]:
+            with self.subTest(actual=actual):
+                errors = self.run_check(product, env, documents=[])
+                want = f"testing: API AUTH__AUTHORIZED_PARTIES is {actual}, want {[WEB_ORIGIN]}"
                 self.assertEqual(errors, [want])
 
     def test_a_product_without_web_is_not_checked(self) -> None:
