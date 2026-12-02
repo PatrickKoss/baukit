@@ -33,7 +33,8 @@ fn options(
 
 fn compose_services(root: &Path) -> Result<Mapping> {
     let text = fs::read_to_string(root.join("compose.yaml"))?;
-    let compose: Value = serde_yaml_ng::from_str(&text)?;
+    let mut compose: Value = serde_yaml_ng::from_str(&text)?;
+    compose.apply_merge()?;
     compose
         .get("services")
         .and_then(Value::as_mapping)
@@ -125,10 +126,33 @@ fn trace_services_write_to_the_host_directory_as_the_chosen_user() -> Result<()>
             .with_context(|| format!("{trace} has no volumes"))?;
         ensure!(volumes.contains(&mount), "{trace} misses the trace mount");
         ensure!(
+            traced.get("network_mode") == Some(&Value::from("host")),
+            "{trace} does not reach the dev services on loopback"
+        );
+        ensure!(
             traced.get("user") == Some(&Value::from("${BAUKIT_TRACE_USER:-65532:65532}")),
             "{trace} ignores BAUKIT_TRACE_USER"
         );
     }
+    let mut ops_ports = Vec::new();
+    for trace in ["trace-api", "trace-worker-1", "trace-worker-2"] {
+        let traced = service(&services, trace)?;
+        ensure!(
+            env_value(traced, "HOSTNAME") == Some(trace),
+            "{trace} shares the host's HOSTNAME, so its trace file collides"
+        );
+        ops_ports.push(env_value(traced, "TRACE_HOST__OPS__PORT").map(str::to_owned));
+        ensure!(
+            env_value(traced, "TRACE_HOST__DATABASE__URL")
+                .is_some_and(|url| url.starts_with("postgres://app:app@127.0.0.1:")),
+            "{trace} does not reach PostgreSQL on loopback"
+        );
+    }
+    ops_ports.dedup();
+    ensure!(
+        ops_ports.len() == 3 && ops_ports.iter().all(Option::is_some),
+        "the trace processes share an ops port on the host network: {ops_ports:?}"
+    );
     let worker = service(&services, "trace-worker-2")?;
     ensure!(
         env_value(worker, "TRACE_HOST__WORKER__WORKER_ID")
