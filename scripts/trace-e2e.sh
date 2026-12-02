@@ -20,6 +20,9 @@ DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
 REFRESH_CANCEL_REQUEST_TIMEOUT=3
 REFRESH_CANCEL_STATEMENT_TIMEOUT=2
+# Longer than the request timeout, shorter than the 10 s IdP timeout.
+REFRESH_CANCEL_IDP_HOLD=6
+PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 
 usage() {
   sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -90,13 +93,25 @@ cleanup() {
   bash "$REPO/scripts/reap-test-containers.sh" >/dev/null 2>&1 || true
 }
 
-# The request timeout drops the refresh handler while Keycloak is paused; the statement timeout must stay
-# below it.
-refresh_cancel_timeouts() {
+# The API reaches Keycloak through scripts/idp_delay_proxy.py, which holds Keycloak's answer to the first
+# refresh grant past the request timeout. The timeout drops the refresh after Keycloak rotated. The
+# statement timeout must stay below the request timeout.
+refresh_cancel_api() {
   local prefix
   prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
-  printf '    environment:\n      %s__HTTP__REQUEST_TIMEOUT: "%s"\n      %s__DATABASE__STATEMENT_TIMEOUT: "%s"\n' \
-    "$prefix" "$REFRESH_CANCEL_REQUEST_TIMEOUT" "$prefix" "$REFRESH_CANCEL_STATEMENT_TIMEOUT"
+  printf '    environment:\n'
+  printf '      %s__HTTP__REQUEST_TIMEOUT: "%s"\n' "$prefix" "$REFRESH_CANCEL_REQUEST_TIMEOUT"
+  printf '      %s__DATABASE__STATEMENT_TIMEOUT: "%s"\n' "$prefix" "$REFRESH_CANCEL_STATEMENT_TIMEOUT"
+  printf '      %s__AUTH__BROWSER_SESSION__INTERNAL_ISSUER: http://trace-idp-delay:8080/realms/%s\n' "$prefix" "$APP"
+  printf '    depends_on:\n      trace-idp-delay:\n        condition: service_started\n'
+}
+
+refresh_cancel_proxy() {
+  printf '  trace-idp-delay:\n    profiles: [trace]\n    image: %s\n' "$PROXY_IMAGE"
+  printf '    user: "65532:65532"\n    volumes:\n      - %s/scripts/idp_delay_proxy.py:/proxy.py:ro\n' "$REPO"
+  printf '    command: [python3, /proxy.py, --upstream, "http://keycloak:8080", --hold, "%s", --hold-count, "1"]\n' \
+    "$REFRESH_CANCEL_IDP_HOLD"
+  printf '    depends_on:\n      keycloak:\n        condition: service_healthy\n'
 }
 
 prepare() {
@@ -109,8 +124,9 @@ prepare() {
     for service in $TRACED_SERVICES; do
       printf '  %s:\n    build:\n      args:\n        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s/rust\n' \
         "$service" "$REPO"
-      [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_timeouts
+      [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_api
     done
+    [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
   } >"$OVERRIDE"
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
   compose up -d --wait trace-api trace-worker-1 trace-worker-2 >"$OUT/up.log" 2>&1 \
@@ -215,7 +231,11 @@ prepare
 scenario_status=0
 case $SCENARIO in
   stack) playwright e2e/playwright.stack.config.ts || scenario_status=$? ;;
-  refresh-cancel) playwright e2e/playwright.faults.config.ts || scenario_status=$? ;;
+  refresh-cancel)
+    playwright e2e/playwright.faults.config.ts || scenario_status=$?
+    compose logs --no-color trace-idp-delay >"$OUT/idp-delay.log" 2>&1 || true
+    compose logs --no-color trace-api >"$OUT/api.log" 2>&1 || true
+    ;;
   two-workers) scenario_two_workers || scenario_status=$? ;;
   worker-kill) scenario_worker_kill || scenario_status=$? ;;
   pg-restart) scenario_pg_restart || scenario_status=$? ;;

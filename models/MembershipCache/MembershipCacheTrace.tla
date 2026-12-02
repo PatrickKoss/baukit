@@ -2,7 +2,9 @@
 (* Trace spec for MembershipCache, fixed design. Each line is one hub change,
    one event delivery, one clock tick, or one step of a membership request on
    a replica; the matching model action must fire and the logged answer must
-   match. Nothing is silent. One tick is half the cache TTL. See README.md. *)
+   match. One tick is half the cache TTL. Production emission (feature
+   trace-validation) does not log the clock, so a tick may be silent. See
+   README.md. *)
 EXTENDS MembershipCache, Naturals
 
 VARIABLES l
@@ -62,6 +64,7 @@ IsFinishRead ==
 
 TraceNext ==
     \/ IsTick
+    \/ Silent(Tick)
     \/ IsRemove
     \/ IsChangeRole
     \/ IsDeliverEvent
