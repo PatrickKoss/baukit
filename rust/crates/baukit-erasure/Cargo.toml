@@ -18,6 +18,9 @@ workspace = true
 default = ["keycloak", "api-providers"]
 api-providers = ["dep:baukit-egress", "dep:url"]
 keycloak = ["dep:baukit-egress", "dep:url"]
+# Compiles the ErasureSaga trace test (tests/saga_trace.rs). Tests only: the
+# crate itself emits nothing.
+trace-validation = ["baukit-trace/trace-validation"]
 
 [dependencies]
 metrics.workspace = true
@@ -45,6 +48,7 @@ metrics-util.workspace = true
 baukit-auth = { path = "../baukit-auth" }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test" }
+baukit-trace = { path = "../baukit-trace" }
 reqwest = { workspace = true, features = ["form"] }
 testcontainers.workspace = true
 proptest = "1.12.0"
