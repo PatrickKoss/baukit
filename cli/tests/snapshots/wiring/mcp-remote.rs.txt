@@ -10,6 +10,7 @@ use std::{
 use axum::Router;
 use baukit_auth::AuthState;
 use baukit_config::{BaukitConfig, Environment};
+use baukit_data_subject::consent::ConsentService;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -31,6 +32,7 @@ use snapshot_app_bin::ProductConfig;
 use snapshot_app_bin::auth_verifier;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
+use snapshot_app_bin::consent_store;
 use snapshot_app_bin::identity_erasure;
 use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
@@ -139,6 +141,10 @@ impl Backend {
                 service: erasure_service,
                 product: Arc::new(PostgresProfileErasure),
             },
+            consent: ConsentService::new(
+                consent_store(pool.clone())?,
+                config.product.consent.policy()?,
+            ),
         };
         Ok(Self {
             api: ApiDependencies {
@@ -280,6 +286,7 @@ impl ApiPorts for ProductPorts {
     type IdentityDeleter = Arc<IdentityDeleter>;
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = crate::ProductAuditEvents;
+    type Consent = crate::ProductConsentStore;
 }
 
 /// The API state the binary serves.
@@ -980,10 +987,12 @@ pub use rate_limits::{RateLimits, protect_routes, rate_limited};
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 mod browser_session;
+mod consent;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
+pub use consent::ConsentConfig;
 pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 
 const PRODUCT: &str = "snapshot-app";
@@ -992,6 +1001,7 @@ const PRODUCT: &str = "snapshot-app";
 #[serde(default)]
 pub struct ProductConfig {
     pub auth: AuthConfig,
+    pub consent: ConsentConfig,
     pub mcp: baukit_mcp::McpConfig,
 }
 
@@ -1001,6 +1011,7 @@ impl Validate for ProductConfig {
         if let Err(auth) = self.auth.validate() {
             errors.extend(auth.into_errors());
         }
+        errors.extend(self.consent.validation_error());
         if self.auth.provider != AuthProvider::Oidc
             && (self.mcp.introspection_client_id.is_some()
                 || self.mcp.introspection_client_secret.is_some())
@@ -1339,6 +1350,18 @@ pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_aud
         pool,
         baukit_audit::TenantId::new(AUDIT_TENANT)?,
     ))
+}
+
+/// The consent store the API runs on; every change lands in the audit chain.
+pub type ProductConsentStore =
+    baukit_data_subject::consent::PostgresConsentStore<ProductAuditEvents>;
+
+/// Consent records in PostgreSQL, audited in the same transaction.
+pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_audit::AuditError> {
+    Ok(
+        baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
+            .with_audit_events(audit_events(pool)?),
+    )
 }
 
 pub type IdentityErasureService =
