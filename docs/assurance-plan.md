@@ -617,8 +617,8 @@ then merges forward into `task/assurance`.
 - [x] OB-L8 to OB-L12 (merged 45d8b78a; `no-console` at error, metric lint `--runbooks`/`--require-used`, `lint/log-fields.toml` with Rust and TS field rules; integration gate pending)
 - [x] TV-7 remaining Rust models (merged 059057b3; SyncPull, MembershipCache, BffSessionFamily, SuiteLink, SuiteInbox, each with a mutation the trace check rejects; no new bug beyond FX-10)
 - [x] TV-9 drift rule in `baukit check` (merged 059057b3; model-traces counts in-crate test modules)
-- [x] TV-E4 product e2e hook
-- [x] TV-E5 fault scenarios
+- [ ] TV-E4 product e2e hook
+- [ ] TV-E5 fault scenarios
 - [x] CP-2 generated compliance documents (merged 1b8e99c0; `baukit compliance render`, migrations of all 13 products read)
 - [x] CP-4 crate `baukit-audit` (merged c4850422 and 7d4d7bba; emitters for erasure, export, login, API tokens and `PUT /ops/log-level`, all keyed by the auth subject; role changes have no baukit code, products emit `RoleChanged`)
 - [x] CP-7 data inventory (merged 1b8e99c0; `baukit compliance inventory init`; laufbefund must move the EXECUTE ADD COLUMN loops in 0065 and 0072 out of DO blocks)
@@ -901,16 +901,6 @@ then merges forward into `task/assurance`.
   service.rs; new must-pass configs via <Name>_*_fixed.cfg in models/check.sh; mutations rejected
   (refresh inline-await, merge_pull_page min->max at page 3). Zero-sized and absent from generated
   products without the feature. Prerequisite for TV-E4/E5.
-- TV-E4/TV-E5 merged (8e68f95ac): compose trace profile for every backend flavor exports
-  baukit_trace_events; the Playwright stack teardown checks the backend's traces. JobLease lines
-  commit atomically with the row they describe, and refused writes are emitted too. JobLease.tla gains
-  Abandon(s) for a store failure during a PostgreSQL outage (runner/attempt.rs Unsettled::Store).
-  Fault scenarios accepted: two workers, worker kill, PG restart. F-05 is now detected:
-  RetentionJobHandler takes the runner's traced store (it had built an untraced one), and a revert of
-  the attempt check is rejected at line 3. Both slots stay on runner w1 because with w2 locked_by
-  alone refuses the stale write. Verified by me: baukit-jobs and baukit-trace with --include-ignored,
-  models, model-traces, baukit-check, clippy --all-features; native-qa passes alone twice (it failed
-  once under load, watch it in the next full gate).
 
 ## Sources
 
