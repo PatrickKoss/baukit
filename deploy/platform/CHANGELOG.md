@@ -7,6 +7,8 @@
 - CVE-2026-85393, a node-forge signature forgery that OSV widened on 2026-12-01, joins the image findings of `posthog/posthog:release-1.43.1`. The image bundles node-forge 1.4.0 or older, and no newer PostHog release exists.
 - The Loki gateway and the e2e echo image move to the nginx-unprivileged 1.31.10-alpine rebuild (`sha256:2f67b750…`), which drops the six libxml2 findings. The echo Dockerfile runs `apk upgrade --no-cache libssl3 libcrypto3` as root, so it ships OpenSSL 3.5.9-r2. CVE-2026-124709, the Alpine OpenSSL QUIC stream memory leak fixed in 3.5.9-r2, joins the image findings of the fourteen pulled images it hits (bats, curl, hcloud CCM and CSI, the Loki gateway, Traefik, the four Flux controllers, kured, python, k8s-sidecar and rustfs): no upstream image ships the fix as of 2026-12-01, including Flux 2.10.1, Traefik v3.8.0, hcloud-csi-driver v2.24.3 and rustfs 1.0.7. The new entries expire on 2026-12-31.
 
+- Falco's "Baukit unexpected process in api or worker" rule no longer fires on runc's own `init` re-exec when a container starts or an exec enters it. `baukit_runc_init` now also matches runc running from its memfd clone, where Falco reports the process as `6` with the executable under `/proc/self/fd/`. A command the exec starts still fires.
+
 ## [0.36.0] - 2026-12-01
 
 - Grafana 13.3.2-distroless (from 13.3.1-distroless), pinned by digest. It fixes CVE-2026-107561 and CVE-2026-88960; its only other change, folder identities in Git Sync provisioning, does not touch the file-provisioned dashboards and datasources. The image findings entry moves to the new digest with the same allowed IDs, plus CVE-2026-137181 (openfga v1.18.3) that 13.3.2 still ships.
