@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use super::*;
 
-const USER_KEY_PREFIX: &str = "mcp:4:user:";
+const USER_KEY_PREFIX: &str = "mcp:user:";
 
 /// Maps every `<user>-<device>` identity onto the product user `<user>`.
 struct LinkedIdentityPolicy;
@@ -67,6 +67,22 @@ async fn user_app(config: McpConfig, store: Arc<RecordingStore>) -> Result<Route
     .await?)
 }
 
+fn identity_keys(store: &RecordingStore) -> Vec<String> {
+    store
+        .keys()
+        .into_iter()
+        .filter(|key| !key.starts_with(USER_KEY_PREFIX))
+        .collect()
+}
+
+fn user_keys(store: &RecordingStore) -> Vec<String> {
+    store
+        .keys()
+        .into_iter()
+        .filter(|key| key.starts_with(USER_KEY_PREFIX))
+        .collect()
+}
+
 fn mint(
     issuer: &MockOidcServer,
     config: &McpConfig,
@@ -76,18 +92,117 @@ fn mint(
 }
 
 #[tokio::test]
-async fn without_a_user_quota_only_the_identity_bucket_is_consumed() -> Result<(), Box<dyn Error>> {
+async fn user_bucket_defaults_to_the_identity_quota() -> Result<(), Box<dyn Error>> {
     let issuer = MockOidcServer::start().await?;
-    let config = config(&issuer);
+    let mut config = config(&issuer);
+    config.requests_per_minute = 2;
+    assert_eq!(config.user_requests_per_minute, None);
     let store = Arc::new(RecordingStore::default());
     let app = user_app(config.clone(), Arc::clone(&store)).await?;
-    for subject in ["alice-web", "alice-cli", "alice-web"] {
-        let (status, _, _) = send(&app, Some(&mint(&issuer, &config, subject)?), list()).await?;
-        assert_eq!(status, StatusCode::OK);
+    let web = mint(&issuer, &config, "alice-web")?;
+    let cli = mint(&issuer, &config, "alice-cli")?;
+
+    assert_eq!(send(&app, Some(&web), list()).await?.0, StatusCode::OK);
+    assert_eq!(send(&app, Some(&cli), list()).await?.0, StatusCode::OK);
+    assert_eq!(
+        send(&app, Some(&web), list()).await?.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(user_keys(&store).len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn oauth_clients_of_one_subject_get_own_buckets_and_share_the_user_bucket()
+-> Result<(), Box<dyn Error>> {
+    let issuer = MockOidcServer::start().await?;
+    let mut config = config(&issuer);
+    config.requests_per_minute = 1;
+    config.user_requests_per_minute = Some(2);
+    let store = Arc::new(RecordingStore::default());
+    let app = user_app(config.clone(), Arc::clone(&store)).await?;
+    let client = |azp: &str| -> Result<String, Box<dyn Error>> {
+        Ok(issuer.mint(
+            &issuer
+                .claims("alice", &config.resource_url, Duration::from_secs(300))?
+                .claim("azp", azp),
+        )?)
+    };
+
+    assert_eq!(
+        send(&app, Some(&client("web")?), list()).await?.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, Some(&client("cli")?), list()).await?.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, Some(&client("ide")?), list()).await?.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    let identities = identity_keys(&store);
+    assert_eq!(identities.len(), 3);
+    assert_ne!(identities[0], identities[1]);
+    assert_ne!(identities[1], identities[2]);
+    let users = user_keys(&store);
+    assert_eq!(users.len(), 3);
+    assert!(users.iter().all(|key| key == &users[0]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn api_tokens_of_one_user_get_own_buckets_and_share_the_user_bucket()
+-> Result<(), Box<dyn Error>> {
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier, NewApiToken};
+
+    let issuer = MockOidcServer::start().await?;
+    let mut config = config(&issuer);
+    config.requests_per_minute = 1;
+    config.user_requests_per_minute = Some(2);
+    let tokens = ApiTokenService::new(Arc::new(InMemoryApiTokenStore::new()));
+    let mut secrets = Vec::new();
+    for name in ["laptop", "ci", "phone"] {
+        let issued = tokens
+            .issue(
+                API_TOKEN_OWNER.parse()?,
+                NewApiToken::new(name).with_grants(["identity:read"]),
+            )
+            .await?;
+        secrets.push(issued.secret);
     }
-    let keys = store.keys();
-    assert_eq!(keys.len(), 3);
-    assert!(keys.iter().all(|key| !key.starts_with(USER_KEY_PREFIX)));
+    let store = Arc::new(RecordingStore::default());
+    let app = router(
+        config.clone(),
+        ApiTokenVerifier::new(tokens, verifier(&config).await?),
+        McpServices::new(Arc::new(IdentityTool)),
+        Arc::clone(&store),
+        Arc::new(JwtOnlyPolicy),
+    )
+    .await?;
+
+    assert_eq!(
+        send(&app, Some(&secrets[0]), list()).await?.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, Some(&secrets[1]), list()).await?.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, Some(&secrets[2]), list()).await?.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    let identities = identity_keys(&store);
+    assert_eq!(identities.len(), 3);
+    assert!(identities.iter().all(|key| key.starts_with("mcp:token:")));
+    assert_ne!(identities[0], identities[1]);
+    assert_ne!(identities[1], identities[2]);
+    let users = user_keys(&store);
+    assert_eq!(users.len(), 3);
+    assert!(users.iter().all(|key| key == &users[0]));
     Ok(())
 }
 
@@ -115,14 +230,15 @@ async fn user_quota_bounds_one_user_across_identities() -> Result<(), Box<dyn Er
     let bob = mint(&issuer, &config, "bob-web")?;
     assert_eq!(send(&app, Some(&bob), list()).await?.0, StatusCode::OK);
 
-    let user_keys: Vec<_> = store
-        .keys()
-        .into_iter()
-        .filter(|key| key.starts_with(USER_KEY_PREFIX))
-        .collect();
-    assert_eq!(user_keys.len(), 5);
-    assert!(user_keys[0].ends_with(":5:alice"));
-    assert!(user_keys[4].ends_with(":3:bob"));
+    let users = user_keys(&store);
+    assert_eq!(users.len(), 5);
+    assert!(users[..4].iter().all(|key| key == &users[0]));
+    assert_ne!(users[4], users[0]);
+    for key in store.keys() {
+        for plain in [issuer.issuer(), "alice", "bob", "mcp.example"] {
+            assert!(!key.contains(plain), "{key} leaks {plain}");
+        }
+    }
     Ok(())
 }
 
