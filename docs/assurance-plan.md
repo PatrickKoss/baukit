@@ -647,7 +647,7 @@ then merges forward into `task/assurance`.
 - [ ] KY-5 chainsaw admission e2e
 - [ ] KY-6 Audit to Deny
 - [ ] TV-8 TypeScript emitter
-- [ ] TV-E6 baukit-side e2e traces
+- [ ] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
 - [ ] CP-9 to CP-13
 - [ ] CP-16 to CP-20
 - [ ] product `models` and `compliance` scaffolds
@@ -940,6 +940,15 @@ then merges forward into `task/assurance`.
   2026-12-02: main CI red on 1d4ada0b (platform-images): CVE-2026-140044 (busybox) in most Alpine
   images and new PostHog node-tar findings. task/as-cve3 handles all nine; its affected gate waits on
   the heavy locks.
+- 2026-12-02, TV-E5 suite scope. tvsuite found no e2e source for the suite models:
+  PostgresPlatformInbox emits no trace events in production, the platform template never wires the
+  membership cache, and no product calls the link exchange. User decision: SuiteInbox production
+  emission and the `suite-peer-leaves` scenario stay in 0.37.0 (agent tvinbox in as-tvsuite);
+  MembershipCache-in-template and SuiteLink e2e move to 0.38.0 with TV-E6. Main CI on 1d4ada0b red on
+  new image CVEs; as-cve3 also allowlists Falco 0.45.2's OpenSSL QUIC findings (CVE-2026-107494,
+  CVE-2026-124709; newest Falco, Wolfi openssl-4.0 4.0.3-r8). Gitleaks flagged the base64 Clerk keys
+  from the web merge in the template runtime-config test and the GitOps fixture test; products scan
+  their own history, so 91abf779 uses pk_test_example and allowlists the three commits by commit+path.
 
 ## Sources
 
