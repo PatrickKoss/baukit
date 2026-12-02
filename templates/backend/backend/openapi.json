@@ -46,6 +46,34 @@
         ],
         "type": "object"
       },
+      "ItemChangeDto": {
+        "description": "An item's state at `revision`. A deleted item has `deleted: true` and no name.",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "deleted"
+        ],
+        "type": "object"
+      },
       "ItemDto": {
         "properties": {
           "id": {
@@ -59,6 +87,42 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "ItemPullPageDto": {
+        "description": "One page of item changes. Send `nextRevision`, `nextId` and `horizonRevision` back with the\nnext pull; `more` is false once the client has caught up.",
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ItemChangeDto"
+            },
+            "type": "array"
+          },
+          "horizonRevision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "nextId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "nextRevision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changes",
+          "nextRevision",
+          "nextId",
+          "more"
         ],
         "type": "object"
       },
@@ -724,6 +788,166 @@
               }
             },
             "description": "The request body does not match the schema.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An internal error occurred.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "A dependency is unavailable; retry after Retry-After.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request deadline passed; a write may have committed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "items"
+        ]
+      }
+    },
+    "/sync/items": {
+      "get": {
+        "operationId": "pull_items",
+        "parameters": [
+          {
+            "description": "Revision of the last change the client applied; 0 pulls everything.",
+            "in": "query",
+            "name": "afterRevision",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Id of the last change the client applied. Omitted, the pull skips every change of `afterRevision`.",
+            "in": "query",
+            "name": "afterId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `horizonRevision` the previous page returned, while a resync pass is running.",
+            "in": "query",
+            "name": "horizonRevision",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size, 1 to 500. Defaults to 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPullPageDto"
+                }
+              }
+            },
+            "description": "Item changes after the cursor, deletions included",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid cursor or limit",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "resync_required: pull again from revision 0; details.horizonRevision names the horizon",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",

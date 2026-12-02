@@ -26,6 +26,7 @@ baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = [
 baukit-openapi.workspace = true
 baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.worker %}, "jobs"{% endif %}] }
 baukit-runtime.workspace = true
+baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
 {{ context.app_crate }}-api.workspace = true
 {{ context.app_crate }}-domain.workspace = true
@@ -44,6 +45,7 @@ uuid.workspace = true
 {% if context.platform or context.auth_clerk or context.auth_workos %}base64 = "0.22.1"
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
+{% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
 {% endif %}baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
 {% if context.worker %}baukit-egress.workspace = true
 {% endif %}proptest = "1.12.0"
@@ -55,7 +57,7 @@ tower.workspace = true
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
 # profile builds it, and the binary then refuses staging and production.
-trace-validation = ["baukit-telemetry/trace-validation"{% if context.auth_enabled or context.worker %}, "baukit-jobs/trace-validation"{% endif %}{% if context.auth_enabled %}, "baukit-auth/trace-validation"{% endif %}]
+trace-validation = ["baukit-telemetry/trace-validation", "baukit-sync/trace-validation"{% if context.auth_enabled or context.worker %}, "baukit-jobs/trace-validation"{% endif %}{% if context.auth_enabled %}, "baukit-auth/trace-validation"{% endif %}]
 
 [[bin]]
 name = "api"

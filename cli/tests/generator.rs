@@ -1318,11 +1318,11 @@ fn assert_oidc_manifest_and_packages(first: &Path) -> anyhow::Result<()> {
 
 fn assert_oidc_api_and_realm(first: &Path) -> anyhow::Result<()> {
     let api = fs::read_to_string(first.join("backend/crates/snapshot-app-api/src/lib.rs"))?;
-    assert_eq!(api.matches("security((\"bearerAuth\" = []))").count(), 8);
-    assert_eq!(api.matches("principal: Principal").count(), 9);
+    assert_eq!(api.matches("security((\"bearerAuth\" = []))").count(), 9);
+    assert_eq!(api.matches("principal: Principal").count(), 10);
     assert!(!api.contains("_principal: Principal"));
     let openapi = fs::read_to_string(first.join("backend/openapi.json"))?;
-    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 11);
+    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 12);
     let realm = fs::read_to_string(first.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"realmRoles\": [\"offline_access\"]"));
     assert!(realm.contains("snapshot-app-mobile"));

@@ -1,7 +1,9 @@
 # Syncable tables
 
-Read this before adding a table that offline clients pull. It is documentation only; nothing in
-the generated code depends on it, and a backend with no offline clients can ignore it.
+Read this before adding a table that offline clients pull. The generated `items` table follows
+it: migration `0001_create_items.sql` has the columns, key and index, the postgres adapter takes
+each revision from `next_revision` in the write's transaction, and `GET /sync/items` serves pulls
+through `open_pull_window`. Copy that code for a new syncable table.
 
 A client pulls incrementally: it remembers the highest revision it has seen and asks for
 everything above it. That works only if every syncable row carries a revision from a counter that

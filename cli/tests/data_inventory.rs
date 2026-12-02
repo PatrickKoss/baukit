@@ -323,7 +323,7 @@ fn inventory_init_lists_every_column_unclassified_and_never_overwrites() -> anyh
     inventory::init(&root)?;
     let written = fs::read_to_string(root.join("data-inventory.toml"))?;
     assert!(written.contains(
-        "# [tables.items.columns]\n# created_at = { category = \"\", personal = true }\n# id ="
+        "# [tables.items.columns]\n# created_at = { category = \"\", personal = true }\n# deleted_at = { category = \"\", personal = true }\n# id ="
     ));
     let problems = messages(&root)?;
     assert!(problems.contains(

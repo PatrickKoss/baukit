@@ -68,6 +68,8 @@ Store and return the items a user saves.
 |---|---|---|---|
 | `items.name` | user content | Art. 6(1)(b) GDPR | until the user deletes the item or the account |
 | `items.owner_id` | user id | Art. 6(1)(b) GDPR | until the user deletes the item or the account |
+| `sync_purge_horizons.owner_id` | user id | Art. 6(1)(b) GDPR | deleted with the owner's sync_revisions row |
+| `sync_revisions.owner_id` | user id | Art. 6(1)(b) GDPR | for the life of the deployment; the row holds a counter and no user content |
 
 ## Recipients and transfers
 
@@ -89,4 +91,6 @@ Store and return the items a user saves.
 | `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /items` |
 | `job_outbox` | exempt: erasure jobs carry the subject until they finish; the erasure worker deletes its job row on completion | exempt: transient processing state, not stored user data |
 | `platform_entitlement_cache` | deleted by `forget_in_transaction` | exempt: the suite hub owns entitlement data and answers access requests for it |
+| `sync_purge_horizons` | exempt: erasure raises the horizon so devices holding old cursors must resync; it holds only a UUIDv5 of the subject | exempt: sync bookkeeping; the pull route reports it as horizonRevision |
+| `sync_revisions` | exempt: kept after erasure so a returning account never reuses a revision; it holds only a UUIDv5 of the subject and a counter | exempt: sync bookkeeping; the pull route returns the revisions with each change |
 | `user_identities` | deleted by `DELETE FROM user_identities WHERE subject = $1` | `GET /me` |

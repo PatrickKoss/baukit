@@ -8,14 +8,14 @@
 #
 # fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
 # FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
-# pg-restart, f05, refresh-cancel. REVERT puts a fixed design back into a copy of rust/ before the
+# pg-restart, f05, refresh-cancel, sync. REVERT puts a fixed design back into a copy of rust/ before the
 # build: joblease-attempt (F-05, JobLease_current.cfg) or bff-inline-refresh
 # (BffSessionFamily_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
 # accepted, 1 when collect rejects one, 2 on usage or setup errors.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel"
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync"
 REVERTS="joblease-attempt bff-inline-refresh"
 DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
@@ -23,6 +23,10 @@ REFRESH_CANCEL_REQUEST_TIMEOUT=3
 REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 # Longer than the request timeout, shorter than the 10 s IdP timeout.
 REFRESH_CANCEL_IDP_HOLD=6
+API_URL=http://localhost:8080
+KEYCLOAK_URL=http://localhost:8081
+# One row a page, so every pull of the sync scenario crosses page boundaries.
+SYNC_PAGE=1
 PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
@@ -245,6 +249,64 @@ scenario_f05() {
   compose stop trace-worker-1 trace-worker-2 >/dev/null
 }
 
+# A client_credentials token for the realm's backend client; its service account is the owner.
+sync_token() {
+  curl -fsS -d grant_type=client_credentials -d "client_id=$APP-backend" -d client_secret=local-backend-secret \
+    "$KEYCLOAK_URL/realms/$APP/protocol/openid-connect/token" | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
+}
+
+sync_call() {
+  curl -fsS -X "$1" -H "authorization: Bearer $SYNC_TOKEN" -H 'content-type: application/json' \
+    ${3:+--data "$3"} "$API_URL$2"
+}
+
+sync_write() { sync_call "$1" "$2" "${3:-}" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }
+
+# Pulls one page for a device and stores its cursor in $OUT/<device>.cursor as
+# "revision id horizon"; prints the page's `more`.
+sync_pull() {
+  local cursor=$OUT/$1.cursor revision=0 id='' horizon='' query
+  [ ! -s "$cursor" ] || read -r revision id horizon <"$cursor"
+  query="afterRevision=$revision&limit=$SYNC_PAGE${id:+&afterId=$id}${horizon:+&horizonRevision=$horizon}"
+  sync_call GET "/sync/items?$query" | python3 -c '
+import json, sys
+page = json.load(sys.stdin)
+with open(sys.argv[1], "w") as out:
+    out.write("%s %s %s\n" % (page["nextRevision"], page["nextId"], page.get("horizonRevision") or ""))
+with open(sys.argv[2], "a") as log:
+    for change in page["changes"]:
+        log.write("%s %s %s\n" % (change["id"], change["revision"], change["deleted"]))
+print(str(page["more"]).lower())' "$cursor" "$OUT/$1.changes"
+}
+
+sync_catch_up() {
+  for _ in $(seq 1 50); do [ "$(sync_pull "$1")" = false ] && return 0; done
+  echo "device $1 did not catch up" >&2
+  return 1
+}
+
+# Two devices of one owner pull page by page while the owner creates, renames and deletes items.
+# Requests run one at a time: SyncPull orders trace lines as the API writes them, and a write's
+# line follows its commit, so concurrent requests could log out of order.
+scenario_sync() {
+  local first second third
+  rm -f "$OUT"/phone.* "$OUT"/laptop.*
+  SYNC_TOKEN=$(sync_token)
+  first=$(sync_write POST /items '{"name":"first"}')
+  second=$(sync_write POST /items '{"name":"second"}')
+  sync_pull phone >/dev/null
+  third=$(sync_write POST /items '{"name":"third"}')
+  sync_pull laptop >/dev/null
+  sync_write PUT "/items/$first" '{"name":"first renamed"}' >/dev/null
+  sync_call DELETE "/items/$second" >/dev/null
+  sync_pull phone >/dev/null
+  sync_call DELETE "/items/$third" >/dev/null
+  sync_catch_up phone
+  sync_catch_up laptop
+  echo "phone applied $(wc -l <"$OUT/phone.changes") changes, laptop $(wc -l <"$OUT/laptop.changes")"
+  [ "$(cut -d' ' -f1 "$OUT/phone.cursor")" = "$(cut -d' ' -f1 "$OUT/laptop.cursor")" ]
+}
+
 collect() {
   compose run --rm trace-export >/dev/null
   (cd "$REPO" && "$BAUKIT_BIN" models trace --collect "$TRACES" --models models) >"$OUT/collect.log" 2>&1
@@ -273,6 +335,7 @@ case $SCENARIO in
   worker-kill) scenario_worker_kill || scenario_status=$? ;;
   pg-restart) scenario_pg_restart || scenario_status=$? ;;
   f05) scenario_f05 || scenario_status=$? ;;
+  sync) scenario_sync || scenario_status=$? ;;
 esac
 echo "scenario_exit=$scenario_status"
 collect_status=0

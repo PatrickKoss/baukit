@@ -6,6 +6,8 @@ use baukit_test::FakeIdentityAccountDeleter;
 use {{ context.app_crate }}_api::ApiPorts;
 {% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_domain::ItemPull;
+use {{ context.app_crate }}_domain::ItemPullPage;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
@@ -49,6 +51,14 @@ impl ItemRepository for FailingItemRepository {
     }
 
     async fn delete(&self, _owner_id: &str, _id: Uuid) -> Result<bool, RepositoryError> {
+        Err(outage())
+    }
+
+    async fn pull(
+        &self,
+        _owner_id: &str,
+        _pull: ItemPull,
+    ) -> Result<ItemPullPage, RepositoryError> {
         Err(outage())
     }
 
