@@ -4,7 +4,8 @@ use std::sync::{
 };
 
 use baukit_trace::{
-    SelectedTraceSink, TraceRecord, TraceSink as _, tracestate_clock, tracestate_with_clock,
+    SelectedTraceSink, TraceRecord, TraceSink as _, trace_event, tracestate_clock,
+    tracestate_with_clock,
 };
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction, postgres::PgRow};
@@ -318,19 +319,31 @@ impl Tracer {
             return Ok(());
         };
         let worker = lease.worker_id.as_str();
+        let job = lease.job_id.to_string();
+        let Some(row) = row else {
+            let seq = unlocked_seq(conn).await?;
+            match retry {
+                Some(retry) => {
+                    trace_event!(sink, seq: seq, model: MODEL, node: worker, event: event,
+                        args: { attempt: lease.attempt, job: job, owned: false, retry: retry, worker: worker },
+                        state: {});
+                }
+                None => {
+                    trace_event!(sink, seq: seq, model: MODEL, node: worker, event: event,
+                        args: { attempt: lease.attempt, job: job, owned: false, worker: worker },
+                        state: {});
+                }
+            }
+            return Ok(());
+        };
         let mut record = TraceRecord::new(MODEL, worker, event)
             .arg("attempt", lease.attempt)
-            .arg("job", lease.job_id.to_string())
-            .arg("owned", row.is_some())
+            .arg("job", job)
+            .arg("owned", true)
             .arg("worker", worker);
         if let Some(retry) = retry {
             record = record.arg("retry", retry);
         }
-        let Some(row) = row else {
-            let seq = unlocked_seq(conn).await?;
-            sink.emit_with_seq(record, seq).await;
-            return Ok(());
-        };
         let state = LeaseState::of(row)?;
         self.record(conn, &state.owned(record), state.seq).await
     }
