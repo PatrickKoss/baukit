@@ -42,6 +42,7 @@ categories = ["web-programming", "development-tools"]
 aws-lc-rs = "1.18.1"
 axum = "0.8.9"
 base64 = "0.23.1"
+baukit-audit = { version = "=0.36.0", path = "crates/baukit-audit", default-features = false }
 baukit-auth = { version = "=0.36.0", path = "crates/baukit-auth" }
 baukit-config = { version = "=0.36.0", path = "crates/baukit-config" }
 baukit-core = { version = "=0.36.0", path = "crates/baukit-core" }

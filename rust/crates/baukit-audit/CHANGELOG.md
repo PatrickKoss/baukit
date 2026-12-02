@@ -9,3 +9,10 @@ All notable changes to `baukit-audit` are documented here.
   `UPDATE`, `DELETE` and `TRUNCATE`, retention per data class behind an anchor, pseudonymous subjects
   for erasure, chain verification with `audit_chain_verifications_total` and
   `audit_chain_broken_tenants`, and the recurring `audit.maintenance` job.
+- The `AuditEvents` port records an `AuditAction` (login, role change, API token create and revoke,
+  export, erasure, config change) with `NoAuditEvents` as the no-op. `TransactionalAuditEvents`
+  adds `record_in`, which appends inside the caller's PostgreSQL transaction.
+  `PostgresAuditEvents` implements both: it turns account ids into pseudonyms, and an erasure entry
+  forgets the pseudonym in the same transaction. Features: `postgres` (store and adapter),
+  `maintenance` (verification and the job), `test-support` (`RecordingAuditEvents`). Default is
+  `postgres` and `maintenance`.

@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+type Source = Box<dyn std::error::Error + Send + Sync>;
+
 #[derive(Debug, Error)]
 pub enum AuditError {
     #[error("invalid audit input: {0}")]
@@ -7,5 +9,12 @@ pub enum AuditError {
     #[error("stored audit data is unreadable: {0}")]
     Corrupt(&'static str),
     #[error("audit store failed")]
-    Store(#[from] sqlx::Error),
+    Store(#[source] Source),
+}
+
+#[cfg(feature = "postgres")]
+impl From<sqlx::Error> for AuditError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(Box::new(error))
+    }
 }

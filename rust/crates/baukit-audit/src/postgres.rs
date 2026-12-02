@@ -7,6 +7,7 @@ use crate::{
     AuditError, AuditEvent, AuditLog, ChainHead, DataClass, EVENT_VERSION, RetentionOutcome,
     RetentionPolicy, StoredEntry, SubjectRef, TenantId,
     canonical::{EntryHeader, GENESIS, Hash, chain_hash, payload_digest},
+    postgres_events::{forget_in, pseudonym_in},
 };
 
 /// [`AuditLog`] on the `baukit_audit_*` tables.
@@ -169,23 +170,8 @@ impl AuditLog for PostgresAuditLog {
         tenant: &TenantId,
         external_id: &str,
     ) -> Result<SubjectRef, AuditError> {
-        sqlx::query(
-            "INSERT INTO baukit_audit_subjects (tenant_id, subject, external_id) \
-             VALUES ($1, $2, $3) ON CONFLICT (tenant_id, external_id) DO NOTHING",
-        )
-        .bind(tenant.as_str())
-        .bind(Uuid::new_v4())
-        .bind(external_id)
-        .execute(&self.pool)
-        .await?;
-        let subject: Uuid = sqlx::query_scalar(
-            "SELECT subject FROM baukit_audit_subjects WHERE tenant_id = $1 AND external_id = $2",
-        )
-        .bind(tenant.as_str())
-        .bind(external_id)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(SubjectRef::from_uuid(subject))
+        let mut connection = self.pool.acquire().await?;
+        pseudonym_in(&mut connection, tenant, external_id).await
     }
 
     async fn forget_subject(
@@ -193,14 +179,8 @@ impl AuditLog for PostgresAuditLog {
         tenant: &TenantId,
         external_id: &str,
     ) -> Result<bool, AuditError> {
-        let result = sqlx::query(
-            "DELETE FROM baukit_audit_subjects WHERE tenant_id = $1 AND external_id = $2",
-        )
-        .bind(tenant.as_str())
-        .bind(external_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected() > 0)
+        let mut connection = self.pool.acquire().await?;
+        forget_in(&mut connection, tenant, external_id).await
     }
 
     async fn apply_retention(

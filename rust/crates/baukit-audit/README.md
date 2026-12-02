@@ -40,6 +40,26 @@ later calls. Entries store only the UUID. `AuditLog::forget_subject` deletes the
 calls it. The entries stay and the chain still verifies, but nothing in the log links them to the
 person any more. A later `pseudonym` call for the same account id returns a new UUID.
 
+## Emitting from other crates
+
+Crates that perform an audited action depend on the `AuditEvents` port, not on PostgreSQL. With
+default features off, `baukit-audit` pulls in only jiff, serde, sha2, thiserror and uuid, so
+baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a cycle. Each takes an
+`A: AuditEvents` type parameter that defaults to `NoAuditEvents` and a `with_audit_events` setter.
+
+| Action | Emitter | When |
+|---|---|---|
+| `login` | `BrowserSessionState` (baukit-auth) | after the exchange commits the session |
+| `api_token_created`, `api_token_revoked` | `ApiTokenService` (baukit-auth) | after the store write |
+| `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
+| `data_exported` | data-subject export worker | in the result transaction, once per subject |
+
+Crates that already hold a PostgreSQL transaction call `TransactionalAuditEvents::record_in` (the
+`postgres` feature), so the entry commits or rolls back with the action. `PostgresAuditEvents`
+implements both traits for one tenant. It resolves each account id to its pseudonym, and for
+`subject_erased` it appends first and then forgets the pseudonym in the same transaction.
+`RecordingAuditEvents` (the `test-support` feature) keeps actions in memory for tests.
+
 ## Canonical encoding
 
 All integers are big-endian. `lp(x)` is a `u32` byte length followed by the bytes.

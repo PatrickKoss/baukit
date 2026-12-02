@@ -299,6 +299,7 @@ name = "baukit-audit"
 version = "0.36.0"
 dependencies = [
  "baukit-jobs",
+ "baukit-runtime",
  "baukit-telemetry",
  "baukit-test",
  "jiff 1.0.0",
@@ -321,6 +322,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-core",
@@ -405,6 +407,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-erasure",
@@ -462,6 +465,7 @@ version = "0.36.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-egress",
