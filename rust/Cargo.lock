@@ -295,12 +295,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "baukit-audit"
+version = "0.36.0"
+dependencies = [
+ "baukit-jobs",
+ "baukit-runtime",
+ "baukit-telemetry",
+ "baukit-test",
+ "jiff 1.0.0",
+ "jiff-sqlx",
+ "metrics-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "testcontainers",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "baukit-auth"
 version = "0.36.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-core",
@@ -386,6 +408,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-erasure",
@@ -443,6 +466,7 @@ version = "0.36.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-egress",

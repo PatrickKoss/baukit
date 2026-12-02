@@ -22,6 +22,7 @@ keycloak = ["dep:baukit-egress", "dep:url"]
 [dependencies]
 metrics.workspace = true
 axum.workspace = true
+baukit-audit = { workspace = true, features = ["postgres"] }
 baukit-config.workspace = true
 baukit-egress = { workspace = true, optional = true }
 baukit-http.workspace = true
@@ -39,6 +40,7 @@ url = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "maintenance", "test-support"] }
 metrics-util.workspace = true
 baukit-auth = { path = "../baukit-auth" }
 baukit-runtime = { path = "../baukit-runtime" }

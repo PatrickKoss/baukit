@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/baukit-audit",
   "crates/baukit-auth",
   "crates/baukit-core",
   "crates/baukit-credential-vault",
@@ -41,6 +42,7 @@ categories = ["web-programming", "development-tools"]
 aws-lc-rs = "1.18.1"
 axum = "0.8.9"
 base64 = "0.23.1"
+baukit-audit = { version = "=0.36.0", path = "crates/baukit-audit", default-features = false }
 baukit-auth = { version = "=0.36.0", path = "crates/baukit-auth" }
 baukit-config = { version = "=0.36.0", path = "crates/baukit-config" }
 baukit-core = { version = "=0.36.0", path = "crates/baukit-core" }
@@ -82,6 +84,7 @@ rmcp = { version = "3.12.0", default-features = false, features = ["server", "tr
 serde = { version = "1.0.229", features = ["derive"] }
 serde_html_form = "0.4.1"
 serde_json = "1.0.151"
+sha2 = "0.11.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "json", "uuid"] }
 subtle = "2.6.1"
 tempfile = "3.27.0"

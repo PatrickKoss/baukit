@@ -6,6 +6,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use baukit_audit::{AuditAction, AuditError, NoAuditEvents, TransactionalAuditEvents};
 use baukit_config::Secret;
 use baukit_http::{ApiError, IdempotencyKeyRule};
 use baukit_jobs::{NewJob, PostgresJobStore};
@@ -104,6 +105,9 @@ pub enum ErasureError {
     /// Invalid stored response.
     #[error("invalid erasure receipt")]
     Receipt(#[from] serde_json::Error),
+    /// Recording the audit entry failed; the erasure rolled back.
+    #[error("erasure audit entry failed")]
+    Audit(#[from] AuditError),
 }
 impl ErasureError {
     fn class(&self) -> &'static str {
@@ -116,6 +120,7 @@ impl ErasureError {
             Self::Database(_) => "database",
             Self::Jobs(_) => "job_store",
             Self::Receipt(_) => "receipt",
+            Self::Audit(_) => "audit",
         }
     }
 }
@@ -491,10 +496,29 @@ pub enum IdentityRetention<D> {
     Retain,
 }
 /// Coordinates product erasure and the chosen identity retention mode.
+///
+/// `A` records a `subject_erased` audit entry in the erasure transaction; see
+/// [`Self::with_audit_events`].
 #[derive(Clone)]
-pub struct ErasureService<D> {
+pub struct ErasureService<D, A = NoAuditEvents> {
     store: PostgresErasureStore,
     identity_retention: IdentityRetention<D>,
+    audit: A,
+}
+impl<D, A> ErasureService<D, A> {
+    /// Records every erasure through `audit`, in the same transaction as the erasure.
+    #[must_use]
+    pub fn with_audit_events<B: TransactionalAuditEvents>(self, audit: B) -> ErasureService<D, B> {
+        ErasureService {
+            store: self.store,
+            identity_retention: self.identity_retention,
+            audit,
+        }
+    }
+    /// The audit sink erasures record through.
+    pub const fn audit_events(&self) -> &A {
+        &self.audit
+    }
 }
 impl<D: IdentityAccountDeleter> ErasureService<D> {
     /// Builds a service with an explicit identity retention mode.
@@ -521,8 +545,11 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
         Ok(Self {
             store,
             identity_retention,
+            audit: NoAuditEvents,
         })
     }
+}
+impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A> {
     /// Receipt and fence store for status handlers and subject resolution.
     pub fn store(&self) -> &PostgresErasureStore {
         &self.store
@@ -585,6 +612,8 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
             .execute(&mut **transaction).await?;
         sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, now()) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = now()")
             .bind(subject_hash).execute(&mut **transaction).await?;
+        self.record_erased(transaction, subject, outcome.operation_id, false)
+            .await?;
         if let IdentityRetention::Delete {
             provider_id,
             max_attempts,
@@ -685,6 +714,8 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
             .bind(subject_hash)
             .execute(&mut *transaction)
             .await?;
+            self.record_erased(&mut transaction, subject, outcome.operation_id, true)
+                .await?;
             let IdentityRetention::Delete {
                 deleter,
                 provider_id,
@@ -728,6 +759,23 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
             }
         };
         async move { record_result(Step::ProductErase, erased.await) }.instrument(span)
+    }
+    async fn record_erased(
+        &self,
+        connection: &mut PgConnection,
+        subject: &str,
+        operation_id: Uuid,
+        by_subject: bool,
+    ) -> Result<(), ErasureError> {
+        let action = AuditAction::SubjectErased {
+            account: subject,
+            request_id: operation_id,
+            by_subject,
+        };
+        Ok(self
+            .audit
+            .record_in(connection, action, Timestamp::now())
+            .await?)
     }
     async fn inline(
         &self,

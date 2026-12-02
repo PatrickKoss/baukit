@@ -1,0 +1,128 @@
+use std::fmt;
+
+use jiff::Timestamp;
+use uuid::Uuid;
+
+use crate::{AuditError, Code, LoginMethod, Outcome, RoleChange};
+
+/// An action to record, named by account ids. The adapter swaps each account id for its
+/// pseudonym before anything reaches the chain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AuditAction<'a> {
+    Login {
+        account: &'a str,
+        method: LoginMethod,
+        outcome: Outcome,
+    },
+    /// A role change on `account`. `actor` is `None` for the system.
+    RoleChanged {
+        actor: Option<&'a str>,
+        account: &'a str,
+        role: &'a Code,
+        change: RoleChange,
+    },
+    ApiTokenCreated {
+        account: &'a str,
+        token_id: Uuid,
+    },
+    ApiTokenRevoked {
+        account: &'a str,
+        token_id: Uuid,
+    },
+    /// An export of `account`'s data, run by the system.
+    DataExported {
+        account: &'a str,
+        request_id: Uuid,
+    },
+    /// An erasure of `account`. `by_subject` is true when the account asked for it itself, and
+    /// false for an operator or the system. The adapter forgets the pseudonym afterwards.
+    SubjectErased {
+        account: &'a str,
+        request_id: Uuid,
+        by_subject: bool,
+    },
+    /// A configuration change. `actor` is `None` for the system.
+    ConfigChanged {
+        actor: Option<&'a str>,
+        key: &'a Code,
+    },
+}
+
+impl AuditAction<'_> {
+    /// The event type the action becomes.
+    #[must_use]
+    pub const fn event_type(&self) -> &'static str {
+        match self {
+            Self::Login { .. } => "login",
+            Self::RoleChanged { .. } => "role_changed",
+            Self::ApiTokenCreated { .. } => "api_token_created",
+            Self::ApiTokenRevoked { .. } => "api_token_revoked",
+            Self::DataExported { .. } => "data_exported",
+            Self::SubjectErased { .. } => "subject_erased",
+            Self::ConfigChanged { .. } => "config_changed",
+        }
+    }
+}
+
+impl fmt::Debug for AuditAction<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AuditAction")
+            .field("event_type", &self.event_type())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The port services call when an audited action happens. Adapters map account ids to
+/// pseudonyms and append to the tenant's chain.
+pub trait AuditEvents: Send + Sync {
+    fn record(
+        &self,
+        action: AuditAction<'_>,
+        at: Timestamp,
+    ) -> impl Future<Output = Result<(), AuditError>> + Send;
+}
+
+/// Records nothing. The default for services built without an audit log.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoAuditEvents;
+
+impl AuditEvents for NoAuditEvents {
+    async fn record(&self, _action: AuditAction<'_>, _at: Timestamp) -> Result<(), AuditError> {
+        Ok(())
+    }
+}
+
+#[cfg(feature = "postgres")]
+mod transactional {
+    use jiff::Timestamp;
+    use sqlx::PgConnection;
+
+    use super::{AuditAction, AuditEvents, NoAuditEvents};
+    use crate::AuditError;
+
+    /// [`AuditEvents`] for services that already hold a PostgreSQL transaction: the entry
+    /// commits or rolls back with the change it records.
+    pub trait TransactionalAuditEvents: AuditEvents {
+        fn record_in(
+            &self,
+            connection: &mut PgConnection,
+            action: AuditAction<'_>,
+            at: Timestamp,
+        ) -> impl Future<Output = Result<(), AuditError>> + Send;
+    }
+
+    impl TransactionalAuditEvents for NoAuditEvents {
+        async fn record_in(
+            &self,
+            _connection: &mut PgConnection,
+            _action: AuditAction<'_>,
+            _at: Timestamp,
+        ) -> Result<(), AuditError> {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(feature = "postgres")]
+pub use transactional::TransactionalAuditEvents;

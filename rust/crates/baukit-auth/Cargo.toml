@@ -29,6 +29,7 @@ browser-session = [
 ]
 
 [dependencies]
+baukit-audit.workspace = true
 baukit-telemetry.workspace = true
 axum.workspace = true
 base64.workspace = true
@@ -55,6 +56,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+baukit-audit = { path = "../baukit-audit", default-features = false, features = ["test-support"] }
 baukit-trace = { path = "../baukit-trace" }
 proptest = "1.12.0"
 baukit-auth = { path = ".", features = ["browser-session"] }

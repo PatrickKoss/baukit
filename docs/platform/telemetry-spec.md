@@ -236,6 +236,17 @@ allowlist like other product metrics. Alert on `time() - <prefix>_loop_last_succ
 exceeding a few intervals. A failed iteration logs `background loop iteration failed` at
 `warn` with `loop_name`, and its error text at `debug`.
 
+### 2.18 Audit log (owned by `baukit-audit`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `audit_chain_verifications_total` | counter | `outcome` (`intact`, `broken`, `error`) |
+| `audit_chain_broken_tenants` | gauge | none |
+
+`ChainVerification::verify_all` adds one sample per tenant and then sets the gauge to the number of
+broken chains. A break logs `audit chain broken` at `error` with the reason and the first failing
+`seq`; the tenant id goes to `debug`. Tenant ids are never labels.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

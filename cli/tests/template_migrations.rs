@@ -124,3 +124,18 @@ fn auth_template_copies_every_browser_session_migration() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn auth_template_audit_migration_matches_the_crate_sql() -> Result<()> {
+    let copy = fs::read_to_string(repository_path(
+        "../templates/backend/__auth__/backend/migrations/0018_baukit_audit.sql",
+    ))?;
+    let original = fs::read_to_string(repository_path(
+        "../rust/crates/baukit-audit/migrations/0001_baukit_audit.sql",
+    ))?;
+    ensure!(
+        copy == original,
+        "0018_baukit_audit.sql drifted from baukit-audit"
+    );
+    Ok(())
+}

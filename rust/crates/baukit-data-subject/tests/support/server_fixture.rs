@@ -18,6 +18,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+use baukit_audit::RecordingAuditEvents;
 use baukit_auth::{
     ApiTokenVerifier, AuthState, NewApiToken, OidcConfig, OidcVerifier, Principal,
     PrincipalClaimMapping, establish_principal,
@@ -191,13 +192,16 @@ impl DataSubjectExportProduct for Product {
 }
 
 pub type Deleter = Arc<FakeIdentityAccountDeleter>;
-pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X>;
+pub type Audit = RecordingAuditEvents;
+pub type FixtureErasure = ErasureService<Deleter, Audit>;
+pub type FixtureConfig<X> = DataSubjectConfig<Deleter, X, Audit>;
 
 pub struct Fixture<X = NoExport> {
     pub _container: PostgresTestContainer,
     pub pool: PgPool,
-    pub store: PostgresDataSubjectStore<Deleter, X>,
-    pub erasure: ErasureService<Deleter>,
+    pub store: PostgresDataSubjectStore<Deleter, X, Audit>,
+    pub erasure: FixtureErasure,
+    pub audit: Audit,
     pub product: Arc<Product>,
     pub router: Router,
     pub issuer: MockOidcServer,
@@ -246,7 +250,9 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         )?;
         let deleter = Arc::new(FakeIdentityAccountDeleter::default());
         let retention = identity_retention(delete_identity, &deleter);
-        let erasure = ErasureService::new(erasure_store, retention)?;
+        let audit = Audit::new();
+        let erasure =
+            ErasureService::new(erasure_store, retention)?.with_audit_events(audit.clone());
         let product = Arc::new(Product::default());
         let config = DataSubjectConfig::new(
             Service {
@@ -276,6 +282,7 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
             pool,
             store,
             erasure,
+            audit,
             product,
             router,
             issuer,
@@ -616,9 +623,9 @@ fn identity_retention(
 
 async fn fixture_router(
     issuer: &MockOidcServer,
-    store: &PostgresDataSubjectStore<Deleter, impl DataSubjectExportProduct>,
+    store: &PostgresDataSubjectStore<Deleter, impl DataSubjectExportProduct, Audit>,
     product: &Arc<Product>,
-    erasure: &ErasureService<Deleter>,
+    erasure: &FixtureErasure,
 ) -> Result<(Router, String), Box<dyn Error>> {
     let verifier = OidcVerifier::from_jwks_uri(
         OidcConfig::new(issuer.issuer(), "fixture")?
@@ -646,7 +653,7 @@ async fn fixture_router(
 }
 
 async fn session(
-    State(erasure): State<ErasureService<Deleter>>,
+    State(erasure): State<FixtureErasure>,
     axum::Extension(principal): axum::Extension<Principal>,
 ) -> impl IntoResponse {
     match reject_fenced_subject(

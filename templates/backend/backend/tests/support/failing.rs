@@ -19,6 +19,7 @@ impl ApiPorts for FailingPorts {
 {% if context.auth_enabled %}    type Users = FailingUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
+    type AuditEvents = baukit_audit::NoAuditEvents;
 {% endif %}}
 
 fn outage() -> RepositoryError {

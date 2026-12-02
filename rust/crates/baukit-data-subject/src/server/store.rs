@@ -2,6 +2,7 @@ use jiff_sqlx::ToSqlx;
 use std::sync::Arc;
 
 use aws_lc_rs::hmac;
+use baukit_audit::NoAuditEvents;
 use baukit_jobs::{NewJob, PostgresJobStore};
 use jiff::Timestamp;
 use serde_json::Value;
@@ -23,12 +24,12 @@ use crate::{
 /// PostgreSQL operation storage. Products apply the published migration first.
 ///
 /// `D` and `X` are the deleter and export product of its [`DataSubjectConfig`].
-pub struct PostgresDataSubjectStore<D, X = NoExport> {
+pub struct PostgresDataSubjectStore<D, X = NoExport, A = NoAuditEvents> {
     pub(super) pool: PgPool,
-    pub(super) config: SharedConfig<D, X>,
+    pub(super) config: SharedConfig<D, X, A>,
 }
 
-impl<D, X> Clone for PostgresDataSubjectStore<D, X> {
+impl<D, X, A> Clone for PostgresDataSubjectStore<D, X, A> {
     fn clone(&self) -> Self {
         Self {
             pool: self.pool.clone(),
@@ -37,14 +38,14 @@ impl<D, X> Clone for PostgresDataSubjectStore<D, X> {
     }
 }
 
-impl<D, X> PostgresDataSubjectStore<D, X> {
+impl<D, X, A> PostgresDataSubjectStore<D, X, A> {
     /// Validates all configuration before accepting work.
     /// The erasure service must use the same PostgreSQL database as this pool.
     ///
     /// # Errors
     ///
     /// [`DataSubjectError::Configuration`] when `config` fails validation.
-    pub fn new(pool: PgPool, config: DataSubjectConfig<D, X>) -> Result<Self, DataSubjectError> {
+    pub fn new(pool: PgPool, config: DataSubjectConfig<D, X, A>) -> Result<Self, DataSubjectError> {
         config.validate()?;
         super::metrics::describe();
         Ok(Self {

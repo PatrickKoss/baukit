@@ -15,4 +15,5 @@ impl ApiPorts for InMemoryPorts {
 {% if context.auth_enabled %}    type Users = InMemoryUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
+    type AuditEvents = baukit_audit::NoAuditEvents;
 {% endif %}}

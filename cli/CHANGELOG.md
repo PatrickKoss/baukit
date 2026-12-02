@@ -11,6 +11,7 @@
 - New `baukit check` rule `data-inventory` reads the migrations and fails on an unclassified or stale column, a migration statement it does not follow, a personal table without erasure or export coverage, an unlisted egress destination and a stale mobile privacy manifest.
 - New `baukit compliance inventory init` writes an unclassified `data-inventory.toml` from the migrations and never overwrites one.
 - The control catalog maps controls to ISO/IEC 27001:2022 Annex A and SOC 2. Control ids may use any upper-case prefix, so products can add `APP-01`.
+- Products with auth depend on the new `baukit-audit` crate and wire its PostgreSQL adapter into erasure and the browser session exchange. The auth template adds `0018_baukit_audit.sql`, and the worker runs the daily `audit.maintenance` job next to `retention.purge`. New platform products get `backend/migrations/0019_platform.sql`; existing products keep the path recorded in `baukit.toml`.
 
 ## [0.36.0] - 2026-12-01
 

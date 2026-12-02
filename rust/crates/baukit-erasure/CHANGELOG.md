@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `ErasureService<D, A = NoAuditEvents>` takes a `baukit_audit::TransactionalAuditEvents` through `with_audit_events`. `erase` and the operator fence record one `subject_erased` entry in the transaction that writes the receipt, so a rolled-back erasure records nothing. A failed audit write fails the erasure with the new `ErasureError::Audit`.
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.

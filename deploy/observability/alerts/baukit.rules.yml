@@ -283,6 +283,18 @@ groups:
           description: 'Queue {{ $labels.queue }} of {{ $labels.service }} gained failed jobs in the last 15 minutes. Their outbox rows, such as suite peer deliveries, are not retried.'
           runbook_url: RUNBOOK_BASE_URL/worker-jobs-failed
 
+      - alert: BaukitAuditChainBroken
+        expr: |
+          max by (product, service, environment, namespace) (
+            audit_chain_broken_tenants{service!=""}
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: An audit chain is broken
+          description: '{{ $value }} tenant audit chains in {{ $labels.service }} failed verification. Audit entries changed after they were written.'
+          runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+
   - name: baukit-egress-alerts
     rules:
       - alert: BaukitEgressErrorRatioHigh

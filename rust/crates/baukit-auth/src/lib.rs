@@ -94,11 +94,12 @@ mod startup;
 mod verifier;
 
 pub use api_token::{
-    ApiToken, ApiTokenError, ApiTokenFormat, ApiTokenFormatError, ApiTokenPolicyRejection,
-    ApiTokenPolicyRejectionError, ApiTokenRecord, ApiTokenService, ApiTokenStore,
-    ApiTokenStoreError, ApiTokenVerifier, DEFAULT_API_TOKEN_MARKER, GeneratedApiToken,
-    IssuedApiToken, MAX_API_TOKEN_GRANT_LENGTH, MAX_API_TOKEN_GRANTS, MAX_API_TOKEN_NAME_LENGTH,
-    NewApiToken, PreparedApiToken, StoredApiToken, hash_api_token,
+    ApiToken, ApiTokenAuditAccount, ApiTokenError, ApiTokenFormat, ApiTokenFormatError,
+    ApiTokenPolicyRejection, ApiTokenPolicyRejectionError, ApiTokenRecord, ApiTokenService,
+    ApiTokenStore, ApiTokenStoreError, ApiTokenVerifier, DEFAULT_API_TOKEN_MARKER,
+    GeneratedApiToken, IssuedApiToken, MAX_API_TOKEN_GRANT_LENGTH, MAX_API_TOKEN_GRANTS,
+    MAX_API_TOKEN_NAME_LENGTH, NewApiToken, OwnerIdIsSubject, PreparedApiToken, StoredApiToken,
+    hash_api_token,
 };
 pub use axum_integration::{AuthRejection, AuthState, HasAuthState, establish_principal};
 pub use baukit_openapi::{BEARER_AUTH_SCHEME, OpenApiMetadata};

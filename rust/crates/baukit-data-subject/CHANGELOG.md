@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `DataSubjectConfig`, `PostgresDataSubjectStore`, `DataSubjectHandler` and the router take a third type parameter `A` from the erasure service. A completed export records one `data_exported` entry per exported subject, in the transaction that stores the signed result. Set it with `ErasureService::with_audit_events` before building the config.
+
 ## [0.36.0] - 2026-12-01
 
 - Zero registration uses `increment(0)` and runs on every construction, with no process-wide guard. A test recorder installed after the first construction now sees the zero series too.

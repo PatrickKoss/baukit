@@ -11,6 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
+use baukit_audit::{NoAuditEvents, TransactionalAuditEvents};
 use baukit_auth::{AuthState, HasAuthState, Principal, ProviderVerifier};
 {% else %}use std::collections::BTreeMap;
 
@@ -49,13 +50,14 @@ pub trait ApiPorts: Send + Sync + 'static {
 {% if context.auth_enabled %}    type Users: UserRepository;
     type IdentityDeleter: IdentityAccountDeleter + Clone;
     type ProductErasure: ProductErasure;
+    type AuditEvents: TransactionalAuditEvents + Clone + 'static;
 {% endif %}}
 
 pub struct ApiState<P: ApiPorts> {
     pub items: ItemService<P::Items>,
 {% if context.auth_enabled %}    pub users: UserService<P::Users>,
     pub auth: AuthState<ProviderVerifier>,
-    pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure>,
+    pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
 {% endif %}}
 
 impl<P: ApiPorts> Clone for ApiState<P> {
@@ -69,12 +71,12 @@ impl<P: ApiPorts> Clone for ApiState<P> {
     }
 }
 
-{% if context.auth_enabled %}pub struct ErasureApi<D, E> {
-    pub service: ErasureService<D>,
+{% if context.auth_enabled %}pub struct ErasureApi<D, E, A = NoAuditEvents> {
+    pub service: ErasureService<D, A>,
     pub product: Arc<E>,
 }
 
-impl<D: Clone, E> Clone for ErasureApi<D, E> {
+impl<D: Clone, E, A: Clone> Clone for ErasureApi<D, E, A> {
     fn clone(&self) -> Self {
         Self {
             service: self.service.clone(),

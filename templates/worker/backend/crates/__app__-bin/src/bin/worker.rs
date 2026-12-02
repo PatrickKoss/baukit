@@ -133,14 +133,16 @@ fn init_telemetry(
 {% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
     handler.enqueue_initial(jiff::Timestamp::now()).await?;
     let recurring = handler.recurring();
-{% else %}    let handler = Arc::new(DemoJobHandler::new());
+{% if context.auth_enabled %}    let audit_recurring = handler.audit_recurring();
+{% endif %}{% else %}    let handler = Arc::new(DemoJobHandler::new());
 {% endif %}    let job_types = handler.job_types();
     let runner = WorkerRunner::new(
         Arc::new(job_store(pool, trace)),
         handler,
         config.product.worker.worker_config(),
     )?{% if context.platform or context.auth_enabled %}
-    .with_recurring(recurring)?{% endif %};
+    .with_recurring(recurring)?{% endif %}{% if context.auth_enabled %}
+    .with_recurring(audit_recurring)?{% endif %};
     Ok((runner, job_types))
 }
 
