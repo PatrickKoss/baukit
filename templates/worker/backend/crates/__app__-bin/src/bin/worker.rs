@@ -12,7 +12,8 @@ use sqlx::PgPool;
 use tokio::net::TcpListener;
 
 use {{ context.app_crate }}_bin::ProductConfig;
-use {{ context.app_crate }}_bin::config_loader;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::audit_events;
+{% endif %}use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::job_trace;
 use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::mount_requeue_route;
@@ -88,7 +89,8 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
         operations,
         telemetry.log_level().clone(),
         config.ops.admin_token.as_ref(),
-    )?;
+{% if context.auth_enabled %}        audit_events(pool.clone())?,
+{% endif %}    )?;
     let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
     tracing::info!(

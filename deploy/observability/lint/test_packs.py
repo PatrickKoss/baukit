@@ -299,10 +299,10 @@ class TraceLinkTests(unittest.TestCase):
             with self.subTest(chart=chart.name):
                 result = self.render(chart, *TRACE_LINK_VALUES)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("grafana_datasource: \"1\"", result.stdout)
+                self.assertIn('grafana_datasource: "1"', result.stdout)
                 self.assertIn("type: loki", result.stdout)
                 self.assertIn('url: "http://loki.test"', result.stdout)
-                self.assertIn("datasourceUid: \"tempo\"", result.stdout)
+                self.assertIn('datasourceUid: "tempo"', result.stdout)
                 self.assertIn("url: '${__value.raw}'", result.stdout)
 
     def test_the_matcher_finds_the_trace_id_of_a_baukit_json_line(self) -> None:

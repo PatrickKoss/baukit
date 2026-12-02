@@ -11,8 +11,11 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
+use baukit_audit::{AuditAction, AuditError, AuditEvents, RecordedAction, RecordingAuditEvents};
 use baukit_config::Secret;
-use baukit_ops::log_level::{LOG_LEVEL_PATH, MAX_BODY_BYTES, log_level_router};
+use baukit_ops::log_level::{
+    ADMIN_PRINCIPAL, LOG_LEVEL_PATH, MAX_BODY_BYTES, audited_log_level_router, log_level_router,
+};
 use baukit_telemetry::LogLevelControl;
 use tower::ServiceExt as _;
 use tracing::{
@@ -65,7 +68,26 @@ struct Harness {
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+#[derive(Clone)]
+struct FailingAuditEvents;
+
+impl AuditEvents for FailingAuditEvents {
+    async fn record(
+        &self,
+        _action: AuditAction<'_>,
+        _at: jiff::Timestamp,
+    ) -> Result<(), AuditError> {
+        Err(AuditError::Store(Box::new(io::Error::other(
+            "audit store is down",
+        ))))
+    }
+}
+
 fn harness() -> TestResult<Harness> {
+    harness_with(|control| log_level_router(control, Secret::new(TOKEN.to_owned())))
+}
+
+fn harness_with(router: impl FnOnce(LogLevelControl) -> Router) -> TestResult<Harness> {
     static SECOND_DISPATCHER: OnceLock<Dispatch> = OnceLock::new();
     SECOND_DISPATCHER.get_or_init(|| Dispatch::new(NoSubscriber::default()));
     let (filter, control) = LogLevelControl::reloadable(BASE_FILTER)?;
@@ -77,7 +99,7 @@ fn harness() -> TestResult<Harness> {
     );
     let guard = tracing::dispatcher::set_default(&Dispatch::new(subscriber));
     Ok(Harness {
-        router: log_level_router(control, Secret::new(TOKEN.to_owned())),
+        router: router(control),
         logs,
         _guard: guard,
     })
@@ -239,6 +261,63 @@ async fn the_default_ttl_applies_when_none_is_given() -> TestResult {
     assert!(harness.emit_debug_lines().contains("orders debug line"));
     let_the_revert_run(Duration::from_secs(1)).await;
     harness.logs.take();
+    assert_eq!(harness.emit_debug_lines(), "");
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_accepted_change_records_one_config_changed_event() -> TestResult {
+    let audit = RecordingAuditEvents::new();
+    let harness = harness_with(|control| {
+        audited_log_level_router(control, Secret::new(TOKEN.to_owned()), audit.clone())
+    })?;
+
+    let (status, body) = harness.raise("orders=debug", 60).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        audit.actions(),
+        vec![RecordedAction {
+            event_type: "config_changed",
+            accounts: vec![ADMIN_PRINCIPAL.to_owned()],
+        }]
+    );
+    assert!(harness.emit_debug_lines().contains("orders debug line"));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn refused_requests_record_nothing() -> TestResult {
+    let audit = RecordingAuditEvents::new();
+    let harness = harness_with(|control| {
+        audited_log_level_router(control, Secret::new(TOKEN.to_owned()), audit.clone())
+    })?;
+
+    assert_eq!(
+        harness.raise("orders=loud", 60).await?.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _) = harness
+        .put(
+            Some("Bearer wrong-token"),
+            r#"{"filter":"orders=debug"}"#.to_owned(),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(audit.actions(), Vec::new());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_audit_log_answers_503_and_keeps_the_filter() -> TestResult {
+    let harness = harness_with(|control| {
+        audited_log_level_router(control, Secret::new(TOKEN.to_owned()), FailingAuditEvents)
+    })?;
+
+    let (status, body) = harness.raise("orders=debug", 60).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("audit_unavailable"), "{body}");
+    let logs = harness.logs.take();
+    assert!(!logs.contains("log level raised"), "{logs}");
     assert_eq!(harness.emit_debug_lines(), "");
     Ok(())
 }
