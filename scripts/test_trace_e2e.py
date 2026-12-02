@@ -197,5 +197,49 @@ class TraceE2eUsageTest(unittest.TestCase):
         self.assertIn("unknown scenario meteor", output)
 
 
+class TraceE2ePlatformTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tools = FakeTools(self)
+        self.parent = self.tools.root / "fixtures"
+
+    def test_platform_fixture_adds_platform_and_skips_the_web_install(self) -> None:
+        code, output = run("platform-fixture", str(self.parent), "tvp", env=self.tools.env())
+        self.assertEqual(code, 0, output)
+        calls = self.tools.calls()
+        self.assertEqual(len(calls), 3, calls)
+        self.assertIn("clean -p baukit-cli", calls[0])
+        self.assertTrue(calls[1].startswith("cargo wrapper= build"), calls)
+        self.assertEqual(
+            calls[2],
+            f"baukit new tvp --backend --platform --worker --web --auth oidc --dir {self.parent} "
+            f"--baukit-path {ROOT / 'rust'}",
+        )
+
+    def test_platform_fixture_stops_when_the_clean_fails(self) -> None:
+        env = self.tools.env(FAKE_CLEAN_FAILS="1")
+        code, output = run("platform-fixture", str(self.parent), "tvp", env=env)
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(len(self.tools.calls()), 1)
+
+    def override(self, scenario: str) -> str:
+        fixture = self.tools.root / "tvp-app"
+        fixture.mkdir(exist_ok=True)
+        out = self.tools.root / f"out-{scenario}"
+        env = self.tools.env(TRACE_E2E_PROJECT="tvp-e2e")
+        code, output = run("run", str(fixture), str(out), scenario, env=env)
+        self.assertEqual(code, 2, output)
+        return (out / "compose.override.yaml").read_text()
+
+    def test_suite_peer_leaves_puts_only_the_api_in_hub_mode(self) -> None:
+        override = self.override("suite-peer-leaves")
+        api = override.split("  trace-api:")[1].split("  trace-worker-1:")[0]
+        self.assertIn("TVP_APP__PLATFORM__RECEIVER_SECRET:", api)
+        self.assertIn('TVP_APP__PLATFORM_HUB__ALLOW_LOCAL_HTTP: "true"', api)
+        self.assertEqual(override.count("RECEIVER_SECRET"), 1)
+
+    def test_other_scenarios_keep_the_api_standalone(self) -> None:
+        self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
+
+
 if __name__ == "__main__":
     unittest.main()

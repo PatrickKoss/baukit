@@ -3,19 +3,21 @@
 # traces with `baukit models trace --collect`. See docs/guide/jobs.md.
 #
 #   scripts/trace-e2e.sh fixture PARENT NAME
+#   scripts/trace-e2e.sh platform-fixture PARENT NAME
 #   scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]
 #   scripts/trace-e2e.sh revert NAME RUST_DIR
 #
 # fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
+# platform-fixture does the same with --platform added; only suite-peer-leaves runs against it.
 # FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
-# pg-restart, f05, refresh-cancel, sync. REVERT puts a fixed design back into a copy of rust/ before the
-# build: joblease-attempt (F-05, JobLease_current.cfg) or bff-inline-refresh
+# pg-restart, f05, refresh-cancel, sync, suite-peer-leaves. REVERT puts a fixed design back into a
+# copy of rust/ before the build: joblease-attempt (F-05, JobLease_current.cfg) or bff-inline-refresh
 # (BffSessionFamily_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
 # accepted, 1 when collect rejects one, 2 on usage or setup errors.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync"
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync suite-peer-leaves"
 REVERTS="joblease-attempt bff-inline-refresh"
 DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
@@ -31,7 +33,7 @@ PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
 usage() {
-  sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -89,6 +91,22 @@ generate_fixture() {
   corepack pnpm --dir "$parent/$name/web" exec playwright install chromium
 }
 
+# The platform flavor of the generated-fixture gate. The web client is generated but not installed:
+# suite-peer-leaves drives only the backend.
+generate_platform_fixture() {
+  local parent=$1 name=$2
+  build_cli
+  mkdir -p "$parent"
+  rm -rf "${parent:?}/${name:?}"
+  "$CLI_TARGET/debug/baukit" new "$name" --backend --platform --worker --web --auth oidc --dir "$parent" \
+    --baukit-path "$REPO/rust"
+}
+
+if [ "${1:-}" = platform-fixture ]; then
+  [ $# -eq 3 ] || usage
+  generate_platform_fixture "$2" "$3"
+  exit 0
+fi
 if [ "${1:-}" = fixture ]; then
   [ $# -eq 3 ] || usage
   generate_fixture "$2" "$3"
@@ -162,6 +180,7 @@ prepare() {
         "$service" "$REPO"
       printf '        CARGO_TARGET_CACHE_PREFIX: %s\n' "$cache_prefix"
       [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_api
+      [ "$service" != trace-api ] || [ "$SCENARIO" != suite-peer-leaves ] || suite_peer_leaves_api
     done
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
   } >"$OVERRIDE"
@@ -321,6 +340,64 @@ scenario_sync() {
   echo "phone applied $(wc -l <"$OUT/phone.changes") changes"
 }
 
+# suite-peer-leaves: the API runs in hub mode. The hub settings point at an unused local port; the
+# scenario's events never reach the hub, they only arrive from it.
+SUITE_HUB_SECRET=suite-peer-leaves-receiver-secret-0123456789
+SUITE_HUB_SOURCE=identity_hub
+SUITE_HUB_EVENTS=6
+SUITE_HUB_DEADLINE_SECONDS=300
+SUITE_HUB_KILL_AFTER=2
+SUITE_RECEIPT_AGE_DAYS=31
+
+suite_peer_leaves_api() {
+  local prefix
+  prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
+  printf '    environment:\n'
+  printf '      %s__PLATFORM__HUB_ISSUER: http://localhost:9\n' "$prefix"
+  printf '      %s__PLATFORM__JWKS_URL: http://localhost:9/keys.json\n' "$prefix"
+  printf '      %s__PLATFORM__SOURCE_APP: %s\n' "$prefix" "$SUITE_HUB_SOURCE"
+  printf '      %s__PLATFORM__EVENT_TYPE_PREFIX: %s\n' "$prefix" "$SUITE_HUB_SOURCE"
+  printf '      %s__PLATFORM__RECEIVER_SECRET: %s\n' "$prefix" "$SUITE_HUB_SECRET"
+  printf '      %s__PLATFORM_HUB__TICKET_URL: http://localhost:9/platform/v1/entitlements/tickets\n' "$prefix"
+  printf '      %s__PLATFORM_HUB__SERVICE_TOKEN: suite-peer-leaves-service-token\n' "$prefix"
+  printf '      %s__PLATFORM_HUB__ALLOW_LOCAL_HTTP: "true"\n' "$prefix"
+}
+
+suite_receipts() { sql "SELECT count(*) FROM platform_inbound_receipts"; }
+
+# The hub stand-in (baukit-suite example suite_hub_stand_in) delivers revisioned events. After it saw
+# SUITE_HUB_KILL_AFTER acknowledgements the API is killed and started again; the hub retries every
+# event until it has a receipt. Then the receipts are backdated past the 30-day retention and the
+# worker's retention purge deletes them.
+scenario_suite_peer_leaves() {
+  local port hub_log=$OUT/hub.log hub
+  port=$(compose port postgres 5432 | sed 's/.*://')
+  RUSTC_WRAPPER=${RUSTC_WRAPPER:-sccache} cargo build --manifest-path "$REPO/rust/Cargo.toml" -p baukit-suite \
+    --example suite_hub_stand_in --features hub-stand-in,postgres,trace-validation >"$OUT/hub-build.log" 2>&1 \
+    || { tail -20 "$OUT/hub-build.log" >&2; return 1; }
+  HUB_INBOUND_URL=$API_URL/platform/inbound HUB_RECEIVER_SECRET=$SUITE_HUB_SECRET \
+    HUB_DATABASE_URL="postgres://app:app@localhost:$port/$APP" HUB_SOURCE_APP=$SUITE_HUB_SOURCE \
+    HUB_EVENTS=$SUITE_HUB_EVENTS HUB_DEADLINE_SECONDS=$SUITE_HUB_DEADLINE_SECONDS BAUKIT_TRACE_DIR=$TRACES \
+    "$REPO/rust/target/debug/examples/suite_hub_stand_in" >"$hub_log" 2>"$OUT/hub.err" &
+  hub=$!
+  until grep -q "^acked $SUITE_HUB_KILL_AFTER\$" "$hub_log"; do
+    kill -0 "$hub" 2>/dev/null || { tail -5 "$OUT/hub.err" >&2; return 1; }
+    sleep 0.2
+  done
+  compose kill trace-api >/dev/null
+  sleep 3
+  compose up -d --wait trace-api >/dev/null
+  wait "$hub" || { tail -5 "$OUT/hub.err" >&2; return 1; }
+  echo "hub: $(grep -c '^acked' "$hub_log") events acked, $(grep -c failed "$OUT/hub.err") failed attempts"
+  sql "UPDATE platform_inbound_receipts SET received_at = now() - interval '$SUITE_RECEIPT_AGE_DAYS days'" >/dev/null
+  sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
+       SELECT gen_random_uuid(), job_type, payload, 3 FROM job_outbox WHERE job_type = 'retention.purge' LIMIT 1" \
+    >/dev/null
+  for _ in $(seq 1 "$DRAIN_SECONDS"); do [ "$(suite_receipts)" = 0 ] && break; sleep 1; done
+  echo "receipts left after purge: $(suite_receipts)"
+  [ "$(suite_receipts)" = 0 ]
+}
+
 collect() {
   compose run --rm trace-export >/dev/null
   (cd "$REPO" && "$BAUKIT_BIN" models trace --collect "$TRACES" --models models) >"$OUT/collect.log" 2>&1
@@ -350,6 +427,7 @@ case $SCENARIO in
   pg-restart) scenario_pg_restart || scenario_status=$? ;;
   f05) scenario_f05 || scenario_status=$? ;;
   sync) scenario_sync || scenario_status=$? ;;
+  suite-peer-leaves) scenario_suite_peer_leaves || scenario_status=$? ;;
 esac
 echo "scenario_exit=$scenario_status"
 collect_status=0
@@ -357,6 +435,10 @@ collect || collect_status=$?
 report "$collect_status"
 if [ "$SCENARIO" = sync ] && ! grep -q '^ok .*/SyncPull/' "$OUT/collect.log"; then
   echo "collect accepted no SyncPull trace" >&2
+  exit 1
+fi
+if [ "$SCENARIO" = suite-peer-leaves ] && ! grep -q '^ok .*/SuiteInbox/' "$OUT/collect.log"; then
+  echo "collect accepted no SuiteInbox trace" >&2
   exit 1
 fi
 [ "$scenario_status" = 0 ] && [ "$collect_status" = 0 ] && exit 0
