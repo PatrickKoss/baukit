@@ -108,14 +108,14 @@ services:
         condition: service_healthy
 {% endif %}
 {% endif %}  # `docker compose --profile trace up` runs the api{% if context.worker %} and two workers{% endif %} built with
-  # BAUKIT_TRACE_VALIDATION=1. Each process writes its traces under
-  # BAUKIT_TRACE_HOST_DIR (default ./.traces); `baukit models trace --collect`
-  # merges and checks them. Set BAUKIT_TRACE_USER to `$(id -u):$(id -g)` to own
-  # the files on the host. The services use the host network, so they reach
-  # PostgreSQL{% if context.auth_enabled %}, Redis and Keycloak{% endif %} on loopback exactly like `make run`
-  # and `config/` applies unchanged. That needs a Linux Docker host.
+  # BAUKIT_TRACE_VALIDATION=1. Each process writes the trace events that changed
+  # no row under BAUKIT_TRACE_HOST_DIR (default ./.traces) and the rest into
+  # PostgreSQL with the change. `docker compose run --rm trace-export` copies
+  # those next to the files; `baukit models trace --collect` then merges and
+  # checks them. Set BAUKIT_TRACE_USER to `$(id -u):$(id -g)` to own the files
+  # on the host.
   trace-volume:
-    profiles: [trace]
+    profiles: [trace, trace-export]
     image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
     # Docker creates a missing bind-mount source as root.
     user: "0:0"
@@ -123,6 +123,23 @@ services:
     volumes:
       - ${BAUKIT_TRACE_HOST_DIR:-./.traces}:/traces
 
+  # The traced processes share this network namespace. It publishes their
+  # ports{% if context.auth_enabled %} and forwards localhost:{{ context.keycloak_host_port }} to Keycloak, so `config/`
+  # applies unchanged and the identity admin URL stays on loopback{% endif %}.
+  trace-net:
+    profiles: [trace]
+    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    init: true
+    user: "65532:65532"
+{% if context.auth_enabled %}    entrypoint: ["nc", "-lk", "-p", "{{ context.keycloak_host_port }}", "-e", "nc", "keycloak", "8080"]
+{% else %}    entrypoint: ["tail", "-f", "/dev/null"]
+{% endif %}    ports:
+      - "{{ context.api_host_port }}:{{ context.api_host_port }}"
+      - "127.0.0.1:{{ context.ops_host_port }}:{{ context.ops_host_port }}"
+{% if context.auth_enabled %}    depends_on:
+      keycloak:
+        condition: service_healthy
+{% endif %}
   trace-migrate:
     profiles: [trace]
     build: &trace-build
@@ -134,14 +151,13 @@ services:
         BACKEND_CONTEXT: backend
         LIMITS_FILE: limits.json
         BAUKIT_TRACE_VALIDATION: "1"
-    network_mode: host
     user: ${BAUKIT_TRACE_USER:-65532:65532}
     env_file: &trace-env-file
       - path: .env
         required: false
     environment: &trace-environment
-      {{ context.app_env }}__DATABASE__URL: postgres://app:app@127.0.0.1:{{ context.postgres_host_port }}/{{ context.app_crate }}
-{% if context.auth_enabled %}      {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://127.0.0.1:{{ context.redis_host_port }}/
+      {{ context.app_env }}__DATABASE__URL: postgres://app:app@postgres:5432/{{ context.app_crate }}
+{% if context.auth_enabled %}      {{ context.app_env }}__RATE_LIMIT__REDIS_URL: redis://redis:6379/
 {% endif %}      BAUKIT_TRACE_DIR: /traces
     depends_on:
       postgres:
@@ -154,14 +170,17 @@ services:
     build:
       <<: *trace-build
       target: api
-    network_mode: host
+    network_mode: service:trace-net
     user: ${BAUKIT_TRACE_USER:-65532:65532}
     env_file: *trace-env-file
     environment:
       <<: *trace-environment
-      # The host network shares one HOSTNAME, which names each trace file.
+      # The shared network namespace shares one host name, which names each
+      # trace file.
       HOSTNAME: trace-api
+      {{ context.app_env }}__HTTP__BIND_ADDRESS: 0.0.0.0
       {{ context.app_env }}__HTTP__PORT: "{{ context.api_host_port }}"
+      {{ context.app_env }}__OPS__BIND_ADDRESS: 0.0.0.0
       {{ context.app_env }}__OPS__PORT: "{{ context.ops_host_port }}"
     healthcheck:
       test: ["CMD", "/app/api", "--probe-readiness"]
@@ -171,12 +190,12 @@ services:
     volumes: &trace-volumes
       - ${BAUKIT_TRACE_HOST_DIR:-./.traces}:/traces
 {% if context.auth_enabled %}      - ./config:/app/config:ro
-{% endif %}    depends_on:
+{% endif %}    depends_on: &trace-after-migrate
+      trace-net:
+        condition: service_started
       trace-migrate:
         condition: service_completed_successfully
 {% if context.auth_enabled %}      redis:
-        condition: service_healthy
-      keycloak:
         condition: service_healthy
 {% endif %}
 {% if context.worker %}  trace-worker-1:
@@ -184,7 +203,7 @@ services:
     build:
       <<: *trace-build
       target: worker
-    network_mode: host
+    network_mode: service:trace-net
     user: ${BAUKIT_TRACE_USER:-65532:65532}
     env_file: *trace-env-file
     environment:
@@ -193,16 +212,14 @@ services:
       {{ context.app_env }}__OPS__PORT: "{{ context.ops_host_port + 1 }}"
       {{ context.app_env }}__WORKER__WORKER_ID: ${BAUKIT_TRACE_WORKER_1_ID:-w1}
     volumes: *trace-volumes
-    depends_on: &trace-after-migrate
-      trace-migrate:
-        condition: service_completed_successfully
+    depends_on: *trace-after-migrate
 
   trace-worker-2:
     profiles: [trace]
     build:
       <<: *trace-build
       target: worker
-    network_mode: host
+    network_mode: service:trace-net
     user: ${BAUKIT_TRACE_USER:-65532:65532}
     env_file: *trace-env-file
     environment:
@@ -213,7 +230,31 @@ services:
     volumes: *trace-volumes
     depends_on: *trace-after-migrate
 
-{% endif %}volumes:
+{% endif %}  trace-export:
+    profiles: [trace-export]
+    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    user: ${BAUKIT_TRACE_USER:-65532:65532}
+    environment:
+      PGPASSWORD: app
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        psql -h postgres -U app -d {{ context.app_crate }} -Atq -v ON_ERROR_STOP=1 -o /traces/database.ndjson <<'SQL'
+        SELECT to_regclass('baukit_trace_events') IS NOT NULL AS has_events \gset
+        \if :has_events
+        SELECT line FROM baukit_trace_events ORDER BY seq;
+        \endif
+        SQL
+    volumes:
+      - ${BAUKIT_TRACE_HOST_DIR:-./.traces}:/traces
+    depends_on:
+      postgres:
+        condition: service_healthy
+      trace-volume:
+        condition: service_completed_successfully
+
+volumes:
   postgres-data:
 {% if context.auth_enabled %}  keycloak-data:
 {% endif -%}

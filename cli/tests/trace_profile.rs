@@ -7,7 +7,7 @@ use baukit_cli::{
 };
 use serde_yaml_ng::{Mapping, Value};
 
-const TRACE_SERVICES: [&str; 3] = ["trace-volume", "trace-migrate", "trace-api"];
+const TRACE_SERVICES: [&str; 4] = ["trace-volume", "trace-net", "trace-migrate", "trace-api"];
 const TRACE_WORKERS: [&str; 2] = ["trace-worker-1", "trace-worker-2"];
 
 fn options(
@@ -52,6 +52,13 @@ fn env_value<'a>(service: &'a Value, key: &str) -> Option<&'a str> {
     service.get("environment")?.get(key)?.as_str()
 }
 
+fn in_profile(service: &Value, profile: &str) -> bool {
+    service
+        .get("profiles")
+        .and_then(Value::as_sequence)
+        .is_some_and(|profiles| profiles.contains(&Value::from(profile)))
+}
+
 fn depends_on(service: &Value, name: &str) -> bool {
     service
         .get("depends_on")
@@ -78,10 +85,20 @@ fn every_backend_flavor_has_the_trace_profile() -> Result<()> {
         let root = generate_new(&options(parent.path(), name, components, auth))?;
         let services = compose_services(&root)?;
         for trace in TRACE_SERVICES {
-            let profiles = service(&services, trace)?.get("profiles");
             ensure!(
-                profiles == Some(&Value::Sequence(vec![Value::from("trace")])),
+                in_profile(service(&services, trace)?, "trace"),
                 "{name}: {trace} is not in the trace profile"
+            );
+        }
+        ensure!(
+            in_profile(service(&services, "trace-export")?, "trace-export")
+                && !in_profile(service(&services, "trace-export")?, "trace"),
+            "{name}: trace-export must run only when asked for"
+        );
+        for (service_name, definition) in &services {
+            ensure!(
+                definition.get("network_mode") != Some(&Value::from("host")),
+                "{name}: {service_name:?} uses the host network"
             );
         }
         let worker = components.contains(&Worker);
@@ -99,9 +116,18 @@ fn every_backend_flavor_has_the_trace_profile() -> Result<()> {
             "{name}: trace-api writes no traces"
         );
         let redis = env_value(api, &format!("{prefix}__RATE_LIMIT__REDIS_URL"));
+        let net = service(&services, "trace-net")?;
         ensure!(
-            redis.is_some() == auth.is_some() && depends_on(api, "keycloak") == auth.is_some(),
-            "{name}: trace-api auth wiring does not follow --auth"
+            redis.is_some() == auth.is_some() && depends_on(net, "keycloak") == auth.is_some(),
+            "{name}: trace auth wiring does not follow --auth"
+        );
+        let forwards_keycloak = net
+            .get("entrypoint")
+            .and_then(Value::as_sequence)
+            .is_some_and(|entrypoint| entrypoint.contains(&Value::from("keycloak")));
+        ensure!(
+            forwards_keycloak == auth.is_some(),
+            "{name}: trace-net forwards Keycloak only with --auth"
         );
     }
     Ok(())
@@ -126,8 +152,8 @@ fn trace_services_write_to_the_host_directory_as_the_chosen_user() -> Result<()>
             .with_context(|| format!("{trace} has no volumes"))?;
         ensure!(volumes.contains(&mount), "{trace} misses the trace mount");
         ensure!(
-            traced.get("network_mode") == Some(&Value::from("host")),
-            "{trace} does not reach the dev services on loopback"
+            traced.get("network_mode") == Some(&Value::from("service:trace-net")),
+            "{trace} does not share the trace-net namespace"
         );
         ensure!(
             traced.get("user") == Some(&Value::from("${BAUKIT_TRACE_USER:-65532:65532}")),
@@ -139,13 +165,13 @@ fn trace_services_write_to_the_host_directory_as_the_chosen_user() -> Result<()>
         let traced = service(&services, trace)?;
         ensure!(
             env_value(traced, "HOSTNAME") == Some(trace),
-            "{trace} shares the host's HOSTNAME, so its trace file collides"
+            "{trace} shares trace-net's host name, so its trace file collides"
         );
         ops_ports.push(env_value(traced, "TRACE_HOST__OPS__PORT").map(str::to_owned));
         ensure!(
             env_value(traced, "TRACE_HOST__DATABASE__URL")
-                .is_some_and(|url| url.starts_with("postgres://app:app@127.0.0.1:")),
-            "{trace} does not reach PostgreSQL on loopback"
+                .is_some_and(|url| url.starts_with("postgres://app:app@postgres:5432/")),
+            "{trace} does not reach the compose PostgreSQL"
         );
     }
     ops_ports.dedup();
@@ -158,6 +184,25 @@ fn trace_services_write_to_the_host_directory_as_the_chosen_user() -> Result<()>
         env_value(worker, "TRACE_HOST__WORKER__WORKER_ID")
             == Some("${BAUKIT_TRACE_WORKER_2_ID:-w2}"),
         "trace-worker-2 does not take its id from BAUKIT_TRACE_WORKER_2_ID"
+    );
+    let export = service(&services, "trace-export")?;
+    let script = export
+        .get("entrypoint")
+        .and_then(Value::as_sequence)
+        .and_then(|entrypoint| entrypoint.last())
+        .and_then(Value::as_str)
+        .context("trace-export has no script")?;
+    ensure!(
+        script.contains("-o /traces/database.ndjson")
+            && script.contains("SELECT line FROM baukit_trace_events ORDER BY seq"),
+        "trace-export does not write the database events next to the trace files"
+    );
+    ensure!(
+        export
+            .get("volumes")
+            .and_then(Value::as_sequence)
+            .is_some_and(|volumes| volumes.contains(&mount)),
+        "trace-export misses the trace mount"
     );
     ensure!(
         fs::read_to_string(root.join(".gitignore"))?.contains("/.traces/"),

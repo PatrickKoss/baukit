@@ -81,7 +81,7 @@ E2E_TRACE_DIR=../.traces BAUKIT_MODELS_DIR=path/to/baukit/models E2E_WEB_PORT=51
   corepack pnpm exec playwright test --config e2e/playwright.stack.config.ts
 ```
 
-Teardown runs `baukit models trace --collect` (`BAUKIT_BIN` overrides the binary). When a trace breaks its model, the run fails and prints the rejected file, its first unmatched line and that line's action. Without `E2E_TRACE_DIR` the teardown does nothing.
+Teardown runs `docker compose run --rm trace-export` against `E2E_TRACE_COMPOSE_FILE` (default `../compose.yaml`), which writes the events PostgreSQL committed into the trace directory, then `baukit models trace --collect` (`BAUKIT_BIN` overrides the binary). When a trace breaks its model, the run fails and prints the rejected file, its first unmatched line and that line's action. Without `E2E_TRACE_DIR` the teardown does nothing.
 
 {% endif %}## Delete profile
 

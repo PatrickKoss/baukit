@@ -309,15 +309,22 @@ export BAUKIT_TRACE_USER="$(id -u):$(id -g)"
 docker compose --profile trace up -d --build
 # drive the api, for example POST /items a few times, then let the workers drain the queue
 docker compose --profile trace stop
+docker compose run --rm trace-export
 baukit models trace --collect .traces --models path/to/baukit/models
 ```
 
 The profile builds `trace-api`, `trace-worker-1` and `trace-worker-2` with the arg, gives the workers
 the ids `w1` and `w2` that the model uses (`[worker] worker_id`, overridden by `BAUKIT_TRACE_WORKER_1_ID`
 and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./.traces`) at
-`BAUKIT_TRACE_DIR`. The trace services use the host network and reach PostgreSQL, Redis and Keycloak on
-loopback, as `make run` does, so `config/` applies unchanged; that needs a Linux Docker host. A web product with auth runs the same check after its Playwright stack specs:
-`E2E_TRACE_DIR` turns on the global teardown that calls `baukit models trace --collect`. Every job event takes its `seq` from the `baukit_trace_seq` sequence
+`BAUKIT_TRACE_DIR`. The trace services stay on the compose network and share the network namespace of
+`trace-net`, which publishes their ports and, with auth, forwards its `localhost` Keycloak port to the
+`keycloak` service, so `config/` applies unchanged. A JobLease event that changed a row goes into the
+`baukit_trace_events` table in the same transaction as the change, so a process killed after a commit
+still leaves its line. The table exists only in trace builds, which create it on first use; no migration
+adds it. `trace-export` writes it to `database.ndjson` in the trace directory, and the files hold only
+the events that changed no row. A web product with auth runs the same check after its Playwright stack
+specs: `E2E_TRACE_DIR` turns on the global teardown that runs `trace-export` and then
+`baukit models trace --collect`. Every job event takes its `seq` from the `baukit_trace_seq` sequence
 (`0017_baukit_jobs_trace_seq.sql` in the template), and the enqueuing process's Lamport clock travels
 in the job's `tracestate` as `baukit=lc:<n>`, so the merged trace has one order across processes.
 
