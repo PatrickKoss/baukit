@@ -40,6 +40,9 @@ across tables (a merged page), or jumps to `(hi, max id)` when nothing is left.
 
 Rows 1 to 3 (row 3 in table 2), revisions up to 3, page size 1, unless the table says otherwise.
 
+Every config sets `Tables = {1, 2}`. The trace spec sets `Tables` to the table ids its trace names in a
+write or a read, so a product with one syncable table pulls one table a page.
+
 ## Counterexamples on today's code
 
 F-06 (`SyncPull_current.cfg`, `NoLostUpdate`): one push stamps revision 1 on rows 1 and 2. The pull asks

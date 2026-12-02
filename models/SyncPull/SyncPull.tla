@@ -11,13 +11,13 @@ CONSTANTS
     SameRevWrites, \* whether a push may stamp one revision on two rows
     Paged,       \* TRUE: LIMIT PageSize per table query; FALSE: each query returns every eligible row
     PageSize,    \* the LIMIT, at least 1; the current design is modelled at 1 only
-    PassHorizon  \* TRUE: a resync pass carries the horizon it started at
+    PassHorizon, \* TRUE: a resync pass carries the horizon it started at
+    Tables       \* table ids the client pulls, one query each
 
 ASSUME SameRevWrites \in BOOLEAN /\ Paged \in BOOLEAN /\ PassHorizon \in BOOLEAN
 ASSUME Design \in {"current", "fixed"} /\ Isolation \in {"RC", "RR"}
 
-\* Two tables: the highest row id lives in table 2, the others in table 1.
-Tables == {1, 2}
+\* With Tables = {1, 2}: the highest row id lives in table 2, the others in table 1.
 TableOf == [r \in Rows |-> IF \A o \in Rows : o <= r THEN 2 ELSE 1]
 
 \* For pages above 1 row: a row's table is its parity, so both tables can fill.

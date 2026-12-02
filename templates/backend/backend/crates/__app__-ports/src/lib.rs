@@ -4,9 +4,10 @@ pub use platform::*;
 {% endif %}use std::future::Future;
 
 {% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
-use {{ context.app_crate }}_domain::Item;
-{% else %}use {{ context.app_crate }}_domain::Item;
-{% endif %}
+{% endif %}use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_domain::ItemPull;
+use {{ context.app_crate }}_domain::ItemPullPage;
+
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -32,6 +33,12 @@ pub trait ItemRepository: Send + Sync + 'static {
         owner_id: &'a str,
         id: Uuid,
     ) -> impl Future<Output = Result<bool, RepositoryError>> + Send + 'a;
+    /// The owner's item changes after the pull's cursor, deleted items included.
+    fn pull<'a>(
+        &'a self,
+        owner_id: &'a str,
+        pull: ItemPull,
+    ) -> impl Future<Output = Result<ItemPullPage, RepositoryError>> + Send + 'a;
     fn ready(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + '_;
 }
 
@@ -49,6 +56,11 @@ pub enum RepositoryError {
     ProfileErased,
 {% endif %}    #[error("item already exists")]
     Conflict,
+    /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.
+    #[error("sync cursor needs a resync")]
+    ResyncRequired { horizon_revision: i64 },
+    #[error("sync cursor is negative")]
+    InvalidCursor,
     #[error("repository unavailable")]
     Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
 }

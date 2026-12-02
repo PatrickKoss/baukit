@@ -20,8 +20,8 @@ publish = false
 
 [workspace.dependencies]
 axum = "0.8.9"
-{% if context.auth_enabled or context.platform %}jiff = { version = "1.0.0", features = ["serde"] }
-jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+jiff = { version = "1.0.0", features = ["serde"] }
+{% if context.auth_enabled or context.platform %}jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 {% endif %}{{ context.baukit_dependencies }}
 {% if context.platform %}url = "2.5.8"
 {% endif %}serde = { version = "1.0.229", features = ["derive"] }
@@ -32,7 +32,7 @@ tokio = { version = "1.53.2", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 utoipa = { version = "6.0.0", features = ["uuid"] }
-uuid = { version = "1.27.0", features = ["v4", "v7", "serde"] }
+uuid = { version = "1.27.0", features = ["v4", "v5", "v7", "serde"] }
 
 {{ context.app_crate }}-domain = { path = "crates/{{ context.app_name }}-domain" }
 {{ context.app_crate }}-ports = { path = "crates/{{ context.app_name }}-ports" }

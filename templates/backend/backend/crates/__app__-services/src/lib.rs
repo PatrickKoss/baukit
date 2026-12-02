@@ -6,12 +6,11 @@ pub use platform::*;
 use thiserror::Error;
 use uuid::Uuid;
 
-{% if context.auth_enabled %}use {{ context.app_crate }}_domain::DomainError;
-use {{ context.app_crate }}_domain::InternalUser;
-use {{ context.app_crate }}_domain::Item;
-{% else %}use {{ context.app_crate }}_domain::DomainError;
-use {{ context.app_crate }}_domain::Item;
-{% endif %}
+use {{ context.app_crate }}_domain::DomainError;
+{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
+{% endif %}use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_domain::ItemPull;
+use {{ context.app_crate }}_domain::ItemPullPage;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
@@ -103,6 +102,14 @@ impl<R: UserRepository> UserService<R> {
         } else {
             Err(ServiceError::NotFound)
         }
+    }
+
+    #[tracing::instrument(skip_all, err)]
+    pub async fn pull(&self, owner_id: &str, pull: ItemPull) -> Result<ItemPullPage, ServiceError> {
+        self.repository
+            .pull(owner_id, pull)
+            .await
+            .map_err(Into::into)
     }
 
     #[tracing::instrument(skip_all, err)]

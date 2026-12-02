@@ -36,7 +36,7 @@ store = "app-functionality"
 purpose = "service"
 retention = "until the user deletes the item{% if context.auth_enabled %} or the account{% endif %}"
 legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { delete = "{% if context.auth_enabled %}DELETE FROM items WHERE owner_id = $1{% else %}DELETE FROM items WHERE owner_id = $1 AND id = $2{% endif %}" }
+erasure = { delete = "{% if context.auth_enabled %}DELETE FROM items WHERE owner_id = $1{% else %}UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL{% endif %}" }
 export = { route = "GET /items" }
 
 [tables.items.columns]
@@ -44,6 +44,32 @@ id = { category = "identifier", personal = false }
 owner_id = { {% if context.auth_enabled %}category = "user-id", personal = true{% else %}category = "operational", personal = false{% endif %} }
 name = { category = "user-content", personal = true }
 created_at = { category = "operational", personal = false }
+updated_at = { category = "operational", personal = false }
+deleted_at = { category = "operational", personal = false }
+revision = { category = "operational", personal = false }
+
+[tables.sync_revisions]
+purpose = "service"
+retention = "for the life of the deployment; the row holds a counter and no user content"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { exempt = "{% if context.auth_enabled %}kept after erasure so a returning account never reuses a revision; it holds only a UUIDv5 of the subject and a counter{% else %}holds only the owner key and a counter{% endif %}" }
+export = { exempt = "sync bookkeeping; the pull route returns the revisions with each change" }
+
+[tables.sync_revisions.columns]
+owner_id = { {% if context.auth_enabled %}category = "user-id", personal = true{% else %}category = "operational", personal = false{% endif %} }
+last_revision = { category = "operational", personal = false }
+
+[tables.sync_purge_horizons]
+purpose = "service"
+retention = "deleted with the owner's sync_revisions row"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { exempt = "{% if context.auth_enabled %}erasure raises the horizon so devices holding old cursors must resync; it holds only a UUIDv5 of the subject{% else %}holds only the owner key and a revision{% endif %}" }
+export = { exempt = "sync bookkeeping; the pull route reports it as horizonRevision" }
+
+[tables.sync_purge_horizons.columns]
+owner_id = { {% if context.auth_enabled %}category = "user-id", personal = true{% else %}category = "operational", personal = false{% endif %} }
+horizon_revision = { category = "operational", personal = false }
+updated_at = { category = "operational", personal = false }
 {% endif %}{% if context.backend and context.auth_enabled %}
 [tables.user_identities]
 purpose = "account"

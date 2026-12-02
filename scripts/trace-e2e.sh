@@ -8,14 +8,14 @@
 #
 # fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
 # FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
-# pg-restart, f05, refresh-cancel. REVERT puts a fixed design back into a copy of rust/ before the
+# pg-restart, f05, refresh-cancel, sync. REVERT puts a fixed design back into a copy of rust/ before the
 # build: joblease-attempt (F-05, JobLease_current.cfg) or bff-inline-refresh
 # (BffSessionFamily_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
 # accepted, 1 when collect rejects one, 2 on usage or setup errors.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel"
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync"
 REVERTS="joblease-attempt bff-inline-refresh"
 DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
@@ -23,6 +23,10 @@ REFRESH_CANCEL_REQUEST_TIMEOUT=3
 REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 # Longer than the request timeout, shorter than the 10 s IdP timeout.
 REFRESH_CANCEL_IDP_HOLD=6
+API_URL=http://localhost:8080
+KEYCLOAK_URL=http://localhost:8081
+# One row a page, so every pull of the sync scenario crosses page boundaries.
+SYNC_PAGE=1
 PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
@@ -245,6 +249,78 @@ scenario_f05() {
   compose stop trace-worker-1 trace-worker-2 >/dev/null
 }
 
+# An access token for the realm's `test` user through the web client, from the product's own
+# headless PKCE helper. The API accepts only tokens whose `azp` is a listed client.
+sync_token() {
+  python3 - "$FIXTURE/scripts/pkce-login.py" "$KEYCLOAK_URL/realms/$APP" "$APP-web" <<'PY'
+import http.cookiejar, importlib.util, sys, urllib.request
+spec = importlib.util.spec_from_file_location("pkce_login", sys.argv[1])
+helper = importlib.util.module_from_spec(spec)
+sys.modules["pkce_login"] = helper
+spec.loader.exec_module(helper)
+redirect = "http://localhost:5173/"
+client = urllib.request.build_opener(
+    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy=helper.LocalDevelopmentCookiePolicy())),
+    helper.CallbackRedirectHandler(redirect),
+)
+request = helper.LoginRequest(username="test", password="development-password", client_id=sys.argv[3],
+                              redirect_uri=redirect, scope="openid profile email")
+print(helper.login(client, helper.discover(client, sys.argv[2]), request))
+PY
+}
+
+sync_call() {
+  curl -fsS -X "$1" -H "authorization: Bearer $SYNC_TOKEN" -H 'content-type: application/json' \
+    ${3:+--data "$3"} "$API_URL$2"
+}
+
+sync_write() { sync_call "$1" "$2" "${3:-}" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }
+
+# Pulls one page for a device and stores its cursor in $OUT/<device>.cursor as
+# "revision id horizon"; prints the page's `more`.
+sync_pull() {
+  local cursor=$OUT/$1.cursor revision=0 id='' horizon='' query
+  [ ! -s "$cursor" ] || read -r revision id horizon <"$cursor"
+  query="afterRevision=$revision&limit=$SYNC_PAGE${id:+&afterId=$id}${horizon:+&horizonRevision=$horizon}"
+  sync_call GET "/sync/items?$query" | python3 -c '
+import json, sys
+page = json.load(sys.stdin)
+with open(sys.argv[1], "w") as out:
+    out.write("%s %s %s\n" % (page["nextRevision"], page["nextId"], page.get("horizonRevision") or ""))
+with open(sys.argv[2], "a") as log:
+    for change in page["changes"]:
+        log.write("%s %s %s\n" % (change["id"], change["revision"], change["deleted"]))
+print(str(page["more"]).lower())' "$cursor" "$OUT/$1.changes"
+}
+
+sync_catch_up() {
+  for _ in $(seq 1 50); do [ "$(sync_pull "$1")" = false ] && return 0; done
+  echo "device $1 did not catch up" >&2
+  return 1
+}
+
+# One device pulls page by page while its owner creates, renames and deletes items. SyncPull has
+# one client per owner, and collect splits traces by owner, so a second device of the same owner
+# would read as the one client moving its cursor backwards. Requests run one at a time:
+# SyncPull orders trace lines as the API writes them, and a write's line follows its commit, so
+# concurrent requests could log out of order.
+scenario_sync() {
+  local first second third
+  rm -f "$OUT"/phone.*
+  SYNC_TOKEN=$(sync_token) || return 1
+  first=$(sync_write POST /items '{"name":"first"}') || return 1
+  second=$(sync_write POST /items '{"name":"second"}') || return 1
+  sync_pull phone >/dev/null || return 1
+  third=$(sync_write POST /items '{"name":"third"}') || return 1
+  sync_pull phone >/dev/null || return 1
+  sync_write PUT "/items/$first" '{"name":"first renamed"}' >/dev/null || return 1
+  sync_call DELETE "/items/$second" >/dev/null || return 1
+  sync_pull phone >/dev/null || return 1
+  sync_call DELETE "/items/$third" >/dev/null || return 1
+  sync_catch_up phone || return 1
+  echo "phone applied $(wc -l <"$OUT/phone.changes") changes"
+}
+
 collect() {
   compose run --rm trace-export >/dev/null
   (cd "$REPO" && "$BAUKIT_BIN" models trace --collect "$TRACES" --models models) >"$OUT/collect.log" 2>&1
@@ -273,10 +349,15 @@ case $SCENARIO in
   worker-kill) scenario_worker_kill || scenario_status=$? ;;
   pg-restart) scenario_pg_restart || scenario_status=$? ;;
   f05) scenario_f05 || scenario_status=$? ;;
+  sync) scenario_sync || scenario_status=$? ;;
 esac
 echo "scenario_exit=$scenario_status"
 collect_status=0
 collect || collect_status=$?
 report "$collect_status"
+if [ "$SCENARIO" = sync ] && ! grep -q '^ok .*/SyncPull/' "$OUT/collect.log"; then
+  echo "collect accepted no SyncPull trace" >&2
+  exit 1
+fi
 [ "$scenario_status" = 0 ] && [ "$collect_status" = 0 ] && exit 0
 exit 1

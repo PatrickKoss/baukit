@@ -2,8 +2,17 @@ use std::error::Error;
 
 use uuid::Uuid;
 
+use {{ context.app_crate }}_domain::DEFAULT_PULL_LIMIT;
 use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_domain::ItemPull;
+use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
+
+const FROM_ZERO: ItemPull = ItemPull {
+    after: SyncCursor::after_revision(0),
+    horizon_revision: None,
+    limit: DEFAULT_PULL_LIMIT,
+};
 
 /// A second owner can neither read, list, update nor delete the first owner's item.
 pub async fn assert_items_are_owner_scoped(
@@ -25,6 +34,29 @@ pub async fn assert_items_are_owner_scoped(
         repository.get("first-owner", item.id).await?,
         Some(item.clone())
     );
-    assert_eq!(repository.list("first-owner").await?, vec![item]);
+    assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
+    assert_pulls_are_owner_scoped(repository, &item).await
+}
+
+/// A second owner's pull returns none of the first owner's changes, deletions included.
+async fn assert_pulls_are_owner_scoped(
+    repository: &impl ItemRepository,
+    item: &Item,
+) -> Result<(), Box<dyn Error>> {
+    let deleted = repository
+        .create(Item::new(Uuid::now_v7(), "first-owner", "deleted item")?)
+        .await?;
+    assert!(repository.delete("first-owner", deleted.id).await?);
+    let first = repository.pull("first-owner", FROM_ZERO).await?;
+    let ids: Vec<Uuid> = first.changes.iter().map(|change| change.id).collect();
+    assert_eq!(ids, vec![item.id, deleted.id]);
+    assert_eq!(
+        first.changes.last().and_then(|change| change.name.as_ref()),
+        None
+    );
+    let second = repository.pull("second-owner", FROM_ZERO).await?;
+    assert!(second.changes.is_empty());
+    assert!(!second.more);
+    assert_eq!(second.next, SyncCursor::after_revision(0));
     Ok(())
 }

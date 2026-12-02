@@ -40,7 +40,8 @@ use {{ context.app_crate }}_bin::config_loader;
 {% endif %}use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::operations_router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
-{% endif %}use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
+{% endif %}use {{ context.app_crate }}_bin::sync_trace;
+use {{ context.app_crate }}_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 {% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
@@ -129,9 +130,12 @@ impl Backend {
                 ..WorkerConfig::default()
             },
         )?;
-{% if context.worker %}        let items = PostgresItemRepository::new(pool.clone()).with_job_trace(job_trace("api")?);
+{% if context.worker %}        let items = PostgresItemRepository::new(pool.clone())
+            .with_job_trace(job_trace("api")?)
+            .with_sync_trace(sync_trace("api")?);
         let item_service = ItemService::new(Arc::new(items));
-{% else %}        let item_service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
+{% else %}        let items = PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace("api")?);
+        let item_service = ItemService::new(Arc::new(items));
 {% endif %}        let users = UserService::new(Arc::new(PostgresUserRepository::new(
             pool.clone(),
             erasure_service.store().clone(),
@@ -168,9 +172,12 @@ impl Backend {
         let (pool, pool_metrics) = connect_pool(config)
             .await?
             .ok_or("platform backend requires database configuration")?;
-{% if context.worker %}        let items = PostgresItemRepository::new(pool.clone()).with_job_trace(job_trace("api")?);
+{% if context.worker %}        let items = PostgresItemRepository::new(pool.clone())
+            .with_job_trace(job_trace("api")?)
+            .with_sync_trace(sync_trace("api")?);
         let repository = Arc::new(items);
-{% else %}        let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
+{% else %}        let repository =
+            Arc::new(PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace("api")?));
 {% endif %}        Ok(Self {
             api: ApiDependencies {
                 item_service: ItemService::new(repository),
@@ -184,7 +191,13 @@ impl Backend {
 {% if context.worker %}        let trace = job_trace("api")?;
 {% endif %}        let (repository, pool_metrics) = match connect_pool(config).await? {
             Some((pool, pool_metrics)) => (
-                ItemStore::Postgres(PostgresItemRepository::new(pool){% if context.worker %}.with_job_trace(trace){% endif %}),
+                ItemStore::Postgres({% if context.worker %}
+                    PostgresItemRepository::new(pool)
+                        .with_sync_trace(sync_trace("api")?)
+                        .with_job_trace(trace),
+{% else %}
+                    PostgresItemRepository::new(pool).with_sync_trace(sync_trace("api")?),
+{% endif %}                ),
                 Some(pool_metrics),
             ),
             None => {

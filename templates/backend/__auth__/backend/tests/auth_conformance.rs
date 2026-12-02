@@ -119,6 +119,9 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
         )
         .await?;
     assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(pulled_changes(&app, session.access_token()).await?, 1);
+    let second = issuer.issue_session("second-test-subject", AUDIENCE, Duration::from_secs(300))?;
+    assert_eq!(pulled_changes(&app, second.access_token()).await?, 0);
 
     let expired = issuer.mint(
         &issuer
@@ -151,10 +154,34 @@ async fn get_me(app: &Router, token: &str) -> Result<Response, Box<dyn Error>> {
         .await?)
 }
 
+/// The number of item changes a full pull returns to the token's principal.
+async fn pulled_changes(app: &Router, token: &str) -> Result<usize, Box<dyn Error>> {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/sync/items?afterRevision=0")
+                .header(
+                    header::AUTHORIZATION,
+                    baukit_test::authorization_header(token)?,
+                )
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await?)?;
+    assert_eq!(body.get("more"), Some(&Value::Bool(false)));
+    Ok(body
+        .get("changes")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len))
+}
+
 async fn assert_item_routes_reject_anonymous_callers(app: &Router) -> Result<(), Box<dyn Error>> {
     for (method, path) in [
         (Method::GET, "/items"),
         (Method::POST, "/items"),
+        (Method::GET, "/sync/items"),
         (Method::GET, "/items/00000000-0000-0000-0000-000000000000"),
         (Method::PUT, "/items/00000000-0000-0000-0000-000000000000"),
         (

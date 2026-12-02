@@ -16,6 +16,7 @@ baukit-erasure.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff.workspace = true
 {% endif %}{% if context.platform and not context.auth_enabled %}jiff-sqlx.workspace = true
 {% endif %}baukit-ops = { workspace = true, features = ["sqlx-postgres"] }
+baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 {{ context.app_crate }}-domain.workspace = true
 {{ context.app_crate }}-ports.workspace = true
 {% if context.worker %}baukit-jobs.workspace = true

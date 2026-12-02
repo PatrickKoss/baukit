@@ -9,7 +9,7 @@ use crate::{
     generate::NewOptions,
 };
 
-const BASE_CRATES: [&str; 9] = [
+const BASE_CRATES: [&str; 10] = [
     "baukit-core",
     "baukit-config",
     "baukit-http",
@@ -17,6 +17,7 @@ const BASE_CRATES: [&str; 9] = [
     "baukit-ops",
     "baukit-ratelimit",
     "baukit-runtime",
+    "baukit-sync",
     "baukit-telemetry",
     "baukit-test",
 ];
