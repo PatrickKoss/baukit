@@ -6,7 +6,12 @@ metadata:
 spec:
   description: >-
     A sentinel row written as the product owner survives a barman-cloud backup to rustfs, the deletion of
-    its Cluster, and a restore into a new Cluster. restore-test-cronjob runs alongside it.
+    its Cluster, and a restore into a new Cluster. restore-test-cronjob runs alongside it. A second row
+    written after the backup and right before the deletion measures the data-loss window: the restore
+    replays only archived WAL, so a row missing afterwards counts from the newest row that survived.
+    The recovery time runs from the deletion to the verified sentinel. continuity.py writes both as a
+    result record and fails the suite above BAUKIT_E2E_RESTORE_RTO_SECONDS (1800) or
+    BAUKIT_E2E_RESTORE_RPO_SECONDS (900).
   timeouts:
     exec: 45m
   steps:
@@ -27,6 +32,9 @@ spec:
               bucket="$(kubectl -n "$ns" get objectstore postgres-backups -o jsonpath='{.spec.configuration.destinationPath}' |
                 sed -E 's#^(s3://[^/]+)/.*#\1#')"
               token="e2e-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+              rto_target=${BAUKIT_E2E_RESTORE_RTO_SECONDS:-1800}
+              rpo_target=${BAUKIT_E2E_RESTORE_RPO_SECONDS:-900}
+              record=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/continuity/backup-restore.json
               psql_as_owner() {
                 printf '%s\n' "$password" |
                   kubectl -n "$ns" exec -i "$1" -c postgres -- sh -ec \
@@ -127,6 +135,9 @@ spec:
               done
               printf 'backup completed\n'
 
+              last_acknowledged="$(psql_as_owner "$(primary "$source")" \
+                "INSERT INTO baukit_e2e_sentinel (token) VALUES ('last-$token') RETURNING extract(epoch from written_at)" | head -n 1)"
+              outage_start="$(date +%s.%N)"
               kubectl -n "$ns" delete cluster "$source" --wait=true --timeout=5m
               deadline=$(($(date +%s) + 300))
               while [ -n "$(kubectl -n "$ns" get pvc -l cnpg.io/cluster="$source" -o name)" ]; do
@@ -150,12 +161,19 @@ spec:
               } | kubectl apply -f -
               kubectl -n "$ns" wait cluster/"$restored" --for=condition=Ready --timeout=20m
 
-              got="$(psql_as_owner "$(primary "$restored")" "SELECT token FROM baukit_e2e_sentinel")"
+              got="$(psql_as_owner "$(primary "$restored")" "SELECT token FROM baukit_e2e_sentinel WHERE token = '$token'")"
               if [ "$got" != "$token" ]; then
                 printf 'restored sentinel %s, expected %s\n' "${got:-<missing>}" "$token" >&2
                 exit 1
               fi
+              recovered_at="$(date +%s.%N)"
               printf 'restored sentinel matches: %s\n' "$got"
+              last_recovered="$(psql_as_owner "$(primary "$restored")" \
+                "SELECT extract(epoch from max(written_at)) FROM baukit_e2e_sentinel")"
+              python3 ../../continuity.py record --suite backup-restore --cluster "${BAUKIT_E2E_CLUSTER:-unknown}" \
+                --out "$record" --outage-start "$outage_start" --recovered-at "$recovered_at" \
+                --last-acknowledged-write "$last_acknowledged" --last-recovered-write "$last_recovered" \
+                --rto-target-seconds "$rto_target" --rpo-target-seconds "$rpo_target"
       catch:
         - script:
             content: |
