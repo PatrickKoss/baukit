@@ -51,6 +51,10 @@ baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a c
 |---|---|---|
 | `login` | `BrowserSessionState` (baukit-auth) | after the exchange commits the session |
 | `api_token_created`, `api_token_revoked` | `ApiTokenService` (baukit-auth) | after the store write |
+
+Every emitter names the account by its authentication subject, the key erasure forgets. API tokens
+only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditAccount`; the default
+`OwnerIdIsSubject` matches `ApiTokenVerifier`, which uses the owner id as the subject.
 | `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
 | `data_exported` | data-subject export worker | in the result transaction, once per subject |
 

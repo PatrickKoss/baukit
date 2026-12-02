@@ -9,14 +9,17 @@ use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
 
-use baukit_audit::{AuditAction, AuditEvents, NoAuditEvents};
+use baukit_audit::{AuditEvents, NoAuditEvents};
 
 use crate::constant_time_eq;
 
+mod audit;
 mod format;
 mod issued;
 mod verifier;
 
+pub use audit::{ApiTokenAuditAccount, OwnerIdIsSubject};
+use audit::{TokenAudit, TokenChange};
 pub use format::{ApiTokenFormat, ApiTokenFormatError, hash_api_token};
 pub use issued::{GeneratedApiToken, IssuedApiToken};
 pub use verifier::ApiTokenVerifier;
@@ -459,14 +462,14 @@ fn is_valid_detail_name(value: &str) -> bool {
 /// holds no session state, so a clone is cheap and safe to put in Axum state.
 ///
 /// `A` records `api_token_created` and `api_token_revoked` audit entries once the store write
-/// succeeds; see [`Self::with_audit_events`].
-pub struct ApiTokenService<S, A = NoAuditEvents> {
+/// succeeds, naming the account `K` resolves; see [`Self::with_audit_events`].
+pub struct ApiTokenService<S, A = NoAuditEvents, K = OwnerIdIsSubject> {
     store: Arc<S>,
     format: ApiTokenFormat,
-    audit: A,
+    audit: TokenAudit<A, K>,
 }
 
-impl<S, A: Clone> Clone for ApiTokenService<S, A> {
+impl<S, A: Clone, K: Clone> Clone for ApiTokenService<S, A, K> {
     fn clone(&self) -> Self {
         Self {
             store: Arc::clone(&self.store),
@@ -476,20 +479,40 @@ impl<S, A: Clone> Clone for ApiTokenService<S, A> {
     }
 }
 
-impl<S, A> ApiTokenService<S, A> {
+impl<S, A, K> ApiTokenService<S, A, K> {
     /// Records token creation and revocation through `audit`. A failed audit write fails the
     /// call after the store write; the caller sees an error and no secret.
     #[must_use]
-    pub fn with_audit_events<B: AuditEvents>(self, audit: B) -> ApiTokenService<S, B> {
+    pub fn with_audit_events<B: AuditEvents>(self, audit: B) -> ApiTokenService<S, B, K> {
         ApiTokenService {
             store: self.store,
             format: self.format,
-            audit,
+            audit: TokenAudit {
+                events: audit,
+                account: self.audit.account,
+            },
+        }
+    }
+
+    /// Names token audit entries by the subject `account` resolves. Set it when owner ids are
+    /// internal user ids rather than the authentication subject, so erasure unlinks them.
+    #[must_use]
+    pub fn with_audit_account<J: ApiTokenAuditAccount>(
+        self,
+        account: J,
+    ) -> ApiTokenService<S, A, J> {
+        ApiTokenService {
+            store: self.store,
+            format: self.format,
+            audit: TokenAudit {
+                events: self.audit.events,
+                account,
+            },
         }
     }
 }
 
-impl<S, A> fmt::Debug for ApiTokenService<S, A> {
+impl<S, A, K> fmt::Debug for ApiTokenService<S, A, K> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ApiTokenService")
@@ -511,12 +534,15 @@ impl<S: ApiTokenStore> ApiTokenService<S> {
         Self {
             store,
             format,
-            audit: NoAuditEvents,
+            audit: TokenAudit {
+                events: NoAuditEvents,
+                account: OwnerIdIsSubject,
+            },
         }
     }
 }
 
-impl<S: ApiTokenStore, A: AuditEvents> ApiTokenService<S, A> {
+impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount> ApiTokenService<S, A, K> {
     /// Returns the token format this service issues and accepts.
     #[must_use]
     pub fn format(&self) -> &ApiTokenFormat {
@@ -555,15 +581,9 @@ impl<S: ApiTokenStore, A: AuditEvents> ApiTokenService<S, A> {
             .create(prepared.into_record())
             .await
             .map_err(map_store_error)?;
-        let account = owner_id.hyphenated().to_string();
-        self.audit(
-            AuditAction::ApiTokenCreated {
-                account: &account,
-                token_id: token.id,
-            },
-            now,
-        )
-        .await?;
+        self.audit
+            .record(TokenChange::Created, owner_id, token.id, now)
+            .await?;
         Ok(IssuedApiToken {
             token,
             secret: generated.into_secret(),
@@ -664,15 +684,9 @@ impl<S: ApiTokenStore, A: AuditEvents> ApiTokenService<S, A> {
             .await
             .map_err(map_store_error)?;
         if revoked {
-            let account = owner_id.hyphenated().to_string();
-            self.audit(
-                AuditAction::ApiTokenRevoked {
-                    account: &account,
-                    token_id,
-                },
-                now,
-            )
-            .await
+            self.audit
+                .record(TokenChange::Revoked, owner_id, token_id, now)
+                .await
         } else {
             Err(ApiTokenError::NotFound)
         }
@@ -730,13 +744,6 @@ impl<S: ApiTokenStore, A: AuditEvents> ApiTokenService<S, A> {
             .await
             .map_err(map_store_error)?;
         Ok(token)
-    }
-
-    async fn audit(&self, action: AuditAction<'_>, at: Timestamp) -> Result<(), ApiTokenError> {
-        self.audit
-            .record(action, at)
-            .await
-            .map_err(|error| ApiTokenError::Storage(ApiTokenStoreError::internal(error)))
     }
 }
 

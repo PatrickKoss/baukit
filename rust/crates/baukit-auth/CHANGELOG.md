@@ -4,7 +4,7 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
-- `ApiTokenService<S, A = NoAuditEvents>` and `BrowserSessionState<L, S, P, C, A = NoAuditEvents>` take a `baukit_audit::AuditEvents` through `with_audit_events`. Issuing and revoking a token record `api_token_created` and `api_token_revoked` after the store write; the session exchange records `login` after the session commits and answers 503 `audit_unavailable` without a cookie when the write fails. baukit-auth has no role-change code, so `role_changed` stays with the product.
+- `ApiTokenService<S, A = NoAuditEvents>` and `BrowserSessionState<L, S, P, C, A = NoAuditEvents>` take a `baukit_audit::AuditEvents` through `with_audit_events`. Issuing and revoking a token record `api_token_created` and `api_token_revoked` after the store write, named by the authentication subject so erasure unlinks them. The subject is the owner id by default (`OwnerIdIsSubject`, as `ApiTokenVerifier` assumes); products whose owner ids are internal user ids set an `ApiTokenAuditAccount` with `with_audit_account`; the session exchange records `login` after the session commits and answers 503 `audit_unavailable` without a cookie when the write fails. baukit-auth has no role-change code, so `role_changed` stays with the product.
 
 ## [0.36.0] - 2026-12-01
 
