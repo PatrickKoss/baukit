@@ -103,13 +103,15 @@ fn baukit_crates(options: &NewOptions) -> Vec<&'static str> {
     let auth_enabled = options.auth.is_some();
     let mut names = BASE_CRATES.to_vec();
     if auth_enabled {
-        names.extend(["baukit-auth", "baukit-credential-vault", "baukit-erasure"]);
+        names.extend([
+            "baukit-audit",
+            "baukit-auth",
+            "baukit-credential-vault",
+            "baukit-erasure",
+        ]);
     }
     if components.worker() || auth_enabled {
         names.push("baukit-jobs");
-    }
-    if components.worker() && auth_enabled {
-        names.push("baukit-audit");
     }
     if components.mcp() {
         names.push("baukit-mcp");

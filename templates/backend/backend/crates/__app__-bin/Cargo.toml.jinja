@@ -15,6 +15,7 @@ baukit-core.workspace = true
 {% endif %}axum.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
 baukit-credential-vault.workspace = true
+baukit-audit.workspace = true
 baukit-erasure.workspace = true
 baukit-http.workspace = true
 {% endif %}baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = ["browser-session"]{% endif %} }

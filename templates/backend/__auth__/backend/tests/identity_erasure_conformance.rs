@@ -45,6 +45,7 @@ impl ApiPorts for DeletingPorts {
     type Users = PostgresUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
+    type AuditEvents = baukit_audit::NoAuditEvents;
 }
 
 /// Postgres repositories in identity retain mode.
@@ -55,6 +56,7 @@ impl ApiPorts for RetainingPorts {
     type Users = PostgresUserRepository;
     type IdentityDeleter = NoAccountDeleter;
     type ProductErasure = PostgresProfileErasure;
+    type AuditEvents = baukit_audit::NoAuditEvents;
 }
 type TestError = Box<dyn Error + Send + Sync>;
 

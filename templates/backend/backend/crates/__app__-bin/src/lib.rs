@@ -592,7 +592,20 @@ impl IdentityAccountDeleter for IdentityDeleter {
     }
 }
 
-pub type IdentityErasureService = baukit_erasure::ErasureService<Arc<IdentityDeleter>>;
+/// The audit chain this deployment appends to. One product deployment is one tenant.
+pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
+pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
+
+/// Records erasures and sign-ins in the hash-chained audit log.
+pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
+    Ok(baukit_audit::PostgresAuditEvents::new(
+        pool,
+        baukit_audit::TenantId::new(AUDIT_TENANT)?,
+    ))
+}
+
+pub type IdentityErasureService =
+    baukit_erasure::ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>;
 pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
 
 /// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
@@ -660,6 +673,7 @@ pub fn identity_erasure(
     };
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
+    let audit = audit_events(pool.clone())?;
     let store = baukit_erasure::PostgresErasureStore::new(
         pool,
         secret(
@@ -680,6 +694,7 @@ pub fn identity_erasure(
             inline_timeout: std::time::Duration::from_secs(3),
             max_attempts: 12,
         },
-    )?;
+    )?
+    .with_audit_events(audit);
     Ok((service, handler))
 }{% endif %}

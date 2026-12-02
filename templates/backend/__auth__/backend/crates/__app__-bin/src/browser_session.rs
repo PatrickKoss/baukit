@@ -194,9 +194,11 @@ pub async fn browser_session_router(
         dependencies.rate_limit,
         local,
     )?;
+    let audit = crate::audit_events(dependencies.pool.clone())?;
     let state =
         BrowserSessionState::discover(config, dependencies.http, dependencies.pool, limiter)
-            .await?;
+            .await?
+            .with_audit_events(audit);
     Ok(Some(browser_session::router(state)))
 }
 

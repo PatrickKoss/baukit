@@ -515,6 +515,7 @@ impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
 {% if context.auth_enabled %}    type Users = InMemoryUserRepository;
     type IdentityDeleter = Arc<baukit_test::FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
+    type AuditEvents = baukit_audit::NoAuditEvents;
 {% endif %}}
 
 #[tokio::test]
