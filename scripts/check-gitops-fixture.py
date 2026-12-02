@@ -7,6 +7,7 @@ Needs kustomize and helm on PATH.
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import tomllib
@@ -23,6 +24,9 @@ SCALED_PROCESSES = ("api", "worker", "web")
 SCALED_REPLICAS = {"testing": 1, "production": 2}
 ARGUMENT_COUNT = 2
 USAGE_EXIT = 2
+# A value the product fills in per environment, such as a vendor key.
+ANY_VALUE = "<any non-empty value>"
+VENDOR_KEYS = {"clerk": "CLERK_PUBLISHABLE_KEY", "workos": "WORKOS_CLIENT_ID"}
 
 
 def output_of(command: list[str]) -> str:
@@ -60,17 +64,31 @@ def check_route(route: dict, environment: str, domain: str, expected_host: str) 
     return errors + check_route_tls(route, environment, domain)
 
 
-def api_issuer(values: dict) -> str | None:
+def api_setting(values: dict, suffix: str) -> str | None:
     env = values.get("api", {}).get("env", [])
-    return next((item["value"] for item in env if item["name"].endswith("__AUTH__ISSUER")), None)
+    return next((item["value"] for item in env if item["name"].endswith(f"__{suffix}")), None)
 
 
-def expected_web_env(manifest: dict, api_host: str, values: dict) -> list[dict]:
-    """The web app calls its environment's API host and signs in at the issuer the API trusts."""
-    env = [{"name": "BAUKIT_WEB_API_URL", "value": f"https://{api_host}"}]
-    if manifest["capabilities"].get("auth") == "oidc":
-        env.append({"name": "BAUKIT_WEB_OIDC_ISSUER", "value": api_issuer(values)})
+def expected_web_env(manifest: dict, api_host: str, values: dict) -> dict[str, str | None]:
+    """The web app calls its environment's API host and signs in the way the API expects."""
+    env: dict[str, str | None] = {"BAUKIT_WEB_API_URL": f"https://{api_host}"}
+    auth = manifest["capabilities"].get("auth")
+    if auth == "oidc":
+        env["BAUKIT_WEB_OIDC_ISSUER"] = api_setting(values, "AUTH__ISSUER")
+        env["BAUKIT_WEB_OIDC_CLIENT_ID"] = api_setting(values, "AUTH__BROWSER_SESSION__CLIENT_ID")
+        env["BAUKIT_WEB_OIDC_AUDIENCE"] = api_setting(values, "AUTH__AUDIENCE")
+    elif auth in VENDOR_KEYS:
+        env[f"BAUKIT_WEB_{VENDOR_KEYS[auth]}"] = ANY_VALUE
     return env
+
+
+def env_matches(actual: dict[str, str], expected: dict[str, str | None]) -> bool:
+    if actual.keys() != expected.keys():
+        return False
+    return all(
+        bool(actual[name]) if want == ANY_VALUE else actual[name] == want
+        for name, want in expected.items()
+    )
 
 
 def find(documents: list[dict], kind: str, name: str) -> dict | None:
@@ -78,6 +96,10 @@ def find(documents: list[dict], kind: str, name: str) -> dict | None:
         (doc for doc in documents if doc["kind"] == kind and doc["metadata"]["name"] == name),
         None,
     )
+
+
+def container_env(deployment: dict) -> list[dict]:
+    return deployment["spec"]["template"]["spec"]["containers"][0].get("env", [])
 
 
 def check_web(
@@ -97,10 +119,76 @@ def check_web(
             f"{environment}: capabilities.web is set but the web route or Deployment is missing"
         ]
     errors = check_route(route, environment, domain, web_host(app, environment, domain))
-    env = deployment["spec"]["template"]["spec"]["containers"][0].get("env", [])
+    env = {item["name"]: item.get("value", "") for item in container_env(deployment)}
     expected = expected_web_env(manifest, host(app, environment, domain), values)
-    if env != expected:
+    if not env_matches(env, expected):
         errors.append(f"{environment}: web env is {env}, want {expected}")
+    return errors
+
+
+def expected_api_settings(manifest: dict, environment: str) -> dict[str, object]:
+    """The API trusts its environment's web origin for CORS and, with OIDC, for browser sessions."""
+    app = manifest["app"]["name"]
+    domain = manifest["gitops"]["domain"]
+    origin = f"https://{web_host(app, environment, domain)}"
+    settings: dict[str, object] = {"HTTP__CORS_ALLOWED_ORIGINS": [origin]}
+    if manifest["capabilities"].get("auth") == "oidc":
+        settings |= {
+            "AUTH__BROWSER_SESSION__ENABLED": "true",
+            "AUTH__BROWSER_SESSION__REDIRECT_URIS": [f"{origin}/"],
+            "AUTH__BROWSER_SESSION__POST_LOGOUT_REDIRECT_URI": f"{origin}/",
+            "AUTH__BROWSER_SESSION__PUBLIC_API_ORIGIN": f"https://{host(app, environment, domain)}",
+        }
+    return settings
+
+
+def rendered_setting(env: list[dict], suffix: str, want: object) -> object:
+    value = next((item.get("value") for item in env if item["name"].endswith(f"__{suffix}")), None)
+    if isinstance(want, list) and value is not None:
+        return json.loads(value)
+    return value
+
+
+def credential_keys_source(env: list[dict]) -> dict | None:
+    entry = next(
+        (item for item in env if item["name"].endswith("__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS")),
+        None,
+    )
+    return entry.get("valueFrom", {}).get("secretKeyRef") if entry else None
+
+
+def check_browser_session(
+    env: list[dict], values: dict, documents: list[dict], environment: str
+) -> list[str]:
+    errors = []
+    if not values.get("backing", {}).get("redis", {}).get("mode"):
+        errors.append(f"{environment}: browser sessions need Redis, backing.redis.mode is unset")
+    source = credential_keys_source(env)
+    secret = source and find(documents, "Secret", source["name"])
+    if not secret or source["key"] not in secret.get("stringData", {}):
+        errors.append(
+            f"{environment}: the browser session keys come from {source}, not a Secret here"
+        )
+    return errors
+
+
+def check_api_origins(
+    documents: list[dict], values: dict, rendered: list[dict], manifest: dict, environment: str
+) -> list[str]:
+    if not manifest["capabilities"].get("web", False):
+        return []
+    app = manifest["app"]["name"]
+    api = find(rendered, "Deployment", f"{app}-api")
+    if api is None:
+        return [f"{environment}: the chart renders no Deployment {app}-api"]
+    env = container_env(api)
+    errors = [
+        f"{environment}: API {suffix} is {actual}, want {want}"
+        for suffix, want in expected_api_settings(manifest, environment).items()
+        if (actual := rendered_setting(env, suffix, want)) != want
+    ]
+    if manifest["capabilities"].get("auth") == "oidc":
+        errors.extend(check_browser_session(env, values, documents, environment))
     return errors
 
 
@@ -153,6 +241,7 @@ def check_environment(root: Path, manifest: dict, environment: str) -> list[str]
                 f"{environment}: route targets Service {service}, chart renders {sorted(services)}"
             )
     errors.extend(check_web(routes, values, rendered, manifest, environment))
+    errors.extend(check_api_origins(documents, values, rendered, manifest, environment))
     errors.extend(check_replicas(app, rendered, environment))
     return errors
 
