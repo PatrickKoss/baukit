@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Products generated with `--auth` serve `GET /me/export`, a data portability export in the baukit data subject export format version 1, with a test that validates it against the schema. The data inventory points the account tables at that route.
+
 ## [0.37.0] - 2026-12-03
 
 - Breaking for products: the `ob-adapter-span` and `ob-service-span` rules of `baukit check` require `err(level = "warn")` where they required `err`, and fail on bare `err` and `err(level = "error")`. Replace `err` with `err(level = "warn")` in each `#[tracing::instrument(...)]` they report. The level may be written `"warn"`, `"WARN"`, `Level::WARN` or `tracing::Level::WARN`. Inner spans then log the error at WARN and the HTTP response writes the one ERROR line per failed request.

@@ -1,7 +1,10 @@
 {% if context.platform %}mod platform;
 pub use platform::*;
 
-{% endif %}{% if context.auth_enabled %}use std::{collections::BTreeMap, sync::Arc};
+{% endif %}{% if context.auth_enabled %}mod export;
+pub use export::EXPORT_CATEGORIES;
+
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -134,6 +137,7 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
     );
     let protected = protected
         .route("/me", get(current_user::<P>))
+        .route("/me/export", get(export::export_current_user::<P>))
         .merge(consent_routes::<ApiState<P>, P::Consent>())
         .route_layer(privacy_signal)
         .route_layer(fence);
@@ -728,7 +732,7 @@ fn error_response_rules() -> ErrorResponseRules {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(list_items, get_item, create_item, update_item, delete_item, pull_items{% if context.auth_enabled %}, current_user, erase_current_user, erasure_status{% endif %}),
+    paths(list_items, get_item, create_item, update_item, delete_item, pull_items{% if context.auth_enabled %}, current_user, export::export_current_user, erase_current_user, erasure_status{% endif %}),
     components(schemas(ItemDto, SaveItemRequest, ItemChangeDto, ItemPullPageDto, ErrorEnvelope, ErrorBody{% if context.auth_enabled %}, CurrentUserDto, ErasureDto{% endif %})),
     tags(
         (name = "items", description = "Example item operations"){% if context.auth_enabled %},

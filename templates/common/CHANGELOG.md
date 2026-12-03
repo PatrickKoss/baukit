@@ -1,7 +1,9 @@
 # Changelog
 
 ## [Unreleased]
-
+{% if context.backend and context.auth_enabled %}
+- `GET /me/export` returns the caller's profile, items and consent history in the baukit data subject export format version 1. Copy `backend/crates/<app>-api/src/export.rs`, add `mod export;` and the route next to `GET /me` in the API crate, and add `export::export_current_user` to the OpenAPI paths. `data-inventory.toml` points `items`, `user_identities` and `consent_records` at the new route. Add your own personal tables to the export as described in the baukit data portability guide.
+{% endif %}
 ## [0.37.0] - 2026-12-03
 
 {% if context.backend %}- Migration first: replace `err` with `err(level = "warn")` in every `#[tracing::instrument(...)]` on an adapter, service or handler method, for example `#[tracing::instrument(skip_all, err(level = "warn"))]`. `baukit check` enforces it from 0.37 and fails on bare `err` and on `err(level = "error")`. Bare `err` made each layer write its own ERROR event, so one failed request logged two or three ERROR lines. Inner spans now record the error at WARN, and the HTTP response stays the one ERROR line, which now carries the cause's whole source chain. The generated adapters and services already use the new form.

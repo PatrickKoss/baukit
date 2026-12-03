@@ -20,6 +20,7 @@ use ports::InMemoryPorts;
 use ports::test_consent;
 
 use {{ context.app_crate }}_api::ApiState;
+use {{ context.app_crate }}_api::EXPORT_CATEGORIES;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
@@ -223,5 +224,74 @@ async fn sec_gpc_withdraws_sale_share_and_analytics() -> Result<(), Box<dyn Erro
     .await?;
     assert_eq!(exempt.status, StatusCode::CONFLICT);
     assert_eq!(exempt.body["error"]["code"], "consent_purpose_exempt");
+    Ok(())
+}
+
+fn export_validator() -> Result<jsonschema::Validator, Box<dyn Error>> {
+    let schema: Value = serde_json::from_str(baukit_data_subject::EXPORT_SCHEMA)?;
+    Ok(jsonschema::draft202012::new(&schema)?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn export_returns_only_the_callers_data_in_the_documented_format()
+-> Result<(), Box<dyn Error>> {
+    let issuer = MockOidcServer::start().await?;
+    let (app, _fixture) = app(&issuer).await?;
+    let alice = issuer.issue_session("export-alice", AUDIENCE, TOKEN_LIFETIME)?;
+    let bob = issuer.issue_session("export-bob", AUDIENCE, TOKEN_LIFETIME)?;
+    for (token, name) in [(&alice, "alice item"), (&bob, "bob item")] {
+        let created = send(
+            &app,
+            Method::POST,
+            "/items",
+            Some(token.access_token()),
+            false,
+            Some(json!({ "name": name })),
+        )
+        .await?;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    let granted = send(
+        &app,
+        Method::PUT,
+        "/me/consents/analytics",
+        Some(alice.access_token()),
+        false,
+        Some(decision("granted")),
+    )
+    .await?;
+    assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);
+
+    let export = send(
+        &app,
+        Method::GET,
+        "/me/export",
+        Some(alice.access_token()),
+        false,
+        None,
+    )
+    .await?;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    export_validator()?
+        .validate(&export.body)
+        .map_err(|error| error.to_string())?;
+    assert_eq!(export.body["formatVersion"], "1");
+    let names: Vec<&str> = export.body["categories"]
+        .as_array()
+        .ok_or("categories is not an array")?
+        .iter()
+        .filter_map(|category| category["category"].as_str())
+        .collect();
+    assert_eq!(names, EXPORT_CATEGORIES);
+    let categories = &export.body["categories"];
+    assert_eq!(categories[0]["records"][0]["subject"], "export-alice");
+    assert_eq!(categories[1]["records"].as_array().map(Vec::len), Some(1));
+    assert_eq!(categories[1]["records"][0]["name"], "alice item");
+    assert_eq!(categories[2]["records"][0]["purpose"], "analytics");
+    assert_eq!(categories[2]["records"][0]["decision"], "granted");
+
+    let anonymous = send(&app, Method::GET, "/me/export", None, false, None).await?;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     Ok(())
 }

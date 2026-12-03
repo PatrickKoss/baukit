@@ -1,7 +1,9 @@
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
-# file into the record of processing, the subprocessor list and the app store privacy answers.
+# file into the record of processing, the subprocessor list and the app store privacy answers.{% if context.backend and context.auth_enabled %}
+# `GET /me/export` returns the account's data in the baukit export format: add a category for each
+# new personal table in the API crate's export module and point the table's `export` entry here.{% endif %}
 
 [processing]
 controller = "{{ context.app_name }} operator (replace with the legal entity)"
@@ -37,7 +39,7 @@ purpose = "service"
 retention = "until the user deletes the item{% if context.auth_enabled %} or the account{% endif %}"
 legal_basis = "Art. 6(1)(b) GDPR"
 erasure = { delete = "{% if context.auth_enabled %}DELETE FROM items WHERE owner_id = $1{% else %}UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL{% endif %}" }
-export = { route = "GET /items" }
+export = { route = "{% if context.auth_enabled %}GET /me/export{% else %}GET /items{% endif %}" }
 
 [tables.items.columns]
 id = { category = "identifier", personal = false }
@@ -76,7 +78,7 @@ purpose = "account"
 retention = "until the account is erased"
 legal_basis = "Art. 6(1)(b) GDPR"
 erasure = { delete = "DELETE FROM user_identities WHERE subject = $1" }
-export = { route = "GET /me" }
+export = { route = "GET /me/export" }
 
 [tables.user_identities.columns]
 user_id = { category = "identifier", personal = false }
@@ -172,7 +174,7 @@ purpose = "consent"
 retention = "until the account is erased; the audit chain keeps a pseudonymous proof"
 legal_basis = "Art. 6(1)(c) GDPR with Art. 7(1) GDPR"
 erasure = { delete = "erase_consents" }
-export = { route = "GET /me/consents/history" }
+export = { route = "GET /me/export" }
 
 [tables.consent_records.columns]
 id = { category = "identifier", personal = false }
