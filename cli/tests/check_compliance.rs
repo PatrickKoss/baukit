@@ -207,3 +207,77 @@ fn the_baukit_catalog_passes() -> Result<()> {
     ensure!(code == 0, "{output}");
     Ok(())
 }
+
+fn with_crypto(crypto: &str) -> Result<tempfile::TempDir> {
+    let root = repository(RESOLVING)?;
+    let catalog = fs::read_to_string(root.path().join(CATALOG))?;
+    write(root.path(), CATALOG, &format!("{catalog}\n{crypto}"))?;
+    Ok(root)
+}
+
+fn crypto(name: &str, file: &str, quantum: &str, controls: &str) -> String {
+    format!(
+        r#"
+[[crypto]]
+name = "{name}"
+algorithm = "HMAC-SHA256"
+file = "{file}"
+quantum = "{quantum}"
+plan = "Symmetric MAC with a 256-bit key."
+controls = [{controls}]
+"#
+    )
+}
+
+#[test]
+fn a_resolving_crypto_use_passes() -> Result<()> {
+    let root = with_crypto(&crypto(
+        "Webhooks",
+        "SECURITY.md",
+        "resistant",
+        r#""BK-01""#,
+    ))?;
+    ensure!(render(root.path())?.0 == 0, "oscal render failed");
+    let (code, output) = check(root.path())?;
+    ensure!(code == 0, "{output}");
+    Ok(())
+}
+
+#[test]
+fn a_crypto_use_in_a_missing_file_fails() -> Result<()> {
+    let root = with_crypto(&crypto("Webhooks", "src/gone.rs", "resistant", ""))?;
+    assert_fails(
+        root.path(),
+        "crypto `Webhooks`: file `src/gone.rs` does not exist",
+    )
+}
+
+#[test]
+fn a_crypto_use_naming_an_unknown_control_fails() -> Result<()> {
+    let root = with_crypto(&crypto(
+        "Webhooks",
+        "SECURITY.md",
+        "resistant",
+        r#""BK-99""#,
+    ))?;
+    assert_fails(
+        root.path(),
+        "crypto `Webhooks` names unknown control `BK-99`",
+    )
+}
+
+#[test]
+fn a_duplicate_crypto_use_fails() -> Result<()> {
+    let entry = crypto("Webhooks", "SECURITY.md", "resistant", "");
+    let root = with_crypto(&format!("{entry}{entry}"))?;
+    assert_fails(root.path(), "crypto `Webhooks` is defined twice")
+}
+
+#[test]
+fn an_unknown_quantum_rating_fails() -> Result<()> {
+    let root = with_crypto(&crypto("Webhooks", "SECURITY.md", "probably", ""))?;
+    let (code, output) = check(root.path())?;
+    ensure!(code != 0, "{output}");
+    ensure!(output.contains("unknown variant `probably`"), "{output}");
+    Ok(())
+}

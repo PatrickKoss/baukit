@@ -21,6 +21,9 @@ pub struct Catalog {
     pub frameworks: BTreeMap<String, Framework>,
     #[serde(rename = "control")]
     pub controls: Vec<Control>,
+    /// Each place baukit uses cryptography, with its post-quantum readiness.
+    #[serde(default, rename = "crypto")]
+    pub crypto_uses: Vec<CryptoUse>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +54,33 @@ pub struct Control {
     #[serde(default)]
     pub mappings: BTreeMap<String, Vec<String>>,
     pub enforced_by: Vec<Enforcement>,
+}
+
+/// One use of cryptography and how a cryptographically relevant quantum computer affects it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CryptoUse {
+    pub name: String,
+    pub algorithm: String,
+    /// The source file that calls the algorithm.
+    pub file: String,
+    pub quantum: QuantumReadiness,
+    /// Why the rating holds, and for `vulnerable` the migration path.
+    pub plan: String,
+    /// Controls that rely on this use.
+    #[serde(default)]
+    pub controls: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum QuantumReadiness {
+    /// Symmetric or hash based with at least 256-bit keys or output.
+    Resistant,
+    /// A classical and a post-quantum algorithm combined.
+    Hybrid,
+    /// Broken by Shor's algorithm; needs a migration.
+    Vulnerable,
 }
 
 /// Something in the repository that enforces a control.
@@ -132,6 +162,7 @@ impl Catalog {
             }
             problems.extend(control_problems(control, &self.frameworks, &patterns));
         }
+        problems.extend(crypto_problems(&self.crypto_uses, &seen));
         Ok(problems)
     }
 }
@@ -194,6 +225,28 @@ fn framework_problems(
             problems.push(format!(
                 "framework `{key}` needs an https source naming the primary text"
             ));
+        }
+    }
+    problems
+}
+
+fn crypto_problems(uses: &[CryptoUse], control_ids: &BTreeSet<&str>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut names = BTreeSet::new();
+    for crypto in uses {
+        let name = crypto.name.trim();
+        if name.is_empty() {
+            problems.push("a crypto entry has no name".to_owned());
+        } else if !names.insert(name) {
+            problems.push(format!("crypto `{name}` is defined twice"));
+        }
+        if crypto.algorithm.trim().is_empty() || crypto.plan.trim().is_empty() {
+            problems.push(format!("crypto `{name}` needs an algorithm and a plan"));
+        }
+        for control in &crypto.controls {
+            if !control_ids.contains(control.as_str()) {
+                problems.push(format!("crypto `{name}` names unknown control `{control}`"));
+            }
         }
     }
     problems
