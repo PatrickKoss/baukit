@@ -272,6 +272,7 @@ spec:
         app.kubernetes.io/name: $release-workload
     spec:
       restartPolicy: Never
+      priorityClassName: tenant-standard
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -287,8 +288,8 @@ spec:
           args:
             - python3 /workload/trace_workload.py --api-url http://$release:8080 --stop-file /tmp/stop --device-id $device && exec sleep 3600
           resources:
-            requests: {cpu: 10m, memory: 48Mi, ephemeral-storage: 16Mi}
-            limits: {cpu: 200m, memory: 96Mi, ephemeral-storage: 64Mi}
+            requests: {cpu: 10m, memory: 96Mi, ephemeral-storage: 16Mi}
+            limits: {memory: 96Mi, ephemeral-storage: 64Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
