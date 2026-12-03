@@ -23,11 +23,11 @@ export const authClient: SignInPort = createSignInPort(
       storageKeyPrefix: `${PRODUCT_NAME}:oidc`,
     }),
 );
-{% else %}import type { SignInPort } from './sign-in/port';
+{% else %}import { runtimeConfig } from './runtime-config';
+import type { SignInPort } from './sign-in/port';
 import { createLocalSignIn } from './sign-in/local';
 import { createProductionSignIn } from './sign-in/production';
 
-// Vite replaces MODE at build time, so a production bundle drops the local adapter.
 export const authClient: SignInPort =
-  import.meta.env.MODE === 'production' ? createProductionSignIn() : createLocalSignIn();
+  runtimeConfig().localOidcIssuer === undefined ? createProductionSignIn() : createLocalSignIn();
 {% endif %}

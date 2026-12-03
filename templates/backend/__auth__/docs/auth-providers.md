@@ -258,29 +258,32 @@ with PKCE S256 against this realm: in the browser through the
 `test` with `development-password`. `src/sign-in/production.ts` uses the {{ "Clerk" if context.auth_clerk else "WorkOS" }}
 SDK described above.
 
-The build picks the adapter. Vite's `--mode production`, the default for
-`vite build`, selects the production adapter in `web/src/auth.ts`, and Rollup
-drops the local adapter from the bundle. Every other mode, including `vite` and
-Vitest, uses the local adapter. On mobile, `metro.config.js` resolves
+The web app picks its adapter when it starts. `web/src/auth.ts` uses the local adapter
+when the runtime config has `localOidcIssuer`, which `BAUKIT_WEB_LOCAL_OIDC_ISSUER`
+sets, and the production adapter otherwise. `vite` and `vite preview` set it to this
+realm. The image and the app both refuse it unless `BAUKIT_WEB_ENVIRONMENT` is `local`
+or `testing`.
+
+On mobile, the build picks the adapter. `metro.config.js` resolves
 `src/sign-in/local.ts` to `src/sign-in/production.ts` when `NODE_ENV` is
 `production`, which `expo export` and release builds set, unless
 `BAUKIT_QA_BUILD=1` marks a QA build that signs in against the local realm.
 Jest, TypeScript and `expo start` see the local adapter. No runtime flag can switch
-a production bundle back to Keycloak. The QA scripts export `BAUKIT_QA_BUILD` in
+a production mobile bundle back to Keycloak. The QA scripts export `BAUKIT_QA_BUILD` in
 their shell. Expo loads every `mobile/.env*` file into each export, so
 `metro.config.js` refuses to bundle when one of them sets the flag, and
 `baukit doctor` rejects it in `mobile/.env.example` and `mobile/.env`. The app
 config passes `EXPO_PUBLIC_LOCAL_OIDC_ISSUER` to the app only in development and
 QA builds, and adds `apiBaseUrl` only when `EXPO_PUBLIC_API_URL` is set. The
-loopback API fallback lives in the app code under `__DEV__`. The web build picks
-its adapter from Vite's `--mode`, which no `web/.env` file can set.
+loopback API fallback lives in the app code under `__DEV__`.
 
 `BAUKIT_WEB_LOCAL_OIDC_ISSUER` and `EXPO_PUBLIC_LOCAL_OIDC_ISSUER` override the
 realm URL, for example for a physical device on the LAN. Both default to
 `http://localhost:{{ context.keycloak_host_port }}/realms/{{ context.app_name }}`.
 
 `pnpm check:bundle` in `web/` and `mobile/` builds production and fails when the
-output contains the Keycloak adapter, a `/realms/` URL or a loopback URL. The
+output contains the Keycloak adapter, a `/realms/` URL or a loopback URL. The web
+check accepts Keycloak code in `src/sign-in/local.ts` only. The
 mobile check exports Android and iOS{% if context.pwa and not context.web %}, and the Expo web build,{% endif %} with source maps and `--clear`
 in a private Metro cache, loads `mobile/.env` as a developer's export does
 (the `.env.example` values when no `mobile/.env` exists), scans files copied

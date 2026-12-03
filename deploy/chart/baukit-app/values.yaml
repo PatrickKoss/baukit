@@ -532,6 +532,7 @@ web:
   # Each NAME becomes the env var BAUKIT_WEB_<NAME>, which the image validates
   # at start and writes to /runtime-config.json and its CSP. API_URL is
   # required when enabled; the image refuses to start on an invalid value.
+  # ENVIRONMENT is refused here: the chart passes deploymentEnvironment.
   # runtime:
   #   API_URL: https://api.example.com
   #   OIDC_ISSUER: https://identity.example.com/realms/example

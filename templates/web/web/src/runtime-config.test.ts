@@ -51,7 +51,21 @@ describe('parseRuntimeConfig', () => {
 {% endif %}  ])('rejects %s', (_label, value) => {
     expect(() => parseRuntimeConfig(value)).toThrow(RuntimeConfigError);
   });
-});
+{% if context.auth_enabled and not context.auth_oidc %}
+  const localIssuer = 'https://id.lab.example.test/realms/lab';
+
+  it.each(['local', 'testing'])('accepts a local issuer in the %s environment', (environment) => {
+    expect(parseRuntimeConfig({ apiUrl: VALID.apiUrl, environment, localOidcIssuer: localIssuer })).toMatchObject({
+      localOidcIssuer: localIssuer,
+    });
+  });
+
+  it.each(['production', 'staging', 'Testing', '', undefined])('refuses a local issuer in environment %j', (environment) => {
+    expect(() => parseRuntimeConfig({ ...VALID, environment, localOidcIssuer: localIssuer })).toThrow(
+      'localOidcIssuer needs a local or testing environment',
+    );
+  });
+{% endif %}});
 
 describe('loadRuntimeConfig', () => {
   it('fetches the config without caches or credentials', async () => {

@@ -102,7 +102,10 @@ class IngressSuiteWebTests(unittest.TestCase):
         self.assertEqual(container["image"], "localhost/baukit-e2e/web:local")
         self.assertEqual(
             container["env"],
-            [{"name": "BAUKIT_WEB_API_URL", "value": "https://echo-ingress.localhost"}],
+            [
+                {"name": "BAUKIT_WEB_ENVIRONMENT", "value": "local"},
+                {"name": "BAUKIT_WEB_API_URL", "value": "https://echo-ingress.localhost"},
+            ],
         )
         self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
         self.assertIn("web_image=localhost/baukit-e2e/web:local", (E2E / "run.sh").read_text())

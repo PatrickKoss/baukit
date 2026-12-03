@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `config.secretDelivery: files` mounts the app's Secrets in one read-only volume and sets `<PREFIX>_SECRETS_DIR`, so a render passes `disallow-secrets-in-env`. The default `env` renders the same variables as before. The README section "Runtime contract" lists what to check before switching a running product.
+- The web container gets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`. Rendering fails when `web.runtime` sets `ENVIRONMENT`, so remove that key if a product uses it.
 
 ## [0.37.0] - 2026-12-03
 
