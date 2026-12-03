@@ -33,7 +33,11 @@ The web template uses it in two places:
 - `src/accessible-dialog.tsx` uses `useFocusTrap`, `useInert` and `useSingleFlight` from `@baukit/a11y-core/web`.
 - `src/navigation-shell.tsx` uses `createRouteFocusController` to move focus to the new page heading after a route change.
 
-The mobile template does the same in `src/route-heading-focus.ts`. The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
+The mobile template does the same in `src/route-heading-focus.ts`.
+
+The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
+
+The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
 
 ## Navigation
 

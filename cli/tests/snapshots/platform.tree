@@ -148,6 +148,7 @@ a4344a3002bf693d1668a67905b868957a78c35372b985f8714b36cd380f6aeb  deploy/gitops/
 11825d4ebd05a71fa16161dae20b42ab50ea7db2932fe32824331456cb516861  deploy/observability/dashboards/api.json
 0fa79a726c97eef77008c656bd45097218b53cde16931a40d2672787c3334fdb  deploy/observability/rules/api.rules.yml
 4a9afc6bc5a4a4a913fd3ffec2587c165144173240d91e49fcee347bf32545c3  deploy/values.yaml
+8db0cb696d28436e00444a9e8af46430f90888a4cb3926c3fdc13640b2a27c01  docs/accessibility-statement.md
 aa3b49a63c70217aec55fbe7fdc57739a201fcbbd503f078cbb0235a520f61cc  docs/adr/0001-backend-boundaries.md
 095700bd49aacd321a7a6f089332a02e0762d2627dc1076e451bbc799849c2ac  docs/auth-providers.md
 25ac3938277cb151bbd0c3c8c1ed32687fda909055bf58f007cccc9d806ebeba  docs/durable-jobs.md
@@ -241,7 +242,7 @@ d798f3ab451592c8ac3b039a0081a9d9bc05de6fd7cd436c4cf6dd842b42b0d3  web/csp/runtim
 e6eeadda8ed1fb75cab41425d87758934175f03151a2d09591650cea394f7e87  web/e2e/playwright.config.ts
 af5c927ec1cf277064db15f7127f59456bf4934be70d9fc2ebad301e5ad9a2fe  web/e2e/playwright.faults.config.ts
 fb53628018fe1260bf025cb82b93cbbf20913bff19e47b5f0cf8ceae54d1cb34  web/e2e/playwright.stack.config.ts
-f232750155bf50c916f6c7224099386dba48aa68cae89a6b97a67a7e1138b6cb  web/e2e/qa.config.ts
+2f197616d19c23e057649c7f51cb800ad0ee4385b50eac67166e312c420d9d73  web/e2e/qa.config.ts
 a10805461fbba838655c2cb610336f6d9351de2a862c4b5c21f643b8bd00177a  web/e2e/stack/global-setup.ts
 7bf3e7a41eb4966d793cc93cc89762671cfc5375a51f3c9eea124dfb4f5e2082  web/e2e/stack/global-teardown.ts
 170b7b7ebcac26d4d7d98a05b3dad71b014ed76c50d28ceb7660c389f5edb826  web/e2e/stack/keycloak.ts
@@ -255,7 +256,7 @@ cdfbaea7fd0b302dfcd10cd0896e09f11c53d68f8d97fee66fbe030b8e8d63f3  web/e2e/stack/
 78a53809f065490da77e23c6fd84c348ecff4287f5f6ce55909562ba170cb89f  web/e2e/tests/geometry.ts
 1fca7694eb56c65d289b6d0eb1f7aab25cb02e99cdc2b88a097e01dbfad86757  web/e2e/tests/qa-auth-expiry.spec.ts
 4279ef9b4eb81fa19319060684721f24ff6a8eb38c225beed11d23b0d82b1ed2  web/e2e/tests/qa-auth-isolation.spec.ts
-7084465ba7e6b40f251633cc79f02e77c431c0c70791eec313039e0d58299939  web/e2e/tests/qa-axe.spec.ts
+d7f15de0ac46c87f31f077a0c41c8787b56ef917aaad6e45d992b075af371b2b  web/e2e/tests/qa-axe.spec.ts
 45e2b47e87a5e179acc9a9ec913149bb2edaf7d30a246c39167a24c8e0edcb08  web/e2e/tests/qa-console.spec.ts
 0523b5d4d4c151888ebec24e620330f0ec9822f53e02040f2036f4348a662b9a  web/e2e/tests/qa-dialog-focus.spec.ts
 420c917a53ea8aaae166e63c7eaa63a654e069a5c6e10e447aac26004c237b35  web/e2e/tests/qa-geometry.spec.ts
@@ -264,7 +265,7 @@ af98e019d3c8917f227c70d4bd75f8006979a2053d3d5909ae3e97ea818d68c1  web/e2e/tests/
 dca6c90351f207b8a9b2696b71a94f7fae88ceec3c9c785d7d3549a585d9cd4e  web/e2e/tests/qa-route-state.spec.ts
 1bd6358d38270ebe5e17c4b847fb1214a824cbe86e2dd6b5ac666f35a6804af5  web/e2e/tests/qa-scroll.spec.ts
 c4822bf2613ffb0b8e3943c12c7aa279932f8adb1d2298e1cde49775affa76c4  web/e2e/tests/qa-submit-guards.spec.ts
-dbf0069d30366e89d2f0f2ebc0ee8430f93b2f3b2488a318892a47361d483ec4  web/e2e/tests/qa.ts
+2756fb213bb24a488a3c0d8de627430a7b414a040269c1844b4eaf82864a2221  web/e2e/tests/qa.ts
 76e3682f723f67125190e65d8404111aaf512e03afb48a196fad8ca1b4e748c8  web/e2e/tsconfig.json
 1db472a16524ca3605cc053bf739f2884933e617a647b95ae6175a42b38ad5b9  web/eslint.config.js
 a7cedb08c6dd5ac002ab3ee4d322234b0a30af7909058cb1e9811afed7a9be09  web/index.html

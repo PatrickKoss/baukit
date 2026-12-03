@@ -67,37 +67,39 @@ export async function openRoute(page: Page, path: string, authenticated = false)
   await page.goto(path);
 }
 
+/** WCAG 2.2 level A and AA, the success criteria EN 301 549 clause 9 requires. */
+export const WCAG_AA_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] as const;
+
 /**
- * Blocking violations are the serious and critical ones. Everything axe reports
- * is attached so a failure names the offending nodes instead of a bare count.
+ * Any WCAG A or AA violation fails, whatever impact axe assigns it. The full
+ * report, including incomplete checks, is attached so a failure names the
+ * offending nodes instead of a bare count.
  */
-export async function expectNoBlockingAxeViolations(
+export async function expectNoAxeViolations(
   page: Page,
   testInfo: TestInfo,
   screen: string,
 ): Promise<void> {
-  const results = await new AxeBuilder({ page }).analyze();
-  const blocking = results.violations.filter(
-    ({ impact }) => impact === 'serious' || impact === 'critical',
-  );
+  const results = await new AxeBuilder({ page }).withTags([...WCAG_AA_TAGS]).analyze();
   await testInfo.attach(`axe-${screen}`, {
     body: Buffer.from(
-      JSON.stringify({ incomplete: results.incomplete, violations: blocking }, null, 2),
+      JSON.stringify({ incomplete: results.incomplete, violations: results.violations }, null, 2),
     ),
     contentType: 'application/json',
   });
   expect
     .soft(
-      blocking.map(({ help, id, nodes }) => ({
+      results.violations.map(({ help, id, impact, nodes }) => ({
         help,
         id,
+        impact,
         nodes: nodes.map(({ failureSummary, html, target }) => ({
           failureSummary,
           html,
           target,
         })),
       })),
-      `${screen} has serious or critical axe violations`,
+      `${screen} has WCAG A or AA axe violations`,
     )
     .toEqual([]);
 }
