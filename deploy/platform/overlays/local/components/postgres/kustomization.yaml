@@ -40,10 +40,10 @@ patches:
     patch: |-
       - op: replace
         path: /spec/resources/requests/memory
-        value: 192Mi
+        value: 384Mi
       - op: replace
         path: /spec/resources/limits/memory
-        value: 192Mi
+        value: 384Mi
       - op: replace
         path: /spec/storage/size
         value: 2Gi

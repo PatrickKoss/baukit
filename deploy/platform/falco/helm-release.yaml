@@ -35,9 +35,9 @@ spec:
     resources:
       requests:
         cpu: 100m
-        memory: 384Mi
+        memory: 1Gi
       limits:
-        memory: 384Mi
+        memory: 1Gi
         # null drops the chart's default CPU limit.
         cpu: null
     driver:
@@ -119,9 +119,9 @@ spec:
       resources:
         requests:
           cpu: 10m
-          memory: 32Mi
+          memory: 64Mi
         limits:
-          memory: 32Mi
+          memory: 64Mi
       webui:
         enabled: false
       serviceMonitor:

@@ -154,9 +154,9 @@ spec:
     resources:
       requests:
         cpu: 50m
-        memory: 64Mi
+        memory: 256Mi
       limits:
-        memory: 64Mi
+        memory: 256Mi
     extraObjects:
       - apiVersion: traefik.io/v1alpha1
         kind: Middleware

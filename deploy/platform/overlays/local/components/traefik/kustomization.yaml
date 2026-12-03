@@ -18,10 +18,10 @@ patches:
         value: 25m
       - op: replace
         path: /spec/values/resources/requests/memory
-        value: 48Mi
+        value: 192Mi
       - op: replace
         path: /spec/values/resources/limits/memory
-        value: 48Mi
+        value: 192Mi
       - op: add
         path: /spec/values/tlsStore
         value:

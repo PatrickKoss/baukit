@@ -9,9 +9,9 @@ spec:
     resources:
       requests:
         cpu: 25m
-        memory: 96Mi
+        memory: 256Mi
       limits:
-        memory: 96Mi
+        memory: 256Mi
   configuration:
     # Required schema marker. The overlay MUST replace this entire path.
     destinationPath: s3://__OVERLAY_REQUIRED__/

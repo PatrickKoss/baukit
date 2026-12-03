@@ -59,10 +59,10 @@ spec:
           resources:
             requests:
               cpu: 10m
-              memory: 16Mi
+              memory: 64Mi
               ephemeral-storage: 16Mi
             limits:
-              memory: 16Mi
+              memory: 64Mi
               ephemeral-storage: 64Mi
           securityContext:
             allowPrivilegeEscalation: false

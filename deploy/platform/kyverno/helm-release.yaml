@@ -137,9 +137,9 @@ spec:
       resources:
         requests:
           cpu: 25m
-          memory: 64Mi
+          memory: 128Mi
         limits:
-          memory: 64Mi
+          memory: 128Mi
     cleanupController:
       image:
         tag: "v1.20.0@sha256:0f9ce0c203561c52499e871a987ff987371f57385fcafe7af1a01dfd6db1feee"
@@ -152,9 +152,9 @@ spec:
       resources:
         requests:
           cpu: 25m
-          memory: 64Mi
+          memory: 128Mi
         limits:
-          memory: 64Mi
+          memory: 128Mi
     reportsController:
       image:
         tag: "v1.20.0@sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03"
@@ -188,3 +188,12 @@ spec:
               - op: add
                 path: /spec/priorityClassName
                 value: platform-standard
+          # crds.migration.podResources renders a null CPU limit literally, so the patch removes it.
+          - target:
+              group: batch
+              version: v1
+              kind: Job
+              name: kyverno-migrate-resources
+            patch: |-
+              - op: remove
+                path: /spec/template/spec/containers/0/resources/limits/cpu

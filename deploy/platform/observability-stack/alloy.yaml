@@ -54,9 +54,9 @@ spec:
       resources:
         requests:
           cpu: 50m
-          memory: 128Mi
+          memory: 384Mi
         limits:
-          memory: 128Mi
+          memory: 384Mi
       configMap:
         content: |-
           // Alloy owns logs only. Metrics remain Prometheus-scraped and
@@ -169,9 +169,9 @@ spec:
       resources:
         requests:
           cpu: 10m
-          memory: 32Mi
+          memory: 64Mi
         limits:
-          memory: 32Mi
+          memory: 64Mi
     rbac:
       create: true
       rules:

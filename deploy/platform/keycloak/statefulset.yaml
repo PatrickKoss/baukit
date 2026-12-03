@@ -75,8 +75,8 @@ spec:
             - name: kc-conf
               mountPath: /kc-conf
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {memory: 16Mi}
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 64Mi}
           securityContext: &container-security
             allowPrivilegeEscalation: false
             capabilities:
@@ -110,8 +110,8 @@ spec:
             - name: KC_CACHE
               value: local
           resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 256Mi}
+            requests: {cpu: 100m, memory: 768Mi}
+            limits: {memory: 768Mi}
           securityContext: *container-security
           volumeMounts: &keycloak-mounts
             - name: quarkus
