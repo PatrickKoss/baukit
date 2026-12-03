@@ -67,14 +67,14 @@ fn root(src: &Path) -> &Path {
     src.ancestors().nth(4).unwrap_or(src)
 }
 
-fn compose_with(product: &Product, call: &str, merge: &str) -> anyhow::Result<()> {
+fn compose_with(product: &Product, imports: &str, call: &str, merge: &str) -> anyhow::Result<()> {
     let compose = product
         .compose
         .replace(MOUNT, &format!("let mcp_app = {call}("))
         .replace(MERGE, merge);
     fs::write(
         product.src.join("compose.rs"),
-        format!("{compose}\nmod mcp;\n{MERGE_INTO}"),
+        format!("{imports}\n{compose}\nmod mcp;\n{MERGE_INTO}"),
     )?;
     Ok(())
 }
@@ -97,7 +97,7 @@ fn doctor_accepts_mcp_routers_called_through_module_paths() -> anyhow::Result<()
             "let api = merge_into(api, mcp_app, limits.as_ref());",
         ),
     ] {
-        compose_with(&product, call, merge)?;
+        compose_with(&product, "", call, merge)?;
         if let Err(error) = doctor(root(&product.src)) {
             panic!("{call} with {merge}: {error}");
         }
@@ -120,7 +120,7 @@ fn doctor_rejects_module_path_mcp_routers_that_are_unmounted_or_unlimited() -> a
             "let api = api.merge(rate_limited(mcp_app, limits.as_ref()));",
         ),
     ] {
-        compose_with(&product, call, merge)?;
+        compose_with(&product, "", call, merge)?;
         let error = doctor(root(&product.src))
             .err()
             .map(|error| error.to_string())
@@ -130,5 +130,60 @@ fn doctor_rejects_module_path_mcp_routers_that_are_unmounted_or_unlimited() -> a
             "{call} with {merge}: {error}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn doctor_follows_use_items_to_the_mcp_router_and_the_rate_limiter() -> anyhow::Result<()> {
+    let product = product()?;
+    let limited = "let api = api.merge(rate_limited(mcp_app, limits.as_ref()));";
+    for (imports, call, merge) in [
+        (
+            "use crate::compose::mcp as mounted;",
+            "mounted::router",
+            limited,
+        ),
+        (
+            "use self::mcp::router as mcp_router;",
+            "mcp_router",
+            limited,
+        ),
+        ("use super::wiring;", "wiring::router", limited),
+        (
+            "use crate::{wiring::{self as relocated}, compose::mcp::router as unused};",
+            "relocated::router",
+            limited,
+        ),
+        (
+            "use crate::rate_limits::rate_limited as limit;",
+            "mcp::router",
+            "let api = api.merge(limit(mcp_app, limits.as_ref()));",
+        ),
+    ] {
+        compose_with(&product, imports, call, merge)?;
+        if let Err(error) = doctor(root(&product.src)) {
+            panic!("{imports} {call} with {merge}: {error}");
+        }
+    }
+    compose_with(&product, "use crate::wiring::*;", "router", limited)?;
+    let error = doctor(root(&product.src))
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(
+        error.contains("router merge") && error.contains("use crate::wiring::*"),
+        "{error}"
+    );
+    compose_with(
+        &product,
+        "use crate::cors::allow as rate_limited;",
+        "mcp::router",
+        limited,
+    )?;
+    let error = doctor(root(&product.src))
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(error.contains("router merge"), "{error}");
     Ok(())
 }

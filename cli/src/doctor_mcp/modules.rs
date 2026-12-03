@@ -2,7 +2,10 @@ use std::path::{Component, Path};
 
 use anyhow::Result;
 
-use crate::doctor_layout::{self, RustCrate};
+use crate::{
+    doctor_layout::{self, RustCrate},
+    rust_paths::Imports,
+};
 
 /// Module path of `path` inside `krate`, from the `name.rs` / `name/mod.rs` layout under the
 /// crate root directory. `None` when the file is not reachable through `mod` declarations.
@@ -105,6 +108,58 @@ pub(super) fn call_paths(caller: &[String], target: &[String], name: &str) -> Ve
     paths
 }
 
+/// Module path that `path`, written in module `caller` of crate `crate_name`, points to.
+fn absolute(caller: &[String], crate_name: &str, path: &[String]) -> Option<Vec<String>> {
+    let (first, rest) = path.split_first()?;
+    match first.as_str() {
+        "crate" => Some(rest.to_vec()),
+        name if name == crate_name => Some(rest.to_vec()),
+        "self" => Some([caller, rest].concat()),
+        "super" => {
+            let mut base = caller.to_vec();
+            let mut rest = path;
+            while let Some((first, tail)) = rest.split_first()
+                && first == "super"
+            {
+                base.pop()?;
+                rest = tail;
+            }
+            Some([base.as_slice(), rest].concat())
+        }
+        _ => Some([caller, path].concat()),
+    }
+}
+
+/// Call spellings for `name` in `target` that go through the `use` items of module `caller`.
+pub(super) fn import_paths(
+    caller: &[String],
+    crate_name: &str,
+    imports: &Imports,
+    target: &[String],
+    name: &str,
+) -> Vec<String> {
+    let full = [target, &[name.to_owned()]].concat();
+    imports
+        .names
+        .iter()
+        .filter_map(|(alias, path)| {
+            let resolved = absolute(caller, crate_name, path)?;
+            let rest = full.strip_prefix(resolved.as_slice())?;
+            Some([std::slice::from_ref(alias), rest].concat().join("::"))
+        })
+        .collect()
+}
+
+/// Whether glob import `glob` in module `caller` brings `target` or one of its parents into scope.
+pub(super) fn glob_reaches(
+    caller: &[String],
+    crate_name: &str,
+    glob: &[String],
+    target: &[String],
+) -> bool {
+    absolute(caller, crate_name, glob).is_some_and(|resolved| target.starts_with(&resolved))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -147,6 +202,57 @@ mod tests {
                 "super::super::compose::mcp::router"
             ]
         );
+    }
+
+    #[test]
+    fn import_paths_resolve_crate_self_super_relative_grouped_and_renamed_items() {
+        let imports = Imports::parse(
+            "use crate::compose::mcp;\nuse super::compose::{mcp::router as mount};\nuse self::nested::helper;\nuse shop_bin::compose as wiring;\nuse compose::mcp as relative;\nuse crate::other::router;",
+        );
+        assert_eq!(
+            import_paths(
+                &segments("api"),
+                "shop_bin",
+                &imports,
+                &segments("compose::mcp"),
+                "router"
+            ),
+            ["mcp::router", "mount", "wiring::mcp::router"]
+        );
+        assert_eq!(
+            import_paths(
+                &[],
+                "shop_bin",
+                &imports,
+                &segments("compose::mcp"),
+                "router"
+            ),
+            ["mcp::router", "wiring::mcp::router", "relative::router"]
+        );
+    }
+
+    #[test]
+    fn glob_imports_reach_the_target_module_or_its_parents() {
+        let target = segments("compose::mcp");
+        assert!(glob_reaches(
+            &[],
+            "shop",
+            &segments("crate::compose::mcp"),
+            &target
+        ));
+        assert!(glob_reaches(
+            &segments("api"),
+            "shop",
+            &segments("super::compose"),
+            &target
+        ));
+        assert!(!glob_reaches(
+            &[],
+            "shop",
+            &segments("crate::other"),
+            &target
+        ));
+        assert!(!glob_reaches(&[], "shop", &segments("super"), &target));
     }
 
     #[test]

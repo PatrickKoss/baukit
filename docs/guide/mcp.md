@@ -41,12 +41,16 @@ Product authorization, such as ownership of a record, still belongs in the servi
 `baukit doctor` checks that the product merges the MCP router into its API. It follows a function
 that returns `baukit_mcp::router(...)` to its callers, whether they call it unqualified, through a
 relative module path such as `compose::mcp::router`, through `crate::`, `self::` or `super::`, or
-through the crate name. It finds the module of each file from the `name.rs` and `name/mod.rs`
-layout and the `mod` declarations from the crate root. The caller has to merge the result, directly
-or through a helper function that merges the router parameter it receives. A merge counts when the
-router is wrapped in `rate_limited(...)` or `protect_routes(...)` under any path, such as
-`crate::rate_limits::rate_limited(...)`, or in `baukit_ratelimit::layers(...)`. A router that is
-never merged, or merged inside any other wrapper, fails the check.
+through the crate name. It also reads the caller's `use` items, including grouped items and `as`
+renames, so `use crate::compose::mcp;` followed by `mcp::router(...)` counts. It finds the module of
+each file from the `name.rs` and `name/mod.rs` layout and the `mod` declarations from the crate
+root. Doctor does not follow glob imports (`use x::*`). When one could reach the router function,
+the failure names it, and importing the function by name fixes the check. The caller has to merge
+the result, directly or through a helper function that merges the router parameter it receives. A
+merge counts when the router is wrapped in `rate_limited(...)` or `protect_routes(...)` under any
+path or `use` rename, such as `crate::rate_limits::rate_limited(...)`, or in
+`baukit_ratelimit::layers(...)`. A router that is never merged, or merged inside any other wrapper,
+fails the check.
 
 The server runs on rmcp 3.9.0 in stateless HTTP mode. It speaks protocol revision 2026-07-28 and
 also accepts 2025-11-25 and 2025-06-18. There is no authenticated session cookie, so every request

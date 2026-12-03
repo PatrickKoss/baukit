@@ -33,6 +33,7 @@ mod openapi_client;
 pub mod policy;
 mod ports;
 mod release_age;
+mod rust_paths;
 pub mod security_txt;
 mod ts_aliases;
 
