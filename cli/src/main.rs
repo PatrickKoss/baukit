@@ -1,4 +1,8 @@
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use anyhow::Result;
 use baukit_cli::{
@@ -12,7 +16,10 @@ use baukit_cli::{
     doctor,
     evidence::{CosignSigner, EvidenceRequest, GhReleaseAssets},
     generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
-    models::{CollectRequest, collect},
+    models::{
+        CollectRequest, ModelCheckRequest, TlcSource, check as check_models, collect,
+        tlc::CurlFetch,
+    },
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
 };
@@ -43,6 +50,9 @@ fn main() -> ExitCode {
                 },
         } => report(init_inventory(&root).map(|line| vec![line])),
         Commands::Evidence(command) => report(evidence(command)),
+        Commands::Models {
+            command: ModelsCommand::Check { names, models },
+        } => models_check(names, models),
         Commands::Models {
             command:
                 ModelsCommand::Trace {
@@ -81,14 +91,43 @@ fn evidence(command: EvidenceCommand) -> Result<Vec<String>> {
     baukit_cli::evidence::collect(&request, &assets, &signer).map(|report| report.lines)
 }
 
+/// `$BAUKIT_TOOLS_DIR`, else `.tools` next to the models directory.
+fn tools_dir(models: &Path) -> PathBuf {
+    env::var_os("BAUKIT_TOOLS_DIR").map_or_else(
+        || {
+            models
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(".tools")
+        },
+        PathBuf::from,
+    )
+}
+
+fn models_check(names: Vec<String>, models: PathBuf) -> ExitCode {
+    let tools = tools_dir(&models);
+    let request = ModelCheckRequest {
+        models,
+        names,
+        tools,
+    };
+    findings_report(check_models(&request, &CurlFetch).map(|report| (report.lines, report.failed)))
+}
+
 fn trace_collect(dir: PathBuf, models: PathBuf, out: Option<PathBuf>) -> ExitCode {
     let out = out.unwrap_or_else(|| {
         let mut name = dir.as_os_str().to_owned();
         name.push(".split");
         PathBuf::from(name)
     });
+    let tools = tools_dir(&models);
+    let tlc = TlcSource {
+        tools: &tools,
+        fetch: &CurlFetch,
+    };
     findings_report(
-        collect(&CollectRequest { dir, models, out }).map(|report| (report.lines, report.failed)),
+        collect(&CollectRequest { dir, models, out }, &tlc)
+            .map(|report| (report.lines, report.failed)),
     )
 }
 
@@ -122,7 +161,7 @@ fn check(command: &CheckCommand) -> ExitCode {
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
-    reason = "CLI user output: `baukit check` `baukit policy check` and `baukit models trace` print findings and map them to their exit codes"
+    reason = "CLI user output: `baukit check` `baukit policy check` and `baukit models check` and `baukit models trace` print findings and map them to their exit codes"
 )]
 fn findings_report(outcome: Result<(Vec<String>, bool)>) -> ExitCode {
     match outcome {

@@ -102,13 +102,22 @@ pub struct EvidenceCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ModelsCommand {
+    /// Model-check every model under models/ (or the named ones) with the TLC version baukit pins;
+    /// exits 1 on a wrong verdict and does nothing while models/ holds no model.
+    Check {
+        /// Models to check; default: every directory under models/ except lib and smoke.
+        names: Vec<String>,
+        /// The models/ directory.
+        #[arg(long, default_value = "models")]
+        models: PathBuf,
+    },
     /// Merge the trace files of every process, split them per model and entity, and check each part
-    /// with models/trace-check.sh; exits 1 on the first rejected file.
+    /// with models/trace-check.sh, or the copy built into the CLI; exits 1 on the first rejected file.
     Trace {
         /// Directory the processes wrote their NDJSON trace files into (BAUKIT_TRACE_DIR).
         #[arg(long)]
         collect: PathBuf,
-        /// The models/ directory with the trace specs and trace-check.sh.
+        /// The models/ directory with the trace specs.
         #[arg(long, default_value = "models")]
         models: PathBuf,
         /// Where the split files go; emptied first. Default: `<collect>.split` next to it.

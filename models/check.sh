@@ -7,9 +7,11 @@
 # lib/ (shared trace modules) and smoke/ (the trace-check smoke spec) hold no
 # models; models/trace-check.sh runs the trace specs.
 # Usage: models/check.sh [Name ...]
+# BAUKIT_MODELS_DIR names another models directory; `baukit models check` sets it
+# for products, which hold no copy of this script.
 set -eu
 
-root=$(cd "$(dirname "$0")" && pwd)
+root=${BAUKIT_MODELS_DIR:-$(cd "$(dirname "$0")" && pwd)}
 jar=${TLA2TOOLS_JAR:-$HOME/.local/share/tla/tla2tools.jar}
 workers=${TLC_WORKERS:-4}
 scratch=$(mktemp -d)

@@ -1,8 +1,11 @@
 //! `baukit models trace --collect`: merge the trace files every process wrote,
 //! split them per model and entity, and check each part with
-//! `models/trace-check.sh`.
+//! `models/trace-check.sh`. `baukit models check`: run TLC over every model.
 
+mod check;
 mod merge;
+mod scripts;
+pub mod tlc;
 
 use std::{
     fs,
@@ -12,14 +15,19 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
+pub use check::{ModelCheckRequest, check};
 pub use merge::{Projection, TraceLine, merge_dir, split};
+pub use scripts::TlcSource;
+use scripts::{TRACE_SCRIPT, prepare};
+use tlc::Fetch;
 
 /// Inputs of one collect run.
 #[derive(Clone, Debug)]
 pub struct CollectRequest {
     /// Directory the processes wrote their NDJSON files into.
     pub dir: PathBuf,
-    /// The `models/` directory that holds the trace specs and `trace-check.sh`.
+    /// The `models/` directory that holds the trace specs. Its own `trace-check.sh` runs when
+    /// it has one; otherwise the embedded copy does.
     pub models: PathBuf,
     /// Where the split files go. It is emptied first.
     pub out: PathBuf,
@@ -36,9 +44,13 @@ pub struct CollectReport {
 ///
 /// # Errors
 /// Returns an error when the directory is missing or holds no trace, a line is
-/// not a schema v1 object, a file cannot be written, or `trace-check.sh` cannot
-/// start. A rejected trace is a finding in the report, not an error.
-pub fn collect(request: &CollectRequest) -> Result<CollectReport> {
+/// not a schema v1 object, a file cannot be written, TLC cannot be installed, or
+/// `trace-check.sh` cannot start. A rejected trace is a finding in the report,
+/// not an error.
+pub fn collect<F: Fetch>(
+    request: &CollectRequest,
+    tlc: &TlcSource<'_, F>,
+) -> Result<CollectReport> {
     if !request.dir.is_dir() {
         bail!("trace directory {} does not exist", request.dir.display());
     }
@@ -65,7 +77,7 @@ pub fn collect(request: &CollectRequest) -> Result<CollectReport> {
         written.len(),
         request.out.display()
     )];
-    let check = run_trace_check(&request.models, &request.out, &merged)?;
+    let check = run_trace_check(&request.models, &request.out, &merged, tlc)?;
     lines.extend(check.lines);
     Ok(CollectReport {
         lines,
@@ -91,17 +103,19 @@ fn write_part(path: &Path, part: &[TraceLine]) -> Result<()> {
     fs::write(path, text).with_context(|| format!("write {}", path.display()))
 }
 
-fn run_trace_check(
+fn run_trace_check<F: Fetch>(
     models: &Path,
     out: &Path,
     merged: &std::collections::BTreeMap<String, Vec<TraceLine>>,
+    tlc: &TlcSource<'_, F>,
 ) -> Result<CollectReport> {
-    let script = models.join("trace-check.sh");
+    let prepared = prepare(models, TRACE_SCRIPT, tlc)?;
     let output = Command::new("sh")
-        .arg(&script)
+        .arg(&prepared.script)
         .args(merged.keys().map(|model| out.join(model)))
+        .envs(prepared.envs.iter().map(|(key, value)| (key, value)))
         .output()
-        .with_context(|| format!("could not run {}", script.display()))?;
+        .with_context(|| format!("could not run {}", prepared.script.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if output.status.success() {
         return Ok(CollectReport {
