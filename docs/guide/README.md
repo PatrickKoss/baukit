@@ -18,6 +18,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Data portability](data-portability.md): the versioned export format, `GET /me/export`, and the switching and exit process.
 - [Compliance](compliance.md): the data inventory, its check, and the TOM, control matrix, ASVS, record of processing and app store documents.
 - [BSI TR-03161](tr-03161.md): mobile storage, log and TLS checks, EU-only egress and release evidence for health apps.
+- [Store readiness](store-readiness.md): account deletion, the iOS privacy manifest and the Google Play forms.
 - [Outbound HTTP and limits](outbound-and-limits.md): `baukit-egress` and rate limiting.
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.

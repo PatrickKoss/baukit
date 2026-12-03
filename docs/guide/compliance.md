@@ -73,7 +73,12 @@ fails when:
 - a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
   list, or `[egress]` lists one nothing opens;
-- `mobile/privacy-manifest.json` differs from what the inventory produces.
+- `mobile/privacy-manifest.json` differs from what the inventory produces, or
+  `mobile/app.config.ts` does not pass it to Expo;
+- `[store].accessed_apis` names a category or reason code Apple does not define;
+- a mobile app with an `account-management` purpose has no `https://` `account_deletion_url`.
+
+[Store readiness](store-readiness.md) covers the rest of an app store submission.
 
 The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
 `RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It ignores indexes, constraints, comments,

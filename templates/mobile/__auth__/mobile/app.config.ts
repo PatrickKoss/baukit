@@ -1,5 +1,6 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
+import privacyManifest from './privacy-manifest.json';
 import { type BuildVariant, buildVariantFrom, withBuildVariant } from './src/build-variant.ts';
 import { {% if context.auth_oidc %}MOBILE_OIDC_CLIENT_ID, {% elif context.auth_workos %}OIDC_REDIRECT_PATH, {% endif %}PRODUCT_NAME } from './src/product.ts';
 
@@ -69,6 +70,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     bundleIdentifier: `dev.baukit.${PRODUCT_NAME}`,
     supportsTablet: true,
+    privacyManifests: privacyManifest,
   },
   android: { package: `dev.baukit.${PRODUCT_NAME.replaceAll('-', '_')}` },
 {% if context.pwa and not context.web %}  web: { ...config.web, bundler: 'metro', output: 'single' },

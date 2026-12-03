@@ -1,6 +1,9 @@
 export const englishErasureCopy = {
   title: 'Delete profile',
   description: 'Delete all your profile data and your sign-in account. This cannot be undone.',
+  signInPrompt:
+    'Sign in to delete your account. If you land on the start page after signing in, choose Delete profile there.',
+  signIn: 'Sign in to delete your account',
   continue: 'Continue to confirmation',
   confirmation: 'Delete your profile and sign-in account permanently?',
   confirm: 'Delete profile and sign-in account',
@@ -36,6 +39,9 @@ export const germanErasureCopy: ErasureCopy = {
   title: 'Profil löschen',
   description:
     'Alle Profildaten und dein Anmeldekonto werden gelöscht. Das kann nicht rückgängig gemacht werden.',
+  signInPrompt:
+    'Melde dich an, um dein Konto zu löschen. Wenn du danach auf der Startseite landest, wähle dort Profil löschen.',
+  signIn: 'Anmelden und Konto löschen',
   continue: 'Weiter zur Bestätigung',
   confirmation: 'Profil und Anmeldekonto endgültig löschen?',
   confirm: 'Profil und Anmeldekonto löschen',

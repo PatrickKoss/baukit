@@ -13,6 +13,8 @@ interface DeleteProfileScreenProps {
   readonly poll?: PollStatus;
   readonly language?: string;
   readonly available?: boolean;
+  /** Set while signed out: the idle screen asks for sign-in instead of confirmation. */
+  readonly onSignIn?: () => void;
 }
 
 type State =
@@ -162,10 +164,28 @@ function ConfirmActions({
   );
 }
 
+function SignInPrompt({
+  copy,
+  onSignIn,
+}: {
+  readonly copy: ErasureCopy;
+  readonly onSignIn: () => void;
+}): ReactElement {
+  return (
+    <>
+      <p>{copy.signInPrompt}</p>
+      <button className="action" type="button" onClick={onSignIn}>
+        {copy.signIn}
+      </button>
+    </>
+  );
+}
+
 export function DeleteProfileScreen({
   erase,
   poll,
   available = true,
+  onSignIn,
   language = navigator.language,
 }: DeleteProfileScreenProps): ReactElement {
   const copy = deleteProfileCopy(language);
@@ -191,12 +211,15 @@ export function DeleteProfileScreen({
         {copy.title}
       </h2>
       <p>{state === 'confirming' ? copy.confirmation : copy.description}</p>
+      {state === 'idle' && onSignIn !== undefined ? (
+        <SignInPrompt copy={copy} onSignIn={onSignIn} />
+      ) : null}
       {message === undefined ? null : (
         <p ref={statusLine} tabIndex={-1} role="status">
           {message}
         </p>
       )}
-      {state === 'idle' ? (
+      {state === 'idle' && onSignIn === undefined ? (
         <button
           className="action secondary"
           type="button"
