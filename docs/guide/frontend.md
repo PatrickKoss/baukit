@@ -87,10 +87,13 @@ In the web template, `csp/origins.ts` names a slot for each runtime origin with 
 
 Clerk and WorkOS products add vendor origins there too. Clerk's frontend API is the `@CLERK_PUBLISHABLE_KEY@` slot, which the image fills with the host the key encodes.
 
-The build then does two things:
+The build then does three things:
 
 1. The Vite plugin in `csp/vite-plugin.ts` hashes every inline script with `inlineScripts` and `hashSource`, calls `contentSecurityPolicyTemplate` and writes `dist/csp-template.txt`, one directive per line.
 2. `node csp/check-build.ts dist` runs as part of `pnpm build` and fails when an inline script has no hash in the template.
+3. The plugin adds `integrity` to every script, and the check fails when a script has no purpose in `csp/script-inventory.json`. Run `pnpm run scripts:inventory` after adding one.
+
+Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. Apps with embedded payment fields set `PAYMENT_PROVIDER`; see [PCI DSS SAQ A](pci-saq-a.md).
 
 `contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
