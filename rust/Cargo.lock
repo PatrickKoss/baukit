@@ -418,6 +418,7 @@ dependencies = [
  "baukit-test",
  "jiff 1.0.0",
  "jiff-sqlx",
+ "jsonschema",
  "metrics",
  "metrics-util",
  "pem",

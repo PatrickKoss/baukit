@@ -85,12 +85,12 @@ Store and return the items a user saves.
 | `baukit_audit_entries` | exempt: entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies | exempt: pseudonymous security records; the entries hold no data the user provided |
 | `baukit_audit_subjects` | deleted by `ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>` | exempt: maps the account subject to a random pseudonym; GET /me already returns the subject |
 | `baukit_auth_browser_sessions` | deleted by `erase_subject_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |
-| `consent_records` | deleted by `erase_consents` | `GET /me/consents/history` |
+| `consent_records` | deleted by `erase_consents` | `GET /me/export` |
 | `erasure_fences` | exempt: holds only a hash of the erased subject, needed to keep the erasure in force | exempt: holds no data about a living account |
 | `erasure_operations` | exempt: holds only hashes of the erased subject, kept to prove Art. 17 erasure | exempt: holds no data about a living account |
-| `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /items` |
+| `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /me/export` |
 | `job_outbox` | exempt: erasure jobs carry the subject until they finish; the erasure worker deletes its job row on completion | exempt: transient processing state, not stored user data |
 | `platform_entitlement_cache` | deleted by `forget_in_transaction` | exempt: the suite hub owns entitlement data and answers access requests for it |
 | `sync_purge_horizons` | exempt: erasure raises the horizon so devices holding old cursors must resync; it holds only a UUIDv5 of the subject | exempt: sync bookkeeping; the pull route reports it as horizonRevision |
 | `sync_revisions` | exempt: kept after erasure so a returning account never reuses a revision; it holds only a UUIDv5 of the subject and a counter | exempt: sync bookkeeping; the pull route returns the revisions with each change |
-| `user_identities` | deleted by `DELETE FROM user_identities WHERE subject = $1` | `GET /me` |
+| `user_identities` | deleted by `DELETE FROM user_identities WHERE subject = $1` | `GET /me/export` |

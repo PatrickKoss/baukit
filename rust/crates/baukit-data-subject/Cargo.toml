@@ -43,6 +43,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+jsonschema.workspace = true
 baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "test-support"] }
 metrics-util.workspace = true
 baukit-runtime = { path = "../baukit-runtime" }

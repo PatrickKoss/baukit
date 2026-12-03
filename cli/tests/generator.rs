@@ -1322,7 +1322,7 @@ fn assert_oidc_api_and_realm(first: &Path) -> anyhow::Result<()> {
     assert_eq!(api.matches("principal: Principal").count(), 10);
     assert!(!api.contains("_principal: Principal"));
     let openapi = fs::read_to_string(first.join("backend/openapi.json"))?;
-    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 12);
+    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 13);
     let realm = fs::read_to_string(first.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"realmRoles\": [\"offline_access\"]"));
     assert!(realm.contains("snapshot-app-mobile"));

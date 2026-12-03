@@ -41,6 +41,30 @@ for paths, authentication, status semantics, export parts and exact receipt
 encoding. The [public test fixtures](../../../fixtures/data-subject/v1/README.md)
 include independent OpenSSL signatures. Never deploy their test private key.
 
+## Portable export format
+
+`PortableExport` is format version 1 of the account export for data
+portability. Its JSON Schema is `schema/export-v1.schema.json`, also available
+as `EXPORT_SCHEMA`. The constructors refuse anything the schema refuses:
+
+```rust
+use baukit_data_subject::{PortableCategory, PortableExport, PortableExportError};
+use serde_json::json;
+
+fn export(now: jiff::Timestamp) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let items = PortableCategory::new("items", vec![json!({"name": "first"})])?;
+    let document = PortableExport::new(now, vec![items])?;
+    Ok(serde_json::to_vec(&document)?)
+}
+
+fn import(bytes: &[u8]) -> Result<usize, PortableExportError> {
+    Ok(PortableExport::parse(bytes)?.categories().len())
+}
+```
+
+See the [data portability guide](../../../docs/guide/data-portability.md) for
+the format rules and the switching process.
+
 ## Mounting the erasure server
 
 Copy the jobs migrations, both erasure migrations and this crate's

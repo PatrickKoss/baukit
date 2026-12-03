@@ -126,17 +126,16 @@ fn erasure_and_export_coverage_must_exist_in_the_product() -> anyhow::Result<()>
     let parent = tempfile::tempdir()?;
     let root = platform_product(parent.path())?;
     let inventory = fs::read_to_string(root.join("data-inventory.toml"))?
-        .replace("route = \"GET /me\"", "route = \"GET /me/export\"")
         .replace(
-            "delete = \"DELETE FROM user_identities WHERE subject = $1\"",
-            "delete = \"DELETE FROM user_identities WHERE user_id = $1\"",
+            "delete = \"DELETE FROM user_identities WHERE subject = $1\" }\nexport = { route = \"GET /me/export\" }",
+            "delete = \"DELETE FROM user_identities WHERE user_id = $1\" }\nexport = { route = \"GET /me/profile\" }",
         );
     fs::write(root.join("data-inventory.toml"), inventory)?;
     assert_eq!(
         messages(&root)?,
         vec![
             "data-inventory.toml: user_identities: erasure text `DELETE FROM user_identities WHERE user_id = $1` does not appear in the backend source".to_owned(),
-            "data-inventory.toml: user_identities: export route `GET /me/export` is not in the OpenAPI schema".to_owned(),
+            "data-inventory.toml: user_identities: export route `GET /me/profile` is not in the OpenAPI schema".to_owned(),
         ]
     );
     Ok(())

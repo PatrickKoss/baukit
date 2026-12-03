@@ -232,6 +232,7 @@ The crate README documents the canonical encoding and the database triggers.
 - [Local-data ownership contract](../platform/local-data-ownership-contract.md)
 - [`@baukit/data-contracts` README](../../typescript/packages/data-contracts/README.md)
 - [`@baukit/analytics-core` README](../../typescript/packages/analytics-core/README.md)
+- [Data portability](data-portability.md): the export format and the switching process
 - [Data subject test fixtures](../../fixtures/data-subject/v1/README.md)
 - [Data subject client credentials migration guide](../migrations/data-subject-client-credentials.md)
 - [Order SQL migrations](../migrations/authoring-sql-migrations.md)
