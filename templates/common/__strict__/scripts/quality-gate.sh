@@ -266,7 +266,7 @@ step_deploy_values() {
   deploy_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
   BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize
   PATH="$deploy_tools/bin:$PATH" deploy_values_python "$baukit_root/scripts/check-deploy-values.py" \
-    . "$baukit_root/deploy/chart/baukit-app"
+    {% if context.gitops.external_release %}--external-release {% endif %}. "$baukit_root/deploy/chart/baukit-app"
 }
 
 deploy_values_python() {

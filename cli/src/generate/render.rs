@@ -16,6 +16,7 @@ use crate::{
         WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, render_dockerfile, render_web_image,
     },
     generate::NewOptions,
+    generate::gitops::remove_release_files,
     generate::manifest_source::render_manifest,
     generate::template_files::add_template_files_manifest,
     manifest::AuthProvider,
@@ -140,6 +141,8 @@ pub(crate) struct GitopsContext {
     pub(crate) ghcr_pull_secret: bool,
     pub(crate) identity_url: String,
     pub(crate) realm: String,
+    /// `[gitops] released_by = "external"`: another repository releases the product.
+    pub(crate) external_release: bool,
 }
 
 pub(crate) type RenderedFiles = BTreeMap<PathBuf, Vec<u8>>;
@@ -239,6 +242,9 @@ pub(crate) fn render_product(
         }
     }
     rendered.insert(PathBuf::from("baukit.toml"), source.into_bytes());
+    if context.gitops.external_release {
+        remove_release_files(&mut rendered)?;
+    }
     add_template_files_manifest(&mut rendered)?;
     Ok(rendered)
 }
@@ -654,6 +660,7 @@ mod generator_tests {
                 ghcr_pull_secret: true,
                 identity_url: "https://id.lab.example.com".to_owned(),
                 realm: "cache-test".to_owned(),
+                external_release: false,
             },
             postgres_owner_create_role: false,
             security_txt_expires: "2027-01-01T00:00:00Z".to_owned(),

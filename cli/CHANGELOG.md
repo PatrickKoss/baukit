@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `[gitops] released_by = "external"` in `baukit.toml` marks a product that another repository releases. The template then leaves out `deploy/gitops`, the release and promote workflows, their scripts and tests, and the CI lines that run those tests, so `baukit check template-files` no longer requires them. `baukit generate gitops` fails with the key set, and the strict gate's `deploy-values` step accepts a product without baukit-app overlays. Without the key nothing changes.
 - `data-inventory.toml` columns take `class = "confidential-prototype"`. Their table then needs `read_audit`, which names the backend code that loads the column as `baukit_audit::Confidential<...>`. `baukit check data-inventory` fails without it and on an unknown class.
 - The control matrix lists the VDA ISA 6 (TISAX) chapters with their ISO 27001 controls.
 - `GET /me/export` in products with auth writes a `data_exported` audit entry.
