@@ -16,7 +16,7 @@
 {% endif %}    "typecheck": "tsc --noEmit",
     "lint": "eslint app app.config.ts src scripts --max-warnings=0",
     "test": "jest && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs",
     "test:coverage": "jest --coverage"
   },
   "dependencies": {

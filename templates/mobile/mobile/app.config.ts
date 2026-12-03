@@ -30,6 +30,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     ...(config.plugins ?? []),
     ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
+    ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),

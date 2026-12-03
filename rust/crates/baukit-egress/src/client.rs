@@ -20,8 +20,8 @@ use tracing::{Instrument, Span, field::Empty};
 use url::{Host, Url};
 
 use crate::{
-    AddressPolicy, DestinationRejection, EgressError, EgressOptions, ErrorBody,
-    MAX_ERROR_HEADER_VALUE_BYTES, Resolver, SystemResolver,
+    ALLOWED_HOSTS_ENV, AddressPolicy, DestinationRejection, EgressError, EgressOptions, ErrorBody,
+    HostAllowlist, HostAllowlistError, MAX_ERROR_HEADER_VALUE_BYTES, Resolver, SystemResolver,
     breaker::{Guard, error_outcome, judges_destination, status_outcome},
     metrics::{record_duration, record_request},
     resolve_destination,
@@ -206,6 +206,7 @@ pub struct GuardedClient {
     https: reqwest::Client,
     plain_http: Option<reqwest::Client>,
     options: EgressOptions,
+    deployment_hosts: Option<HostAllowlist>,
     guard: Guard,
 }
 
@@ -217,7 +218,15 @@ struct Sent {
 /// The underlying HTTP client could not be built.
 #[derive(Debug, thiserror::Error)]
 #[error("egress HTTP client could not be built")]
-pub struct EgressClientError(#[source] reqwest::Error);
+pub struct EgressClientError(#[source] ClientBuildError);
+
+#[derive(Debug, thiserror::Error)]
+enum ClientBuildError {
+    #[error(transparent)]
+    Http(reqwest::Error),
+    #[error("{ALLOWED_HOSTS_ENV} is invalid")]
+    AllowedHosts(#[source] HostAllowlistError),
+}
 
 impl GuardedClient {
     /// Builds a client that resolves through the operating system.
@@ -241,12 +250,15 @@ impl GuardedClient {
     /// # Errors
     ///
     /// Returns [`EgressClientError`] when the underlying HTTP client cannot be built,
-    /// for example when the TLS backend fails to initialize.
+    /// for example when the TLS backend fails to initialize, and when
+    /// [`ALLOWED_HOSTS_ENV`] is set to an invalid [`HostAllowlist`].
     pub fn with_resolver(
         destination: impl Into<Cow<'static, str>>,
         resolver: impl Resolver,
         options: EgressOptions,
     ) -> Result<Self, EgressClientError> {
+        let deployment_hosts = HostAllowlist::from_environment()
+            .map_err(|error| EgressClientError(ClientBuildError::AllowedHosts(error)))?;
         let resolver = Arc::new(resolver);
         let https = build_client(Arc::clone(&resolver), &options, Transport::Https)?;
         let plain_http = options
@@ -263,6 +275,7 @@ impl GuardedClient {
             https,
             plain_http,
             options,
+            deployment_hosts,
             guard,
         })
     }
@@ -403,6 +416,17 @@ impl GuardedClient {
     }
 
     async fn send_headers(&self, request: EgressRequest) -> Result<Sent, EgressError> {
+        let allowlists = [
+            self.options.host_allowlist(),
+            self.deployment_hosts.as_ref(),
+        ];
+        if !allowlists
+            .into_iter()
+            .flatten()
+            .all(|allowlist| allowlist.permits(&request.url))
+        {
+            return Err(EgressError::Destination(DestinationRejection::Host));
+        }
         validate_destination(&request.url, self.options.policy())?;
         let client = self.client_for(&request.url)?;
         let (timeout, judged) = self.request_timeout()?;
@@ -579,7 +603,7 @@ fn build_client<R: Resolver>(
         .timeout(options.request_timeout())
         .tls_certs_merge(options.extra_root_certificates().iter().cloned())
         .build()
-        .map_err(EgressClientError)
+        .map_err(|error| EgressClientError(ClientBuildError::Http(error)))
 }
 
 struct PinnedResolver<R> {

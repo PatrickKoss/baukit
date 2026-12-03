@@ -190,8 +190,9 @@ baukit evidence --release v1.4.0 --attestations build/attestations --allow-missi
 | `controls/` | `control-matrix.md` and `component-definition.json`, rendered from the catalog at that moment | |
 
 Release assets come from the GitHub release named by `--release`, through `gh release download`
-(`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so run the
-command on the commit the tag points to, after its gate and platform e2e run.
+(`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so the
+command refuses to run unless HEAD is the commit the tag points to. Run it after that commit's gate and
+platform e2e run.
 
 The archive lands at `<out>/baukit-evidence-<release>.tar` (`--out`, default `evidence` in the gate directory) with
 a `manifest.json` that lists every file with its kind, source and SHA-256. cosign signs it into
@@ -232,6 +233,7 @@ the two files with `gh release upload <tag> .ci-gate/evidence/baukit-evidence-<t
 
 ## Reference
 
+- [BSI TR-03161 for health apps](tr-03161.md)
 - [CLI](cli.md)
 - [Privacy](privacy.md)
 - `cli/src/compliance/`, `cli/src/evidence/`, `cli/src/check/data_inventory.rs`

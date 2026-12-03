@@ -40,6 +40,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
 {% if context.auth_clerk %}    ['@clerk/expo', { appleSignIn: false }],
 {% endif %}
     ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
+    ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),

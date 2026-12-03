@@ -86,6 +86,8 @@ pub enum DestinationRejection {
     MissingHost,
     /// The URL does not match the client's exact endpoint allowance.
     Endpoint,
+    /// The URL's host is not on the client's host allowlist.
+    Host,
 }
 
 impl DestinationRejection {
@@ -98,6 +100,7 @@ impl DestinationRejection {
             Self::Fragment => "fragment",
             Self::MissingHost => "missing_host",
             Self::Endpoint => "endpoint",
+            Self::Host => "host",
         }
     }
 }
@@ -110,6 +113,7 @@ impl fmt::Display for DestinationRejection {
             Self::Fragment => "the URL carries a fragment",
             Self::MissingHost => "the URL has no host",
             Self::Endpoint => "the URL does not match the allowed endpoint",
+            Self::Host => "the host is not on the allowlist",
         })
     }
 }
