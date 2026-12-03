@@ -122,6 +122,17 @@ class FakeApi(BaseHTTPRequestHandler):
         )
 
 
+class TruncatingApi(FakeApi):
+    """Closes the connection in the middle of the body, as a killed pod does."""
+
+    def do_POST(self):
+        self.send_response(201)
+        self.send_header("content-length", "100")
+        self.end_headers()
+        self.wfile.write(b"{")
+        self.close_connection = True
+
+
 class WorkloadTests(unittest.TestCase):
     def setUp(self):
         FakeApi.items, FakeApi.log, FakeApi.revision = {}, [], 0
@@ -168,6 +179,11 @@ class WorkloadTests(unittest.TestCase):
         lines = self.run_rounds(self.workload(), 2)
         self.assertEqual(lines[0], "fail 1: POST /items: HTTP 503")
         self.assertTrue(lines[1].startswith("ok 2 "))
+
+    def test_a_truncated_response_fails_the_round(self):
+        self.server.RequestHandlerClass = TruncatingApi
+        lines = self.run_rounds(self.workload(), 1)
+        self.assertRegex(lines[0], r"^fail 1: POST /items: IncompleteRead")
 
     def test_an_unreachable_api_fails_the_round(self):
         workload = trace_workload.Workload("http://127.0.0.1:1", trace_workload.Device("device-1"))
@@ -280,7 +296,8 @@ class ScriptTests(unittest.TestCase):
 
     def test_check_collect_fails_and_prints_the_first_unmatched_line(self):
         result = self.collect_log(
-            "ok out/JobLease/worker-a-0.ndjson\nFAIL out/SyncPull/api-a-0.ndjson\nline 3: no successor state\n"
+            "ok out/JobLease/worker-a-0.ndjson\nFAIL out/SyncPull/api-a-0.ndjson\n"
+            "line 3: no successor state\n"
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("line 3: no successor state", result.stderr)

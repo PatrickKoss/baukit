@@ -12,12 +12,11 @@ what committed. Each finished round prints `ok <round>`, and the stop file ends 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -72,20 +71,19 @@ class Workload:
 
     def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(
-            self.api_url + path,
-            data=data,
-            method=method,
-            headers={"content-type": "application/json"},
-        )
+        api = urllib.parse.urlsplit(self.api_url)
+        connection = http.client.HTTPConnection(api.netloc, timeout=REQUEST_TIMEOUT_SECONDS)
         try:
-            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-                text = response.read()
-                return response.status, json.loads(text) if text else {}
-        except urllib.error.HTTPError as error:
-            return error.code, {}
-        except (OSError, ValueError) as error:
-            raise RoundFailed(f"{method} {path}: {error}") from error
+            connection.request(method, path, data, {"content-type": "application/json"})
+            response = connection.getresponse()
+            text = response.read()
+            if response.status >= 300:
+                return response.status, {}
+            return response.status, json.loads(text) if text else {}
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise RoundFailed(f"{method} {path}: {error!r}") from error
+        finally:
+            connection.close()
 
     def expect(self, method: str, path: str, body: dict | None = None) -> dict:
         status, payload = self.call(method, path, body)
