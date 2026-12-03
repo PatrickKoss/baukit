@@ -111,7 +111,7 @@ pub use client::{
 };
 pub use endpoint::{AllowedEndpoint, AllowedEndpointError, EndpointOrigin};
 pub use error::{DestinationRejection, EgressError, ErrorBody};
-pub use host_allowlist::{HostAllowlist, HostAllowlistError};
+pub use host_allowlist::{ALLOWED_HOSTS_ENV, HostAllowlist, HostAllowlistError};
 pub use metrics::{
     EGRESS_CIRCUIT_STATE, EGRESS_CIRCUIT_TRANSITIONS_TOTAL, EGRESS_REQUEST_DURATION_SECONDS,
     EGRESS_REQUESTS_TOTAL,

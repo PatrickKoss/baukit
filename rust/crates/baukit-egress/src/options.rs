@@ -141,8 +141,9 @@ impl EgressOptions {
 
     /// Refuses every URL whose host is not on `allowlist`, before any lookup.
     ///
-    /// Use it for a data-residency profile such as the EU-only list in the
-    /// compliance guide. Every DNS answer still has to pass the address policy.
+    /// To restrict every client of a deployment, set
+    /// [`ALLOWED_HOSTS_ENV`](crate::ALLOWED_HOSTS_ENV) instead. A URL must be on
+    /// both lists when both are set. Every DNS answer still has to pass the address policy.
     #[must_use]
     pub fn with_host_allowlist(mut self, allowlist: HostAllowlist) -> Self {
         self.host_allowlist = Some(allowlist);

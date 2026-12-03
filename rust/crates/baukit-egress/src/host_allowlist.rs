@@ -1,9 +1,13 @@
-use std::str::FromStr;
+use std::{env, str::FromStr};
 
 use url::{Host, Url};
 
 const WILDCARD_PREFIX: &str = "*.";
 const MIN_WILDCARD_LABELS: usize = 2;
+
+/// Environment variable with the [`HostAllowlist`] of every [`GuardedClient`](crate::GuardedClient)
+/// in the process, including the clients other baukit crates build.
+pub const ALLOWED_HOSTS_ENV: &str = "BAUKIT_EGRESS_ALLOWED_HOSTS";
 
 /// Host names a guarded client may reach, read from deployment config.
 ///
@@ -57,6 +61,19 @@ impl HostAllowlist {
             return Err(HostAllowlistError::Empty);
         }
         Ok(Self { entries })
+    }
+
+    /// Reads [`ALLOWED_HOSTS_ENV`]. An unset variable means no restriction; an
+    /// empty or malformed one is an error, so a broken profile never opens egress.
+    pub(crate) fn from_environment() -> Result<Option<Self>, HostAllowlistError> {
+        env::var_os(ALLOWED_HOSTS_ENV)
+            .map(|value| {
+                value
+                    .to_str()
+                    .ok_or(HostAllowlistError::InvalidEntry)
+                    .and_then(Self::parse)
+            })
+            .transpose()
     }
 
     /// Returns whether the URL's host is on the list.
