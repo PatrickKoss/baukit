@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The web template's `qa-axe` Playwright spec runs axe with the WCAG 2.2 level A and AA tags and fails on any violation in them, whatever its impact. It used to fail only on serious and critical ones. Products with auth also scan the delete-profile page (`/?page=delete-profile`), so the browser gate covers every page the template ships. Fix any new moderate or minor finding in your own pages, or the e2e run fails.
+- Products with a web or mobile client get `docs/accessibility-statement.md`: the fields a product fills in for the statement BFSG section 14 and the European Accessibility Act require, a German and an English statement with `TODO(owner)` markers, and the generated checks that back the assessment.
+
 ## [0.37.0] - 2026-12-03
 
 - Breaking for products: the `ob-adapter-span` and `ob-service-span` rules of `baukit check` require `err(level = "warn")` where they required `err`, and fail on bare `err` and `err(level = "error")`. Replace `err` with `err(level = "warn")` in each `#[tracing::instrument(...)]` they report. The level may be written `"warn"`, `"WARN"`, `Level::WARN` or `tracing::Level::WARN`. Inner spans then log the error at WARN and the HTTP response writes the one ERROR line per failed request.
