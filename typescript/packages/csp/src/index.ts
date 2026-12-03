@@ -31,6 +31,7 @@ export {
 } from './integrity.js';
 export {
   paymentPageContentSecurityPolicy,
+  paymentPageContentSecurityPolicyTemplate,
   paymentPageDirectives,
   type PaymentPageOptions,
 } from './payment.js';

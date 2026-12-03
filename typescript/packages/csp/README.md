@@ -6,24 +6,30 @@ same policy.
 
 ## Exports
 
-| Export                                                  | Does                                                                                                                |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `contentSecurityPolicy(options)`                        | Builds the production policy string.                                                                                |
-| `developmentContentSecurityPolicy(options, hmrOrigins)` | The dev server variant, with inline styles and the HMR socket.                                                      |
-| `assertProductionOrigins(origins)`                      | Throws for `http:` origins, embedded credentials and loopback hosts.                                                |
-| `originOf(url)`                                         | The origin of a configured URL, or `undefined` when it is unset or blank. A value without a scheme gets `https://`. |
-| `hashSource(digest)`                                    | Formats a base64 SHA-256 digest as `'sha256-...'`.                                                                  |
-| `inlineScripts(html)`                                   | The text of every inline `<script>` in a page.                                                                      |
-| `unhashedInlineScripts(html, policy, hash)`             | The inline scripts whose hash `script-src` lacks.                                                                   |
-| `clerkFrontendApiOrigin(publishableKey)`                | Decodes the Clerk frontend API origin from a publishable key.                                                       |
-| `SECURITY_HEADERS`                                      | The headers sent next to the policy.                                                                                |
-| `contentSecurityPolicyTemplate(options)`                | The production policy with `@NAME@` slots left in, one directive per line.                                          |
-| `renderPolicyTemplate(template, values)`                | Fills the slots of a template with the origins of runtime values and serializes it.                                 |
-| `resolvePolicySlots(origins, values)`                   | Replaces slots in `PolicyOrigins` with the origins of their values.                                                 |
-| `policySlot(name)`                                      | Formats `@NAME@` for a name matching `^[A-Z][A-Z0-9_]*$`.                                                           |
+| Export                                                        | Does                                                                                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `contentSecurityPolicy(options)`                              | Builds the production policy string.                                                                                |
+| `developmentContentSecurityPolicy(options, hmrOrigins)`       | The dev server variant, with inline styles and the HMR socket.                                                      |
+| `assertProductionOrigins(origins)`                            | Throws for `http:` origins, embedded credentials and loopback hosts.                                                |
+| `originOf(url)`                                               | The origin of a configured URL, or `undefined` when it is unset or blank. A value without a scheme gets `https://`. |
+| `hashSource(digest)`                                          | Formats a base64 SHA-256 digest as `'sha256-...'`.                                                                  |
+| `inlineScripts(html)`                                         | The text of every inline `<script>` in a page.                                                                      |
+| `unhashedInlineScripts(html, policy, hash)`                   | The inline scripts whose hash `script-src` lacks.                                                                   |
+| `clerkFrontendApiOrigin(publishableKey)`                      | Decodes the Clerk frontend API origin from a publishable key.                                                       |
+| `SECURITY_HEADERS`                                            | The headers sent next to the policy.                                                                                |
+| `contentSecurityPolicyTemplate(options)`                      | The production policy with `@NAME@` slots left in, one directive per line.                                          |
+| `renderPolicyTemplate(template, values)`                      | Fills the slots of a template with the origins of runtime values and serializes it.                                 |
+| `resolvePolicySlots(origins, values)`                         | Replaces slots in `PolicyOrigins` with the origins of their values.                                                 |
+| `policySlot(name)`                                            | Formats `@NAME@` for a name matching `^[A-Z][A-Z0-9_]*$`.                                                           |
+| `paymentPageContentSecurityPolicy(options)`                   | The strict policy for a page that embeds a payment provider's iframe.                                               |
+| `paymentPageContentSecurityPolicyTemplate(options)`           | The same policy with slots left in.                                                                                 |
+| `addScriptIntegrity(html, integrityFor)`                      | Adds `integrity` to script tags and module preloads.                                                                |
+| `integrityImportMap(integrity)`, `insertImportMap(html, map)` | Pin modules loaded with `import()`.                                                                                 |
+| `scriptsWithoutIntegrity(html)`                               | The script URLs that lack `integrity`.                                                                              |
+| `reportingEndpoints(reporting)`                               | The `Reporting-Endpoints` header value for a `reporting` option.                                                    |
 
 `PolicyOptions` takes `styles` (`'files'` or `'runtime-injected'`), `origins`, `scriptHashes` and
-an optional `blobFrames`. `PolicyOrigins` names `api`, `issuer`, `analytics`, `media` and
+the optional `blobFrames` and `reporting`. `PolicyOrigins` names `api`, `issuer`, `analytics`, `media` and
 `suiteHub`, plus the lists `vendorConnect`, `vendorImages`, `vendorScripts` and `vendorFrames`.
 
 ## Example

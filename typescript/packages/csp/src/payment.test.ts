@@ -8,6 +8,7 @@ import {
   hashSource,
   integrityValue,
   paymentPageContentSecurityPolicy,
+  paymentPageContentSecurityPolicyTemplate,
   type PaymentPageOptions,
   policySlot,
   renderPolicyTemplate,
@@ -32,7 +33,7 @@ const entry = integrityValue(digest('sha384', 'entry chunk'));
 const inline = hashSource(digest('sha256', 'window.boot = true;'));
 const options: PaymentPageOptions = {
   providerFrames: ['https://fields.payments.example.test'],
-  api: 'https://api.example.test',
+  connect: ['https://api.example.test'],
   scriptHashes: [inline],
   scriptIntegrity: [entry],
   reporting,
@@ -68,6 +69,16 @@ describe('payment page policy', () => {
     expect(directives(paymentPageContentSecurityPolicy(options)).get('script-src')).not.toContain(
       'https://js.payments.example.test',
     );
+  });
+
+  it('keeps runtime slots in a template and refuses them in a header value', () => {
+    const slotted = { ...options, connect: [policySlot('API_URL')] };
+    const template = paymentPageContentSecurityPolicyTemplate(slotted);
+
+    expect(renderPolicyTemplate(template, { API_URL: 'https://api.example.test/v1' })).toBe(
+      paymentPageContentSecurityPolicy(options),
+    );
+    expect(() => paymentPageContentSecurityPolicy(slotted)).toThrow('no value for policy slot');
   });
 
   it('refuses a page without a provider frame or without script integrity', () => {

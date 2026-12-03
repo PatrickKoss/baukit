@@ -5,6 +5,7 @@
  */
 import { integritySource } from './integrity.js';
 import { assertHashSources, assertProductionOrigins } from './policy.js';
+import { literals, renderPolicyTemplate, templateText } from './template.js';
 import { reportingDirectives, type CspReporting } from './reporting.js';
 
 export interface PaymentPageOptions {
@@ -12,8 +13,8 @@ export interface PaymentPageOptions {
   readonly providerFrames: readonly string[];
   /** Origins of a loader script the provider requires, such as its JavaScript SDK. */
   readonly providerScripts?: readonly string[];
-  /** The API origin the page calls. */
-  readonly api?: string | undefined;
+  /** Origins the page calls, such as the API. Slots are allowed in a template. */
+  readonly connect?: readonly string[];
   /** `'sha256-...'` sources for every inline script, including an integrity import map. */
   readonly scriptHashes: readonly string[];
   /** `integrity` values (`sha384-...`) of every first-party script the page loads. At least one. */
@@ -33,14 +34,14 @@ function assertPaymentOptions(options: PaymentPageOptions): void {
   }
   assertHashSources(options.scriptHashes);
   assertProductionOrigins({
-    api: options.api,
-    vendorFrames: options.providerFrames,
-    vendorScripts: options.providerScripts ?? [],
+    vendorConnect: literals(options.connect),
+    vendorFrames: literals(options.providerFrames),
+    vendorScripts: literals(options.providerScripts),
   });
 }
 
-function unique(values: readonly (string | undefined)[]): string[] {
-  return [...new Set(values.filter((value): value is string => value !== undefined))];
+function unique(values: readonly string[]): string[] {
+  return [...new Set(values)];
 }
 
 /** The payment page directives in policy order, before serialization. */
@@ -56,7 +57,7 @@ export function paymentPageDirectives(options: PaymentPageOptions): [string, str
     ['style-src', [SELF]],
     ['img-src', [SELF, 'data:']],
     ['font-src', [SELF]],
-    ['connect-src', unique([SELF, options.api])],
+    ['connect-src', unique([SELF, ...(options.connect ?? [])])],
     ['frame-src', unique(options.providerFrames)],
     ['worker-src', [SELF]],
     ['manifest-src', [SELF]],
@@ -68,10 +69,15 @@ export function paymentPageDirectives(options: PaymentPageOptions): [string, str
   ];
 }
 
-/** The payment page policy as a header value, ending with `upgrade-insecure-requests`. */
+/**
+ * The payment page policy with slots left in, one directive per line, for an image that fills its
+ * origins at start.
+ */
+export function paymentPageContentSecurityPolicyTemplate(options: PaymentPageOptions): string {
+  return templateText(paymentPageDirectives(options));
+}
+
+/** The payment page policy as a header value. Throws for a slot, which only a template may hold. */
 export function paymentPageContentSecurityPolicy(options: PaymentPageOptions): string {
-  const parts = paymentPageDirectives(options).map(
-    ([name, values]) => `${name} ${values.join(' ')}`,
-  );
-  return [...parts, 'upgrade-insecure-requests'].join('; ');
+  return renderPolicyTemplate(paymentPageContentSecurityPolicyTemplate(options), {});
 }
