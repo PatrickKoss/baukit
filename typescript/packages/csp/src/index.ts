@@ -19,3 +19,25 @@ export {
   resolvePolicySlots,
   type SlotValues,
 } from './template.js';
+export {
+  addScriptIntegrity,
+  insertImportMap,
+  integrityImportMap,
+  integritySource,
+  integrityValue,
+  scriptReferences,
+  scriptsWithoutIntegrity,
+  type ScriptReference,
+} from './integrity.js';
+export {
+  paymentPageContentSecurityPolicy,
+  paymentPageDirectives,
+  type PaymentPageOptions,
+} from './payment.js';
+export {
+  assertReporting,
+  REPORTING_ENDPOINTS_HEADER,
+  reportingDirectives,
+  reportingEndpoints,
+  type CspReporting,
+} from './reporting.js';
