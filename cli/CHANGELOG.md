@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- New products mount their secrets as files (`config.secretDelivery: files` in `deploy/values.yaml` and `deploy/gitops/base/helmrelease.yaml`), so `baukit policy check` reports no `disallow-secrets-in-env` finding for them.
 - `compliance/controls.toml` takes `[[crypto]]` entries: one per use of cryptography, with its algorithm, the calling file, a post-quantum rating (`resistant`, `hybrid` or `vulnerable`) and a plan. `baukit check compliance` fails on a missing file, an unknown control, a repeated name or an unknown rating. The baukit catalog lists twelve uses; token verification, suite tickets, data subject receipts and image signing are rated `vulnerable` with a migration plan.
 - New `docs/compliance/c5-customer-criteria.md` answers the 60 BSI C5:2026 complementary customer criteria with the baukit controls that cover them and the operator's share.
 - New contract templates in `docs/compliance/contracts/`: a GDPR Art. 28 data processing agreement with the generated TOM document as annex, a DORA Art. 28 to 30 exit and audit-rights annex and a HIPAA business associate agreement, with marked product and customer fields.

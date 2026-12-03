@@ -36,6 +36,7 @@ spec:
       postgres:
         mode: shared
     config:
+      secretDelivery: files
       otlpEndpoint: http://tempo.observability.svc.cluster.local:4317
 {% if context.worker %}      overrides:
         WORKER__CONCURRENCY: "5"
