@@ -10,15 +10,17 @@
 # fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
 # platform-fixture does the same with --platform added; only suite-peer-leaves runs against it.
 # FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
-# pg-restart, f05, refresh-cancel, sync, suite-peer-leaves. REVERT puts a fixed design back into a
-# copy of rust/ before the build: joblease-attempt (F-05, JobLease_current.cfg) or bff-inline-refresh
-# (BffSessionFamily_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
-# accepted, 1 when collect rejects one, 2 on usage or setup errors.
+# pg-restart, f05, refresh-cancel, sync, delete-during-sync, suite-peer-leaves. REVERT puts a fixed design back into a
+# copy of rust/ before the build: joblease-attempt (F-05, JobLease_current.cfg), bff-inline-refresh
+# (BffSessionFamily_current.cfg), erasure-any-not-found (F-40) or erasure-lock-free-guard (F-42, both
+# ErasureSaga_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
+# accepted, 1 when collect rejects one or a model the scenario needs has no accepted trace, 2 on
+# usage or setup errors.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync suite-peer-leaves"
-REVERTS="joblease-attempt bff-inline-refresh"
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves"
+REVERTS="joblease-attempt bff-inline-refresh erasure-any-not-found erasure-lock-free-guard"
 DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
 REFRESH_CANCEL_REQUEST_TIMEOUT=3
@@ -29,11 +31,12 @@ API_URL=http://localhost:8080
 KEYCLOAK_URL=http://localhost:8081
 # One row a page, so every pull of the sync scenario crosses page boundaries.
 SYNC_PAGE=1
+ADMIN_PROXY_PORT=8099
 PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
 usage() {
-  sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -56,6 +59,22 @@ revert_bff_inline_refresh() {
   grep -q 'self.refresh_detached(credential).await' "$service"
 }
 
+# F-40: a bare 404 from the IdP counts as a deleted account.
+revert_erasure_any_not_found() {
+  local kernel=$1/crates/baukit-erasure/src/kernel.rs
+  perl -0pi -e 's/if status == NOT_FOUND && body_says_missing \{\n(\s*)return Ok\(\(\)\);/if status == NOT_FOUND {\n$1return Ok(());/' \
+    "$kernel"
+  grep -q 'if status == NOT_FOUND {' "$kernel"
+}
+
+# F-42: the request checks the fence without the subject lock, outside its write transaction.
+revert_erasure_lock_free_guard() {
+  local store=$1/crates/baukit-erasure/src/store.rs
+  perl -0pi -e 's/self\.lock_subject\(transaction, subject\)\.await\?;\n(\s*let fenced: bool = sqlx::query_scalar\(REJECTED_SESSION_SQL\)\n(?:.*\n){2}\s*)\.fetch_one\(&mut \*\*transaction\)/$1.fetch_one(&self.pool)/' \
+    "$store"
+  grep -q '\.fetch_one(&self\.pool)' "$store" && ! grep -q 'self.lock_subject(transaction, subject).await?;' "$store"
+}
+
 apply_revert() {
   local name=$1 rust=$2
   contains "$REVERTS" "$name" || { echo "unknown revert $name (one of: $REVERTS)" >&2; exit 2; }
@@ -63,6 +82,8 @@ apply_revert() {
   case $name in
     joblease-attempt) revert_joblease_attempt "$rust" || applied=$? ;;
     bff-inline-refresh) revert_bff_inline_refresh "$rust" || applied=$? ;;
+    erasure-any-not-found) revert_erasure_any_not_found "$rust" || applied=$? ;;
+    erasure-lock-free-guard) revert_erasure_lock_free_guard "$rust" || applied=$? ;;
   esac
   if [ "$applied" != 0 ]; then
     echo "revert $name did not apply to $rust; the fixed code moved" >&2
@@ -156,12 +177,38 @@ refresh_cancel_api() {
   printf '    depends_on:\n      trace-idp-delay:\n        condition: service_started\n'
 }
 
-refresh_cancel_proxy() {
+# The API deletes identities through the proxy, which answers every user deletion with a bare 404:
+# the answer F-40's deleter took for success. The Keycloak deleter accepts plain HTTP only on
+# loopback, so the proxy shares trace-net's network namespace with the API and listens on
+# localhost:$ADMIN_PROXY_PORT.
+delete_during_sync_api() {
+  local prefix
+  prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
+  printf '    environment:\n'
+  printf '      %s__AUTH__IDENTITY_ADMIN_BASE_URL: http://localhost:%s\n' "$prefix" "$ADMIN_PROXY_PORT"
+  # Both devices pull one row a page and the phone creates in a loop, past the default identity and
+  # IP limits; a run where the erase holds the subject lock for seconds sends hundreds of requests.
+  local scope
+  for scope in IDENTITY IP; do
+    printf '      %s__RATE_LIMIT__%s__REQUESTS_PER_PERIOD: "6000"\n      %s__RATE_LIMIT__%s__BURST: "500"\n' \
+      "$prefix" "$scope" "$prefix" "$scope"
+  done
+  printf '    depends_on:\n      trace-idp-delay:\n        condition: service_started\n'
+}
+
+# $1 is the proxy's extra arguments, as YAML list items.
+idp_proxy() {
   printf '  trace-idp-delay:\n    profiles: [trace]\n    image: %s\n' "$PROXY_IMAGE"
   printf '    user: "65532:65532"\n    volumes:\n      - %s/scripts/idp_delay_proxy.py:/proxy.py:ro\n' "$REPO"
-  printf '    command: [python3, /proxy.py, --upstream, "http://keycloak:8080", --hold, "%s", --hold-count, "1"]\n' \
-    "$REFRESH_CANCEL_IDP_HOLD"
+  printf '    command: [python3, /proxy.py, --upstream, "http://keycloak:8080", %s]\n' "$1"
   printf '    depends_on:\n      keycloak:\n        condition: service_healthy\n'
+  [ -z "${2:-}" ] || printf '%s\n' "$2"
+}
+
+refresh_cancel_proxy() { idp_proxy "--hold, \"$REFRESH_CANCEL_IDP_HOLD\", --hold-count, \"1\""; }
+delete_during_sync_proxy() {
+  idp_proxy "--listen, \"127.0.0.1:$ADMIN_PROXY_PORT\", --hold, \"0\", --hold-count, \"0\", --bare-not-found-deletes" \
+    "$(printf '      trace-net:\n        condition: service_started\n    network_mode: service:trace-net\n')"
 }
 
 prepare() {
@@ -181,12 +228,14 @@ prepare() {
       printf '        CARGO_TARGET_CACHE_PREFIX: %s\n' "$cache_prefix"
       [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_api
       [ "$service" != trace-api ] || [ "$SCENARIO" != suite-peer-leaves ] || suite_peer_leaves_api
+      [ "$service" != trace-api ] || [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_api
     done
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
+    [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
   } >"$OVERRIDE"
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
   compose up -d --wait trace-api trace-worker-1 trace-worker-2 >"$OUT/up.log" 2>&1 \
-    || { tail -20 "$OUT/up.log" >&2; exit 2; }
+    || { tail -20 "$OUT/up.log" >&2; compose logs --no-color trace-api >"$OUT/api.log" 2>&1; tail -20 "$OUT/api.log" >&2; exit 2; }
 }
 
 enqueue() {
@@ -215,7 +264,7 @@ wait_for_running() {
 
 playwright() {
   (cd "$FIXTURE/web" && E2E_TRACE_DIR=$TRACES BAUKIT_MODELS_DIR=$REPO/models BAUKIT_BIN=$BAUKIT_BIN \
-    E2E_TRACE_COMPOSE_FILE=$FIXTURE/compose.yaml CI=true corepack pnpm exec playwright test --config "$1")
+    E2E_TRACE_COMPOSE_FILE=$FIXTURE/compose.yaml CI=true corepack pnpm exec playwright test --config "$@")
 }
 
 scenario_two_workers() {
@@ -231,12 +280,32 @@ scenario_worker_kill() {
   drain
 }
 
+api_ready() {
+  for _ in $(seq 1 60); do
+    compose exec -T trace-api /app/api --probe-readiness >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  echo "the API was not ready again within 60s" >&2
+  return 1
+}
+
+# A device pulls before and after the restart, one request at a time, so SyncPull spans it too.
 scenario_pg_restart() {
+  local first
+  rm -f "$OUT"/tablet.*
+  SYNC_TOKEN=$(sync_token) || return 1
+  first=$(sync_write POST /items '{"name":"before restart"}') || return 1
+  sync_write POST /items '{"name":"second before restart"}' >/dev/null || return 1
+  sync_pull tablet >/dev/null || return 1
   enqueue 2000
   wait_for_running ""
   compose restart postgres >/dev/null
   until sql "SELECT 1" >/dev/null 2>&1; do sleep 1; done
   drain
+  api_ready || return 1
+  sync_write PUT "/items/$first" '{"name":"renamed after restart"}' >/dev/null || return 1
+  sync_catch_up tablet || return 1
+  echo "tablet applied $(wc -l <"$OUT/tablet.changes") changes"
 }
 
 purge_state() { sql "SELECT status || ' attempt ' || attempts FROM job_outbox WHERE id = '$1'"; }
@@ -318,11 +387,8 @@ sync_catch_up() {
   return 1
 }
 
-# One device pulls page by page while its owner creates, renames and deletes items. SyncPull has
-# one client per owner, and collect splits traces by owner, so a second device of the same owner
-# would read as the one client moving its cursor backwards. Requests run one at a time:
-# SyncPull orders trace lines as the API writes them, and a write's line follows its commit, so
-# concurrent requests could log out of order.
+# One device pulls page by page while its owner creates, renames and deletes items. The two-device
+# case runs in delete-during-sync, where each device sends its own deviceId.
 scenario_sync() {
   local first second third
   rm -f "$OUT"/phone.*
@@ -404,6 +470,80 @@ scenario_suite_peer_leaves() {
   [ "$(suite_receipts)" = 0 ]
 }
 
+# delete-during-sync holds the erase at a barrier between its EraseLock line and its product delete:
+# a statement trigger on `items` DELETE waits for an advisory lock this script holds. The spec keeps
+# creating items while the erase runs. The script lets the erase go once a create met it there:
+# either the create waits for the subject lock the erase holds (the fixed design), or it passed the
+# guard after the erase locked (F-42). Such a create then waits on the erase's counter row lock with
+# its RequestGuarded line uncommitted, so the script looks for that wait as well as for a committed
+# line. The erase must be released before its lock_timeout cancels it.
+ERASE_BARRIER_KEY=7311
+ERASE_BARRIER_POLLS=600
+BARRIER_LOCK="locktype = 'advisory' AND classid = 0 AND objid = $ERASE_BARRIER_KEY AND objsubid = 1"
+
+erase_barrier_hold() {
+  sql "CREATE FUNCTION trace_e2e_erase_barrier() RETURNS trigger LANGUAGE plpgsql AS \$\$
+       BEGIN PERFORM pg_advisory_xact_lock_shared($ERASE_BARRIER_KEY); RETURN NULL; END \$\$;
+       CREATE TRIGGER trace_e2e_erase_barrier BEFORE DELETE ON items
+       FOR EACH STATEMENT EXECUTE FUNCTION trace_e2e_erase_barrier()" >/dev/null
+  rm -f "$OUT/barrier.fifo"
+  mkfifo "$OUT/barrier.fifo"
+  compose exec -T postgres psql -U postgres -d "$APP" -q <"$OUT/barrier.fifo" >"$OUT/barrier.log" 2>&1 &
+  exec 7>"$OUT/barrier.fifo"
+  echo "SELECT pg_advisory_lock($ERASE_BARRIER_KEY);" >&7
+  until [ "$(sql "SELECT count(*) FROM pg_locks WHERE $BARRIER_LOCK AND granted")" = 1 ]; do sleep 0.2; done
+}
+
+barrier_polls() {
+  local polls=0
+  until [ "$(sql "$1")" -gt 0 ]; do
+    polls=$((polls + 1))
+    [ "$polls" -lt "$ERASE_BARRIER_POLLS" ] || return 1
+    sleep 0.2
+  done
+}
+
+# Counts creates that passed the guard after trace sequence $1: committed RequestGuarded lines plus
+# counter updates waiting on a lock.
+admitted_creates() {
+  echo "(SELECT count(*) FROM baukit_trace_events WHERE seq > $1 AND line LIKE '%\"RequestGuarded\"%')
+        + (SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+             AND query LIKE '%UPDATE sync_revisions%SET last_revision%')"
+}
+
+# Runs beside Playwright and writes the release reason to $OUT/barrier.reason.
+erase_barrier_release() {
+  local seq reason='the erase never reached the barrier'
+  if barrier_polls "SELECT count(*) FROM pg_locks WHERE $BARRIER_LOCK AND NOT granted"; then
+    seq=$(sql "SELECT last_value FROM baukit_trace_seq")
+    reason='no request met the held erase'
+    if barrier_polls "SELECT (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                                AND NOT ($BARRIER_LOCK))
+                           + $(admitted_creates "$seq")"; then
+      if [ "$(sql "SELECT $(admitted_creates "$seq")")" -gt 0 ]; then
+        reason='a create was admitted while the erase held the subject lock'
+      else
+        reason='a create waited for the subject lock the erase held'
+      fi
+    fi
+  fi
+  echo "SELECT pg_advisory_unlock($ERASE_BARRIER_KEY);" >&7
+  echo "$reason" >"$OUT/barrier.reason"
+}
+
+scenario_delete_during_sync() {
+  local status=0 releaser
+  erase_barrier_hold
+  erase_barrier_release &
+  releaser=$!
+  # The proxy answers the deletion with a bare 404, which the fixed deleter must not take for success.
+  E2E_ERASURE_STATE=failed playwright e2e/playwright.stack.config.ts --workers 1 e2e/stack/sync.spec.ts || status=$?
+  wait "$releaser"
+  exec 7>&-
+  echo "erase barrier: $(cat "$OUT/barrier.reason")"
+  return "$status"
+}
+
 collect() {
   compose run --rm trace-export >/dev/null
   (cd "$REPO" && "$BAUKIT_BIN" models trace --collect "$TRACES" --models models) >"$OUT/collect.log" 2>&1
@@ -434,18 +574,25 @@ case $SCENARIO in
   f05) scenario_f05 || scenario_status=$? ;;
   sync) scenario_sync || scenario_status=$? ;;
   suite-peer-leaves) scenario_suite_peer_leaves || scenario_status=$? ;;
+  delete-during-sync) scenario_delete_during_sync || scenario_status=$? ;;
 esac
 echo "scenario_exit=$scenario_status"
 collect_status=0
 collect || collect_status=$?
 report "$collect_status"
-if [ "$SCENARIO" = sync ] && ! grep -q '^ok .*/SyncPull/' "$OUT/collect.log"; then
-  echo "collect accepted no SyncPull trace" >&2
-  exit 1
-fi
-if [ "$SCENARIO" = suite-peer-leaves ] && ! grep -q '^ok .*/SuiteInbox/' "$OUT/collect.log"; then
-  echo "collect accepted no SuiteInbox trace" >&2
-  exit 1
-fi
+case $SCENARIO in
+  stack) needed="JobLease BffSessionFamily SyncPull" ;;
+  sync) needed=SyncPull ;;
+  pg-restart) needed="JobLease SyncPull" ;;
+  delete-during-sync) needed="ErasureSaga SyncPull JobLease" ;;
+  suite-peer-leaves) needed=SuiteInbox ;;
+  *) needed= ;;
+esac
+for model in $needed; do
+  if ! grep -q "^ok .*/$model/" "$OUT/collect.log"; then
+    echo "collect accepted no $model trace" >&2
+    exit 1
+  fi
+done
 [ "$scenario_status" = 0 ] && [ "$collect_status" = 0 ] && exit 0
 exit 1

@@ -10,6 +10,7 @@ A paged sync pull for one owner against concurrent writers and tombstone purge. 
 | `WriteSameRev` | one revision stamped on every row of a push (`baukit-sync/src/lib.rs` example, F-06) |
 | `WriteCross` | one transaction writing two tables with two revisions (F-07) |
 | `Purge` | `purge_tombstones` and `raise_horizons` (`baukit-sync/src/purge.rs`); it locks `sync_revisions` `FOR UPDATE`, so it waits for an open pull |
+| `Erase` | the product's account erasure (`PostgresProfileErasure` in the template); it locks the owner's `sync_revisions` row `FOR UPDATE`, deletes the rows and raises counter and horizon to one new revision |
 | `Begin` | `guard_pull_cursor` (`FOR KEY SHARE` plus `check_pull_cursor` in `horizon.rs`); resync on a cursor below the horizon |
 | `ReadTable` | one `SELECT ... WHERE revision > $cursor ORDER BY revision LIMIT n` per table (`baukit-sync/README.md` pull example) |
 | `Finish` | commit, then the client stores the largest revision it saw |
@@ -87,22 +88,29 @@ method only runs the step it wraps.
 `SyncTrace` numbers an owner's rows in the order it first sees their ids, skipping one number when needed so
 the parity names the table. Ids must therefore arrive in increasing order, as UUIDv7 ids from one process do.
 An id below one already numbered, a third table, or more than 511 rows stops that owner's lines, and
-`SyncTrace::finish` returns the first such error. Every line carries `args.owner`, and
-`SyncPullTrace.project` splits the trace on it. `ReadTable` logs the query's `LIMIT` and row count, and one
+`SyncTrace::finish` returns the first such error. Every line carries `args.owner`. A trace from
+`SyncTrace::for_client(device)` also puts `args.client` on `Begin`, `ReadTable`, `ReadRow` and `Finish`.
+`SyncPullTrace.project` reads `owner client`: the trace splits by owner, then each owner splits by client,
+and the owner's writes and purges, which carry no client, go into every client's part. Each part is then
+one client against the owner's whole server history, which is what the model describes. The split is sound
+because the model's client state (cursor, replica, pass) belongs to one device and devices share nothing
+but the server rows, and a pull's reads never change those rows. Without `client` an owner stays one part,
+so traces from one device and the golden traces check as before. `ReadTable` logs the query's `LIMIT` and row count, and one
 `ReadRow` line follows per returned row, so a trace matches at any page size.
 
-`WriteOne`, `WriteSameRev` and `Purge` follow a database commit. They are logged only by
+`WriteOne`, `WriteSameRev` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. A write's counter `UPDATE` does not conflict with the pull guard's `FOR KEY SHARE`, so `SyncTrace::commit_write` commits and logs under an in-process lock that `open_pull_window` also holds across the guard and `Begin`: a pull's `hi` and its `Begin` line then sit on the same side of every `WriteOne`. The lock exists only with the `trace-validation` feature. They are logged only by
 `SyncTrace::committed_write` and by the purge's `committed` step in `trace.rs`.
 
 | Event | Model action | Logged by | `args` | `state` |
 |---|---|---|---|---|
-| `WriteOne` | `WriteOne(row, live)` | `committed_write` with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
+| `WriteOne` | `WriteOne(row, live)` | `commit_write` (or `committed_write`) with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
 | `WriteSameRev` | `WriteSameRev(row1, row2)` | `committed_write` with two live rows, `row1 < row2` | `owner`, `row1`, `row2`, `table1`, `table2` | `counter` |
 | `Purge` | `Purge(row)` | `SyncTrace::purge_tombstones`, after each batch commits, once per removed tombstone in revision order; owners the trace never saw are skipped | `owner`, `row` | `horizon` on the owner's last line of the batch |
+| `Erase` | `Erase` | `SyncTrace::erased`, inside the account erasure's transaction after it locked the owner's `sync_revisions` row `FOR UPDATE`; owners the trace never saw are skipped | `owner` | `counter`, `horizon` (both the retired revision) |
 | `Begin` | `Begin` | `SyncTrace::open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `owner`, `resync` | `hi` (the window's `hi`) unless resync |
 | `ReadTable` | `ReadTable(table)` with `Limit` replaced by `TraceLimit`, the logged `limit` | `table_read` after each windowed table query | `limit`, `owner`, `rows` (how many the query returned), `table` | none |
 | `ReadRow` | none; checks that the last query returned the row at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
-| `Finish` | `Finish` | `page_served` after commit and `merge_pull_page` | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
+| `Finish` | `Finish` | `page_served` after `merge_pull_page`, before the pull commits | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
 
 ### Paired test
 

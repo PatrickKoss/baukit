@@ -30,11 +30,13 @@ impl SyncCursor {
 }
 
 /// One sync pull: resume after `after`, carry the resync pass horizon, return at most `limit` rows.
+/// `device` names the pulling device; the cursor belongs to it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ItemPull {
     pub after: SyncCursor,
     pub horizon_revision: Option<i64>,
     pub limit: NonZeroUsize,
+    pub device: Option<Uuid>,
 }
 
 /// An item's state at `revision`. `name` is `None` for a deleted item.

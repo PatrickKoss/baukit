@@ -30,7 +30,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
     insert_session(&pool, KEPT, expires_at).await?;
 
     let mut transaction = pool.begin().await?;
-    PostgresProfileErasure
+    PostgresProfileErasure::default()
         .erase(&mut transaction, ERASED)
         .await?;
     transaction.commit().await?;

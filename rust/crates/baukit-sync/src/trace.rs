@@ -13,7 +13,11 @@
 //! process do). A new id below one already numbered, a third table, or more
 //! than 511 rows per owner stops that owner's lines and is returned by
 //! [`SyncTrace::finish`]. Every line carries the owner in `args.owner`, which
-//! `SyncPullTrace.project` splits on.
+//! `SyncPullTrace.project` splits on. A trace made with
+//! [`SyncTrace::for_client`] also names the pulling device in `args.client` on
+//! `Begin`, `ReadTable`, `ReadRow` and `Finish`. The projection gives each
+//! device its own part with the owner's writes and purges, so two devices of
+//! one owner check as two clients of the model's one-client view.
 //!
 //! `WriteOne`, `WriteSameRev` and `Purge` are committed to the database. They
 //! go through [`SyncTrace::committed_write`] and the purge's `committed`
@@ -30,7 +34,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    pull::{PullCursor, PullWindow, open_pull_window},
+    pull::{PullCursor, PullWindow, lock_pull_guard, open_pull_window, pull_window, read_counter},
     purge::{
         Candidate as PurgedRow, PullGuardError, PurgeError, PurgedTable, TombstoneTable,
         purge_tombstones_with,
@@ -109,6 +113,13 @@ impl SyncTrace {
         Self(imp::Tracer::from_sink(sink))
     }
 
+    /// The same output, with every pull line naming `client`, the device that
+    /// pulls. Writes and purges stay shared by all of the owner's devices.
+    #[must_use]
+    pub fn for_client(&self, client: &str) -> Self {
+        Self(self.0.for_client(client))
+    }
+
     /// The first problem since the trace was created.
     ///
     /// # Errors
@@ -122,6 +133,14 @@ impl SyncTrace {
     ///
     /// # Errors
     /// Whatever [`open_pull_window`] returns.
+    ///
+    /// A trace build orders `Begin` against [`Self::commit_write`] with an
+    /// in-process lock, because the counter `UPDATE` does not conflict with the
+    /// guard's `FOR KEY SHARE`. Under `READ COMMITTED` the guard locks first,
+    /// outside that lock, so a pull waiting on an erasure or a purge never
+    /// holds it; `hi` is then read again under it without a row lock. Under
+    /// `REPEATABLE READ` the guard statement takes the snapshot `hi` comes
+    /// from, so the whole guard runs under the lock.
     pub async fn open_pull_window(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
@@ -130,9 +149,46 @@ impl SyncTrace {
         pass_horizon: Option<i64>,
         isolation: PullIsolation,
     ) -> Result<PullWindow, PullGuardError> {
-        let window = open_pull_window(transaction, owner_id, after, pass_horizon).await;
-        self.0.begin(owner_id, isolation, &window).await;
-        window
+        if !self.0.enabled() {
+            return open_pull_window(transaction, owner_id, after, pass_horizon).await;
+        }
+        match isolation {
+            PullIsolation::RepeatableRead => {
+                let _order = self.0.order().await;
+                let window = open_pull_window(transaction, owner_id, after, pass_horizon).await;
+                self.0.begin(owner_id, isolation, &window).await;
+                window
+            }
+            PullIsolation::ReadCommitted => {
+                let horizon = lock_pull_guard(transaction, owner_id, after).await?;
+                let _order = self.0.order().await;
+                let hi = read_counter(transaction, owner_id).await?;
+                let window = pull_window(after, pass_horizon, hi, horizon);
+                self.0.begin(owner_id, isolation, &window).await;
+                window
+            }
+        }
+    }
+
+    /// Commits a write transaction that stamped `rows` with `revision`, then logs
+    /// it like [`Self::committed_write`]. A trace build holds the lock
+    /// [`Self::open_pull_window`] takes for `Begin` across the commit and the
+    /// line, and nothing waits on a row lock while holding it: a commit does
+    /// not, and a pull reads `hi` under it without one.
+    ///
+    /// # Errors
+    /// Whatever the commit returns; nothing is logged then.
+    pub async fn commit_write(
+        &self,
+        transaction: Transaction<'_, Postgres>,
+        owner_id: Uuid,
+        revision: i64,
+        rows: &[TracedRow],
+    ) -> Result<(), sqlx::Error> {
+        let _order = self.0.order().await;
+        transaction.commit().await?;
+        self.0.write(owner_id, revision, rows).await;
+        Ok(())
     }
 
     /// One windowed table query with `LIMIT limit` returned `rows`, each with
@@ -168,6 +224,15 @@ impl SyncTrace {
         rows: &[TracedRow],
     ) -> impl Future<Output = ()> + Send {
         self.0.write(owner_id, revision, rows)
+    }
+
+    /// The owner's account erasure deleted every row and raised its counter and
+    /// purge horizon to `revision`: `Erase`. Call it inside the erasure
+    /// transaction, after it locked the owner's `sync_revisions` row
+    /// `FOR UPDATE`, so the line falls between the pulls that lock waited for
+    /// and the pulls that wait for it.
+    pub fn erased(&self, owner_id: Uuid, revision: i64) -> impl Future<Output = ()> + Send {
+        self.0.erase(owner_id, revision)
     }
 
     /// [`crate::purge::purge_tombstones`], logged as one `Purge` per removed
@@ -206,6 +271,9 @@ mod imp {
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Tracer;
 
+    /// Without the feature nothing orders a pull against a write.
+    pub(crate) struct Order<'a>(std::marker::PhantomData<&'a ()>);
+
     /// Without the feature a batch reads no horizons.
     pub(crate) struct Horizons;
 
@@ -216,6 +284,10 @@ mod imp {
 
         pub(crate) const fn from_env(_process: &str) -> Result<Self, SyncTraceError> {
             Ok(Self)
+        }
+
+        pub(crate) const fn for_client(&self, _client: &str) -> Self {
+            Self
         }
 
         pub(crate) fn finish(&self) -> impl Future<Output = Result<(), SyncTraceError>> + Send {
@@ -260,6 +332,22 @@ mod imp {
             ready(())
         }
 
+        pub(crate) fn erase(
+            &self,
+            _owner: Uuid,
+            _revision: i64,
+        ) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
+
+        pub(crate) const fn enabled(&self) -> bool {
+            false
+        }
+
+        pub(crate) fn order(&self) -> impl Future<Output = Order<'_>> + Send {
+            ready(Order(std::marker::PhantomData))
+        }
+
         pub(crate) fn horizons(
             &self,
             _transaction: &mut Transaction<'_, Postgres>,
@@ -300,12 +388,17 @@ mod imp {
     const ROW_BOUND: i64 = 512;
 
     #[derive(Clone, Debug, Default)]
-    pub(crate) struct Tracer(Option<Arc<Inner>>);
+    pub(crate) struct Tracer {
+        inner: Option<Arc<Inner>>,
+        client: Option<Arc<str>>,
+    }
 
     #[derive(Debug)]
     struct Inner {
         sink: SelectedTraceSink,
         state: Mutex<State>,
+        /// Held across a pull's guard and `Begin`, and a write's commit and line.
+        order: tokio::sync::Mutex<()>,
     }
 
     #[derive(Debug, Default)]
@@ -359,9 +452,23 @@ mod imp {
 
     pub(crate) type Horizons = BTreeMap<Uuid, i64>;
 
+    pub(crate) struct Order<'a> {
+        _guard: Option<tokio::sync::MutexGuard<'a, ()>>,
+    }
+
     impl Tracer {
         pub(crate) const fn none() -> Self {
-            Self(None)
+            Self {
+                inner: None,
+                client: None,
+            }
+        }
+
+        pub(crate) fn for_client(&self, client: &str) -> Self {
+            Self {
+                inner: self.inner.clone(),
+                client: Some(Arc::from(client)),
+            }
         }
 
         pub(crate) fn from_env(process: &str) -> Result<Self, SyncTraceError> {
@@ -371,14 +478,20 @@ mod imp {
         }
 
         pub(crate) fn from_sink(sink: SelectedTraceSink) -> Self {
-            Self(Some(Arc::new(Inner {
-                sink,
-                state: Mutex::new(State::default()),
-            })))
+            Self {
+                inner: Some(Arc::new(Inner {
+                    sink,
+                    state: Mutex::new(State::default()),
+                    order: tokio::sync::Mutex::new(()),
+                })),
+                client: None,
+            }
         }
 
         pub(crate) async fn finish(&self) -> Result<(), SyncTraceError> {
-            let Some(inner) = &self.0 else { return Ok(()) };
+            let Some(inner) = &self.inner else {
+                return Ok(());
+            };
             inner
                 .sink
                 .finish()
@@ -395,7 +508,7 @@ mod imp {
             owner: Uuid,
             number: impl FnOnce(&mut Rows) -> Result<T, String>,
         ) -> Option<(&SelectedTraceSink, T)> {
-            let inner = self.0.as_ref()?;
+            let inner = self.inner.as_ref()?;
             let mut state = lock(&inner.state).ok()?;
             let State { owners, error } = &mut *state;
             let rows = owners.entry(owner).or_default();
@@ -430,7 +543,7 @@ mod imp {
                 Err(_) => return,
             };
             if let Some((sink, ())) = self.numbered(owner, |_| Ok(())) {
-                lines::begin(sink, owner, isolation, hi).await;
+                lines::begin(sink, self.puller(owner), isolation, hi).await;
             }
         }
 
@@ -453,7 +566,7 @@ mod imp {
                 Ok((model_table, limit, read))
             });
             if let Some((sink, (model_table, limit, read))) = numbered {
-                lines::read_table(sink, owner, model_table, limit, &read).await;
+                lines::read_table(sink, self.puller(owner), model_table, limit, &read).await;
             }
         }
 
@@ -468,7 +581,7 @@ mod imp {
                 self.numbered(owner, |rows| more.then(|| rows.known(next.id)).transpose());
             if let Some((sink, cursor_row)) = numbered {
                 let pass = window.pass_horizon(&next);
-                lines::finish(sink, owner, next.revision, cursor_row, pass).await;
+                lines::finish(sink, self.puller(owner), next.revision, cursor_row, pass).await;
             }
         }
 
@@ -491,13 +604,38 @@ mod imp {
             }
         }
 
+        pub(crate) const fn enabled(&self) -> bool {
+            self.inner.is_some()
+        }
+
+        /// Holds nothing when tracing is off.
+        pub(crate) async fn order(&self) -> Order<'_> {
+            match &self.inner {
+                Some(inner) => Order {
+                    _guard: Some(inner.order.lock().await),
+                },
+                None => Order { _guard: None },
+            }
+        }
+
+        /// Owners this trace never wrote or read belong to another process
+        /// and are skipped.
+        pub(crate) async fn erase(&self, owner: Uuid, revision: i64) {
+            if !self.seen(owner) {
+                return;
+            }
+            if let Some((sink, ())) = self.numbered(owner, |_| Ok(())) {
+                lines::erase(sink, owner, revision).await;
+            }
+        }
+
         pub(crate) async fn horizons(
             &self,
             transaction: &mut Transaction<'_, Postgres>,
             purged: &[PurgedRow],
         ) -> Result<Horizons, sqlx::Error> {
             let mut horizons = Horizons::new();
-            if self.0.is_none() {
+            if self.inner.is_none() {
                 return Ok(horizons);
             }
             for row in purged {
@@ -537,8 +675,15 @@ mod imp {
     }
 
     impl Tracer {
+        fn puller(&self, owner: Uuid) -> lines::Puller<'_> {
+            lines::Puller {
+                owner,
+                client: self.client.as_deref(),
+            }
+        }
+
         fn seen(&self, owner: Uuid) -> bool {
-            self.0.as_ref().is_some_and(|inner| {
+            self.inner.as_ref().is_some_and(|inner| {
                 lock(&inner.state).is_ok_and(|state| state.owners.contains_key(&owner))
             })
         }
@@ -554,7 +699,7 @@ mod imp {
 /// One trace line per model step, shared by [`SyncTrace`] and the driver.
 #[cfg(feature = "trace-validation")]
 mod lines {
-    use baukit_trace::{TraceSink, trace_event};
+    use baukit_trace::{TraceRecord, TraceSink, trace_event};
     use uuid::Uuid;
 
     use super::PullIsolation;
@@ -562,6 +707,23 @@ mod lines {
     const MODEL: &str = "SyncPull";
     /// `NoPass` in `SyncPull.tla`: the page returned no `horizonRevision`.
     const NO_PASS: i64 = -1;
+
+    /// The owner a pull line belongs to and the device that pulls, if named.
+    pub(super) struct Puller<'a> {
+        pub(super) owner: Uuid,
+        pub(super) client: Option<&'a str>,
+    }
+
+    impl Puller<'_> {
+        fn record(&self, event: &str) -> TraceRecord {
+            let record =
+                TraceRecord::new(MODEL, "client", event).arg("owner", self.owner.to_string());
+            match self.client {
+                Some(client) => record.arg("client", client),
+                None => record,
+            }
+        }
+    }
 
     /// The model's table, 1 or 2, of a table index.
     pub(super) fn model_table(table: usize) -> Result<i64, String> {
@@ -604,6 +766,12 @@ mod lines {
         }
     }
 
+    pub(super) async fn erase<S: TraceSink + Sync>(sink: &S, owner: Uuid, revision: i64) {
+        trace_event!(sink, model: MODEL, node: "eraser", event: "Erase",
+            args: { owner: owner.to_string() },
+            state: { counter: revision, horizon: revision });
+    }
+
     /// `rows` in revision order; the horizon goes on the last line.
     pub(super) async fn purge<S: TraceSink + Sync>(
         sink: &S,
@@ -626,63 +794,64 @@ mod lines {
     /// `hi` is `None` when the guard answered `resync_required`.
     pub(super) async fn begin<S: TraceSink + Sync>(
         sink: &S,
-        owner: Uuid,
+        puller: Puller<'_>,
         isolation: PullIsolation,
         hi: Option<i64>,
     ) {
-        let (owner, isolation) = (owner.to_string(), isolation_name(isolation));
-        match hi {
-            Some(hi) => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Begin",
-                    args: { isolation: isolation, owner: owner, resync: false },
-                    state: { hi: hi });
-            }
-            None => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Begin",
-                    args: { isolation: isolation, owner: owner, resync: true }, state: {});
-            }
-        }
+        let record = puller
+            .record("Begin")
+            .arg("isolation", isolation_name(isolation))
+            .arg("resync", hi.is_none());
+        let record = match hi {
+            Some(hi) => record.state("hi", hi),
+            None => record,
+        };
+        sink.emit(record).await;
     }
 
     /// Each row is `(row, rev, live)`, in key order.
     pub(super) async fn read_table<S: TraceSink + Sync>(
         sink: &S,
-        owner: Uuid,
+        puller: Puller<'_>,
         table: i64,
         limit: i64,
         rows: &[(i64, i64, bool)],
     ) {
-        let owner = owner.to_string();
         let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-        trace_event!(sink, model: MODEL, node: "client", event: "ReadTable",
-            args: { limit: limit, owner: &owner, rows: count, table: table }, state: {});
+        let record = puller
+            .record("ReadTable")
+            .arg("limit", limit)
+            .arg("rows", count)
+            .arg("table", table);
+        sink.emit(record).await;
         for &(number, rev, live) in rows {
-            trace_event!(sink, model: MODEL, node: "client", event: "ReadRow",
-                args: { owner: &owner, row: number, table: table },
-                state: { live: live, rev: rev });
+            let record = puller
+                .record("ReadRow")
+                .arg("row", number)
+                .arg("table", table)
+                .state("live", live)
+                .state("rev", rev);
+            sink.emit(record).await;
         }
     }
 
     /// `cursor_row` is `None` for a drained page.
     pub(super) async fn finish<S: TraceSink + Sync>(
         sink: &S,
-        owner: Uuid,
+        puller: Puller<'_>,
         cursor_rev: i64,
         cursor_row: Option<i64>,
         pass: Option<i64>,
     ) {
-        let (owner, pass) = (owner.to_string(), pass.unwrap_or(NO_PASS));
-        match cursor_row {
-            Some(cursor_row) => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Finish",
-                    args: { drained: false, owner: owner },
-                    state: { cursor_rev: cursor_rev, cursor_row: cursor_row, pass: pass });
-            }
-            None => {
-                trace_event!(sink, model: MODEL, node: "client", event: "Finish",
-                    args: { drained: true, owner: owner },
-                    state: { cursor_rev: cursor_rev, pass: pass });
-            }
-        }
+        let record = puller
+            .record("Finish")
+            .arg("drained", cursor_row.is_none())
+            .state("cursor_rev", cursor_rev)
+            .state("pass", pass.unwrap_or(NO_PASS));
+        let record = match cursor_row {
+            Some(cursor_row) => record.state("cursor_row", cursor_row),
+            None => record,
+        };
+        sink.emit(record).await;
     }
 }

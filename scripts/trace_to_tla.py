@@ -11,10 +11,12 @@ backslash itself becomes \\\\ in the model value to keep the mapping one to one.
 With --project KEY the trace is split instead: the lines sharing args[KEY]
 go to OUT_DIR/part-<n>.ndjson in order, with KEY removed, and
 OUT_DIR/part-<n>.lines lists the original line number of each. Lines without
-KEY form one part of their own.
+KEY form one part of their own. With --project "KEY VIEW" each of those parts
+is split again by args[VIEW]: a line without VIEW goes into every view part of
+its entity, and VIEW is removed too.
 
 Usage: python3 -I scripts/trace_to_tla.py TRACE.ndjson OUT_DIR [MODULE]
-       python3 -I scripts/trace_to_tla.py --project KEY TRACE.ndjson OUT_DIR
+       python3 -I scripts/trace_to_tla.py --project "KEY [VIEW]" TRACE.ndjson OUT_DIR
 """
 
 from __future__ import annotations
@@ -169,9 +171,13 @@ def convert(lines: list[str], module: str = DEFAULT_MODULE) -> str:
     )
 
 
-def project(lines: list[str], key: str) -> list[list[tuple[int, str]]]:
-    """Each value of args[key] with its lines, in order of first appearance."""
-    parts: dict[object, list[tuple[int, str]]] = {}
+def project(lines: list[str], key: str, view: str | None = None) -> list[list[tuple[int, str]]]:
+    """Each value of args[key] with its lines, in order of first appearance.
+
+    With a view key, each entity's lines split again by args[view]; lines
+    without it are shared by every view of the entity.
+    """
+    entities: dict[object, list[tuple[int, object, str]]] = {}
     for number, text in enumerate(lines, start=1):
         if not text.strip():
             raise TraceError(number, "empty line")
@@ -180,12 +186,24 @@ def project(lines: list[str], key: str) -> list[list[tuple[int, str]]]:
         if not isinstance(args, dict):
             raise TraceError(number, "args must be an object")
         value = args.pop(key, None)
-        if isinstance(value, (dict, list)):
-            raise TraceError(number, f"args.{key} must be a scalar")
-        parts.setdefault(value, []).append((number, json.dumps(record, separators=(",", ":"))))
-    if not parts:
+        seen = args.pop(view, None) if view is not None else None
+        for name, scalar in ((key, value), (view, seen)):
+            if isinstance(scalar, (dict, list)):
+                raise TraceError(number, f"args.{name} must be a scalar")
+        entities.setdefault(value, []).append(
+            (number, seen, json.dumps(record, separators=(",", ":")))
+        )
+    if not entities:
         raise ValueError("the trace has no lines")
-    return list(parts.values())
+    parts: list[list[tuple[int, str]]] = []
+    for entity in entities.values():
+        views = list(dict.fromkeys(seen for _, seen, _ in entity if seen is not None))
+        if not views:
+            parts.append([(number, text) for number, _, text in entity])
+            continue
+        for name in views:
+            parts.append([(number, text) for number, seen, text in entity if seen in (None, name)])
+    return parts
 
 
 def write_parts(parts: list[list[tuple[int, str]]], out_dir: Path) -> None:
@@ -199,14 +217,16 @@ def write_parts(parts: list[list[tuple[int, str]]], out_dir: Path) -> None:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--project", metavar="KEY")
+    parser.add_argument("--project", metavar="KEY [VIEW]")
     parser.add_argument("trace", type=Path)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("module", nargs="?", default=DEFAULT_MODULE)
     args = parser.parse_args(argv)
     if args.project is not None:
         try:
-            parts = project(args.trace.read_text(encoding="utf-8").splitlines(), args.project)
+            key, *view = args.project.split()
+            text = args.trace.read_text(encoding="utf-8").splitlines()
+            parts = project(text, key, view[0] if view else None)
         except (OSError, UnicodeDecodeError, ValueError) as error:
             print(f"{args.trace}: {error}", file=sys.stderr)
             return 1

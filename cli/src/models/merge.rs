@@ -117,24 +117,82 @@ fn find_traces(dir: &Path, skip: &Path, files: &mut Vec<PathBuf>) -> Result<()> 
     Ok(())
 }
 
-/// Splits one model's merged lines by `args[key]`, keeping merge order. The
-/// part name is the value with every character outside `[A-Za-z0-9-]` turned
-/// into `-`; lines without the key go to `no-<key>`. Without a key the model
-/// is one part, `all`.
-#[must_use]
-pub fn split(lines: &[TraceLine], key: Option<&str>) -> BTreeMap<String, Vec<TraceLine>> {
-    let mut parts: BTreeMap<String, Vec<TraceLine>> = BTreeMap::new();
-    for line in lines {
-        let name = match key {
-            None => "all".to_owned(),
-            Some(key) => line
-                .args
-                .get(key)
-                .map_or_else(|| format!("no-{key}"), part_name),
-        };
-        parts.entry(name).or_default().push(line.clone());
+/// How `<Model>Trace.project` splits a model: by `args[key]`, then, when a
+/// view key is given, by `args[view]` inside each entity. A line without the
+/// view key belongs to every view of its entity, so each view's part holds the
+/// entity's shared lines plus its own (SyncPull: an owner's writes plus one
+/// device's pulls).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Projection {
+    pub key: String,
+    pub view: Option<String>,
+}
+
+impl Projection {
+    /// Reads `KEY [VIEW]` from a `.project` file's text. `None` when empty.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace();
+        let key = words.next()?.to_owned();
+        Some(Self {
+            key,
+            view: words.next().map(str::to_owned),
+        })
     }
-    parts
+}
+
+/// Splits one model's merged lines by its projection, keeping merge order.
+/// The part name is the entity value with every character outside
+/// `[A-Za-z0-9-]` turned into `-`, followed by `.<view>` for a view part;
+/// lines without the key go to `no-<key>`. Without a projection the model is
+/// one part, `all`.
+#[must_use]
+pub fn split(
+    lines: &[TraceLine],
+    projection: Option<&Projection>,
+) -> BTreeMap<String, Vec<TraceLine>> {
+    let Some(projection) = projection else {
+        return BTreeMap::from([("all".to_owned(), lines.to_vec())]);
+    };
+    let mut entities: BTreeMap<String, Vec<TraceLine>> = BTreeMap::new();
+    for line in lines {
+        let name = line
+            .args
+            .get(&projection.key)
+            .map_or_else(|| format!("no-{}", projection.key), part_name);
+        entities.entry(name).or_default().push(line.clone());
+    }
+    let Some(view) = projection.view.as_deref() else {
+        return entities;
+    };
+    entities
+        .into_iter()
+        .flat_map(|(entity, lines)| split_views(&entity, &lines, view))
+        .collect()
+}
+
+fn split_views(entity: &str, lines: &[TraceLine], view: &str) -> Vec<(String, Vec<TraceLine>)> {
+    let mut views: Vec<String> = Vec::new();
+    for value in lines.iter().filter_map(|line| line.args.get(view)) {
+        let name = part_name(value);
+        if !views.contains(&name) {
+            views.push(name);
+        }
+    }
+    if views.is_empty() {
+        return vec![(entity.to_owned(), lines.to_vec())];
+    }
+    views
+        .into_iter()
+        .map(|name| {
+            let part = lines
+                .iter()
+                .filter(|line| line.args.get(view).is_none_or(|value| part_name(value) == name))
+                .cloned()
+                .collect();
+            (format!("{entity}.{name}"), part)
+        })
+        .collect()
 }
 
 fn part_name(value: &Value) -> String {

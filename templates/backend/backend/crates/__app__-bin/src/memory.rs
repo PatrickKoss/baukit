@@ -192,6 +192,7 @@ mod tests {
             after,
             horizon_revision: None,
             limit: TWO,
+            device: None,
         }
     }
 

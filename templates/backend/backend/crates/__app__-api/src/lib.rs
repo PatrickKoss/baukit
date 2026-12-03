@@ -209,6 +209,8 @@ pub struct PullItemsQuery {
     pub horizon_revision: Option<i64>,
     /// Page size, 1 to 500. Defaults to 100.
     pub limit: Option<usize>,
+    /// Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device.
+    pub device_id: Option<Uuid>,
 }
 
 /// An item's state at `revision`. A deleted item has `deleted: true` and no name.
@@ -277,6 +279,7 @@ impl PullItemsQuery {
             after,
             horizon_revision: self.horizon_revision,
             limit,
+            device: self.device_id,
         })
     }
 }
@@ -761,6 +764,7 @@ mod tests {
             after_id: None,
             horizon_revision: Some(9),
             limit,
+            device_id: None,
         }
     }
 
@@ -770,7 +774,20 @@ mod tests {
             let pull = query(limit).pull().expect("limit should be accepted");
             assert_eq!(pull.after, SyncCursor::after_revision(7));
             assert_eq!(pull.horizon_revision, Some(9));
+            assert_eq!(pull.device, None);
         }
+    }
+
+    #[test]
+    fn pull_query_carries_the_device() {
+        let device = Uuid::from_u128(7);
+        let pull = PullItemsQuery {
+            device_id: Some(device),
+            ..query(None)
+        }
+        .pull()
+        .expect("a device id should be accepted");
+        assert_eq!(pull.device, Some(device));
     }
 
     #[test]

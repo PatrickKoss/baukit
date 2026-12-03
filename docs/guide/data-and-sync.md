@@ -247,6 +247,17 @@ transaction, keep pending writes and rejection records, and pull from zero. Stor
 `horizonRevision` with its cursor, send it with the next pull, and clear it on reset. The
 `@baukit/sync-client` README section on resync passes has the rule.
 
+The generated pull route also takes `deviceId`, a UUID the client creates once per install and
+keeps across sign-ins. Send it with every pull. A cursor belongs to one device, and a trace build
+names the device in its SyncPull lines (`SyncTrace::for_client`), so the model checks each device of
+an account as its own client. Without it, two devices of one account read as one client whose cursor
+moves backwards.
+
+The generated account erasure locks the owner's `sync_revisions` row `FOR UPDATE` before it
+deletes items, so it waits for an open pull and a later pull waits for it. It raises the counter and
+the purge horizon to one new revision, so every device's next pull gets `resync_required`, and a
+trace build logs it as SyncPull `Erase` (`SyncTrace::erased`).
+
 ### Show status
 
 `SyncStatusStore` is the observable sync status. Call `setSyncing`, `setIdle`, `setFailure` and
