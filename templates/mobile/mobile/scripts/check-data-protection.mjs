@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 import { QA_BUILD_FLAG } from "./qa-build-flag.mjs";
 
-const { NETWORK_SECURITY_CONFIG, dataProtectionProblems } = createRequire(import.meta.url)(
+const require = createRequire(import.meta.url);
+const { getConfig } = require("expo/config");
+const { NETWORK_SECURITY_CONFIG, completeFileProtectionChosen, dataProtectionProblems } = require(
   "../plugins/with-data-protection.cjs",
 );
 const PLATFORMS = new Set(["android", "ios"]);
@@ -26,7 +28,11 @@ function iosFiles(root) {
         .filter((name) => name.endsWith(".entitlements"))
         .map((name) => join(iosRoot, directory.name, name)),
     );
-  return { entitlementsXml: entitlements.map((file) => readFileSync(file, "utf8")).join("\n") };
+  const { exp } = getConfig(root, { skipSDKVersionRequirement: true });
+  return {
+    entitlementsXml: entitlements.map((file) => readFileSync(file, "utf8")).join("\n"),
+    iosCompleteFileProtection: completeFileProtectionChosen(exp.plugins),
+  };
 }
 
 /** Reads the prebuilt project for `platform` under `root` and lists its data-protection problems. */

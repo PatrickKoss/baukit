@@ -7,8 +7,12 @@ import { test } from "node:test";
 
 import { prebuiltProblems } from "./check-data-protection.mjs";
 
-const plugin = createRequire(import.meta.url)("../plugins/with-data-protection.cjs");
+const require = createRequire(import.meta.url);
+const PLUGIN_FILE = require.resolve("../plugins/with-data-protection.cjs");
+const plugin = require(PLUGIN_FILE);
 const RELEASE_CONFIG = `app/src/main/res/xml/${plugin.NETWORK_SECURITY_CONFIG}.xml`;
+const PROTECTION_KEY = "com.apple.developer.default-data-protection";
+const COMPLETE_PROTECTION = { [PROTECTION_KEY]: "NSFileProtectionComplete" };
 const DEBUG_CONFIG = `app/src/debug/res/xml/${plugin.NETWORK_SECURITY_CONFIG}.xml`;
 
 function prebuildManifest() {
@@ -34,7 +38,6 @@ function pluginOutput({ cleartextTraffic = false } = {}) {
   const files = plugin.androidResourceFiles({ cleartextTraffic });
   return {
     android: { manifestXml: manifestXml(application), releaseNetworkConfig: files[RELEASE_CONFIG] },
-    ios: { entitlementsXml: entitlementsXml(plugin.applyEntitlements({})) },
   };
 }
 
@@ -82,13 +85,6 @@ test("a release config that trusts user CAs fails", () => {
   ]);
 });
 
-test("iOS entitlements without complete file protection fail", () => {
-  const weaker = entitlementsXml({ "com.apple.developer.default-data-protection": "NSFileProtectionCompleteUntilFirstUserAuthentication" });
-  assert.deepEqual(plugin.dataProtectionProblems({ ios: { entitlementsXml: weaker } }), [
-    "com.apple.developer.default-data-protection must be NSFileProtectionComplete",
-  ]);
-});
-
 function writeTree(root, files) {
   for (const [relative, contents] of Object.entries(files)) {
     mkdirSync(dirname(join(root, relative)), { recursive: true });
@@ -103,19 +99,46 @@ test("the prebuild check reads the generated android and ios projects", (context
   writeTree(root, {
     "android/app/src/main/AndroidManifest.xml": output.android.manifestXml,
     [`android/${RELEASE_CONFIG}`]: output.android.releaseNetworkConfig,
-    "ios/product/product.entitlements": output.ios.entitlementsXml,
-    "ios/Pods/Other/other.entitlements": "<plist/>",
   });
   assert.deepEqual(prebuiltProblems(root, "android", {}), []);
-  assert.deepEqual(prebuiltProblems(root, "ios", {}), []);
 
   writeTree(root, {
     "android/app/src/main/AndroidManifest.xml": manifestXml({ "android:allowBackup": "true" }),
-    "ios/product/product.entitlements": "<plist><dict/></plist>",
   });
   assert.equal(prebuiltProblems(root, "android", {}).length, 4);
-  assert.deepEqual(prebuiltProblems(root, "ios", {}), [
-    "com.apple.developer.default-data-protection must be NSFileProtectionComplete",
-  ]);
   assert.throws(() => prebuiltProblems(root, "web", {}), /android or ios/u);
+});
+
+function iosProduct(context, pluginOptions, entitlements) {
+  const root = mkdtempSync(join(tmpdir(), "data-protection-ios-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const plugins = [["./plugins/with-data-protection.cjs", pluginOptions]];
+  writeTree(root, {
+    "package.json": "{}",
+    "app.config.js": `module.exports = ${JSON.stringify({ name: "product", slug: "product", plugins })};`,
+    "plugins/with-data-protection.cjs": `module.exports = require(${JSON.stringify(PLUGIN_FILE)});`,
+    "ios/product/product.entitlements": entitlementsXml(entitlements),
+    "ios/Pods/Other/other.entitlements": entitlementsXml(COMPLETE_PROTECTION),
+  });
+  return root;
+}
+
+test("a default product gets no iOS file protection entitlement and passes", (context) => {
+  const entitlements = plugin.applyEntitlements({}, { iosCompleteFileProtection: false });
+  assert.deepEqual(entitlements, {});
+  assert.deepEqual(prebuiltProblems(iosProduct(context, { cleartextTraffic: false }, entitlements), "ios", {}), []);
+});
+
+test("a product that opted in to complete file protection needs the entitlement", (context) => {
+  const optedIn = { iosCompleteFileProtection: true };
+  const entitlements = plugin.applyEntitlements({}, optedIn);
+  assert.deepEqual(entitlements, COMPLETE_PROTECTION);
+  assert.deepEqual(prebuiltProblems(iosProduct(context, optedIn, entitlements), "ios", {}), []);
+
+  const weaker = { [PROTECTION_KEY]: "NSFileProtectionCompleteUntilFirstUserAuthentication" };
+  for (const broken of [{}, weaker]) {
+    assert.deepEqual(prebuiltProblems(iosProduct(context, optedIn, broken), "ios", {}), [
+      `${PROTECTION_KEY} must be NSFileProtectionComplete`,
+    ]);
+  }
 });

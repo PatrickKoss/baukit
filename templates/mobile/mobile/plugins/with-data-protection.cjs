@@ -11,6 +11,7 @@ const DATA_EXTRACTION_RULES = 'data_extraction_rules';
 const BACKUP_RULES = 'backup_rules';
 const IOS_DATA_PROTECTION = 'com.apple.developer.default-data-protection';
 const IOS_COMPLETE_PROTECTION = 'NSFileProtectionComplete';
+const PLUGIN_PATH = /(?:^|\/)with-data-protection(?:\.cjs)?$/u;
 const XML_HEADER = '<?xml version="1.0" encoding="utf-8"?>';
 const CREDENTIAL_DOMAINS = ['root', 'file', 'database', 'sharedpref'];
 const BACKUP_DOMAINS = [...CREDENTIAL_DOMAINS, 'external', ...CREDENTIAL_DOMAINS.map((name) => `device_${name}`)];
@@ -82,8 +83,21 @@ function applyAndroidManifest(manifest) {
   return manifest;
 }
 
-function applyEntitlements(entitlements) {
-  return { ...entitlements, [IOS_DATA_PROTECTION]: IOS_COMPLETE_PROTECTION };
+/** Without the opt-in iOS keeps its default, which leaves files readable once the phone was unlocked after boot. */
+function applyEntitlements(entitlements, { iosCompleteFileProtection }) {
+  return iosCompleteFileProtection
+    ? { ...entitlements, [IOS_DATA_PROTECTION]: IOS_COMPLETE_PROTECTION }
+    : entitlements;
+}
+
+/** Reads the opt-in from the `plugins` list of the product's Expo config. */
+function completeFileProtectionChosen(plugins = []) {
+  return plugins.some(
+    (plugin) =>
+      Array.isArray(plugin) &&
+      PLUGIN_PATH.test(String(plugin[0])) &&
+      plugin[1]?.iosCompleteFileProtection === true,
+  );
 }
 
 function androidResourceFiles({ cleartextTraffic }) {
@@ -130,7 +144,10 @@ function androidProblems({ manifestXml, releaseNetworkConfig, cleartextTraffic }
   return problems;
 }
 
-function iosProblems({ entitlementsXml }) {
+function iosProblems({ entitlementsXml, iosCompleteFileProtection }) {
+  if (!iosCompleteFileProtection) {
+    return [];
+  }
   const protection = new RegExp(
     `<key>${IOS_DATA_PROTECTION.replaceAll('.', '\\.')}</key>\\s*<string>${IOS_COMPLETE_PROTECTION}</string>`,
     'u',
@@ -149,7 +166,7 @@ function dataProtectionProblems({ android, ios, cleartextTraffic = false }) {
   ];
 }
 
-function withDataProtection(config, { cleartextTraffic = false } = {}) {
+function withDataProtection(config, { cleartextTraffic = false, iosCompleteFileProtection = false } = {}) {
   const withManifest = withAndroidManifest(config, (mod) => {
     applyAndroidManifest(mod.modResults);
     return mod;
@@ -167,7 +184,7 @@ function withDataProtection(config, { cleartextTraffic = false } = {}) {
     },
   ]);
   return withEntitlementsPlist(withResources, (mod) => {
-    mod.modResults = applyEntitlements(mod.modResults);
+    mod.modResults = applyEntitlements(mod.modResults, { iosCompleteFileProtection });
     return mod;
   });
 }
@@ -175,6 +192,7 @@ function withDataProtection(config, { cleartextTraffic = false } = {}) {
 module.exports = withDataProtection;
 module.exports.applyAndroidManifest = applyAndroidManifest;
 module.exports.applyEntitlements = applyEntitlements;
+module.exports.completeFileProtectionChosen = completeFileProtectionChosen;
 module.exports.androidResourceFiles = androidResourceFiles;
 module.exports.dataProtectionProblems = dataProtectionProblems;
 module.exports.NETWORK_SECURITY_CONFIG = NETWORK_SECURITY_CONFIG;
