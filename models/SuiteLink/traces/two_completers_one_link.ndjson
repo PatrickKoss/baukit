@@ -2,7 +2,7 @@
 {"v":1,"model":"SuiteLink","seq":2,"clock":2,"node":"beta","event":"Authorize","args":{},"state":{}}
 {"v":1,"model":"SuiteLink","seq":3,"clock":3,"node":"c1","event":"CompletePrepare","args":{"c":"c1"},"state":{}}
 {"v":1,"model":"SuiteLink","seq":4,"clock":4,"node":"c2","event":"CompletePrepare","args":{"c":"c2"},"state":{}}
-{"v":1,"model":"SuiteLink","seq":5,"clock":5,"node":"c1","event":"ExchangeAtA","args":{"c":"c1","delivered":true},"state":{"link":"Li","ok":true}}
+{"v":1,"model":"SuiteLink","seq":5,"clock":5,"node":"c1","event":"ExchangeAtA","args":{"c":"c1"},"state":{"delivered":true,"link":"Li","ok":true}}
 {"v":1,"model":"SuiteLink","seq":6,"clock":6,"node":"c1","event":"Persist","args":{"c":"c1"},"state":{"result":"Li"}}
-{"v":1,"model":"SuiteLink","seq":7,"clock":7,"node":"c2","event":"ExchangeAtA","args":{"c":"c2","delivered":true},"state":{"link":"Li","ok":true}}
+{"v":1,"model":"SuiteLink","seq":7,"clock":7,"node":"c2","event":"ExchangeAtA","args":{"c":"c2"},"state":{"delivered":true,"link":"Li","ok":true}}
 {"v":1,"model":"SuiteLink","seq":8,"clock":8,"node":"c2","event":"Persist","args":{"c":"c2"},"state":{"result":"Li"}}

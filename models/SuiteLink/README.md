@@ -58,7 +58,7 @@ into `persist_completed` before the next step; the model allows other steps in b
 | `Start` | `Start` | `Machine::new` after alpha's `start` | | |
 | `Authorize` | `Authorize` | `Machine::new` after beta's `authorize` | | |
 | `CompletePrepare` | `CompletePrepare(c)` | `Machine::prepare` when the exchange reached the gate, or `complete` answered first | `c` | `result`, only when `complete` answered |
-| `ExchangeAtA` | `ExchangeAtA(c, d)` | `Machine::exchange` once beta answered | `c`, `delivered` | `link` (the id the exchange carried), `ok` (beta answered with a link) |
+| `ExchangeAtA` | `ExchangeAtA(c, d)` | `Machine::exchange` once beta answered | `c` | `link` (the id the exchange carried), `ok` (beta answered with a link), `delivered` |
 | `Persist` | `Persist(c)` | `Machine::exchange` when `complete` returned after a delivered answer | `c` | `result` |
 
 Link ids map to `"Li"` for the id the first exchange carried and `"other"` for any other; an error is
@@ -71,7 +71,23 @@ link `Li`, and line 4 is rejected. Seeds 2, 3 and 6 race both completers and all
 that mutation. The first version of the trace spec accepted it, because a prepared completer's `result` is
 also `None`; `CompletePrepare` now requires the `result` key exactly when the completer finished.
 
-Production emission, for TV-E4, would go in `services/link.rs`: `Start` in `start`, `Authorize` in
-`authorize`, `CompletePrepare` after the first commit in `complete` (or at its `ExistingLink` return),
-`ExchangeAtA` in `exchange_inner` on the authorizer, and `Persist` after the commit in `persist_completed`.
-`delivered` is only known at the initiator, so it would come from `exchange_with_peer`.
+### Production emission
+
+With the `trace-validation` feature, `services/link.rs` logs the same events through `SuiteLinkTrace`, which
+the product passes to the builder with `PostgresSuiteBuilder::link_trace`. `start` logs `Start`, `authorize`
+logs `Authorize`, `complete` logs `CompletePrepare` and `Persist`, and the authorizer logs `ExchangeAtA` when
+it handles the exchange. Without the feature every method does nothing.
+
+Each app ticks a Lamport clock inside the transaction, under the row lock, and writes the line at
+`seq = clock` after the commit. The clock travels in `tracestate` (`baukit=lc:N`) on suite requests and
+answers. An exchange also carries `baukitlink=<state hash>-<completer>`, so the authorizer's line names the
+request and completer it serves. A client that copies `tracestate` from each answer into its next request
+orders the lines of both apps.
+
+Every line carries `args.request`, and `SuiteLinkTrace.project` names that key, so `trace-check.sh` checks
+each link request as its own trace. The authorizer cannot know whether its answer arrived, so `delivered` is
+an optional `state` key and production leaves it out. Expiry, revocation and a complete that fails are not
+logged.
+
+`tests/link_trace.rs` links two suites over HTTP and checks the merged order. The `suite-link` scenario of
+`scripts/trace-e2e.sh` does the same between two generated products.

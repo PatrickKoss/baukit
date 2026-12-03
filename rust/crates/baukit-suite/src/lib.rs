@@ -11,7 +11,7 @@
 //! | `http` | Axum router and OpenAPI definitions | `runtime` |
 //! | `platform` | Hub receiver, tickets and entitlement caches | None |
 //! | `jobs` | Job handler and hourly cleanup | `runtime` |
-//! | `trace-validation` | MembershipCache and SuiteInbox trace events, for trace builds only | None |
+//! | `trace-validation` | MembershipCache, SuiteInbox and SuiteLink trace events, for trace builds only | None |
 //! | `hub-stand-in` | The hub side of a signed platform delivery, for tests and trace fixtures only | `platform` |
 //!
 //! Enable `http`, `jobs` and `delivery` for all supplied production adapters.

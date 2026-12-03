@@ -264,7 +264,7 @@ impl<'a> Machine<'a> {
             .map_err(|_| "the exchange left the gate")?;
         let ok = answer.await?;
         trace_event!(self.sink, model: MODEL, node: name, event: "ExchangeAtA",
-            args: { c: name, delivered: delivered }, state: { link: link, ok: ok });
+            args: { c: name }, state: { delivered: delivered, link: link, ok: ok });
         if !delivered {
             let arrival = self
                 .arrivals

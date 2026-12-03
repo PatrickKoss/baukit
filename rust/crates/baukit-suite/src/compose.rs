@@ -95,8 +95,8 @@ use crate::{
     },
     services::{
         NoSuiteApplier, SuiteContext, SuiteDeliveryService, SuiteDependencies,
-        SuiteErasureNotificationService, SuiteIngestService, SuiteLinkService, SuiteModule,
-        SuitePorts, SuiteServiceConfig,
+        SuiteErasureNotificationService, SuiteIngestService, SuiteLinkService, SuiteLinkTrace,
+        SuiteModule, SuitePorts, SuiteServiceConfig,
     },
 };
 
@@ -315,6 +315,7 @@ pub struct PostgresSuiteBuilder<
     erasure: Option<(Arc<O>, Arc<E>)>,
     peer: Q,
     share_xp: Option<bool>,
+    link_trace: SuiteLinkTrace,
     #[cfg(feature = "http")]
     public_limit: Option<crate::adapters::public_limit::SuitePublicRateLimit>,
 }
@@ -344,6 +345,7 @@ impl PostgresSuite<Unset, Unset> {
             erasure: None,
             peer: DefaultSuitePeer,
             share_xp: None,
+            link_trace: SuiteLinkTrace::disabled(),
             #[cfg(feature = "http")]
             public_limit: None,
         }
@@ -429,6 +431,7 @@ impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L> {
             erasure: self.erasure,
             peer: self.peer,
             share_xp: self.share_xp,
+            link_trace: self.link_trace,
             #[cfg(feature = "http")]
             public_limit: self.public_limit,
         }
@@ -448,6 +451,7 @@ impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L> {
             erasure: self.erasure,
             peer: self.peer,
             share_xp: self.share_xp,
+            link_trace: self.link_trace,
             #[cfg(feature = "http")]
             public_limit: self.public_limit,
         }
@@ -468,6 +472,7 @@ impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L> {
             erasure: self.erasure,
             peer: self.peer,
             share_xp: self.share_xp,
+            link_trace: self.link_trace,
             #[cfg(feature = "http")]
             public_limit: self.public_limit,
         }
@@ -489,6 +494,7 @@ impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L> {
             applier: self.applier,
             peer: self.peer,
             share_xp: self.share_xp,
+            link_trace: self.link_trace,
             #[cfg(feature = "http")]
             public_limit: self.public_limit,
         }
@@ -509,6 +515,7 @@ impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L> {
             applier: self.applier,
             erasure: self.erasure,
             share_xp: self.share_xp,
+            link_trace: self.link_trace,
             #[cfg(feature = "http")]
             public_limit: self.public_limit,
         }
@@ -517,6 +524,12 @@ impl<I, R, A, O, E, Q, L> PostgresSuiteBuilder<I, R, A, O, E, Q, L> {
     /// Overrides `SuiteConfig::share_xp` for products that never emit XP.
     pub fn share_xp(mut self, share_xp: bool) -> Self {
         self.share_xp = Some(share_xp);
+        self
+    }
+
+    /// Writes SuiteLink trace events in a trace build.
+    pub fn link_trace(mut self, link_trace: SuiteLinkTrace) -> Self {
+        self.link_trace = link_trace;
         self
     }
 
@@ -587,6 +600,7 @@ where
             erasure,
             peer,
             share_xp,
+            link_trace,
             #[cfg(feature = "http")]
             public_limit,
         } = self;
@@ -609,7 +623,7 @@ where
             share_xp,
         ));
         let store = Arc::new(PostgresSuiteLinkStore::new(pool));
-        let context = Arc::new(SuiteContext::new(
+        let context = SuiteContext::new(
             registry,
             settings.catalog,
             SuiteDependencies {
@@ -625,7 +639,9 @@ where
                 initial_replay_days: config.initial_replay_days,
                 share_xp,
             },
-        ));
+        )
+        .with_link_trace(link_trace);
+        let context = Arc::new(context);
         let erasure = erasure.map(|(owners, product)| {
             Arc::new(PostgresSuiteErasure::new((*store).clone(), owners, product))
         });
@@ -657,11 +673,11 @@ where
     /// All suite routes; callback, exchange and peer revoke carry the per-IP limit.
     /// Nest it under the product API prefix behind the middleware that inserts `SuiteUser`.
     pub fn router<X: crate::services::SuiteApi>(&self, api: Arc<X>) -> axum::Router {
-        crate::adapters::public_limit::limited_router(
+        crate::services::link_trace::propagate(crate::adapters::public_limit::limited_router(
             crate::adapters::http::SuiteHttpState { api },
             self.limiter.clone(),
             self.public_limit.clone(),
-        )
+        ))
     }
 }
 

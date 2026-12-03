@@ -22,14 +22,12 @@ jobs = ["runtime"]
 runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
 delivery = ["runtime", "dep:baukit-egress", "dep:reqwest"]
 platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep:baukit-egress", "dep:reqwest", "dep:tokio", "dep:aws-lc-rs", "dep:baukit-auth", "dep:baukit-resilience"]
-# Emits MembershipCache trace events from the platform replica and reads the
-# hub's Lamport clock from a delivery's tracestate. With `postgres`, the inbox
-# emits SuiteInbox events into `baukit_trace_events`. Tests and local e2e trace
-# builds only, never a release build.
 # The hub side of a signed platform delivery and its SuiteInbox `Send` trace,
 # for tests, the trace stand-in example and trace fixtures. Products never
 # enable it.
 hub-stand-in = ["platform"]
+# Emits MembershipCache, SuiteInbox and SuiteLink trace events. Tests and local
+# e2e trace builds only, never a release build.
 trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation", "baukit-trace/postgres", "dep:tokio"]
 
 [dependencies]
@@ -86,4 +84,8 @@ required-features = ["platform"]
 
 [[example]]
 name = "suite_hub_stand_in"
+required-features = ["hub-stand-in", "postgres", "trace-validation"]
+
+[[example]]
+name = "membership_hub_stand_in"
 required-features = ["hub-stand-in", "postgres", "trace-validation"]

@@ -12,7 +12,7 @@ TraceSchema ==
     [Start |-> [args |-> {}, state |-> {}],
      Authorize |-> [args |-> {}, state |-> {}],
      CompletePrepare |-> [args |-> {"c"}, state |-> {"result"}],
-     ExchangeAtA |-> [args |-> {"c", "delivered"}, state |-> {"link", "ok"}],
+     ExchangeAtA |-> [args |-> {"c"}, state |-> {"delivered", "link", "ok"}],
      Persist |-> [args |-> {"c"}, state |-> {"result"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
@@ -31,9 +31,13 @@ IsCompletePrepare ==
     /\ Logged(logline.state, "result", result'[logline.args.c])
 
 \* link: the initiator link id the exchange carried; ok: A answered with a link.
+\* Production logs the line at A, which cannot know whether I got the answer, so
+\* it has no delivered key and the next line of the completer decides.
 IsExchangeAtA ==
     /\ IsEvent("ExchangeAtA")
-    /\ ExchangeAtA(logline.args.c, logline.args.delivered)
+    /\ \E delivered \in BOOLEAN :
+          /\ Logged(logline.state, "delivered", delivered)
+          /\ ExchangeAtA(logline.args.c, delivered)
     /\ Logged(logline.state, "link", LinkI)
     /\ Logged(logline.state, "ok", pc'[logline.args.c] # "done")
 
