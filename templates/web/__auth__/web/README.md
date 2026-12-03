@@ -77,7 +77,7 @@ Global teardown checks the TLA+ traces the backend wrote during the run when `E2
 
 ```sh
 BAUKIT_TRACE_USER="$(id -u):$(id -g)" docker compose --profile trace up -d --build --wait trace-api
-E2E_TRACE_DIR=../.traces BAUKIT_MODELS_DIR=path/to/baukit/models E2E_WEB_PORT=5183 \
+E2E_TRACE_DIR=../.traces E2E_WEB_PORT=5183 \
   corepack pnpm exec playwright test --config e2e/playwright.stack.config.ts
 ```
 

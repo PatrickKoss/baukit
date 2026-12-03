@@ -68,18 +68,18 @@ pub struct EvidenceCommand {
     /// Repository root.
     #[arg(long, default_value = ".")]
     pub root: PathBuf,
-    /// Output directory for the archive and its signature.
-    #[arg(long, default_value = ".ci-gate/evidence")]
-    pub out: PathBuf,
+    /// Output directory for the archive and its signature. Default: `evidence` in the gate directory.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
     /// GitHub repository as owner/name. Default: the one gh infers from the checkout.
     #[arg(long)]
     pub repo: Option<String>,
     /// Local directory with more SBOM, VEX or provenance files; repeatable.
     #[arg(long)]
     pub attestations: Vec<PathBuf>,
-    /// Gate log directory that holds timings.txt.
-    #[arg(long, default_value = ".ci-gate")]
-    pub gate_dir: PathBuf,
+    /// Gate log directory that holds timings.txt. Default: .quality-gate when it has one, else .ci-gate.
+    #[arg(long)]
+    pub gate_dir: Option<PathBuf>,
     /// Directory of JSON policy reports.
     #[arg(long, default_value = ".ci-gate/policy-reports")]
     pub policy_reports: PathBuf,
@@ -112,16 +112,17 @@ pub enum ModelsCommand {
         models: PathBuf,
     },
     /// Merge the trace files of every process, split them per model and entity, and check each part
-    /// with models/trace-check.sh, or the copy built into the CLI; exits 1 on the first rejected file.
+    /// against its trace spec; exits 1 on the first rejected file. Without --collect, check the
+    /// golden traces in models/<Name>/traces.
     Trace {
         /// Directory the processes wrote their NDJSON trace files into (BAUKIT_TRACE_DIR).
         #[arg(long)]
-        collect: PathBuf,
+        collect: Option<PathBuf>,
         /// The models/ directory with the trace specs.
         #[arg(long, default_value = "models")]
         models: PathBuf,
         /// Where the split files go; emptied first. Default: `<collect>.split` next to it.
-        #[arg(long)]
+        #[arg(long, requires = "collect")]
         out: Option<PathBuf>,
     },
 }
@@ -289,6 +290,8 @@ pub enum GenerateCommand {
     OpenapiClient,
     /// Add the deploy/gitops overlays and the release and promote workflows that are missing.
     Gitops,
+    /// Add models/README.md and compliance/controls.toml when they are missing.
+    Scaffolds,
     /// Print the minimumReleaseAgeExclude entries a fresh @baukit/* re-pin needs, transitive packages included.
     ReleaseAgeExcludes,
 }

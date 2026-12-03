@@ -132,18 +132,30 @@ pub fn install(pin: &ToolPin, platform: &str, tools: &Path, fetch: &impl Fetch) 
         return Ok(jar);
     }
     fs::create_dir_all(&bin).with_context(|| format!("create {}", bin.display()))?;
-    let partial = bin.join(format!("{TOOL}.download"));
-    fetch.fetch(&pin.download_url(), &partial)?;
-    let actual = digest_of(&partial)?.unwrap_or_default();
+    ignore_in_git(tools)?;
+    let partial = tempfile::NamedTempFile::new_in(&bin)
+        .with_context(|| format!("create a file in {}", bin.display()))?;
+    fetch.fetch(&pin.download_url(), partial.path())?;
+    let actual = digest_of(partial.path())?.unwrap_or_default();
     if actual != expected {
-        fs::remove_file(&partial).with_context(|| format!("remove {}", partial.display()))?;
         bail!(
             "{TOOL} {} download has sha256 {actual}, the pin in deploy/tools.toml is {expected}",
             pin.version
         );
     }
-    fs::rename(&partial, &jar).with_context(|| format!("move TLC to {}", jar.display()))?;
+    partial
+        .persist(&jar)
+        .with_context(|| format!("move TLC to {}", jar.display()))?;
     Ok(jar)
+}
+
+/// Products without a root `.gitignore` entry must not commit the jar.
+fn ignore_in_git(tools: &Path) -> Result<()> {
+    let path = tools.join(".gitignore");
+    if path.exists() {
+        return Ok(());
+    }
+    fs::write(&path, "*\n").with_context(|| format!("write {}", path.display()))
 }
 
 fn digest_of(path: &Path) -> Result<Option<String>> {
@@ -209,6 +221,7 @@ mod tests {
         let jar = install(&pin_for(b"jar"), PLATFORM, tools.path(), &fetch)?;
         assert_eq!(jar, tools.path().join("bin/tla2tools"));
         assert_eq!(fs::read(&jar)?, b"jar");
+        assert_eq!(fs::read_to_string(tools.path().join(".gitignore"))?, "*\n");
         assert_eq!(
             fetch.urls.borrow().as_slice(),
             ["https://example.invalid/v9.9.9/tla2tools.jar"]
@@ -246,8 +259,7 @@ mod tests {
             bail!("a tampered download was installed");
         };
         assert!(error.to_string().contains("sha256"), "{error}");
-        assert!(!tools.path().join("bin/tla2tools").exists());
-        assert!(!tools.path().join("bin/tla2tools.download").exists());
+        assert_eq!(fs::read_dir(tools.path().join("bin"))?.count(), 0);
         Ok(())
     }
 

@@ -104,9 +104,6 @@ impl Product {
             .env("PATH", env::join_paths(paths)?)
             .env("FAKE_TLC_JAR", &self.jar)
             .env_remove("BAUKIT_TOOLS_DIR")
-            .env_remove("BAUKIT_MODELS_DIR")
-            .env_remove("BAUKIT_TRACE_LIB")
-            .env_remove("BAUKIT_TRACE_CONVERTER")
             .env_remove("FAKE_TLC_CURRENT")
             .envs(envs.iter().copied())
             .output()?;
@@ -151,7 +148,10 @@ fn check_does_nothing_while_models_holds_only_the_readme() -> Result<()> {
 #[test]
 fn check_runs_the_embedded_script_over_the_product_models() -> Result<()> {
     let product = Product::new()?;
-    product.model("Payment", &["Payment.tla", "Payment.cfg", "Payment_current.cfg"])?;
+    product.model(
+        "Payment",
+        &["Payment.tla", "Payment.cfg", "Payment_current.cfg"],
+    )?;
     let mut envs = product.with_jar("pass")?.to_vec();
     envs.push(("FAKE_TLC_CURRENT", "violation"));
     let (code, output) = product.baukit(&["models", "check"], &envs)?;
@@ -167,7 +167,10 @@ fn check_runs_the_embedded_script_over_the_product_models() -> Result<()> {
 #[test]
 fn check_fails_when_a_current_config_finds_no_violation() -> Result<()> {
     let product = Product::new()?;
-    product.model("Payment", &["Payment.tla", "Payment.cfg", "Payment_current.cfg"])?;
+    product.model(
+        "Payment",
+        &["Payment.tla", "Payment.cfg", "Payment_current.cfg"],
+    )?;
     let (code, output) = product.baukit(&["models", "check"], &product.with_jar("pass")?)?;
     assert_eq!(code, FINDINGS_EXIT, "{output}");
     assert!(
@@ -209,7 +212,10 @@ fn trace_accepts_through_the_embedded_script_and_converter() -> Result<()> {
         &product.with_jar("accepted")?,
     )?;
     assert_eq!(code, 0, "{output}");
-    assert!(output.contains("collected 1 lines into 1 files"), "{output}");
+    assert!(
+        output.contains("collected 1 lines into 1 files"),
+        "{output}"
+    );
     assert!(output.contains("(accepted)"), "{output}");
     Ok(())
 }
@@ -227,5 +233,54 @@ fn trace_reports_the_rejected_line_through_the_embedded_script() -> Result<()> {
         "{output}"
     );
     assert!(output.contains("event: Charge"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn trace_checks_a_baukit_protocol_the_product_has_no_model_for() -> Result<()> {
+    let product = Product::new()?;
+    let traces = product.path().join(".traces/JobLease");
+    fs::create_dir_all(&traces)?;
+    let lines: String = ["a", "b"]
+        .iter()
+        .enumerate()
+        .map(|(index, job)| {
+            format!(
+                r#"{{"v":1,"model":"JobLease","seq":{0},"clock":{0},"node":"w1","event":"Claim","args":{{"job":"{job}"}},"state":{{}}}}"#,
+                index + 1
+            ) + "\n"
+        })
+        .collect();
+    fs::write(traces.join("w1-0.ndjson"), lines)?;
+    let (code, output) = product.baukit(
+        &["models", "trace", "--collect", ".traces"],
+        &product.with_jar("accepted")?,
+    )?;
+    assert_eq!(code, 0, "{output}");
+    assert!(
+        output.contains("collected 2 lines into 2 files"),
+        "the embedded JobLeaseTrace.project splits by job: {output}"
+    );
+    Ok(())
+}
+
+#[test]
+fn trace_without_collect_checks_the_golden_traces() -> Result<()> {
+    let product = trace_product()?;
+    let (code, output) = product.baukit(&["models", "trace"], &[])?;
+    assert_eq!(code, 0, "{output}");
+    assert!(output.contains("no golden traces under models"), "{output}");
+
+    let golden = product.path().join("models/Payment/traces");
+    fs::create_dir_all(&golden)?;
+    fs::write(golden.join("charge.ndjson"), format!("{TRACE_LINE}\n"))?;
+    let (code, output) = product.baukit(&["models", "trace"], &product.with_jar("accepted")?)?;
+    assert_eq!(code, 0, "{output}");
+    assert!(
+        output.contains("ok    Payment/traces/charge.ndjson (accepted)"),
+        "{output}"
+    );
+    let (code, output) = product.baukit(&["models", "trace"], &product.with_jar("rejected")?)?;
+    assert_eq!(code, FINDINGS_EXIT, "{output}");
     Ok(())
 }

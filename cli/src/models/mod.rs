@@ -10,7 +10,6 @@ pub mod tlc;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use anyhow::{Context, Result, bail};
@@ -18,7 +17,7 @@ use anyhow::{Context, Result, bail};
 pub use check::{ModelCheckRequest, check};
 pub use merge::{Projection, TraceLine, merge_dir, split};
 pub use scripts::TlcSource;
-use scripts::{TRACE_SCRIPT, prepare};
+use scripts::{BaukitSpecs, TRACE_SCRIPT, Workspace, model_names};
 use tlc::Fetch;
 
 /// Inputs of one collect run.
@@ -62,9 +61,10 @@ pub fn collect<F: Fetch>(
         fs::remove_dir_all(&request.out)
             .with_context(|| format!("could not empty {}", request.out.display()))?;
     }
+    let workspace = Workspace::open(&request.models, TRACE_SCRIPT, BaukitSpecs::Include, tlc)?;
     let mut written = Vec::new();
     for (model, lines) in &merged {
-        let projection = projection(&request.models, model)?;
+        let projection = projection(workspace.models(), model)?;
         for (entity, part) in split(lines, projection.as_ref()) {
             let path = request.out.join(model).join(format!("{entity}.ndjson"));
             write_part(&path, &part)?;
@@ -77,7 +77,8 @@ pub fn collect<F: Fetch>(
         written.len(),
         request.out.display()
     )];
-    let check = run_trace_check(&request.models, &request.out, &merged, tlc)?;
+    let targets: Vec<PathBuf> = merged.keys().map(|model| request.out.join(model)).collect();
+    let check = run_trace_script(&workspace, &targets)?;
     lines.extend(check.lines);
     Ok(CollectReport {
         lines,
@@ -103,19 +104,41 @@ fn write_part(path: &Path, part: &[TraceLine]) -> Result<()> {
     fs::write(path, text).with_context(|| format!("write {}", path.display()))
 }
 
-fn run_trace_check<F: Fetch>(
-    models: &Path,
-    out: &Path,
-    merged: &std::collections::BTreeMap<String, Vec<TraceLine>>,
-    tlc: &TlcSource<'_, F>,
-) -> Result<CollectReport> {
-    let prepared = prepare(models, TRACE_SCRIPT, tlc)?;
-    let output = Command::new("sh")
-        .arg(&prepared.script)
-        .args(merged.keys().map(|model| out.join(model)))
-        .envs(prepared.envs.iter().map(|(key, value)| (key, value)))
+/// Checks the golden traces in `models/<Name>/traces`.
+///
+/// # Errors
+///
+/// Returns an error when TLC cannot be installed or `trace-check.sh` cannot start.
+pub fn check_golden<F: Fetch>(models: &Path, tlc: &TlcSource<'_, F>) -> Result<CollectReport> {
+    let mut names = model_names(models)?;
+    names.retain(|name| models.join(name).join("traces").is_dir());
+    if names.is_empty() {
+        return Ok(CollectReport {
+            lines: vec![format!(
+                "no golden traces under {}; nothing to check",
+                models.display()
+            )],
+            failed: false,
+        });
+    }
+    let workspace = Workspace::open(models, TRACE_SCRIPT, BaukitSpecs::Leave, tlc)?;
+    let targets: Vec<PathBuf> = if workspace.is_scratch() {
+        names
+            .iter()
+            .map(|name| workspace.models().join(name).join("traces"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    run_trace_script(&workspace, &targets)
+}
+
+fn run_trace_script(workspace: &Workspace, targets: &[PathBuf]) -> Result<CollectReport> {
+    let output = workspace
+        .command(TRACE_SCRIPT)
+        .args(targets)
         .output()
-        .with_context(|| format!("could not run {}", prepared.script.display()))?;
+        .with_context(|| format!("could not run {TRACE_SCRIPT}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if output.status.success() {
         return Ok(CollectReport {

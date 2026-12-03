@@ -39,9 +39,11 @@ finishes in seconds.
 ```sh
 baukit models check                # every model; does nothing while this README is alone here
 baukit models check Payment        # one model
+baukit models trace                # golden traces
 baukit models trace --collect .traces
 ```
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
-`BaukitTrace.tla` and the trace converter are built into the CLI, so do not copy them here.
+`BaukitTrace.tla`, the trace converter and the specs of Baukit's own models are built into the CLI, so do
+not copy them here.

@@ -1,100 +1,199 @@
-//! The model check scripts a product runs. Baukit keeps them in `models/`; a product has no copy,
-//! so the CLI writes the embedded ones to a scratch directory and points them at the product's
-//! `models/` and the pinned TLC jar.
+//! The TLC scripts of `models/`. Baukit runs its own files. A product has no copy of them, so the
+//! CLI writes the embedded ones to a scratch directory laid out like baukit, with the product's
+//! models on top.
 
 use std::{
-    env,
-    ffi::OsString,
-    fs,
+    env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use anyhow::{Context, Result};
+use include_dir::{Dir, include_dir};
 use tempfile::TempDir;
 
 use super::tlc::{Fetch, ToolPin, host_platform, install};
 
 pub(super) const CHECK_SCRIPT: &str = "check.sh";
 pub(super) const TRACE_SCRIPT: &str = "trace-check.sh";
+const JAR_VARIABLE: &str = "TLA2TOOLS_JAR";
+const SPEC_EXTENSIONS: [&str; 3] = ["tla", "cfg", "project"];
+/// Directories under `models/` that hold no model.
+const NOT_MODELS: [&str; 2] = ["lib", "smoke"];
 
-const EMBEDDED: &[(&str, &str)] = &[
-    (CHECK_SCRIPT, include_str!("../../../models/check.sh")),
-    (TRACE_SCRIPT, include_str!("../../../models/trace-check.sh")),
-    (
-        "lib/BaukitTrace.tla",
-        include_str!("../../../models/lib/BaukitTrace.tla"),
-    ),
-    (
-        "trace_to_tla.py",
-        include_str!("../../../scripts/trace_to_tla.py"),
-    ),
-];
+static MODELS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../models");
+const TRACE_CONVERTER: &str = include_str!("../../../scripts/trace_to_tla.py");
 
-/// Where the TLC jar comes from when the embedded scripts run.
+/// Where the TLC jar comes from: `fetch` downloads it into `<tools>/bin/tla2tools`.
+#[derive(Debug)]
 pub struct TlcSource<'a, F> {
-    /// Install root; the jar lands in `<tools>/bin/tla2tools`.
     pub tools: &'a Path,
     pub fetch: &'a F,
 }
 
-/// A script ready to run: its path, the environment it needs, and the scratch directory that
-/// holds it, which must live until the script exits.
-pub(super) struct Prepared {
-    pub script: PathBuf,
-    pub envs: Vec<(&'static str, OsString)>,
-    _scratch: Option<TempDir>,
+/// Which model specs a scratch workspace holds besides the product's own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BaukitSpecs {
+    Leave,
+    /// A product's run also traces the baukit crates it uses, such as `JobLease`.
+    Include,
 }
 
-/// Uses `models/<name>` when the repository ships it, as baukit does. Otherwise writes the
-/// embedded scripts and sets `BAUKIT_MODELS_DIR`, `BAUKIT_TRACE_LIB`, `BAUKIT_TRACE_CONVERTER`
-/// and `TLA2TOOLS_JAR`. A `TLA2TOOLS_JAR` from the caller's environment wins over the pin.
-pub(super) fn prepare<F: Fetch>(
-    models: &Path,
-    name: &str,
-    tlc: &TlcSource<'_, F>,
-) -> Result<Prepared> {
-    let local = models.join(name);
-    if local.is_file() {
-        return Ok(Prepared {
-            script: local,
-            envs: Vec::new(),
-            _scratch: None,
-        });
-    }
-    let jar = match env::var_os("TLA2TOOLS_JAR") {
-        Some(jar) => PathBuf::from(jar),
-        None => install(
-            &ToolPin::tla2tools()?,
-            &host_platform()?,
-            tlc.tools,
-            tlc.fetch,
-        )?,
-    };
-    let scratch =
-        tempfile::tempdir().context("create a scratch directory for the model scripts")?;
-    for (path, text) in EMBEDDED {
-        let target = scratch.path().join(path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+/// A `models/` directory whose scripts can run.
+pub(super) struct Workspace {
+    models: PathBuf,
+    jar: PathBuf,
+    scratch: Option<TempDir>,
+}
+
+impl Workspace {
+    /// Uses `models` itself when it ships `script`, else a scratch copy. `TLA2TOOLS_JAR` from the
+    /// environment wins over the pinned jar.
+    pub(super) fn open<F: Fetch>(
+        models: &Path,
+        script: &str,
+        specs: BaukitSpecs,
+        tlc: &TlcSource<'_, F>,
+    ) -> Result<Self> {
+        let jar = match env::var_os(JAR_VARIABLE) {
+            Some(jar) => PathBuf::from(jar),
+            None => install(
+                &ToolPin::tla2tools()?,
+                &host_platform()?,
+                tlc.tools,
+                tlc.fetch,
+            )?,
+        };
+        let jar =
+            std::path::absolute(&jar).with_context(|| format!("resolve {}", jar.display()))?;
+        if models.join(script).is_file() {
+            return Ok(Self {
+                models: models.to_path_buf(),
+                jar,
+                scratch: None,
+            });
         }
-        fs::write(&target, text).with_context(|| format!("write {}", target.display()))?;
+        let scratch = tempfile::tempdir().context("create a scratch directory for the models")?;
+        let root = scratch.path().join("models");
+        write(
+            &scratch.path().join("scripts/trace_to_tla.py"),
+            TRACE_CONVERTER.as_bytes(),
+        )?;
+        write_embedded(&MODELS, &root, specs)?;
+        for name in model_names(models)? {
+            let target = root.join(&name);
+            if target.exists() {
+                fs::remove_dir_all(&target)
+                    .with_context(|| format!("remove {}", target.display()))?;
+            }
+            copy_tree(&models.join(&name), &target)?;
+        }
+        Ok(Self {
+            models: root,
+            jar,
+            scratch: Some(scratch),
+        })
     }
-    let models =
-        std::path::absolute(models).with_context(|| format!("resolve {}", models.display()))?;
-    Ok(Prepared {
-        script: scratch.path().join(name),
-        envs: vec![
-            ("BAUKIT_MODELS_DIR", models.into_os_string()),
-            (
-                "BAUKIT_TRACE_LIB",
-                scratch.path().join("lib").into_os_string(),
-            ),
-            (
-                "BAUKIT_TRACE_CONVERTER",
-                scratch.path().join("trace_to_tla.py").into_os_string(),
-            ),
-            ("TLA2TOOLS_JAR", std::path::absolute(&jar)?.into_os_string()),
-        ],
-        _scratch: Some(scratch),
-    })
+
+    pub(super) fn models(&self) -> &Path {
+        &self.models
+    }
+
+    pub(super) const fn is_scratch(&self) -> bool {
+        self.scratch.is_some()
+    }
+
+    pub(super) fn command(&self, script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command
+            .arg(self.models.join(script))
+            .env(JAR_VARIABLE, &self.jar);
+        command
+    }
+}
+
+/// Model directory names under `models`, without `lib` and `smoke`.
+pub(super) fn model_names(models: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(models) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| format!("read {}", models.display())),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.with_context(|| format!("read {}", models.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir() && !NOT_MODELS.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// Writes the scripts, `lib/` and, when asked, the specs of baukit's models. Golden traces and
+/// docs stay out.
+fn write_embedded(directory: &Dir<'_>, root: &Path, specs: BaukitSpecs) -> Result<()> {
+    for file in directory.files() {
+        let path = file.path();
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        let wanted = if path.starts_with("lib") || extension == Some("sh") {
+            true
+        } else {
+            specs == BaukitSpecs::Include
+                && extension.is_some_and(|extension| SPEC_EXTENSIONS.contains(&extension))
+        };
+        if wanted {
+            write(&root.join(path), file.contents())?;
+        }
+    }
+    for child in directory.dirs() {
+        write_embedded(child, root, specs)?;
+    }
+    Ok(())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to).with_context(|| format!("create {}", to.display()))?;
+    for entry in fs::read_dir(from).with_context(|| format!("read {}", from.display()))? {
+        let entry = entry.with_context(|| format!("read {}", from.display()))?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)
+                .with_context(|| format!("copy {}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn write(path: &Path, contents: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    fs::write(path, contents).with_context(|| format!("write {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_names_skip_files_lib_and_smoke() -> Result<()> {
+        let models = tempfile::tempdir()?;
+        for dir in ["Payment", "lib", "smoke", "Inbox"] {
+            fs::create_dir(models.path().join(dir))?;
+        }
+        fs::write(models.path().join("README.md"), "# Models\n")?;
+        assert_eq!(model_names(models.path())?, ["Inbox", "Payment"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_models_directory_has_no_models() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        assert!(model_names(&root.path().join("models"))?.is_empty());
+        Ok(())
+    }
 }

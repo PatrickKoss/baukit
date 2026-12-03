@@ -20,15 +20,10 @@
 # against models/<Model>. When models/<Name>/<Name>Trace.project names an args
 # key, each value's lines are checked as a trace of their own (see
 # check_projected).
-# `baukit models trace` runs an embedded copy for products: BAUKIT_MODELS_DIR names
-# the product's models directory, BAUKIT_TRACE_LIB the directory with
-# BaukitTrace.tla and BAUKIT_TRACE_CONVERTER the trace_to_tla.py to run.
 set -eu
 
-root=${BAUKIT_MODELS_DIR:-$(cd "$(dirname "$0")" && pwd)}
+root=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$root")
-lib=${BAUKIT_TRACE_LIB:-$root/lib}
-converter=${BAUKIT_TRACE_CONVERTER:-$repo/scripts/trace_to_tla.py}
 jar=${TLA2TOOLS_JAR:-$repo/.tools/bin/tla2tools}
 jar=$(cd "$(dirname "$jar")" && pwd)/$(basename "$jar")
 budget=${TRACE_CHECK_TIMEOUT:-120}
@@ -81,7 +76,7 @@ run_tlc() {
     work=$2
     mkdir -p "$work/tmp"
     : >"$work/problem"
-    if ! python3 -I "$converter" "$1" "$work/generated" 2>"$work/convert.log"; then
+    if ! python3 -I "$repo/scripts/trace_to_tla.py" "$1" "$work/generated" 2>"$work/convert.log"; then
         printf 'error\n' >"$work/verdict"
         printf ': %s' "$(cat "$work/convert.log")" >"$work/problem"
         return 0
@@ -92,7 +87,7 @@ run_tlc() {
     # /tmp lets parallel runs read each other's TraceData.
     (
         cd "$dir"
-        timeout "$budget" java -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$lib:$work/generated" \
+        timeout "$budget" java -XX:+UseParallelGC "-Djava.io.tmpdir=$work/tmp" -cp "$jar:$root/lib:$work/generated" \
             tlc2.TLC -workers 1 -cleanup -metadir "$work/states" -config "$spec.cfg" "$spec.tla"
     ) >"$log" 2>&1 || status=$?
     verdict_of "$status" "$log" >"$work/verdict"
@@ -105,7 +100,7 @@ run_tlc() {
 # first in the original line order, with its line number mapped back.
 check_projected() {
     parts=$scratch/parts
-    if ! python3 -I "$converter" --project "$1" "$trace" "$parts" 2>"$scratch/convert.log"; then
+    if ! python3 -I "$repo/scripts/trace_to_tla.py" --project "$1" "$trace" "$parts" 2>"$scratch/convert.log"; then
         printf 'error\n' >"$scratch/verdict"
         printf ': %s' "$(cat "$scratch/convert.log")" >"$scratch/problem"
         return 0

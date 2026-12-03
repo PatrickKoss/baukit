@@ -26,9 +26,12 @@ const GITOPS_FILES: &[&str] = &[
     "scripts/docker.sh",
 ];
 
-fn gitops_set() -> Result<GlobSet> {
+/// Product-owned starting points an existing product may lack after an upgrade.
+const SCAFFOLD_FILES: &[&str] = &["models/README.md", "compliance/controls.toml"];
+
+fn glob_set(patterns: &[&str]) -> Result<GlobSet> {
     let mut builder = GlobSetBuilder::new();
-    for pattern in GITOPS_FILES {
+    for pattern in patterns {
         builder.add(Glob::new(pattern)?);
     }
     Ok(builder.build()?)
@@ -45,8 +48,27 @@ pub fn generate_gitops(root: &Path) -> Result<Vec<String>> {
     if !read_manifest(root)?.capabilities.components.backend() {
         bail!("GitOps overlays deploy backend images; baukit.toml has backend = false");
     }
+    let mut lines = add_missing(root, GITOPS_FILES)?;
+    lines.push(
+        "next: run `baukit check template-files --update` and follow deploy/gitops/README.md"
+            .to_owned(),
+    );
+    Ok(lines)
+}
+
+/// Writes the models and compliance scaffolds missing from the product at `root` and returns one
+/// line per file, like [`generate_gitops`].
+///
+/// # Errors
+///
+/// Fails when `baukit.toml` is missing or invalid, or a file cannot be read or written.
+pub fn generate_scaffolds(root: &Path) -> Result<Vec<String>> {
+    add_missing(root, SCAFFOLD_FILES)
+}
+
+fn add_missing(root: &Path, patterns: &[&str]) -> Result<Vec<String>> {
     let mut lines = Vec::new();
-    for (relative, contents) in render_matching(root, &gitops_set()?)? {
+    for (relative, contents) in render_matching(root, &glob_set(patterns)?)? {
         let path = root.join(&relative);
         if path.exists() {
             let existing =
@@ -63,9 +85,5 @@ pub fn generate_gitops(root: &Path) -> Result<Vec<String>> {
             .with_context(|| format!("could not write {}", path.display()))?;
         lines.push(format!("added {relative}"));
     }
-    lines.push(
-        "next: run `baukit check template-files --update` and follow deploy/gitops/README.md"
-            .to_owned(),
-    );
     Ok(lines)
 }

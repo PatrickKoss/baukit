@@ -239,7 +239,10 @@ step_baukit_check() {
 
 step_models() {
   use_baukit_root
-  BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools} run_baukit_cli models check
+  BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
+  export BAUKIT_TOOLS_DIR
+  run_baukit_cli models check
+  run_baukit_cli models trace
 }
 
 step_workflow_lint() {

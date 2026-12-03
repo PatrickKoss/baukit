@@ -64,6 +64,7 @@ fn collect(traces: &Path, models: &Path, out: &Path) -> Result<(i32, String, Str
         .arg(models)
         .arg("--out")
         .arg(out)
+        .env("TLA2TOOLS_JAR", "unused-by-the-stand-in.jar")
         .output()?;
     Ok((
         output.status.code().context("baukit was killed")?,
