@@ -22,6 +22,16 @@ spec:
         baukit.dev/component: redis
     spec:
       priorityClassName: platform-standard
+      # Preferred, not required: the local platform has one node and must still run all three.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: redis
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

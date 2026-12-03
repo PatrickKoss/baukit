@@ -43,8 +43,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-memory-limit-equals-request` | all Pods: memory limit equals the request, no CPU limit | Audit |
 | `require-pdb-for-replicated` | replicated tenant Deployments and StatefulSets: a PDB selects their pods | Audit, background off |
 | `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
-| `validate-pdb` | tenant PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
-| `validate-pdb-platform` | PDBs outside tenants: the same checks as `validate-pdb` | Audit until KY-4 |
+| `validate-pdb` | all PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
 | `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource, `minReplicas` at least 1 | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |

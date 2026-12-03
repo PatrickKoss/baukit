@@ -192,3 +192,16 @@ spec:
             contentTypeNosniff: true
             frameDeny: true
             referrerPolicy: strict-origin-when-cross-origin
+  # The chart has no values key for unhealthyPodEvictionPolicy.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              group: policy
+              version: v1
+              kind: PodDisruptionBudget
+              name: traefik
+            patch: |-
+              - op: add
+                path: /spec/unhealthyPodEvictionPolicy
+                value: AlwaysAllow

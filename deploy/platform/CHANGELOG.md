@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `validate-pdb` denies in every namespace, and `validate-pdb-platform` is gone (KY-4). The four Kyverno controller PDBs set `unhealthyPodEvictionPolicy: AlwaysAllow` through chart values, Traefik's through a `postRenderers` patch (the chart has no key for it), and `redis-ha`'s and the baremetal overlay's `postgres-cluster-pooler-rw` PDB set it in their manifests. No new exception; the budget stays at 18.
+- `redis-ha` prefers to put its three pods on different nodes (a preferred `podAntiAffinity` on `kubernetes.io/hostname`), so `require-pod-antiaffinity` passes. Preferred, so the single-node local platform still schedules all three.
+
 ## [0.37.0] - 2026-12-03
 
 - Tenant Namespaces take `baukit.dev/container-max-cpu` and `baukit.dev/container-max-memory` annotations. `generate-tenant-defaults` writes them into the `default-limits` LimitRange max (default still 2 and 2Gi) and re-renders it when they change. The new Deny policy `restrict-tenant-container-max` holds them between the LimitRange default limit (500m, 256Mi) and 8 CPU, 8Gi, rejects malformed quantities, and stops a namespace's own service accounts from changing them.
