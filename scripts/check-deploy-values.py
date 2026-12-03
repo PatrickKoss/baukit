@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Renders deploy/gitops overlays and the baukit-app chart with their HelmRelease values.
 
-Usage: scripts/check-deploy-values.py <product root> <baukit-app chart directory>
+Usage: scripts/check-deploy-values.py [--external-release] <product root> <baukit-app directory>
+With --external-release, a product without overlays passes, and so does an overlay without a
+baukit-app HelmRelease. The gate sets the flag for [gitops] released_by = "external".
 Needs kustomize and helm on PATH. The product gate's deploy-values step runs it.
 """
 
@@ -20,6 +22,7 @@ CHART_NAME = "baukit-app"
 SKIPPED_OVERLAYS = {"base"}
 WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job"}
 ARGUMENT_COUNT = 3
+EXTERNAL_RELEASE_FLAG = "--external-release"
 USAGE_EXIT = 2
 
 
@@ -101,10 +104,10 @@ def render_release(chart: Path, release: dict) -> list[dict]:
     return documents_of(rendered)
 
 
-def check_overlay(chart: Path, overlay: Path) -> list[str]:
+def check_overlay(chart: Path, overlay: Path, external_release: bool) -> list[str]:
     try:
         releases = chart_releases(documents_of(output_of(["kustomize", "build", str(overlay)])))
-        if not releases:
+        if not releases and not external_release:
             return [f"renders no HelmRelease of the {CHART_NAME} chart"]
         return [
             f"HelmRelease {release['metadata']['name']}: {error}"
@@ -115,24 +118,26 @@ def check_overlay(chart: Path, overlay: Path) -> list[str]:
         return [str(error)]
 
 
-def check(root: Path, chart: Path) -> list[str]:
+def check(root: Path, chart: Path, external_release: bool) -> list[str]:
     found = overlays(root)
-    if not found:
+    if not found and not external_release:
         return ["deploy/gitops has no overlay with a kustomization.yaml"]
     return [
         f"{overlay.relative_to(root)}: {error}"
         for overlay in found
-        for error in check_overlay(chart, overlay)
+        for error in check_overlay(chart, overlay, external_release)
     ]
 
 
 def main(argv: list[str]) -> int:
+    external_release = EXTERNAL_RELEASE_FLAG in argv
+    argv = [argument for argument in argv if argument != EXTERNAL_RELEASE_FLAG]
     if len(argv) != ARGUMENT_COUNT:
         print(__doc__, file=sys.stderr)
         return USAGE_EXIT
     root, chart = Path(argv[1]).resolve(), Path(argv[2]).resolve()
     try:
-        errors = check(root, chart)
+        errors = check(root, chart, external_release)
     except (OSError, subprocess.SubprocessError, yaml.YAMLError) as error:
         errors = [str(error)]
     for error in errors:
