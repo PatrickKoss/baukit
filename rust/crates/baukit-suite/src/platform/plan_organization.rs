@@ -98,8 +98,10 @@ pub trait OrganizationGrants: OrganizationDirectory {
     ) -> impl Future<Output = Result<SubjectOrganizationPage, OrganizationError>> + Send;
 
     /// `subject_organizations` plus the hub's Lamport clock at the answer, for
-    /// MembershipCache trace validation. Only a hub stand-in that logs
+    /// MembershipCache trace validation. Only a hub that logs
     /// `MembershipHubTrace` knows the clock, so the default returns `None`.
+    /// `HubOrganizations` reads it from the answer's `tracestate` in a trace
+    /// build.
     fn subject_organizations_traced(
         &self,
         suite_subject: &str,
@@ -122,6 +124,14 @@ impl<K: baukit_resilience::Clock + 'static> OrganizationGrants for HubOrganizati
         cursor: Option<&str>,
     ) -> Result<SubjectOrganizationPage, OrganizationError> {
         self.organizations_for_subject(suite_subject, cursor).await
+    }
+    async fn subject_organizations_traced(
+        &self,
+        suite_subject: &str,
+        cursor: Option<&str>,
+    ) -> Result<(SubjectOrganizationPage, Option<u64>), OrganizationError> {
+        self.organizations_for_subject_traced(suite_subject, cursor)
+            .await
     }
 }
 

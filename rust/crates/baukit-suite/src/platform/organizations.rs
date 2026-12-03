@@ -36,7 +36,7 @@ pub struct OrganizationSummary {
 }
 
 /// A member's role in the organization, independent of the product.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OrganizationRole {
     Owner,
@@ -171,6 +171,23 @@ impl<K: Clock + 'static> HubOrganizations<K> {
         Ok(self
             .hub
             .get_json_with_query(&["accounts", suite_subject, "organizations"], &query)
+            .await?)
+    }
+    /// [`Self::organizations_for_subject`] plus the hub's trace clock from the
+    /// answer's `tracestate`, which only a trace build reads.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::organizations_for_subject`].
+    pub(crate) async fn organizations_for_subject_traced(
+        &self,
+        suite_subject: &str,
+        cursor: Option<&str>,
+    ) -> Result<(SubjectOrganizationPage, Option<u64>), OrganizationError> {
+        let query = self.paged_query(cursor);
+        Ok(self
+            .hub
+            .get_json_traced(&["accounts", suite_subject, "organizations"], &query)
             .await?)
     }
 }

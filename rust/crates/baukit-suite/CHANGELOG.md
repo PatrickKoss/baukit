@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `OrganizationRole` implements `utoipa::ToSchema`.
+- With the `trace-validation` feature, `HubOrganizations` reads the hub's Lamport clock from the answer's `tracestate` in `subject_organizations_traced`. Other builds ignore the header.
+
 ## [0.37.0] - 2026-12-03
 
 - Adapter, service and job handler spans record errors at WARN (`err(level = "warn")`) instead of ERROR. A failed request now writes one ERROR line, from the HTTP response. A failed job attempt writes the existing `Suite job failed` WARN line; the job store keeps the failure and retries it.

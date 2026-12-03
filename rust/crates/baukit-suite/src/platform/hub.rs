@@ -356,6 +356,21 @@ impl<K: Clock> HubClient<K> {
         self.send_json(HubRequest::get_with_query(segments, query))
             .await
     }
+    /// [`Self::get_json_with_query`] plus the hub's Lamport clock from the
+    /// response's `tracestate` (`baukit=lc:<n>`), for MembershipCache trace
+    /// validation. Without the `trace-validation` feature the clock is `None`.
+    pub(crate) async fn get_json_traced<T: DeserializeOwned>(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<(T, Option<u64>), HubError> {
+        let response = self
+            .send(&HubRequest::get_with_query(segments, query))
+            .await?;
+        let value =
+            serde_json::from_slice(response.body()).map_err(|_| HubError::InvalidResponse)?;
+        Ok((value, response_trace_clock(response.headers())))
+    }
     /// Sends `request` with the service token and decodes the JSON response.
     ///
     /// After a 401 with a client-credentials token, the request is repeated
@@ -624,6 +639,21 @@ fn base_url(value: &str) -> Option<Url> {
             && url.query().is_none()
             && url.fragment().is_none()
     })
+}
+
+#[cfg(feature = "trace-validation")]
+fn response_trace_clock(headers: &axum::http::HeaderMap) -> Option<u64> {
+    let mut values = headers.get_all("tracestate").iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    value.to_str().ok().and_then(baukit_trace::tracestate_clock)
+}
+
+#[cfg(not(feature = "trace-validation"))]
+fn response_trace_clock(_: &axum::http::HeaderMap) -> Option<u64> {
+    None
 }
 
 #[cfg(test)]
