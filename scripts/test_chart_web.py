@@ -129,11 +129,16 @@ class WebChartTest(unittest.TestCase):
         for name in mounts:
             self.assertIn("sizeLimit", volumes[name]["emptyDir"], name)
 
-    def test_probes_use_healthz(self) -> None:
+    def test_startup_and_readiness_use_healthz(self) -> None:
         container = web_pod()["spec"]["containers"][0]
-        for probe in ["startupProbe", "livenessProbe", "readinessProbe"]:
+        for probe in ["startupProbe", "readinessProbe"]:
             with self.subTest(probe=probe):
                 self.assertEqual(container[probe]["httpGet"], {"path": "/healthz", "port": "http"})
+
+    def test_liveness_only_checks_the_port(self) -> None:
+        liveness = web_pod()["spec"]["containers"][0]["livenessProbe"]
+        self.assertEqual(liveness["tcpSocket"], {"port": "http"})
+        self.assertNotIn("httpGet", liveness)
 
 
 if __name__ == "__main__":
