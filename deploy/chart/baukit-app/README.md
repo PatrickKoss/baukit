@@ -313,6 +313,10 @@ The same image runs in every environment, so nothing environment-specific is in 
 writes `/runtime-config.json` and adds their origins to the CSP. A missing or invalid value makes
 the container exit at start, so a rollout with a bad value never turns ready.
 
+The chart also passes `deploymentEnvironment` as `BAUKIT_WEB_ENVIRONMENT`. The Clerk and WorkOS images
+refuse `LOCAL_OIDC_ISSUER`, which signs in against a Keycloak realm, unless it is `local` or `testing`.
+Rendering fails when `web.runtime` sets `ENVIRONMENT`.
+
 ```sh
 helm upgrade --install app deploy/chart/baukit-app --set web.enabled=true \
   --set-string web.runtime.API_URL=https://api.example.com \
