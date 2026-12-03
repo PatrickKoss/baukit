@@ -130,9 +130,73 @@ fn a_trace_spec_without_an_emitter_fails() -> Result<()> {
     let (code, stdout) = check(root.path())?;
     assert_eq!(code, FINDINGS_EXIT, "{stdout}");
     assert!(
-        stdout.contains("no Rust file calls trace_event! or TraceRecord::new( for model \"Lease\""),
+        stdout.contains("no Rust file calls trace_event! or TraceRecord::new( and no TypeScript test emits through @baukit/trace-validation for model \"Lease\""),
         "{stdout}"
     );
+    Ok(())
+}
+
+const TS_TEST: &str = "import { traceSinkFromEnv, TraceRun } from '@baukit/trace-validation';\nconst sink = traceSinkFromEnv(new TraceRun('lease', 1));\nsink.emit({ model: 'Lease', node: 'n', event: 'Grab' });\nsink.emit({ model: 'Lease', node: 'n', event: 'Drop' });\n";
+
+fn typescript_lease_repo(root: &Path) -> Result<()> {
+    write(root, "models/Lease/LeaseTrace.tla", SPEC)?;
+    write(root, "packages/lease/package.json", "{}")?;
+    write(root, "packages/lease/src/lease.test.ts", TS_TEST)
+}
+
+#[test]
+fn a_typescript_test_emitter_passes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    typescript_lease_repo(root.path())?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn a_typescript_emitter_outside_a_test_file_does_not_count() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    typescript_lease_repo(root.path())?;
+    fs::rename(
+        root.path().join("packages/lease/src/lease.test.ts"),
+        root.path().join("packages/lease/src/lease.ts"),
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    assert!(stdout.contains("no TypeScript test emits"), "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn a_typescript_emitter_without_a_trace_run_fails() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    typescript_lease_repo(root.path())?;
+    write(
+        root.path(),
+        "packages/lease/src/lease.test.ts",
+        &TS_TEST.replace("new TraceRun(", "makeRun("),
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    assert!(
+        stdout.contains("no test writes traces for Lease"),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_typescript_emitter_missing_an_event_fails() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    typescript_lease_repo(root.path())?;
+    write(
+        root.path(),
+        "packages/lease/src/lease.test.ts",
+        &TS_TEST.replace("'Drop'", "'Release'"),
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    assert!(stdout.contains("event \"Drop\""), "{stdout}");
     Ok(())
 }
 
