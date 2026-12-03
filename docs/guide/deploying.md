@@ -42,7 +42,7 @@ A product generated with `--backend` already has `deploy/gitops/` and both workf
 baukit generate gitops
 ```
 
-The command writes only files that do not exist yet. It fails when `baukit.toml` has `backend = false`.
+The command writes only files that do not exist yet. It fails when `baukit.toml` has `backend = false` or `released_by = "external"`.
 
 The overlays read their identity from `[gitops]` in `baukit.toml`:
 
@@ -55,6 +55,19 @@ registry = "ghcr.io/example"
 `lab_registry`, `identity_url` and `realm` are optional. Change them there and regenerate, or edit the files under `deploy/gitops/` directly, because they belong to the product.
 
 The rendered `deploy/gitops/README.md` in the product is the full reference for this layout. It comes from `templates/backend/deploy/gitops/README.md`.
+
+### Products another repository releases
+
+Some products leave the release to another repository, such as a platform repository that builds, signs and pins the images and applies plain Kustomize manifests. Say so in `baukit.toml`:
+
+```toml
+[gitops]
+domain = "lab.example.com"
+registry = "registry.lab.example.com"
+released_by = "external"
+```
+
+The template then leaves out the overlays, `release.yml`, `promote.yml` and the scripts they call. In an existing product, delete those workflows and scripts, copy `.github/workflows/ci.yml` from a fresh render, and for the strict profile also `scripts/quality-gate.sh` and `docs/quality-gate.md`. Then run `baukit check template-files --update`. Overlays you keep under `deploy/gitops/` belong to the product and stay. `baukit generate gitops` refuses to run until you remove the key.
 
 ## Testing and production namespaces
 

@@ -347,6 +347,14 @@ render `deploy/gitops/`.
 | `lab_registry` | lowercase registry path | unset | When set, overlays pull from it and the release copies each signed image there. |
 | `identity_url` | https URL | `https://id.<domain>` | Keycloak base URL. |
 | `realm` | lowercase name | the app name | Keycloak realm. |
+| `released_by` | `"product"` or `"external"` | `"product"` | Which repository builds, signs and pins the images. Any other value is an error. |
+
+With `released_by = "external"` the template has no release set: `deploy/gitops/`,
+`deploy/cosign-signing-config.json`, the release and promote workflows, and the release, signing,
+pin, VEX and provenance scripts with their tests. CI does not run those tests,
+`baukit check template-files` does not require the files, and `baukit generate gitops` fails.
+`scripts/docker.sh` stays. [Deploy a product](deploying.md#products-another-repository-releases)
+has the steps for an existing product.
 
 ## `[doctor]`
 

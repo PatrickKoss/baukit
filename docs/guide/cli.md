@@ -164,7 +164,8 @@ Adds the files a product without GitOps lacks: `deploy/gitops/**`,
 `deploy/cosign-signing-config.json`, `.github/workflows/release.yml`,
 `.github/workflows/promote.yml`, and the release, promote, signing and pin scripts under
 `scripts/`. It renders them from `baukit.toml`, writes only missing files, and prints
-`added PATH` or `kept PATH (differs from the template)`. It fails without a backend. Run
+`added PATH` or `kept PATH (differs from the template)`. It fails without a backend and when
+`[gitops] released_by` is `"external"`. Run
 `baukit check template-files --update` afterwards and follow `deploy/gitops/README.md`.
 [Deploy a product](deploying.md) covers the rest.
 
