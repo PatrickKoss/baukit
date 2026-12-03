@@ -160,7 +160,7 @@ impl PostgresItemRepository {
 }
 
 impl ItemRepository for PostgresItemRepository {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -178,7 +178,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
         let mut connection = self.connection().await?;
         sqlx::query_as::<_, ItemRow>(
@@ -192,7 +192,7 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(RepositoryError::unavailable)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
         let owner = sync_owner_id(&item.owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
@@ -231,7 +231,7 @@ impl ItemRepository for PostgresItemRepository {
         Ok(created)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
         let owner = sync_owner_id(&item.owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
@@ -260,7 +260,7 @@ impl ItemRepository for PostgresItemRepository {
         Ok(Some(item_from_row(&item.owner_id, updated)))
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
         let owner = sync_owner_id(owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
@@ -284,7 +284,7 @@ impl ItemRepository for PostgresItemRepository {
         Ok(true)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn pull(&self, owner_id: &str, pull: ItemPull) -> Result<ItemPullPage, RepositoryError> {
         let owner = sync_owner_id(owner_id);
         let limit = i64::try_from(pull.limit.get()).map_err(RepositoryError::unavailable)?;
@@ -362,14 +362,14 @@ impl ItemRepository for PostgresItemRepository {
         })
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn ready(&self) -> Result<(), RepositoryError> {
         self.connection().await.map(|_| ())
     }
 }{% if context.auth_enabled %}
 
 impl UserRepository for PostgresUserRepository {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn resolve_subject(
         &self,
         subject: String,
@@ -420,7 +420,7 @@ impl PostgresProfileErasure {
 }
 
 impl baukit_erasure::ProductErasure for PostgresProfileErasure {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn erase(
         &self,
         connection: &mut sqlx::PgConnection,

@@ -245,7 +245,7 @@ fn delivery_job(peer_app: &str, payload: serde_json::Value, idempotency_key: Str
         .concurrency_key(suite_delivery_concurrency_key(peer_app))
 }
 impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn lock_owner_in_transaction(
         &self,
         tx: &mut PgConnection,
@@ -256,7 +256,7 @@ impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
         }
         super::lock_owner(tx, owner).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn enqueue_in_transaction(
         &self,
         tx: &mut PgConnection,
@@ -270,7 +270,7 @@ impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
                 error.error
             })
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn enqueue_revoke_in_transaction(
         &self,
         tx: &mut PgConnection,
@@ -290,7 +290,7 @@ impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
             .map_err(storage)?;
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn enqueue_replay_in_transaction(
         &self,
         tx: &mut PgConnection,
@@ -354,7 +354,7 @@ impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
             .await
             .map_err(|error| error.error)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn enqueue_test_in_transaction(
         &self,
         tx: &mut PgConnection,

@@ -11,7 +11,7 @@ pub struct ProductPlatformHandler<E>(pub E);
 
 impl<E: PlatformEvents> PlatformEventHandler for ProductPlatformHandler<E> {
     type Prepared = Unprepared;
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn handle(
         &self,
         event: &PlatformEvent,
@@ -87,7 +87,7 @@ pub enum Fenced<P> {
 
 impl<P: PlatformEventHandler> PlatformEventHandler for Fenced<P> {
     type Prepared = Unprepared;
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn handle(
         &self,
         event: &PlatformEvent,
@@ -115,14 +115,14 @@ async fn erased_in_receipt(
 
 impl<H: PlatformEventHandler> PlatformEventHandler for ErasedSubjectFilter<H> {
     type Prepared = Fenced<H::Prepared>;
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn prepare(
         &self,
         event: &PlatformEvent,
     ) -> Result<Option<Self::Prepared>, PlatformError> {
         self.prepare_at(event, jiff::Timestamp::now()).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn prepare_at(
         &self,
         event: &PlatformEvent,
@@ -136,7 +136,7 @@ impl<H: PlatformEventHandler> PlatformEventHandler for ErasedSubjectFilter<H> {
         }
         Ok(self.inner.prepare_at(event, now).await?.map(Fenced::Pulled))
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn handle(
         &self,
         event: &PlatformEvent,

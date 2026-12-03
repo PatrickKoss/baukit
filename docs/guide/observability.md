@@ -77,6 +77,22 @@ with code `audit_unavailable`. Templates with sign-in pass the product's `Postgr
 for both the API and the worker. The event holds the key only: a `tracing` filter is free text,
 and audit codes do not accept it, so the `log level raised` line is where the filter shows up.
 
+## One ERROR line per failed request
+
+A failed request writes one ERROR line. When a handler returns `ApiError::internal(cause)`, the
+response logs `request failed with an internal error` at ERROR in the request span, with the cause
+and its whole `source()` chain in the `error` field, for example
+`error=loading the item failed: connection refused`.
+
+Every span below the boundary records its error at WARN. Adapters, services and handlers carry
+`#[tracing::instrument(skip_all, err(level = "warn"))]`, so the trace still shows which span
+failed and why. Bare `err` would add an ERROR event per layer, and an alert on ERROR lines would
+count one failure three times. `baukit check` (the `ob-adapter-span` and `ob-service-span` rules)
+rejects bare `err` and `err(level = "error")` on adapter and service methods.
+
+Work with no HTTP boundary above it, such as a job handler, decides for itself what counts as an
+ERROR and logs it with `tracing::error!`.
+
 ## Jump from a metric or a log line to its trace
 
 `TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of the duration

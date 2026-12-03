@@ -97,12 +97,12 @@ fn ob_l1_flags_interpolated_log_messages_and_passes_fields() -> Result<()> {
 
 #[test]
 fn ob_l2_requires_spans_on_adapter_methods_in_adapter_paths() -> Result<()> {
-    let adapter = r"impl ItemRepository for PgItems {
+    let adapter = r#"impl ItemRepository for PgItems {
     async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn list(&self) -> Result<Vec<Item>, RepositoryError> { load_all().await }
 }
-";
+"#;
     let (code, findings) = operability(&[
         ("backend/crates/shop-postgres/src/items.rs", adapter),
         ("rust/crates/baukit-x/src/adapters/postgres/mod.rs", adapter),
@@ -125,8 +125,8 @@ fn ob_l2_requires_spans_on_adapter_methods_in_adapter_paths() -> Result<()> {
 fn ob_l2_passes_instrumented_adapters_and_needs_err_only_for_results() -> Result<()> {
     let (code, findings) = operability(&[(
         "backend/crates/shop-postgres/src/lib.rs",
-        r"impl ItemRepository for PgItems {
-    #[tracing::instrument(skip_all, err)]
+        r#"impl ItemRepository for PgItems {
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
     #[tracing::instrument(skip_all)]
     async fn touch(&self) {}
@@ -135,9 +135,34 @@ fn ob_l2_passes_instrumented_adapters_and_needs_err_only_for_results() -> Result
 impl PgItems {
     async fn connection(&self) -> Result<Conn, RepositoryError> { acquire().await }
 }
-",
+"#,
     )])?;
     ensure!(code == CLEAN_EXIT, "{findings:?}");
+    Ok(())
+}
+
+#[test]
+fn ob_l2_rejects_adapter_spans_that_log_errors_at_error_level() -> Result<()> {
+    let (code, findings) = operability(&[(
+        "backend/crates/shop-postgres/src/lib.rs",
+        r#"impl ItemRepository for PgItems {
+    #[tracing::instrument(skip_all, err)]
+    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+    #[tracing::instrument(skip_all, err(level = "error"))]
+    async fn list(&self) -> Result<Vec<Item>, RepositoryError> { load_all().await }
+    #[tracing::instrument(err(level = tracing::Level::WARN), skip_all)]
+    async fn count(&self) -> Result<u64, RepositoryError> { count().await }
+}
+"#,
+    )])?;
+    assert_eq!(code, FINDINGS_EXIT);
+    assert_eq!(
+        findings,
+        [
+            "backend/crates/shop-postgres/src/lib.rs:3: ob-adapter-span",
+            "backend/crates/shop-postgres/src/lib.rs:5: ob-adapter-span",
+        ]
+    );
     Ok(())
 }
 
@@ -146,9 +171,9 @@ fn ob_l3_requires_method_named_spans_on_public_service_methods() -> Result<()> {
     let service = r#"impl<R: ItemRepository> ItemService<R> {
     pub fn new(repository: R) -> Self { Self { repository } }
     pub async fn list(&self) -> Result<Vec<Item>, ServiceError> { todo().await }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn get(&self) -> Result<Item, ServiceError> { todo().await }
-    #[tracing::instrument(skip_all, err, name = "items.create")]
+    #[tracing::instrument(skip_all, err(level = "warn"), name = "items.create")]
     pub async fn create(&self) -> Result<Item, ServiceError> { todo().await }
     async fn helper(&self) -> Result<(), ServiceError> { Ok(()) }
 }

@@ -190,7 +190,7 @@ impl HubErasureCompletions {
 }
 
 impl {{ context.app_crate }}_ports::ErasureCompletions for HubErasureCompletions {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn report(
         &self,
         erasure_id: uuid::Uuid,

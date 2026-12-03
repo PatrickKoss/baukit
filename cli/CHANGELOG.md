@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Breaking for products: the `ob-adapter-span` and `ob-service-span` rules of `baukit check` require `err(level = "warn")` where they required `err`, and fail on bare `err` and `err(level = "error")`. Replace `err` with `err(level = "warn")` in each `#[tracing::instrument(...)]` they report. The level may be written `"warn"`, `"WARN"`, `Level::WARN` or `tracing::Level::WARN`. Inner spans then log the error at WARN and the HTTP response writes the one ERROR line per failed request.
 - Auth templates generate the server-side consent store from `baukit-data-subject` with migration 0019, `/me/consents` routes, Global Privacy Control handling, web and mobile client calls, data-inventory rows and threat-model rows A-07 and A-08.
 - `baukit.toml` takes `[continuity] rto` and `rpo`, the recovery objectives of the product database, as durations such as `"4h"` and `"15m"`. `baukit new` writes those defaults for a product with a backend, and the new `baukit check` rule `continuity` fails a backend product without a valid `[continuity]` table. The backend template adds `docs/runbooks/disaster-recovery.md`: failure cases, who declares, failover, a restore from the CNPG backup into a new cluster, verification and how to record the achieved RTO and RPO.
 - The control catalog adds BK-17, recovery objectives and disaster recovery, mapped to ISO 22301:2019, SOC 2 A1.2 and A1.3, BSI C5:2020 BCM-02 to BCM-04, BSIG section 30 and ISO/IEC 27001:2022 5.29, 5.30 and 8.14.

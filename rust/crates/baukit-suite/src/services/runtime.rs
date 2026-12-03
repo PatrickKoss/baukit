@@ -250,7 +250,7 @@ pub trait SuiteLinksRead: Send + Sync + 'static {
 }
 
 impl<P: SuitePorts> SuiteLinksRead for SuiteLinkService<P> {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn list(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteServiceError> {
         SuiteLinkService::list(self, owner).await
     }
@@ -370,11 +370,11 @@ pub struct SuiteModule<P: SuitePorts, A = NoSuiteApplier> {
     pub ingest: SuiteIngestService<P, A>,
 }
 impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn peers(&self, user: Uuid) -> Result<Vec<SuitePeerView>, SuiteServiceError> {
         self.links.peers(user).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn start(
         &self,
         u: SuiteUser,
@@ -383,7 +383,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     ) -> Result<LinkStartResponse, SuiteServiceError> {
         self.links.start(u, i, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn callback(
         &self,
         i: LinkCallbackQuery,
@@ -391,7 +391,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     ) -> Result<CallbackRedirect, SuiteServiceError> {
         self.links.callback(i, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn complete(
         &self,
         u: SuiteUser,
@@ -404,7 +404,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
             .await
             .map(|link| SuiteLinkView::new(link, n))
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn preview(
         &self,
         u: SuiteUser,
@@ -414,7 +414,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     ) -> Result<AuthorizationPreview, SuiteServiceError> {
         self.links.preview(u, c, h, d).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn authorize(
         &self,
         u: SuiteUser,
@@ -423,11 +423,11 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     ) -> Result<AuthorizationResponse, SuiteServiceError> {
         self.links.authorize(u, i, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn deny(&self, i: AuthorizationDeny) -> Result<AuthorizationResponse, SuiteServiceError> {
         self.links.deny(&i)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn exchange(
         &self,
         i: ExchangeRequest,
@@ -435,7 +435,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     ) -> Result<ExchangeResponse, SuiteServiceError> {
         self.links.exchange(i, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn list(&self, u: Uuid) -> Result<Vec<SuiteLinkView>, SuiteServiceError> {
         let now = Timestamp::now();
         self.links.list(u).await.map(|links| {
@@ -445,14 +445,14 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
                 .collect()
         })
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn get(&self, u: Uuid, id: Uuid) -> Result<SuiteLinkView, SuiteServiceError> {
         self.links
             .get(u, id)
             .await
             .map(|link| SuiteLinkView::new(link, Timestamp::now()))
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn update(
         &self,
         u: Uuid,
@@ -466,15 +466,15 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
             .await
             .map(|link| SuiteLinkView::new(link, n))
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn disconnect(&self, u: Uuid, id: Uuid, n: Timestamp) -> Result<(), SuiteServiceError> {
         self.links.disconnect(u, id, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn test(&self, u: Uuid, id: Uuid, n: Timestamp) -> Result<(), SuiteServiceError> {
         self.delivery.test(u, id, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn reenable(
         &self,
         u: Uuid,
@@ -486,7 +486,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
             .await
             .map(|link| SuiteLinkView::new(link, n))
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn replay(
         &self,
         u: Uuid,
@@ -496,7 +496,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     ) -> Result<u64, SuiteServiceError> {
         self.delivery.replay(u, id, s, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn deliveries(
         &self,
         u: Uuid,
@@ -509,7 +509,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
             .deliveries(u, id, SUITE_DELIVERIES_PAGE_SIZE)
             .await?)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn revoke_from_peer(
         &self,
         id: Uuid,
@@ -519,7 +519,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
     ) -> Result<(), SuiteServiceError> {
         self.ingest.revoke_from_peer(id, h, b, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn ingest(
         &self,
         id: Uuid,
@@ -549,7 +549,7 @@ pub trait SuiteDeliveryRunner: Send + Sync + 'static {
     ) -> impl Future<Output = Result<SuiteCleanupOutcome, SuiteServiceError>> + Send;
 }
 impl<P: SuitePorts> SuiteDeliveryRunner for SuiteDeliveryService<P> {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn deliver(
         &self,
         j: SuiteDeliverJobV1,
@@ -558,7 +558,7 @@ impl<P: SuitePorts> SuiteDeliveryRunner for SuiteDeliveryService<P> {
     ) -> Result<DeliveryAction, SuiteServiceError> {
         self.deliver_claimed(j, n, Some(lease)).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn revoke(
         &self,
         j: SuiteRevokeJobV1,
@@ -566,7 +566,7 @@ impl<P: SuitePorts> SuiteDeliveryRunner for SuiteDeliveryService<P> {
     ) -> Result<DeliveryAction, SuiteServiceError> {
         self.revoke(j, n).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, n: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
         self.cleanup(n).await
     }

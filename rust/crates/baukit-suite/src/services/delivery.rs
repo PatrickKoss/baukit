@@ -12,7 +12,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// # Errors
     ///
     /// Same as [`Self::deliver_claimed`].
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn deliver(
         &self,
         job: SuiteDeliverJobV1,
@@ -25,7 +25,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// `Store` when loading or recording the link fails, `Protocol(Disabled | PeerUnknown)` when the
     /// link's peer is not active in the registry, `Cipher` when the link secret does not decrypt and
     /// `PayloadInvalid` when the envelope does not serialize. Peer failures map to a [`DeliveryAction`].
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn deliver_claimed(
         &self,
         job: SuiteDeliverJobV1,
@@ -97,7 +97,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     ///
     /// `Store` when loading the link fails, `Protocol(Disabled | PeerUnknown)` when its peer is not
     /// active and `Cipher` when the link secret does not decrypt. Peer failures map to a [`DeliveryAction`].
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn revoke(
         &self,
         job: SuiteRevokeJobV1,
@@ -144,7 +144,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// no such link, `LinkRevoked` or `LinkInactive` when the link cannot deliver,
     /// `Protocol(Disabled | PeerUnknown)` for an inactive peer, `Store(ReplayTooSoon)` within the
     /// replay cooldown, and `Store` when the transaction or replay source fails.
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn replay(
         &self,
         owner: Uuid,
@@ -193,7 +193,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// `Store(NotFound)` when the owner has no such link, `LinkRevoked` or `LinkInactive` when the
     /// link cannot deliver, `Protocol(Disabled | PeerUnknown)` for an inactive peer, and `Store` when
     /// enqueueing the test event fails.
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn test(
         &self,
         owner: Uuid,
@@ -224,7 +224,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     /// # Errors
     ///
     /// `Store` when the cleanup query fails or times out.
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
         let mut outcome = self.context.store.cleanup(now).await?;
         let resealed = self
@@ -248,7 +248,7 @@ impl<P: SuitePorts> SuiteDeliveryService<P> {
     ///
     /// `Store` when a query fails. A secret that fails to open is counted in
     /// `unreadable_secrets` and left as it is.
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn reseal_legacy_secrets(
         &self,
         batch: u32,

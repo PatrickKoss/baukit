@@ -44,7 +44,7 @@ impl<R: UserRepository> UserService<R> {
         Self { repository }
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn resolve_subject(
         &self,
         subject: &str,
@@ -62,12 +62,12 @@ impl<R: UserRepository> UserService<R> {
         Self { repository }
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> {
         self.repository.list(owner_id).await.map_err(Into::into)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn get(&self, owner_id: &str, id: Uuid) -> Result<Item, ServiceError> {
         self.repository
             .get(owner_id, id)
@@ -75,13 +75,13 @@ impl<R: UserRepository> UserService<R> {
             .ok_or(ServiceError::NotFound)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn create(&self, owner_id: &str, name: String) -> Result<Item, ServiceError> {
         let item = Item::new(Uuid::now_v7(), owner_id, name)?;
         self.repository.create(item).await.map_err(Into::into)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn update(
         &self,
         owner_id: &str,
@@ -95,7 +95,7 @@ impl<R: UserRepository> UserService<R> {
             .ok_or(ServiceError::NotFound)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn delete(&self, owner_id: &str, id: Uuid) -> Result<(), ServiceError> {
         if self.repository.delete(owner_id, id).await? {
             Ok(())
@@ -104,7 +104,7 @@ impl<R: UserRepository> UserService<R> {
         }
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn pull(&self, owner_id: &str, pull: ItemPull) -> Result<ItemPullPage, ServiceError> {
         self.repository
             .pull(owner_id, pull)
@@ -112,7 +112,7 @@ impl<R: UserRepository> UserService<R> {
             .map_err(Into::into)
     }
 
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn ready(&self) -> Result<(), ServiceError> {
         self.repository.ready().await.map_err(Into::into)
     }
