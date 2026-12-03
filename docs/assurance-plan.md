@@ -653,6 +653,7 @@ then merges forward into `task/assurance`.
 - [x] CP-16, CP-19
 - [ ] CP-17, CP-18, CP-20
 - [ ] web images of Clerk and WorkOS products sign in through the lab Keycloak (platform-infra request, 2026-12-03)
+- [ ] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
 - [ ] product `models` and `compliance` scaffolds
 - [ ] release 0.38.0
 
