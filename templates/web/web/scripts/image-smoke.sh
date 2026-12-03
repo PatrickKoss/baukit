@@ -215,8 +215,12 @@ for _ in $(seq 60); do
     [ "$(report application/csp-report '{}')" != 429 ] || limited=$((limited + 1))
 done
 [ "$limited" -gt 0 ] || fail "/csp-reports does not rate limit 60 reports in a row"
+for path in / /smoke-callback /assets/missing.js; do
+    curl -sS -o /dev/null -H "Referer: $base/?code=$secret" "$base$path?code=$secret"
+done
 docker logs "$container" >"$work/log" 2>&1
-! grep -n "$secret" "$work/log" || fail "the container log holds a secret from a violation report"
+grep -q '"GET /smoke-callback HTTP' "$work/log" || fail "the container log lacks the page request"
+! grep -n "$secret" "$work/log" || fail "the container log holds a secret from a URL"
 python3 - "$work/log" "$skimmer" <<'PY' || fail "the container log lacks the violation reports as JSON lines"
 import json
 import sys
