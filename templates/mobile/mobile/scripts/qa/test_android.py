@@ -103,6 +103,9 @@ class AndroidScriptsTest(unittest.TestCase):
         ):
             self.environment.pop(name, None)
         self.environment["BAUKIT_QA_PROC_ROOT"] = str(write_proc(self.root / "proc", "0.00 1/100"))
+        node_dir = self.root / "node-bin"
+        self.executable(node_dir / "node", 'printf "node %s\\n" "$*" >> "$EVENTS"\n')
+        self.environment["PATH"] = str(node_dir) + os.pathsep + self.environment["PATH"]
 
     def prepare_sdk(self) -> Path:
         tools = self.sdk / "cmdline-tools/16111833/bin"
@@ -453,6 +456,7 @@ touch "$apk"
                 f"corepack pnpm --dir {self.root}/mobile install --frozen-lockfile",
                 f"corepack pnpm --dir {self.root}/mobile run tokens",
                 "expo prebuild --clean --platform android --no-install",
+                "node scripts/check-data-protection.mjs android",
                 f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
                 "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleRelease",
                 "java-options -Dqa.test=1 --enable-native-access=ALL-UNNAMED",
@@ -579,6 +583,25 @@ apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
 mkdir -p "$(dirname "$apk")"
 touch "$apk"
 """,
+        )
+
+    def test_failed_data_protection_check_stops_the_build_before_gradle(self) -> None:
+        self.fake_build_tools()
+        self.executable(
+            self.root / "node-bin/node", 'printf "node %s\\n" "$*" >> "$EVENTS"\nexit 9\n'
+        )
+        result = subprocess.run(
+            ["bash", str(self.scripts / "build-android.sh")],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 9, result.stdout + result.stderr)
+        self.assertEqual(
+            self.events.read_text().splitlines()[-1],
+            "node scripts/check-data-protection.mjs android",
         )
 
     def test_build_hooks_extend_environment_dependencies_and_gradle(self) -> None:
