@@ -57,34 +57,41 @@ def stop(process: subprocess.Popen) -> None:
         process.wait()
 
 
-def backend_environment(name: str) -> dict[str, str]:
-    prefix = name.upper().replace("-", "_")
+def env_prefix(fixture: Path) -> str:
+    return fixture.name.upper().replace("-", "_")
+
+
+def deletes_identities(fixture: Path) -> bool:
+    """Whether the stack's Keycloak is the fixture's identity admin API.
+
+    Only the Keycloak flavor wires an identity admin URL into compose, and its default admin
+    secret matches the bundled realm. Clerk and WorkOS fixtures delete through their hosted API,
+    which the stack cannot reach.
+    """
+    compose = (fixture / "compose.yaml").read_text()
+    return f"{env_prefix(fixture)}__AUTH__IDENTITY_ADMIN_BASE_URL" in compose
+
+
+def erasure_state(fixture: Path) -> str:
+    """The end state the stack lets an erasure reach."""
+    return "completed" if deletes_identities(fixture) else "failed"
+
+
+def backend_environment(fixture: Path) -> dict[str, str]:
+    prefix = env_prefix(fixture)
     environment = os.environ.copy()
     environment.update(
         {
             f"{prefix}__DATABASE__URL": (
-                f"postgres://app:app@postgres:5432/{name.replace('-', '_')}"
+                f"postgres://app:app@postgres:5432/{fixture.name.replace('-', '_')}"
             ),
             f"{prefix}__RATE_LIMIT__REDIS_URL": "redis://redis:6379/",
-            # Clerk and WorkOS fixtures need any admin secret to start; sign-in never uses it.
-            f"{prefix}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET": "stack-test-placeholder",
         }
     )
+    if not deletes_identities(fixture):
+        # Clerk and WorkOS fixtures need any admin secret to start; sign-in never uses it.
+        environment[f"{prefix}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET"] = "stack-test-placeholder"
     return environment
-
-
-def erasure_state(fixture: Path) -> str:
-    """The end state the stack lets an erasure reach.
-
-    Only the Keycloak flavor wires an identity admin API into compose. Clerk and WorkOS fixtures
-    delete the identity through their hosted API, which the stack cannot reach, so the provider
-    call fails permanently and the erasure ends `failed`.
-    """
-    prefix = fixture.name.upper().replace("-", "_")
-    compose = (fixture / "compose.yaml").read_text()
-    if f"{prefix}__AUTH__IDENTITY_ADMIN_BASE_URL" in compose:
-        return "completed"
-    return "failed"
 
 
 def binary_directory(fixture: Path) -> Path:
@@ -93,7 +100,7 @@ def binary_directory(fixture: Path) -> Path:
 
 
 def run_inside(fixture: Path, binaries: Path) -> None:
-    environment = backend_environment(fixture.name)
+    environment = backend_environment(fixture)
     web = fixture / "web"
     with tempfile.TemporaryFile(mode="w+") as output:
         started: list[subprocess.Popen] = []

@@ -41,17 +41,20 @@ class WebSessionStackTest(unittest.TestCase):
                 STACK.binary_directory(fixture), Path("/repo/fixture/backend/target/debug")
             )
 
-    def test_erasure_state_follows_the_identity_admin_api_the_stack_wires(self) -> None:
+    def test_only_the_keycloak_flavor_keeps_its_admin_secret_and_completes_erasure(self) -> None:
         cases = (
-            ("    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n", "completed"),
-            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "failed"),
+            ("    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n", "completed", None),
+            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "failed", "stack-test-placeholder"),
         )
-        for compose, expected in cases:
-            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as temporary:
+        for compose, state, secret in cases:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
                 fixture = Path(temporary) / "app"
                 fixture.mkdir()
                 (fixture / "compose.yaml").write_text(compose)
-                self.assertEqual(STACK.erasure_state(fixture), expected)
+                with patch.dict(STACK.os.environ, {}, clear=True):
+                    environment = STACK.backend_environment(fixture)
+                self.assertEqual(STACK.erasure_state(fixture), state)
+                self.assertEqual(environment.get("APP__AUTH__IDENTITY_ADMIN_CLIENT_SECRET"), secret)
 
     def test_playwright_workers_match_the_stack_cpus(self) -> None:
         override = STACK.compose_override(
