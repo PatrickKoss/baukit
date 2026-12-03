@@ -230,8 +230,10 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 
 - `axum::serve` without `into_make_service_with_connect_info`, because the IP rate limiter then
   cannot see the client address.
-- `.merge(x)` in a crate whose directory ends in `-bin` where `x` does not start with
-  `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`.
+- `.merge(x)` in a crate whose directory ends in `-bin` where `x` is not a call to
+  `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`. The first two count under any
+  path, such as `crate::rate_limits::rate_limited(`, and through the file's `use` items, renames
+  included. A `use` that binds `rate_limited` to another function does not count.
 - `opsService.type` in YAML set to anything but `ClusterIP`.
 - A CORS origin that is `null`. A CORS origin is a string under a key such as `allowedOrigins`,
   `cors_allowed_origins` or `publicApiOrigin`. A bare `origin` key does not count, and YAML files
