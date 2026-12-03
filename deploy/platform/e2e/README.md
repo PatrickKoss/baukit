@@ -176,6 +176,31 @@ every record with `continuity.py sign` after the suites pass, for `baukit eviden
 (`BAUKIT_EVIDENCE_SIGNING_CONFIG` adds a signing config). `test_continuity.py` covers the measurement and runs in
 `platform-validate`.
 
+## Tenant policies in Deny
+
+`tests/admission` covers every policy that already denies. `tests/tenant-policies` covers the tenant
+rules from the assurance plan (KY-S, KY-R) that still run in Audit: `disallow-secrets-in-env`,
+`require-workload-netpol`, `require-memory-limit-equals-request`, `require-pdb-for-replicated`,
+`require-priorityclass`, `require-pod-antiaffinity` and `restrict-secret-list-rbac`. The platform keeps
+them in Audit. The suite reads each live policy, and `deny_copy.py` turns it into `e2e-deny-<policy>`
+with `validationActions: [Deny]`, background scanning off and a namespace selector on
+`baukit.dev/e2e-deny-copy=<policy>`. Only the namespace `e2e-deny-<policy>` carries that label, and the
+copy drops cluster-scoped resources such as ClusterRoles, so no other namespace sees a Deny.
+
+Each `cases/<policy>/` holds `deny.yaml`, `admit.yaml` and an optional `setup.yaml`, like
+`tests/admission`. The deny manifest must fail with `Policy e2e-deny-<policy> failed:` and the admit
+manifest must pass every policy in the cluster. Tenant namespaces wait for the `generate-tenant-defaults`
+objects first, so the generated NetworkPolicies and LimitRange take part. `require-workload-netpol`
+denies a pod that only the generated `default-deny` and `allow-dns-egress` select.
+`require-memory-limit-equals-request` runs in a namespace that is not a tenant, because the generated
+LimitRange gives every tenant container a 500m CPU limit by default and the policy forbids CPU limits.
+`restrict-secret-list-rbac` exempts tenants, so it also runs outside one.
+
+The `generated-defaults` step checks the generated objects, server-side dry-runs each one as Kyverno
+wrote it (every Deny policy must admit it), deletes `default-deny` and waits for Kyverno to recreate it.
+`test_deny_copy.py` fails when an Audit ValidatingPolicy outside its list of older rules has no case,
+when a case names another namespace, or when a case manifest is a kind the policy does not match.
+
 ## Persistent clusters
 
 `persistent.sh` runs suites against a cluster that outlives the run, by default `k3d-platform-local`:

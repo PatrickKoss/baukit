@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admission-unbudgeted
+  namespace: e2e-deny-require-pdb-for-replicated
+  labels:
+    app.kubernetes.io/name: admission
+    app.kubernetes.io/part-of: e2e-tenant-policies
+    baukit.dev/process: api
+spec:
+  revisionHistoryLimit: 3
+  replicas: 2
+  selector:
+    matchLabels:
+      app: admission-unbudgeted
+  template:
+    metadata:
+      labels:
+        app: admission-unbudgeted
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: tenant-standard
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: admission-unbudgeted
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: localhost/baukit-e2e/echo:local
+          resources:
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}
+          livenessProbe:
+            httpGet: {path: /live, port: 8080}
+          startupProbe:
+            httpGet: {path: /live, port: 8080}
