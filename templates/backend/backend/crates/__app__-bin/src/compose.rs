@@ -11,6 +11,7 @@ use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemet
 {% endif %}{% if context.auth_enabled or context.platform %}use sqlx::PgPool;
 {% endif %}
 {% if not context.auth_enabled %}use {{ context.app_crate }}_api::finalize_api;
+{% endif %}{% if context.auth_enabled and context.platform %}use {{ context.app_crate }}_api::account_layers;
 {% endif %}use {{ context.app_crate }}_api::routes;
 use {{ context.app_crate }}_api::{ApiPorts, ApiState};
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::{finalize_with_options, http_options};
@@ -143,19 +144,22 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
 {% endif %}    let api = protect_routes(
-{% if context.platform %}        routes(deps.api_state.clone()).merge({{ context.app_crate }}_api::account_layers(
-            platform.organization_routes,
-            &deps.api_state,
-        )),
-{% else %}        routes(deps.api_state.clone()),
-{% endif %}        late,
+        routes(deps.api_state.clone()),
+        late,
         deps.auth.clone(),
         limits.as_ref(),
     )?;
     let api = api
         .merge(rate_limited(security_txt_router(), limits.as_ref()))
         .merge(rate_limited(client_telemetry(), limits.as_ref()));
-{% if context.mcp %}    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
+{% if context.platform %}    let organizations = account_layers(platform.organization_routes, &deps.api_state);
+    let api = api.merge(protect_routes(
+        organizations,
+        [],
+        deps.auth.clone(),
+        limits.as_ref(),
+    )?);
+{% endif %}{% if context.mcp %}    // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp_store = mcp_store(config, limits.as_ref())?;
     let item_reads = Arc::new(deps.item_service.clone());
     let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);

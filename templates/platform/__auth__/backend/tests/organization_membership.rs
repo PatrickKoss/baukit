@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use {{ context.app_crate }}_api::{OrganizationApi, finalize_api, organization_membership_router};
+use {{ context.app_crate }}_api::OrganizationApi;
+use {{ context.app_crate }}_api::finalize_api;
+use {{ context.app_crate }}_api::organization_membership_router;
 use {{ context.app_crate }}_bin::{
     ProductConfig,
     platform::{PlatformServices, compose},

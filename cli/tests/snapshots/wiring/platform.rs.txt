@@ -259,6 +259,7 @@ use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemet
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
+use snapshot_app_api::account_layers;
 use snapshot_app_api::routes;
 use snapshot_app_api::{ApiPorts, ApiState};
 use snapshot_app_api::{finalize_with_options, http_options};
@@ -381,10 +382,7 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
     let api = protect_routes(
-        routes(deps.api_state.clone()).merge(snapshot_app_api::account_layers(
-            platform.organization_routes,
-            &deps.api_state,
-        )),
+        routes(deps.api_state.clone()),
         late,
         deps.auth.clone(),
         limits.as_ref(),
@@ -392,6 +390,13 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     let api = api
         .merge(rate_limited(security_txt_router(), limits.as_ref()))
         .merge(rate_limited(client_telemetry(), limits.as_ref()));
+    let organizations = account_layers(platform.organization_routes, &deps.api_state);
+    let api = api.merge(protect_routes(
+        organizations,
+        [],
+        deps.auth.clone(),
+        limits.as_ref(),
+    )?);
     let api = api
         .merge(rate_limited(platform.router, limits.as_ref()))
         .layer(axum::Extension(platform.entitlements));
