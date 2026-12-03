@@ -8,7 +8,7 @@
 {% if context.web and context.auth_enabled and (context.auth_oidc or context.backend) %}- The stack e2e teardown no longer needs `BAUKIT_MODELS_DIR`; it defaults to the product's `../models`. Copy `web/e2e/stack/trace-check.ts` and its test.
 {% endif %}- `baukit models check` model-checks every model under `models/`, and `baukit models trace` now runs without copies of `check.sh`, `trace-check.sh`, `BaukitTrace.tla` or `trace_to_tla.py`. Both install the TLC jar Baukit pins, verified by sha256, into `.tools/bin` (or `$BAUKIT_TOOLS_DIR/bin`). Delete any copies of those files from `models/`, or the CLI keeps running them. Traces of Baukit's own protocols, such as JobLease, need no spec in the product.
 {% if context.quality_strict %}- `scripts/quality-gate.sh` has a `models` step, which runs `baukit models check` and `baukit models trace` and passes while `models/` holds no model, and its `baukit-check` step also runs the `compliance` rule. Copy both from the template.
-{% else %}- The `baukit-doctor` CI job also runs the `compliance` rule of `baukit check`. Copy the line from the template.
+{% else %}- The `baukit-doctor` CI job also runs the `compliance` rule of `baukit check`, `baukit models check` and `baukit models trace`. Copy the lines from the template.
 {% endif %}
 ## [0.37.0] - 2026-12-03
 
