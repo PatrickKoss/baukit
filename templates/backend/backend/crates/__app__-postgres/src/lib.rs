@@ -152,14 +152,10 @@ impl PostgresItemRepository {
         revision: i64,
         row: TracedRow,
     ) -> Result<(), RepositoryError> {
-        transaction
-            .commit()
-            .await
-            .map_err(RepositoryError::unavailable)?;
         self.sync_trace
-            .committed_write(owner, revision, &[row])
-            .await;
-        Ok(())
+            .commit_write(transaction, owner, revision, &[row])
+            .await
+            .map_err(RepositoryError::unavailable)
     }
 }
 

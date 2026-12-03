@@ -141,9 +141,31 @@ impl SyncTrace {
         pass_horizon: Option<i64>,
         isolation: PullIsolation,
     ) -> Result<PullWindow, PullGuardError> {
+        let _order = self.0.order().await;
         let window = open_pull_window(transaction, owner_id, after, pass_horizon).await;
         self.0.begin(owner_id, isolation, &window).await;
         window
+    }
+
+    /// Commits a write transaction that stamped `rows` with `revision`, then logs
+    /// it like [`Self::committed_write`]. A trace build commits and logs while no
+    /// pull reads its window, so a pull's `Begin` lands on the side of the
+    /// `WriteOne` its `hi` saw: the write's counter `UPDATE` does not conflict
+    /// with the pull guard's `FOR KEY SHARE`.
+    ///
+    /// # Errors
+    /// Whatever the commit returns; nothing is logged then.
+    pub async fn commit_write(
+        &self,
+        transaction: Transaction<'_, Postgres>,
+        owner_id: Uuid,
+        revision: i64,
+        rows: &[TracedRow],
+    ) -> Result<(), sqlx::Error> {
+        let _order = self.0.order().await;
+        transaction.commit().await?;
+        self.0.write(owner_id, revision, rows).await;
+        Ok(())
     }
 
     /// One windowed table query with `LIMIT limit` returned `rows`, each with
@@ -226,6 +248,9 @@ mod imp {
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Tracer;
 
+    /// Without the feature nothing orders a pull against a write.
+    pub(crate) struct Unordered;
+
     /// Without the feature a batch reads no horizons.
     pub(crate) struct Horizons;
 
@@ -292,6 +317,10 @@ mod imp {
             ready(())
         }
 
+        pub(crate) fn order(&self) -> impl Future<Output = Unordered> + Send {
+            ready(Unordered)
+        }
+
         pub(crate) fn horizons(
             &self,
             _transaction: &mut Transaction<'_, Postgres>,
@@ -341,6 +370,8 @@ mod imp {
     struct Inner {
         sink: SelectedTraceSink,
         state: Mutex<State>,
+        /// Held across a pull's guard and `Begin`, and a write's commit and line.
+        order: tokio::sync::Mutex<()>,
     }
 
     #[derive(Debug, Default)]
@@ -420,6 +451,7 @@ mod imp {
                 inner: Some(Arc::new(Inner {
                     sink,
                     state: Mutex::new(State::default()),
+                    order: tokio::sync::Mutex::new(()),
                 })),
                 client: None,
             }
@@ -538,6 +570,14 @@ mod imp {
             });
             if let Some((sink, numbered)) = numbered {
                 lines::write(sink, owner, revision, &numbered).await;
+            }
+        }
+
+        /// `None` when tracing is off.
+        pub(crate) async fn order(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+            match &self.inner {
+                Some(inner) => Some(inner.order.lock().await),
+                None => None,
             }
         }
 

@@ -4,6 +4,7 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+- Add `SyncTrace::commit_write`, which commits a write transaction and logs its `WriteOne`. With `trace-validation` it holds an in-process lock that `open_pull_window` also takes across the guard and `Begin`, because the counter `UPDATE` does not conflict with the guard's `FOR KEY SHARE` and a `WriteOne` logged after commit could land before the `Begin` of a pull that read the older counter. The feature now pulls in `tokio` for that lock.
 - Add `SyncTrace::erased`, which logs the new SyncPull `Erase` event: an account erasure deleted the owner's rows and raised its counter and horizon to one new revision. Call it inside the erasure transaction after locking the owner's `sync_revisions` row `FOR UPDATE`. `SyncPull.tla` gains the `Erase` action, and the model's verdicts are unchanged.
 - Add `SyncTrace::for_client`, which returns the same trace with every pull line (`Begin`, `ReadTable`, `Finish`) naming the pulling device in `args.client`. Writes and purges carry no client and belong to every device of their owner. `SyncPullTrace.project` splits a trace by owner and client, so two devices of one owner check as two runs of the model's one client instead of one client whose cursor moves backwards. `tests/pull_trace.rs` gains `pull_two_devices`. Lines without a client keep their old projection, and the existing goldens keep their verdicts.
 

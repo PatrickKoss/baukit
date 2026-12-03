@@ -18,7 +18,7 @@ workspace = true
 sqlx-postgres = ["dep:jiff", "dep:jiff-sqlx", "dep:sqlx", "dep:uuid"]
 # SyncTrace writes SyncPull trace lines (models/SyncPull). Off, it only runs
 # the steps it wraps.
-trace-validation = ["sqlx-postgres", "dep:baukit-trace", "baukit-trace/trace-validation"]
+trace-validation = ["sqlx-postgres", "dep:baukit-trace", "baukit-trace/trace-validation", "dep:tokio"]
 
 [dependencies]
 baukit-trace = { workspace = true, optional = true }
@@ -29,6 +29,7 @@ jiff-sqlx = { workspace = true, optional = true }
 serde.workspace = true
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -98,12 +98,12 @@ but the server rows, and a pull's reads never change those rows. Without `client
 so traces from one device and the golden traces check as before. `ReadTable` logs the query's `LIMIT` and row count, and one
 `ReadRow` line follows per returned row, so a trace matches at any page size.
 
-`WriteOne`, `WriteSameRev` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. They are logged only by
+`WriteOne`, `WriteSameRev` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. A write's counter `UPDATE` does not conflict with the pull guard's `FOR KEY SHARE`, so `SyncTrace::commit_write` commits and logs under an in-process lock that `open_pull_window` also holds across the guard and `Begin`: a pull's `hi` and its `Begin` line then sit on the same side of every `WriteOne`. The lock exists only with the `trace-validation` feature. They are logged only by
 `SyncTrace::committed_write` and by the purge's `committed` step in `trace.rs`.
 
 | Event | Model action | Logged by | `args` | `state` |
 |---|---|---|---|---|
-| `WriteOne` | `WriteOne(row, live)` | `committed_write` with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
+| `WriteOne` | `WriteOne(row, live)` | `commit_write` (or `committed_write`) with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
 | `WriteSameRev` | `WriteSameRev(row1, row2)` | `committed_write` with two live rows, `row1 < row2` | `owner`, `row1`, `row2`, `table1`, `table2` | `counter` |
 | `Purge` | `Purge(row)` | `SyncTrace::purge_tombstones`, after each batch commits, once per removed tombstone in revision order; owners the trace never saw are skipped | `owner`, `row` | `horizon` on the owner's last line of the batch |
 | `Erase` | `Erase` | `SyncTrace::erased`, inside the account erasure's transaction after it locked the owner's `sync_revisions` row `FOR UPDATE`; owners the trace never saw are skipped | `owner` | `counter`, `horizon` (both the retired revision) |

@@ -168,9 +168,13 @@ delete_during_sync_api() {
   prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
   printf '    environment:\n'
   printf '      %s__AUTH__IDENTITY_ADMIN_BASE_URL: http://localhost:%s\n' "$prefix" "$ADMIN_PROXY_PORT"
-  # Both devices pull one row a page in a loop, past the default 60 a minute per identity.
-  printf '      %s__RATE_LIMIT__IDENTITY__REQUESTS_PER_PERIOD: "6000"\n      %s__RATE_LIMIT__IDENTITY__BURST: "500"\n' \
-    "$prefix" "$prefix"
+  # Both devices pull one row a page and the phone creates in a loop, past the default identity and
+  # IP limits; a run where the erase holds the subject lock for seconds sends hundreds of requests.
+  local scope
+  for scope in IDENTITY IP; do
+    printf '      %s__RATE_LIMIT__%s__REQUESTS_PER_PERIOD: "6000"\n      %s__RATE_LIMIT__%s__BURST: "500"\n' \
+      "$prefix" "$scope" "$prefix" "$scope"
+  done
   printf '    depends_on:\n      trace-idp-delay:\n        condition: service_started\n'
 }
 
@@ -365,9 +369,7 @@ sync_catch_up() {
 }
 
 # One device pulls page by page while its owner creates, renames and deletes items. The two-device
-# case runs in delete-during-sync, where each device sends its own deviceId. Requests run one at a time:
-# SyncPull orders trace lines as the API writes them, and a write's line follows its commit, so
-# concurrent requests could log out of order.
+# case runs in delete-during-sync, where each device sends its own deviceId.
 scenario_sync() {
   local first second third
   rm -f "$OUT"/phone.*
@@ -486,6 +488,7 @@ collect_status=0
 collect || collect_status=$?
 report "$collect_status"
 case $SCENARIO in
+  stack) needed="JobLease BffSessionFamily SyncPull" ;;
   sync) needed=SyncPull ;;
   pg-restart) needed="JobLease SyncPull" ;;
   delete-during-sync) needed="ErasureSaga SyncPull JobLease" ;;
