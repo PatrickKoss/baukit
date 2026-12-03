@@ -643,13 +643,16 @@ then merges forward into `task/assurance`.
 
 ### 0.38.0
 
-- [ ] KY-4 platform components under the new policies
+- [x] KY-4 platform components under the new policies
 - [ ] KY-5 chainsaw admission e2e
 - [ ] KY-6 Audit to Deny
-- [ ] TV-8 TypeScript emitter
+- [x] TV-8 TypeScript emitter
 - [ ] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
-- [ ] CP-9 to CP-13
-- [ ] CP-16 to CP-20
+- [x] CP-9, CP-10, CP-11, CP-13
+- [ ] CP-12 mobile store requirements
+- [x] CP-16, CP-19
+- [ ] CP-17, CP-18, CP-20
+- [ ] web images of Clerk and WorkOS products sign in through the lab Keycloak (platform-infra request, 2026-12-03)
 - [ ] product `models` and `compliance` scaffolds
 - [ ] release 0.38.0
 
@@ -975,6 +978,14 @@ then merges forward into `task/assurance`.
   literal equal to the version as a pin (pinfix). baukit-audit, @baukit/telemetry-web and
   @baukit/telemetry-native got a manual first publish and trusted publishers; every crate and npm
   package is at 0.37.0.
+- 2026-12-03: 0.38.0 batch 1 merged (cpdocs, cp913, cp10, cp11, tv8, ky4). The first full gate on
+  31833e036 died with the host: load reached 48,000, one node_exporter used about 20 cores and Docker
+  containers hung in Created. The likely cause is a held kernel network lock (not proven);
+  node_exporter now reads interface details over netlink instead of /sys (5.9 s against 0.02 s on 44
+  interfaces). The second gate passed every step, including platform-e2e, except scripts-tests, which
+  was red because docs/README.md lacked the data portability page; fixed in ce1c2c29a and green on
+  rerun. The node_exporter change passed platform-validate and has not run in a cluster yet. Batch 2
+  is in progress: cp12, cp17, cp18, cp20, ky5, tve6, mcache, scaffold; weblocal is queued.
 
 ## Sources
 
