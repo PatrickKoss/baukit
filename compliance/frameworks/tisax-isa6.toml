@@ -1,0 +1,52 @@
+# VDA ISA 6.0.3 (TISAX) chapters with self-written short names and the ISO/IEC 27001:2022 Annex A
+# controls the workbook's reference column names for them. Question 4.2.1 still cites the 2013
+# numbering; its controls are listed here under their 2022 numbers (8.2, 5.18 and 8.3). Chapters 8
+# and 9 have no ISO 27001 reference. Chapter 8 is about buildings, transport, test drives and
+# events, which no software control covers.
+
+source = "https://portal.enx.com/isa6-en.xlsx"
+
+[[chapter]]
+id = "1"
+name = "Security policies and organisation"
+iso27001 = ["5.1", "5.2", "5.3", "5.5", "5.8", "5.9", "5.10", "5.12", "5.13", "5.19", "5.24", "5.25", "5.26", "5.27", "5.29", "5.35", "5.36", "6.8", "8.8", "8.9", "8.10"]
+
+[[chapter]]
+id = "2"
+name = "Staff"
+iso27001 = ["6.1", "6.2", "6.5", "6.7", "8.1"]
+
+[[chapter]]
+id = "3"
+name = "Physical protection"
+iso27001 = ["5.10", "5.11", "6.7", "7.1", "7.2", "7.3", "7.4", "7.5", "7.6", "7.10", "8.1"]
+
+[[chapter]]
+id = "4"
+name = "Identities and access"
+iso27001 = ["5.15", "5.16", "5.17", "5.18", "8.2", "8.3", "8.5", "8.9"]
+
+[[chapter]]
+id = "5"
+name = "Secure IT operation"
+iso27001 = ["5.8", "5.14", "5.17", "5.23", "5.30", "5.36", "8.1", "8.8", "8.13", "8.15", "8.19", "8.20", "8.21", "8.22", "8.24", "8.25", "8.31", "8.32", "8.34"]
+
+[[chapter]]
+id = "6"
+name = "Suppliers"
+iso27001 = ["5.14", "5.19", "5.20", "5.21", "5.22", "6.6"]
+
+[[chapter]]
+id = "7"
+name = "Legal obligations"
+iso27001 = ["5.31", "5.32", "5.33", "5.34"]
+
+[[chapter]]
+id = "8"
+name = "Prototypes"
+iso27001 = []
+
+[[chapter]]
+id = "9"
+name = "Personal data"
+iso27001 = []

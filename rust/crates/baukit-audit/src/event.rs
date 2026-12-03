@@ -220,6 +220,13 @@ pub enum AuditEvent {
         policy_version: Code,
         change: ConsentChange,
     },
+    /// A read of a record holding a column classed `confidential-prototype` in the data inventory.
+    ConfidentialRead {
+        actor: Actor,
+        table: Code,
+        record_id: Uuid,
+        purpose: Code,
+    },
 }
 
 /// The schema version of every event type in this release.
@@ -238,15 +245,17 @@ impl AuditEvent {
             Self::AdminAction { .. } => "admin_action",
             Self::ConfigChanged { .. } => "config_changed",
             Self::ConsentChanged { .. } => "consent_changed",
+            Self::ConfidentialRead { .. } => "confidential_read",
         }
     }
 
     #[must_use]
     pub const fn data_class(&self) -> DataClass {
         match self {
-            Self::Login { .. } | Self::ApiTokenCreated { .. } | Self::ApiTokenRevoked { .. } => {
-                DataClass::Security
-            }
+            Self::Login { .. }
+            | Self::ApiTokenCreated { .. }
+            | Self::ApiTokenRevoked { .. }
+            | Self::ConfidentialRead { .. } => DataClass::Security,
             Self::DataExported { .. }
             | Self::SubjectErased { .. }
             | Self::ConsentChanged { .. } => DataClass::Privacy,
@@ -267,7 +276,9 @@ impl AuditEvent {
             | Self::DataExported { subject, .. }
             | Self::SubjectErased { subject, .. }
             | Self::ConsentChanged { subject, .. } => Some(*subject),
-            Self::AdminAction { actor, .. } | Self::ConfigChanged { actor, .. } => match actor {
+            Self::AdminAction { actor, .. }
+            | Self::ConfigChanged { actor, .. }
+            | Self::ConfidentialRead { actor, .. } => match actor {
                 Actor::Subject(subject) => Some(*subject),
                 Actor::System => None,
             },

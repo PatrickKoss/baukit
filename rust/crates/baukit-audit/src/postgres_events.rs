@@ -3,8 +3,8 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    Actor, AuditAction, AuditError, AuditEvent, AuditEvents, SubjectRef, TenantId,
-    TransactionalAuditEvents, append_in_transaction,
+    Actor, AuditAction, AuditError, AuditEvent, AuditEvents, ConfidentialRead, SubjectRef,
+    TenantId, TransactionalAuditEvents, append_in_transaction,
 };
 
 /// [`AuditEvents`] on the `baukit_audit_*` tables for one tenant. Account ids become
@@ -80,16 +80,18 @@ async fn resolve(
         },
         AuditAction::ApiTokenCreated { account, token_id } => {
             let subject = pseudonym_in(connection, tenant, account).await?;
+            let actor = Actor::Subject(subject);
             AuditEvent::ApiTokenCreated {
-                actor: Actor::Subject(subject),
+                actor,
                 subject,
                 token_id,
             }
         }
         AuditAction::ApiTokenRevoked { account, token_id } => {
             let subject = pseudonym_in(connection, tenant, account).await?;
+            let actor = Actor::Subject(subject);
             AuditEvent::ApiTokenRevoked {
-                actor: Actor::Subject(subject),
+                actor,
                 subject,
                 token_id,
             }
@@ -102,22 +104,17 @@ async fn resolve(
             subject: pseudonym_in(connection, tenant, account).await?,
             request_id,
         },
+        AuditAction::OwnDataExported {
+            account,
+            request_id,
+        } => own_export(connection, tenant, account, request_id).await?,
         AuditAction::SubjectErased {
             account,
             request_id,
             by_subject,
         } => {
             let subject = pseudonym_in(connection, tenant, account).await?;
-            let actor = if by_subject {
-                Actor::Subject(subject)
-            } else {
-                Actor::System
-            };
-            AuditEvent::SubjectErased {
-                actor,
-                subject,
-                request_id,
-            }
+            subject_erased(subject, request_id, by_subject)
         }
         AuditAction::ConfigChanged { actor, key } => AuditEvent::ConfigChanged {
             actor: actor_in(connection, tenant, actor).await?,
@@ -134,6 +131,47 @@ async fn resolve(
             policy_version: policy_version.clone(),
             change,
         },
+        AuditAction::ConfidentialRead(read) => confidential_read(connection, tenant, read).await?,
+    })
+}
+
+async fn own_export(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    account: &str,
+    request_id: Uuid,
+) -> Result<AuditEvent, AuditError> {
+    let subject = pseudonym_in(connection, tenant, account).await?;
+    Ok(AuditEvent::DataExported {
+        actor: Actor::Subject(subject),
+        subject,
+        request_id,
+    })
+}
+
+const fn subject_erased(subject: SubjectRef, request_id: Uuid, by_subject: bool) -> AuditEvent {
+    let actor = if by_subject {
+        Actor::Subject(subject)
+    } else {
+        Actor::System
+    };
+    AuditEvent::SubjectErased {
+        actor,
+        subject,
+        request_id,
+    }
+}
+
+async fn confidential_read(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    read: ConfidentialRead<'_>,
+) -> Result<AuditEvent, AuditError> {
+    Ok(AuditEvent::ConfidentialRead {
+        actor: actor_in(connection, tenant, read.actor).await?,
+        table: read.table.clone(),
+        record_id: read.record_id,
+        purpose: read.purpose.clone(),
     })
 }
 

@@ -24,7 +24,7 @@ with the change it records.
 | Event | Data class |
 |---|---|
 | `login` | security |
-| `api_token_created`, `api_token_revoked` | security |
+| `api_token_created`, `api_token_revoked`, `confidential_read` | security |
 | `data_exported`, `subject_erased`, `consent_changed` | privacy |
 | `role_changed`, `admin_action`, `config_changed` | administration |
 
@@ -67,6 +67,27 @@ implements both traits for one tenant. It resolves each account id to its pseudo
 `subject_erased` it appends first and then forgets the pseudonym in the same transaction.
 `RecordingAuditEvents` (the `test-support` feature) keeps actions in memory for tests.
 
+## Confidential reads
+
+Select a column classed `confidential-prototype` in `data-inventory.toml` as `Confidential<T>`
+instead of `T`. The value has no getter. `reveal` writes a `confidential_read` entry with the actor,
+table, record id and purpose, and only then returns the value:
+
+```rust
+let stored: Option<Confidential<String>> =
+    sqlx::query_scalar("SELECT drawing FROM prototypes WHERE owner_id = $1 AND id = $2")
+        .bind(owner)
+        .bind(id)
+        .fetch_optional(&pool)
+        .await?;
+let Some(drawing) = stored else { return Ok(None) };
+let read = ConfidentialRead { actor: Some(owner), table: &table, record_id: id, purpose: &purpose };
+drawing.reveal(&audit, read, Timestamp::now()).await.map(Some)
+```
+
+If the entry cannot be written, `reveal` returns the error and drops the value. Reveal outside the
+transaction that loaded the value, so a rollback cannot remove the entry.
+
 ## Canonical encoding
 
 All integers are big-endian. `lp(x)` is a `u32` byte length followed by the bytes.
@@ -88,6 +109,7 @@ then for each field, in the order of the table below:
 | `data_exported`, `subject_erased` | `actor`, `subject`, `request_id` |
 | `admin_action` | `actor`, `action`, `target` |
 | `config_changed` | `actor`, `key` |
+| `confidential_read` | `actor`, `table`, `record_id`, `purpose` |
 | `consent_changed` | `subject`, `purpose`, `policy_version`, `change` |
 
 UUIDs are lowercase hyphenated text. `actor` is absent for the system and the subject UUID otherwise.

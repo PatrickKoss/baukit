@@ -189,6 +189,14 @@ fn coverage_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {
                 format!("{table}: erasure text `{delete}` does not appear in the backend source"),
             ));
         }
+        if let Some(text) = &entry.read_audit
+            && !appears_in_code(&product.backend_source, text)
+        {
+            problems.push(Problem::new(
+                INVENTORY_PATH,
+                format!("{table}: read_audit text `{text}` does not appear in the backend source"),
+            ));
+        }
         if let Some(Export::Route { route }) = &entry.export
             && !product.routes.contains(route)
         {
@@ -199,6 +207,13 @@ fn coverage_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {
         }
     }
     problems
+}
+
+/// Whether a source line that is not a comment contains `text`.
+fn appears_in_code(source: &str, text: &str) -> bool {
+    source
+        .lines()
+        .any(|line| !line.trim_start().starts_with("//") && line.contains(text))
 }
 
 fn destination_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {

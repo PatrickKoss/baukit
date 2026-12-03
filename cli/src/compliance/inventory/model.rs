@@ -63,6 +63,10 @@ pub struct Table {
     pub erasure: Option<Erasure>,
     #[serde(default)]
     pub export: Option<Export>,
+    /// Code in the backend that loads the table's `confidential-prototype` columns as
+    /// `baukit_audit::Confidential`, which audits each read.
+    #[serde(default)]
+    pub read_audit: Option<String>,
     pub columns: BTreeMap<String, Column>,
 }
 
@@ -77,6 +81,25 @@ pub struct Column {
     pub retention: Option<String>,
     #[serde(default)]
     pub legal_basis: Option<String>,
+    /// A protection class above the category, one of [`DATA_CLASSES`].
+    #[serde(default)]
+    pub class: Option<String>,
+}
+
+/// Prototype data under TISAX (VDA ISA prototype protection): every read is audited.
+pub const CONFIDENTIAL_PROTOTYPE: &str = "confidential-prototype";
+
+/// The `baukit-audit` type that audits each read.
+const AUDITED_TYPE: &str = "Confidential<";
+
+/// The values `class` accepts.
+pub const DATA_CLASSES: [&str; 1] = [CONFIDENTIAL_PROTOTYPE];
+
+impl Column {
+    #[must_use]
+    pub fn is_confidential_prototype(&self) -> bool {
+        self.class.as_deref() == Some(CONFIDENTIAL_PROTOTYPE)
+    }
 }
 
 /// How the subject's rows leave the table when they ask for erasure.
@@ -211,6 +234,7 @@ pub struct ResolvedColumn<'a> {
     pub purpose: &'a str,
     pub retention: &'a str,
     pub legal_basis: Option<&'a str>,
+    pub class: Option<&'a str>,
 }
 
 const LEGAL_BASES: [&str; 2] = ["Art. 6(1)(", "Art. 9(2)("];
@@ -236,6 +260,7 @@ impl Inventory {
                             .legal_basis
                             .as_deref()
                             .or(table.legal_basis.as_deref()),
+                        class: column.class.as_deref(),
                     })
             })
             .collect()
@@ -300,6 +325,14 @@ impl Inventory {
         if column.retention.trim().is_empty() {
             problems.push(format!("{name} has no retention"));
         }
+        if let Some(class) = column.class
+            && !DATA_CLASSES.contains(&class)
+        {
+            problems.push(format!(
+                "{name} names class `{class}`; known classes: {}",
+                DATA_CLASSES.join(", ")
+            ));
+        }
         if !column.personal {
             return problems;
         }
@@ -346,6 +379,19 @@ fn coverage_problems(name: &str, table: &Table) -> Vec<String> {
     };
     if empty_erasure || empty_export {
         problems.push(format!("table {name} has an empty erasure or export entry"));
+    }
+    let confidential = table
+        .columns
+        .values()
+        .any(Column::is_confidential_prototype);
+    match table.read_audit.as_deref() {
+        None if confidential => problems.push(format!(
+            "table {name} has a {CONFIDENTIAL_PROTOTYPE} column and needs `read_audit = \"...\"` naming the code that loads it as Confidential<...>"
+        )),
+        Some(text) if !text.contains(AUDITED_TYPE) => problems.push(format!(
+            "table {name}: read_audit must name code that uses {AUDITED_TYPE}...>"
+        )),
+        _ => {}
     }
     problems
 }
@@ -460,6 +506,60 @@ columns = { id = { category = "identifier", personal = false } }
         assert_eq!(
             found,
             ["items.id names purpose `marketing`, which [purposes] does not define"]
+        );
+        Ok(())
+    }
+
+    const PROTOTYPES: &str = r#"
+[tables.prototypes]
+purpose = "service"
+retention = "until the programme ends"
+columns = { id = { category = "identifier", personal = false }, drawing = { category = "operational", personal = false, class = "CLASS" } }
+"#;
+
+    #[test]
+    fn a_confidential_prototype_column_with_a_read_audit_passes() -> anyhow::Result<()> {
+        let found = problems(
+            &PROTOTYPES.replace("CLASS", CONFIDENTIAL_PROTOTYPE).replace(
+                "columns =",
+                "read_audit = \"drawing: Confidential<String>\"\ncolumns =",
+            ),
+        )?;
+        assert!(found.is_empty(), "{found:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_confidential_prototype_column_without_a_read_audit_fails() -> anyhow::Result<()> {
+        let found = problems(&PROTOTYPES.replace("CLASS", CONFIDENTIAL_PROTOTYPE))?;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .contains("prototypes has a confidential-prototype column and needs `read_audit")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_audit_without_the_audited_type_fails() -> anyhow::Result<()> {
+        let found = problems(
+            &PROTOTYPES
+                .replace("CLASS", CONFIDENTIAL_PROTOTYPE)
+                .replace("columns =", "read_audit = \"drawing: String\"\ncolumns ="),
+        )?;
+        assert_eq!(
+            found,
+            ["table prototypes: read_audit must name code that uses Confidential<...>"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_class_fails() -> anyhow::Result<()> {
+        let found = problems(&PROTOTYPES.replace("CLASS", "top-secret"))?;
+        assert_eq!(
+            found,
+            ["prototypes.drawing names class `top-secret`; known classes: confidential-prototype"]
         );
         Ok(())
     }
