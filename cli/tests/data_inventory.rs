@@ -184,6 +184,62 @@ fn a_stale_mobile_privacy_manifest_fails() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn auth_product(parent: &Path) -> anyhow::Result<std::path::PathBuf> {
+    let options = snapshot_flavors(parent)
+        .find(|(flavor, _)| *flavor == "auth")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("auth flavor"))?;
+    generate_new(&options)
+}
+
+#[test]
+fn an_app_config_without_the_privacy_manifest_fails() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = auth_product(parent.path())?;
+    let config_path = root.join(inventory::MOBILE_APP_CONFIG);
+    let config = fs::read_to_string(&config_path)?;
+    assert!(messages(&root)?.is_empty());
+    fs::write(
+        &config_path,
+        config.replace("    privacyManifests: privacyManifest,\n", ""),
+    )?;
+    assert_eq!(
+        messages(&root)?,
+        vec![
+            "mobile/app.config.ts: lacks `privacyManifests:`; import ./privacy-manifest.json and pass it as ios.privacyManifests"
+                .to_owned()
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mobile_account_product_without_a_deletion_link_fails() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = auth_product(parent.path())?;
+    let path = root.join("data-inventory.toml");
+    let text = fs::read_to_string(&path)?;
+    let pattern = Regex::new(r#"(?m)^account_deletion_url = ".*"$"#)?;
+    assert!(
+        pattern.is_match(&text),
+        "the auth inventory has a deletion link"
+    );
+    fs::write(
+        &path,
+        pattern
+            .replace(&text, "account_deletion_url = \"\"")
+            .as_ref(),
+    )?;
+    let problems = messages(&root)?;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with(
+            "data-inventory.toml: [store] account_deletion_url must be an https:// page"
+        )
+    );
+    Ok(())
+}
+
 fn rust_files(directory: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory)? {
