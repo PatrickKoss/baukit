@@ -190,7 +190,7 @@ prepare() {
 }
 
 enqueue() {
-  sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
+  suite_sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
        SELECT gen_random_uuid(), 'item.created', jsonb_build_object('item_id', gen_random_uuid()), 3
        FROM generate_series(1, $1)" >/dev/null
 }
@@ -347,12 +347,14 @@ SUITE_HUB_SOURCE=identity_hub
 SUITE_HUB_EVENTS=6
 SUITE_HUB_DEADLINE_SECONDS=300
 SUITE_HUB_KILL_AFTER=2
+SUITE_HUB_PACE_MILLIS=1500
 SUITE_RECEIPT_AGE_DAYS=31
 
 suite_peer_leaves_api() {
   local prefix
   prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
   printf '    environment:\n'
+  printf '      %s__PLATFORM__PRODUCT_ID: %s\n' "$prefix" "$(suite_db)"
   printf '      %s__PLATFORM__HUB_ISSUER: http://localhost:9\n' "$prefix"
   printf '      %s__PLATFORM__JWKS_URL: http://localhost:9/keys.json\n' "$prefix"
   printf '      %s__PLATFORM__SOURCE_APP: %s\n' "$prefix" "$SUITE_HUB_SOURCE"
@@ -363,7 +365,9 @@ suite_peer_leaves_api() {
   printf '      %s__PLATFORM_HUB__ALLOW_LOCAL_HTTP: "true"\n' "$prefix"
 }
 
-suite_receipts() { sql "SELECT count(*) FROM platform_inbound_receipts"; }
+suite_db() { printf '%s' "$APP" | tr '-' '_'; }
+suite_sql() { compose exec -T postgres psql -U postgres -d "$(suite_db)" -tAc "$1"; }
+suite_receipts() { suite_sql "SELECT count(*) FROM platform_inbound_receipts"; }
 
 # The hub stand-in (baukit-suite example suite_hub_stand_in) delivers revisioned events. After it saw
 # SUITE_HUB_KILL_AFTER acknowledgements the API is killed and started again; the hub retries every
@@ -376,10 +380,11 @@ scenario_suite_peer_leaves() {
     --example suite_hub_stand_in --features hub-stand-in,postgres,trace-validation >"$OUT/hub-build.log" 2>&1 \
     || { tail -20 "$OUT/hub-build.log" >&2; return 1; }
   HUB_INBOUND_URL=$API_URL/platform/inbound HUB_RECEIVER_SECRET=$SUITE_HUB_SECRET \
-    HUB_DATABASE_URL="postgres://app:app@localhost:$port/$APP" HUB_SOURCE_APP=$SUITE_HUB_SOURCE \
-    HUB_EVENTS=$SUITE_HUB_EVENTS HUB_DEADLINE_SECONDS=$SUITE_HUB_DEADLINE_SECONDS BAUKIT_TRACE_DIR=$TRACES \
+    HUB_DATABASE_URL="postgres://postgres:postgres@localhost:$port/$(suite_db)" HUB_SOURCE_APP=$SUITE_HUB_SOURCE \
+    HUB_EVENTS=$SUITE_HUB_EVENTS HUB_PACE_MILLIS=$SUITE_HUB_PACE_MILLIS HUB_DEADLINE_SECONDS=$SUITE_HUB_DEADLINE_SECONDS BAUKIT_TRACE_DIR=$TRACES \
     "$REPO/rust/target/debug/examples/suite_hub_stand_in" >"$hub_log" 2>"$OUT/hub.err" &
   hub=$!
+  touch "$hub_log"
   until grep -q "^acked $SUITE_HUB_KILL_AFTER\$" "$hub_log"; do
     kill -0 "$hub" 2>/dev/null || { tail -5 "$OUT/hub.err" >&2; return 1; }
     sleep 0.2
@@ -389,8 +394,9 @@ scenario_suite_peer_leaves() {
   compose up -d --wait trace-api >/dev/null
   wait "$hub" || { tail -5 "$OUT/hub.err" >&2; return 1; }
   echo "hub: $(grep -c '^acked' "$hub_log") events acked, $(grep -c failed "$OUT/hub.err") failed attempts"
-  sql "UPDATE platform_inbound_receipts SET received_at = now() - interval '$SUITE_RECEIPT_AGE_DAYS days'" >/dev/null
-  sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
+  grep -q failed "$OUT/hub.err" || { echo "no delivery failed while the API was gone" >&2; return 1; }
+  suite_sql "UPDATE platform_inbound_receipts SET received_at = now() - interval '$SUITE_RECEIPT_AGE_DAYS days'" >/dev/null
+  suite_sql "INSERT INTO job_outbox (id, job_type, payload, max_attempts)
        SELECT gen_random_uuid(), job_type, payload, 3 FROM job_outbox WHERE job_type = 'retention.purge' LIMIT 1" \
     >/dev/null
   for _ in $(seq 1 "$DRAIN_SECONDS"); do [ "$(suite_receipts)" = 0 ] && break; sleep 1; done

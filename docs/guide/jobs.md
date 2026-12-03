@@ -360,8 +360,9 @@ added. With `--platform`, the trace build also turns on `baukit-suite/trace-vali
 `baukit_trace_events`. Only the `suite-peer-leaves` scenario runs against it. The API starts in hub
 mode, and the baukit-suite example `suite_hub_stand_in` plays the hub on the host. It delivers six
 signed `family.membership_changed` events with revisions 1 to 6 to `/platform/inbound`, one at a
-time, and logs each `Send` into the product database before it posts. Once two events are
-acknowledged the scenario kills the API and starts it again. The hub retries every 300 ms with a new
+time 1.5 s apart, and logs each `Send` into the product database before it posts. Once two events
+are acknowledged the scenario kills the API and starts it again, and it fails unless at least one
+delivery failed while the API was gone. The hub retries every 300 ms with a new
 delivery ID until each event has a receipt, then resends the first event once, which the inbox
 answers as a duplicate. The scenario then backdates the receipts by 31 days and queues a
 `retention.purge` job, and the worker deletes them. Collect must accept a SuiteInbox trace. There is
