@@ -75,3 +75,16 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 | P-03 | platform hub to API | D | `/platform/*` routes skip the rate limiter | platform routes merged inside the limiter | `backend/tests/platform_integration.rs::platform_routes_sit_inside_the_rate_limiter`, `baukit check security` | covered |
 {% if not context.auth_enabled %}| P-04 | platform hub to API | I, R | A hub erasure request leaves the subject's entitlement rows, a late `entitlements.changed` stores them again, or the hub never learns the erasure finished | the erasure handler deletes the rows and records the erasure in the receipt transaction; an erased-subject fence acknowledges later entitlement events without a pull; a reporter posts each committed erasure to the hub until it answers 2xx | `backend/tests/platform_integration.rs::signed_erasure_event_forgets_only_that_subject_and_reports_completion` | covered |
 {% endif %}{% endif %}| T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | open |
+
+## Protocols to model
+
+A flow that spans transactions, processes or devices and retries can lose or double work in an interleaving no unit test reaches. List each such flow the product adds here, and write a TLA+ model in `models/` for it with the `baukit-model` skill. Baukit's gate already checks the protocols of its own crates (job leases, sync pull, erasure, suite delivery), so list only what the product builds on top of them. Typical candidates:
+
+| Protocol | Why it needs a model | Model | Status |
+|---|---|---|---|
+| Purchase reconciliation with RevenueCat or a store | a webhook, a client restore and a periodic sync can each grant or revoke the same entitlement in any order | TODO(owner) | candidate |
+| Inbound webhook handling with retries | the provider redelivers after a timeout while the first delivery still runs, so the side effect must happen once | TODO(owner) | candidate |
+{% if context.backend and (context.web or context.mobile) %}| Multi-device sync conflict rules | two devices push edits to the same row offline, and every device must converge on the same value after pulling | TODO(owner) | candidate |
+{% endif %}{% if context.platform %}| Suite delivery handlers | the hub redelivers an event the product already committed, or delivers a later event first | TODO(owner) | candidate |
+{% endif %}
+Mark a row `modelled` once `models/README.md` lists its model, or `not needed` with the reason.

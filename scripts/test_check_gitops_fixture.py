@@ -65,11 +65,23 @@ SESSION_ENV = [
         "name": "DEMO__AUTH__BROWSER_SESSION__PUBLIC_API_ORIGIN",
         "value": "https://demo-testing.lab.example.com",
     },
-    {
-        "name": "DEMO__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS",
-        "valueFrom": {"secretKeyRef": {"name": "demo-browser-session", "key": "keys"}},
-    },
 ]
+KEYS_VOLUME = {
+    "name": "baukit-secrets",
+    "projected": {
+        "sources": [
+            {"secret": {"name": "demo-runtime"}},
+            {
+                "secret": {
+                    "name": "demo-browser-session",
+                    "items": [
+                        {"key": "keys", "path": "DEMO__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS"}
+                    ],
+                }
+            },
+        ]
+    },
+}
 SESSION_SECRET = {
     "kind": "Secret",
     "metadata": {"name": "demo-browser-session"},
@@ -308,10 +320,12 @@ class CheckApiOriginsTest(unittest.TestCase):
         api_env: list[dict],
         values: dict = VALUES,
         documents: list[dict] | None = None,
+        volumes: tuple[dict, ...] = (KEYS_VOLUME,),
     ) -> list[str]:
         documents = [SESSION_SECRET] if documents is None else documents
-        rendered = [deployment("demo-api", api_env)]
-        return check.check_api_origins(documents, values, rendered, product, "testing")
+        api = deployment("demo-api", api_env)
+        api["spec"]["template"]["spec"]["volumes"] = list(volumes)
+        return check.check_api_origins(documents, values, [api], product, "testing")
 
     def test_an_oidc_web_product_trusts_its_web_origin_for_browser_sessions(self) -> None:
         self.assertEqual(self.run_check(manifest(), SESSION_ENV), [])
@@ -341,7 +355,7 @@ class CheckApiOriginsTest(unittest.TestCase):
         errors = self.run_check(manifest(), SESSION_ENV, documents=[])
         self.assertEqual(len(errors), 1)
         self.assertIn("browser session keys come from", errors[0])
-        errors = self.run_check(manifest(), SESSION_ENV[:-1])
+        errors = self.run_check(manifest(), SESSION_ENV, volumes=())
         self.assertEqual(len(errors), 1)
         self.assertIn("browser session keys come from None", errors[0])
 

@@ -4,7 +4,7 @@ mod manifest_source;
 mod render;
 mod template_files;
 
-pub use gitops::generate_gitops;
+pub use gitops::{generate_gitops, generate_scaffolds};
 pub(crate) use template_files::{render_template_owned, render_template_owned_at};
 
 use std::{

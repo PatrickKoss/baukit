@@ -9,6 +9,7 @@ use super::catalog::Catalog;
 const ISO27001: &str = include_str!("../../../compliance/frameworks/iso27001-2022.toml");
 const SOC2: &str = include_str!("../../../compliance/frameworks/soc2-tsc-2017.toml");
 const ASVS: &str = include_str!("../../../compliance/frameworks/asvs-5.0.0.toml");
+const TISAX: &str = include_str!("../../../compliance/frameworks/tisax-isa6.toml");
 
 pub const ISO27001_KEY: &str = "iso27001";
 pub const SOC2_KEY: &str = "soc2";
@@ -56,6 +57,23 @@ pub struct AsvsSection {
     pub name: String,
     pub level1: Vec<String>,
     pub level2: Vec<String>,
+}
+
+/// VDA ISA chapters, each with the ISO 27001 Annex A controls the workbook refers to.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tisax {
+    pub source: String,
+    #[serde(rename = "chapter")]
+    pub chapters: Vec<TisaxChapter>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TisaxChapter {
+    pub id: String,
+    pub name: String,
+    pub iso27001: Vec<String>,
 }
 
 impl ClauseList {
@@ -107,6 +125,15 @@ pub fn asvs() -> Result<Asvs> {
     toml::from_str(ASVS).context("embedded ASVS requirement list")
 }
 
+/// The VDA ISA (TISAX) chapters mapped to ISO 27001.
+///
+/// # Errors
+///
+/// Returns an error if the embedded list does not parse.
+pub fn tisax() -> Result<Tisax> {
+    toml::from_str(TISAX).context("embedded TISAX chapter list")
+}
+
 /// Catalog mappings that cite an ISO 27001, SOC 2 or ASVS level 1 or 2 clause the lists lack.
 ///
 /// # Errors
@@ -154,6 +181,26 @@ mod tests {
         assert_eq!(count(&soc2()?), 61);
         let asvs = asvs()?;
         assert_eq!(asvs.chapters.len(), 17);
+        let ids: Vec<_> = tisax()?
+            .chapters
+            .into_iter()
+            .map(|chapter| chapter.id)
+            .collect();
+        assert_eq!(ids, ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+        Ok(())
+    }
+
+    #[test]
+    fn tisax_chapters_cite_only_listed_iso_clauses() -> Result<()> {
+        let iso = iso27001()?;
+        let tisax = tisax()?;
+        let unlisted: Vec<_> = tisax
+            .chapters
+            .iter()
+            .flat_map(|chapter| &chapter.iso27001)
+            .filter(|clause| !iso.contains(clause))
+            .collect();
+        assert_eq!(unlisted, Vec::<&String>::new());
         Ok(())
     }
 

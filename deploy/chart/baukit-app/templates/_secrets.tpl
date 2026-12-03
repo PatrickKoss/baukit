@@ -1,0 +1,90 @@
+{{/* "true" when the processes read their secrets from mounted files instead of env. */}}
+{{- define "baukit-app.secretFiles" -}}
+{{- if eq .Values.config.secretDelivery "files" }}true{{ end -}}
+{{- end }}
+
+{{- define "baukit-app.secretsDir" -}}
+/etc/baukit/secrets
+{{- end }}
+
+{{/* Secret keys the chart maps to configuration keys: (dict "root" $ "process" <name>). */}}
+{{- define "baukit-app.secretEntries" -}}
+{{- $values := .root.Values -}}
+{{- $entries := list -}}
+{{- $direct := $values.backing.postgres.shared.directUrlSecretRef -}}
+{{- if eq (include "baukit-app.postgresMode" .root) "dedicated" -}}
+{{- $cluster := include "baukit-app.postgresClusterName" .root -}}
+{{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" (printf "%s-app" $cluster) "key" "uri") -}}
+{{- else if include "baukit-app.postgresDirect" . -}}
+{{- $entries = append $entries (dict "name" "DATABASE__URL" "secret" $direct.name "key" $direct.key) -}}
+{{- end -}}
+{{- if and (eq .process "api") $values.browserSession.enabled -}}
+{{- $ref := $values.browserSession.credentialKeysSecretRef -}}
+{{- $secret := required "browserSession.credentialKeysSecretRef.name is required" $ref.name -}}
+{{- $key := required "browserSession.credentialKeysSecretRef.key is required" $ref.key -}}
+{{- $entries = append $entries (dict "name" "AUTH__BROWSER_SESSION__CREDENTIAL_KEYS" "secret" $secret "key" $key) -}}
+{{- end -}}
+{{- $receiver := $values.platform.receiverSecretRef -}}
+{{- if and $receiver.name (or (eq .process "api") (include "baukit-app.secretFiles" .root)) -}}
+{{- $key := required "platform.receiverSecretRef.key is required" $receiver.key -}}
+{{- $entries = append $entries (dict "name" "PLATFORM__RECEIVER_SECRET" "secret" $receiver.name "key" $key) -}}
+{{- with $receiver.previousKey -}}
+{{- $entries = append $entries (dict "name" "PLATFORM__PREVIOUS_RECEIVER_SECRET" "secret" $receiver.name "key" .) -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $entries -}}
+{{- end }}
+
+{{/* envFrom references to existing Secrets; never secret values. */}}
+{{- define "baukit-app.envFrom" -}}
+{{- if and .Values.config.existingSecretRefs (not (include "baukit-app.secretFiles" .)) -}}
+envFrom:
+{{- range .Values.config.existingSecretRefs }}
+  - secretRef:
+      name: {{ required "config.existingSecretRefs[].name is required" .name }}
+      {{- if hasKey . "optional" }}
+      optional: {{ .optional }}
+      {{- end }}
+{{- end }}
+{{- end -}}
+{{- end }}
+
+{{/* Projected sources of the secrets volume; a later source wins a shared file name, so mapped keys come last. */}}
+{{- define "baukit-app.secretSources" -}}
+{{- if include "baukit-app.secretFiles" .root -}}
+{{- $prefix := include "baukit-app.envPrefix" .root -}}
+{{- range .root.Values.config.existingSecretRefs }}
+- secret:
+    name: {{ required "config.existingSecretRefs[].name is required" .name | quote }}
+    {{- if hasKey . "optional" }}
+    optional: {{ .optional }}
+    {{- end }}
+{{- end }}
+{{- range include "baukit-app.secretEntries" . | fromYamlArray }}
+- secret:
+    name: {{ .secret | quote }}
+    items:
+      - key: {{ .key | quote }}
+        path: {{ printf "%s__%s" $prefix .name }}
+{{- end }}
+{{- end -}}
+{{- end }}
+
+{{- define "baukit-app.secretVolumeMount" -}}
+{{- if include "baukit-app.secretSources" . -}}
+- name: baukit-secrets
+  mountPath: {{ include "baukit-app.secretsDir" .root }}
+  readOnly: true
+{{- end -}}
+{{- end }}
+
+{{/* World-readable inside the pod: the files belong to root and the container runs as another user. */}}
+{{- define "baukit-app.secretVolume" -}}
+{{- with include "baukit-app.secretSources" . -}}
+- name: baukit-secrets
+  projected:
+    defaultMode: 0444
+    sources:
+      {{- . | trim | nindent 6 }}
+{{- end -}}
+{{- end }}

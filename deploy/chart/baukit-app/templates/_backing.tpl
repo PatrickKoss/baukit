@@ -53,20 +53,6 @@
 {{- define "baukit-app.backingEnv" -}}
 {{- $root := .root -}}
 {{- $prefix := include "baukit-app.envPrefix" $root -}}
-{{- $direct := $root.Values.backing.postgres.shared.directUrlSecretRef }}
-{{- if eq (include "baukit-app.postgresMode" $root) "dedicated" }}
-- name: {{ printf "%s__DATABASE__URL" $prefix }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ printf "%s-app" (include "baukit-app.postgresClusterName" $root) }}
-      key: uri
-{{- else if include "baukit-app.postgresDirect" . }}
-- name: {{ printf "%s__DATABASE__URL" $prefix }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ $direct.name }}
-      key: {{ $direct.key }}
-{{- end }}
 {{- if and (include "baukit-app.redisClient" .) (eq (include "baukit-app.redisMode" $root) "dedicated") }}
 - name: {{ printf "%s__RATE_LIMIT__REDIS_URL" $prefix }}
   value: {{ include "baukit-app.redisUrl" $root | quote }}

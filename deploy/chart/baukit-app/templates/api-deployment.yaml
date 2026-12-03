@@ -62,9 +62,8 @@ spec:
             {{- with .Values.api.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with .Values.config.existingSecretRefs }}
-          envFrom:
-            {{- include "baukit-app.envFrom" $ | nindent 12 }}
+          {{- with include "baukit-app.envFrom" . }}
+          {{- . | nindent 10 }}
           {{- end }}
           {{- if .Values.api.startupProbe.enabled }}
           startupProbe:
@@ -104,11 +103,17 @@ spec:
           volumeMounts:
             {{- include "baukit-app.assertNoTmpOverride" (dict "process" "api" "volumes" .Values.api.volumes "volumeMounts" .Values.api.volumeMounts) }}
             {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}
+            {{- with include "baukit-app.secretVolumeMount" (dict "root" . "process" "api") }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with .Values.api.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
         {{- include "baukit-app.tmpVolume" . | nindent 8 }}
+        {{- with include "baukit-app.secretVolume" (dict "root" . "process" "api") }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with .Values.api.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

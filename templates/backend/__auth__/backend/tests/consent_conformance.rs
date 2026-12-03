@@ -19,8 +19,10 @@ use tower::ServiceExt as _;
 use ports::InMemoryPorts;
 use ports::test_consent;
 
+use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_api::EXPORT_CATEGORIES;
+use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
@@ -293,5 +295,101 @@ async fn export_returns_only_the_callers_data_in_the_documented_format()
 
     let anonymous = send(&app, Method::GET, "/me/export", None, false, None).await?;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+/// [`InMemoryPorts`] with the audit chain in the fixture's PostgreSQL.
+enum AuditedPorts {}
+
+impl ApiPorts for AuditedPorts {
+    type Items = InMemoryItemRepository;
+    type Users = InMemoryUserRepository;
+    type IdentityDeleter = <InMemoryPorts as ApiPorts>::IdentityDeleter;
+    type ProductErasure = <InMemoryPorts as ApiPorts>::ProductErasure;
+    type AuditEvents = baukit_audit::PostgresAuditEvents;
+    type Consent = <InMemoryPorts as ApiPorts>::Consent;
+}
+
+async fn audited_app(
+    issuer: &MockOidcServer,
+) -> Result<(Router, erasure::ErasureFixture, sqlx::PgPool), Box<dyn Error>> {
+    let fixture = erasure::erasure_fixture().await?;
+    let pool = fixture.erasure.service.store().pool().clone();
+    let audit = baukit_audit::PostgresAuditEvents::new(
+        pool.clone(),
+        baukit_audit::TenantId::new("export-audit")?,
+    );
+    let verifier = OidcVerifier::discover(
+        OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
+    )
+    .await?;
+    let app = router(
+        ApiState::<AuditedPorts> {
+            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+            auth: AuthState::new(verifier.into()),
+            erasure: ErasureApi {
+                service: fixture.erasure.service.clone().with_audit_events(audit),
+                product: Arc::clone(&fixture.erasure.product),
+            },
+            consent: test_consent()?,
+        },
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?;
+    Ok((app, fixture, pool))
+}
+
+/// The `data_exported` entries `account` is both the subject and the actor of.
+async fn exported_entries(pool: &sqlx::PgPool, account: &str) -> Result<i64, Box<dyn Error>> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM baukit_audit_entries e \
+         JOIN baukit_audit_subjects s ON s.tenant_id = e.tenant_id AND s.subject = e.subject \
+         WHERE e.tenant_id = 'export-audit' AND e.event_type = 'data_exported' AND s.external_id = $1 \
+         AND e.payload -> 'actor' ->> 'subject' = s.subject::text",
+    )
+    .bind(account)
+    .fetch_one(pool)
+    .await?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn export_writes_one_data_exported_entry_for_the_caller_only() -> Result<(), Box<dyn Error>> {
+    let issuer = MockOidcServer::start().await?;
+    let (app, _fixture, pool) = audited_app(&issuer).await?;
+    let alice = issuer.issue_session("audit-alice", AUDIENCE, TOKEN_LIFETIME)?;
+    let bob = issuer.issue_session("audit-bob", AUDIENCE, TOKEN_LIFETIME)?;
+
+    let export = send(
+        &app,
+        Method::GET,
+        "/me/export",
+        Some(alice.access_token()),
+        false,
+        None,
+    )
+    .await?;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    assert_eq!(exported_entries(&pool, "audit-alice").await?, 1);
+    assert_eq!(exported_entries(&pool, "audit-bob").await?, 0);
+
+    let export = send(
+        &app,
+        Method::GET,
+        "/me/export",
+        Some(bob.access_token()),
+        false,
+        None,
+    )
+    .await?;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    assert!(
+        !export.body.to_string().contains("audit-alice"),
+        "{}",
+        export.body
+    );
+    assert_eq!(exported_entries(&pool, "audit-bob").await?, 1);
+    assert_eq!(exported_entries(&pool, "audit-alice").await?, 1);
     Ok(())
 }

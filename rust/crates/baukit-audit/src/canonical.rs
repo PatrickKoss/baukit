@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
 
 use crate::{
     AuditError, AuditEvent, DataClass, SubjectRef, TenantId,
@@ -157,6 +158,23 @@ fn some(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
+fn id(value: Uuid) -> Option<String> {
+    Some(value.hyphenated().to_string())
+}
+
+fn actor_subject_id(
+    by: Actor,
+    who: SubjectRef,
+    id_name: &'static str,
+    value: Uuid,
+) -> Vec<(&'static str, Option<String>)> {
+    vec![
+        ("actor", actor(by)),
+        ("subject", subject(who)),
+        (id_name, id(value)),
+    ]
+}
+
 fn payload_fields(event: &AuditEvent) -> Vec<(&'static str, Option<String>)> {
     match event {
         AuditEvent::Login {
@@ -188,11 +206,7 @@ fn payload_fields(event: &AuditEvent) -> Vec<(&'static str, Option<String>)> {
             actor: by,
             subject: who,
             token_id,
-        } => vec![
-            ("actor", actor(*by)),
-            ("subject", subject(*who)),
-            ("token_id", Some(token_id.hyphenated().to_string())),
-        ],
+        } => actor_subject_id(*by, *who, "token_id", *token_id),
         AuditEvent::DataExported {
             actor: by,
             subject: who,
@@ -202,11 +216,7 @@ fn payload_fields(event: &AuditEvent) -> Vec<(&'static str, Option<String>)> {
             actor: by,
             subject: who,
             request_id,
-        } => vec![
-            ("actor", actor(*by)),
-            ("subject", subject(*who)),
-            ("request_id", Some(request_id.hyphenated().to_string())),
-        ],
+        } => actor_subject_id(*by, *who, "request_id", *request_id),
         AuditEvent::AdminAction {
             actor: by,
             action,
@@ -232,6 +242,17 @@ fn payload_fields(event: &AuditEvent) -> Vec<(&'static str, Option<String>)> {
             ("purpose", some(purpose.as_str())),
             ("policy_version", some(policy_version.as_str())),
             ("change", some(consent(*what))),
+        ],
+        AuditEvent::ConfidentialRead {
+            actor: by,
+            table,
+            record_id,
+            purpose,
+        } => vec![
+            ("actor", actor(*by)),
+            ("table", some(table.as_str())),
+            ("record_id", id(*record_id)),
+            ("purpose", some(purpose.as_str())),
         ],
     }
 }

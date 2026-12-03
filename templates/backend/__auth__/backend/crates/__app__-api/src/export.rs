@@ -1,16 +1,18 @@
 use std::time::Duration;
 
 use axum::{Json, extract::State};
+use baukit_audit::{AuditAction, AuditEvents as _};
 use baukit_auth::Principal;
 use baukit_data_subject::{
     PortableCategory, PortableExport, PortableExportError, consent::ConsentRecordDto,
 };
 use baukit_http::{ApiError, ErrorEnvelope};
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::{ApiPorts, ApiState, CurrentUserDto, ItemDto, map_service_error};
 
-const CONSENT_RETRY_AFTER: Duration = Duration::from_secs(5);
+const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// Every category this product exports. Add a category here and point the table's `export`
 /// entry in `data-inventory.toml` at `GET /me/export`.
@@ -45,7 +47,7 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
         .consent
         .history(principal.subject())
         .await
-        .map_err(|_| ApiError::unavailable(CONSENT_RETRY_AFTER))?;
+        .map_err(|_| ApiError::unavailable(RETRY_AFTER))?;
     let [profile, item, consent] = EXPORT_CATEGORIES;
     let document = vec![
         PortableCategory::from_records(
@@ -62,6 +64,17 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
     .collect::<Result<Vec<_>, _>>()
     .and_then(|categories| PortableExport::new(exported_at, categories))
     .map_err(export_error)?;
+    let exported = AuditAction::OwnDataExported {
+        account: principal.subject(),
+        request_id: Uuid::new_v4(),
+    };
+    state
+        .erasure
+        .service
+        .audit_events()
+        .record(exported, exported_at)
+        .await
+        .map_err(|_| ApiError::unavailable(RETRY_AFTER))?;
     Ok(Json(document))
 }
 
