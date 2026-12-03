@@ -17,6 +17,7 @@ const TEST_MARGIN_MS = 30_000;
 const PACE_MS = 100;
 const CREATED = 201;
 const CONFLICT = 409;
+const TOO_MANY_REQUESTS = 429;
 /**
  * The state the erasure ends in. A stack whose IdP never confirms the deletion, such as one whose
  * admin URL answers a bare 404, sets `E2E_ERASURE_STATE=failed`.
@@ -41,7 +42,7 @@ interface PullPage {
 interface Device {
   readonly id: string;
   readonly items: Map<string, string>;
-  cursor?: { readonly revision: number; readonly id: string; readonly horizon?: number };
+  cursor?: { readonly revision: number; readonly id: string; readonly horizon?: number } | undefined;
 }
 
 function isChange(value: unknown): value is Change {
@@ -55,8 +56,11 @@ function isChange(value: unknown): value is Change {
 
 /** The error code of an API error envelope, `undefined` for any other body. */
 function resyncCode(body: unknown): string | undefined {
-  if (!isRecord(body) || !isRecord(body.error)) return undefined;
-  return isString(body.error.code) ? body.error.code : undefined;
+  if (!isRecord(body)) return undefined;
+  const error = body['error'];
+  if (!isRecord(error)) return undefined;
+  const code = error['code'];
+  return isString(code) ? code : undefined;
 }
 
 function isPullPage(value: unknown): value is PullPage {
@@ -137,10 +141,14 @@ async function untilRefused(page: Page, name: string, step: () => Promise<boolea
   throw new Error(`${name} was still served ${String(REFUSAL_DEADLINE_MS)} ms after the erase started`);
 }
 
-/** Creates an item: `true` when the API stored it, `false` once it refuses the account. */
+/**
+ * Creates an item: `true` when the API stored or throttled it, `false` once it refuses the account.
+ * An erase that admits writes while it runs lets the loop reach the item-write limit.
+ */
 async function tryCreate(request: APIRequestContext, token: string, name: string): Promise<boolean> {
   const response = await request.post(`${apiUrl}/items`, { headers: bearer(token), data: { name } });
   if (response.status() === UNAUTHORIZED) return false;
+  if (response.status() === TOO_MANY_REQUESTS) return true;
   expect(response.status()).toBe(CREATED);
   return true;
 }
