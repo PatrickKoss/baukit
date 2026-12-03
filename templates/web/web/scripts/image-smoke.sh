@@ -190,6 +190,38 @@ printf 'image smoke: %s inline script hash(es) checked; served %s\n' \
     "$(printf '%s' "$inline_hashes" | grep -c sha256 || true)" \
     "$(header "$work/headers" content-security-policy)"
 
+[ "$(header "$work/index.headers" reporting-endpoints)" = 'baukit-csp="/csp-reports"' ] ||
+    fail "/ does not name the CSP report endpoint"
+
+report() {
+    curl -sS -o /dev/null -w '%{http_code}' -H "Content-Type: $1" --data-binary "$2" "$base/csp-reports"
+}
+
+blocked=https://skimmer.smoke.example.test/x.js
+[ "$(report application/csp-report "{\"csp-report\":{\"blocked-uri\":\"$blocked\"}}")" = 204 ] ||
+    fail "/csp-reports refuses application/csp-report"
+[ "$(report application/reports+json "[{\"body\":{\"blockedURL\":\"$blocked\"}}]")" = 204 ] ||
+    fail "/csp-reports refuses application/reports+json"
+[ "$(report text/plain not-a-report)" = 415 ] || fail "/csp-reports accepts text/plain"
+[ "$(fetch /csp-reports)" = 403 ] || fail "/csp-reports answers GET"
+head -c 70000 /dev/zero | tr '\0' a >"$work/large"
+[ "$(report application/csp-report "@$work/large")" = 413 ] || fail "/csp-reports accepts 70 kB"
+limited=0
+for _ in $(seq 60); do
+    [ "$(report application/csp-report '{}')" != 429 ] || limited=$((limited + 1))
+done
+[ "$limited" -gt 0 ] || fail "/csp-reports does not rate limit 60 reports in a row"
+docker logs "$container" >"$work/log" 2>&1
+python3 - "$work/log" "$blocked" <<'PY' || fail "the container log lacks the violation reports as JSON lines"
+import json
+import sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+reports = [json.loads(line) for line in lines if '"csp_violation_report"' in line]
+assert sum(sys.argv[2] in report["report"] for report in reports) == 2, reports
+assert not any("not-a-report" in report["report"] for report in reports), reports
+PY
+
 refused "BAUKIT_WEB_API_URL unset" API_URL
 refused "BAUKIT_WEB_API_URL='https://x;y'" API_URL --env 'BAUKIT_WEB_API_URL=https://x;y'
 printf 'image smoke: passed\n'

@@ -51,6 +51,8 @@ the check verifies that no copied artifact is present.
 
 `vite build` writes `dist/csp-template.txt` with `@baukit/csp` from `csp/origins.ts`. It holds a `'sha256-...'` source for every inline script and an `@NAME@` slot for every runtime origin, such as `@API_URL@`. `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`. CSS ships as files, so `style-src` is `'self'`. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
+The build pins every script with `integrity` and fails when `csp/script-inventory.json` does not list a script with its purpose. Run `pnpm run scripts:inventory` to add new scripts and refresh the hashes, fill in each empty purpose, and commit the file. Browsers post policy violations to `/csp-reports`, and nginx logs each one as a JSON line. Set `PAYMENT_PROVIDER` in `csp/origins.ts` when the app embeds payment fields.
+
 The image fills the slots at start from the same `BAUKIT_WEB_*` values it writes to `/runtime-config.json`. A URL fills its slot with its origin, an unset value drops out, and a directive left empty becomes `'none'`. `vite preview` fills the template the same way and sends it with COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in. Only `vite` dev sends the relaxed variant with inline styles and the HMR socket.
 
 ## Image

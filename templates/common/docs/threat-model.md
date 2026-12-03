@@ -26,7 +26,7 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 | API to PostgreSQL | `backend/crates/{{ context.app_name }}-postgres` | database role from configuration |
 {% endif %}{% if context.backend and context.auth_enabled %}| IdP to API | discovery and JWKS fetch | issuer URL |
 | browser to session backend-for-frontend | `/auth/session` routes | sealed session cookie |
-{% endif %}{% if context.web %}| browser to web app | static bundle and its Content Security Policy | none |
+{% endif %}{% if context.web %}| browser to web app | static bundle and its Content Security Policy, `POST /csp-reports` (violation reports, no credentials) in `web/nginx/default.conf` | none |
 {% endif %}{% if context.mobile %}| device to native app | deep links and the local store | device owner |
 {% endif %}{% if context.mcp %}| MCP client to MCP endpoint | `/mcp` and `/.well-known/oauth-protected-resource/mcp` | bearer token for the MCP resource audience |
 {% endif %}{% if context.worker %}| API to worker queue | `job_outbox` rows consumed by the worker | database role |
@@ -56,6 +56,9 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 | A-09 | client to API | I | `GET /me/export` returns another account's data | the export reads the profile, items and consents of the verified principal only, through owner-scoped queries | `backend/tests/consent_conformance.rs::export_returns_only_the_callers_data_in_the_documented_format` | covered |
 {% endif %}{% if context.web %}| W-01 | browser to web app | T | Injected inline script runs | Content Security Policy hashes every inline script, the build check fails otherwise | `web/csp/check-build.test.ts` | covered |
 | W-02 | browser to web app | I | Token written to `localStorage`, `sessionStorage` or IndexedDB | `ts-token-web-storage` ast-grep rule{% if context.backend and context.auth_enabled %}; the web client keeps the refresh token behind the session backend-for-frontend{% endif %} | `baukit check patterns` | covered |
+| W-05 | browser to web app | T | A changed or added script skims the page | `integrity` on every script tag and an import map for `import()`; the build fails for a script `web/csp/script-inventory.json` does not list | `web/csp/script-inventory.test.ts` | covered |
+| W-06 | browser to web app | D, T | Anonymous callers flood `/csp-reports` or forge log lines | rate limit, 64 KiB body cap, content type allowlist, JSON-escaped log line | `web/scripts/image-smoke.sh` | covered |
+| W-07 | browser to web app | I | A violation report logs the page URL with its query string | none; keep secrets and personal data out of URLs | TODO(owner) | open |
 {% endif %}{% if context.web and context.auth_enabled %}| W-03 | browser to web app | I | A second user on the same browser sees the first user's cached data | cache closes and resets before another subject becomes ready | `web/src/persistence-lifecycle.test.ts` | covered |
 {% endif %}{% if context.web and context.auth_oidc %}| W-04 | IdP to API | S | Authorization code intercepted | authorization code flow with S256 PKCE | `web/src/auth.test.ts` | covered |
 {% endif %}{% if context.mobile %}| M-01 | device to native app | I | Local data read by the next user of the device | TODO(owner) | TODO(owner) | open |

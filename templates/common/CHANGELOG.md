@@ -1,7 +1,9 @@
 # Changelog
 
 ## [Unreleased]
-{% if context.backend and context.auth_enabled %}
+{% if context.web %}
+- The web build pins every script with `integrity`, fails for a script `web/csp/script-inventory.json` does not list, and can apply a strict payment page policy. The web image logs CSP violation reports from `/csp-reports`. `baukit upgrade` brings the nginx route. For the rest, copy `web/csp/` and the `scripts:inventory` script in `web/package.json` from a fresh render, keep your origins in `web/csp/origins.ts`, pass `payment: PAYMENT_PROVIDER` in `web/vite.config.ts`, run `pnpm run scripts:inventory` and fill in each empty purpose.
+{% endif %}{% if context.backend and context.auth_enabled %}
 - `GET /me/export` returns the caller's profile, items and consent history in the baukit data subject export format version 1. Copy `backend/crates/<app>-api/src/export.rs`, add `mod export;` and the route next to `GET /me` in the API crate, and add `export::export_current_user` to the OpenAPI paths. `data-inventory.toml` points `items`, `user_identities` and `consent_records` at the new route. Add your own personal tables to the export as described in the baukit data portability guide.
 {% endif %}
 ## [0.37.0] - 2026-12-03

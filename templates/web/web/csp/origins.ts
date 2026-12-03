@@ -1,7 +1,8 @@
 import { policySlot, type PolicyOrigins } from '@baukit/csp';
 
 {% if context.auth_enabled %}import { PRODUCT_NAME } from '../src/product.ts';
-{% endif %}import type { RuntimeEnv } from './runtime-values.ts';
+{% endif %}import type { PaymentProvider } from './vite-plugin.ts';
+import type { RuntimeEnv } from './runtime-values.ts';
 
 {% if context.auth_enabled %}const LOCAL_ISSUER = `http://localhost:{{ context.keycloak_host_port }}/realms/${PRODUCT_NAME}`;
 
@@ -34,3 +35,9 @@ export const RUNTIME_DEFAULTS: RuntimeEnv = {
 {% if context.auth_oidc %}  OIDC_ISSUER: LOCAL_ISSUER,
 {% elif context.auth_enabled %}  LOCAL_OIDC_ISSUER: LOCAL_ISSUER,
 {% endif %}};
+
+/**
+ * Set this when the app embeds a payment provider's hosted fields, for example
+ * `{ providerFrames: ['https://fields.provider.example'] }`. See the baukit compliance guide.
+ */
+export const PAYMENT_PROVIDER: PaymentProvider | undefined = undefined;
