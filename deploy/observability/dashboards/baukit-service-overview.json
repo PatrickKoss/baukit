@@ -1021,6 +1021,44 @@
       ],
       "title": "Service logs",
       "type": "logs"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "${DS_LOKI}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 74
+      },
+      "id": 20,
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "prettifyLogMessage": false,
+        "showCommonLabels": false,
+        "showLabels": false,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "editorMode": "code",
+          "expr": "{service=~\"(${product:regex})-web\", environment=~\"$environment\"} |= \"csp_violation_report\" | json",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "CSP violation reports",
+      "type": "logs",
+      "description": "Reports browsers send to /csp-reports on the web component, logged by its nginx. Web pods export no metrics, so this panel selects them by product instead of by service."
     }
   ],
   "refresh": "30s",
