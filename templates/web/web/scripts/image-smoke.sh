@@ -54,7 +54,8 @@ start_env() {
     printf 'BAUKIT_WEB_POSTHOG_HOST=%s\n' "$posthog_host"
     while read -r name kind required _; do
         case $name in '' | '#'*) continue ;; esac
-        [ "$required" = required ] && [ "$name" != "$without" ] || continue
+        case $required in required | required-unless:*) ;; *) continue ;; esac
+        [ "$name" != "$without" ] || continue
         eval "value=\${BAUKIT_WEB_$name-}"
         if [ -z "$value" ]; then
             case $name:$kind in

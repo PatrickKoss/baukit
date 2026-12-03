@@ -66,6 +66,7 @@ The image is the same in every environment. nginx serves `dist/` as uid 101 on p
 | Variable | Required | JSON key |
 | --- | --- | --- |
 | `BAUKIT_WEB_API_URL` | yes | `apiUrl` |
+| `BAUKIT_WEB_ENVIRONMENT` | no, the chart sets it to `deploymentEnvironment` | `environment` |
 | `BAUKIT_WEB_POSTHOG_HOST` | no | `posthogHost` |
 | `BAUKIT_WEB_MEDIA_ORIGIN` | no | `mediaOrigin` |
 | `BAUKIT_WEB_SUITE_HUB_API_URL` | no | `suiteHubApiUrl` |
@@ -75,10 +76,10 @@ The image is the same in every environment. nginx serves `dist/` as uid 101 on p
 | `BAUKIT_WEB_OIDC_RESOURCE` | no | `oidcResource` |
 | `BAUKIT_WEB_OIDC_SCOPES` | no | `oidcScopes` |
 | `BAUKIT_WEB_OIDC_OFFLINE_ACCESS` | no | `oidcOfflineAccess` |
-{% elif context.auth_clerk %}| `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` | yes, `pk_live_...` or `pk_test_...` | `clerkPublishableKey` |
-| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, non-production only | `localOidcIssuer` |
-{% elif context.auth_workos %}| `BAUKIT_WEB_WORKOS_CLIENT_ID` | yes | `workosClientId` |
-| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, non-production only | `localOidcIssuer` |
+{% elif context.auth_clerk %}| `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` | unless `BAUKIT_WEB_LOCAL_OIDC_ISSUER` is set, `pk_live_...` or `pk_test_...` | `clerkPublishableKey` |
+| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, refused unless the environment is `local` or `testing` | `localOidcIssuer` |
+{% elif context.auth_workos %}| `BAUKIT_WEB_WORKOS_CLIENT_ID` | unless `BAUKIT_WEB_LOCAL_OIDC_ISSUER` is set | `workosClientId` |
+| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, refused unless the environment is `local` or `testing` | `localOidcIssuer` |
 {% endif %}
 `/healthz` answers 200, `/runtime-config.json` is `no-store`, `/assets/*` is `public, max-age=31536000, immutable`, and every other path falls back to `index.html` with `no-cache`. Every response carries the CSP and the headers above. Custom routes and headers go in `nginx/product.d/*.conf`, which nginx includes inside the server block. Product runtime values go in `nginx/product.d/*.values`, in the `runtime-values.conf` format. The chart's `web` component sets the variables from `web.runtime`.
 

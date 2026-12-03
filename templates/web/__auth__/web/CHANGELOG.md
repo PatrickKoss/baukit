@@ -1,7 +1,9 @@
 # Changelog
 
 ## Unreleased
-
+{% if not context.auth_oidc %}
+- `src/auth.ts` picks the sign-in adapter from the runtime config instead of Vite's `--mode`, so the production bundle carries `src/sign-in/local.ts`. `vite preview` of a production build now signs in against the local realm. `check:bundle` accepts Keycloak code in that one module only.
+{% endif %}
 ## [0.37.0] - 2026-12-03
 
 ## [0.36.1] - 2026-12-02

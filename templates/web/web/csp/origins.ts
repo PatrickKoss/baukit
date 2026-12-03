@@ -9,13 +9,11 @@ import { policySlot, type PolicyOrigins } from '@baukit/csp';
  * The policy's runtime slots and the vendor origins that are the same in every environment. The
  * build writes them into `csp-template.txt` and the image fills the slots at start.
  */
-{% if context.auth_enabled and not context.auth_oidc %}export function policyOrigins(mode: string): PolicyOrigins {
-{% else %}export function policyOrigins(): PolicyOrigins {
-{% endif %}  return {
+export function policyOrigins(): PolicyOrigins {
+  return {
     api: policySlot('API_URL'),
 {% if context.auth_oidc %}    issuer: policySlot('OIDC_ISSUER'),
-{% elif context.auth_enabled %}    // Production builds drop the local Keycloak adapter, so its issuer stays out.
-    issuer: mode === 'production' ? undefined : policySlot('LOCAL_OIDC_ISSUER'),
+{% elif context.auth_enabled %}    issuer: policySlot('LOCAL_OIDC_ISSUER'),
 {% endif %}    analytics: policySlot('POSTHOG_HOST'),
     media: policySlot('MEDIA_ORIGIN'),
     suiteHub: policySlot('SUITE_HUB_API_URL'),
@@ -32,5 +30,6 @@ import { policySlot, type PolicyOrigins } from '@baukit/csp';
 export const RUNTIME_DEFAULTS: RuntimeEnv = {
   API_URL: 'http://localhost:{{ context.api_host_port }}',
 {% if context.auth_oidc %}  OIDC_ISSUER: LOCAL_ISSUER,
-{% elif context.auth_enabled %}  LOCAL_OIDC_ISSUER: LOCAL_ISSUER,
+{% elif context.auth_enabled %}  ENVIRONMENT: 'local',
+  LOCAL_OIDC_ISSUER: LOCAL_ISSUER,
 {% endif %}};

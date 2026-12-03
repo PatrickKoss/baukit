@@ -6,9 +6,10 @@ import { fileURLToPath } from "node:url";
 
 import { build } from "vite";
 
+const KEYCLOAK_MARKER = "Keycloak adapter";
 const LOCAL_SIGN_IN_MARKERS = [
   {
-    name: "Keycloak adapter",
+    name: KEYCLOAK_MARKER,
     pattern: /keycloak|local-oidc/iu,
     anywhere: true,
   },
@@ -23,9 +24,32 @@ const LOCAL_SIGN_IN_MARKERS = [
 const ENV_CANARY_KEY = "VITE_BUNDLE_CHECK_CANARY";
 const TEXT_ASSET = /\.(?:html|css|json|map)$/u;
 const SOURCE_MAP = /\.map$/u;
+// The one module that may name Keycloak. The runtime config turns it on.
+const LOCAL_ADAPTER = /(?:^|\/)src\/sign-in\/local\.ts$/u;
 
 export function isDependencyModule(id) {
   return id.replaceAll("\\", "/").includes("/node_modules/");
+}
+
+export function isLocalAdapter(id) {
+  return !isDependencyModule(id) && LOCAL_ADAPTER.test(id.replaceAll("\\", "/"));
+}
+
+function withoutLocalAdapterSource(text) {
+  let map;
+  try {
+    map = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const { sources, sourcesContent } = map;
+  if (!Array.isArray(sources) || !Array.isArray(sourcesContent)) return text;
+  return JSON.stringify({
+    ...map,
+    sourcesContent: sourcesContent.filter(
+      (_content, index) => !isLocalAdapter(String(sources[index])),
+    ),
+  });
 }
 
 export function findLocalSignInMarkers(
@@ -41,17 +65,21 @@ export function findLocalSignInMarkers(
   return markers;
 }
 
+function findModuleMarkers(id, module, envCanary) {
+  const markers = findLocalSignInMarkers(module.code ?? "", envCanary, {
+    dependency: isDependencyModule(id),
+  });
+  return isLocalAdapter(id)
+    ? markers.filter((marker) => marker !== KEYCLOAK_MARKER)
+    : markers;
+}
+
 export function findBundleFindings(bundle, envCanary) {
   const findings = [];
   for (const [fileName, output] of Object.entries(bundle)) {
     if (output.type === "chunk") {
       for (const [id, module] of Object.entries(output.modules)) {
-        const dependency = isDependencyModule(id);
-        for (const marker of findLocalSignInMarkers(
-          module.code ?? "",
-          envCanary,
-          { dependency },
-        )) {
+        for (const marker of findModuleMarkers(id, module, envCanary)) {
           findings.push(`${fileName}: ${id}: ${marker}`);
         }
       }
@@ -62,8 +90,10 @@ export function findBundleFindings(bundle, envCanary) {
       typeof output.source === "string"
         ? output.source
         : Buffer.from(output.source).toString("utf8");
-    for (const marker of findLocalSignInMarkers(text, envCanary, {
-      dependency: SOURCE_MAP.test(fileName),
+    const sourceMap = SOURCE_MAP.test(fileName);
+    const scanned = sourceMap ? withoutLocalAdapterSource(text) : text;
+    for (const marker of findLocalSignInMarkers(scanned, envCanary, {
+      dependency: sourceMap,
     })) {
       findings.push(`${fileName}: ${fileName}: ${marker}`);
     }
@@ -96,13 +126,13 @@ async function main() {
     });
     if (findings.length > 0) {
       console.error(
-        `production bundle carries local sign-in code:\n${findings.join("\n")}`,
+        `production bundle carries local development code:\n${findings.join("\n")}`,
       );
       process.exitCode = 1;
       return;
     }
     console.log(
-      "production bundle carries no Keycloak adapter, local realm URL, first-party loopback URL or inlined Vite env object",
+      "production bundle carries no Keycloak code outside src/sign-in/local.ts, local realm URL, first-party loopback URL or inlined Vite env object",
     );
   } finally {
     await rm(outDir, { recursive: true, force: true });

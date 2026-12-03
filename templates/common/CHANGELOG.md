@@ -1,7 +1,9 @@
 # Changelog
 
 ## [Unreleased]
-{% if context.backend and context.auth_enabled %}
+{% if context.web and context.auth_enabled and not context.auth_oidc %}
+- One {{ "Clerk" if context.auth_clerk else "WorkOS" }} web image can sign in on a lab or testing cluster without a {{ "Clerk" if context.auth_clerk else "WorkOS" }} account. Set `BAUKIT_WEB_LOCAL_OIDC_ISSUER` to a Keycloak realm, and the {{ "publishable key" if context.auth_clerk else "client ID" }} becomes optional. The image and the app both refuse it unless `BAUKIT_WEB_ENVIRONMENT` is `local` or `testing`; the chart sets that from `deploymentEnvironment`, so bump the chart in the same change. Copy `web/nginx/30-baukit-runtime.sh`, `web/nginx/runtime-values.conf`, `web/csp/`, `web/src/auth.ts`, `web/src/runtime-config.ts`, `web/scripts/check-production-bundle.mjs` and `web/scripts/image-smoke.sh` from a fresh render together.{% if context.backend %} The testing overlay in `deploy/gitops` now signs in on the lab realm. Existing overlays keep working; to switch one, follow "Sign-in and CORS" in `deploy/gitops/README.md`.{% endif %}
+{% endif %}{% if context.backend and context.auth_enabled %}
 - `GET /me/export` returns the caller's profile, items and consent history in the baukit data subject export format version 1. Copy `backend/crates/<app>-api/src/export.rs`, add `mod export;` and the route next to `GET /me` in the API crate, and add `export::export_current_user` to the OpenAPI paths. `data-inventory.toml` points `items`, `user_identities` and `consent_records` at the new route. Add your own personal tables to the export as described in the baukit data portability guide.
 {% endif %}
 ## [0.37.0] - 2026-12-03

@@ -37,10 +37,26 @@ describe('runtime value list', () => {
     ]);
   });
 
+  it('parses a value that another one replaces', () => {
+    const specs = parseRuntimeValueSpecs(
+      'LOCAL_URL url optional localUrl\nVENDOR_ID pattern:[a-z]+ required-unless:LOCAL_URL vendorId\n',
+    );
+
+    expect(specs[1]).toEqual({
+      name: 'VENDOR_ID',
+      kind: 'pattern:[a-z]+',
+      required: false,
+      requiredUnless: 'LOCAL_URL',
+      key: 'vendorId',
+    });
+  });
+
   it.each([
     ['api_url url required apiUrl', 'not upper snake case'],
     ['API_URL link required apiUrl', 'unknown kind link'],
-    ['API_URL url maybe apiUrl', 'must be required or optional'],
+    ['API_URL url maybe apiUrl', 'must be required, optional or required-unless:<NAME>'],
+    ['API_URL url required-unless: apiUrl', 'must be required, optional or required-unless:<NAME>'],
+    ['API_URL url required-unless:OTHER apiUrl', 'must list OTHER on an earlier line'],
     ['API_URL url required api-url', 'invalid JSON key'],
     ['API_URL url required apiUrl extra', 'extra columns'],
     ['API_URL url required apiUrl\nAPI_URL url optional apiUrl', 'listed twice'],
