@@ -1,4 +1,4 @@
-"""Build Deny copies of the Audit tenant policies for e2e tenant-policies, scoped to one namespace each."""
+"""Build Deny copies of the Audit tenant policies for e2e tenant-policies."""
 
 from __future__ import annotations
 
