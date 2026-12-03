@@ -31,6 +31,7 @@
       "@baukit/sync-client",
       "@baukit/telemetry-native",
       "@baukit/telemetry-web",
+      "@baukit/trace-validation",
       "@baukit/type-guards",
       "@baukit/ui-tokens"
     ]

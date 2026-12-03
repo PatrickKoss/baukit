@@ -60,3 +60,30 @@ is pushed again.
 ## Paired test
 
 C-02 (fast-check `fc.commands` with `fc.scheduler` over `ScopedPersistenceLifecycle` and `InMemoryStorePool`).
+
+## Trace validation
+
+C-02 writes `<BAUKIT_TRACE_DIR>/ClientAccountSwitch/c02_lifecycle-<run>.ndjson` through
+`@baukit/trace-validation`, one file per fast-check run, and the `model-traces` gate step checks every
+file against `ClientAccountSwitchTrace.tla` with `Design = "fixed"`. The test drives
+`ScopedPersistenceLifecycle` alone, so each line is one lifecycle operation that settled, in the order the
+lifecycle's queue ran them:
+
+| Event | Emission point (in the test) | Action | Checked |
+|---|---|---|---|
+| `Deliver` | `selectSubject`, `clear` or a `handleSessionExpired` that started a transition settled | `Deliver` | `active` is the subject of the partition the operation published, or `none` |
+| `Respond` | a `handleProfileErased(subject)` that started a transition settled | `Respond` | the request that drew the signal carried `subject`'s token and the server erased `subject` |
+| `EraseLocalDelete` | `eraseActivePartition` resolved `true` | `EraseLocalDelete` | `subject` is the partition this tab's erasure started on |
+
+Sign-ins, sign-outs, requests, server-side erasure and the start of this tab's erasure flow happen in
+other tabs or on the server, so the trace spec fires them silently, and only when the next line needs
+them. A `Deliver` that repeats the signed-out state the tab already shows, such as `clear()` with nobody
+signed in, is a stuttering step.
+
+The model's server refuses a subject it erased, so it can never sign in again. C-02 has no server and
+selects any subject, so the trace ends before the first command that names an erased subject again. The
+lines before it are a prefix of the run, and a prefix of a behavior is a behavior.
+
+What the check catches: a lifecycle that reopens a subject after `handleProfileErased(subject)` (the
+erased-profile block, `traces/erased_subject_reopens_rejected_at_3.ndjson`) and an erasure that deletes a
+partition other than the one it started on (`traces/erase_deletes_other_partition_rejected_at_2.ndjson`).
