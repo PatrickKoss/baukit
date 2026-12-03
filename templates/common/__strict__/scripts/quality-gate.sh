@@ -146,6 +146,7 @@ markdown-links fast - always -
 preflight fast - always -
 baukit-doctor fast - always -
 baukit-check fast - always -
+models fast - always -
 workflow-lint fast - always -
 secret-scan fast - always -
 osv fast - always -
@@ -233,7 +234,12 @@ step_baukit_check() {
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
   PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build data-inventory --root .
+    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build data-inventory compliance --root .
+}
+
+step_models() {
+  use_baukit_root
+  BAUKIT_TOOLS_DIR=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools} run_baukit_cli models check
 }
 
 step_workflow_lint() {

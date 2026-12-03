@@ -1,0 +1,11 @@
+# Controls this product adds to the Baukit catalog. Every Baukit control (BK-nn) is inherited,
+# so add rows only for what the product does itself. `baukit check compliance` resolves each
+# `enforced_by` entry, and `baukit compliance render` merges this file into the documents.
+# Use a product prefix, never BK-:
+#
+# [[control]]
+# id = "APP-01"
+# title = "Product backups"
+# statement = "The operator restores the product database from a nightly backup."
+# enforced_by = [{ file = "deploy/backup.yaml" }]
+# mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }

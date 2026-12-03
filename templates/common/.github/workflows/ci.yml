@@ -81,8 +81,8 @@ jobs:
         run: |
           BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
           echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"
-{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies and the data inventory with baukit check
-        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build data-inventory --root .
+{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory and the product controls with baukit check
+        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build data-inventory compliance --root .
 
 {% endif %}{% if context.quality_strict %}  strict-quality:
     name: Strict quality profile
