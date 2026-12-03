@@ -9,10 +9,30 @@ spec:
     composed platform blocks a kured reboot. The single-instance CNPG cluster runs with enablePDB
     false, and every other budget leaves a disruption allowed. Other suites kill or roll pods at the
     same time, which can hold a budget at zero for a few seconds, so the drain retries until
-    drain_window_seconds pass and then prints the budgets that still block.
+    drain_window_seconds pass and then prints the budgets that still block. A generated backend built
+    with the trace feature (trace-fixture.sh) runs on its own CNPG cluster with a workload that
+    creates, renames, deletes and pulls items, which queues jobs for the worker. The dry-run drain
+    runs while that traffic flows. A dry run evicts nothing, so the suite then sends the API and
+    worker pods through the Eviction API, as a real drain does, without cordoning the node the
+    other suites share. It fails unless the workload keeps finishing rounds
+    against the replacement pods and `baukit models trace --collect` accepts the JobLease and SyncPull traces. The traces land in the artifacts under
+    traces/.
   timeouts:
-    exec: 5m
+    exec: 20m
   steps:
+    - name: trace-fixture-up
+      try:
+        - script:
+            timeout: 15m
+            content: |
+              set -eu
+              ../../trace-fixture.sh database e2e-tenant e2e-drain
+              ../../trace-fixture.sh install e2e-tenant trace-drain e2e-drain
+              ../../trace-fixture.sh traffic e2e-tenant trace-drain 3
+      cleanup:
+        - script:
+            timeout: 8m
+            content: ../../trace-fixture.sh uninstall e2e-tenant trace-drain e2e-drain
     - name: drain-dry-run
       try:
         - script:
@@ -46,3 +66,19 @@ spec:
       catch:
         - script:
             content: kubectl get pdb -A -o wide
+    - name: trace-fixture-eviction
+      try:
+        - script:
+            timeout: 15m
+            content: |
+              set -eu
+              traces=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/traces/node-drain
+              ../../trace-fixture.sh evict e2e-tenant trace-drain
+              ../../trace-fixture.sh traffic e2e-tenant trace-drain 3
+              ../../trace-fixture.sh collect e2e-tenant trace-drain e2e-drain "$traces"
+      catch:
+        - script:
+            content: |
+              kubectl -n e2e-tenant get pods -l app.kubernetes.io/instance=trace-drain -o wide
+              kubectl -n e2e-tenant logs job/trace-drain-workload --tail=40
+              kubectl -n e2e-tenant logs deployment/trace-drain-worker --tail=40

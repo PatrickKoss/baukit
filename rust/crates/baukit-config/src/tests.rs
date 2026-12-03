@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 mod product_defaults;
+mod secret_files;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]

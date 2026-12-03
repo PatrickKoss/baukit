@@ -1,0 +1,112 @@
+---
+name: baukit-model
+description: Write a TLA+ model of a protocol a Baukit product adds, with its `_current.cfg`, trace spec, golden traces and emission points. Use when a flow spans transactions, processes or devices and retries, when `docs/threat-model.md` lists a protocol as a candidate, or when `baukit models check` or `baukit models trace` fails.
+---
+
+# Model a product protocol
+
+The output is `models/<Name>/` and a row in `models/README.md`, which also holds the file naming rules. Do not model job leases, sync pull, erasure or suite delivery. Baukit models those, and `baukit models trace --collect` checks a product's traces of them without any file in the product.
+
+The worked example is JobLease, the lease protocol of `baukit-jobs`. Read it in the Baukit checkout the product pins, under `models/JobLease/`.
+
+## 1. Pick the state and the actions
+
+Read the SQL and the handlers first. Keep a column only when some statement's `WHERE` or a property reads it. One action stands for one atomic step, so one transaction or one statement. Add an action for each thing the world does on its own: a timeout, a crash, a redelivery.
+
+JobLease keeps one `job_outbox` row (`status`, `attempts`, `lockedBy`, `leaseLive`, `cancelReq`) and, per runner slot, the attempt it runs. `Claim(s)` is the claim statement. `Expire` is time passing `locked_until`, which no code performs. Two slots share worker id `w1`, because that is where the bug hid.
+
+## 2. Write the property before the fix
+
+State what must never happen, over the variables. JobLease records every owned write in `writes`:
+
+```tla
+WriteByLatestAttempt == \A w \in writes : w.attempt = w.latest
+```
+
+## 3. Make the model find the bug
+
+Put a `Design` constant where today's code and the fixed design differ:
+
+```tla
+Owns(s) ==
+    /\ status = "running"
+    /\ lockedBy = WorkerOf[s]
+    /\ leaseLive
+    /\ Design = "fixed" => attempts = held[s]
+```
+
+`JobLease.cfg` sets `Design = "fixed"` and must pass. `JobLease_current.cfg` sets `Design = "current"` and must report a violation: slot s1 stalls past its lease, s2 reclaims the job under the same worker id, and s1 completes it. Keep `_current.cfg` after the code is fixed. It proves the model can see the bug. If the code never had a bug, remove one guard the protocol depends on and use that as `current`.
+
+Use small constants, so TLC finishes in seconds. Then run:
+
+```sh
+baukit models check JobLease
+```
+
+When the fixed config fails, read the counterexample step by step against the code. Either the code has that bug, or an action allows something the code cannot do. Fix whichever is wrong, and never drop the property.
+
+## 4. Write the trace spec
+
+A model only describes the code until a trace of the real code replays in it. `JobLeaseTrace.tla` extends the model, declares the keys each event may log, and maps each event to its action:
+
+```tla
+EXTENDS JobLease
+VARIABLE l
+
+TraceSchema ==
+    [Claim |-> [args |-> {"attempt", "worker"}, state |-> {"attempt", "status"}]]
+
+INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
+ASSUME TraceSchemaValid
+
+IsClaim ==
+    /\ IsEvent("Claim")
+    /\ \E s \in Slots :
+        /\ WorkerOf[s] = logline.args.worker
+        /\ Claim(s)
+        /\ attempts' = logline.args.attempt
+    /\ Logged(logline.state, "status", status')
+
+TraceNext == Silent(Expire) \/ IsClaim
+TraceInit == Init /\ TraceCursorInit
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
+```
+
+An action nothing logs, such as `Expire`, goes in `Silent`. Keep those few, because each one can explain away a bad trace. Copy the last three lines of `JobLeaseTrace.cfg` (`TraceProgress`, `TraceIncomplete`, `CHECK_DEADLOCK`) and the constants of the fixed config. `BaukitTrace.tla` is built into the CLI.
+
+The model covers one row, but a real trace mixes many. `JobLeaseTrace.project` holds `job`, so each job's lines are checked on their own. Split this way only when no statement couples two rows.
+
+## 5. Emit the events
+
+Add `baukit-trace` as an optional dependency of the product crate and a feature `trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation"]`, and add that feature to the `trace-validation` list of the `-bin` crate. A release build must not contain it, and `baukit check trace-build` enforces that.
+
+Emit from the row the statement returned (`RETURNING`), never from a second read:
+
+```rust
+#[cfg(feature = "trace-validation")]
+baukit_trace::trace_event!(sink, model: "Payment", node: "api", event: "Charge",
+    args: { order: order_id },
+    state: { status: "charged" });
+```
+
+`sink` is a `SelectedTraceSink::from_env(TraceRun::new("api", 0)?)`, which writes nothing unless `BAUKIT_TRACE_DIR` is set.
+
+When several processes write one protocol, enable the `postgres` feature and write the line in the transaction of the change with `baukit_trace::database`. A line then commits or rolls back with its row and takes its order from the shared sequence. `rust/crates/baukit-jobs/src/store/trace/enabled.rs` shows this.
+
+Log refused writes too. JobLease logs `Complete` with `owned: false` when the lease predicate matched no row.
+
+## 6. Keep golden traces
+
+Save one real trace that covers the normal path in `models/<Name>/traces/`, and one with a fault, named `*_rejected_at_<N>.ndjson` after the first line the model must refuse. `stale_attempt_completes_rejected_at_3.ndjson` is the JobLease bug as a trace. Without a rejected trace, a trace spec that accepts everything looks fine.
+
+```sh
+baukit models trace                       # golden traces
+baukit models trace --collect .traces     # traces of a run
+```
+
+## 7. Finish
+
+- `baukit models check` and `baukit models trace` pass. A strict product's `models` gate step runs both.
+- Revert the fix in the code, run the paired test with `BAUKIT_TRACE_DIR` set, and see the trace rejected. Then restore the fix.
+- `models/<Name>/README.md` maps each action to a function and each event to where the code emits it.
+- `models/README.md` has the row, and the protocol's row in `docs/threat-model.md` says `modelled`.

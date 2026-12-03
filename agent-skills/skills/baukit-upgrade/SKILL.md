@@ -26,6 +26,7 @@ Upgrade every Baukit component as one release train. Do not invent or call a `ba
 3. Update `baukit.toml` so `template_version` and `[dependencies.baukit].version` name the target train, with `source = "registry"`. A product still on `source = "git"` with `tag = "vX.Y.Z"` pins switches to registry pins in the same change; `doctor` reports any pin that differs from `[dependencies.baukit].version`.
    Read every `templates/common/CHANGELOG.md` entry after the current version and the target's section in `docs/platform/compatibility-matrix.md` first. Apply release-note migrations to template-owned files deliberately; preserve product-owned behavior and surface conflicts for review.
    Preserve `[quality]` thresholds, critical paths, the full-stack E2E opt-in, and every `openapi.consumers` entry. Add generated strict-profile scripts only when the product selects `profile = "strict"`.
+   `baukit generate scaffolds` adds `models/README.md` and `compliance/controls.toml` when the product lacks them.
 4. Refresh the managed agent-rules block at the end of `CLAUDE.md` from the target checkout. There is no `baukit upgrade` command for it; `check agent-docs --fix` rewrites the block and turns a copied `AGENTS.md` into the symlink to `CLAUDE.md`:
 
    ```sh

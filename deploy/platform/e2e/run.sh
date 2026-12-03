@@ -51,6 +51,9 @@ cluster_lock=${BAUKIT_E2E_CLUSTER_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/p
 artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/platform-e2e}
 state_parent=${BAUKIT_E2E_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/baukit-platform-e2e}
 flux_version=
+# Suites that run the trace-enabled generated backend (trace-fixture.sh).
+trace_suites=(postgres-failover node-drain)
+tla2tools_jar=${TLA2TOOLS_JAR:-${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2tools}
 
 usage() {
   cat >&2 <<EOF
@@ -118,10 +121,28 @@ require_tools() {
   for tool in docker flock git openssl python3 tar; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
   done
+  if needs_trace_fixture; then
+    for tool in cargo java rsync; do
+      command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+    done
+    [[ -f $tla2tools_jar ]] || missing+=("tla2tools (scripts/install-deploy-tools.sh --only tla2tools)")
+  fi
   if ((${#missing[@]})); then
     printf 'ERROR: missing required tools: %s\n' "${missing[*]}" >&2
     exit 2
   fi
+}
+
+# True when a selected suite deploys the trace fixture.
+needs_trace_fixture() {
+  local test_dir suite
+  for test_dir in "${test_dirs[@]}"; do
+    [[ $test_dir == "$e2e_dir/tests" ]] && return 0
+    for suite in "${trace_suites[@]}"; do
+      [[ ${test_dir%/} == */tests/$suite ]] && return 0
+    done
+  done
+  return 1
 }
 
 take_cluster_lock() {
@@ -534,12 +555,18 @@ main() {
   trap cleanup EXIT
   trap interrupted INT TERM
 
+  if needs_trace_fixture; then
+    printf 'Building the trace fixture images\n'
+    "$e2e_dir/trace-fixture.sh" build "$state_dir"
+    export TLA2TOOLS_JAR=$tla2tools_jar
+  fi
   started=$SECONDS
   create_cluster
   sample_stats &
   stats_pid=$!
   serve_snapshot
   import_echo_image
+  if needs_trace_fixture; then "$e2e_dir/trace-fixture.sh" import "$cluster_name"; fi
   check_pod_security_default
   install_flux
   apply_runtime_identity

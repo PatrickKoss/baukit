@@ -4,7 +4,7 @@ mod manifest_source;
 mod render;
 mod template_files;
 
-pub use gitops::generate_gitops;
+pub use gitops::{generate_gitops, generate_scaffolds};
 pub(crate) use template_files::{render_template_owned, render_template_owned_at};
 
 use std::{
@@ -27,7 +27,7 @@ use crate::{
         AuthContext, CiEnvEntry, DeclaredPorts, GitopsContext, RENDERED_SYMLINKS, TemplateContext,
         product_description, render_product,
     },
-    manifest::{AuthProvider, Manifest, QualityProfile},
+    manifest::{AuthProvider, Manifest, QualityProfile, ReleasedBy},
     openapi_client::{command_exists, run_checked},
     ports::{self, PortConfiguration},
     security_txt::{CivilDate, expires_value},
@@ -255,6 +255,7 @@ fn gitops_context(options: &NewOptions, manifest: Option<&Manifest>) -> Result<G
         ghcr_pull_secret: gitops.pull_registry().split('/').next() == Some(GHCR_HOST),
         pull_registry: gitops.pull_registry().to_owned(),
         realm: gitops.realm.unwrap_or_else(|| options.name.clone()),
+        external_release: gitops.released_by == ReleasedBy::External,
         domain: gitops.domain,
         registry: gitops.registry,
         lab_registry: gitops.lab_registry.unwrap_or_default(),

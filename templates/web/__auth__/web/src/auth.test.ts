@@ -149,7 +149,7 @@ describe('authClient in the browser', () => {
     });
   });
 
-{% else %}  it('signs in against the local realm outside production builds', async () => {
+{% else %}  it('signs in against the local realm when the runtime config names its issuer', async () => {
     const authClient = await loadAuthClient();
 
     expect(authClient.providerLabel).toBe('local Keycloak');
@@ -169,9 +169,8 @@ describe('authClient in the browser', () => {
     ]);
   });
 
-  it('uses the configured provider SDK once in production builds', async () => {
-    vi.stubEnv('MODE', 'production');
-    const auth = await loadAuthClient({ {{ "clerkPublishableKey" if context.auth_clerk else "workosClientId" }}: 'public-provider-id' });
+  it('uses the configured provider SDK once without a local issuer', async () => {
+    const auth = await loadAuthClient({ localOidcIssuer: undefined, {{ "clerkPublishableKey" if context.auth_clerk else "workosClientId" }}: 'public-provider-id' });
     auth.hasSession();
     auth.hasSession();
     expect(auth.providerLabel).toBe('{{ "Clerk" if context.auth_clerk else "WorkOS" }}');

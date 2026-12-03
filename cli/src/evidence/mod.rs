@@ -1,5 +1,6 @@
 //! `baukit evidence`: one signed archive of the audit evidence of a release.
 
+mod checkout;
 mod ports;
 mod tar;
 
@@ -139,7 +140,7 @@ struct BundleManifest<'a> {
 ///
 /// # Errors
 ///
-/// Fails on an invalid release name, a category that is missing and not allowed to be, a restore
+/// Fails on an invalid release name, a checkout whose HEAD is not the tagged commit, a category that is missing and not allowed to be, a restore
 /// drill record without a valid signature, or a download, signing or write failure.
 pub fn collect(
     request: &EvidenceRequest,
@@ -147,6 +148,7 @@ pub fn collect(
     signer: &impl Signer,
 ) -> Result<EvidenceReport> {
     validate_release(&request.release)?;
+    checkout::require_release(&request.root, &request.release)?;
     let work = tempfile::tempdir().context("creating the evidence work directory")?;
     let downloaded = work.path().join("assets");
     fs::create_dir_all(&downloaded)?;

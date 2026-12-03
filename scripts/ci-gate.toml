@@ -76,7 +76,8 @@ migrations = 30
 "scripts/migrations-old-binary.sh" = ["migrations"]
 "scripts/list-proofs.py" = ["kani"]
 "rust/verus/**" = ["verus"]
-"models/**" = ["models", "model-traces"]
+# The CLI embeds models/ and the trace converter for `baukit models`.
+"models/**" = ["models", "model-traces", "cli", "fixtures", "mcp-fixture", "native-android"]
 # Code each TLA+ model describes; a change there re-checks the models and the
 # traces its paired tests write.
 "rust/crates/baukit-sync/**" = ["models", "model-traces"]
@@ -86,7 +87,7 @@ migrations = 30
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
 "typescript/packages/data-contracts/**" = ["models", "model-traces"]
 "typescript/packages/trace-validation/**" = ["model-traces"]
-"scripts/trace_to_tla.py" = ["model-traces"]
+"scripts/trace_to_tla.py" = ["model-traces", "cli", "fixtures", "mcp-fixture", "native-android"]
 "scripts/regenerate-vectors.py" = ["vectors"]
 "scripts/vector-generators.toml" = ["vectors"]
 "rust/fuzz/**" = ["fuzz"]
@@ -95,8 +96,12 @@ migrations = 30
 "templates/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
 "templates/backend/**/openapi.json" = ["rust", "model-traces"]
+# rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
+"docs/guide/tr-03161.md" = ["rust", "model-traces"]
 "agent-skills/**" = ["cli", "fixtures"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
+# The platform fixtures run it, and platform-e2e builds its traced backend with it.
+"scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
 "scripts/check-gitops-fixture.py" = ["fixtures"]
 "scripts/check-deploy-values.py" = ["fixtures"]

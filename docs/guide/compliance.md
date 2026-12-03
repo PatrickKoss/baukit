@@ -70,9 +70,15 @@ fails when:
 - a column a migration creates is not classified, or a classified column no migration creates;
 - a migration uses a statement the reader does not follow;
 - a personal table lacks erasure or export, or names a delete text or route the product lacks;
+- a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
   list, or `[egress]` lists one nothing opens;
-- `mobile/privacy-manifest.json` differs from what the inventory produces.
+- `mobile/privacy-manifest.json` differs from what the inventory produces, or
+  `mobile/app.config.ts` does not pass it to Expo;
+- `[store].accessed_apis` names a category or reason code Apple does not define;
+- a mobile app with an `account-management` purpose has no `https://` `account_deletion_url`.
+
+[Store readiness](store-readiness.md) covers the rest of an app store submission.
 
 The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
 `RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It ignores indexes, constraints, comments,
@@ -87,6 +93,27 @@ Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (
 (baukit-mcp), `expo` (baukit-push) and `suite-peer` (baukit-suite with `delivery`). The check
 adds them when the backend depends on the crate with the needed feature.
 
+## Prototype data and TISAX
+
+Class a column that holds a customer's prototype data:
+
+```toml
+[tables.prototypes]
+read_audit = "drawing: Confidential<String>"
+
+[tables.prototypes.columns]
+drawing = { category = "operational", personal = false, class = "confidential-prototype" }
+```
+
+`read_audit` names the backend code that loads the column as `baukit_audit::Confidential<T>`. That
+type returns the value only after it has written an audit entry with the actor, record id and
+purpose. The check finds the text in the code, but it cannot see a second query that loads the same
+column as a plain `String`. Look for that in review.
+
+The VDA ISA workbook refers chapters 1 to 7 to ISO 27001 controls, and `control-matrix.md` lists
+them. Chapter 8 (prototypes) covers buildings, transport, test drives and events, and chapter 9
+covers data protection. Neither has an ISO 27001 reference, so the operator answers them.
+
 ## Render the documents
 
 ```bash
@@ -99,7 +126,7 @@ The render merges the product controls into the baukit catalog and writes:
 | File | Content |
 |---|---|
 | `tom.md` | The Article 32 TOM document (Technische und organisatorische Maßnahmen) with German headings per Art. 32(1)(a) to (d) and Art. 25. |
-| `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it. |
+| `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it, and the VDA ISA (TISAX) chapters by their ISO 27001 controls. |
 | `asvs-l2-checklist.md` | Every ASVS 5.0 level 1 and level 2 requirement, checked when a control maps to it. |
 | `component-definition.json` | The merged catalog as an OSCAL 1.1.3 component definition. |
 | `record-of-processing.md` | The GDPR Art. 30(1) record: purposes, personal columns, recipients, transfers, erasure and export. |
@@ -162,19 +189,21 @@ baukit evidence --release v1.4.0 --attestations build/attestations --allow-missi
 | `sbom/` | `*.cdx.json` and `*.spdx.json` release assets and `--attestations` directories | |
 | `vex/` | `*.openvex.json` and `*.vex.json`, same sources | |
 | `provenance/` | `*.slsa.json`, `*.provenance.json` and `*.intoto.jsonl`, same sources | |
-| `gate/` | `timings.txt` of the last gate run | `--gate-dir .ci-gate` |
+| `gate/` | `timings.txt` of the last gate run | `--gate-dir`, else `.quality-gate` when it holds `timings.txt`, else `.ci-gate` |
 | `policy-reports/` | every `*.json` file | `--policy-reports .ci-gate/policy-reports` |
 | `restore-drills/` | each continuity record and its `.sigstore.json` signature | `--restore-drills .ci-gate/platform-e2e/continuity` |
 | `controls/` | `control-matrix.md` and `component-definition.json`, rendered from the catalog at that moment | |
 
 Release assets come from the GitHub release named by `--release`, through `gh release download`
-(`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so run the
-command on the commit the tag points to, after its gate and platform e2e run.
+(`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so the
+command refuses to run unless HEAD is the commit the tag points to. Run it after that commit's gate and
+platform e2e run.
 
-The archive lands at `<out>/baukit-evidence-<release>.tar` (`--out`, default `.ci-gate/evidence`) with
+The archive lands at `<out>/baukit-evidence-<release>.tar` (`--out`, default `evidence` in the gate directory) with
 a `manifest.json` that lists every file with its kind, source and SHA-256. cosign signs it into
 `baukit-evidence-<release>.tar.sigstore.json` with `--key` (default `env://COSIGN_PRIVATE_KEY`, password
-in `COSIGN_PASSWORD`), then verifies that signature with `--public-key` (default `deploy/cosign.pub`).
+in `COSIGN_PASSWORD`), then verifies that signature with `--public-key` (default `deploy/cosign.pub`, which the product
+commits as `deploy/gitops/README.md` describes).
 `--signing-config` defaults to `deploy/cosign-signing-config.json` when it exists, as for image signing.
 An auditor checks the archive with:
 
@@ -209,6 +238,8 @@ the two files with `gh release upload <tag> .ci-gate/evidence/baukit-evidence-<t
 
 ## Reference
 
+- [BSI TR-03161 for health apps](tr-03161.md)
+- [PCI DSS SAQ A](pci-saq-a.md)
 - [CLI](cli.md)
 - [Privacy](privacy.md)
 - `cli/src/compliance/`, `cli/src/evidence/`, `cli/src/check/data_inventory.rs`

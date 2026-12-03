@@ -5,7 +5,10 @@ import { defineConfig } from 'eslint/config';
 import reactNativeA11y from 'eslint-plugin-react-native-a11y';
 import globals from 'globals';
 
+import sensitiveData, { readPersonalFields } from './scripts/eslint-sensitive-data.mjs';
+
 const appFiles = ['**/*.{ts,tsx}'];
+const personalFields = readPersonalFields(`${import.meta.dirname}/../data-inventory.toml`);
 
 export default defineConfig(
   {
@@ -17,6 +20,14 @@ export default defineConfig(
     rules: {
       'preserve-caught-error': 'error',
       '@typescript-eslint/no-dynamic-delete': 'error',
+    },
+  },
+  {
+    files: appFiles,
+    plugins: { 'sensitive-data': sensitiveData },
+    rules: {
+      'sensitive-data/no-sensitive-log': ['error', { personalFields }],
+      'sensitive-data/no-async-storage-secret': 'error',
     },
   },
   {

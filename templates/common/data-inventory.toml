@@ -303,11 +303,12 @@ location = "{{ idp_location }}"
 data = ["user-id", "credential"]
 {% endif %}{% endif %}{% if context.mobile %}
 [store]
-account_deletion_url = "{% if context.auth_enabled %}https://example.com/account/delete (replace with the page that deletes an account){% endif %}"
+account_deletion_url = "{% if context.auth_enabled %}{% if context.web %}https://example.com/?page=delete-profile (replace example.com with the web app origin){% elif context.pwa %}https://example.com/delete-profile (replace example.com with the PWA origin){% else %}https://example.com/account/delete (replace with a page that deletes an account without the app){% endif %}{% endif %}"
 tracking = false
 accessed_apis = [
   { category = "NSPrivacyAccessedAPICategoryUserDefaults", reasons = ["CA92.1"] },
-  { category = "NSPrivacyAccessedAPICategoryFileTimestamp", reasons = ["C617.1"] },
+  { category = "NSPrivacyAccessedAPICategoryFileTimestamp", reasons = ["0A2A.1", "3B52.1", "C617.1"] },
+  { category = "NSPrivacyAccessedAPICategoryDiskSpace", reasons = ["85F4.1", "E174.1"] },
   { category = "NSPrivacyAccessedAPICategorySystemBootTime", reasons = ["35F9.1"] },
 ]
 {% endif %}

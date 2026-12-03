@@ -62,9 +62,8 @@ spec:
             {{- with .Values.worker.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with .Values.config.existingSecretRefs }}
-          envFrom:
-            {{- include "baukit-app.envFrom" $ | nindent 12 }}
+          {{- with include "baukit-app.envFrom" . }}
+          {{- . | nindent 10 }}
           {{- end }}
           {{- if and .Values.worker.ops.enabled .Values.worker.startupProbe.enabled }}
           startupProbe:
@@ -106,11 +105,17 @@ spec:
           volumeMounts:
             {{- include "baukit-app.assertNoTmpOverride" (dict "process" "worker" "volumes" .Values.worker.volumes "volumeMounts" .Values.worker.volumeMounts) }}
             {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}
+            {{- with include "baukit-app.secretVolumeMount" (dict "root" . "process" "worker") }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with .Values.worker.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
         {{- include "baukit-app.tmpVolume" . | nindent 8 }}
+        {{- with include "baukit-app.secretVolume" (dict "root" . "process" "worker") }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with .Values.worker.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

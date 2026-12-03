@@ -74,6 +74,17 @@ function optionalBoolean(fields: Fields, key: string): boolean | undefined {
   }
   return value;
 }
+{% elif context.auth_enabled %}
+const LOCAL_SIGN_IN_ENVIRONMENTS: readonly unknown[] = ['local', 'testing'];
+
+/** The local realm's issuer. Staging, production and an unnamed environment refuse it. */
+function localIssuer(fields: Fields): string | undefined {
+  const issuer = optionalUrl(fields, 'localOidcIssuer');
+  if (issuer !== undefined && !LOCAL_SIGN_IN_ENVIRONMENTS.includes(fields['environment'])) {
+    throw new RuntimeConfigError('localOidcIssuer needs a local or testing environment');
+  }
+  return issuer;
+}
 {% endif %}
 /** Checks the JSON the server sent. Unknown keys stay unread, so a product can add its own. */
 export function parseRuntimeConfig(value: unknown): RuntimeConfig {
@@ -92,9 +103,9 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig {
     oidcScopes: optionalText(value, 'oidcScopes'),
     oidcOfflineAccess: optionalBoolean(value, 'oidcOfflineAccess'),
 {% elif context.auth_clerk %}    clerkPublishableKey: optionalText(value, 'clerkPublishableKey'),
-    localOidcIssuer: optionalUrl(value, 'localOidcIssuer'),
+    localOidcIssuer: localIssuer(value),
 {% elif context.auth_workos %}    workosClientId: optionalText(value, 'workosClientId'),
-    localOidcIssuer: optionalUrl(value, 'localOidcIssuer'),
+    localOidcIssuer: localIssuer(value),
 {% endif %}  };
 }
 

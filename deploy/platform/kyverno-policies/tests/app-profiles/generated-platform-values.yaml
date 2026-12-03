@@ -2,6 +2,8 @@ product: snapshot-app
 deploymentEnvironment: staging
 
 config:
+  # Mount the Secrets below as files; the image reads them through SNAPSHOT_APP_SECRETS_DIR.
+  secretDelivery: files
   existingSecretRefs:
     - name: snapshot-app-runtime
   overrides:
@@ -68,32 +70,11 @@ platform:
 #     name: snapshot-app-platform-receiver
 #     key: current
 #     previousKey: "" # Set to previous only while rotating.
-# migration:
-#   env:
-#     - name: SNAPSHOT_APP__PLATFORM__RECEIVER_SECRET
-#       valueFrom:
-#         secretKeyRef:
-#           name: snapshot-app-platform-receiver
-#           key: current
-# worker:
-#   env:
-#     - name: SNAPSHOT_APP__PLATFORM__RECEIVER_SECRET
-#       valueFrom:
-#         secretKeyRef:
-#           name: snapshot-app-platform-receiver
-#           key: current
-# Worker and migration commands validate the same hub configuration as the API.
+# The API, worker and migration all validate the hub configuration, and all get the receiver secret.
 # Put PLATFORM_HUB__SERVICE_TOKEN in the runtime Secret with the product prefix.
 # A backend that embeds HubClientConfig as platform_client sets
-# PLATFORM_CLIENT__API_URL in config.overrides and reads the hub service token
-# from a Secret reference, never a value:
-# api:
-#   env:
-#     - name: SNAPSHOT_APP__PLATFORM_CLIENT__TOKEN
-#       valueFrom:
-#         secretKeyRef:
-#           name: snapshot-app-platform-client
-#           key: token
+# PLATFORM_CLIENT__API_URL in config.overrides and puts PLATFORM_CLIENT__TOKEN in
+# the runtime Secret with the product prefix.
 
 ingress:
   enabled: false

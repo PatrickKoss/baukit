@@ -2,6 +2,7 @@
  * Content Security Policy for a built web app (ADR 0006 section 7). Pure, so
  * build plugins, build checks and tests share one definition.
  */
+import { reportingDirectives, type CspReporting } from './reporting.js';
 
 /** `files`: CSS ships as files. `runtime-injected`: the UI library writes `<style>` at runtime. */
 export type StyleSources = 'files' | 'runtime-injected';
@@ -27,6 +28,8 @@ export interface PolicyOptions {
   readonly scriptHashes: readonly string[];
   /** Adds `blob:` to `frame-src`, for in-app previews that render a blob URL in an iframe. */
   readonly blobFrames?: boolean;
+  /** Adds `report-uri`, so browsers report violations to this endpoint. */
+  readonly reporting?: CspReporting;
 }
 
 const SELF = "'self'";
@@ -119,6 +122,7 @@ export function policyDirectives(options: PolicyOptions): [string, string[]][] {
     ['base-uri', [NONE]],
     ['form-action', sources(SELF, issuer)],
     ['frame-ancestors', [NONE]],
+    ...(options.reporting === undefined ? [] : reportingDirectives(options.reporting)),
   ];
 }
 

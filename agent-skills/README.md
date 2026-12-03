@@ -27,6 +27,7 @@ create.
 | [`baukit-quality-gates`](skills/baukit-quality-gates/SKILL.md) | choosing a quality profile or reading a quality-gate failure |
 | [`baukit-code-conformance`](skills/baukit-code-conformance/SKILL.md) | `baukit check`, clippy or eslint fails and the code needs fixing, not suppressing |
 | [`baukit-threat-model`](skills/baukit-threat-model/SKILL.md) | starting a product or adding a route group, integration, webhook or data class |
+| [`baukit-model`](skills/baukit-model/SKILL.md) | a protocol spans transactions, processes or devices and needs a TLA+ model |
 | [`baukit-security-testing`](skills/baukit-security-testing/SKILL.md) | a threat-model row needs a test: fuzz, proptest, cross-tenant, SSRF or limits |
 | [`qa`](skills/qa/SKILL.md) | auditing a running app through its UI before a release |
 

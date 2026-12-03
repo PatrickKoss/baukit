@@ -13,6 +13,8 @@ export interface RuntimeValueSpec {
   readonly name: string;
   readonly kind: RuntimeValueKind;
   readonly required: boolean;
+  /** The value may stay unset when this other one is set. */
+  readonly requiredUnless?: string;
   readonly key: string;
 }
 
@@ -20,6 +22,7 @@ export const RUNTIME_VALUES_FILE = 'nginx/runtime-values.conf';
 export const PRODUCT_VALUES_DIRECTORY = 'nginx/product.d';
 const PRODUCT_VALUES_SUFFIX = '.values';
 const NAME = /^[A-Z][A-Z0-9_]*$/u;
+const REQUIRED_UNLESS = 'required-unless:';
 const KEY = /^[A-Za-z][A-Za-z0-9]*$/u;
 
 function parseKind(name: string, kind: string): RuntimeValueKind {
@@ -30,6 +33,16 @@ function parseKind(name: string, kind: string): RuntimeValueKind {
     return `pattern:${kind.slice('pattern:'.length)}`;
   }
   throw new Error(`runtime value ${name} has unknown kind ${kind}`);
+}
+
+function parseRequirement(name: string, text: string): Pick<RuntimeValueSpec, 'required' | 'requiredUnless'> {
+  if (text.startsWith(REQUIRED_UNLESS) && text.length > REQUIRED_UNLESS.length) {
+    return { required: false, requiredUnless: text.slice(REQUIRED_UNLESS.length) };
+  }
+  if (text !== 'required' && text !== 'optional') {
+    throw new Error(`runtime value ${name} must be required, optional or required-unless:<NAME>`);
+  }
+  return { required: text === 'required' };
 }
 
 function parseLine(line: string): RuntimeValueSpec {
@@ -43,10 +56,7 @@ function parseLine(line: string): RuntimeValueSpec {
   if (rest.length > 0) {
     throw new Error(`runtime value ${name} has extra columns`);
   }
-  if (required !== 'required' && required !== 'optional') {
-    throw new Error(`runtime value ${name} must be required or optional`);
-  }
-  return { name, kind: parseKind(name, kind), required: required === 'required', key };
+  return { name, kind: parseKind(name, kind), ...parseRequirement(name, required), key };
 }
 
 /** Parses the runtime value list the way the image entrypoint does. */
@@ -57,9 +67,12 @@ export function parseRuntimeValueSpecs(text: string): RuntimeValueSpec[] {
     .filter((line) => line !== '' && !line.startsWith('#'))
     .map(parseLine);
   const names = new Set<string>();
-  for (const { name } of specs) {
+  for (const { name, requiredUnless } of specs) {
     if (names.has(name)) {
       throw new Error(`runtime value ${name} is listed twice`);
+    }
+    if (requiredUnless !== undefined && !names.has(requiredUnless)) {
+      throw new Error(`runtime value ${name} must list ${requiredUnless} on an earlier line`);
     }
     names.add(name);
   }

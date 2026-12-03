@@ -55,7 +55,13 @@ Every image needs `image.tag` or `image.digest`. The chart has no default tag, a
 
 For `product: minimal-api`, the chart normalizes the configuration prefix to `MINIMAL_API`. It injects `MINIMAL_API_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT` when configured, listener/drain values such as `MINIMAL_API__HTTP__PORT`, and every entry in `config.overrides` as `MINIMAL_API__<KEY>`. Override keys are suffixes, so `DATABASE__MAX_CONNECTIONS` becomes `MINIMAL_API__DATABASE__MAX_CONNECTIONS`.
 
-Secrets are consumed through `envFrom` references to existing Secrets or `secretKeyRef` entries in a process's raw `env` list. This chart deliberately has no value that accepts secret contents; create encrypted Secret manifests separately with SOPS/age. Process `env` entries are appended after chart-managed entries and should not redefine those names.
+`config.secretDelivery` picks how the API, worker, migration and seed processes get their secrets. `env`, the default, uses `envFrom` for `config.existingSecretRefs` and `secretKeyRef` for the database URL, the browser-session keyring and the receiver secret. The platform policy `disallow-secrets-in-env` reports both. `files` mounts the same Secrets in one read-only volume at `/etc/baukit/secrets` and sets `<PREFIX>_SECRETS_DIR`, which `baukit-config` reads. Check three things before you switch a running product to `files`:
+
+- Every image the environment pins must be built with a `baukit-config` that reads `<PREFIX>_SECRETS_DIR`. An older image starts without its secrets. Set the value in the overlay of each environment after that environment runs the new image.
+- Every key in `config.existingSecretRefs` needs the full name with the `<PREFIX>__` prefix. The loader ignores other keys, so a program that reads `OTHER_TOKEN` with `getenv` no longer finds it.
+- Remove `secretKeyRef` entries from `api.env`, `worker.env`, `migration.env` and `seed.env`, and put those keys in a Secret that `config.existingSecretRefs` lists.
+
+This chart deliberately has no value that accepts secret contents; create encrypted Secret manifests separately with SOPS/age. Process `env` entries are appended after chart-managed entries and should not redefine those names.
 
 Set `redis.enabled=true` to create Redis for application-level rate limiting or other expendable product state. With the default `redis.replicas=1`, products use `redis://<release>-redis:6379`. With an odd replica count of at least three, the chart creates a Redis/Sentinel StatefulSet and products use `redis+sentinel://<release>-redis-sentinel:26379/mymaster`. For example, release `minimal-api` uses `redis://minimal-api-redis:6379` in direct mode or `redis+sentinel://minimal-api-redis-sentinel:26379/mymaster` in HA mode. A value of 2 or any even replica count is rejected because Sentinel requires a reliable majority. The application-side store switches solely on the URL scheme. The chart injects rate-limit variables only through `backing.redis.mode`.
 
@@ -123,8 +129,9 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `config.envPrefix` | `""` | Explicit application config prefix; empty derives it from `product`. |
 | `config.otlpEndpoint` | `""` | Value for `OTEL_EXPORTER_OTLP_ENDPOINT`; omitted when empty. |
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
-| `config.existingSecretRefs` | `[]` | `envFrom.secretRef` objects with required `name` and optional `optional`. |
-| `platform.receiverSecretRef.name` | `""` | Existing receiver HMAC Secret. Empty disables injection; only the API receives it. |
+| `config.secretDelivery` | `env` | `env` passes secrets as environment variables. `files` mounts them and sets `<PREFIX>_SECRETS_DIR`. |
+| `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |
+| `platform.receiverSecretRef.name` | `""` | Existing receiver HMAC Secret. Empty disables injection. With `secretDelivery: env` only the API receives it; with `files` every backend process does. |
 | `platform.receiverSecretRef.key` | `receiver-secret` | Secret key injected as `<APP>__PLATFORM__RECEIVER_SECRET`. |
 | `platform.receiverSecretRef.previousKey` | `""` | Optional previous secret key injected as `<APP>__PLATFORM__PREVIOUS_RECEIVER_SECRET`. |
 
@@ -141,7 +148,7 @@ The pod and container security-context maps can be replaced when an image needs 
 | `api.image.tag` / `api.image.digest` | `""` / `""` | API image tag or `sha256:` digest; one is required and `latest` is rejected. |
 | `api.image.pullPolicy` | `IfNotPresent` | API image pull policy. |
 | `api.command` / `api.args` | `[]` / `[]` | Optional container entrypoint and arguments. |
-| `api.env` | `[]` | Raw API container environment entries; use `secretKeyRef` rather than inline secret values. |
+| `api.env` | `[]` | Raw API container environment entries; put secrets in `config.existingSecretRefs`, never inline. |
 | `api.volumes` / `api.volumeMounts` | `[]` / `[]` | API-only pod volumes and matching container mounts. |
 | `api.networkPolicy.additionalIngress` | `[]` | Ingress rules admitted only to API pods. |
 | `api.networkPolicy.additionalEgress` | `[]` | Egress rules added only for API pods. |
@@ -313,6 +320,10 @@ The same image runs in every environment, so nothing environment-specific is in 
 writes `/runtime-config.json` and adds their origins to the CSP. A missing or invalid value makes
 the container exit at start, so a rollout with a bad value never turns ready.
 
+The chart also passes `deploymentEnvironment` as `BAUKIT_WEB_ENVIRONMENT`. The Clerk and WorkOS images
+refuse `LOCAL_OIDC_ISSUER`, which signs in against a Keycloak realm, unless it is `local` or `testing`.
+Rendering fails when `web.runtime` sets `ENVIRONMENT`.
+
 ```sh
 helm upgrade --install app deploy/chart/baukit-app --set web.enabled=true \
   --set-string web.runtime.API_URL=https://api.example.com \
@@ -359,10 +370,8 @@ and KY-R in `docs/assurance-plan.md`):
   `maxReplicas > 1`) always gets a budget and a hostname spread, and an HPA-targeted Deployment
   leaves `replicas` unset.
 
-One rule is open. The runtime reads secrets from environment variables, so the browser-session
-keyring, the platform receiver secrets and the dedicated or direct Postgres URLs still arrive
-through `secretKeyRef`, and `config.existingSecretRefs` through `envFrom`. The default values
-render none of them.
+`config.secretDelivery: files` keeps secrets out of the process environment. The default `env`
+breaks that rule as soon as a value names a Secret.
 
 `ci/` holds the values profiles the policy checks render: `replicas-1`, `replicas-3`, `hpa` and
 `all-options`. `scripts/test_chart_policy_profiles.py` checks the rules above against the default

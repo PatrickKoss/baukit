@@ -20,7 +20,7 @@ Plain Prometheus installations can mount the `*-recording-rules` and `*-alert-ru
 
 ## Grafana
 
-Outside Kubernetes, provision `dashboards/baukit-service-overview.json` with Grafana's file dashboard provider, or import it through the Grafana UI. Select Prometheus and Loki through the dashboard's `${DS_PROMETHEUS}` and `${DS_LOKI}` datasource variables. The Loki panel uses only the allowed `service` and `environment` labels; `product` remains a Prometheus-only filter because it is not an allowed Loki label.
+Outside Kubernetes, provision `dashboards/baukit-service-overview.json` with Grafana's file dashboard provider, or import it through the Grafana UI. Select Prometheus and Loki through the dashboard's `${DS_PROMETHEUS}` and `${DS_LOKI}` datasource variables. The Loki panel uses only the allowed `service` and `environment` labels; `product` remains a Prometheus-only filter because it is not an allowed Loki label. The "CSP violation reports" panel selects the web component's logs as `service="<product>-web"`, because web pods export no metrics and never appear in the `service` variable.
 
 A minimal provisioning layout is:
 

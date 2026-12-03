@@ -430,6 +430,13 @@
             ]
           }
         },
+        "secretDelivery": {
+          "type": "string",
+          "enum": [
+            "env",
+            "files"
+          ]
+        },
         "existingSecretRefs": {
           "type": "array",
           "items": {

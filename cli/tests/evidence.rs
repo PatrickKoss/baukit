@@ -78,7 +78,28 @@ impl Product {
         product.write(".ci-gate/timings.txt", "rust-fmt 1\n")?;
         product.write(".ci-gate/policy-reports/backend.json", r#"{"results": []}"#)?;
         product.write_signed_record("restore-test-cronjob.json", RECORD)?;
+        product.git(&["init", "-q"])?;
+        product.commit("release")?;
+        product.git(&["tag", "-a", "-m", "release", RELEASE])?;
         Ok(product)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<()> {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(self.root())
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false"])
+            .args(args)
+            .status()?;
+        if !status.success() {
+            bail!("git {args:?} failed");
+        }
+        Ok(())
+    }
+
+    fn commit(&self, message: &str) -> Result<()> {
+        self.git(&["commit", "-q", "--allow-empty", "-m", message])
     }
 
     fn root(&self) -> &Path {
@@ -288,5 +309,37 @@ fn a_release_name_with_a_path_separator_fails_before_any_download() -> Result<()
     request.release = "../v1".to_owned();
     assert!(collect(&request, &assets, &FakeSigner).is_err());
     assert!(assets.asked.borrow().is_empty());
+    Ok(())
+}
+
+fn refusal(product: &Product) -> Result<String> {
+    let assets = release_assets();
+    let error = collect(&product.request(), &assets, &FakeSigner)
+        .err()
+        .context("the checkout must be refused")?;
+    assert!(assets.asked.borrow().is_empty());
+    assert!(!product.root().join("out").exists());
+    Ok(format!("{error:#}"))
+}
+
+#[test]
+fn a_checkout_past_the_tagged_commit_fails_until_the_tag_is_checked_out() -> Result<()> {
+    let product = Product::new()?;
+    product.commit("after the release")?;
+    let error = refusal(&product)?;
+    assert!(error.contains("git checkout v1.4.0"), "{error}");
+
+    product.git(&["checkout", "-q", RELEASE])?;
+    collect(&product.request(), &release_assets(), &FakeSigner)?;
+    Ok(())
+}
+
+#[test]
+fn a_tag_missing_from_the_checkout_fails_and_names_the_fetch_command() -> Result<()> {
+    let product = Product::new()?;
+    product.git(&["tag", "-d", RELEASE])?;
+    product.git(&["branch", RELEASE])?;
+    let error = refusal(&product)?;
+    assert!(error.contains("git fetch origin tag v1.4.0"), "{error}");
     Ok(())
 }

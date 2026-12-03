@@ -397,5 +397,17 @@ completes for that one link at the same time. It locks the peer's code table unt
 there, so both prepared before the peer answers either. Collect must accept a SuiteLink trace. Its revert
 is `suitelink-fresh-prepare`, where every complete prepares its own link id.
 
+The `fixture-gate` scenario runs against any backend fixture, with or without auth and workers. One
+device pulls while the owner creates, renames and deletes items, and each create queues a job.
+Collect must accept a SyncPull trace, and a JobLease trace when the product has workers.
+`make platform-fixture-gate` runs it for both platform flavors and fails on a rejected trace, with
+the first unmatched line in its output. It needs Java and the host ports the product's Compose file
+binds (5432, 8080 and 8081).
+
+`scripts/trace-e2e.sh backend-fixture PARENT NAME` generates a product with `--backend --worker`
+only, and `scripts/trace-e2e.sh images FIXTURE REPOSITORY TAG` builds its images with the trace
+feature. `make platform-e2e` deploys those images in the `postgres-failover` and `node-drain` suites
+(`deploy/platform/e2e/README.md`).
+
 A binary built with the arg refuses to start in staging and production, and `baukit check trace-build`
 fails a Dockerfile or GitHub workflow that sets it to `1`.

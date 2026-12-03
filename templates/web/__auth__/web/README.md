@@ -14,7 +14,9 @@ Vite, React, and TanStack Query application with {{ context.auth_provider }} aut
 
 {% else %}`src/sign-in/port.ts` is the one sign-in port the app uses. Local development signs in with Keycloak: run `docker compose up -d --wait keycloak` from the product root, copy `.env.example` to `.env`, then run `corepack pnpm install --frozen-lockfile && corepack pnpm dev` and sign in with `test` / `development-password`. `src/sign-in/local.ts` runs the authorization-code flow with PKCE against the product realm, which issues {{ "Clerk" if context.auth_clerk else "WorkOS" }}-shaped tokens for the production verifier. `BAUKIT_WEB_LOCAL_OIDC_ISSUER` overrides the realm URL.
 
-`vite build` runs in production mode, and `src/auth.ts` then picks `src/sign-in/production.ts`. Rollup drops the local adapter, so the production bundle has no Keycloak code or realm URL. `corepack pnpm check:bundle` builds production and fails if the output contains the Keycloak adapter, a `/realms/` URL or a loopback URL.
+`src/auth.ts` uses `src/sign-in/local.ts` when the runtime config has `localOidcIssuer` and `src/sign-in/production.ts` otherwise. `vite` and `vite preview` always set it, so run the image to try {{ "Clerk" if context.auth_clerk else "WorkOS" }} sign-in locally. On a testing cluster, set `BAUKIT_WEB_LOCAL_OIDC_ISSUER` to a Keycloak realm and the image needs no {{ "Clerk" if context.auth_clerk else "WorkOS" }} value. The image exits at start, and the app shows its config error screen, when that variable is set and `BAUKIT_WEB_ENVIRONMENT` is not `local` or `testing`. The chart sets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`.
+
+`corepack pnpm check:bundle` builds production and fails if any module other than `src/sign-in/local.ts` names Keycloak, or if the output contains a `/realms/` URL or a first-party loopback URL.
 
 {% if context.auth_clerk %}For production, set `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` and `BAUKIT_WEB_API_URL` on the web image. The production adapter uses Clerk's browser SDK through `@baukit/auth-web/clerk` and hosted sign-in. Configure the web origin and callback in Clerk.
 See [Clerk JavaScript setup](https://clerk.com/docs/reference/javascript/overview) and [Clerk session tokens](https://clerk.com/docs/guides/sessions/session-tokens).
@@ -77,7 +79,7 @@ Global teardown checks the TLA+ traces the backend wrote during the run when `E2
 
 ```sh
 BAUKIT_TRACE_USER="$(id -u):$(id -g)" docker compose --profile trace up -d --build --wait trace-api
-E2E_TRACE_DIR=../.traces BAUKIT_MODELS_DIR=path/to/baukit/models E2E_WEB_PORT=5183 \
+E2E_TRACE_DIR=../.traces E2E_WEB_PORT=5183 \
   corepack pnpm exec playwright test --config e2e/playwright.stack.config.ts
 ```
 
@@ -92,7 +94,10 @@ the BffSessionFamily trace.
 
 {% endif %}## Delete profile
 
-The Identity section links to `/?page=delete-profile`. The screen requires a second explicit
+The Identity section links to `/?page=delete-profile`. Use the same URL as the account deletion
+link in the Google Play listing. A signed-out visitor sees a sign-in button there. The app keeps
+the page name in `sessionStorage` across the sign-in redirect and reopens the deletion page
+afterwards. The screen requires a second explicit
 confirmation to delete the profile data and sign-in account. Its service uses
 `DELETE /me` and keeps the idempotency key in Web Storage under a hashed account
 slot. A dropped response keeps local data and authentication for a safe retry.

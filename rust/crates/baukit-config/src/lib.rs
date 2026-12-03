@@ -2,7 +2,9 @@
 //!
 //! [`ConfigLoader`] applies configuration in this order: the product's serialized
 //! `Default` and the standard serde defaults,
-//! an optional local file, then environment variables. Environment variables use
+//! an optional local file, the files in the directory `<PREFIX>_SECRETS_DIR` names,
+//! then environment variables. Each file is named like the variable it replaces, such
+//! as `MYAPP__DATABASE__URL`, and holds its exact value. Environment variables use
 //! an application prefix and a double-underscore separator, such as
 //! `MYAPP__HTTP__PORT=8080`. A local `.env` file is loaded only when the loader's
 //! deployment [`Environment`] is [`Environment::Local`].
@@ -548,7 +550,7 @@ impl ConfigLoader {
     ///
     /// Returns [`LoadError::Dotenv`] when a present dotenv file cannot be read or
     /// parsed, [`LoadError::ProductDefaults`] when `T::default()` does not
-    /// serialize or writes the same key twice, [`LoadError::Configuration`] when the sources cannot be merged or
+    /// serialize or writes the same key twice, [`LoadError::Configuration`] when a secret file cannot be read, the sources cannot be merged or
     /// do not deserialize into the standard or product fields, and
     /// [`LoadError::Validation`] when the loaded configuration fails validation.
     pub fn load<T>(&self) -> Result<BaukitConfig<T>, LoadError>
@@ -563,17 +565,21 @@ impl ConfigLoader {
         if let Some(path) = &self.local_file {
             builder = builder.add_source(File::from(path.clone()).required(false));
         }
-        builder = builder.add_source(CollectionEnvironment::new(
-            config::Environment::with_prefix(&self.prefix)
-                .prefix_separator("__")
-                .separator("__")
-                // Keep the source representation intact so values destined for
-                // `Secret<String>` cannot lose leading zeroes or exponent syntax.
-                // `config` still converts strings when deserializing typed fields.
-                .try_parsing(false),
-            self.environment_collections.clone(),
-            mixed_case_keys,
-        ));
+        let environment = config::Environment::with_prefix(&self.prefix)
+            .prefix_separator("__")
+            .separator("__")
+            // Keep the source representation intact so values destined for
+            // `Secret<String>` cannot lose leading zeroes or exponent syntax.
+            // `config` still converts strings when deserializing typed fields.
+            .try_parsing(false);
+        let secret_files = secret_files::from_environment(&self.prefix)?;
+        for source in [environment.clone().source(Some(secret_files)), environment] {
+            builder = builder.add_source(CollectionEnvironment::new(
+                source,
+                self.environment_collections.clone(),
+                mixed_case_keys.clone(),
+            ));
+        }
         // The bootstrap environment is authoritative because it controls whether
         // reading a dotenv file is safe.
         builder = builder.set_override("environment", self.environment.to_string())?;
@@ -828,6 +834,7 @@ use product_defaults::ProductDefaults;
 
 pub use database::DatabaseConfig;
 pub use http::{DEFAULT_HSTS_MAX_AGE, HttpConfig};
+mod secret_files;
 mod startup;
 pub use startup::StartupConfig;
 mod rate_limit;

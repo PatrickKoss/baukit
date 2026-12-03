@@ -51,5 +51,23 @@ class FixtureTargetDirTests(unittest.TestCase):
                 self.assertNotIn("CARGO_TARGET_DIR", line)
 
 
+class FixtureTraceTests(unittest.TestCase):
+    """The platform flavors validate a trace run of their backend."""
+
+    def setUp(self):
+        self.code = GATE.read_text()
+
+    def test_the_platform_block_runs_the_fixture_gate_scenario(self):
+        start = self.code.index('if [[ "$flavor" == platform* ]]; then')
+        block = self.code[start : self.code.index("\n    fi\n", start)]
+        self.assertIn('scripts/trace-e2e.sh run "$fixture"', block)
+        self.assertIn("fixture-gate", block)
+        self.assertNotIn("||", block[block.index("scripts/trace-e2e.sh") :])
+
+    def test_tla2tools_is_installed_before_the_flavor_loop(self):
+        install = self.code.index("scripts/install-deploy-tools.sh --only tla2tools")
+        self.assertLess(install, self.code.index('for flavor in "${flavors[@]}"; do'))
+
+
 if __name__ == "__main__":
     unittest.main()

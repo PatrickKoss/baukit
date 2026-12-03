@@ -48,6 +48,7 @@ isolate_metro_cache
 qa_install_dependencies
 corepack pnpm --dir "$root/mobile" run tokens
 CI=1 ./node_modules/.bin/expo prebuild --clean --platform ios --no-install
+node scripts/check-data-protection.mjs ios
 (cd "$root/mobile/ios" && pod install)
 
 workspace="$(find "$root/mobile/ios" -maxdepth 1 -name '*.xcworkspace' -print -quit)"

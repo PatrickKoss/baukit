@@ -89,6 +89,18 @@ baukit.dev/workload: {{ printf "%s-%s" (include "baukit-app.fullname" .root) .pr
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ . | quote }}
 {{- end }}
+{{- if not (include "baukit-app.secretFiles" $root) }}
+{{- range $entry := include "baukit-app.secretEntries" . | fromYamlArray }}
+- name: {{ printf "%s__%s" $prefix $entry.name }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $entry.secret | quote }}
+      key: {{ $entry.key | quote }}
+{{- end }}
+{{- else if include "baukit-app.secretSources" . }}
+- name: {{ printf "%s_SECRETS_DIR" $prefix }}
+  value: {{ include "baukit-app.secretsDir" $root }}
+{{- end }}
 {{- $overrides := deepCopy $root.Values.config.overrides -}}
 {{- if and (include "baukit-app.redisClient" .) (include "baukit-app.redisMode" $root) }}
 {{- if not (hasKey $overrides "RATE_LIMIT__REDIS_KEY_NAMESPACE") }}
@@ -126,25 +138,6 @@ baukit.dev/workload: {{ printf "%s-%s" (include "baukit-app.fullname" .root) .pr
 {{- with $session.postLogoutRedirectUri }}
 {{- $_ := set $overrides "AUTH__BROWSER_SESSION__POST_LOGOUT_REDIRECT_URI" . -}}
 {{- end }}
-- name: {{ printf "%s__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS" $prefix }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ required "browserSession.credentialKeysSecretRef.name is required" $session.credentialKeysSecretRef.name | quote }}
-      key: {{ required "browserSession.credentialKeysSecretRef.key is required" $session.credentialKeysSecretRef.key | quote }}
-{{- end }}
-{{- with $root.Values.platform.receiverSecretRef.name }}
-- name: {{ printf "%s__PLATFORM__RECEIVER_SECRET" $prefix }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ . | quote }}
-      key: {{ required "platform.receiverSecretRef.key is required" $root.Values.platform.receiverSecretRef.key | quote }}
-{{- with $root.Values.platform.receiverSecretRef.previousKey }}
-- name: {{ printf "%s__PLATFORM__PREVIOUS_RECEIVER_SECRET" $prefix }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ $root.Values.platform.receiverSecretRef.name | quote }}
-      key: {{ . | quote }}
-{{- end }}
 {{- end }}
 {{- $_ := set $overrides "HTTP__PORT" (toString $root.Values.api.ports.http) -}}
 {{- $_ := set $overrides "OPS__PORT" (toString $root.Values.api.ports.ops) -}}
@@ -156,17 +149,6 @@ baukit.dev/workload: {{ printf "%s-%s" (include "baukit-app.fullname" .root) .pr
 {{- range $key, $value := $overrides }}
 - name: {{ printf "%s__%s" $prefix (regexReplaceAll "[^A-Z0-9_]" ($key | upper) "_") }}
   value: {{ $value | toString | quote }}
-{{- end }}
-{{- end }}
-
-{{/* Render envFrom references without ever accepting secret values. */}}
-{{- define "baukit-app.envFrom" -}}
-{{- range .Values.config.existingSecretRefs }}
-- secretRef:
-    name: {{ required "config.existingSecretRefs[].name is required" .name }}
-    {{- if hasKey . "optional" }}
-    optional: {{ .optional }}
-    {{- end }}
 {{- end }}
 {{- end }}
 

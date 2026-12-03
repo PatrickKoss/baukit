@@ -5,6 +5,7 @@ import { authStorage, WebTokenStorageRefused } from "./auth-storage";
 import { PRODUCT_NAME } from "./product";
 
 jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
   getItemAsync: jest.fn(),
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
@@ -50,6 +51,9 @@ it.each(["android", "ios"] as const)(
       await expect(authStorage.get(key)).resolves.toBeNull();
       await authStorage.set(key, "stored-session");
       expect(storedValues.get(key)).toBe("stored-session");
+      expect(SecureStore.setItemAsync).toHaveBeenLastCalledWith(key, "stored-session", {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
       await expect(authStorage.get(key)).resolves.toBe("stored-session");
       await authStorage.delete(key);
       expect(storedValues.has(key)).toBe(false);

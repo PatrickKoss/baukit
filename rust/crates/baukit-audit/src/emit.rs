@@ -3,7 +3,7 @@ use std::fmt;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{AuditError, Code, ConsentChange, LoginMethod, Outcome, RoleChange};
+use crate::{AuditError, Code, ConfidentialRead, ConsentChange, LoginMethod, Outcome, RoleChange};
 
 /// An action to record, named by account ids. The adapter swaps each account id for its
 /// pseudonym before anything reaches the chain.
@@ -34,6 +34,11 @@ pub enum AuditAction<'a> {
         account: &'a str,
         request_id: Uuid,
     },
+    /// An export of its own data that `account` asked for.
+    OwnDataExported {
+        account: &'a str,
+        request_id: Uuid,
+    },
     /// An erasure of `account`. `by_subject` is true when the account asked for it itself, and
     /// false for an operator or the system. The adapter forgets the pseudonym afterwards.
     SubjectErased {
@@ -53,6 +58,8 @@ pub enum AuditAction<'a> {
         policy_version: &'a Code,
         change: ConsentChange,
     },
+    /// A read of a [`crate::Confidential`] value.
+    ConfidentialRead(ConfidentialRead<'a>),
 }
 
 impl AuditAction<'_> {
@@ -64,10 +71,11 @@ impl AuditAction<'_> {
             Self::RoleChanged { .. } => "role_changed",
             Self::ApiTokenCreated { .. } => "api_token_created",
             Self::ApiTokenRevoked { .. } => "api_token_revoked",
-            Self::DataExported { .. } => "data_exported",
+            Self::DataExported { .. } | Self::OwnDataExported { .. } => "data_exported",
             Self::SubjectErased { .. } => "subject_erased",
             Self::ConfigChanged { .. } => "config_changed",
             Self::ConsentChanged { .. } => "consent_changed",
+            Self::ConfidentialRead(_) => "confidential_read",
         }
     }
 }

@@ -1,0 +1,16 @@
+{
+  "scripts": {
+    "assets/index.js": {
+      "purpose": "Entry module: loads /runtime-config.json, then imports the app. Vite's module preload helper is bundled into it."
+    },
+    "assets/bootstrap.js": {
+      "purpose": "The app: React, routing, screens, the API client and telemetry, loaded by the entry once the runtime config is valid."
+    },
+    "index.html#inline-1": {
+      "purpose": "Import map that pins the integrity of every script the app loads with import()."
+    },
+    "assets/rolldown-runtime.js": {
+      "purpose": "Module interop helpers the bundler shares between chunks."
+    }
+  }
+}

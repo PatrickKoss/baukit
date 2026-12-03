@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `config.secretDelivery: files` mounts the app's Secrets in one read-only volume and sets `<PREFIX>_SECRETS_DIR`, so a render passes `disallow-secrets-in-env`. The default `env` renders the same variables as before. The README section "Runtime contract" lists what to check before switching a running product.
+- The web container gets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`. Rendering fails when `web.runtime` sets `ENVIRONMENT`, so remove that key if a product uses it.
+
 ## [0.37.0] - 2026-12-03
 
 - Breaking: the web image carries its own nginx config, so the chart no longer renders the `<fullname>-web` ConfigMap, no longer mounts `default.conf` and no longer takes `web.contentSecurityPolicy`. The schema refuses that key. New `web.runtime` maps a `NAME` to a value and becomes the env var `BAUKIT_WEB_<NAME>` on the web container; the image validates it at start and serves it as `/runtime-config.json`. `web.runtime.API_URL` is required when `web.enabled`. Upgrade: rebuild the web image from the `web/Dockerfile` that `baukit generate dockerfile` writes, drop `--set-file web.contentSecurityPolicy=...`, and set `web.runtime.API_URL` (plus `OIDC_ISSUER` and the other origins the app uses) per environment. `/tmp` and `/var/cache/nginx` stay the only writable paths.

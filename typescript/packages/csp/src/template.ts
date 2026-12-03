@@ -40,7 +40,8 @@ function literal(source: string | undefined): string | undefined {
   return source === undefined || slotName(source) !== undefined ? undefined : source;
 }
 
-function literals(list: readonly string[] | undefined): string[] {
+/** The sources that are not slots. */
+export function literals(list: readonly string[] | undefined): string[] {
   return (list ?? []).map(literal).filter(isDefined);
 }
 
@@ -66,7 +67,12 @@ function withoutSlots(origins: PolicyOrigins): PolicyOrigins {
 export function contentSecurityPolicyTemplate(options: PolicyOptions): string {
   assertHashSources(options.scriptHashes);
   assertProductionOrigins(withoutSlots(options.origins));
-  const lines = policyDirectives(options).map(([name, sources]) => [name, ...sources].join(' '));
+  return templateText(policyDirectives(options));
+}
+
+/** One directive per line, ending with `upgrade-insecure-requests`. */
+export function templateText(directives: readonly [string, readonly string[]][]): string {
+  const lines = directives.map(([name, sources]) => [name, ...sources].join(' '));
   return [...lines, UPGRADE].join('\n');
 }
 

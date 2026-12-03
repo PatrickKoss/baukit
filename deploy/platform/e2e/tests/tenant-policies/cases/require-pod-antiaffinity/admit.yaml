@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: admission-separated
+  namespace: e2e-deny-require-pod-antiaffinity
+  labels:
+    app.kubernetes.io/name: admission
+    app.kubernetes.io/part-of: e2e-tenant-policies
+    baukit.dev/process: api
+spec:
+  revisionHistoryLimit: 3
+  replicas: 2
+  serviceName: admission-separated
+  selector:
+    matchLabels:
+      app: admission-separated
+  template:
+    metadata:
+      labels:
+        app: admission-separated
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: tenant-standard
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: admission-separated
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: admission-separated
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: localhost/baukit-e2e/echo:local
+          resources:
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}
+          livenessProbe:
+            httpGet: {path: /live, port: 8080}
+          startupProbe:
+            httpGet: {path: /live, port: 8080}

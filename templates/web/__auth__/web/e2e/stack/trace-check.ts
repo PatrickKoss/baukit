@@ -28,8 +28,8 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 /**
  * The trace check this run asked for, or `undefined` when `E2E_TRACE_DIR` is
- * unset. `BAUKIT_MODELS_DIR` names the `models` directory of the baukit
- * checkout the backend was built against; `BAUKIT_BIN` defaults to `baukit`
+ * unset. `BAUKIT_MODELS_DIR` defaults to the product's `../models`; the CLI
+ * holds the specs of baukit's own protocols. `BAUKIT_BIN` defaults to `baukit`
  * and `E2E_TRACE_COMPOSE_FILE` to the product's `../compose.yaml`.
  */
 export function traceCheckFromEnv(env: NodeJS.ProcessEnv): TraceCheck | undefined {
@@ -37,13 +37,9 @@ export function traceCheckFromEnv(env: NodeJS.ProcessEnv): TraceCheck | undefine
   if (dir === undefined) {
     return undefined;
   }
-  const models = nonEmpty(env['BAUKIT_MODELS_DIR']);
-  if (models === undefined) {
-    throw new Error('E2E_TRACE_DIR is set, so BAUKIT_MODELS_DIR must name the baukit models directory.');
-  }
   return {
     dir: resolve(dir),
-    models,
+    models: resolve(nonEmpty(env['BAUKIT_MODELS_DIR']) ?? '../models'),
     baukit: nonEmpty(env['BAUKIT_BIN']) ?? 'baukit',
     compose: resolve(nonEmpty(env['E2E_TRACE_COMPOSE_FILE']) ?? '../compose.yaml'),
   };

@@ -2,6 +2,9 @@
 {{- if not (get (default dict .Values.web.runtime) "API_URL") }}
 {{- fail "web.runtime.API_URL is required when web.enabled; set it to the public origin of the API" }}
 {{- end }}
+{{- if hasKey .Values.web.runtime "ENVIRONMENT" }}
+{{- fail "web.runtime.ENVIRONMENT is not a setting; the chart passes deploymentEnvironment" }}
+{{- end }}
 {{- $name := printf "%s-web" (include "baukit-app.fullname" .) }}
 apiVersion: apps/v1
 kind: Deployment
@@ -45,6 +48,8 @@ spec:
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           env:
+            - name: BAUKIT_WEB_ENVIRONMENT
+              value: {{ .Values.deploymentEnvironment | quote }}
             {{- range $key, $value := .Values.web.runtime }}
             - name: {{ printf "BAUKIT_WEB_%s" $key }}
               value: {{ $value | quote }}

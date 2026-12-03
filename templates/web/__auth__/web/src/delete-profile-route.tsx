@@ -10,12 +10,16 @@ export function DeleteProfileRoute({
   eraseLocalPartition,
   onSignedOut,
   ready,
+  signedIn,
+  onSignIn,
 }: {
   readonly subject: string | undefined;
   readonly profileId: string | undefined;
   readonly eraseLocalPartition: () => Promise<void>;
   readonly onSignedOut: () => void;
   readonly ready: boolean;
+  readonly signedIn: boolean;
+  readonly onSignIn: () => void;
 }): ReactElement {
   const client = useRef<ProfileErasureClient | null>(null);
   const poll = useCallback((operationId: string, signal: AbortSignal) => {
@@ -25,6 +29,7 @@ export function DeleteProfileRoute({
   return (
     <DeleteProfileScreen
       available={subject !== undefined && ready}
+      {...(signedIn ? {} : { onSignIn })}
       erase={async () => {
         if (subject === undefined) throw new Error('No signed-in account.');
         client.current = await createDeleteProfileClient(subject);
