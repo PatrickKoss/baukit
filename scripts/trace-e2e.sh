@@ -263,7 +263,7 @@ scenario_worker_kill() {
 
 api_ready() {
   for _ in $(seq 1 60); do
-    curl -fsS "$API_URL/readyz" >/dev/null 2>&1 && return 0
+    compose exec -T trace-api /app/api --probe-readiness >/dev/null 2>&1 && return 0
     sleep 1
   done
   echo "the API was not ready again within 60s" >&2
