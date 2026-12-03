@@ -147,22 +147,33 @@ impl SyncTrace {
         window
     }
 
+    /// Orders a write against pulls. Take it before the write's first
+    /// `sync_revisions` statement and pass it to [`Self::commit_write`]. A
+    /// trace build holds an in-process lock from here to the logged commit,
+    /// and [`Self::open_pull_window`] holds the same lock across the guard and
+    /// `Begin`, so a pull's `Begin` lands on the side of the `WriteOne` its `hi`
+    /// saw: the write's counter `UPDATE` does not conflict with the guard's
+    /// `FOR KEY SHARE`. Taking it before the counter row means no write waits
+    /// for the lock while it holds that row, which a pull blocked on an
+    /// erasure's `FOR UPDATE` would otherwise wait behind.
+    pub async fn write_order(&self) -> WriteOrder<'_> {
+        WriteOrder(self.0.order().await)
+    }
+
     /// Commits a write transaction that stamped `rows` with `revision`, then logs
-    /// it like [`Self::committed_write`]. A trace build commits and logs while no
-    /// pull reads its window, so a pull's `Begin` lands on the side of the
-    /// `WriteOne` its `hi` saw: the write's counter `UPDATE` does not conflict
-    /// with the pull guard's `FOR KEY SHARE`.
+    /// it like [`Self::committed_write`], and releases `order`.
     ///
     /// # Errors
     /// Whatever the commit returns; nothing is logged then.
     pub async fn commit_write(
         &self,
+        order: WriteOrder<'_>,
         transaction: Transaction<'_, Postgres>,
         owner_id: Uuid,
         revision: i64,
         rows: &[TracedRow],
     ) -> Result<(), sqlx::Error> {
-        let _order = self.0.order().await;
+        let WriteOrder(_order) = order;
         transaction.commit().await?;
         self.0.write(owner_id, revision, rows).await;
         Ok(())
@@ -231,6 +242,16 @@ impl SyncTrace {
 
 pub(crate) use imp::Tracer;
 
+/// A write's place in the trace order, from [`SyncTrace::write_order`].
+#[must_use = "pass it to SyncTrace::commit_write"]
+pub struct WriteOrder<'a>(imp::Order<'a>);
+
+impl std::fmt::Debug for WriteOrder<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WriteOrder")
+    }
+}
+
 #[cfg(not(feature = "trace-validation"))]
 mod imp {
     use std::{
@@ -249,7 +270,7 @@ mod imp {
     pub(crate) struct Tracer;
 
     /// Without the feature nothing orders a pull against a write.
-    pub(crate) struct Unordered;
+    pub(crate) struct Order<'a>(std::marker::PhantomData<&'a ()>);
 
     /// Without the feature a batch reads no horizons.
     pub(crate) struct Horizons;
@@ -317,8 +338,8 @@ mod imp {
             ready(())
         }
 
-        pub(crate) fn order(&self) -> impl Future<Output = Unordered> + Send {
-            ready(Unordered)
+        pub(crate) fn order(&self) -> impl Future<Output = Order<'_>> + Send {
+            ready(Order(std::marker::PhantomData))
         }
 
         pub(crate) fn horizons(
@@ -424,6 +445,10 @@ mod imp {
     }
 
     pub(crate) type Horizons = BTreeMap<Uuid, i64>;
+
+    pub(crate) struct Order<'a> {
+        _guard: Option<tokio::sync::MutexGuard<'a, ()>>,
+    }
 
     impl Tracer {
         pub(crate) const fn none() -> Self {
@@ -573,11 +598,13 @@ mod imp {
             }
         }
 
-        /// `None` when tracing is off.
-        pub(crate) async fn order(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        /// Holds nothing when tracing is off.
+        pub(crate) async fn order(&self) -> Order<'_> {
             match &self.inner {
-                Some(inner) => Some(inner.order.lock().await),
-                None => None,
+                Some(inner) => Order {
+                    _guard: Some(inner.order.lock().await),
+                },
+                None => Order { _guard: None },
             }
         }
 
