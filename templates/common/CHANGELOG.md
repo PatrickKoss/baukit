@@ -1,7 +1,10 @@
 # Changelog
 
 ## [Unreleased]
-{% if context.backend and context.auth_enabled %}
+{% if context.mobile %}
+- The mobile app keeps its data out of Android backups, trusts system CAs only in release builds and sets iOS file protection to `NSFileProtectionComplete`. Copy `mobile/plugins/with-data-protection.cjs` and `mobile/scripts/{check-data-protection,data-protection.test}.mjs`, add the plugin to `mobile/app.config.ts` as a fresh render does, and enable the Data Protection capability in the iOS provisioning profile. Files are unreadable while an iPhone is locked, so check background work that opens SQLite.
+- ESLint rejects secrets and `personal = true` inventory columns in log, telemetry and analytics calls, and secrets in AsyncStorage. Copy `mobile/scripts/eslint-sensitive-data{,.test}.mjs` and the `sensitive-data` block of `mobile/eslint.config.js`.
+{% endif %}{% if context.backend and context.auth_enabled %}
 - `GET /me/export` returns the caller's profile, items and consent history in the baukit data subject export format version 1. Copy `backend/crates/<app>-api/src/export.rs`, add `mod export;` and the route next to `GET /me` in the API crate, and add `export::export_current_user` to the OpenAPI paths. `data-inventory.toml` points `items`, `user_identities` and `consent_records` at the new route. Add your own personal tables to the export as described in the baukit data portability guide.
 {% endif %}
 ## [0.37.0] - 2026-12-03
