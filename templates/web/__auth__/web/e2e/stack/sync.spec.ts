@@ -19,8 +19,9 @@ const CREATED = 201;
 const CONFLICT = 409;
 const TOO_MANY_REQUESTS = 429;
 /**
- * The state the erasure ends in. A stack whose IdP never confirms the deletion, such as one whose
- * admin URL answers a bare 404, sets `E2E_ERASURE_STATE=failed`.
+ * The state the erasure ends in. A stack that cannot delete the identity sets
+ * `E2E_ERASURE_STATE=failed`: one without the provider's admin API, such as a Clerk or WorkOS app
+ * signing in through Keycloak, or one whose admin URL answers a bare 404.
  */
 const expectedErasureState = process.env['E2E_ERASURE_STATE'] ?? 'completed';
 

@@ -370,7 +370,7 @@ a10805461fbba838655c2cb610336f6d9351de2a862c4b5c21f643b8bd00177a  web/e2e/stack/
 0e056a25c9b092f695e967ce9fb9027843f9aa8c3ee869ada839a465e8b7951c  web/e2e/stack/session.spec.ts
 63f8399a85873c6f31ad56b469ac11072cc76f0df8e934d3906355fae25cb87a  web/e2e/stack/session.ts
 c02b90dbe39519057d73e6042c967bd1b53b30615d39c9cb21cbc395b0364b9a  web/e2e/stack/sign-in.spec.ts
-6a67c248c07d8d825946b965e9cddb5ff2cacdf88c2297e1638b2d0480b8569d  web/e2e/stack/sync.spec.ts
+bead7ad2f46a2ce6e4c7295728b3a1c8b267f7424ecfe26201da9c769112ca75  web/e2e/stack/sync.spec.ts
 cdfbaea7fd0b302dfcd10cd0896e09f11c53d68f8d97fee66fbe030b8e8d63f3  web/e2e/stack/trace-check.test.ts
 91bf5f439c1fe26c4cbe9244aa9046ecdd2251d144281487ac7e67f7f5fafeb6  web/e2e/stack/trace-check.ts
 1d942f4aee8d0e8c4c3dd4bb0c362c154402e2ae89c716461789db477d601518  web/e2e/tests/console-warnings.ts

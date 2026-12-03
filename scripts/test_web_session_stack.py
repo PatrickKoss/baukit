@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -39,6 +40,27 @@ class WebSessionStackTest(unittest.TestCase):
             self.assertEqual(
                 STACK.binary_directory(fixture), Path("/repo/fixture/backend/target/debug")
             )
+
+    def test_only_the_keycloak_flavor_keeps_its_admin_secret_and_completes_erasure(self) -> None:
+        cases = (
+            ("    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n", "completed", None),
+            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "failed", "stack-test-placeholder"),
+        )
+        for compose, state, secret in cases:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
+                fixture = Path(temporary) / "app"
+                fixture.mkdir()
+                (fixture / "compose.yaml").write_text(compose)
+                with patch.dict(STACK.os.environ, {}, clear=True):
+                    environment = STACK.backend_environment(fixture)
+                self.assertEqual(STACK.erasure_state(fixture), state)
+                self.assertEqual(environment.get("APP__AUTH__IDENTITY_ADMIN_CLIENT_SECRET"), secret)
+
+    def test_playwright_workers_match_the_stack_cpus(self) -> None:
+        override = STACK.compose_override(
+            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug")
+        )
+        self.assertIn(f"    cpus: {STACK.STACK_CPUS}\n", override.split("  stack:\n", 1)[1])
 
     def test_stack_is_torn_down_even_when_startup_fails(self) -> None:
         for fail_startup in (False, True):
