@@ -100,6 +100,8 @@ migrations = 30
 "docs/guide/tr-03161.md" = ["rust", "model-traces"]
 "agent-skills/**" = ["cli", "fixtures"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
+# The platform fixtures run it, and platform-e2e builds its traced backend with it.
+"scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
 "scripts/check-gitops-fixture.py" = ["fixtures"]
 "scripts/check-deploy-values.py" = ["fixtures"]

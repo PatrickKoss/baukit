@@ -148,6 +148,14 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   sized for one instance, so the suite covers the single-instance case the local and small overlays run.
   Its client inserts one row per second, and the suite records the recovery time and data-loss
   window described below.
+- `tests/postgres-failover` and `tests/node-drain` also run a generated backend built with the trace
+  feature, each with its own CNPG cluster. `trace-fixture.sh` builds and deploys it, and
+  `trace_workload.py` writes and pulls items in a Job, which also queues jobs for the worker. The
+  traffic runs while the primary is gone, and while the API and worker pods go through the Eviction
+  API. The API and worker write traces to a PVC. Before the suite ends it copies them to
+  `traces/<suite>/` in the artifacts directory, and `baukit models trace --collect` must accept the
+  JobLease and SyncPull traces. `run.sh` needs `cargo`, `java`, `rsync` and tla2tools
+  (`scripts/install-deploy-tools.sh --only tla2tools`) when one of the two suites is selected.
 - The Flagger rollback is `tests/canary`: the `echo-faulty` image fails the error gate twice and
   Flagger leaves the primary on the healthy image.
 

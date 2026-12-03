@@ -4,13 +4,20 @@
 #
 #   scripts/trace-e2e.sh fixture PARENT NAME
 #   scripts/trace-e2e.sh platform-fixture PARENT NAME
+#   scripts/trace-e2e.sh backend-fixture PARENT NAME
+#   scripts/trace-e2e.sh images FIXTURE REPOSITORY TAG
 #   scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]
 #   scripts/trace-e2e.sh revert NAME RUST_DIR
 #
 # fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
 # platform-fixture does the same with --platform added; only suite-peer-leaves runs against it.
+# backend-fixture generates --backend --worker only, for platform-e2e. images builds FIXTURE's api,
+# worker and migrate images with the trace feature as REPOSITORY, REPOSITORY-worker and
+# REPOSITORY-migrate, all tagged TAG.
 # FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
-# pg-restart, f05, refresh-cancel, sync, delete-during-sync, suite-peer-leaves. REVERT puts a fixed design back into a
+# pg-restart, f05, refresh-cancel, sync, delete-during-sync, suite-peer-leaves, fixture-gate.
+# fixture-gate runs against any backend fixture, with or without auth and workers. REVERT puts a
+# fixed design back into a
 # copy of rust/ before the build: joblease-attempt (F-05, JobLease_current.cfg), bff-inline-refresh
 # (BffSessionFamily_current.cfg), erasure-any-not-found (F-40) or erasure-lock-free-guard (F-42, both
 # ErasureSaga_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
@@ -19,10 +26,9 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves"
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves fixture-gate"
 REVERTS="joblease-attempt bff-inline-refresh erasure-any-not-found erasure-lock-free-guard"
 DRAIN_SECONDS=180
-TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
 REFRESH_CANCEL_REQUEST_TIMEOUT=3
 REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 # Longer than the request timeout, shorter than the 10 s IdP timeout.
@@ -36,7 +42,7 @@ PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
 usage() {
-  sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,24p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -123,6 +129,43 @@ generate_platform_fixture() {
     --baukit-path "$REPO/rust"
 }
 
+generate_backend_fixture() {
+  local parent=$1 name=$2
+  build_cli
+  mkdir -p "$parent"
+  rm -rf "${parent:?}/${name:?}"
+  "$CLI_TARGET/debug/baukit" new "$name" --backend --worker --dir "$parent" --baukit-path "$REPO/rust"
+}
+
+# Copies rust/ into the fixture, because the image build context must hold the path dependencies.
+copy_baukit_rust() {
+  rm -rf "$1/baukit-rust"
+  rsync -a --exclude target "$REPO/rust/" "$1/baukit-rust/"
+}
+
+build_images() {
+  local fixture=$1 repository=$2 tag=$3 target image
+  copy_baukit_rust "$fixture"
+  for target in api worker migrate; do
+    image=$repository
+    [ "$target" = api ] || image=$repository-$target
+    docker build --target "$target" --file "$fixture/backend/Dockerfile" --tag "$image:$tag" \
+      --build-arg BAUKIT_TRACE_VALIDATION=1 --build-arg BACKEND_CONTEXT=backend \
+      --build-arg LIMITS_FILE=limits.json --build-arg BAUKIT_CONTEXT=baukit-rust \
+      --build-arg BAUKIT_DESTINATION="$REPO/rust" "$fixture"
+  done
+}
+
+if [ "${1:-}" = backend-fixture ]; then
+  [ $# -eq 3 ] || usage
+  generate_backend_fixture "$2" "$3"
+  exit 0
+fi
+if [ "${1:-}" = images ]; then
+  [ $# -eq 4 ] || usage
+  build_images "$(cd "$2" && pwd)" "$3" "$4"
+  exit 0
+fi
 if [ "${1:-}" = platform-fixture ]; then
   [ $# -eq 3 ] || usage
   generate_platform_fixture "$2" "$3"
@@ -157,7 +200,7 @@ BAUKIT_TRACE_USER="$(id -u):$(id -g)"
 [ "$SCENARIO" = f05 ] && export BAUKIT_TRACE_WORKER_2_ID=w1
 
 compose() { docker compose -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" --profile trace "$@"; }
-sql() { compose exec -T postgres psql -U postgres -d "$APP" -tAc "$1"; }
+sql() { compose exec -T postgres psql -U postgres -d "$(suite_db)" -tAc "$1"; }
 
 cleanup() {
   compose down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
@@ -211,10 +254,19 @@ delete_during_sync_proxy() {
     "$(printf '      trace-net:\n        condition: service_started\n    network_mode: service:trace-net\n')"
 }
 
+# The traced build services the fixture's compose file defines: migrate, api and any workers.
+traced_services() {
+  grep -oE '^  trace-(migrate|api|worker-[0-9]+):' "$FIXTURE/compose.yaml" | tr -d ' :'
+}
+
+started_services() { traced_services | grep -v '^trace-migrate$'; }
+workers() { traced_services | grep -c '^trace-worker-' || true; }
+has_auth() { grep -q '^  keycloak:' "$FIXTURE/compose.yaml"; }
+
 prepare() {
-  rm -rf "$FIXTURE/baukit-rust" "$TRACES"
+  rm -rf "$TRACES"
   mkdir -p "$TRACES"
-  rsync -a --exclude target "$REPO/rust/" "$FIXTURE/baukit-rust/"
+  copy_baukit_rust "$FIXTURE"
   [ -z "$REVERT" ] || apply_revert "$REVERT" "$FIXTURE/baukit-rust"
   # Cargo in the image decides freshness by mtime. rsync keeps the checkout's old mtimes, so a build
   # after a revert build in the same target cache would reuse the reverted crates; each variant gets
@@ -222,7 +274,7 @@ prepare() {
   local cache_prefix=$PROJECT-${REVERT:-fixed}
   {
     echo "services:"
-    for service in $TRACED_SERVICES; do
+    for service in $(traced_services); do
       printf '  %s:\n    build:\n      args:\n        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s/rust\n' \
         "$service" "$REPO"
       printf '        CARGO_TARGET_CACHE_PREFIX: %s\n' "$cache_prefix"
@@ -234,7 +286,9 @@ prepare() {
     [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
   } >"$OVERRIDE"
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
-  compose up -d --wait trace-api trace-worker-1 trace-worker-2 >"$OUT/up.log" 2>&1 \
+  local started=()
+  mapfile -t started < <(started_services)
+  compose up -d --wait "${started[@]}" >"$OUT/up.log" 2>&1 \
     || { tail -20 "$OUT/up.log" >&2; compose logs --no-color trace-api >"$OUT/api.log" 2>&1; tail -20 "$OUT/api.log" >&2; exit 2; }
 }
 
@@ -357,8 +411,9 @@ print(helper.login(client, helper.discover(client, sys.argv[2]), request))
 PY
 }
 
+# Without auth the product owns every item as one anonymous owner, so SYNC_TOKEN stays empty.
 sync_call() {
-  curl -fsS -X "$1" -H "authorization: Bearer $SYNC_TOKEN" -H 'content-type: application/json' \
+  curl -fsS -X "$1" ${SYNC_TOKEN:+-H "authorization: Bearer $SYNC_TOKEN"} -H 'content-type: application/json' \
     ${3:+--data "$3"} "$API_URL$2"
 }
 
@@ -404,6 +459,37 @@ scenario_sync() {
   sync_call DELETE "/items/$third" >/dev/null || return 1
   sync_catch_up phone || return 1
   echo "phone applied $(wc -l <"$OUT/phone.changes") changes"
+}
+
+# fixture-gate: the generated-fixture gate's trace run. One device pulls while the owner creates,
+# renames and deletes items. Each create queues an item.created job, so a fixture with workers
+# also writes JobLease lines; the scenario waits until the workers drained them.
+scenario_fixture_gate() {
+  local first second
+  rm -f "$OUT"/gate.*
+  SYNC_TOKEN=
+  if has_auth; then SYNC_TOKEN=$(sync_token) || return 1; fi
+  first=$(sync_write POST /items '{"name":"gate first"}') || return 1
+  second=$(sync_write POST /items '{"name":"gate second"}') || return 1
+  sync_pull gate >/dev/null || return 1
+  sync_write POST /items '{"name":"gate third"}' >/dev/null || return 1
+  sync_write PUT "/items/$first" '{"name":"gate first renamed"}' >/dev/null || return 1
+  sync_call DELETE "/items/$second" >/dev/null || return 1
+  sync_catch_up gate || return 1
+  echo "gate device applied $(wc -l <"$OUT/gate.changes") changes"
+  [ "$(workers)" = 0 ] || drain
+}
+
+# The models a scenario must leave an accepted trace for.
+needed_models() {
+  case $SCENARIO in
+    stack) echo "JobLease BffSessionFamily SyncPull" ;;
+    sync) echo SyncPull ;;
+    pg-restart) echo "JobLease SyncPull" ;;
+    delete-during-sync) echo "ErasureSaga SyncPull JobLease" ;;
+    suite-peer-leaves) echo SuiteInbox ;;
+    fixture-gate) if [ "$(workers)" = 0 ]; then echo SyncPull; else echo "SyncPull JobLease"; fi ;;
+  esac
 }
 
 # suite-peer-leaves: the API runs in hub mode. The hub settings point at an unused local port; the
@@ -488,7 +574,7 @@ erase_barrier_hold() {
        FOR EACH STATEMENT EXECUTE FUNCTION trace_e2e_erase_barrier()" >/dev/null
   rm -f "$OUT/barrier.fifo"
   mkfifo "$OUT/barrier.fifo"
-  compose exec -T postgres psql -U postgres -d "$APP" -q <"$OUT/barrier.fifo" >"$OUT/barrier.log" 2>&1 &
+  compose exec -T postgres psql -U postgres -d "$(suite_db)" -q <"$OUT/barrier.fifo" >"$OUT/barrier.log" 2>&1 &
   exec 7>"$OUT/barrier.fifo"
   echo "SELECT pg_advisory_lock($ERASE_BARRIER_KEY);" >&7
   until [ "$(sql "SELECT count(*) FROM pg_locks WHERE $BARRIER_LOCK AND granted")" = 1 ]; do sleep 0.2; done
@@ -575,20 +661,13 @@ case $SCENARIO in
   sync) scenario_sync || scenario_status=$? ;;
   suite-peer-leaves) scenario_suite_peer_leaves || scenario_status=$? ;;
   delete-during-sync) scenario_delete_during_sync || scenario_status=$? ;;
+  fixture-gate) scenario_fixture_gate || scenario_status=$? ;;
 esac
 echo "scenario_exit=$scenario_status"
 collect_status=0
 collect || collect_status=$?
 report "$collect_status"
-case $SCENARIO in
-  stack) needed="JobLease BffSessionFamily SyncPull" ;;
-  sync) needed=SyncPull ;;
-  pg-restart) needed="JobLease SyncPull" ;;
-  delete-during-sync) needed="ErasureSaga SyncPull JobLease" ;;
-  suite-peer-leaves) needed=SuiteInbox ;;
-  *) needed= ;;
-esac
-for model in $needed; do
+for model in $(needed_models); do
   if ! grep -q "^ok .*/$model/" "$OUT/collect.log"; then
     echo "collect accepted no $model trace" >&2
     exit 1

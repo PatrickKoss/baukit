@@ -386,5 +386,17 @@ no revert for this scenario, because no released inbox had a bug to put back. Th
 `models/SuiteInbox/traces/second_claim_applies_rejected_at_11.ndjson` covers the inbox without its
 duplicate branch, and `model-traces` checks that it stays rejected.
 
+The `fixture-gate` scenario runs against any backend fixture, with or without auth and workers. One
+device pulls while the owner creates, renames and deletes items, and each create queues a job.
+Collect must accept a SyncPull trace, and a JobLease trace when the product has workers.
+`make platform-fixture-gate` runs it for both platform flavors and fails on a rejected trace, with
+the first unmatched line in its output. It needs Java and the host ports the product's Compose file
+binds (5432, 8080 and 8081).
+
+`scripts/trace-e2e.sh backend-fixture PARENT NAME` generates a product with `--backend --worker`
+only, and `scripts/trace-e2e.sh images FIXTURE REPOSITORY TAG` builds its images with the trace
+feature. `make platform-e2e` deploys those images in the `postgres-failover` and `node-drain` suites
+(`deploy/platform/e2e/README.md`).
+
 A binary built with the arg refuses to start in staging and production, and `baukit check trace-build`
 fails a Dockerfile or GitHub workflow that sets it to `1`.
