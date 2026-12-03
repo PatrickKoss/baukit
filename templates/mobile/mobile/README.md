@@ -138,6 +138,11 @@ Expo copies `public/` into the web export, so a product-owned `public/sw.js` loa
 the copy source, and the strict runner calls `build:sw:check`. A product that also has a web app
 keeps the worker in `web/` instead.
 {% endif %}
+## Store submission
+
+`docs/store-checklist.md` lists the App Store and Google Play items, which of them
+`baukit check data-inventory` enforces, and what the product still owns.
+
 ## Checks
 
 ```sh

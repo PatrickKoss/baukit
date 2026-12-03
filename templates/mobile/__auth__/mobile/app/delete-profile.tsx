@@ -1,5 +1,5 @@
 import { useCallback, useRef, type ReactElement } from "react";
-import { Stack } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import type { ProfileErasureClient } from "@baukit/api-runtime/erasure";
 
@@ -16,6 +16,7 @@ export default function DeleteProfileRoute(): ReactElement {
   const { t } = useTranslation("home");
   const headerOptions = { title: t("erasure.title") };
   const auth = useAuth();
+  const router = useRouter();
   const localData = useAuthenticatedLocalData();
   const { resetPreferenceIdentity } = useAppPreferences();
   const client = useRef<ProfileErasureClient | null>(null);
@@ -28,6 +29,13 @@ export default function DeleteProfileRoute(): ReactElement {
     <>
       <Stack.Screen options={headerOptions} />
       <DeleteProfileScreen
+        {...(auth.ready && auth.subject === undefined
+          ? {
+              onSignIn: () => {
+                router.replace("/sign-in");
+              },
+            }
+          : {})}
         available={
           auth.subject !== undefined && localData.state.status === "ready"
         }

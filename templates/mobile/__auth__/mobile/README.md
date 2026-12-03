@@ -77,7 +77,10 @@ A variant cannot be combined with `BAUKIT_QA_BUILD=1`.
 
 ## Delete profile
 
-The Identity section links to `/delete-profile`. The screen requires a second explicit
+The Profile tab and the Identity section link to `/delete-profile`.
+`src/account-deletion-path.test.tsx` checks that it stays two taps from the start page. A
+signed-out visitor sees a sign-in button there. `docs/store-checklist.md` lists what the app
+stores ask about deletion. The screen requires a second explicit
 confirmation to delete the profile data and sign-in account. Its service uses
 `DELETE /me` and keeps the idempotency key in Expo SecureStore under a hashed account
 slot. A dropped response keeps local data and authentication for a safe retry.

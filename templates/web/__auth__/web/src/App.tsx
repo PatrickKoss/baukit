@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
@@ -9,6 +9,13 @@ import { useConsent, useItemsViewedEvent, useLocationSearch } from './app-hooks'
 import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
 import { useAuthSession, type AuthSession } from './auth-session';
 import { IdentityPanel } from './identity-panel';
+import {
+  DELETE_PROFILE_HREF,
+  DELETE_PROFILE_PAGE,
+  rememberDeletionReturn,
+  takeDeletionReturn,
+} from './account-deletion-link';
+import { authClient } from './auth';
 import { DeleteProfileRoute } from './delete-profile-route';
 import { deleteProfileCopy } from './delete-profile-copy';
 
@@ -56,7 +63,7 @@ function AccountNavigation({
           {
             id: 'delete-profile',
             label: deleteProfileCopy(navigator.language).title,
-            href: '/?page=delete-profile',
+            href: DELETE_PROFILE_HREF,
           },
           {
             id: 'signout',
@@ -72,6 +79,21 @@ function AccountNavigation({
   );
 }
 
+const browserSessionStorage = (): Storage => window.sessionStorage;
+
+function signInToDelete(): void {
+  rememberDeletionReturn(browserSessionStorage);
+  void authClient.signIn();
+}
+
+function useDeletionReturn(authenticated: boolean, refreshSearch: () => void): void {
+  useEffect(() => {
+    if (!authenticated || !takeDeletionReturn(browserSessionStorage)) return;
+    window.history.replaceState(null, '', DELETE_PROFILE_HREF);
+    refreshSearch();
+  }, [authenticated, refreshSearch]);
+}
+
 export function App(): ReactElement {
   useAriaHiddenInert();
   const session = useAuthSession(useQueryClient());
@@ -84,6 +106,7 @@ export function App(): ReactElement {
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
+  useDeletionReturn(session.authenticated, refreshSearch);
   useItemsViewedEvent(items.data, consent);
 
   return (
@@ -93,8 +116,10 @@ export function App(): ReactElement {
       <h1>{PRODUCT_NAME}</h1>
       <p className="lede">Sign in to open your account.</p>
 
-      {searchParams.get('page') === 'delete-profile' ? (
+      {searchParams.get('page') === DELETE_PROFILE_PAGE ? (
         <DeleteProfileRoute
+          signedIn={session.authenticated}
+          onSignIn={signInToDelete}
           subject={user?.subject}
           profileId={user?.id}
           ready={partition !== undefined}

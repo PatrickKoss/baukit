@@ -92,7 +92,10 @@ the BffSessionFamily trace.
 
 {% endif %}## Delete profile
 
-The Identity section links to `/?page=delete-profile`. The screen requires a second explicit
+The Identity section links to `/?page=delete-profile`. Use the same URL as the account deletion
+link in the Google Play listing. A signed-out visitor sees a sign-in button there. The app keeps
+the page name in `sessionStorage` across the sign-in redirect and reopens the deletion page
+afterwards. The screen requires a second explicit
 confirmation to delete the profile data and sign-in account. Its service uses
 `DELETE /me` and keeps the idempotency key in Web Storage under a hashed account
 slot. A dropped response keeps local data and authentication for a safe retry.
