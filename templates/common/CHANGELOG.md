@@ -3,7 +3,7 @@
 ## [Unreleased]
 {% if context.backend %}
 - `deploy/values.yaml` and the HelmRelease in `deploy/gitops/base` set `config.secretDelivery: files`, so the pods read their secrets from mounted files and pass the `disallow-secrets-in-env` policy. An existing product keeps working without the change. To adopt it, release an image built with this baukit version, promote it, then set `config.secretDelivery: files` in each environment that runs it. Move any `secretKeyRef` entry under `api.env`, `worker.env` or `migration.env` into the runtime Secret under its full `{{ context.app_env }}__` name.
-{% if context.mobile %}
+{% endif %}{% if context.mobile %}
 - The mobile app keeps its data out of Android backups and trusts system CAs only in release builds. Copy `mobile/plugins/with-data-protection.cjs` and `mobile/scripts/{check-data-protection,data-protection.test}.mjs`, add the plugin to `mobile/app.config.ts` as a fresh render does. iOS file protection does not change. Health apps opt in to `NSFileProtectionComplete` with the plugin option `iosCompleteFileProtection: true`, described in baukit's `docs/guide/tr-03161.md`. If `app.config.ts` lists `expo-secure-store` first, prebuild warns that other backup rules are present. Those are the stricter rules of this plugin. Pass `configureAndroidBackup: false` to `expo-secure-store` to silence it.
 - ESLint rejects secrets and `personal = true` inventory columns in log, telemetry and analytics calls, and secrets in AsyncStorage. Copy `mobile/scripts/eslint-sensitive-data{,.test}.mjs` and the `sensitive-data` block of `mobile/eslint.config.js`.
 {% endif %}{% if context.backend and context.auth_enabled %}
