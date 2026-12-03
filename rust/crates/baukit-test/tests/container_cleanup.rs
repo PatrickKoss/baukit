@@ -234,7 +234,7 @@ mod watchdog {
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if let Some(id) = line.strip_prefix("container-id=") {
+                if let Some((_, id)) = line.split_once("container-id=") {
                     sender.send(id.to_owned()).expect("send container id");
                     break;
                 }
