@@ -82,7 +82,7 @@ impl ReqwestSuitePeerClient {
     }
 }
 impl SuitePeerClient for ReqwestSuitePeerClient {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn exchange(
         &self,
         peer: &ActivePeer,
@@ -106,7 +106,7 @@ impl SuitePeerClient for ReqwestSuitePeerClient {
         }
         serde_json::from_slice(response.body()).map_err(|_| SuitePeerError::InvalidResponse)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn revoke(
         &self,
         peer: &ActivePeer,
@@ -115,7 +115,7 @@ impl SuitePeerClient for ReqwestSuitePeerClient {
         let path = format!("/suite/links/{}/revoke", call.remote_link_id);
         self.signed(peer, &path, call).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn deliver(
         &self,
         peer: &ActivePeer,
