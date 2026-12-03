@@ -617,8 +617,8 @@ then merges forward into `task/assurance`.
 - [x] OB-L8 to OB-L12 (merged 45d8b78a; `no-console` at error, metric lint `--runbooks`/`--require-used`, `lint/log-fields.toml` with Rust and TS field rules; integration gate pending)
 - [x] TV-7 remaining Rust models (merged 059057b3; SyncPull, MembershipCache, BffSessionFamily, SuiteLink, SuiteInbox, each with a mutation the trace check rejects; no new bug beyond FX-10)
 - [x] TV-9 drift rule in `baukit check` (merged 059057b3; model-traces counts in-crate test modules)
-- [ ] TV-E4 product e2e hook
-- [ ] TV-E5 fault scenarios
+- [x] TV-E4 product e2e hook (merged; product e2e hook with trace collect, gated 677ecd24f)
+- [x] TV-E5 fault scenarios (merged; nine trace-e2e scenarios incl. suite-peer-leaves and delete-during-sync, gated 677ecd24f)
 - [x] CP-2 generated compliance documents (merged 1b8e99c0; `baukit compliance render`, migrations of all 13 products read)
 - [x] CP-4 crate `baukit-audit` (merged c4850422 and 7d4d7bba; emitters for erasure, export, login, API tokens and `PUT /ops/log-level`, all keyed by the auth subject; role changes have no baukit code, products emit `RoleChanged`)
 - [x] CP-7 data inventory (merged 1b8e99c0; `baukit compliance inventory init`; laufbefund must move the EXECUTE ADD COLUMN loops in 0065 and 0072 out of DO blocks)
@@ -959,6 +959,15 @@ then merges forward into `task/assurance`.
   period, which passed require-startup-probe without meeting its intent; 842b859a makes web liveness a
   TCP check. platform-infra-8a plans lab-only in-cluster frontends at the 0.37 re-pin (user confirmed
   to the peer; prod waits for the separate cluster).
+- 2026-12-03: as-int 677ecd24f passed the full gate (every fixture flavor, trace-e2e scenarios
+  included); platform-e2e failed once on falco (shadow-reader Pending at load 124/24, suite unchanged)
+  and passed 19/19 on rerun. Ticked TV-E4 and TV-E5: SuiteInbox trace and the suite-peer-leaves and
+  delete-during-sync scenarios merged (tvinbox, tvscen2). Also merged for 0.37 from
+  platform-infra-8a's 0.36.1 wave: doctor MCP mount through module paths and use items, one rate-limit
+  rule for doctor and check security (doctormcp); span errors at WARN with one ERROR line carrying the
+  cause chain at the HTTP boundary, a breaking `baukit check` change for products (spanwarn, user
+  decision 2026-12-03); tenant LimitRange max via Namespace annotations capped at 8 CPU / 8Gi (lrmax).
+  PR #55 allowlisted new alloy, tempo, posthog and k3s image findings on main.
 
 ## Sources
 
