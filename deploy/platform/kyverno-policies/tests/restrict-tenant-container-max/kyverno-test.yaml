@@ -1,0 +1,25 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-tenant-container-max
+policies:
+  - ../../policies/restrict-tenant-container-max.yaml
+resources:
+  - resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: restrict-tenant-container-max
+    kind: Namespace
+    resources: [plain, emulators, upper-bound, lower-bound]
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-container-max
+    kind: Namespace
+    resources:
+      - cpu-over-cap
+      - memory-over-cap
+      - cpu-malformed
+      - memory-malformed
+      - cpu-below-default
+      - memory-below-default
+    result: fail

@@ -18,3 +18,9 @@ results:
     kind: Namespace
     resources: [platform]
     result: skip
+  - isGeneratingPolicy: true
+    policy: generate-tenant-defaults
+    kind: Namespace
+    resources: [emulators]
+    generatedResource: generated-override.yaml
+    result: pass

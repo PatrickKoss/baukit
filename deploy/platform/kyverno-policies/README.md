@@ -37,6 +37,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `protect-tenant-metrics-proxy` | tenant objects named `tenant-metrics-proxy*` or labelled `app.kubernetes.io/name=tenant-metrics-proxy`, exec, attach and ephemeral containers on its pods; only platform Flux, `system:masters`, nodes and kube-system controllers | Deny |
 | `verify-baukit-images` | tenant Pods with `ghcr.io/patrickkoss/*` images: digest pin and a cosign signature from the product key | Deny |
 | `generate-tenant-defaults` | tenant Namespaces | generates, synchronized |
+| `restrict-tenant-container-max` | Namespaces: `baukit.dev/container-max-*` annotations are quantities between 500m/256Mi and 8/8Gi, and a namespace's own service accounts cannot change them | Deny |
 | `require-emptydir-sizelimit` | tenant Pods: every `emptyDir` sets `sizeLimit` | Deny |
 | `require-ephemeral-storage` | tenant Pods: every container requests and limits `ephemeral-storage` | Deny |
 | `require-memory-limit-equals-request` | all Pods: memory limit equals the request, no CPU limit | Audit |
@@ -98,6 +99,25 @@ subresource may. A rendered manifest has no field owners, so offline the field m
 `generate-tenant-defaults` gives every tenant namespace a `default-deny` NetworkPolicy, an
 `allow-dns-egress` NetworkPolicy to CoreDNS and a `default-limits` LimitRange. It also runs for
 namespaces that existed before the policy.
+
+The LimitRange caps each container at 2 CPU and 2Gi of memory. A tenant that needs bigger
+containers, such as one running Android emulators, gets two annotations on its Namespace:
+
+```yaml
+metadata:
+  annotations:
+    baukit.dev/container-max-cpu: "4"
+    baukit.dev/container-max-memory: 6Gi
+```
+
+The platform operator sets them in the platform repo, next to the tenant component. Kyverno
+re-renders `default-limits` when the Namespace changes, because the policy matches Namespace updates
+and keeps its output synchronized. `restrict-tenant-container-max` rejects a value that is not a
+Kubernetes quantity, a value above 8 CPU or 8Gi, and a value below the LimitRange default limit
+(500m, 256Mi), which the API server would refuse anyway. Tenants cannot raise their own limits.
+Their `flux-reconciler` service account holds `admin` through a RoleBinding, which grants nothing on
+cluster-scoped Namespaces, and the policy also denies a change of either annotation by a service
+account of that namespace.
 
 ## Pod Security Standards
 

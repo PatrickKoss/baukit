@@ -340,6 +340,11 @@ With `--default-service-account=default`, a Kustomization without `serviceAccoun
 `flux-system` and set `serviceAccountName: kustomize-controller` (cluster-admin through Flux's
 `cluster-reconciler-flux-system` binding). Tenants use `components/tenant`.
 
+Every tenant Namespace gets a `default-limits` LimitRange that caps a container at 2 CPU and 2Gi.
+The platform operator raises that cap for one tenant with the Namespace annotations
+`baukit.dev/container-max-cpu` and `baukit.dev/container-max-memory`, up to 8 CPU and 8Gi; see
+`kyverno-policies/README.md`.
+
 notification-controller runs without `--no-cross-namespace-refs`, although Flux documents the flag for
 it. The platform Alert in `flux-system` (`observability-stack/flux-notifications.yaml`) watches
 Kustomizations, HelmReleases and GitRepositories in every platform namespace, and the flag would make

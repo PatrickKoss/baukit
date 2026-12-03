@@ -9,6 +9,7 @@ resources:
   - policies/flux-tenant-alert-sources.yaml
   - policies/flux-tenant-service-account.yaml
   - policies/generate-tenant-defaults.yaml
+  - policies/restrict-tenant-container-max.yaml
   - policies/protect-operations-ports.yaml
   - policies/protect-tenant-metrics-proxy.yaml
   - policies/require-baukit-labels.yaml
