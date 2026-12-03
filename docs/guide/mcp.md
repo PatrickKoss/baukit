@@ -38,6 +38,16 @@ JSON arguments, maps the `Principal` to the product identity and converts result
 server checks the scopes before dispatch, and `tools/list` omits tools the caller cannot call.
 Product authorization, such as ownership of a record, still belongs in the service.
 
+`baukit doctor` checks that the product merges the MCP router into its API. It follows a function
+that returns `baukit_mcp::router(...)` to its callers, whether they call it unqualified, through a
+relative module path such as `compose::mcp::router`, through `crate::`, `self::` or `super::`, or
+through the crate name. It finds the module of each file from the `name.rs` and `name/mod.rs`
+layout and the `mod` declarations from the crate root. The caller has to merge the result, directly
+or through a helper function that merges the router parameter it receives. A merge counts when the
+router is wrapped in `rate_limited(...)` or `protect_routes(...)` under any path, such as
+`crate::rate_limits::rate_limited(...)`, or in `baukit_ratelimit::layers(...)`. A router that is
+never merged, or merged inside any other wrapper, fails the check.
+
 The server runs on rmcp 3.9.0 in stateless HTTP mode. It speaks protocol revision 2026-07-28 and
 also accepts 2025-11-25 and 2025-06-18. There is no authenticated session cookie, so every request
 carries a token and the server verifies it every time.

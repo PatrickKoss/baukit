@@ -1,0 +1,134 @@
+use std::{fs, path::Path};
+
+use baukit_cli::{
+    AuthProvider, Component, Components, NewOptions, QualityProfile, doctor, generate_new,
+    security_txt::CivilDate,
+};
+
+const MERGE: &str = "let api = api.merge(rate_limited(mcp, limits.as_ref()));";
+const MOUNT: &str = "let mcp = baukit_mcp::router(";
+const WRAPPER: &str = r#"
+use std::sync::Arc;
+
+pub async fn router(
+    config: baukit_mcp::McpConfig,
+    verifier: impl baukit_auth::IdentityVerifier,
+    services: baukit_mcp::McpServices,
+    store: impl baukit_ratelimit::RateLimitStore,
+    policy: Arc<dyn baukit_mcp::AuthenticationPolicy>,
+) -> Result<axum::Router, baukit_mcp::McpConfigError> {
+    Ok(baukit_mcp::router(config, verifier, services, store, policy).await?)
+}
+"#;
+const MERGE_INTO: &str = r"
+fn merge_into(api: Router, mcp: Router, limits: Option<&RateLimits>) -> Router {
+    api.merge(crate::rate_limits::rate_limited(mcp, limits))
+}
+";
+
+struct Product {
+    _parent: tempfile::TempDir,
+    src: std::path::PathBuf,
+    compose: String,
+}
+
+fn product() -> anyhow::Result<Product> {
+    let parent = tempfile::tempdir()?;
+    let options = NewOptions {
+        name: "mount-mcp".to_owned(),
+        directory: parent.path().to_path_buf(),
+        components: Components::from([Component::Backend, Component::Mcp]),
+        auth: Some(AuthProvider::Oidc),
+        force: false,
+        into_existing: false,
+        resolve_lockfiles: false,
+        baukit_path: None,
+        port_offset: 0,
+        quality: QualityProfile::Standard,
+        issued_on: CivilDate::new(2026, 1, 15).ok(),
+    };
+    let root = generate_new(&options)?;
+    let src = root.join("backend/crates/mount-mcp-bin/src");
+    let compose = fs::read_to_string(src.join("compose.rs"))?;
+    assert!(compose.contains(MOUNT) && compose.contains(MERGE));
+    fs::create_dir(src.join("compose"))?;
+    fs::write(src.join("compose/mcp.rs"), WRAPPER)?;
+    let library = fs::read_to_string(src.join("lib.rs"))?;
+    fs::write(src.join("lib.rs"), format!("{library}\nmod wiring;\n"))?;
+    fs::write(src.join("wiring.rs"), WRAPPER)?;
+    Ok(Product {
+        _parent: parent,
+        src,
+        compose,
+    })
+}
+
+fn root(src: &Path) -> &Path {
+    src.ancestors().nth(4).unwrap_or(src)
+}
+
+fn compose_with(product: &Product, call: &str, merge: &str) -> anyhow::Result<()> {
+    let compose = product
+        .compose
+        .replace(MOUNT, &format!("let mcp_app = {call}("))
+        .replace(MERGE, merge);
+    fs::write(
+        product.src.join("compose.rs"),
+        format!("{compose}\nmod mcp;\n{MERGE_INTO}"),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn doctor_accepts_mcp_routers_called_through_module_paths() -> anyhow::Result<()> {
+    let product = product()?;
+    let limited = "let api = api.merge(rate_limited(mcp_app, limits.as_ref()));";
+    for (call, merge) in [
+        ("mcp::router", limited),
+        ("self::mcp::router", limited),
+        ("crate::compose::mcp::router", limited),
+        ("super::wiring::router", limited),
+        (
+            "mcp::router",
+            "let api = api.merge(crate::rate_limits::rate_limited(mcp_app, limits.as_ref()));",
+        ),
+        (
+            "crate::compose::mcp::router",
+            "let api = merge_into(api, mcp_app, limits.as_ref());",
+        ),
+    ] {
+        compose_with(&product, call, merge)?;
+        if let Err(error) = doctor(root(&product.src)) {
+            panic!("{call} with {merge}: {error}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn doctor_rejects_module_path_mcp_routers_that_are_unmounted_or_unlimited() -> anyhow::Result<()> {
+    let product = product()?;
+    for (call, merge) in [
+        ("crate::compose::mcp::router", "let api = api;"),
+        ("mcp::router", "let api = api.merge(cors_only(mcp_app));"),
+        (
+            "super::wiring::router",
+            "let api = api.merge(crate::rate_limits::not_rate_limited(mcp_app, limits.as_ref()));",
+        ),
+        (
+            "crate::wiring::other::router",
+            "let api = api.merge(rate_limited(mcp_app, limits.as_ref()));",
+        ),
+    ] {
+        compose_with(&product, call, merge)?;
+        let error = doctor(root(&product.src))
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(
+            error.contains("router merge"),
+            "{call} with {merge}: {error}"
+        );
+    }
+    Ok(())
+}

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit doctor` finds an MCP router mounted through a module path. A function returning `baukit_mcp::router(...)` now counts as merged when its caller names it as `compose::mcp::router`, `crate::...`, `self::...` or `super::...`, or passes the result to a helper that merges it. `rate_limited(` and `protect_routes(` count under any path, such as `crate::rate_limits::rate_limited(`. A product that mounted MCP this way used to fail with "router merge". An unmerged router, or one merged inside another wrapper, still fails.
 - Auth templates generate the server-side consent store from `baukit-data-subject` with migration 0019, `/me/consents` routes, Global Privacy Control handling, web and mobile client calls, data-inventory rows and threat-model rows A-07 and A-08.
 - `baukit.toml` takes `[continuity] rto` and `rpo`, the recovery objectives of the product database, as durations such as `"4h"` and `"15m"`. `baukit new` writes those defaults for a product with a backend, and the new `baukit check` rule `continuity` fails a backend product without a valid `[continuity]` table. The backend template adds `docs/runbooks/disaster-recovery.md`: failure cases, who declares, failover, a restore from the CNPG backup into a new cluster, verification and how to record the achieved RTO and RPO.
 - The control catalog adds BK-17, recovery objectives and disaster recovery, mapped to ISO 22301:2019, SOC 2 A1.2 and A1.3, BSI C5:2020 BCM-02 to BCM-04, BSIG section 30 and ISO/IEC 27001:2022 5.29, 5.30 and 8.14.
