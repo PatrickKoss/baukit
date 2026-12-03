@@ -48,6 +48,68 @@ and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
 gauges when the database feature is on, and the worker runtime adds the
 `worker_*` metrics. You do not record these yourself.
 
+## Raise the log level for a while
+
+Production runs at `info`, so the `debug` fields from the plan's level table stay in the process.
+To see them for one target, set `ops.admin_token` (`<PREFIX>__OPS__ADMIN_TOKEN`) and call the ops
+port:
+
+```sh
+curl -X PUT http://localhost:9090/ops/log-level \
+  -H "Authorization: Bearer $OPS_ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"filter":"orders_services=debug","ttlSeconds":600}'
+```
+
+`filter` takes `tracing` directives, at most 256 bytes, and they sit on top of the configured
+filter. `ttlSeconds` defaults to 300 and caps at 3600. The configured filter comes back when the
+TTL ends, and the next `PUT` replaces the previous override and its timer. Directives that name
+`rmcp` get 400, because its `trace` output carries tool arguments. The route answers 401 without
+the token, 413 for a body over 1 KiB, and 429 after 10 calls a minute from one IP. Every change
+leaves one INFO line `log level raised` with `principal`, `filter` and `ttl_seconds`. Without
+`ops.admin_token` the route does not exist. Hand-written binaries mount it with
+`baukit_ops::log_level::log_level_router(telemetry.log_level().clone(), token)` behind a rate
+limiter, with the `log-level` feature of `baukit-ops` on.
+
+`audited_log_level_router(control, token, audit)` takes any `baukit_audit::AuditEvents` and
+records one `config_changed` event with key `log_level` and actor `ops-admin-token` before it
+changes the filter. If that record fails, the filter stays as it was and the route answers 503
+with code `audit_unavailable`. Templates with sign-in pass the product's `PostgresAuditEvents`
+for both the API and the worker. The event holds the key only: a `tracing` filter is free text,
+and audit codes do not accept it, so the `log level raised` line is where the filter shows up.
+
+## One ERROR line per failed request
+
+A failed request writes one ERROR line. When a handler returns `ApiError::internal(cause)`, the
+response logs `request failed with an internal error` at ERROR in the request span, with the cause
+and its whole `source()` chain in the `error` field, for example
+`error=loading the item failed: connection refused`.
+
+Every span below the boundary records its error at WARN. Adapters, services and handlers carry
+`#[tracing::instrument(skip_all, err(level = "warn"))]`, so the trace still shows which span
+failed and why. Bare `err` would add an ERROR event per layer, and an alert on ERROR lines would
+count one failure three times. `baukit check` (the `ob-adapter-span` and `ob-service-span` rules)
+rejects bare `err` and `err(level = "error")` on adapter and service methods.
+
+Work with no HTTP boundary above it, such as a job handler, decides for itself what counts as an
+ERROR and logs it with `tracing::error!`.
+
+## Jump from a metric or a log line to its trace
+
+`TelemetryBuilder::init` keeps the latest sampled `trace_id` per bucket of the duration
+histograms. Pass `telemetry.exemplars().clone()` to `OpsRouter::with_exemplars`, and a scrape
+with `Accept: application/openmetrics-text` gets lines such as
+`http_request_duration_seconds_bucket{...,le="0.25"} 4 # {trace_id="4bf9..."} 0.2 1764600000.123`.
+Prometheus 3 asks for OpenMetrics first, so every scrape of a template service goes through this
+conversion. Prometheus stores the exemplars only with `--enable-feature=exemplar-storage`, and
+Grafana shows them on a panel once the Prometheus datasource has an exemplar link to the trace
+datasource. The local platform sets both. The worker's operations listener serves the same
+exemplars for `worker_job_duration_seconds` and mounts the same log-level route.
+
+For logs, both packs can provision a Loki datasource whose `trace_id` field links to the trace
+datasource: set `traceLinks.enabled=true` and `traceLinks.loki.url`, and change
+`traceLinks.tracesDatasourceUid` when the trace datasource is not `tempo`. Leave it off on the
+local platform, whose Grafana already defines that Loki datasource with the same link.
+
 ## Add a product metric
 
 Product metrics use the `metrics` crate macros `counter!`, `gauge!` and
@@ -194,3 +256,20 @@ required. The pack README has the full invocation.
 - [ADR 0011: separate API and ops listeners](../adr/0011-separate-api-and-ops-listeners.md)
 - [Control outbound HTTP and request rates](outbound-and-limits.md)
 - [Deploying](deploying.md)
+
+## Client error reports
+
+Generated web and mobile apps send unhandled errors to `POST /telemetry/v1/logs` on their own API.
+`@baukit/telemetry-web` catches `error`, `unhandledrejection` and render errors in the root boundary.
+`@baukit/telemetry-native` hooks React Native's `ErrorUtils`. Both send one OTLP/JSON log record per
+error with the W3C trace id the failed request carried, and store nothing on the device.
+
+By default a report carries only `exception.type`, `component.name`, `http.route`, `app.version`,
+`app.build` and `request_id`. Messages, stacks and navigation steps come from `buildDebugAttributes`
+and are sent only during a support session the user starts with `startDebugSession`. The relay in
+`baukit-http` (`client_telemetry_router`) drops them unless `accept_debug` is set.
+
+The relay drops every other attribute, checks the trace id, rejects bodies over 16 KiB with 413 and
+keeps at most 20 records per request. It writes one `tracing` error event per record, so reports
+reach the same log pipeline and can be searched by `trace_id`. The template mounts it in the per-IP
+rate limit bucket without authentication, because errors happen before sign-in too.

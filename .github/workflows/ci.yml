@@ -57,6 +57,8 @@ jobs:
               - 'typescript/packages/navigation/**'
               - 'typescript/packages/purchases-core/**'
               - 'typescript/packages/purchases-revenuecat/**'
+              - 'typescript/packages/telemetry-native/**'
+              - 'typescript/packages/telemetry-web/**'
               - 'typescript/packages/ui-tokens/**'
             sqlite:
               - '.github/workflows/ci.yml'
@@ -817,7 +819,7 @@ jobs:
         working-directory: typescript
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter @baukit/type-guards --filter @baukit/csp --filter @baukit/a11y-core --filter @baukit/analytics-core --filter @baukit/analytics-posthog-native --filter @baukit/api-runtime --filter @baukit/auth-native --filter @baukit/data-contracts --filter @baukit/data-contracts-expo-sqlite --filter @baukit/localization-core --filter @baukit/ui-tokens --filter @baukit/navigation --filter @baukit/purchases-core --filter @baukit/purchases-revenuecat run build
+          pnpm --filter @baukit/type-guards --filter @baukit/csp --filter @baukit/a11y-core --filter @baukit/analytics-core --filter @baukit/analytics-posthog-native --filter @baukit/api-runtime --filter @baukit/auth-native --filter @baukit/data-contracts --filter @baukit/data-contracts-expo-sqlite --filter @baukit/localization-core --filter @baukit/ui-tokens --filter @baukit/navigation --filter @baukit/purchases-core --filter @baukit/purchases-revenuecat --filter @baukit/telemetry-web --filter @baukit/telemetry-native run build
       - name: Generate mobile fixture
         env:
           FIXTURE_FLAGS: ${{ matrix.flags }}

@@ -15,15 +15,18 @@ baukit-core.workspace = true
 {% endif %}axum.workspace = true
 {% if context.auth_enabled %}baukit-auth = { workspace = true, features = ["browser-session"] }
 baukit-credential-vault.workspace = true
+baukit-audit.workspace = true
+baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
-baukit-http.workspace = true
-{% endif %}baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = ["browser-session"]{% endif %} }
+{% endif %}baukit-http.workspace = true
+baukit-ratelimit = { workspace = true{% if context.auth_enabled %}, features = ["browser-session"]{% endif %} }
 {% if context.mcp %}baukit-mcp.workspace = true
 {{ context.app_crate }}-mcp.workspace = true
 {% endif %}baukit-config.workspace = true
 baukit-openapi.workspace = true
-baukit-ops = { workspace = true, features = ["sqlx-postgres"{% if context.worker %}, "jobs"{% endif %}] }
+baukit-ops = { workspace = true, features = ["sqlx-postgres", "log-level"{% if context.worker %}, "jobs"{% endif %}] }
 baukit-runtime.workspace = true
+baukit-sync = { workspace = true, features = ["sqlx-postgres"] }
 baukit-telemetry.workspace = true
 {{ context.app_crate }}-api.workspace = true
 {{ context.app_crate }}-domain.workspace = true
@@ -41,8 +44,8 @@ uuid.workspace = true
 [dev-dependencies]
 {% if context.platform or context.auth_clerk or context.auth_workos %}base64 = "0.22.1"
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
-{% endif %}{% if not context.auth_enabled %}baukit-http.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
+{% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
 {% endif %}baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
 {% if context.worker %}baukit-egress.workspace = true
 {% endif %}proptest = "1.12.0"
@@ -54,7 +57,7 @@ tower.workspace = true
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
 # profile builds it, and the binary then refuses staging and production.
-trace-validation = ["baukit-telemetry/trace-validation"{% if context.auth_enabled or context.worker %}, "baukit-jobs/trace-validation"{% endif %}]
+trace-validation = ["baukit-telemetry/trace-validation", "baukit-sync/trace-validation"{% if context.auth_enabled or context.worker %}, "baukit-jobs/trace-validation"{% endif %}{% if context.auth_enabled %}, "baukit-auth/trace-validation", "baukit-erasure/trace-validation"{% endif %}{% if context.platform %}, "baukit-suite/trace-validation"{% endif %}]
 
 [[bin]]
 name = "api"
@@ -96,6 +99,10 @@ path = "../../tests/postgres_integration.rs"
 [[test]]
 name = "postgres_outage"
 path = "../../tests/postgres_outage.rs"
+
+[[test]]
+name = "log_level_mount"
+path = "../../tests/log_level_mount.rs"
 {% if not context.auth_enabled %}
 [[test]]
 name = "api_process"
@@ -105,6 +112,10 @@ path = "../../tests/api_process.rs"
 [[test]]
 name = "requeue_mount"
 path = "../../tests/requeue_mount.rs"
+
+[[test]]
+name = "worker_log_level_mount"
+path = "../../tests/worker_log_level_mount.rs"
 
 [[test]]
 name = "worker_drain"
@@ -122,6 +133,10 @@ path = "../../tests/worker_integration.rs"
 [[test]]
 name = "auth_conformance"
 path = "../../tests/auth_conformance.rs"
+
+[[test]]
+name = "consent_conformance"
+path = "../../tests/consent_conformance.rs"
 {% endif -%}
 {% if context.auth_enabled %}
 [[test]]

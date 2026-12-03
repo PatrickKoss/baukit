@@ -9,10 +9,14 @@ use anyhow::{Context, Result, ensure};
 use baukit_cli::{Component, Components, NewOptions, QualityProfile, generate_new, read_manifest};
 
 fn product(parent: &Path) -> Result<PathBuf> {
+    product_with(parent, Components::from([Component::Backend]))
+}
+
+fn product_with(parent: &Path, components: Components) -> Result<PathBuf> {
     generate_new(&NewOptions {
         name: "image-product".to_owned(),
         directory: parent.to_owned(),
-        components: Components::from([Component::Backend]),
+        components,
         auth: None,
         force: false,
         into_existing: false,
@@ -73,6 +77,135 @@ fn generate_check_and_doctor_cover_clean_stale_and_missing_files() -> Result<()>
     );
     ensure!(cli(&root, &["generate", "dockerfile"])?.status.success());
     ensure!(cli(&root, &["doctor"])?.status.success());
+    Ok(())
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn web_image_files_are_generated_and_checked_for_drift() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = product_with(
+        parent.path(),
+        Components::from([Component::Backend, Component::Web]),
+    )?;
+    let dockerfile = root.join("web/Dockerfile");
+    let dockerignore = root.join("web/Dockerfile.dockerignore");
+    let initial = fs::read_to_string(&dockerfile)?;
+    let output = cli(&root, &["generate", "dockerfile", "--check"])?;
+    ensure!(output.status.success(), "{}", stderr(&output));
+    let checked = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(checked.contains("backend/Dockerfile"), "{checked}");
+    assert!(checked.contains("web/Dockerfile.dockerignore"), "{checked}");
+
+    fs::write(
+        &dockerfile,
+        initial.replacen("EXPOSE 8080", "EXPOSE 9090", 1),
+    )?;
+    let output = cli(&root, &["generate", "dockerfile", "--check"])?;
+    assert!(!output.status.success());
+    let error = stderr(&output);
+    let line = initial
+        .lines()
+        .position(|line| line == "EXPOSE 8080")
+        .context("EXPOSE line")?
+        + 1;
+    assert!(
+        error.contains(&format!(
+            "`web/Dockerfile` differs from the render near line {line}"
+        )),
+        "{error}"
+    );
+    assert!(error.contains("git diff -- web/Dockerfile"), "{error}");
+    let output = cli(&root, &["doctor"])?;
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("web image file `web/Dockerfile` differs from the render"),
+        "{}",
+        stderr(&output)
+    );
+
+    ensure!(cli(&root, &["generate", "dockerfile"])?.status.success());
+    assert_eq!(fs::read_to_string(&dockerfile)?, initial);
+    let output = cli(&root, &["generate", "dockerfile", "--check"])?;
+    ensure!(output.status.success(), "{}", stderr(&output));
+
+    fs::remove_file(&dockerignore)?;
+    let output = cli(&root, &["generate", "dockerfile", "--check"])?;
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("missing or unreadable `web/Dockerfile.dockerignore`"),
+        "{}",
+        stderr(&output)
+    );
+    let output = cli(&root, &["doctor"])?;
+    assert!(
+        stderr(&output).contains("missing web image file `web/Dockerfile.dockerignore`"),
+        "{}",
+        stderr(&output)
+    );
+    ensure!(cli(&root, &["generate", "dockerfile"])?.status.success());
+    assert!(dockerignore.is_file());
+    Ok(())
+}
+
+#[test]
+fn web_only_products_generate_the_web_image_and_honour_extra_inputs() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = product_with(parent.path(), Components::from([Component::Web]))?;
+    assert!(!root.join("backend/Dockerfile").exists());
+    let output = cli(&root, &["generate", "dockerfile", "--check"])?;
+    ensure!(output.status.success(), "{}", stderr(&output));
+
+    let mut manifest = read_manifest(&root)?;
+    manifest.web.image.extra_inputs = vec!["generated/".to_owned()];
+    fs::write(root.join("baukit.toml"), toml::to_string(&manifest)?)?;
+    let output = cli(&root, &["generate", "dockerfile", "--check"])?;
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("`web/Dockerfile` differs"),
+        "{}",
+        stderr(&output)
+    );
+    ensure!(cli(&root, &["generate", "dockerfile"])?.status.success());
+    assert!(
+        fs::read_to_string(root.join("web/Dockerfile"))?
+            .contains("COPY [\"generated\", \"generated\"]")
+    );
+    assert!(
+        fs::read_to_string(root.join("web/Dockerfile.dockerignore"))?.contains("\n!generated\n")
+    );
+
+    manifest.web.image.extra_inputs = vec!["../outside".to_owned()];
+    fs::write(root.join("baukit.toml"), toml::to_string(&manifest)?)?;
+    let output = cli(&root, &["generate", "dockerfile"])?;
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("without `..`"),
+        "{}",
+        stderr(&output)
+    );
+    Ok(())
+}
+
+#[test]
+fn generated_web_image_entrypoint_suite_passes() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = product_with(parent.path(), Components::from([Component::Web]))?;
+    let output = Command::new("python3")
+        .arg("scripts/web-image-entrypoint.test.py")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .current_dir(&root)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        stderr(&output)
+    );
+    assert!(stderr(&output).contains("OK"), "{}", stderr(&output));
     Ok(())
 }
 

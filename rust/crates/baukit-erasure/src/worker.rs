@@ -1,4 +1,6 @@
+use crate::kernel::DeletionAnswer;
 use crate::metrics::{Step, record_job};
+use crate::trace::{Event, Saga, answer_of, observing};
 use crate::{
     IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError, PostgresErasureStore,
 };
@@ -68,6 +70,7 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
             operation_id,
             error,
             "identity deletion payload rejected",
+            None,
         )
         .await
     }
@@ -80,9 +83,17 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
         operation_id: Uuid,
         error: JobError,
         reason: &'static str,
+        attempt: Option<(&str, Option<DeletionAnswer>)>,
     ) -> JobError {
         if self.store.fail(operation_id).await.is_err() {
             return JobError::retryable("erasure failure receipt unavailable");
+        }
+        if let Some((subject, answer)) = attempt
+            && let Err(trace) = self
+                .trace_attempt(None, subject, job, answer, Saga::FAILED)
+                .await
+        {
+            return trace;
         }
         tracing::error!(
             job_id = %job.id,
@@ -91,6 +102,38 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
             "identity deletion failed, operation failed",
         );
         error
+    }
+}
+
+impl<D> IdentityDeletionHandler<D> {
+    /// `Claim` and `WorkerDelete` for an attempt whose request reached the provider, on
+    /// `conn` when the attempt's outcome commits there. The claim is logged with the answer,
+    /// because a deferred job consumes no attempt and the model has no step for it.
+    async fn trace_attempt(
+        &self,
+        conn: Option<&mut sqlx::PgConnection>,
+        subject: &str,
+        job: &ClaimedJob,
+        answer: Option<DeletionAnswer>,
+        state: Saga,
+    ) -> Result<(), JobError> {
+        let Some(answer) = answer else {
+            return Ok(());
+        };
+        let tracer = self.store.trace().tracer();
+        let claim = Event::claim(job.attempts);
+        let delete = Event::worker_delete(answer, state);
+        let emitted = match conn {
+            Some(conn) => match tracer.emit(conn, subject, claim).await {
+                Ok(()) => tracer.emit(conn, subject, delete).await,
+                Err(error) => Err(error),
+            },
+            None => match tracer.emit_on(self.store.pool(), subject, claim).await {
+                Ok(()) => tracer.emit_on(self.store.pool(), subject, delete).await,
+                Err(error) => Err(error),
+            },
+        };
+        emitted.map_err(|_| JobError::retryable("erasure trace line unavailable"))
     }
 }
 
@@ -125,11 +168,23 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
             Ok(payload) => payload,
             Err(error) => return Err(self.reject_payload(job, error).await),
         };
-        match self.deleter.delete_account(&payload.subject).await {
+        self.store
+            .trace()
+            .tracer()
+            .prepare(self.store.pool())
+            .await
+            .map_err(|_| JobError::retryable("erasure trace table unavailable"))?;
+        let (result, recorded) = observing(self.deleter.delete_account(&payload.subject)).await;
+        let answer = answer_of(recorded, &result);
+        let attempt = Some((payload.subject.as_str(), answer));
+        match result {
             Ok(()) => {}
             Err(IdentityDeletionError::Retryable) => {
                 let error = JobError::retryable("identity deletion temporarily unavailable");
                 if job.attempts < job.max_attempts {
+                    let requeued = Saga::PENDING;
+                    self.trace_attempt(None, &payload.subject, job, answer, requeued)
+                        .await?;
                     return Err(error);
                 }
                 return Err(self
@@ -138,6 +193,7 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
                         payload.operation_id,
                         error,
                         "identity deletion attempts exhausted",
+                        attempt,
                     )
                     .await);
             }
@@ -154,10 +210,23 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
                         payload.operation_id,
                         JobError::permanent("identity deletion rejected permanently"),
                         "identity deletion rejected permanently",
+                        attempt,
                     )
                     .await);
             }
         }
+        self.complete_identity(job, &cancellation, &payload, answer)
+            .await?;
+        cancellation.mark_completed_in_transaction();
+        Ok(())
+    }
+    async fn complete_identity(
+        &self,
+        job: &ClaimedJob,
+        cancellation: &JobCancellation,
+        payload: &Payload,
+        answer: Option<DeletionAnswer>,
+    ) -> Result<(), JobError> {
         let mut transaction = self
             .store
             .pool()
@@ -180,11 +249,19 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
             .execute(&mut *transaction)
             .await
             .map_err(|_| JobError::retryable("erasure completed job cleanup unavailable"))?;
+        let completed = Saga::COMPLETED;
+        self.trace_attempt(
+            Some(&mut transaction),
+            &payload.subject,
+            job,
+            answer,
+            completed,
+        )
+        .await?;
         transaction
             .commit()
             .await
             .map_err(|_| JobError::retryable("erasure completion commit unavailable"))?;
-        cancellation.mark_completed_in_transaction();
         Ok(())
     }
 }

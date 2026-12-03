@@ -56,6 +56,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sync/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["pull_items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -83,10 +99,33 @@ export interface components {
             /** @description The structured public error. */
             error: components["schemas"]["ErrorBody"];
         };
+        /** @description An item's state at `revision`. A deleted item has `deleted: true` and no name. */
+        ItemChangeDto: {
+            deleted: boolean;
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
+            /** Format: int64 */
+            revision: number;
+        };
         ItemDto: {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /**
+         * @description One page of item changes. Send `nextRevision`, `nextId` and `horizonRevision` back with the
+         *     next pull; `more` is false once the client has caught up.
+         */
+        ItemPullPageDto: {
+            changes: components["schemas"]["ItemChangeDto"][];
+            /** Format: int64 */
+            horizonRevision?: number | null;
+            more: boolean;
+            /** Format: uuid */
+            nextId: string;
+            /** Format: int64 */
+            nextRevision: number;
         };
         SaveItemRequest: {
             name: string;
@@ -614,6 +653,94 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    pull_items: {
+        parameters: {
+            query?: {
+                /** @description Revision of the last change the client applied; 0 pulls everything. */
+                afterRevision?: number;
+                /** @description Id of the last change the client applied. Omitted, the pull skips every change of `afterRevision`. */
+                afterId?: string;
+                /** @description The `horizonRevision` the previous page returned, while a resync pass is running. */
+                horizonRevision?: number;
+                /** @description Page size, 1 to 500. Defaults to 100. */
+                limit?: number;
+                /** @description Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device. */
+                deviceId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Item changes after the cursor, deletions included */
+            200: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemPullPageDto"];
+                };
+            };
+            /** @description Invalid cursor or limit */
+            400: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description resync_required: pull again from revision 0; details.horizonRevision names the horizon */
+            409: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description An internal error occurred. */
+            500: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A dependency is unavailable; retry after Retry-After. */
+            503: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request deadline passed; a write may have committed. */
+            504: {
+                headers: {
+                    /** @description Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
         };
     };

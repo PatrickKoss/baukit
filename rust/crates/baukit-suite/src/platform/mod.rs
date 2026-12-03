@@ -11,6 +11,11 @@ mod credits;
 mod events;
 mod hub;
 mod hub_request;
+#[cfg(feature = "hub-stand-in")]
+pub mod hub_stand_in;
+#[cfg(feature = "postgres")]
+mod inbox_trace;
+mod membership_trace;
 mod memory;
 mod organizations;
 mod plan;
@@ -27,6 +32,9 @@ pub use config::PlatformConfig;
 pub use credits::*;
 pub use events::*;
 pub use hub::*;
+#[cfg(feature = "postgres")]
+pub use inbox_trace::SuiteInboxTrace;
+pub use membership_trace::{MembershipHubTrace, MembershipTrace, MembershipTraceError};
 pub use memory::InMemoryPlatformInbox;
 pub use organizations::*;
 pub use plan::*;

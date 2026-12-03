@@ -5,33 +5,41 @@ pub use platform::*;
 
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{FromRef, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
+use baukit_audit::{NoAuditEvents, TransactionalAuditEvents};
 use baukit_auth::{AuthState, HasAuthState, Principal, ProviderVerifier};
 {% else %}use std::collections::BTreeMap;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 {% endif %}use baukit_config::{Environment, HttpConfig};
-{% if context.auth_enabled %}use baukit_erasure::{
+{% if context.auth_enabled %}use baukit_data_subject::consent::{
+    ConsentOpenApi, ConsentService, ConsentStore, consent_routes, record_global_privacy_control,
+};
+use baukit_erasure::{
     ErasureError, ErasureOutcome, ErasureService, IdentityAccountDeleter, ProductErasure,
     WriteFence, reject_fenced_subject, with_write_fence,
 };
 {% endif %}
 use baukit_http::{
-    ApiError, ApiJson, ApiPath, ErrorBody, ErrorEnvelope, HttpOptions, HttpOptionsError,
+    ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody, ErrorEnvelope, HttpOptions, HttpOptionsError,
     JsonRejectionCodes,
 };
 use baukit_openapi::{ErrorResponseRules, OpenApiMetadata, OperationCondition as When};
+use baukit_sync::horizon::{HORIZON_REVISION_DETAIL, RESYNC_REQUIRED_CODE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::{OpenApi, ToSchema};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
-use {{ context.app_crate }}_domain::{DomainError, Item, limits::LimitError};
+use {{ context.app_crate }}_domain::{
+    DEFAULT_PULL_LIMIT, DomainError, Item, ItemChange, ItemPull, ItemPullPage, MAX_PULL_LIMIT,
+    SyncCursor, limits::LimitError,
+};
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
@@ -49,13 +57,16 @@ pub trait ApiPorts: Send + Sync + 'static {
 {% if context.auth_enabled %}    type Users: UserRepository;
     type IdentityDeleter: IdentityAccountDeleter + Clone;
     type ProductErasure: ProductErasure;
+    type AuditEvents: TransactionalAuditEvents + Clone + 'static;
+    type Consent: ConsentStore + Clone + 'static;
 {% endif %}}
 
 pub struct ApiState<P: ApiPorts> {
     pub items: ItemService<P::Items>,
 {% if context.auth_enabled %}    pub users: UserService<P::Users>,
     pub auth: AuthState<ProviderVerifier>,
-    pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure>,
+    pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
+    pub consent: ConsentService<P::Consent>,
 {% endif %}}
 
 impl<P: ApiPorts> Clone for ApiState<P> {
@@ -65,21 +76,28 @@ impl<P: ApiPorts> Clone for ApiState<P> {
 {% if context.auth_enabled %}            users: self.users.clone(),
             auth: self.auth.clone(),
             erasure: self.erasure.clone(),
+            consent: self.consent.clone(),
 {% endif %}        }
     }
 }
 
-{% if context.auth_enabled %}pub struct ErasureApi<D, E> {
-    pub service: ErasureService<D>,
+{% if context.auth_enabled %}pub struct ErasureApi<D, E, A = NoAuditEvents> {
+    pub service: ErasureService<D, A>,
     pub product: Arc<E>,
 }
 
-impl<D: Clone, E> Clone for ErasureApi<D, E> {
+impl<D: Clone, E, A: Clone> Clone for ErasureApi<D, E, A> {
     fn clone(&self) -> Self {
         Self {
             service: self.service.clone(),
             product: Arc::clone(&self.product),
         }
+    }
+}
+
+impl<P: ApiPorts> FromRef<ApiState<P>> for ConsentService<P::Consent> {
+    fn from_ref(state: &ApiState<P>) -> Self {
+        state.consent.clone()
     }
 }
 
@@ -107,10 +125,17 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
             get(get_item::<P>)
                 .put(update_item::<P>)
                 .delete(delete_item::<P>),
-        );
+        )
+        .route("/sync/items", get(pull_items::<P>));
 {% if context.auth_enabled %}    let fence = middleware::from_fn_with_state(state.clone(), erasure_fence::<P>);
+    let privacy_signal = middleware::from_fn_with_state(
+        state.consent.clone(),
+        record_global_privacy_control::<P::Consent>,
+    );
     let protected = protected
         .route("/me", get(current_user::<P>))
+        .merge(consent_routes::<ApiState<P>, P::Consent>())
+        .route_layer(privacy_signal)
         .route_layer(fence);
     let reconciliation = Router::new()
         .route("/me", delete(erase_current_user::<P>))
@@ -169,6 +194,94 @@ impl From<Item> for ItemDto {
 #[serde(rename_all = "camelCase")]
 pub struct SaveItemRequest {
     pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
+pub struct PullItemsQuery {
+    /// Revision of the last change the client applied; 0 pulls everything.
+    #[serde(default)]
+    pub after_revision: i64,
+    /// Id of the last change the client applied. Omitted, the pull skips every change of `afterRevision`.
+    pub after_id: Option<Uuid>,
+    /// The `horizonRevision` the previous page returned, while a resync pass is running.
+    pub horizon_revision: Option<i64>,
+    /// Page size, 1 to 500. Defaults to 100.
+    pub limit: Option<usize>,
+    /// Random id the device keeps for its install; each device of an account sends its own, because the cursor belongs to one device.
+    pub device_id: Option<Uuid>,
+}
+
+/// An item's state at `revision`. A deleted item has `deleted: true` and no name.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemChangeDto {
+    pub id: Uuid,
+    pub revision: i64,
+    pub deleted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl From<ItemChange> for ItemChangeDto {
+    fn from(change: ItemChange) -> Self {
+        Self {
+            id: change.id,
+            revision: change.revision,
+            deleted: change.name.is_none(),
+            name: change.name,
+        }
+    }
+}
+
+/// One page of item changes. Send `nextRevision`, `nextId` and `horizonRevision` back with the
+/// next pull; `more` is false once the client has caught up.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemPullPageDto {
+    pub changes: Vec<ItemChangeDto>,
+    pub next_revision: i64,
+    pub next_id: Uuid,
+    pub more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horizon_revision: Option<i64>,
+}
+
+impl From<ItemPullPage> for ItemPullPageDto {
+    fn from(page: ItemPullPage) -> Self {
+        Self {
+            changes: page.changes.into_iter().map(Into::into).collect(),
+            next_revision: page.next.revision,
+            next_id: page.next.id,
+            more: page.more,
+            horizon_revision: page.horizon_revision,
+        }
+    }
+}
+
+impl PullItemsQuery {
+    fn pull(self) -> Result<ItemPull, ApiError> {
+        let limit = match self.limit {
+            None => DEFAULT_PULL_LIMIT,
+            Some(limit) => std::num::NonZeroUsize::new(limit)
+                .filter(|limit| *limit <= MAX_PULL_LIMIT)
+                .ok_or_else(|| ApiError::validation_field("limit", "must be between 1 and 500"))?,
+        };
+        let after = match self.after_id {
+            Some(id) => SyncCursor {
+                revision: self.after_revision,
+                id,
+            },
+            None => SyncCursor::after_revision(self.after_revision),
+        };
+        Ok(ItemPull {
+            after,
+            horizon_revision: self.horizon_revision,
+            limit,
+            device: self.device_id,
+        })
+    }
 }
 
 {% if context.auth_enabled %}#[derive(Clone, Debug, Serialize, ToSchema)]
@@ -468,6 +581,33 @@ async fn delete_item<P: ApiPorts>(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(
+    get,
+    path = "/sync/items",
+{% if context.auth_enabled %}    security(("bearerAuth" = [])),
+{% endif %}    params(PullItemsQuery),
+    responses(
+        (status = 200, description = "Item changes after the cursor, deletions included", body = ItemPullPageDto),
+        (status = 400, description = "Invalid cursor or limit", body = ErrorEnvelope),
+        (status = 409, description = "resync_required: pull again from revision 0; details.horizonRevision names the horizon", body = ErrorEnvelope){% if context.auth_enabled %},
+        (status = 401, description = "Authentication required", body = ErrorEnvelope){% endif %}
+    ),
+    tag = "items"
+)]
+async fn pull_items<P: ApiPorts>(
+    State(state): State<ApiState<P>>,
+{% if context.auth_enabled %}    principal: Principal,
+{% endif %}    ApiQuery(query): ApiQuery<PullItemsQuery>,
+) -> Result<Json<ItemPullPageDto>, ApiError> {
+    let pull = query.pull()?;
+    state
+        .items
+        .pull({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %}, pull)
+        .await
+        .map(|page| Json(page.into()))
+        .map_err(map_service_error)
+}
+
 fn map_service_error(error: ServiceError) -> ApiError {
     match error {
 {% if context.auth_enabled %}        ServiceError::Repository(RepositoryError::ProfileErased) => ApiError::new(
@@ -483,6 +623,20 @@ fn map_service_error(error: ServiceError) -> ApiError {
         }
         ServiceError::Repository(RepositoryError::Conflict) => {
             ApiError::conflict("Item already exists")
+        }
+        ServiceError::Repository(RepositoryError::ResyncRequired { horizon_revision }) => {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                RESYNC_REQUIRED_CODE,
+                "Pull again from revision 0",
+            )
+            .with_details(BTreeMap::from([(
+                HORIZON_REVISION_DETAIL.to_owned(),
+                horizon_revision.into(),
+            )]))
+        }
+        ServiceError::Repository(RepositoryError::InvalidCursor) => {
+            ApiError::validation_field("afterRevision", "must not be negative")
         }
         error @ ServiceError::Repository(RepositoryError::Unavailable(_)) => {
             baukit_telemetry::tracing::error!(%error, "repository unavailable");
@@ -521,6 +675,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% else %}        "Generated Baukit item service.",
 {% endif %}    );
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
+    document.merge(ConsentOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
     error_response_rules().apply(&mut document);
 {% if context.platform %}    document.merge(baukit_suite::platform::PlatformOpenApi::openapi());
@@ -573,8 +728,8 @@ fn error_response_rules() -> ErrorResponseRules {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(list_items, get_item, create_item, update_item, delete_item{% if context.auth_enabled %}, current_user, erase_current_user, erasure_status{% endif %}),
-    components(schemas(ItemDto, SaveItemRequest, ErrorEnvelope, ErrorBody{% if context.auth_enabled %}, CurrentUserDto, ErasureDto{% endif %})),
+    paths(list_items, get_item, create_item, update_item, delete_item, pull_items{% if context.auth_enabled %}, current_user, erase_current_user, erasure_status{% endif %}),
+    components(schemas(ItemDto, SaveItemRequest, ItemChangeDto, ItemPullPageDto, ErrorEnvelope, ErrorBody{% if context.auth_enabled %}, CurrentUserDto, ErasureDto{% endif %})),
     tags(
         (name = "items", description = "Example item operations"){% if context.auth_enabled %},
         (name = "auth", description = "Protected identity example"){% endif %}
@@ -601,5 +756,58 @@ mod tests {
         let error = map_service_error(ServiceError::Invalid(error));
         assert_eq!(error.status(), StatusCode::BAD_REQUEST);
         assert_eq!(error.code(), "text_too_long");
+    }
+
+    fn query(limit: Option<usize>) -> PullItemsQuery {
+        PullItemsQuery {
+            after_revision: 7,
+            after_id: None,
+            horizon_revision: Some(9),
+            limit,
+            device_id: None,
+        }
+    }
+
+    #[test]
+    fn pull_query_accepts_limits_from_one_to_the_maximum() {
+        for limit in [None, Some(1), Some(MAX_PULL_LIMIT.get())] {
+            let pull = query(limit).pull().expect("limit should be accepted");
+            assert_eq!(pull.after, SyncCursor::after_revision(7));
+            assert_eq!(pull.horizon_revision, Some(9));
+            assert_eq!(pull.device, None);
+        }
+    }
+
+    #[test]
+    fn pull_query_carries_the_device() {
+        let device = Uuid::from_u128(7);
+        let pull = PullItemsQuery {
+            device_id: Some(device),
+            ..query(None)
+        }
+        .pull()
+        .expect("a device id should be accepted");
+        assert_eq!(pull.device, Some(device));
+    }
+
+    #[test]
+    fn pull_query_rejects_an_empty_or_oversized_page() {
+        for limit in [0, MAX_PULL_LIMIT.get() + 1] {
+            let error = query(Some(limit))
+                .pull()
+                .expect_err("limit should be rejected");
+            assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[test]
+    fn stale_cursors_answer_resync_required_with_the_horizon() {
+        let error = map_service_error(ServiceError::Repository(RepositoryError::ResyncRequired {
+            horizon_revision: 12,
+        }));
+        assert_eq!(error.status(), StatusCode::CONFLICT);
+        assert_eq!(error.code(), RESYNC_REQUIRED_CODE);
+        let error = map_service_error(ServiceError::Repository(RepositoryError::InvalidCursor));
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
     }
 }

@@ -10,6 +10,7 @@ use std::{
 use axum::Router;
 use baukit_auth::AuthState;
 use baukit_config::{BaukitConfig, Environment};
+use baukit_data_subject::consent::ConsentService;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_ops::{PoolMetricsSampler, TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
@@ -28,12 +29,16 @@ use snapshot_app_bin::ApiDependencies;
 use snapshot_app_bin::IdentityDeletionHandler;
 use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
+use snapshot_app_bin::audit_events;
 use snapshot_app_bin::auth_verifier;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
+use snapshot_app_bin::consent_store;
 use snapshot_app_bin::identity_erasure;
+use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
 use snapshot_app_bin::register_identity_provider_readiness;
+use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use snapshot_app_postgres::PostgresItemRepository;
 use snapshot_app_postgres::PostgresProfileErasure;
@@ -123,7 +128,9 @@ impl Backend {
                 ..WorkerConfig::default()
             },
         )?;
-        let item_service = ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone())));
+        let sync_trace = sync_trace("api")?;
+        let items = PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace.clone());
+        let item_service = ItemService::new(Arc::new(items));
         let users = UserService::new(Arc::new(PostgresUserRepository::new(
             pool.clone(),
             erasure_service.store().clone(),
@@ -136,8 +143,12 @@ impl Backend {
             auth: auth.clone(),
             erasure: ErasureApi {
                 service: erasure_service,
-                product: Arc::new(PostgresProfileErasure),
+                product: Arc::new(PostgresProfileErasure::default().with_sync_trace(sync_trace)),
             },
+            consent: ConsentService::new(
+                consent_store(pool.clone())?,
+                config.product.consent.policy()?,
+            ),
         };
         Ok(Self {
             api: ApiDependencies {
@@ -171,11 +182,19 @@ async fn serve(
         move || traffic_gate.stop_accepting()
     });
     let erasure = backend.api.api_state.erasure.service.clone();
+    let audit = audit_events(backend.api.pool.clone())?;
     let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
         telemetry.prometheus_handle().clone(),
+        telemetry.exemplars().clone(),
         traffic_gate,
+    )?;
+    let operations = mount_log_level_route(
+        operations,
+        telemetry.log_level().clone(),
+        config.ops.admin_token.as_ref(),
+        audit,
     )?;
     if config.environment == Environment::Local {
         drop((readiness, erasure));
@@ -234,6 +253,7 @@ use std::time::Duration;
 use axum::{Router, http::Method};
 use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 use baukit_config::{BaukitConfig, Environment};
+use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 use sqlx::PgPool;
 
@@ -271,6 +291,8 @@ impl ApiPorts for ProductPorts {
     type Users = PostgresUserRepository;
     type IdentityDeleter = Arc<IdentityDeleter>;
     type ProductErasure = PostgresProfileErasure;
+    type AuditEvents = crate::ProductAuditEvents;
+    type Consent = crate::ProductConsentStore;
 }
 
 /// The API state the binary serves.
@@ -278,6 +300,12 @@ pub type ProductApiState = ApiState<ProductPorts>;
 
 /// The dependencies the binary composes the API from.
 pub type ProductApiDependencies = ApiDependencies<ProductPorts>;
+
+/// Client error reports from the web and mobile apps. Callers sign in after errors can
+/// happen, so the relay takes no credentials and sits in the IP rate-limit bucket.
+fn client_telemetry() -> Router {
+    client_telemetry_router(ClientTelemetryOptions::default())
+}
 
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts, V = ProviderVerifier> {
@@ -330,7 +358,10 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         http = http.with_hsts(HSTS_MAX_AGE);
     }
     let mut late = Vec::new();
-    let mut late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
+    let mut late_routes = vec![
+        (Method::GET, SECURITY_TXT_ROUTE),
+        (Method::POST, CLIENT_TELEMETRY_ROUTE),
+    ];
     if config.product.auth.browser_session.enabled {
         http.allow_credentials = true;
         let dependencies = BrowserSessionDependencies {
@@ -355,7 +386,9 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         deps.auth.clone(),
         limits.as_ref(),
     )?;
-    let api = api.merge(rate_limited(security_txt_router(), limits.as_ref()));
+    let api = api
+        .merge(rate_limited(security_txt_router(), limits.as_ref()))
+        .merge(rate_limited(client_telemetry(), limits.as_ref()));
     // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp_store = mcp_store(config, limits.as_ref())?;
     let item_reads = Arc::new(deps.item_service.clone());
@@ -652,7 +685,7 @@ use std::{error::Error, time::Duration};
 use axum::Router;
 use baukit_auth::browser_session::{
     self, AUTH_SESSION_ID_LIMIT, AUTH_SESSION_IP_LIMIT, BrowserSessionConfig,
-    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState,
+    BrowserSessionRateLimit, BrowserSessionRateLimits, BrowserSessionState, SessionTrace,
 };
 use baukit_config::{Environment, Secret, Validate, ValidationError, ValidationErrors};
 use baukit_credential_vault::CredentialCipher;
@@ -843,9 +876,14 @@ pub async fn browser_session_router(
         dependencies.rate_limit,
         local,
     )?;
+    let audit = crate::audit_events(dependencies.pool.clone())?;
+    let trace =
+        SessionTrace::from_env("api")?.with_subject_logins("api", dependencies.pool.clone())?;
     let state =
         BrowserSessionState::discover(config, dependencies.http, dependencies.pool, limiter)
-            .await?;
+            .await?
+            .with_audit_events(audit)
+            .with_trace(trace)?;
     Ok(Some(browser_session::router(state)))
 }
 
@@ -930,9 +968,9 @@ use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
 };
+use baukit_sync::trace::{SyncTrace, SyncTraceError};
 
 use snapshot_app_domain::InternalUser;
-use snapshot_app_domain::Item;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
 use snapshot_app_ports::UserRepository;
@@ -944,6 +982,7 @@ use uuid::Uuid;
 
 mod compose;
 mod config;
+mod memory;
 mod probe;
 mod rate_limits;
 mod security_txt;
@@ -953,15 +992,18 @@ pub use compose::{
 };
 
 pub use config::config_loader;
+pub use memory::InMemoryItemRepository;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, protect_routes, rate_limited};
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 mod browser_session;
+mod consent;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
+pub use consent::ConsentConfig;
 pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 
 const PRODUCT: &str = "snapshot-app";
@@ -970,6 +1012,7 @@ const PRODUCT: &str = "snapshot-app";
 #[serde(default)]
 pub struct ProductConfig {
     pub auth: AuthConfig,
+    pub consent: ConsentConfig,
     pub mcp: baukit_mcp::McpConfig,
 }
 
@@ -979,6 +1022,7 @@ impl Validate for ProductConfig {
         if let Err(auth) = self.auth.validate() {
             errors.extend(auth.into_errors());
         }
+        errors.extend(self.consent.validation_error());
         if self.auth.provider != AuthProvider::Oidc
             && (self.mcp.introspection_client_id.is_some()
                 || self.mcp.introspection_client_secret.is_some())
@@ -1095,84 +1139,6 @@ impl Validate for AuthConfig {
 }
 
 #[derive(Clone, Default)]
-pub struct InMemoryItemRepository {
-    items: Arc<RwLock<BTreeMap<Uuid, Item>>>,
-}
-
-impl InMemoryItemRepository {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl InMemoryItemRepository {
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<Uuid, Item>> {
-        self.items
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<Uuid, Item>> {
-        self.items
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-impl ItemRepository for InMemoryItemRepository {
-    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        Ok(self
-            .read()
-            .values()
-            .filter(|item| item.owner_id == owner_id)
-            .cloned()
-            .collect())
-    }
-
-    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
-        Ok(self
-            .read()
-            .get(&id)
-            .filter(|item| item.owner_id == owner_id)
-            .cloned())
-    }
-
-    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
-        let mut items = self.write();
-        if items.contains_key(&item.id) {
-            return Err(RepositoryError::Conflict);
-        }
-        items.insert(item.id, item.clone());
-        Ok(item)
-    }
-
-    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
-        let mut items = self.write();
-        match items.get_mut(&item.id) {
-            Some(stored) if stored.owner_id == item.owner_id => {
-                stored.clone_from(&item);
-                Ok(Some(item))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
-        let mut items = self.write();
-        if items.get(&id).is_some_and(|item| item.owner_id == owner_id) {
-            items.remove(&id);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    async fn ready(&self) -> Result<(), RepositoryError> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Default)]
 pub struct InMemoryUserRepository {
     users: Arc<RwLock<BTreeMap<String, Uuid>>>,
 }
@@ -1199,10 +1165,36 @@ impl UserRepository for InMemoryUserRepository {
     }
 }
 
+/// A trace process name, `<role>-<HOSTNAME>`, so replicas that share `BAUKIT_TRACE_DIR` keep
+/// separate files.
+fn trace_process(role: &str) -> String {
+    let host: String = std::env::var("HOSTNAME")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if host.is_empty() {
+        role.to_owned()
+    } else {
+        format!("{role}-{host}")
+    }
+}
+
+/// The SyncPull trace of this process. It writes nothing unless the binary was built with
+/// `BAUKIT_TRACE_VALIDATION=1` and `BAUKIT_TRACE_DIR` is set.
+///
+/// # Errors
+///
+/// [`SyncTraceError::Process`] when `role` has characters a trace file name does not allow.
+pub fn sync_trace(role: &str) -> Result<SyncTrace, SyncTraceError> {
+    SyncTrace::from_env(&trace_process(role))
+}
+
 pub fn operations_router<R: ItemRepository>(
     service: ItemService<R>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -1217,10 +1209,62 @@ pub fn operations_router<R: ItemRepository>(
     })?;
     let router = OpsRouter::new(identity, metrics)
         .with_readiness(readiness.clone())
+        .with_exemplars(exemplars)
         .with_traffic_gate(traffic_gate)
         .into_router();
     Ok((router, readiness))
 }
+
+/// Log-level changes one client IP may make per [`LOG_LEVEL_PERIOD`] before the route answers 429.
+pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
+/// Refill period of the log-level route's IP quota.
+pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
+///
+/// The route sits behind its own in-memory IP limiter. Every accepted change records a
+/// `config_changed` event in `audit` first; when that fails the filter stays and the route
+/// answers 503.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route<A>(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+    audit: A,
+) -> Result<Router, baukit_ratelimit::QuotaError>
+where
+    A: baukit_audit::AuditEvents + Clone + 'static,
+{
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::audited_log_level_router(control, token.clone(), audit);
+    Ok(operations.merge(rate_limited(route, Some(&limits))))
+}
+
+fn operator_ip_limits(
+    requests: u64,
+    period: std::time::Duration,
+) -> Result<RateLimits, baukit_ratelimit::QuotaError> {
+    let mut options = baukit_ratelimit::RateLimitOptions::default();
+    options.identity.enabled = false;
+    options.ip = baukit_ratelimit::RateLimitScopeOptions {
+        enabled: true,
+        quota: baukit_ratelimit::Quota::new(requests, period, OPERATOR_BURST)?,
+    };
+    Ok(RateLimits {
+        store: baukit_ratelimit::SharedRateLimitStore::new(
+            baukit_ratelimit::InMemoryRateLimitStore::default(),
+        ),
+        options,
+    })
+}
+
+const OPERATOR_BURST: u64 = 0;
 
 /// The identity provider's account deleter, picked from `auth.provider` at startup.
 pub enum IdentityDeleter {
@@ -1260,7 +1304,32 @@ impl IdentityAccountDeleter for IdentityDeleter {
     }
 }
 
-pub type IdentityErasureService = baukit_erasure::ErasureService<Arc<IdentityDeleter>>;
+/// The audit chain this deployment appends to. One product deployment is one tenant.
+pub const AUDIT_TENANT: &str = "snapshot-app";
+pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
+
+/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
+pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
+    Ok(baukit_audit::PostgresAuditEvents::new(
+        pool,
+        baukit_audit::TenantId::new(AUDIT_TENANT)?,
+    ))
+}
+
+/// The consent store the API runs on; every change lands in the audit chain.
+pub type ProductConsentStore =
+    baukit_data_subject::consent::PostgresConsentStore<ProductAuditEvents>;
+
+/// Consent records in PostgreSQL, audited in the same transaction.
+pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_audit::AuditError> {
+    Ok(
+        baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
+            .with_audit_events(audit_events(pool)?),
+    )
+}
+
+pub type IdentityErasureService =
+    baukit_erasure::ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>;
 pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
 
 /// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
@@ -1328,13 +1397,17 @@ pub fn identity_erasure(
     };
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
+    let audit = audit_events(pool.clone())?;
     let store = baukit_erasure::PostgresErasureStore::new(
         pool,
         secret(
             &auth.erasure_hash_key,
             "local-erasure-hash-key-not-for-production",
         )?,
-    )?;
+    )?
+    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process(
+        "api",
+    ))?);
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
@@ -1348,6 +1421,7 @@ pub fn identity_erasure(
             inline_timeout: std::time::Duration::from_secs(3),
             max_attempts: 12,
         },
-    )?;
+    )?
+    .with_audit_events(audit);
     Ok((service, handler))
 }

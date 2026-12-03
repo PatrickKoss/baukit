@@ -122,7 +122,12 @@ and need a cluster that composes it.
 `tests/ingress` installs the echo app with `baukit-app` and the chart's default
 `networkPolicy.ingressController`, reaches it through the Traefik Service by Host header, and reuses
 the probe runner to show that Traefik's pods get in and a pod from another namespace does not, even
-with Traefik's labels.
+with Traefik's labels. The same release enables the chart's `web` component with the stand-in web
+image the runner builds in `web/`. It starts on a read-only root, writes `/tmp/baukit-web/runtime-config.json`
+from `BAUKIT_WEB_API_URL` and exits without it, like a product web image. The suite reaches it on its
+own host through Traefik, reads the runtime config, checks that only `/tmp` and `/var/cache/nginx`
+take writes, and runs the same probe rows against its Service. The image builds from the echo
+image's digest-pinned nginx base; k3d imports it, so it has no registry digest of its own.
 
 ## Disruption suites
 
@@ -141,8 +146,29 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   pod and waits for a client pod that queries every second to succeed against the recreated instance
   without restarting. A two-instance switchover would need a replica and its base backup on a cluster
   sized for one instance, so the suite covers the single-instance case the local and small overlays run.
+  Its client inserts one row per second, and the suite records the recovery time and data-loss
+  window described below.
 - The Flagger rollback is `tests/canary`: the `echo-faulty` image fails the error gate twice and
   Flagger leaves the primary on the healthy image.
+
+## Continuity records
+
+`tests/postgres-failover` and `tests/backup-restore` measure what a product sets as `[continuity]`
+in `baukit.toml`. Each writes `continuity/<suite>.json` under `BAUKIT_E2E_ARTIFACTS` (`run.sh` exports
+its artifacts directory) through `continuity.py record`, in the format of
+`fixtures/continuity/result-v1.schema.json`.
+
+| Suite | Recovery time | Data-loss window | Default targets |
+| --- | --- | --- | --- |
+| `postgres-failover` | primary pod deleted to the client's first acknowledged insert | the client's last acknowledged insert before the deletion minus the newest of those rows left afterwards | RTO 240 s, RPO 0 s |
+| `backup-restore` | source cluster deleted to the sentinel read from the restored cluster | a row written after the backup and right before the deletion minus the newest row the restore holds | RTO 1800 s, RPO 900 s |
+
+The restore replays only archived WAL, so the last row of `backup-restore` is often lost and its
+window covers the time since the last archived segment. `BAUKIT_E2E_FAILOVER_RTO_SECONDS`,
+`BAUKIT_E2E_FAILOVER_RPO_SECONDS`, `BAUKIT_E2E_RESTORE_RTO_SECONDS` and
+`BAUKIT_E2E_RESTORE_RPO_SECONDS` change the targets. A value above its target writes the record with
+`"passed": false` and fails the suite. `test_continuity.py` covers the measurement and runs in
+`platform-validate`.
 
 ## Persistent clusters
 

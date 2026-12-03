@@ -15,7 +15,7 @@ pub(crate) struct PackageDependencies {
 
 pub(crate) const EXPO_WEB_SHAPE_DEPENDENCY: &str = "expo-router";
 /// Present in a Vite web app only; a web app that renders the Expo routes has its own client.
-pub(crate) const VITE_WEB_ONLY_FILES: &[&str] = &["web/src/api.ts"];
+pub(crate) const VITE_WEB_ONLY_FILES: &[&str] = &["web/src/api.ts", "web/src/runtime-config.ts"];
 
 /// True when `web/` is the Expo web build: a Vite app that renders the mobile
 /// Expo Router routes, so sign-in and API calls run through the mobile code.

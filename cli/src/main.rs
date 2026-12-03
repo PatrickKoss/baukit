@@ -5,10 +5,10 @@ use baukit_cli::{
     NewOptions,
     check::{CheckOptions, CheckRequest, run_check},
     cli::{
-        CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, ModelsCommand, NewCommand,
-        PolicyCheckCommand, PolicyCommand,
+        CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, InventoryCommand,
+        ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
     },
-    compliance::write_oscal,
+    compliance::{inventory::init as init_inventory, render as render_compliance, write_oscal},
     doctor, generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
     models::{CollectRequest, collect},
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
@@ -31,6 +31,15 @@ fn main() -> ExitCode {
         Commands::Compliance {
             command: ComplianceCommand::Oscal { root, check },
         } => report(write_oscal(&root, check).map(|line| vec![line])),
+        Commands::Compliance {
+            command: ComplianceCommand::Render { root, out },
+        } => report(render_compliance(&root, out.as_deref())),
+        Commands::Compliance {
+            command:
+                ComplianceCommand::Inventory {
+                    command: InventoryCommand::Init { root },
+                },
+        } => report(init_inventory(&root).map(|line| vec![line])),
         Commands::Models {
             command:
                 ModelsCommand::Trace {
@@ -127,9 +136,12 @@ fn report(outcome: Result<Vec<String>>) -> ExitCode {
 fn generate(command: &GenerateCommand) -> Result<Vec<String>> {
     match *command {
         GenerateCommand::Dockerfile { check } => {
-            let path = generate_dockerfile(&env::current_dir()?, check)?;
+            let paths = generate_dockerfile(&env::current_dir()?, check)?;
             let verb = if check { "checked" } else { "generated" };
-            Ok(vec![format!("{verb} {}", path.display())])
+            Ok(paths
+                .iter()
+                .map(|path| format!("{verb} {}", path.display()))
+                .collect())
         }
         GenerateCommand::Gitops => generate_gitops(&env::current_dir()?),
         GenerateCommand::ReleaseAgeExcludes => release_age_excludes(&env::current_dir()?),

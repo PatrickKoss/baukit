@@ -83,7 +83,13 @@ spec:
       command: [/app/migrate]
       networkPolicy:
         additionalEgress: *egress
-{% if context.mcp %}    mcp:
+{% if context.web %}    web:
+      enabled: true
+      replicas: 1
+      image:
+        repository: {{ context.gitops.pull_registry }}/{{ context.app_name }}-web
+        pullPolicy: IfNotPresent
+{% endif %}{% if context.mcp %}    mcp:
       enabled: true
       allowedOrigins: []
 {% endif %}    ingress:

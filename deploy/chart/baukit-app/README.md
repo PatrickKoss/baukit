@@ -299,32 +299,43 @@ replica count, 1 when the field is absent, and runs the canary at the primary's 
 one pod and `api.replicas` has no effect; enable autoscaling to run more, and Flagger copies the
 HPA to `<fullname>-api-primary`.
 
-## Web app and CSP
+## Web app
 
-`web.enabled` adds an nginx Deployment, Service, optional Ingress and NetworkPolicy for the
-static web app or the Expo web export. Build the image `FROM nginxinc/nginx-unprivileged` with the
-build output in `/usr/share/nginx/html`. The chart mounts its own `default.conf`, which sends the
-product CSP (ADR 0006 section 7), `Cross-Origin-Opener-Policy: same-origin`,
-`Cross-Origin-Resource-Policy: same-origin`, `X-Content-Type-Options: nosniff` and
-`Referrer-Policy: no-referrer` on every response and falls back to `index.html` for client routes.
+`web.enabled` adds a Deployment, Service, optional Ingress and NetworkPolicy for the product web
+image, which `baukit generate dockerfile` writes as `web/Dockerfile`. The image carries its own nginx
+config: it serves the build, `/healthz` and `/runtime-config.json`, and sends the CSP,
+`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`,
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every response. The chart
+mounts no nginx config.
 
-The policy comes from the build, which hashes every inline script into `dist/csp.txt`:
+The same image runs in every environment, so nothing environment-specific is in it. Each entry of
+`web.runtime` becomes the env var `BAUKIT_WEB_<NAME>`. At start the image validates the values,
+writes `/runtime-config.json` and adds their origins to the CSP. A missing or invalid value makes
+the container exit at start, so a rollout with a bad value never turns ready.
 
 ```sh
 helm upgrade --install app deploy/chart/baukit-app --set web.enabled=true \
-  --set-file web.contentSecurityPolicy=web/dist/csp.txt
+  --set-string web.runtime.API_URL=https://api.example.com \
+  --set-string web.runtime.OIDC_ISSUER=https://identity.example.com/realms/app
 ```
 
-Rendering fails when the policy is empty, spans lines, contains a double quote or allows
-`'unsafe-inline'` scripts. `web.ingress` reuses the API ingress class, annotations and cert-manager
-issuer. Serve web and API on one registrable domain (ADR 0006 section 8).
+`web.runtime.API_URL` is required, and rendering fails without it. The schema accepts names
+matching `^[A-Z][A-Z0-9_]*$` and non-empty string values. The names the template web app reads are
+`API_URL`, `OIDC_ISSUER`, `LOCAL_OIDC_ISSUER`, `POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL`
+and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
+
+The root filesystem is read-only. The pod gets two `emptyDir` volumes, `/tmp` (`tmpVolume.sizeLimit`)
+for everything the image renders at start and `/var/cache/nginx` (`web.cacheSizeLimit`).
+`web.ingress` reuses the API ingress class, annotations and cert-manager issuer. Serve web and API
+on one registrable domain (ADR 0006 section 8).
 
 | Value | Default | Description |
 |---|---:|---|
 | `web.terminationGracePeriodSeconds` | `30` | nginx pod grace period. |
 | `web.preStopSleepSeconds` | `5` | `preStop` sleep that keeps nginx serving while endpoints drop. Must be lower than the grace period. |
 | `web.startupProbe.enabled` / `periodSeconds` / `timeoutSeconds` / `failureThreshold` | `true` / `2` / `2` / `15` | `/healthz` startup probe. Turning it off needs `web.livenessProbe.enabled=false`. |
-| `web.livenessProbe.*` / `web.readinessProbe.*` | `10s` / `5s` period, `2s` timeout, `3` failures | `/healthz` liveness and readiness; the periods differ so the two probes are never identical. |
+| `web.livenessProbe.*` / `web.readinessProbe.*` | `10s` / `5s` period, `2s` timeout, `3` failures | TCP liveness on the http port, so only an nginx that stops accepting connections is restarted; `/healthz` readiness. |
+| `web.runtime` | `{}` | Map of `NAME` to value, passed as `BAUKIT_WEB_<NAME>`. `API_URL` is required. |
 | `web.cacheSizeLimit` | `64Mi` | `sizeLimit` of the nginx cache `emptyDir`. |
 | `web.resources` | `10m` CPU, `64Mi` memory, `32Mi`/`128Mi` ephemeral storage | Memory limit equals the request; no CPU limit. |
 | `web.podDisruptionBudget.minAvailable` / `maxUnavailable` | `""` / `""` | The web gets a budget when `web.replicas > 1`. Set at most one field, as for the API budget. |

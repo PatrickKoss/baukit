@@ -1,0 +1,64 @@
+id: ob-raw-fetch
+snapshots:
+  "const response = await fetch('/items');\n":
+    labels:
+    - source: fetch('/items')
+      style: primary
+      start: 23
+      end: 38
+    - source: fetch
+      style: secondary
+      start: 23
+      end: 28
+  "const response = await globalThis.fetch('/items');\n":
+    labels:
+    - source: globalThis.fetch
+      style: primary
+      start: 23
+      end: 39
+    - source: globalThis
+      style: secondary
+      start: 23
+      end: 33
+    - source: fetch
+      style: secondary
+      start: 34
+      end: 39
+  "const response = await window.fetch('/items', { method: 'POST' });\n":
+    labels:
+    - source: window.fetch
+      style: primary
+      start: 23
+      end: 35
+    - source: window
+      style: secondary
+      start: 23
+      end: 29
+    - source: fetch
+      style: secondary
+      start: 30
+      end: 35
+  "const transport = globalThis.fetch.bind(globalThis);\n":
+    labels:
+    - source: globalThis.fetch
+      style: primary
+      start: 18
+      end: 34
+    - source: globalThis
+      style: secondary
+      start: 18
+      end: 28
+    - source: fetch
+      style: secondary
+      start: 29
+      end: 34
+  "export async function listItems() { return fetch('/items'); }\n":
+    labels:
+    - source: fetch('/items')
+      style: primary
+      start: 43
+      end: 58
+    - source: fetch
+      style: secondary
+      start: 43
+      end: 48

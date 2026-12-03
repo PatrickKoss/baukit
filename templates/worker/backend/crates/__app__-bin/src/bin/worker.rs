@@ -12,8 +12,10 @@ use sqlx::PgPool;
 use tokio::net::TcpListener;
 
 use {{ context.app_crate }}_bin::ProductConfig;
-use {{ context.app_crate }}_bin::config_loader;
+{% if context.auth_enabled %}use {{ context.app_crate }}_bin::audit_events;
+{% endif %}use {{ context.app_crate }}_bin::config_loader;
 use {{ context.app_crate }}_bin::job_trace;
+use {{ context.app_crate }}_bin::mount_log_level_route;
 use {{ context.app_crate }}_bin::mount_requeue_route;
 use {{ context.app_crate }}_bin::worker_drain_budget;
 use {{ context.app_crate }}_bin::worker_operations_router;
@@ -74,6 +76,7 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
         runner.clone(),
         service_info.telemetry_identity().clone(),
         telemetry.prometheus_handle().clone(),
+        telemetry.exemplars().clone(),
         traffic_gate,
     )?;
     let operations = mount_requeue_route(
@@ -82,6 +85,12 @@ async fn run(config: BaukitConfig<ProductConfig>) -> Result<(), Box<dyn Error>> 
         job_types,
         config.product.worker.admin_token.as_ref(),
     )?;
+    let operations = mount_log_level_route(
+        operations,
+        telemetry.log_level().clone(),
+        config.ops.admin_token.as_ref(),
+{% if context.auth_enabled %}        audit_events(pool.clone())?,
+{% endif %}    )?;
     let listener =
         TcpListener::bind(SocketAddr::new(config.ops.bind_address, config.ops.port)).await?;
     tracing::info!(
@@ -123,17 +132,22 @@ fn init_telemetry(
     pool: &PgPool,
     trace: &JobTrace,
 ) -> Result<(AppWorkerRunner, &'static [&'static str]), Box<dyn Error>> {
-{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
+{% if context.platform or context.auth_enabled %}    let handler = Arc::new(RetentionJobHandler::new(
+        pool.clone(),
+        job_store(pool, trace),
+    )?);
     handler.enqueue_initial(jiff::Timestamp::now()).await?;
     let recurring = handler.recurring();
-{% else %}    let handler = Arc::new(DemoJobHandler::new());
+{% if context.auth_enabled %}    let audit_recurring = handler.audit_recurring();
+{% endif %}{% else %}    let handler = Arc::new(DemoJobHandler::new());
 {% endif %}    let job_types = handler.job_types();
     let runner = WorkerRunner::new(
         Arc::new(job_store(pool, trace)),
         handler,
         config.product.worker.worker_config(),
     )?{% if context.platform or context.auth_enabled %}
-    .with_recurring(recurring)?{% endif %};
+    .with_recurring(recurring)?{% endif %}{% if context.auth_enabled %}
+    .with_recurring(audit_recurring)?{% endif %};
     Ok((runner, job_types))
 }
 

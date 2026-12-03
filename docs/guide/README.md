@@ -15,6 +15,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Integrations](integrations.md): connectors, verified webhooks, OAuth state and the credential vault.
 - [Push and notifications](push-and-notifications.md): device registration, delivery, receipts and local notifications.
 - [Privacy](privacy.md): profile erasure, data-subject requests and analytics consent.
+- [Compliance](compliance.md): the data inventory, its check, and the TOM, control matrix, ASVS, record of processing and app store documents.
 - [Outbound HTTP and limits](outbound-and-limits.md): `baukit-egress` and rate limiting.
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
@@ -47,6 +48,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-push`](../../rust/crates/baukit-push/README.md) | Provider-neutral push delivery with an Expo adapter, a device registry and daily delivery claims. | [Push and notifications](push-and-notifications.md) |
 | [`baukit-erasure`](../../rust/crates/baukit-erasure/README.md) | Transactional profile erasure, keyed receipts and fences, and durable identity account deletion. | [Privacy](privacy.md) |
 | [`baukit-data-subject`](../../rust/crates/baukit-data-subject/README.md) | Data-subject wire types, identifier normalization and Ed25519 DSSE receipts. | [Privacy](privacy.md) |
+| [`baukit-audit`](../../rust/crates/baukit-audit/README.md) | Tamper-evident audit log: a hash chain per tenant, append-only triggers, retention per data class and a daily verify job. | [Privacy](privacy.md#audit-log) |
 | [`baukit-egress`](../../rust/crates/baukit-egress/README.md) | Outbound HTTP client that pins DNS answers to allowed addresses. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-resilience`](../../rust/crates/baukit-resilience/README.md) | Circuit breaker, jittered backoff, deadlines and a stale-on-error cache. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-ratelimit`](../../rust/crates/baukit-ratelimit/README.md) | Redis token buckets keyed by identity or client IP. | [Outbound HTTP and limits](outbound-and-limits.md) |
@@ -83,4 +85,6 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/pwa-web`](../../typescript/packages/pwa-web/README.md) | Request classification and cache strategies for a service worker you own. | [Frontend](frontend.md) |
 | [`@baukit/csp`](../../typescript/packages/csp/README.md) | Content Security Policy builder and security headers for web builds. | [Frontend](frontend.md) |
 | [`@baukit/type-guards`](../../typescript/packages/type-guards/README.md) | Runtime type guards for parsing unknown JSON. | [Frontend](frontend.md) |
+| [`@baukit/telemetry-web`](../../typescript/packages/telemetry-web/README.md) | Browser error reports to the API relay, with a root error boundary. | [Observability](observability.md) |
+| [`@baukit/telemetry-native`](../../typescript/packages/telemetry-native/README.md) | React Native `ErrorUtils` reports to the same relay. | [Observability](observability.md) |
 | [`@baukit/eslint-config`](../../typescript/packages/eslint-config/README.md) | Shared ESLint flat configs for baukit packages and products. | [Frontend](frontend.md) |

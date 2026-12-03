@@ -4,6 +4,13 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
+- `ApiError::internal` logs its cause with the whole `source()` chain (`loading the item failed: connection refused`) in the one `request failed with an internal error` ERROR line, instead of the outermost message only. A test drives a failing request through handler, service and adapter spans that use `err(level = "warn")` and checks that it writes exactly one ERROR event.
+- `client_telemetry_router` relays client error reports posted as OTLP/HTTP JSON logs to
+  `/telemetry/v1/logs`. It caps the body at 16 KiB and the batch at 20 records, keeps only the
+  allowlisted attributes and writes one `client error` line per report with its `trace_id`.
+
 ## [0.36.1] - 2026-12-02
 
 ## [0.36.0] - 2026-12-01

@@ -1,0 +1,245 @@
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from process_runner import run_process
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/trace-e2e.sh"
+JOBS = Path("crates/baukit-jobs/src")
+SESSION = Path("crates/baukit-auth/src/browser_session/service.rs")
+JOBS_FILES = (JOBS / "store.rs", JOBS / "store/lease.rs")
+
+
+def scrubbed_env() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("BAUKIT_", "PRUEFSTAND_", "TRACE_E2E_", "E2E_"))
+    }
+
+
+def run(*args: str, env: dict[str, str] | None = None) -> tuple[int, str]:
+    result = run_process(
+        ["bash", str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        env=scrubbed_env() if env is None else env,
+        timeout=60,
+    )
+    return result.returncode, result.stdout + result.stderr
+
+
+FAKE_CARGO = """#!/usr/bin/env bash
+printf 'cargo wrapper=%s %s\\n' "${RUSTC_WRAPPER-unset}" "$*" >>"$FAKE_LOG"
+[ "$1" = clean ] && [ -n "${FAKE_CLEAN_FAILS:-}" ] && exit 1
+if [ "$1" = build ]; then
+  mkdir -p "$TRACE_E2E_CLI_TARGET/debug"
+  printf '#!/bin/sh\\necho "baukit $*" >>"$FAKE_LOG"\\n' >"$TRACE_E2E_CLI_TARGET/debug/baukit"
+  chmod +x "$TRACE_E2E_CLI_TARGET/debug/baukit"
+fi
+"""
+FAKE_COREPACK = """#!/bin/sh
+echo "corepack $*" >>"$FAKE_LOG"
+"""
+FAKE_DOCKER = """#!/bin/sh
+echo "docker $*" >>"$FAKE_LOG"
+case " $* " in *" build "*) exit 1 ;; esac
+"""
+
+
+class FakeTools:
+    def __init__(self, test: unittest.TestCase) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        test.addCleanup(shutil.rmtree, self.root)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.log = self.root / "calls.log"
+        self.cli_target = self.root / "cli-target"
+        for name, body in (
+            ("cargo", FAKE_CARGO),
+            ("corepack", FAKE_COREPACK),
+            ("docker", FAKE_DOCKER),
+        ):
+            tool = self.bin / name
+            tool.write_text(body)
+            tool.chmod(0o755)
+
+    def env(self, **extra: str) -> dict[str, str]:
+        env = scrubbed_env()
+        env.update(
+            PATH=f"{self.bin}:{env['PATH']}",
+            FAKE_LOG=str(self.log),
+            TRACE_E2E_CLI_TARGET=str(self.cli_target),
+            RUSTC_WRAPPER="kache",
+            **extra,
+        )
+        return env
+
+    def calls(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+
+class TraceE2eRevertTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rust = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.rust)
+        for relative in (*JOBS_FILES, SESSION):
+            target = self.rust / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "rust" / relative, target)
+
+    def test_joblease_revert_drops_every_attempt_predicate(self) -> None:
+        code, output = run("revert", "joblease-attempt", str(self.rust))
+        self.assertEqual(code, 0, output)
+        for relative in JOBS_FILES:
+            original = (ROOT / "rust" / relative).read_text()
+            reverted = (self.rust / relative).read_text()
+            self.assertIn("attempts = $", original)
+            self.assertNotIn("attempts = $", reverted)
+        self.assertEqual((self.rust / SESSION).read_text(), (ROOT / "rust" / SESSION).read_text())
+
+    def test_bff_revert_awaits_the_refresh_inline(self) -> None:
+        code, output = run("revert", "bff-inline-refresh", str(self.rust))
+        self.assertEqual(code, 0, output)
+        reverted = (self.rust / SESSION).read_text()
+        self.assertIn(
+            "tokio::spawn(async move { service.refresh_detached",
+            (ROOT / "rust" / SESSION).read_text(),
+        )
+        self.assertNotIn("service.refresh_detached(&credential)", reverted)
+        self.assertIn("self.refresh_detached(credential).await", reverted)
+
+    def test_revert_fails_when_the_fixed_code_moved(self) -> None:
+        (self.rust / SESSION).write_text("fn refresh() {}\n")
+        code, output = run("revert", "bff-inline-refresh", str(self.rust))
+        self.assertEqual(code, 2)
+        self.assertIn("did not apply", output)
+
+    def test_unknown_revert_is_a_usage_error(self) -> None:
+        code, output = run("revert", "nothing", str(self.rust))
+        self.assertEqual(code, 2)
+        self.assertIn("unknown revert nothing", output)
+
+
+class TraceE2eFixtureTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tools = FakeTools(self)
+        self.parent = self.tools.root / "fixtures"
+
+    def test_fixture_builds_the_cli_from_clean_without_a_wrapper(self) -> None:
+        code, output = run(
+            "fixture", str(self.parent), "tvx", env=self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1")
+        )
+        self.assertEqual(code, 0, output)
+        manifest = ROOT / "cli/Cargo.toml"
+        target = f"--target-dir {self.tools.cli_target}"
+        web = self.parent / "tvx/web"
+        self.assertEqual(
+            self.tools.calls(),
+            [
+                f"cargo wrapper=sccache clean -p baukit-cli --manifest-path {manifest} {target}",
+                f"cargo wrapper= build --manifest-path {manifest} --bin baukit {target}",
+                f"baukit new tvx --backend --worker --web --auth oidc --dir {self.parent} "
+                f"--baukit-path {ROOT / 'rust'}",
+                f"corepack pnpm --dir {web} install --frozen-lockfile",
+                f"corepack pnpm --dir {web} exec playwright install chromium",
+            ],
+        )
+
+    def test_fixture_stops_when_the_clean_fails(self) -> None:
+        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_CLEAN_FAILS="1")
+        code, output = run("fixture", str(self.parent), "tvx", env=env)
+        self.assertNotEqual(code, 0, output)
+        calls = self.tools.calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("clean -p baukit-cli", calls[0])
+        self.assertFalse((self.tools.cli_target / "debug/baukit").exists())
+
+
+class TraceE2eImageCacheTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tools = FakeTools(self)
+        self.fixture = self.tools.root / "tvx"
+        self.fixture.mkdir()
+
+    def cache_prefixes(self, *revert: str) -> list[str]:
+        out = self.tools.root / f"out-{'-'.join(revert) or 'fixed'}"
+        env = self.tools.env(TRACE_E2E_PROJECT="tvx-e2e")
+        code, output = run("run", str(self.fixture), str(out), "stack", *revert, env=env)
+        self.assertEqual(code, 2, output)
+        override = (out / "compose.override.yaml").read_text()
+        return [
+            line.split(":", 1)[1].strip()
+            for line in override.splitlines()
+            if "CARGO_TARGET_CACHE_PREFIX" in line
+        ]
+
+    def test_each_variant_builds_in_its_own_target_cache(self) -> None:
+        self.assertEqual(self.cache_prefixes(), ["tvx-e2e-fixed"] * 4)
+        self.assertEqual(
+            self.cache_prefixes("bff-inline-refresh"), ["tvx-e2e-bff-inline-refresh"] * 4
+        )
+
+
+class TraceE2eUsageTest(unittest.TestCase):
+    def test_missing_arguments_print_usage(self) -> None:
+        code, output = run("run")
+        self.assertEqual(code, 2)
+        self.assertIn("scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]", output)
+
+    def test_unknown_scenario_is_rejected_before_docker(self) -> None:
+        with tempfile.TemporaryDirectory() as fixture, tempfile.TemporaryDirectory() as out:
+            code, output = run("run", fixture, out, "meteor")
+        self.assertEqual(code, 2)
+        self.assertIn("unknown scenario meteor", output)
+
+
+class TraceE2ePlatformTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tools = FakeTools(self)
+        self.parent = self.tools.root / "fixtures"
+
+    def test_platform_fixture_adds_platform_and_skips_the_web_install(self) -> None:
+        code, output = run("platform-fixture", str(self.parent), "tvp", env=self.tools.env())
+        self.assertEqual(code, 0, output)
+        calls = self.tools.calls()
+        self.assertEqual(len(calls), 3, calls)
+        self.assertIn("clean -p baukit-cli", calls[0])
+        self.assertTrue(calls[1].startswith("cargo wrapper= build"), calls)
+        self.assertEqual(
+            calls[2],
+            f"baukit new tvp --backend --platform --worker --web --auth oidc --dir {self.parent} "
+            f"--baukit-path {ROOT / 'rust'}",
+        )
+
+    def test_platform_fixture_stops_when_the_clean_fails(self) -> None:
+        env = self.tools.env(FAKE_CLEAN_FAILS="1")
+        code, output = run("platform-fixture", str(self.parent), "tvp", env=env)
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(len(self.tools.calls()), 1)
+
+    def override(self, scenario: str) -> str:
+        fixture = self.tools.root / "tvp-app"
+        fixture.mkdir(exist_ok=True)
+        out = self.tools.root / f"out-{scenario}"
+        env = self.tools.env(TRACE_E2E_PROJECT="tvp-e2e")
+        code, output = run("run", str(fixture), str(out), scenario, env=env)
+        self.assertEqual(code, 2, output)
+        return (out / "compose.override.yaml").read_text()
+
+    def test_suite_peer_leaves_puts_only_the_api_in_hub_mode(self) -> None:
+        override = self.override("suite-peer-leaves")
+        api = override.split("  trace-api:")[1].split("  trace-worker-1:")[0]
+        self.assertIn("TVP_APP__PLATFORM__RECEIVER_SECRET:", api)
+        self.assertIn('TVP_APP__PLATFORM_HUB__ALLOW_LOCAL_HTTP: "true"', api)
+        self.assertEqual(override.count("RECEIVER_SECRET"), 1)
+
+    def test_other_scenarios_keep_the_api_standalone(self) -> None:
+        self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
+
+
+if __name__ == "__main__":
+    unittest.main()

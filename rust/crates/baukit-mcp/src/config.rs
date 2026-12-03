@@ -31,7 +31,7 @@ pub struct McpConfig {
     /// Requests per minute for one resolved product user, counted after the
     /// [`AuthenticationPolicy`](crate::AuthenticationPolicy) maps the verified identity.
     /// Bounds a user reached through several identities, API tokens or OAuth clients.
-    /// `None` (the default) applies only the per-identity `requests_per_minute` bucket.
+    /// `None` (the default) uses `requests_per_minute` for this bucket too.
     pub user_requests_per_minute: Option<u64>,
 }
 
@@ -124,8 +124,11 @@ impl McpConfig {
         per_minute(self.requests_per_minute)
     }
 
-    pub(crate) fn user_quota(&self) -> Result<Option<Quota>, QuotaError> {
-        self.user_requests_per_minute.map(per_minute).transpose()
+    pub(crate) fn user_quota(&self) -> Result<Quota, QuotaError> {
+        per_minute(
+            self.user_requests_per_minute
+                .unwrap_or(self.requests_per_minute),
+        )
     }
 
     pub(crate) fn metadata_url(&self) -> Result<String, McpConfigError> {
@@ -220,15 +223,21 @@ mod tests {
     }
 
     #[test]
-    fn user_quota_is_optional_and_validated() {
+    fn user_quota_falls_back_to_the_identity_quota_and_is_validated() {
         let config = valid();
-        assert!(config.user_quota().expect("valid").is_none());
+        assert_eq!(
+            config.user_quota().expect("valid"),
+            config.quota().expect("valid")
+        );
         let limited = McpConfig {
             user_requests_per_minute: Some(5),
             ..config.clone()
         };
         assert!(limited.validate().is_ok());
-        assert!(limited.user_quota().expect("valid").is_some());
+        assert_eq!(
+            limited.user_quota().expect("valid"),
+            per_minute(5).expect("valid")
+        );
         let zero = McpConfig {
             user_requests_per_minute: Some(0),
             ..config

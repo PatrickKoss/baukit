@@ -47,7 +47,8 @@ for unknown or erased subjects without refreshing. A filter inside the wrapped
 product handler runs too late because entitlement events bypass it. Apply the
 same existence check before read-through entitlement calls. The product owns
 this check and its suite-subject mapping. Report completed erasure through the hub
-API after product erasure finishes.
+API after product erasure finishes, with `HubClient::report_erasure_completed(erasure_id)`.
+See [Erasure completion](#erasure-completion).
 
 Call `settings.platform.receiver(inbox, handler)?`. If it returns `Some(receiver)`,
 merge `platform::router(receiver)` into the public router at its root. It exposes
@@ -257,6 +258,34 @@ because client-credentials mode repeats a request after a 401.
 `HubError::Unavailable` covers transport failures, timeouts, 408, 429 and 5xx.
 `InvalidResponse` means a 2xx body that breaks the contract. Other statuses
 return `Rejected { status, code }` with the Baukit error envelope code.
+
+### Erasure completion
+
+The product sends this once the erasure transaction committed:
+
+```text
+POST <api_url>/platform/v1/erasures/{erasureId}/completion
+Authorization: Bearer <service token>
+Idempotency-Key: <erasureId>
+Content-Type: application/json
+
+{"productId": "<product id>"}
+```
+
+`erasureId` is the `erasure_id` of the `erasure.requested` event. The path carries no
+suite subject, because the product no longer holds it once the erasure ran. The hub
+resolves the subject from the erasure id it issued.
+
+The hub answers:
+
+- 204 when it recorded the completion. A repeated report for the same erasure and
+  product also gets 204, so a retry after a lost answer is safe.
+- 401 when the token is missing or invalid. `HubClient` refreshes a
+  client-credentials token once and retries, because the request carries an
+  `Idempotency-Key`.
+- 404 when the erasure id is unknown or belongs to another product. This is a
+  permanent `HubError::Rejected`, so stop retrying and alert.
+- 429 or 5xx when it cannot accept the report now. `HubError::Unavailable`; retry later.
 
 ### Credits
 

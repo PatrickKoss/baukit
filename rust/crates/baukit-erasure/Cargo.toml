@@ -18,14 +18,25 @@ workspace = true
 default = ["keycloak", "api-providers"]
 api-providers = ["dep:baukit-egress", "dep:url"]
 keycloak = ["dep:baukit-egress", "dep:url"]
+# Emits ErasureSaga trace events into baukit_trace_events (see src/trace.rs).
+# Tests and local e2e trace builds only, never a release build.
+trace-validation = [
+    "dep:baukit-trace",
+    "baukit-trace/trace-validation",
+    "baukit-trace/postgres",
+    "baukit-jobs/trace-validation",
+    "baukit-auth/trace-validation",
+]
 
 [dependencies]
 metrics.workspace = true
 axum.workspace = true
+baukit-audit = { workspace = true, features = ["postgres"] }
 baukit-config.workspace = true
 baukit-egress = { workspace = true, optional = true }
 baukit-http.workspace = true
 baukit-jobs.workspace = true
+baukit-trace = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx.workspace = true
 aws-lc-rs.workspace = true
@@ -39,10 +50,12 @@ url = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+baukit-audit = { path = "../baukit-audit", default-features = false, features = ["postgres", "maintenance", "test-support"] }
 metrics-util.workspace = true
 baukit-auth = { path = "../baukit-auth" }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test" }
+baukit-trace = { path = "../baukit-trace" }
 reqwest = { workspace = true, features = ["form"] }
 testcontainers.workspace = true
 proptest = "1.12.0"

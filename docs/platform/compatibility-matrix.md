@@ -11,7 +11,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 
 | Tool | Tested baseline | Notes |
 |---|---|---|
-| Baukit | 0.36.1 | Crates, packages, templates and the chart release together at this version |
+| Baukit | 0.37.0 | Crates, packages, templates and the chart release together at this version |
 | Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.0 from `mise.toml` |
 | Node | 26.10.0 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.36.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |
@@ -40,7 +40,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | Configuration | config + dotenvy | chosen loader | Figment is not supported by the shared kit |
 | Outbound HTTP | reqwest | 0.13, rustls with the platform verifier | |
 | Auth | aws-lc-rs + JWKS | latest | Keycloak OIDC default; Clerk session-token adapter with `azp` validation; WorkOS AuthKit adapter bound to `client_id`. `ApiTokenStore` returns `ApiTokenStoreError` since 0.3.0. |
-| Local object storage | RustFS | 1.0.6 | [Release 1.0.6](https://github.com/rustfs/rustfs/releases/tag/1.0.6), pinned by multi-platform image digest. Local Loki, PostHog and CNPG use path-style S3 with region `us-east-1`. |
+| Local object storage | RustFS | 1.0.7 | [Release 1.0.7](https://github.com/rustfs/rustfs/releases/tag/1.0.7), pinned by multi-platform image digest. Local Loki, PostHog and CNPG use path-style S3 with region `us-east-1`. |
 | Development identity provider | Keycloak | 26.8.2 | Generated `compose.yaml` image; `make dev` reconciles the development realm from `realm-policy.json`. |
 | Integration tests | testcontainers | 0.28.0 | `baukit-test` uses `GenericImage` and no longer depends on testcontainers-modules, whose 0.15.0 release requires 0.27. `baukit-test` pins `postgres:18.7-alpine`; templates and smoke deploys use the same image. |
 | Sync revisions | `baukit-sync` | 0.32.0 | Per-owner revision allocation, locking revision reads, tombstone purge horizons with a pull-cursor guard, the syncable-table column convention, and a `user_id` to `owner_id` migration. SQLx 0.9 and PostgreSQL behind the `sqlx-postgres` feature; the hybrid logical clock needs neither. |

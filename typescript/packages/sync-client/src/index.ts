@@ -39,6 +39,13 @@ export type {
   RankedPushItem,
   RankPushBatchOptions,
 } from './push-batch.js';
+export {
+  checkPassCursor,
+  FULL_RESYNC_CURSOR,
+  pagePassHorizon,
+  PASS_HORIZON_FIELD,
+} from './pull-pass.js';
+export type { PullCursorVerdict } from './pull-pass.js';
 export { SyncScheduler } from './scheduler.js';
 export { defaultSyncRetryDelayMs, type RandomSource } from './scheduler-policy.js';
 export type {

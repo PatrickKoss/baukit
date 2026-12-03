@@ -1,0 +1,24 @@
+use anyhow::Result;
+
+use super::{CheckContext, Finding, Rule};
+use crate::compliance::inventory;
+
+const NAME: &str = "data-inventory";
+
+/// `data-inventory.toml` classifies every column the migrations create, names no column they do
+/// not, covers each personal table with erasure and export that exist in the code, lists every
+/// egress destination, and matches the committed mobile privacy manifest.
+pub struct DataInventory;
+
+impl Rule for DataInventory {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+        Ok(inventory::problems(context.root)?
+            .into_iter()
+            .map(|problem| Finding::error(NAME, &problem.path, problem.message))
+            .collect())
+    }
+}

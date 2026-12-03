@@ -67,6 +67,10 @@ DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
 DEFAULT_WORKER_MEMORY_MB = 1024
 DEFAULT_ANDROID_EMULATORS = 2
 CORES_PER_EMULATOR = 2
+# Cores the gate granted an emulator step; android-env.sh trusts them over host load at boot.
+EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
+# android-broker.sh keeps device leases while this PID lives, so they outlast the boot step.
+DEVICE_OWNER_VARIABLE = "BAUKIT_QA_DEVICE_OWNER_PID"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("backend", "fuzz", "images")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
@@ -994,6 +998,7 @@ class Runner:
         cores, drawn = self.cores_for(step)
         environment = held_environment(self.environment, waits)
         worker_environment(environment, cores, self.worker_caps)
+        emulator_grant_environment(environment, step.name in self.budget.emulator_steps, cores)
         print(
             f"gate: [{lane}] {step.name} started with {cores} "
             f"{'cores' if drawn else 'cores, light'}, "
@@ -1269,6 +1274,14 @@ def worker_caps_error(settings: dict) -> str | None:
         if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
             return f"gate: gate.worker-caps.{name} must be a positive integer, got {cap!r}"
     return None
+
+
+def emulator_grant_environment(
+    environment: dict[str, str], emulator_step: bool, cores: int
+) -> None:
+    environment.pop(EMULATOR_GRANT_VARIABLE, None)
+    if emulator_step:
+        environment[EMULATOR_GRANT_VARIABLE] = str(cores)
 
 
 def worker_environment(
@@ -1548,6 +1561,15 @@ def plan_or_disk_exit(
     return None
 
 
+def run_environment(mode: str, base: str | None, selection: Selection) -> dict[str, str]:
+    environment = dict(os.environ)
+    environment.setdefault(DEVICE_OWNER_VARIABLE, str(os.getpid()))
+    environment["BAUKIT_GATE_MODE"] = mode
+    environment["BAUKIT_GATE_BASE"] = base or ""
+    environment["BAUKIT_GATE_TOKENS"] = " ".join(sorted(selection.tokens))
+    return environment
+
+
 def run_command(arguments: argparse.Namespace) -> int:
     script = shlex.split(arguments.script)
     listing = run_process(
@@ -1587,10 +1609,7 @@ def run_command(arguments: argparse.Namespace) -> int:
     if selection.full:
         mode = "full"
     planned = plan(steps, selection)
-    environment = dict(os.environ)
-    environment["BAUKIT_GATE_MODE"] = mode
-    environment["BAUKIT_GATE_BASE"] = arguments.affected or ""
-    environment["BAUKIT_GATE_TOKENS"] = " ".join(sorted(selection.tokens))
+    environment = run_environment(mode, arguments.affected, selection)
     packages = rust_packages(arguments.cargo_workspace, mode, selection, changed, environment)
     extras = [packages] if packages else []
     cached, running = result_cache(arguments, planned, settings, environment, extras)

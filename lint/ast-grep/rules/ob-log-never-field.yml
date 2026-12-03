@@ -1,0 +1,89 @@
+id: ob-log-never-field
+language: rust
+severity: error
+message: "IP address, user agent or device id in a log or span field. Never log them, at any level."
+note: "OB-L12. They identify a person or a device, which GDPR and TDDDG section 25 cover. The names come from lint/log-fields.toml [never]."
+ignores:
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+utils:
+  field-name:
+    any:
+      # a plain name: `name = v`, `%name`, `?name`, or the bare `name` shorthand
+      - all:
+          - regex: '^(ip|client_ip|user_agent|device_id)$'
+          - any:
+              - precedes:
+                  regex: '^=$'
+              - follows:
+                  regex: '^[%?]$'
+                  not:
+                    follows:
+                      regex: '^=$'
+              - all:
+                  - follows:
+                      regex: '^[(,]$'
+                  - precedes:
+                      regex: '^[,)]$'
+      # `client.address = v`
+      - all:
+          - regex: '^address$'
+          - precedes:
+              regex: '^=$'
+          - follows:
+              regex: '^\.$'
+              follows:
+                regex: '^client$'
+      # `user_agent.original = v`
+      - all:
+          - regex: '^original$'
+          - precedes:
+              regex: '^=$'
+          - follows:
+              regex: '^\.$'
+              follows:
+                regex: '^user_agent$'
+      # `device.id = v`
+      - all:
+          - regex: '^id$'
+          - precedes:
+              regex: '^=$'
+          - follows:
+              regex: '^\.$'
+              follows:
+                regex: '^device$'
+  any-level:
+    any:
+      - inside:
+          kind: token_tree
+          inside:
+            kind: macro_invocation
+            regex: '^(::)?(tracing::)?(trace|debug|info|warn|error|event|trace_span|debug_span|info_span|warn_span|error_span|span)!'
+      # `#[instrument(fields(name = v))]`
+      - inside:
+          kind: token_tree
+          follows:
+            regex: '^fields$'
+          inside:
+            stopBy: end
+            kind: attribute_item
+            regex: '^#\[\s*(tracing::)?instrument\b'
+rule:
+  kind: identifier
+  matches: field-name
+  all:
+    - matches: any-level
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'

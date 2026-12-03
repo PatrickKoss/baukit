@@ -295,12 +295,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "baukit-audit"
+version = "0.37.0"
+dependencies = [
+ "baukit-jobs",
+ "baukit-runtime",
+ "baukit-telemetry",
+ "baukit-test",
+ "jiff 1.0.0",
+ "jiff-sqlx",
+ "metrics-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "testcontainers",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "baukit-auth"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-core",
@@ -312,6 +334,7 @@ dependencies = [
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -335,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-config"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "baukit-core",
  "config",
@@ -348,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-core"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -363,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-credential-vault"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -380,11 +403,12 @@ dependencies = [
 
 [[package]]
 name = "baukit-data-subject"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-erasure",
@@ -406,13 +430,14 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "utoipa",
  "uuid",
  "zeroize",
 ]
 
 [[package]]
 name = "baukit-egress"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "axum",
  "baukit-http",
@@ -438,10 +463,11 @@ dependencies = [
 
 [[package]]
 name = "baukit-erasure"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "baukit-audit",
  "baukit-auth",
  "baukit-config",
  "baukit-egress",
@@ -449,6 +475,7 @@ dependencies = [
  "baukit-jobs",
  "baukit-runtime",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -471,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-events"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "jiff 1.0.0",
  "serde",
@@ -480,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-http"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "axum",
  "baukit-config",
@@ -488,6 +515,7 @@ dependencies = [
  "baukit-openapi",
  "baukit-resilience",
  "baukit-telemetry",
+ "baukit-test",
  "metrics",
  "metrics-util",
  "opentelemetry",
@@ -509,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-integrations"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -532,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-jobs"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "baukit-egress",
  "baukit-resilience",
@@ -558,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-mcp"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -592,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-openapi"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "http",
  "serde",
@@ -604,30 +632,35 @@ dependencies = [
 
 [[package]]
 name = "baukit-ops"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "axum",
+ "baukit-audit",
  "baukit-config",
  "baukit-core",
  "baukit-http",
  "baukit-jobs",
+ "baukit-ops",
  "baukit-resilience",
  "baukit-telemetry",
  "baukit-test",
+ "jiff 1.0.0",
  "metrics-exporter-prometheus",
  "serde",
  "serde_json",
  "sqlx",
  "subtle",
+ "testcontainers",
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
 [[package]]
 name = "baukit-push"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -655,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-ratelimit"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "axum",
  "baukit-auth",
@@ -677,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-resilience"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "baukit-resilience",
  "proptest",
@@ -688,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-runtime"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "axum",
  "baukit-config",
@@ -709,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-suite"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -729,6 +762,7 @@ dependencies = [
  "baukit-suite",
  "baukit-telemetry",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -740,6 +774,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "thiserror",
  "tokio",
  "tower",
@@ -751,13 +786,14 @@ dependencies = [
 
 [[package]]
 name = "baukit-sync"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "axum",
  "baukit-http",
  "baukit-jobs",
  "baukit-sync",
  "baukit-test",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -774,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-telemetry"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "baukit-core",
  "baukit-telemetry",
@@ -797,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-test"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -840,9 +876,10 @@ dependencies = [
 
 [[package]]
 name = "baukit-trace"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "serde_json",
+ "sqlx",
  "tempfile",
  "thiserror",
  "tokio",
@@ -850,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-trace-consumer-recipe"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "baukit-trace",
  "tempfile",
@@ -3601,21 +3638,22 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.9.0"
+version = "3.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d24a7e92f4bcaa36b97fa93c4fa7ca8f3e669eced949345b3462dba333c7f909"
+checksum = "fc4fa9a7558c480e1817c0f02e9a73782001ac1f47fb9d26cc073915963282ea"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bytes",
- "chrono",
  "futures",
  "http",
  "http-body",
  "http-body-util",
  "indexmap 2.14.2",
+ "jiff 1.0.0",
  "libc",
  "pastey",
+ "percent-encoding",
  "pin-project-lite",
  "rand 0.10.3",
  "reqwest",
@@ -3630,6 +3668,8 @@ dependencies = [
  "tokio-util",
  "tower-service",
  "tracing",
+ "unicode-general-category",
+ "unicode-normalization",
  "uuid",
 ]
 
@@ -3829,7 +3869,6 @@ version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "687274d293b6cdc6e73e0fee520bf2049650090d7164f87672d212a3c530cf4a"
 dependencies = [
- "chrono",
  "dyn-clone",
  "ref-cast",
  "schemars_derive",

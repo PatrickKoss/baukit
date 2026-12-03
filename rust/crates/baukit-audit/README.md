@@ -1,0 +1,155 @@
+# baukit-audit
+
+A tamper-evident audit log on PostgreSQL. Each tenant has its own hash chain: every entry stores the
+hash of the entry before it, so an edited, removed or reordered row no longer links up and the daily
+verification reports it.
+
+```rust
+use baukit_audit::{AuditEvent, AuditLog as _, LoginMethod, Outcome, PostgresAuditLog, TenantId};
+
+let log = PostgresAuditLog::new(pool);
+let tenant = TenantId::new("tenant-a")?;
+let subject = log.pseudonym(&tenant, &account_id).await?;
+let event = AuditEvent::Login { subject, method: LoginMethod::Oidc, outcome: Outcome::Succeeded };
+log.append(&tenant, &event, jiff::Timestamp::now()).await?;
+```
+
+`append_in_transaction` appends inside the caller's transaction, so the entry commits or rolls back
+with the change it records.
+
+## Events
+
+`AuditEvent` is a typed enum, schema version 1 (`EVENT_VERSION`):
+
+| Event | Data class |
+|---|---|
+| `login` | security |
+| `api_token_created`, `api_token_revoked` | security |
+| `data_exported`, `subject_erased`, `consent_changed` | privacy |
+| `role_changed`, `admin_action`, `config_changed` | administration |
+
+Events hold pseudonymous subject ids (`SubjectRef`), opaque ids (token id, request id) and codes.
+A `Code` accepts only `a-z`, `0-9` and `._:-`, up to 64 bytes, so a name, an email address or a
+token cannot go into a role, action or config key. There is no field for IP addresses or user
+agents. A new field in an existing event bumps `EVENT_VERSION`. A new event type starts at the
+current version, because no stored entry of that type exists yet.
+
+## Pseudonymous subjects and erasure
+
+`AuditLog::pseudonym` maps an account id to a random UUID in `baukit_audit_subjects` and reuses it on
+later calls. Entries store only the UUID. `AuditLog::forget_subject` deletes the mapping, and erasure
+calls it. The entries stay and the chain still verifies, but nothing in the log links them to the
+person any more. A later `pseudonym` call for the same account id returns a new UUID.
+
+## Emitting from other crates
+
+Crates that perform an audited action depend on the `AuditEvents` port, not on PostgreSQL. With
+default features off, `baukit-audit` pulls in only jiff, serde, sha2, thiserror and uuid, so
+baukit-auth, baukit-erasure and baukit-data-subject can depend on it without a cycle. Each takes an
+`A: AuditEvents` type parameter that defaults to `NoAuditEvents` and a `with_audit_events` setter.
+
+| Action | Emitter | When |
+|---|---|---|
+| `login` | `BrowserSessionState` (baukit-auth) | after the exchange commits the session |
+| `api_token_created`, `api_token_revoked` | `ApiTokenService` (baukit-auth) | after the store write |
+
+Every emitter names the account by its authentication subject, the key erasure forgets. API tokens
+only know the owner id, so `ApiTokenService` resolves it through `ApiTokenAuditAccount`; the default
+`OwnerIdIsSubject` matches `ApiTokenVerifier`, which uses the owner id as the subject.
+| `subject_erased` | `ErasureService` (baukit-erasure) | in the receipt transaction |
+| `data_exported` | data-subject export worker | in the result transaction, once per subject |
+| `consent_changed` | `PostgresConsentStore` (baukit-data-subject) | in the transaction that appends the consent record |
+| `config_changed` | `audited_log_level_router` (baukit-ops) | before `PUT /ops/log-level` changes the filter; a failed record leaves the filter and answers 503 |
+
+Crates that already hold a PostgreSQL transaction call `TransactionalAuditEvents::record_in` (the
+`postgres` feature), so the entry commits or rolls back with the action. `PostgresAuditEvents`
+implements both traits for one tenant. It resolves each account id to its pseudonym, and for
+`subject_erased` it appends first and then forgets the pseudonym in the same transaction.
+`RecordingAuditEvents` (the `test-support` feature) keeps actions in memory for tests.
+
+## Canonical encoding
+
+All integers are big-endian. `lp(x)` is a `u32` byte length followed by the bytes.
+
+The payload digest is SHA-256 over:
+
+```text
+lp("baukit-audit/payload/v1") lp(event_type)
+then for each field, in the order of the table below:
+  lp(name) 0x00                  when the field is absent
+  lp(name) 0x01 lp(utf8 value)   when it is present
+```
+
+| Event | Fields |
+|---|---|
+| `login` | `subject`, `method`, `outcome` |
+| `role_changed` | `actor`, `subject`, `role`, `change` |
+| `api_token_created`, `api_token_revoked` | `actor`, `subject`, `token_id` |
+| `data_exported`, `subject_erased` | `actor`, `subject`, `request_id` |
+| `admin_action` | `actor`, `action`, `target` |
+| `config_changed` | `actor`, `key` |
+| `consent_changed` | `subject`, `purpose`, `policy_version`, `change` |
+
+UUIDs are lowercase hyphenated text. `actor` is absent for the system and the subject UUID otherwise.
+Enum values are their snake_case JSON names (`oidc`, `magic_link`, `succeeded`, `granted`, `withdrawn`).
+
+The entry bytes are:
+
+```text
+lp("baukit-audit/entry/v1") lp(tenant_id) u64(seq) i64(occurred_at, microseconds since 1970)
+lp(data_class) lp(event_type) u32(event_version)
+0x00, or 0x01 followed by the 16 subject UUID bytes
+payload_digest (32 bytes)
+```
+
+and `hash = SHA-256(prev_hash || entry bytes)`. The first entry of a tenant has a `prev_hash` of 32
+zero bytes. `fixtures/audit/chain-v1.json` holds three chained entries with their bytes and hashes,
+computed by a separate reference encoder. `tests/vectors.rs` replays them.
+
+## Database guards
+
+`migrations/0001_baukit_audit.sql` creates the tables and triggers. Copy it into the product's
+migrations directory. It follows `docs/migrations/authoring-sql-migrations.md`: it sets
+`lock_timeout` and `statement_timeout` first, and a second run changes nothing. `event_version` is
+a `bigint` whose CHECK keeps it between 1 and `u32::MAX`, the range the entry bytes encode.
+
+The triggers raise SQLSTATE `42501` for:
+
+- any `UPDATE` of an entry, except setting a present payload to `NULL` with every other column
+  unchanged (retention redaction; the digest stays, so the chain still verifies);
+- any `DELETE` of an entry at or above the tenant's anchor, and any `TRUNCATE`;
+- moving a head backwards, changing a hash without a new entry, or deleting a head.
+
+Appends lock the tenant's head row with `SELECT ... FOR UPDATE`, so parallel appends for one tenant
+queue up and the `(tenant_id, seq)` primary key never sees a fork.
+
+The triggers stop the application role. A database owner can drop them. The chain is what detects
+that kind of change afterwards.
+
+## Retention
+
+`RetentionPolicy` sets a period per data class (defaults: security 400 days, privacy 3 years,
+administration 400 days). `AuditLog::apply_retention` does two things in one transaction:
+
+1. It redacts the payload of every expired entry. The row and its digest stay.
+2. It moves the tenant's anchor to the first entry that has not expired, records that entry's
+   `prev_hash` as `anchor_prev_hash`, and deletes every row below the anchor.
+
+The verifier starts at the anchor with `anchor_prev_hash`, so the rest of the chain still verifies.
+An entry of a longer-lived class holds back deletion of the rows after it, but those rows lose their
+payload on time.
+
+## Verification and the recurring job
+
+`ChainVerification::verify_all` walks every tenant from its anchor to its head and records:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `audit_chain_verifications_total` | counter | `outcome`: `intact`, `broken`, `error` |
+| `audit_chain_broken_tenants` | gauge | none |
+
+`AuditMaintenanceJob` is a `baukit-jobs` handler for the daily `audit.maintenance` job. It verifies
+first and applies retention second, so retention never deletes rows before a break in them is
+counted. Register it with `WorkerRunner::with_recurring(job.recurring())` and call
+`enqueue_initial` at worker start. The `BaukitAuditChainBroken` alert fires on the gauge. Its runbook
+is `docs/runbooks/app/audit-chain-broken.md`.

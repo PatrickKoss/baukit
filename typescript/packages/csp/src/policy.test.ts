@@ -151,6 +151,7 @@ describe('security headers', () => {
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Resource-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
     });
     expect(Object.keys(SECURITY_HEADERS)).not.toContain('Cross-Origin-Embedder-Policy');
   });

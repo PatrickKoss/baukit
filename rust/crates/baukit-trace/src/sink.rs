@@ -87,6 +87,12 @@ impl TraceRun {
         })
     }
 
+    /// `<test>-<seed>`, the stem of every file this run writes.
+    #[must_use]
+    pub fn process(&self) -> String {
+        format!("{}-{}", self.test, self.seed)
+    }
+
     #[must_use]
     pub fn file_path(&self, dir: &Path, model: &str) -> PathBuf {
         dir.join(model)
@@ -172,12 +178,7 @@ impl NdjsonFileSink {
         record: &TraceRecord,
         source: SeqSource,
     ) -> Result<(), TraceError> {
-        if !is_name(&record.model) {
-            return Err(TraceError::InvalidName {
-                field: "model",
-                value: record.model.clone(),
-            });
-        }
+        check_model(record)?;
         let clock = state.clock.tick()?;
         let trace = match state.files.entry(record.model.clone()) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -203,11 +204,39 @@ impl NdjsonFileSink {
             .map_err(|source| io_error(&self.run.file_path(&self.dir, &record.model), source))
     }
 
+    /// Encodes a line with a caller-supplied `seq` and this process's next
+    /// Lamport clock without writing it, for a caller that stores the line
+    /// with the change it describes, such as in the same database transaction.
+    ///
+    /// # Errors
+    /// [`TraceError::InvalidName`] for an invalid model name, and the clock and
+    /// encoding errors of [`encode_line`].
+    pub fn encode_with_seq(&self, record: &TraceRecord, seq: u64) -> Result<String, TraceError> {
+        check_model(record)?;
+        let clock = self.lock()?.clock.tick()?;
+        encode_line(seq, clock, record)
+    }
+
+    #[must_use]
+    pub const fn run(&self) -> &TraceRun {
+        &self.run
+    }
+
     fn record_error(state: &mut FileSinkState, error: TraceError) {
         if state.error.is_none() {
             state.error = Some(error);
         }
     }
+}
+
+fn check_model(record: &TraceRecord) -> Result<(), TraceError> {
+    if is_name(&record.model) {
+        return Ok(());
+    }
+    Err(TraceError::InvalidName {
+        field: "model",
+        value: record.model.clone(),
+    })
 }
 
 fn create(path: &Path) -> Result<File, TraceError> {
@@ -296,6 +325,30 @@ impl SelectedTraceSink {
         match dir {
             Some(dir) if !dir.is_empty() => Self::File(NdjsonFileSink::new(Path::new(dir), run)),
             _ => Self::Noop(NoopTraceSink),
+        }
+    }
+
+    /// [`NdjsonFileSink::encode_with_seq`]; `None` for the no-op sink.
+    ///
+    /// # Errors
+    /// As [`NdjsonFileSink::encode_with_seq`].
+    pub fn encode_with_seq(
+        &self,
+        record: &TraceRecord,
+        seq: u64,
+    ) -> Result<Option<String>, TraceError> {
+        match self {
+            Self::Noop(_) => Ok(None),
+            Self::File(sink) => sink.encode_with_seq(record, seq).map(Some),
+        }
+    }
+
+    /// The run name of the file sink; `None` for the no-op sink.
+    #[must_use]
+    pub fn process(&self) -> Option<String> {
+        match self {
+            Self::Noop(_) => None,
+            Self::File(sink) => Some(sink.run().process()),
         }
     }
 }

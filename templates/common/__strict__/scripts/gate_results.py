@@ -58,6 +58,7 @@ CONTEXT_EXCLUDED = frozenset(
         "BAUKIT_GATE_HOST_SAMPLE_SECONDS",
         "BAUKIT_QA_GRADLE_WORKERS",
         "BAUKIT_QA_NATIVE_JOBS",
+        "BAUKIT_QA_DEVICE_OWNER_PID",
     }
 )
 UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")

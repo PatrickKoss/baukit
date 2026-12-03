@@ -204,6 +204,7 @@ step_scripts_tests() {
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
 {% if context.web %}  python3 scripts/with-loopback-network.test.py
+  python3 scripts/web-image-entrypoint.test.py
 {% endif %}}
 
 step_markdown_links() {
@@ -222,7 +223,8 @@ run_baukit_cli() {
 step_baukit_doctor() {
   use_baukit_root
   run_baukit_cli doctor
-}
+{% if context.web %}  run_baukit_cli generate dockerfile --check
+{% endif %}}
 
 step_baukit_check() {
   use_baukit_root
@@ -231,7 +233,7 @@ step_baukit_check() {
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
   PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build --root .
+    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build data-inventory --root .
 }
 
 step_workflow_lint() {
@@ -282,7 +284,8 @@ step_metric_names() {
   use_baukit_root
   python3 "$baukit_root/deploy/observability/lint/check-metric-names.py" \
     --observability-root deploy/observability \
-    --allowlist deploy/observability/product-metrics.txt
+    --allowlist deploy/observability/product-metrics.txt \
+    --runbooks docs/runbooks --require-used
 }
 
 step_full_stack_e2e() {

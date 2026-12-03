@@ -1,6 +1,6 @@
 {
   "name": "@baukit/analytics-posthog-web",
-  "version": "0.36.1",
+  "version": "0.37.0",
   "description": "PostHog browser transport for @baukit/analytics-core.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -42,12 +42,12 @@
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },
   "devDependencies": {
-    "@baukit/analytics-core": "file:../analytics-core",
+    "@baukit/analytics-core": "workspace:*",
     "posthog-js": "1.435.8",
     "typescript": "6.0.3"
   },
   "peerDependencies": {
-    "@baukit/analytics-core": "^0.36.1",
+    "@baukit/analytics-core": "^0.37.0",
     "posthog-js": ">=1.43.1 <2"
   }
 }

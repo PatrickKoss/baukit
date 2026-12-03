@@ -1,6 +1,6 @@
 use std::{fmt, time::Duration};
 
-use crate::StartContainer as _;
+use crate::{InspectContainer as _, StartContainer as _};
 use aws_lc_rs::digest;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{
@@ -83,7 +83,9 @@ impl KeycloakTestContainer {
             .with_startup_timeout(STARTUP_TIMEOUT)
             .start_container()
             .await?;
-        let port = container.get_host_port_ipv4(KEYCLOAK_PORT.tcp()).await?;
+        let port = container
+            .inspect_host_port_ipv4(KEYCLOAK_PORT.tcp())
+            .await?;
         Ok(Self {
             base_url: format!("http://127.0.0.1:{port}"),
             realm: realm.into(),

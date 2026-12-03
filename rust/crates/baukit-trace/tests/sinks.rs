@@ -219,3 +219,37 @@ async fn noop_sink_sends_clock_zero() {
         .await;
     assert!(NoopTraceSink.finish().await.is_ok());
 }
+
+#[tokio::test]
+async fn encoded_lines_share_the_clock_and_are_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let sink = SelectedTraceSink::from_dir(Some(dir.path().as_os_str()), run(8).unwrap());
+    sink.emit(TraceRecord::new("JobLease", "w1", "Note")).await;
+    let line = sink
+        .encode_with_seq(&TraceRecord::new("JobLease", "w1", "Claim"), 41)
+        .unwrap()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        (value["seq"].as_u64(), value["clock"].as_u64()),
+        (Some(41), Some(2))
+    );
+    assert_eq!(sink.process().as_deref(), Some("lease_claims-8"));
+    let written = read_lines(&dir.path().join("JobLease/lease_claims-8.ndjson")).unwrap();
+    assert_eq!(written.len(), 1, "the encoded line stays with its caller");
+    assert!(matches!(
+        sink.encode_with_seq(&TraceRecord::new("../x", "w1", "Claim"), 1),
+        Err(TraceError::InvalidName { field: "model", .. })
+    ));
+}
+
+#[test]
+fn noop_sink_encodes_nothing() {
+    let sink = SelectedTraceSink::default();
+    assert_eq!(
+        sink.encode_with_seq(&TraceRecord::new("JobLease", "w1", "Claim"), 1)
+            .unwrap(),
+        None
+    );
+    assert_eq!(sink.process(), None);
+}

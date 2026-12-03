@@ -65,14 +65,17 @@ describe('AppErrorBoundary', () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
     let broken = true;
+    const captureError = jest.fn(() => Promise.resolve());
+    const telemetry = { captureError };
     await render(
-      <AppErrorBoundary>
+      <AppErrorBoundary telemetry={telemetry}>
         <Flaky crash={() => broken} />
       </AppErrorBoundary>,
     );
 
     expect(spoken).toHaveBeenCalledWith('Something went wrong');
     expect(screen.getByRole('header', { name: 'Something went wrong' })).toBeOnTheScreen();
+    expect(captureError).toHaveBeenCalledTimes(1);
     broken = false;
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     expect(screen.getByText('Recovered')).toBeOnTheScreen();

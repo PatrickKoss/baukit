@@ -116,9 +116,10 @@ step_python_lint() {
 }
 step_shell_lint() { tracked_sources '*.sh' | xargs -0 shellcheck; }
 step_metric_names() {
-  python3 deploy/observability/lint/check-metric-names.py
+  python3 deploy/observability/lint/check-metric-names.py --runbooks docs/runbooks/app
   python3 deploy/observability/lint/check-metric-names.py --observability-root deploy/observability-platform \
-    --allowlist deploy/observability-platform/metrics.txt --no-catalog
+    --allowlist deploy/observability-platform/metrics.txt --no-catalog \
+    --runbooks docs/runbooks/platform --require-used
   python3 deploy/observability/lint/check-dashboards.py deploy/observability/dashboards \
     deploy/observability-platform/dashboards
 }
@@ -285,16 +286,22 @@ step_models() {
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
 }
-# Paired tests write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh
-# checks them against models/<Model>, then checks the golden traces.
-trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers"
+# Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
+# tests) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
   trap 'rm -rf "$traces"' EXIT
   for pair in $trace_tests; do
+    target=${pair#*:}
+    case $target in
+      lib/*) set -- --lib "${target#lib/}" ;;
+      */*) set -- --test "${target%%/*}" "${target#*/}" ;;
+      *) set -- --test "$target" ;;
+    esac
     BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
-      --features trace-validation --test "${pair#*:}" -- --include-ignored
+      --features trace-validation "$@" -- --include-ignored
   done
   TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
   TLA2TOOLS_JAR="$jar" sh models/trace-check.sh
@@ -383,12 +390,48 @@ step_expo_notifications() {
   make expo-notifications-conformance
 }
 
+# ~/.cargo/config.toml may name another rustc wrapper (kache). Two wrappers on one target dir
+# leave read-only outputs that the next build cannot overwrite, so every step pins one.
+pin_rustc_wrapper() {
+  if [ -z "${RUSTC_WRAPPER+set}" ]; then
+    RUSTC_WRAPPER=$(command -v sccache >/dev/null 2>&1 && echo sccache || true)
+  fi
+  export RUSTC_WRAPPER
+}
+
+step_target_dirs() {
+  if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    echo "$CARGO_TARGET_DIR"
+    return
+  fi
+  case "$1" in
+    rust-* | suite-features | model-traces | kani | kani-full) echo rust/target ;;
+    cli-* | baukit-check) echo cli/target ;;
+    examples-test) echo examples/minimal-api/target ;;
+    fuzz | fuzz-nightly) echo rust/fuzz/target ;;
+    verus) echo rust/verus/target rust/verus/equivalence/target ;;
+  esac
+}
+
+require_writable_targets() {
+  for target in $(step_target_dirs "$1"); do
+    [ -d "$target" ] || continue
+    readonly_file=$(find "$target" ! -perm -u+w -print -quit)
+    [ -z "$readonly_file" ] && continue
+    echo "gate: $target holds read-only build outputs such as $readonly_file, left by another rustc wrapper." >&2
+    echo "gate: run 'rm -rf $target' and rerun the step; deleting only the read-only files breaks the other wrapper's cache." >&2
+    return 1
+  done
+}
+
 case "${1:-}" in
   --list-steps)
     list_steps
     ;;
   --step)
     [ "$#" -eq 2 ] || usage
+    pin_rustc_wrapper
+    require_writable_targets "$2"
     "step_$(printf %s "$2" | tr - _)"
     ;;
   "" | --affected | --plan | --no-cache)

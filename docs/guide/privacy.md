@@ -195,10 +195,37 @@ provider subject or email. The analytics privacy contract lists the forbidden pr
 and the scrubber rules. When a user erases their profile, delete their person and events
 in the analytics provider as part of the product's deletion runbook.
 
+## Audit log
+
+`baukit-audit` records sign-ins, role changes, API token creation and revocation, exports,
+erasures, admin actions and config changes in a hash chain per tenant. Call
+`baukit_audit::append_in_transaction` inside the transaction that makes the change, so the entry
+and the change commit together. Entries carry a pseudonymous subject UUID from
+`AuditLog::pseudonym`, never the account id, an email address, a token, an IP address or a user
+agent.
+
+Erasure keeps the entries and deletes the pseudonym mapping with `AuditLog::forget_subject`. The
+chain still verifies, and the entries no longer point at a person. Run it in the same erasure job
+that deletes the profile.
+
+Retention runs per data class (security and administration 400 days, privacy 3 years by default).
+Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
+what remains still verifies. The worker's daily `audit.maintenance` job verifies every chain first
+and applies retention second. A break raises `BaukitAuditChainBroken`; follow the
+[audit chain runbook](../runbooks/app/audit-chain-broken.md).
+
+`data-inventory.toml` in a product with sign-in classifies the three audit tables.
+`baukit_audit_subjects.external_id` is the account subject, so it is personal data, and erasure
+deletes its row through the `ErasureService` wired with `ProductAuditEvents`. The entries keep only
+pseudonym UUIDs and stay, exempt from erasure and export.
+
+The crate README documents the canonical encoding and the database triggers.
+
 ## Reference
 
 - [baukit-erasure README](../../rust/crates/baukit-erasure/README.md)
 - [baukit-data-subject README](../../rust/crates/baukit-data-subject/README.md)
+- [baukit-audit README](../../rust/crates/baukit-audit/README.md)
 - [Product-profile erasure contract](../platform/product-profile-erasure-contract.md)
 - [Data subject contract](../platform/data-subject-contract.md)
 - [Analytics privacy contract](../platform/analytics-privacy-contract.md)

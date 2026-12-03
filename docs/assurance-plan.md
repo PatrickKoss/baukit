@@ -595,23 +595,50 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [x] OB-6 to OB-10 conformance helpers (merged; generated `tests/conformance.rs`, one access line per request)
 - [x] CP-1 control catalog and OSCAL (merged aa31eeb7; frameworks without verified clauses listed in the log)
 - [x] CP-6 build provenance (merged aa31eeb7)
-- [ ] release 0.36.0
+- [x] release 0.36.0 (PR #51, merge `ef6c508b`, tag `v0.36.0`; 23 crates and 27 npm packages published 2026-12-01)
+
+### 0.36.1 patch (from `v0.36.0`, for the product wave)
+
+Product bumps to 0.36.0 hit these. Each lands on a branch cut from the tag, is released as 0.36.1,
+then merges forward into `task/assurance`.
+
+- [x] OB-L5 flags only loops whose wake sources are all timers; actors and sessions that also await a
+  channel, stream or socket pass; load-test and tooling crates are skipped by path (schlauzug, hebkit) (merged 0221492f on task/patch-0.36.1; 75 product findings left, 71 periodic, 4 in vendor that check skips)
+- [x] FX-8 and FX-9 policy check layouts (leitbild, heldengang, bauvisite, pruefstand) (released in 0.36.1, 2c66c657)
+- [x] `McpConfig::user_requests_per_minute`, a per-principal bucket after the policy (lesezeichen drops
+  its vendored baukit-mcp; schlauzug's serde remote mirror must add the field)
+- [x] Gate, CI, release 0.36.1, notify platform-infra-8a (PR #53, merge 1d4ada0b, tag v0.36.1, published 2026-12-02)
 
 ### 0.37.0
 
-- [ ] OB-3 debug controls on the ops listener
-- [ ] OB-4 `@baukit/telemetry-web`, `@baukit/telemetry-native`
-- [ ] OB-5 wire telemetry into templates and fixtures
-- [ ] OB-L8 to OB-L12
-- [ ] TV-7 remaining Rust models
-- [ ] TV-9 drift rule in `baukit check`
-- [ ] TV-E4 product e2e hook
-- [ ] TV-E5 fault scenarios
-- [ ] CP-2 generated compliance documents
-- [ ] CP-4 crate `baukit-audit`
-- [ ] CP-7 data inventory
-- [ ] CP-8 consent record and GPC
-- [ ] CP-15 business continuity
+- [x] OB-3 debug controls on the ops listener (merged f117edfc; `PUT /ops/log-level` on API and worker, real-Prometheus exemplar test, platform exemplar storage and Grafana trace links)
+- [x] OB-4 `@baukit/telemetry-web`, `@baukit/telemetry-native` (merged b6494d49; relay `POST /telemetry/v1/logs` in baukit-http, unauthenticated inside the IP limiter; the Loki arrival proof waits for platform-e2e; npm trusted publishers needed for `@baukit/telemetry-web` and `-native`)
+- [x] OB-5 wire telemetry into templates and fixtures (merged b6494d49; `telemetry.test.tsx` in the web and mobile templates)
+- [x] OB-L8 to OB-L12 (merged 45d8b78a; `no-console` at error, metric lint `--runbooks`/`--require-used`, `lint/log-fields.toml` with Rust and TS field rules; integration gate pending)
+- [x] TV-7 remaining Rust models (merged 059057b3; SyncPull, MembershipCache, BffSessionFamily, SuiteLink, SuiteInbox, each with a mutation the trace check rejects; no new bug beyond FX-10)
+- [x] TV-9 drift rule in `baukit check` (merged 059057b3; model-traces counts in-crate test modules)
+- [x] TV-E4 product e2e hook (merged; product e2e hook with trace collect, gated 677ecd24f)
+- [x] TV-E5 fault scenarios (merged; nine trace-e2e scenarios incl. suite-peer-leaves and delete-during-sync, gated 677ecd24f)
+- [x] CP-2 generated compliance documents (merged 1b8e99c0; `baukit compliance render`, migrations of all 13 products read)
+- [x] CP-4 crate `baukit-audit` (merged c4850422 and 7d4d7bba; emitters for erasure, export, login, API tokens and `PUT /ops/log-level`, all keyed by the auth subject; role changes have no baukit code, products emit `RoleChanged`)
+- [x] CP-7 data inventory (merged 1b8e99c0; `baukit compliance inventory init`; laufbefund must move the EXECUTE ADD COLUMN loops in 0065 and 0072 out of DO blocks)
+- [x] CP-8 consent record and GPC
+- [x] CP-15 business continuity (merged ac2925b9; `[continuity] rto`/`rpo` and a check rule, DR runbook template, failover and restore e2e write `continuity/<suite>.json`; existing products must add `[continuity]`)
+- [x] FX-1 gate: every cargo step sets `RUSTC_WRAPPER`; `rust-msrv` builds with the global kache wrapper and leaves read-only outputs later sccache steps cannot overwrite (merged dd653774)
+- [x] FX-2 template `android-env.sh`: android-boot trusts the gate's emulator reservation instead of host load at boot time (hebkit booted one emulator, schlauzug waited 1500 s) (merged dd653774)
+- [x] FX-3 baukit-jobs `process_claimed_job`: one await with an optional request-id scope, and a test that bounds the future's size against the handler's (merged 1f1341c2; scope_request_id returns the scope future too; 67 KB for a 65 KB handler, was 135 KB)
+- [x] FX-4 `baukit check template-files`: compare template-owned files against the render, and `--update` refuses to record a hash that differs from it (merged 1f1341c2)
+- [x] FX-5 template `osv-scanner.toml`: render RUSTSEC-2026-0543 only for flavors that reach it (merged dd653774; rmcp 3.12.0 fixes RUSTSEC-2026-0543, so the ignore is gone instead; template changelog says `cargo update -p rmcp`)
+- [x] FX-6 baukit-test watchdog: bound container create, pull and inspect so a stalled Docker daemon fails fast with a named step (merged 1f1341c2; testcontainers runs create, start and wait in one call, so a stall there reports as create)
+- [x] FX-7 newest-stable image bumps: Flux 2.10.1 controllers, Traefik v3.8.0, hcloud-csi-driver v2.24.3, rustfs 1.0.7 (merged dd653774; platform-e2e pending on the integration gate)
+- [x] FX-8 `baukit check policy` handles product deploy layouts: an umbrella `deploy/Chart.yaml` with an aliased baukit-app dependency (leitbild), top-level values for sibling charts (heldengang `suite:`, bauvisite `executor:` and `inventory:`), and a gitops overlay that renders no baukit-app HelmRelease (pruefstand deploys through `deploy/k8s`), which gets a note instead of an error
+- [x] FX-9 `baukit policy check --resources <file>` evaluates the bundle against a dump of live objects, so platform bumps can preflight live tenants (`kyverno apply --cluster` evaluates zero ValidatingPolicy rules)
+- [x] FX-10 baukit-sync paged resync livelock (found by TV-7): `check_pull_cursor` rejects a cursor in (0, horizon), so a full resync's second page fails again whenever an owner has more than one page of rows below the purge horizon; fix in Rust and `sync-client` with a SyncPull progress property (merged 059057b3; ships in 0.37 because `open_pull_window` changes signature and no product uses it)
+- [x] FX-11 `baukit check` walk applied the enclosing repo's `.gitignore`, so a product generated under a gitignored
+  directory (CI's `.generated-fixture/`) lost files from every rule (merged 93a335e7; ignored-root detection, `parents(false)`,
+  subdirectory walks anchored at the product root)
+- [x] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
+- [x] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
 - [ ] release 0.37.0
 
 ### 0.38.0
@@ -620,7 +647,7 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - [ ] KY-5 chainsaw admission e2e
 - [ ] KY-6 Audit to Deny
 - [ ] TV-8 TypeScript emitter
-- [ ] TV-E6 baukit-side e2e traces
+- [ ] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
 - [ ] CP-9 to CP-13
 - [ ] CP-16 to CP-20
 - [ ] product `models` and `compliance` scaffolds
@@ -840,6 +867,107 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
   property tests, but only for critical kernels, guided by a new skill. Three read-only research agents
   covered baukit's own tooling, what adopters get today, and selection criteria; the orchestrator checked
   their claims against the repo. Scheduled as 0.39.0.
+- 2026-12-02: merged wave 1 into task/assurance (cpdoc, fxgate, ob3, tv7, walk, audit) and re-blessed.
+  The first integration gate never ran: full-gate.sh was edited while bash was reading it. A generated
+  auth product failed data-inventory on the 19 audit columns, since CP-4 and CP-7 merged separately;
+  task/as-integ classifies them and wires the config-change audit event. Gate after that.
+- 2026-12-02: merged task/as-integ (audit inventory rows, config-change audit event, sql-format and
+  ruff fixes on the merged base) and task/as-cp15. tve45 round 2 moves DB-committed trace lines into
+  the committing transaction after a worker kill lost a claim line; tvemit emits BffSessionFamily and
+  SyncPull from production code so a product e2e can validate them.
+- TV-7b merged (465e74c2d): saga_trace.rs drives the erasure saga on real Postgres with a real
+  WorkerRunner, scripted IdP answers and concurrent product writes; ErasureSagaTrace checks 12 seeds
+  in trace_tests; a fence-skip mutation is rejected. WorkerDelete narrowed to the handler: only a
+  retryable answer with attempts left requeues. Gate 79d943d3c fixes: baukit-audit listed in
+  migrations.toml, testcontainers doc links, continuity ruff format, fuzz lock; audit migration squawk
+  fixes delegated (auditmig).
+- auditmig merged (8f46d432a): baukit-audit 0001 sets lock/statement timeouts, event_version bigint
+  with a u32 CHECK, re-runnable DDL; template copy identical; two Docker tests (range, rerun);
+  chain-v1 vectors unchanged (hash encodes the Rust u32).
+- CP-8 merged (fec7840f1): consent store in baukit-data-subject (port, Postgres adapter with a
+  per-account advisory lock and conditional insert, append-only history, /me/consents, Sec-GPC layer,
+  erase and export), consent_changed audit event, analytics-core honours GPC, auth templates migration
+  0019 (platform moves 0018 -> 0020), threat-model rows A-07/A-08/E-07/E-08. Orchestrator fix: consent
+  migration timeouts and re-runnable DDL; 86 data-subject tests incl. Docker green.
+- CP-7b merged (6388bfd11): hub erasure erases the entitlement cache in the receipt transaction,
+  platform_erasures table (template 0009, non-auth platform), ErasedSubjectFilter drops late
+  entitlement events, HubClient::report_erasure_completed POSTs
+  /platform/v1/erasures/{erasureId}/completion; PLATFORM_HUB__API_URL replaces ERASURE_URL; worker
+  template NonZeroU32 import fixed for non-auth platform+worker. Template CHANGELOG duplicate 0.36.0
+  header removed.
+- tvemit merged (a4e793137): baukit-auth SessionTrace (BffSessionFamily emission from the refresh
+  service, bounded tab pool t1-t3 with a rejected overflow sentinel) and baukit-sync SyncTrace (one
+  ReadRow per row, PageSize in SyncPull.tla); model actions RecoverHead and GraceLapse cite
+  service.rs; new must-pass configs via <Name>_*_fixed.cfg in models/check.sh; mutations rejected
+  (refresh inline-await, merge_pull_page min->max at page 3). Zero-sized and absent from generated
+  products without the feature. Prerequisite for TV-E4/E5.
+- TV-E4/TV-E5 JobLease part merged (8e68f95ac): compose trace profile for every backend flavor exports
+  baukit_trace_events, and the Playwright stack teardown runs baukit models trace --collect. JobLease
+  lines commit with their row, refused writes are emitted, JobLease.tla gains Abandon(s) for a store
+  failure during a PostgreSQL outage. Accepted e2e scenarios: two workers, worker kill, PG restart.
+  F-05 revert rejected at line 3 after RetentionJobHandler took the runner's traced store. Still open:
+  TV-E4 needs one e2e run that validates BffSessionFamily and SyncPull too (tvemit emission merged
+  after tve45 forked); TV-E5 needs the suite peer leaving mid-delivery and account deletion during a
+  second device's sync, and the remaining _current.cfg reverts caught by their scenarios. Verified by
+  me: baukit-jobs and baukit-trace with --include-ignored, models, model-traces, baukit-check, clippy
+  --all-features.
+- 2026-12-02: merged tvefin (782eaabdb), mcpq, cve3-int into task/assurance. TV-E4 partial: products
+  now emit BffSessionFamily (template `with_trace`), and the stack scenario validated BffSessionFamily
+  (5 parts) and JobLease (4 parts); SyncPull is not validated because no template exposes a sync pull
+  route. TV-E5 partial: `scripts/trace-e2e.sh` drives stack, refresh-cancel, two-workers, worker-kill,
+  pg-restart and f05; the reverted JobLease bug is caught by f05, the reverted BffSessionFamily bug is
+  not (HTTP/1 does not cancel the handler), and ErasureSaga, MembershipCache, SuiteInbox and
+  ClientAccountSwitch have no production emission yet. User decision: web apps deploy to the cluster
+  and the homelab from a baukit-owned image, not Vercel; agents web-image and web-deploy started for
+  0.37. Full gate on 0e3a208b2 failed on platform-images (CVE-2026-140044, fixed by cve3), publish
+  order, docs index and a template rustfmt line (fixed in 375e6da97) and two stale read-only
+  targets.
+- - 2026-12-02: merged webimg and webdep into task/assurance (9cbcd4bfd). The web app ships as one
+  environment-independent nginx image: the entrypoint validates `BAUKIT_WEB_*`, writes
+  `runtime-config.json` and fills the CSP origins; the chart's `web.runtime` sets them; the GitOps
+  release builds, signs and pins `<app>-web`, promote copies the testing digest and refuses while a
+  `REPLACE_ME` is left in production. Clerk and WorkOS overlays leave the issuer as `REPLACE_ME`;
+  Clerk   lists the web origin as an authorized party (deployed Clerk web apps could not call the API
+  before).   platform-e2e `--suite ingress` and the fixture gates still run on the integration gate. -
+  2026-12-02: the suspected baukit-auth bug (detached BFF refresh cut at the request deadline) was a
+  stale build: trace images shared one cargo target cache across fixed and reverted variants, and
+  rsync   kept old mtimes. `trace-e2e.sh` now gives each variant its own cache and rebuilds the CLI
+  from clean   (8afca74a5). On clean builds refresh-cancel's baseline was accepted twice and the
+  `bff-inline-refresh` revert rejected twice at IdpRefresh(loggedOut=true). TV-E4/E5 remaining:
+  ErasureSaga and MembershipCache emission and their scenarios. Decided: no silent
+  `Remove`/`ChangeRole`   or `Login` (a silent hub action lets any stale read pass); the fixture's hub
+  stand-in emits them, and   the Postgres trace sequence moves from baukit-jobs into baukit-trace. -
+  2026-12-02: main CI red on 1d4ada0b (platform-images): CVE-2026-140044 (busybox) in most Alpine
+  images and new PostHog node-tar findings. task/as-cve3 handles all nine; its affected gate waits on
+  the heavy locks.
+- 2026-12-02, TV-E5 suite scope. tvsuite found no e2e source for the suite models:
+  PostgresPlatformInbox emits no trace events in production, the platform template never wires the
+  membership cache, and no product calls the link exchange. User decision: SuiteInbox production
+  emission and the `suite-peer-leaves` scenario stay in 0.37.0 (agent tvinbox in as-tvsuite);
+  MembershipCache-in-template and SuiteLink e2e move to 0.38.0 with TV-E6. Main CI on 1d4ada0b red on
+  new image CVEs; as-cve3 also allowlists Falco 0.45.2's OpenSSL QUIC findings (CVE-2026-107494,
+  CVE-2026-124709; newest Falco, Wolfi openssl-4.0 4.0.3-r8). Gitleaks flagged the base64 Clerk keys
+  from the web merge in the template runtime-config test and the GitOps fixture test; products scan
+  their own history, so 91abf779 uses pk_test_example and allowlists the three commits by commit+path.
+- 2026-12-02, full gate on as-int 91abf779: all lanes green except platform-images (Falco QUIC
+  findings, fixed in as-cve3/PR #54) and verus (equivalence Cargo.lock lacked baukit-audit after CP-4;
+  refreshed in d62a4d11). The web image changes passed platform-e2e and every fixture flavor;
+  platform-infra-8a told to plan in-cluster and homelab frontend deploys with the BAUKIT_WEB_* values,
+  the `# web image` pin and the REPLACE_ME vendor values.
+- 2026-12-02, PR #54 merged (3d2312c3); main CI green again. Main merged into as-int (f4c84a65). Verus
+  passes after the lockfile refresh. The web pod's liveness and readiness probes differed only in
+  period, which passed require-startup-probe without meeting its intent; 842b859a makes web liveness a
+  TCP check. platform-infra-8a plans lab-only in-cluster frontends at the 0.37 re-pin (user confirmed
+  to the peer; prod waits for the separate cluster).
+- 2026-12-03: as-int 677ecd24f passed the full gate (every fixture flavor, trace-e2e scenarios
+  included); platform-e2e failed once on falco (shadow-reader Pending at load 124/24, suite unchanged)
+  and passed 19/19 on rerun. Ticked TV-E4 and TV-E5: SuiteInbox trace and the suite-peer-leaves and
+  delete-during-sync scenarios merged (tvinbox, tvscen2). Also merged for 0.37 from
+  platform-infra-8a's 0.36.1 wave: doctor MCP mount through module paths and use items, one rate-limit
+  rule for doctor and check security (doctormcp); span errors at WARN with one ERROR line carrying the
+  cause chain at the HTTP boundary, a breaking `baukit check` change for products (spanwarn, user
+  decision 2026-12-03); tenant LimitRange max via Namespace annotations capped at 8 CPU / 8Gi (lrmax).
+  PR #55 allowlisted new alloy, tempo, posthog and k3s image findings on main.
 
 ## Sources
 
@@ -872,3 +1000,23 @@ Legend: `[ ]` open, `[~]` in progress (agent named), `[x]` merged into `task/ass
 - CCPA regulations: https://www.cppa.ca.gov/announcements/2025/20250923.html
 - OWASP ASVS 5.0: https://github.com/OWASP/ASVS
 - SLSA 1.2: https://slsa.dev/spec/v1.2/whats-new
+- 2026-12-01 Released 0.36.0. After the full gate on `9334fa7b`, these went in before the tag:
+  the template `gate.py` joins only the lane threads that started (a SIGTERM between two
+  `Thread.start` calls raised `RuntimeError`; regression test `InterruptDuringStartTests`); the
+  two-worker JobLease trace test waits on a barrier until both workers have claimed; OpenSSL
+  CVE-2026-124709 (template web and e2e echo images run `apk upgrade libssl3 libcrypto3`, 14 pulled
+  images listed until 2026-12-31); the npm overrides minimatch 11.0.9, ws 7.5.14/8.23.1, terser
+  5.51.4 and node-forge 1.4.4 for five GHSA IDs in our lockfiles and the generated ones (11.0.10 was
+  under the 24 h `minimumReleaseAge`); CVE-2026-85393 listed for the PostHog image. The affected
+  re-gate was red only on read-only kache outputs in `cli/target`; the failed steps passed on rerun.
+  Hosted CI needed three runs: corrupt GitHub release downloads (ast-grep checksum, cosign bundle)
+  cleared on rerun. Carried to 0.37.0 (in `followups.md`): `rust-msrv` builds with the global kache
+  wrapper and leaves read-only files that later sccache steps cannot overwrite; android-boot reads
+  host load before the other lanes finish and boots one emulator (peer reports from hebkit and
+  schlauzug); `process_claimed_job` awaits the attempt in both match arms and doubles the future;
+  `baukit check template-files --update` records on-disk hashes and skips owned files the product
+  never copied; the mobile-pwa-auth fixture's osv config carries an unused RUSTSEC-2026-0543 ignore.
+
+2026-12-01, 0.37.0 wave 1 started. Eight agents in `as-*` worktrees cut from 59f21df9: `ob3` (OB-3), `ob4` (OB-4, OB-5), `obl2` (OB-L8 to OB-L12), `tv7` (TV-7, TV-9), `cpdoc` (CP-2, CP-7), `audit` (CP-4), `fxgate` (FX-1, FX-2, FX-5, FX-7) and `fxcode` (FX-3, FX-4, FX-6). Wave 2 holds CP-8, CP-15, TV-E4 and TV-E5: TV-E4 validates the traces TV-7 adds, and CP-15's restore-drill evidence waits for CP-9 in 0.38.0, so in 0.37.0 it covers the `baukit.toml` targets, the failover evidence and the DR runbook. The client debug payload builder is named `buildDebugAttributes`, so OB-L12 and OB-4 agree on it.
+
+2026-12-02, FX merge note. 1f1341c2 is the merge of `task/as-fxcode` although its subject reads like a docs commit: a script committed the conflicted merge with conflict markers in `cli/CHANGELOG.md`, and 9503123c removed them. No other file was affected.

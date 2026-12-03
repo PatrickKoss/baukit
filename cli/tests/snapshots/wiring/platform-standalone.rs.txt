@@ -24,7 +24,9 @@ use snapshot_app_bin::ProductApiDependencies;
 use snapshot_app_bin::ProductConfig;
 use snapshot_app_bin::compose_api;
 use snapshot_app_bin::config_loader;
+use snapshot_app_bin::mount_log_level_route;
 use snapshot_app_bin::operations_router;
+use snapshot_app_bin::sync_trace;
 use snapshot_app_bin::{PROBE_READINESS_FLAG, probe_readiness};
 use snapshot_app_postgres::PostgresItemRepository;
 use snapshot_app_services::ItemService;
@@ -96,7 +98,8 @@ impl Backend {
         let (pool, pool_metrics) = connect_pool(config)
             .await?
             .ok_or("platform backend requires database configuration")?;
-        let repository = Arc::new(PostgresItemRepository::new(pool.clone()));
+        let repository =
+            Arc::new(PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace("api")?));
         Ok(Self {
             api: ApiDependencies {
                 item_service: ItemService::new(repository),
@@ -124,11 +127,22 @@ async fn serve(
         let traffic_gate = traffic_gate.clone();
         move || traffic_gate.stop_accepting()
     });
+    let erasure_reports = snapshot_app_bin::platform::spawn_erasure_reports(
+        backend.api.pool.clone(),
+        &config.product,
+        shutdown.clone(),
+    )?;
     let (operations, readiness) = operations_router(
         backend.api.item_service,
         service_info.telemetry_identity().clone(),
         telemetry.prometheus_handle().clone(),
+        telemetry.exemplars().clone(),
         traffic_gate,
+    )?;
+    let operations = mount_log_level_route(
+        operations,
+        telemetry.log_level().clone(),
+        config.ops.admin_token.as_ref(),
     )?;
     drop(readiness);
     let api_listener =
@@ -155,6 +169,9 @@ async fn serve(
         signal_task.abort();
     }
     let _signal_result = signal_task.await;
+    if let Some(erasure_reports) = erasure_reports {
+        shutdown.run_during_drain(erasure_reports).await??;
+    }
     if let Some(pool_metrics) = backend.pool_metrics {
         pool_metrics.shutdown().await;
     }
@@ -169,6 +186,7 @@ use std::error::Error;
 
 use axum::{Router, http::Method};
 use baukit_config::BaukitConfig;
+use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 use sqlx::PgPool;
 
@@ -194,6 +212,12 @@ pub type ProductApiState = ApiState<ProductPorts>;
 
 /// The dependencies the binary composes the API from.
 pub type ProductApiDependencies = ApiDependencies<ProductPorts>;
+
+/// Client error reports from the web and mobile apps. Callers sign in after errors can
+/// happen, so the relay takes no credentials and sits in the IP rate-limit bucket.
+fn client_telemetry() -> Router {
+    client_telemetry_router(ClientTelemetryOptions::default())
+}
 
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts> {
@@ -230,8 +254,12 @@ pub fn compose_api<P: ApiPorts>(
         items: deps.item_service.clone(),
     });
     let api = rate_limited(api, limits.as_ref())
-        .merge(rate_limited(security_txt_router(), limits.as_ref()));
-    let mut late_routes = vec![(Method::GET, SECURITY_TXT_ROUTE)];
+        .merge(rate_limited(security_txt_router(), limits.as_ref()))
+        .merge(rate_limited(client_telemetry(), limits.as_ref()));
+    let mut late_routes = vec![
+        (Method::GET, SECURITY_TXT_ROUTE),
+        (Method::POST, CLIENT_TELEMETRY_ROUTE),
+    ];
     let platform = crate::platform::compose(deps.pool.clone(), &config.product)?;
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
@@ -265,29 +293,23 @@ pub fn rate_limited(router: Router, limits: Option<&RateLimits>) -> Router {
     }
 }
 ===== src/lib.rs =====
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, RwLock},
-};
-
 use axum::Router;
 use baukit_config::{Validate, ValidationErrors};
 use baukit_ops::{
     OpsRouter, PrometheusHandle, ReadinessError, ReadinessRegistry, RegistrationError,
     ServiceIdentity, TrafficGate,
 };
+use baukit_sync::trace::{SyncTrace, SyncTraceError};
 
-use snapshot_app_domain::Item;
 use snapshot_app_ports::ItemRepository;
-use snapshot_app_ports::RepositoryError;
 
 use snapshot_app_services::ItemService;
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 mod compose;
 mod config;
+mod memory;
 pub mod platform;
 mod probe;
 mod rate_limits;
@@ -298,6 +320,7 @@ pub use compose::{
 };
 
 pub use config::config_loader;
+pub use memory::InMemoryItemRepository;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, rate_limited};
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
@@ -326,88 +349,36 @@ impl Validate for ProductConfig {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct InMemoryItemRepository {
-    items: Arc<RwLock<BTreeMap<Uuid, Item>>>,
-}
-
-impl InMemoryItemRepository {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+/// A trace process name, `<role>-<HOSTNAME>`, so replicas that share `BAUKIT_TRACE_DIR` keep
+/// separate files.
+fn trace_process(role: &str) -> String {
+    let host: String = std::env::var("HOSTNAME")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if host.is_empty() {
+        role.to_owned()
+    } else {
+        format!("{role}-{host}")
     }
 }
 
-impl InMemoryItemRepository {
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<Uuid, Item>> {
-        self.items
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<Uuid, Item>> {
-        self.items
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-impl ItemRepository for InMemoryItemRepository {
-    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        Ok(self
-            .read()
-            .values()
-            .filter(|item| item.owner_id == owner_id)
-            .cloned()
-            .collect())
-    }
-
-    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
-        Ok(self
-            .read()
-            .get(&id)
-            .filter(|item| item.owner_id == owner_id)
-            .cloned())
-    }
-
-    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
-        let mut items = self.write();
-        if items.contains_key(&item.id) {
-            return Err(RepositoryError::Conflict);
-        }
-        items.insert(item.id, item.clone());
-        Ok(item)
-    }
-
-    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
-        let mut items = self.write();
-        match items.get_mut(&item.id) {
-            Some(stored) if stored.owner_id == item.owner_id => {
-                stored.clone_from(&item);
-                Ok(Some(item))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
-        let mut items = self.write();
-        if items.get(&id).is_some_and(|item| item.owner_id == owner_id) {
-            items.remove(&id);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    async fn ready(&self) -> Result<(), RepositoryError> {
-        Ok(())
-    }
+/// The SyncPull trace of this process. It writes nothing unless the binary was built with
+/// `BAUKIT_TRACE_VALIDATION=1` and `BAUKIT_TRACE_DIR` is set.
+///
+/// # Errors
+///
+/// [`SyncTraceError::Process`] when `role` has characters a trace file name does not allow.
+pub fn sync_trace(role: &str) -> Result<SyncTrace, SyncTraceError> {
+    SyncTrace::from_env(&trace_process(role))
 }
 
 pub fn operations_router<R: ItemRepository>(
     service: ItemService<R>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -422,7 +393,53 @@ pub fn operations_router<R: ItemRepository>(
     })?;
     let router = OpsRouter::new(identity, metrics)
         .with_readiness(readiness.clone())
+        .with_exemplars(exemplars)
         .with_traffic_gate(traffic_gate)
         .into_router();
     Ok((router, readiness))
 }
+
+/// Log-level changes one client IP may make per [`LOG_LEVEL_PERIOD`] before the route answers 429.
+pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
+/// Refill period of the log-level route's IP quota.
+pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
+///
+/// The route sits behind its own in-memory IP limiter.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+) -> Result<Router, baukit_ratelimit::QuotaError> {
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::log_level_router(control, token.clone());
+    Ok(operations.merge(rate_limited(route, Some(&limits))))
+}
+
+fn operator_ip_limits(
+    requests: u64,
+    period: std::time::Duration,
+) -> Result<RateLimits, baukit_ratelimit::QuotaError> {
+    let mut options = baukit_ratelimit::RateLimitOptions::default();
+    options.identity.enabled = false;
+    options.ip = baukit_ratelimit::RateLimitScopeOptions {
+        enabled: true,
+        quota: baukit_ratelimit::Quota::new(requests, period, OPERATOR_BURST)?,
+    };
+    Ok(RateLimits {
+        store: baukit_ratelimit::SharedRateLimitStore::new(
+            baukit_ratelimit::InMemoryRateLimitStore::default(),
+        ),
+        options,
+    })
+}
+
+const OPERATOR_BURST: u64 = 0;

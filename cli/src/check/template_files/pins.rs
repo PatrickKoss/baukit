@@ -42,22 +42,34 @@ impl PinLine {
     }
 }
 
-/// Finds lines in the tracked product files where the template renders `rendered_version` but the
-/// product carries a version other than `expected`. Rendered lines are matched as patterns with
-/// every version as a wildcard, so product edits on other lines never match.
+/// The owned files rendered at `version` and at a probe version. A line is a pin only when the two
+/// renders differ there, so a template literal that happens to equal `version` is not one.
+pub(super) struct Renders<'render> {
+    pub(super) current: &'render BTreeMap<String, Vec<u8>>,
+    pub(super) probe: &'render BTreeMap<String, Vec<u8>>,
+    pub(super) version: &'render str,
+}
+
+/// Finds lines in the tracked product files where the template renders its version but the
+/// product carries a version other than `expected`. Pin lines are matched as patterns with every
+/// version as a wildcard, so product edits on other lines never match.
 pub(super) fn stale_pins<'path>(
     root: &Path,
     tracked: impl IntoIterator<Item = &'path String>,
-    rendered: &BTreeMap<String, Vec<u8>>,
-    rendered_version: &str,
+    renders: &Renders<'_>,
     expected: &str,
 ) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
     for path in tracked {
-        let Some(template) = rendered.get(path) else {
+        let (Some(current), Some(probe)) = (renders.current.get(path), renders.probe.get(path))
+        else {
             continue;
         };
-        let pins = pin_lines(&String::from_utf8_lossy(template), rendered_version)?;
+        let pins = pin_lines(
+            &String::from_utf8_lossy(current),
+            &String::from_utf8_lossy(probe),
+            renders.version,
+        )?;
         if pins.is_empty() {
             continue;
         }
@@ -69,10 +81,15 @@ pub(super) fn stale_pins<'path>(
     Ok(findings)
 }
 
-fn pin_lines(template: &str, version: &str) -> Result<Vec<PinLine>> {
+fn pin_lines(current: &str, probe: &str, version: &str) -> Result<Vec<PinLine>> {
     let mut seen = BTreeSet::new();
     let mut pins = Vec::new();
-    for line in template.lines().filter(|line| seen.insert(*line)) {
+    let changed = current
+        .lines()
+        .zip(probe.lines())
+        .filter(|(line, probed)| line != probed)
+        .map(|(line, _)| line);
+    for line in changed.filter(|line| seen.insert(*line)) {
         pins.extend(PinLine::new(line, version)?);
     }
     Ok(pins)
@@ -113,26 +130,38 @@ mod tests {
     use super::*;
 
     const GATE: &str = "scripts/quality-gate.sh";
-    const TEMPLATE: &str =
-        "echo start\n    baukit_root=$(cached_baukit_checkout v0.34.0) || exit 2\necho end\n";
+    const TEMPLATE: &str = "echo start\n    baukit_root=$(cached_baukit_checkout v{version}) || exit 2\nversion = \"0.34.0\"\necho end\n";
+
+    fn render(version: &str) -> BTreeMap<String, Vec<u8>> {
+        BTreeMap::from([(
+            GATE.to_owned(),
+            TEMPLATE.replace("{version}", version).into_bytes(),
+        )])
+    }
+
+    fn rendered() -> String {
+        TEMPLATE.replace("{version}", "0.34.0")
+    }
 
     fn findings(product: &str, expected: &str) -> Result<Vec<String>> {
         let root = tempfile::tempdir()?;
         fs::create_dir_all(root.path().join("scripts"))?;
         fs::write(root.path().join(GATE), product)?;
-        let rendered = BTreeMap::from([(GATE.to_owned(), TEMPLATE.as_bytes().to_vec())]);
+        let renders = Renders {
+            current: &render("0.34.0"),
+            probe: &render("0.0.0-probe"),
+            version: "0.34.0",
+        };
         let tracked = [GATE.to_owned()];
-        Ok(
-            stale_pins(root.path(), &tracked, &rendered, "0.34.0", expected)?
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-        )
+        Ok(stale_pins(root.path(), &tracked, &renders, expected)?
+            .iter()
+            .map(ToString::to_string)
+            .collect())
     }
 
     #[test]
     fn stale_pin_is_reported_with_line_and_versions() -> Result<()> {
-        let product = TEMPLATE.replace("v0.34.0", "v0.32.0");
+        let product = rendered().replace("v0.34.0", "v0.32.0");
         assert_eq!(
             findings(&product, "0.34.0")?,
             vec![
@@ -144,13 +173,21 @@ mod tests {
 
     #[test]
     fn current_pin_passes() -> Result<()> {
-        assert!(findings(TEMPLATE, "0.34.0")?.is_empty());
+        assert!(findings(&rendered(), "0.34.0")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_literal_equal_to_the_version_is_not_a_pin() -> Result<()> {
+        let product = format!("{}version = \"1.0.200\"\n", rendered())
+            .replace("version = \"0.34.0\"", "version = \"0.2.0\"");
+        assert!(findings(&product, "0.34.0")?.is_empty());
         Ok(())
     }
 
     #[test]
     fn edits_on_other_lines_do_not_match() -> Result<()> {
-        let product = format!("{TEMPLATE}echo pinned tool 1.2.3\n");
+        let product = format!("{}echo pinned tool 1.2.3\n", rendered());
         assert!(findings(&product, "0.34.0")?.is_empty());
         Ok(())
     }

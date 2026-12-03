@@ -26,6 +26,8 @@ use crate::{
 const MAX_BEARER_TOKEN_BYTES: usize = 16 * 1024;
 const IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 5;
 const INVALID_BEARER_BUCKET: &str = "invalid-bearer";
+const API_TOKEN_BUCKET: &str = "token";
+const OAUTH_BUCKET: &str = "oauth";
 const USER_BUCKET: &str = "user";
 
 struct Security<V, S, A> {
@@ -34,7 +36,7 @@ struct Security<V, S, A> {
     services: Arc<Catalog>,
     store: Arc<S>,
     quota: Quota,
-    user_quota: Option<Quota>,
+    user_quota: Quota,
     metadata_url: String,
     policy: Arc<A>,
 }
@@ -301,15 +303,24 @@ async fn verify<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>
     }
 }
 
-/// Joins parts as `len:part` pairs so no issuer or subject can collide with another split.
-fn quota_key(parts: &[&str]) -> String {
-    parts.iter().fold(String::from("mcp"), |mut key, part| {
-        key.push(':');
-        key.push_str(&part.len().to_string());
-        key.push(':');
-        key.push_str(part);
-        key
-    })
+/// Hashes `len:part` pairs into `mcp:<kind>:<sha256 hex>`.
+///
+/// The length prefix keeps part boundaries unambiguous, and the hash keeps issuers,
+/// subjects and client ids out of the rate-limit store.
+fn quota_key(kind: &str, parts: &[&str]) -> String {
+    let mut context = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    for part in parts {
+        context.update(part.len().to_string().as_bytes());
+        context.update(b":");
+        context.update(part.as_bytes());
+    }
+    let hex: String = context
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("mcp:{kind}:{hex}")
 }
 
 /// Counts a malformed or rejected bearer against one shared per-resource bucket.
@@ -323,7 +334,7 @@ async fn reject_token<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
     if !presented {
         return Box::new(invalid_token(state));
     }
-    let key = quota_key(&[INVALID_BEARER_BUCKET, &state.config.resource_url]);
+    let key = quota_key(INVALID_BEARER_BUCKET, &[&state.config.resource_url]);
     match state.store.check_and_consume(&key, state.quota).await {
         Ok(decision) if !decision.allowed => {
             metrics::counter!("http_rate_limit_decisions_total", "scope" => "mcp", "outcome" => "limited").increment(1);
@@ -346,12 +357,26 @@ async fn consume_quota<V: IdentityVerifier, S: RateLimitStore, A: Authentication
     state: &Security<V, S, A>,
     principal: &VerifiedPrincipal,
 ) -> Result<(), Box<Response>> {
-    let key = quota_key(&[
-        &state.config.resource_url,
-        principal.issuer().unwrap_or_default(),
-        principal.subject(),
-    ]);
-    consume(state, &key, state.quota).await
+    consume(state, &identity_key(&state.config, principal), state.quota).await
+}
+
+/// Gives every API token and every OAuth client of a subject its own bucket.
+fn identity_key(config: &McpConfig, principal: &VerifiedPrincipal) -> String {
+    match principal.api_token() {
+        Some(api_token) => quota_key(
+            API_TOKEN_BUCKET,
+            &[&config.resource_url, &api_token.id.to_string()],
+        ),
+        None => quota_key(
+            OAUTH_BUCKET,
+            &[
+                &config.resource_url,
+                principal.issuer().unwrap_or_default(),
+                principal.subject(),
+                principal.client_id().unwrap_or_default(),
+            ],
+        ),
+    }
 }
 
 /// Bounds one resolved product user across every identity the policy maps onto it.
@@ -359,11 +384,11 @@ async fn consume_user_quota<V: IdentityVerifier, S: RateLimitStore, A: Authentic
     state: &Security<V, S, A>,
     principal: &Principal,
 ) -> Result<(), Box<Response>> {
-    let Some(quota) = state.user_quota else {
-        return Ok(());
-    };
-    let key = quota_key(&[USER_BUCKET, &state.config.resource_url, principal.subject()]);
-    consume(state, &key, quota).await
+    let key = quota_key(
+        USER_BUCKET,
+        &[&state.config.resource_url, principal.subject()],
+    );
+    consume(state, &key, state.user_quota).await
 }
 
 async fn consume<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
@@ -545,14 +570,35 @@ mod tests {
 
     #[test]
     fn quota_keys_cannot_collide_across_part_boundaries() {
-        let split_a = quota_key(&["https://mcp/x", "https://idp:a", "b"]);
-        let split_b = quota_key(&["https://mcp/x", "https://idp", "a:b"]);
+        let split_a = quota_key(OAUTH_BUCKET, &["https://mcp/x", "https://idp:a", "b"]);
+        let split_b = quota_key(OAUTH_BUCKET, &["https://mcp/x", "https://idp", "a:b"]);
         assert_ne!(split_a, split_b);
-        assert_eq!(quota_key(&["r", "i:", "s"]), "mcp:1:r:2:i::1:s");
         assert_ne!(
-            quota_key(&[USER_BUCKET, "https://mcp/x", "alice"]),
-            quota_key(&["https://mcp/x", USER_BUCKET, "alice"])
+            quota_key(OAUTH_BUCKET, &["ab", "c"]),
+            quota_key(OAUTH_BUCKET, &["a", "bc"])
         );
+        assert_ne!(
+            quota_key(USER_BUCKET, &["https://mcp/x", "alice"]),
+            quota_key(OAUTH_BUCKET, &["https://mcp/x", "alice"])
+        );
+    }
+
+    #[test]
+    fn quota_keys_hash_identity_parts() {
+        let key = quota_key(
+            OAUTH_BUCKET,
+            &["https://mcp/x", "https://idp.example", "alice", "cli"],
+        );
+        let digest = key.strip_prefix("mcp:oauth:").unwrap_or_default();
+        assert_eq!(digest.len(), 64);
+        assert!(
+            digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        );
+        for part in ["idp.example", "alice", "cli", "mcp/x"] {
+            assert!(!key.contains(part), "{key} leaks {part}");
+        }
     }
 
     #[test]

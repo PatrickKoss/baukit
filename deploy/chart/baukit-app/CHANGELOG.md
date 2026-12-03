@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
+- Breaking: the web image carries its own nginx config, so the chart no longer renders the `<fullname>-web` ConfigMap, no longer mounts `default.conf` and no longer takes `web.contentSecurityPolicy`. The schema refuses that key. New `web.runtime` maps a `NAME` to a value and becomes the env var `BAUKIT_WEB_<NAME>` on the web container; the image validates it at start and serves it as `/runtime-config.json`. `web.runtime.API_URL` is required when `web.enabled`. Upgrade: rebuild the web image from the `web/Dockerfile` that `baukit generate dockerfile` writes, drop `--set-file web.contentSecurityPolicy=...`, and set `web.runtime.API_URL` (plus `OIDC_ISSUER` and the other origins the app uses) per environment. `/tmp` and `/var/cache/nginx` stay the only writable paths.
+- The web liveness probe is a TCP check on the http port instead of `GET /healthz`, which readiness keeps. Before, the two probes differed only in their period, which passed `require-startup-probe` without giving liveness its own check.
+
 ## [0.36.1] - 2026-12-02
 
 ## [0.36.0] - 2026-12-01

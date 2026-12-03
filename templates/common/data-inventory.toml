@@ -1,0 +1,311 @@
+# Data inventory: every column the migrations create, classified. `baukit check data-inventory`
+# fails on an unclassified or stale column, a personal table without erasure and export
+# coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
+# file into the record of processing, the subprocessor list and the app store privacy answers.
+
+[processing]
+controller = "{{ context.app_name }} operator (replace with the legal entity)"
+contact = "privacy@example.com (replace with the privacy contact)"
+data_subjects = "{% if context.auth_enabled %}registered users of {{ context.app_name }}{% else %}people using {{ context.app_name }}{% endif %}"
+
+[purposes.service]
+description = "Store and return the items a user saves."
+store = "app-functionality"
+{% if context.backend and context.auth_enabled %}
+[purposes.account]
+description = "Sign users in, keep their sessions and erase their account on request."
+store = "account-management"
+
+[purposes.consent]
+description = "Record each grant and withdrawal of consent, and Global Privacy Control opt-outs, to prove them under GDPR Art. 7(1)."
+store = "account-management"
+
+[purposes.audit]
+description = "Keep a tamper-evident record of sign-ins, API token changes, data exports, erasures and configuration changes."
+store = "app-functionality"
+{% endif %}{% if context.platform %}
+[purposes.entitlements]
+description = "Apply the plan and features the suite hub grants a user."
+store = "app-functionality"
+{% endif %}{% if context.backend and (context.auth_enabled or context.worker) %}
+[purposes.operations]
+description = "Run background jobs reliably."
+store = "app-functionality"
+{% endif %}{% if context.backend %}
+[tables.items]
+purpose = "service"
+retention = "until the user deletes the item{% if context.auth_enabled %} or the account{% endif %}"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "{% if context.auth_enabled %}DELETE FROM items WHERE owner_id = $1{% else %}UPDATE items SET name = NULL, deleted_at = now(), updated_at = now(), revision = $3 WHERE owner_id = $1 AND id = $2 AND deleted_at IS NULL{% endif %}" }
+export = { route = "GET /items" }
+
+[tables.items.columns]
+id = { category = "identifier", personal = false }
+owner_id = { {% if context.auth_enabled %}category = "user-id", personal = true{% else %}category = "operational", personal = false{% endif %} }
+name = { category = "user-content", personal = true }
+created_at = { category = "operational", personal = false }
+updated_at = { category = "operational", personal = false }
+deleted_at = { category = "operational", personal = false }
+revision = { category = "operational", personal = false }
+
+[tables.sync_revisions]
+purpose = "service"
+retention = "for the life of the deployment; the row holds a counter and no user content"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { exempt = "{% if context.auth_enabled %}kept after erasure so a returning account never reuses a revision; it holds only a UUIDv5 of the subject and a counter{% else %}holds only the owner key and a counter{% endif %}" }
+export = { exempt = "sync bookkeeping; the pull route returns the revisions with each change" }
+
+[tables.sync_revisions.columns]
+owner_id = { {% if context.auth_enabled %}category = "user-id", personal = true{% else %}category = "operational", personal = false{% endif %} }
+last_revision = { category = "operational", personal = false }
+
+[tables.sync_purge_horizons]
+purpose = "service"
+retention = "deleted with the owner's sync_revisions row"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { exempt = "{% if context.auth_enabled %}erasure raises the horizon so devices holding old cursors must resync; it holds only a UUIDv5 of the subject{% else %}holds only the owner key and a revision{% endif %}" }
+export = { exempt = "sync bookkeeping; the pull route reports it as horizonRevision" }
+
+[tables.sync_purge_horizons.columns]
+owner_id = { {% if context.auth_enabled %}category = "user-id", personal = true{% else %}category = "operational", personal = false{% endif %} }
+horizon_revision = { category = "operational", personal = false }
+updated_at = { category = "operational", personal = false }
+{% endif %}{% if context.backend and context.auth_enabled %}
+[tables.user_identities]
+purpose = "account"
+retention = "until the account is erased"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "DELETE FROM user_identities WHERE subject = $1" }
+export = { route = "GET /me" }
+
+[tables.user_identities.columns]
+user_id = { category = "identifier", personal = false }
+subject = { category = "user-id", personal = true }
+created_at = { category = "operational", personal = false }
+
+[tables.baukit_auth_browser_sessions]
+purpose = "account"
+retention = "until the session's absolute expiry, then purged"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_subject_browser_sessions" }
+export = { exempt = "encrypted credentials; returning them would hand out live tokens" }
+
+[tables.baukit_auth_browser_sessions.columns]
+id = { category = "identifier", personal = false }
+record_id = { category = "identifier", personal = false }
+secret_hash = { category = "credential", personal = true }
+family_id = { category = "identifier", personal = false }
+subject = { category = "user-id", personal = true }
+key_version = { category = "operational", personal = false }
+refresh_token = { category = "credential", personal = true }
+id_token = { category = "credential", personal = true }
+grace_access_token = { category = "credential", personal = true }
+created_at = { category = "operational", personal = false }
+last_used_at = { category = "operational", personal = false }
+idle_expires_at = { category = "operational", personal = false }
+absolute_expires_at = { category = "operational", personal = false }
+revoked_at = { category = "operational", personal = false }
+rotated_to = { category = "identifier", personal = false }
+grace_expires_at = { category = "operational", personal = false }
+grace_until = { category = "operational", personal = false }
+
+[tables.erasure_operations]
+purpose = "account"
+retention = "kept as proof that an erasure ran"
+legal_basis = "Art. 6(1)(c) GDPR"
+erasure = { exempt = "holds only hashes of the erased subject, kept to prove Art. 17 erasure" }
+export = { exempt = "holds no data about a living account" }
+
+[tables.erasure_operations.columns]
+id = { category = "identifier", personal = false }
+subject_hash = { category = "pseudonymous", personal = true }
+key_hash = { category = "pseudonymous", personal = true }
+state = { category = "operational", personal = false }
+response = { category = "operational", personal = false }
+completed_at = { category = "operational", personal = false }
+created_at = { category = "operational", personal = false }
+
+[tables.erasure_fences]
+purpose = "account"
+retention = "kept so a replayed sign-in cannot recreate an erased account"
+legal_basis = "Art. 6(1)(c) GDPR"
+erasure = { exempt = "holds only a hash of the erased subject, needed to keep the erasure in force" }
+export = { exempt = "holds no data about a living account" }
+
+[tables.erasure_fences.columns]
+subject_hash = { category = "pseudonymous", personal = true }
+erased_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_heads]
+purpose = "audit"
+retention = "for the life of the deployment; heads only move forward and are never deleted"
+
+[tables.baukit_audit_heads.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+hash = { category = "operational", personal = false }
+anchor_seq = { category = "operational", personal = false }
+anchor_prev_hash = { category = "operational", personal = false }
+
+[tables.baukit_audit_entries]
+purpose = "audit"
+retention = "security and administration entries 400 days, privacy entries 3 years; the daily audit.maintenance job redacts expired payloads and deletes rows below the tenant's anchor"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { exempt = "entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies" }
+export = { exempt = "pseudonymous security records; the entries hold no data the user provided" }
+
+[tables.baukit_audit_entries.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+occurred_at = { category = "operational", personal = false }
+data_class = { category = "operational", personal = false }
+event_type = { category = "operational", personal = false }
+event_version = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+payload = { category = "pseudonymous", personal = true }
+payload_digest = { category = "operational", personal = false }
+prev_hash = { category = "operational", personal = false }
+hash = { category = "operational", personal = false }
+
+[tables.consent_records]
+purpose = "consent"
+retention = "until the account is erased; the audit chain keeps a pseudonymous proof"
+legal_basis = "Art. 6(1)(c) GDPR with Art. 7(1) GDPR"
+erasure = { delete = "erase_consents" }
+export = { route = "GET /me/consents/history" }
+
+[tables.consent_records.columns]
+id = { category = "identifier", personal = false }
+account = { category = "user-id", personal = true }
+purpose = { category = "operational", personal = false }
+decision = { category = "operational", personal = false }
+policy_version = { category = "operational", personal = false }
+source = { category = "operational", personal = false }
+recorded_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_subjects]
+purpose = "audit"
+retention = "until the account is erased"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { delete = "ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>" }
+export = { exempt = "maps the account subject to a random pseudonym; GET /me already returns the subject" }
+
+[tables.baukit_audit_subjects.columns]
+tenant_id = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+external_id = { category = "user-id", personal = true }
+{% endif %}{% if context.backend and (context.auth_enabled or context.worker) %}
+[tables.job_outbox]
+purpose = "operations"
+retention = "until the job finishes; terminal-job cleanup deletes finished rows"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { exempt = "erasure jobs carry the subject until they finish; the erasure worker deletes its job row on completion" }
+export = { exempt = "transient processing state, not stored user data" }
+
+[tables.job_outbox.columns]
+id = { category = "identifier", personal = false }
+job_type = { category = "operational", personal = false }
+payload = { category = "user-id", personal = true }
+status = { category = "operational", personal = false }
+attempts = { category = "operational", personal = false }
+max_attempts = { category = "operational", personal = false }
+run_after = { category = "operational", personal = false }
+locked_by = { category = "operational", personal = false }
+locked_until = { category = "operational", personal = false }
+idempotency_key = { category = "operational", personal = false }
+last_error = { category = "operational", personal = false }
+failure_reason = { category = "operational", personal = false }
+cancel_requested_at = { category = "operational", personal = false }
+created_at = { category = "operational", personal = false }
+updated_at = { category = "operational", personal = false }
+dedupe_key = { category = "operational", personal = false }
+pending_dedupe_key = { category = "operational", personal = false }
+deferrals = { category = "operational", personal = false }
+concurrency_key = { category = "operational", personal = false }
+trace_context = { category = "operational", personal = false }
+{% endif %}{% if context.backend and context.platform %}
+[tables.platform_inbound_receipts]
+purpose = "entitlements"
+retention = "at least 30 days, then purged by the daily receipt purge"
+legal_basis = "Art. 6(1)(f) GDPR"
+
+[tables.platform_inbound_receipts.columns]
+event_id = { category = "identifier", personal = false }
+body_hash = { category = "operational", personal = false }
+received_at = { category = "operational", personal = false }
+
+[tables.platform_entitlement_cache]
+purpose = "entitlements"
+retention = "until the hub revokes the grant or the account is erased"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "{% if context.auth_enabled %}forget_in_transaction{% else %}platform erasure handler{% endif %}" }
+export = { exempt = "the suite hub owns entitlement data and answers access requests for it" }
+
+[tables.platform_entitlement_cache.columns]
+subject = { category = "user-id", personal = true }
+product_id = { category = "operational", personal = false }
+tier = { category = "purchase", personal = true }
+features = { category = "purchase", personal = true }
+revision = { category = "operational", personal = false }
+valid_until = { category = "operational", personal = false }
+grace_until = { category = "operational", personal = false }
+created_at = { category = "operational", personal = false }
+updated_at = { category = "operational", personal = false }
+
+{% if not context.auth_enabled %}[tables.platform_erasures]
+purpose = "entitlements"
+retention = "until 30 days after the hub acknowledged the erasure report"
+legal_basis = "Art. 6(1)(c) GDPR"
+erasure = { exempt = "holds only a hash of the erased subject, needed to drop late entitlement events" }
+export = { exempt = "holds only a hash of a subject that was already erased" }
+
+[tables.platform_erasures.columns]
+erasure_id = { category = "identifier", personal = false }
+subject_digest = { category = "pseudonymous", personal = true }
+erased_at = { category = "operational", personal = false }
+reported_at = { category = "operational", personal = false }
+
+{% endif %}[egress.hub]
+recipient = "Suite hub"
+role = "own-infrastructure"
+purpose = "fetch entitlements and verify hub tickets{% if not context.auth_enabled %}, report completed erasures{% endif %}"
+location = "EU"
+data = ["user-id"]
+{% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
+[egress.oidc]
+recipient = "{{ idp_name }}"
+role = "{{ idp_role }}"
+purpose = "verify sign-in tokens"
+location = "{{ idp_location }}"
+data = ["user-id"]
+
+[egress.idp]
+recipient = "{{ idp_name }}"
+role = "{{ idp_role }}"
+purpose = "exchange and refresh browser session tokens"
+location = "{{ idp_location }}"
+data = ["user-id", "credential"]
+
+[egress.keycloak-admin]
+recipient = "{{ idp_name }}"
+role = "{{ idp_role }}"
+purpose = "delete the identity when the user erases the account"
+location = "{{ idp_location }}"
+data = ["user-id"]
+{% if context.mcp %}
+[egress.mcp-introspection]
+recipient = "{{ idp_name }}"
+role = "{{ idp_role }}"
+purpose = "introspect MCP access tokens"
+location = "{{ idp_location }}"
+data = ["user-id", "credential"]
+{% endif %}{% endif %}{% if context.mobile %}
+[store]
+account_deletion_url = "{% if context.auth_enabled %}https://example.com/account/delete (replace with the page that deletes an account){% endif %}"
+tracking = false
+accessed_apis = [
+  { category = "NSPrivacyAccessedAPICategoryUserDefaults", reasons = ["CA92.1"] },
+  { category = "NSPrivacyAccessedAPICategoryFileTimestamp", reasons = ["C617.1"] },
+  { category = "NSPrivacyAccessedAPICategorySystemBootTime", reasons = ["35F9.1"] },
+]
+{% endif %}

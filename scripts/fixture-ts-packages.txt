@@ -16,5 +16,7 @@
 @baukit/purchases-core
 @baukit/purchases-revenuecat
 @baukit/pwa-web
+@baukit/telemetry-native
+@baukit/telemetry-web
 @baukit/type-guards
 @baukit/ui-tokens

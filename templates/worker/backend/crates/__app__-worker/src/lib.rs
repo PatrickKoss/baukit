@@ -16,9 +16,13 @@ impl DemoJobHandler {
 }
 {% if context.platform or context.auth_enabled %}
 pub mod retention {
-    use std::{num::NonZeroU32, time::Duration};
-
-    use baukit_jobs::{
+{% if context.auth_enabled %}    use std::{num::NonZeroU32, time::Duration};
+{% else %}    use std::time::Duration;
+{% endif %}
+{% if context.auth_enabled %}    use baukit_audit::{
+        AuditMaintenanceJob, MAINTENANCE_JOB_TYPE, PostgresAuditLog, RetentionPolicy,
+    };
+{% endif %}    use baukit_jobs::{
         ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler,
         PostgresJobStore, RecurringJob,
     };
@@ -41,12 +45,21 @@ pub mod retention {
         pool: PgPool,
         store: PostgresJobStore,
         recurring: RecurringJob,
-    }
+{% if context.auth_enabled %}        audit: AuditMaintenanceJob<PostgresAuditLog, PostgresJobStore>,
+{% endif %}    }
 
     impl RetentionJobHandler {
-        pub fn new(pool: PgPool) -> Result<Self, JobError> {
-            Ok(Self {
-                store: PostgresJobStore::new(pool.clone()),
+        /// `store` completes the handler's own leases, so pass the runner's
+        /// store to keep those writes in the JobLease trace.
+        pub fn new(pool: PgPool, store: PostgresJobStore) -> Result<Self, JobError> {
+{% if context.auth_enabled %}            baukit_audit::describe_metrics();
+{% endif %}            Ok(Self {
+{% if context.auth_enabled %}                audit: AuditMaintenanceJob::new(
+                    PostgresAuditLog::new(pool.clone()),
+                    store.clone(),
+                    RetentionPolicy::default(),
+                )?,
+{% endif %}                store,
                 pool,
                 recurring: RecurringJob::new(
                     PURGE_JOB_TYPE,
@@ -63,10 +76,19 @@ pub mod retention {
         pub const fn recurring(&self) -> RecurringJob {
             self.recurring
         }
-
-        /// Safe to call from every worker replica at startup.
+{% if context.auth_enabled %}
+        /// The daily audit chain verification and retention. Register it with
+        /// `WorkerRunner::with_recurring` as well.
+        #[must_use]
+        pub const fn audit_recurring(&self) -> RecurringJob {
+            self.audit.recurring()
+        }
+{% endif %}
+        /// Safe to call from every worker replica at startup. Returns the
+        /// purge slot{% if context.auth_enabled %}; the audit maintenance slot is enqueued first{% endif %}.
         pub async fn enqueue_initial(&self, now: Timestamp) -> Result<EnqueueOutcome, JobError> {
-            self.recurring
+{% if context.auth_enabled %}            self.audit.enqueue_initial(now).await?;
+{% endif %}            self.recurring
                 .enqueue_initial(&self.store, now)
                 .await
                 .map_err(|_| JobError::retryable("could not enqueue retention purge"))
@@ -161,7 +183,7 @@ pub mod retention {
 
     impl JobHandler for RetentionJobHandler {
         fn job_types(&self) -> &'static [&'static str] {
-            &[ITEM_CREATED_JOB_TYPE, PURGE_JOB_TYPE]
+            &[ITEM_CREATED_JOB_TYPE, PURGE_JOB_TYPE{% if context.auth_enabled %}, MAINTENANCE_JOB_TYPE{% endif %}]
         }
 
         async fn handle(
@@ -172,6 +194,10 @@ pub mod retention {
             if job.job_type == ITEM_CREATED_JOB_TYPE {
                 return DemoJobHandler.handle(job, cancellation).await;
             }
+{% if context.auth_enabled %}            if job.job_type == MAINTENANCE_JOB_TYPE {
+                return self.audit.handle(job, cancellation).await;
+            }
+{% endif %}
             if job.job_type != PURGE_JOB_TYPE {
                 return Err(JobError::permanent("unsupported platform job type"));
             }

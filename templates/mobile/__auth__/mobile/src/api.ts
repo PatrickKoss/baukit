@@ -2,10 +2,18 @@ import Constants from 'expo-constants';
 import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
+import {
+  consentState,
+  decideConsent,
+  type ConsentDecision,
+  type ConsentRecord,
+  type ConsentState,
+} from './consent';
 import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { trackNetworkConnectivity } from './network-connectivity';
+import { createAppTelemetry } from './telemetry';
 
 export interface Item {
   readonly id: string;
@@ -33,8 +41,11 @@ const connectivity = trackNetworkConnectivity(() => {
   apiCooldown.reconnected();
 });
 
+export const telemetry = createAppTelemetry(baseUrl);
+
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
+  traceparentProvider: telemetry.traceparentProvider,
   sessionSubject: apiSessionSubject,
   baseUrl,
   environment: __DEV__ ? 'development' : 'production',
@@ -45,6 +56,19 @@ const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');
   return parseItems(await response.json());
+}
+
+export function myConsents(fetch: FetchImplementation = apiFetch): Promise<ConsentState> {
+  return consentState(fetch);
+}
+
+export function decideMyConsent(
+  purpose: string,
+  decision: ConsentDecision,
+  policyVersion: string,
+  fetch: FetchImplementation = apiFetch,
+): Promise<readonly ConsentRecord[]> {
+  return decideConsent(fetch, purpose, decision, policyVersion);
 }
 
 export async function currentUser(fetch: FetchImplementation = apiFetch): Promise<CurrentUser> {

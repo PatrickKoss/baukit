@@ -871,3 +871,33 @@ async fn service_conformance_erasure_and_export() -> TestResult {
     assert_eq!(fixture.product.exports.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn completed_export_records_one_data_exported_action_per_subject() -> TestResult {
+    let f = Fixture::with_exports(|_| {}).await?;
+    let token = f.token("privacy", "data-subject.export")?;
+    let (_, pending) = post_export(
+        &f,
+        &token,
+        "audit-export-key-01",
+        &["erase@example.invalid"],
+    )
+    .await?;
+    let completed = f.run_until(pending.operation_id).await?;
+    assert_eq!(completed.status, OperationStatus::Completed);
+
+    let actions = f.audit.actions();
+    let [action] = actions.as_slice() else {
+        return Err(format!("expected one audit action, found {actions:?}").into());
+    };
+    assert_eq!(action.event_type, "data_exported");
+    let [account] = action.accounts.as_slice() else {
+        return Err("expected one account".into());
+    };
+    assert!(
+        !account.contains('@'),
+        "the account id is not the request identifier"
+    );
+    Ok(())
+}

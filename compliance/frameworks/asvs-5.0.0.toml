@@ -1,0 +1,522 @@
+# OWASP ASVS 5.0.0 requirements at levels 1 and 2, read from the v5.0.0_release JSON. The file
+# lists identifiers, levels and chapter and section names only; the requirement text stays upstream.
+
+source = "https://github.com/OWASP/ASVS/releases/tag/v5.0.0_release"
+
+[[chapter]]
+id = "V1"
+name = "Encoding and Sanitization"
+
+[[chapter.section]]
+id = "V1.1"
+name = "Encoding and Sanitization Architecture"
+level1 = []
+level2 = ["V1.1.1", "V1.1.2"]
+
+[[chapter.section]]
+id = "V1.2"
+name = "Injection Prevention"
+level1 = ["V1.2.1", "V1.2.2", "V1.2.3", "V1.2.4", "V1.2.5"]
+level2 = ["V1.2.6", "V1.2.7", "V1.2.8", "V1.2.9"]
+
+[[chapter.section]]
+id = "V1.3"
+name = "Sanitization"
+level1 = ["V1.3.1", "V1.3.2"]
+level2 = ["V1.3.3", "V1.3.4", "V1.3.5", "V1.3.6", "V1.3.7", "V1.3.8", "V1.3.9", "V1.3.10", "V1.3.11"]
+
+[[chapter.section]]
+id = "V1.4"
+name = "Memory, String, and Unmanaged Code"
+level1 = []
+level2 = ["V1.4.1", "V1.4.2", "V1.4.3"]
+
+[[chapter.section]]
+id = "V1.5"
+name = "Safe Deserialization"
+level1 = ["V1.5.1"]
+level2 = ["V1.5.2"]
+
+[[chapter]]
+id = "V2"
+name = "Validation and Business Logic"
+
+[[chapter.section]]
+id = "V2.1"
+name = "Validation and Business Logic Documentation"
+level1 = ["V2.1.1"]
+level2 = ["V2.1.2", "V2.1.3"]
+
+[[chapter.section]]
+id = "V2.2"
+name = "Input Validation"
+level1 = ["V2.2.1", "V2.2.2"]
+level2 = ["V2.2.3"]
+
+[[chapter.section]]
+id = "V2.3"
+name = "Business Logic Security"
+level1 = ["V2.3.1"]
+level2 = ["V2.3.2", "V2.3.3", "V2.3.4"]
+
+[[chapter.section]]
+id = "V2.4"
+name = "Anti-automation"
+level1 = []
+level2 = ["V2.4.1"]
+
+[[chapter]]
+id = "V3"
+name = "Web Frontend Security"
+
+[[chapter.section]]
+id = "V3.2"
+name = "Unintended Content Interpretation"
+level1 = ["V3.2.1", "V3.2.2"]
+level2 = []
+
+[[chapter.section]]
+id = "V3.3"
+name = "Cookie Setup"
+level1 = ["V3.3.1"]
+level2 = ["V3.3.2", "V3.3.3", "V3.3.4"]
+
+[[chapter.section]]
+id = "V3.4"
+name = "Browser Security Mechanism Headers"
+level1 = ["V3.4.1", "V3.4.2"]
+level2 = ["V3.4.3", "V3.4.4", "V3.4.5", "V3.4.6"]
+
+[[chapter.section]]
+id = "V3.5"
+name = "Browser Origin Separation"
+level1 = ["V3.5.1", "V3.5.2", "V3.5.3"]
+level2 = ["V3.5.4", "V3.5.5"]
+
+[[chapter.section]]
+id = "V3.7"
+name = "Other Browser Security Considerations"
+level1 = []
+level2 = ["V3.7.1", "V3.7.2"]
+
+[[chapter]]
+id = "V4"
+name = "API and Web Service"
+
+[[chapter.section]]
+id = "V4.1"
+name = "Generic Web Service Security"
+level1 = ["V4.1.1"]
+level2 = ["V4.1.2", "V4.1.3"]
+
+[[chapter.section]]
+id = "V4.2"
+name = "HTTP Message Structure Validation"
+level1 = []
+level2 = ["V4.2.1"]
+
+[[chapter.section]]
+id = "V4.3"
+name = "GraphQL"
+level1 = []
+level2 = ["V4.3.1", "V4.3.2"]
+
+[[chapter.section]]
+id = "V4.4"
+name = "WebSocket"
+level1 = ["V4.4.1"]
+level2 = ["V4.4.2", "V4.4.3", "V4.4.4"]
+
+[[chapter]]
+id = "V5"
+name = "File Handling"
+
+[[chapter.section]]
+id = "V5.1"
+name = "File Handling Documentation"
+level1 = []
+level2 = ["V5.1.1"]
+
+[[chapter.section]]
+id = "V5.2"
+name = "File Upload and Content"
+level1 = ["V5.2.1", "V5.2.2"]
+level2 = ["V5.2.3"]
+
+[[chapter.section]]
+id = "V5.3"
+name = "File Storage"
+level1 = ["V5.3.1", "V5.3.2"]
+level2 = []
+
+[[chapter.section]]
+id = "V5.4"
+name = "File Download"
+level1 = []
+level2 = ["V5.4.1", "V5.4.2", "V5.4.3"]
+
+[[chapter]]
+id = "V6"
+name = "Authentication"
+
+[[chapter.section]]
+id = "V6.1"
+name = "Authentication Documentation"
+level1 = ["V6.1.1"]
+level2 = ["V6.1.2", "V6.1.3"]
+
+[[chapter.section]]
+id = "V6.2"
+name = "Password Security"
+level1 = ["V6.2.1", "V6.2.2", "V6.2.3", "V6.2.4", "V6.2.5", "V6.2.6", "V6.2.7", "V6.2.8"]
+level2 = ["V6.2.9", "V6.2.10", "V6.2.11", "V6.2.12"]
+
+[[chapter.section]]
+id = "V6.3"
+name = "General Authentication Security"
+level1 = ["V6.3.1", "V6.3.2"]
+level2 = ["V6.3.3", "V6.3.4"]
+
+[[chapter.section]]
+id = "V6.4"
+name = "Authentication Factor Lifecycle and Recovery"
+level1 = ["V6.4.1", "V6.4.2"]
+level2 = ["V6.4.3", "V6.4.4"]
+
+[[chapter.section]]
+id = "V6.5"
+name = "General Multi-factor authentication requirements"
+level1 = []
+level2 = ["V6.5.1", "V6.5.2", "V6.5.3", "V6.5.4", "V6.5.5"]
+
+[[chapter.section]]
+id = "V6.6"
+name = "Out-of-Band authentication mechanisms"
+level1 = []
+level2 = ["V6.6.1", "V6.6.2", "V6.6.3"]
+
+[[chapter.section]]
+id = "V6.8"
+name = "Authentication with an Identity Provider"
+level1 = []
+level2 = ["V6.8.1", "V6.8.2", "V6.8.3", "V6.8.4"]
+
+[[chapter]]
+id = "V7"
+name = "Session Management"
+
+[[chapter.section]]
+id = "V7.1"
+name = "Session Management Documentation"
+level1 = []
+level2 = ["V7.1.1", "V7.1.2", "V7.1.3"]
+
+[[chapter.section]]
+id = "V7.2"
+name = "Fundamental Session Management Security"
+level1 = ["V7.2.1", "V7.2.2", "V7.2.3", "V7.2.4"]
+level2 = []
+
+[[chapter.section]]
+id = "V7.3"
+name = "Session Timeout"
+level1 = []
+level2 = ["V7.3.1", "V7.3.2"]
+
+[[chapter.section]]
+id = "V7.4"
+name = "Session Termination"
+level1 = ["V7.4.1", "V7.4.2"]
+level2 = ["V7.4.3", "V7.4.4", "V7.4.5"]
+
+[[chapter.section]]
+id = "V7.5"
+name = "Defenses Against Session Abuse"
+level1 = []
+level2 = ["V7.5.1", "V7.5.2"]
+
+[[chapter.section]]
+id = "V7.6"
+name = "Federated Re-authentication"
+level1 = []
+level2 = ["V7.6.1", "V7.6.2"]
+
+[[chapter]]
+id = "V8"
+name = "Authorization"
+
+[[chapter.section]]
+id = "V8.1"
+name = "Authorization Documentation"
+level1 = ["V8.1.1"]
+level2 = ["V8.1.2"]
+
+[[chapter.section]]
+id = "V8.2"
+name = "General Authorization Design"
+level1 = ["V8.2.1", "V8.2.2"]
+level2 = ["V8.2.3"]
+
+[[chapter.section]]
+id = "V8.3"
+name = "Operation Level Authorization"
+level1 = ["V8.3.1"]
+level2 = []
+
+[[chapter.section]]
+id = "V8.4"
+name = "Other Authorization Considerations"
+level1 = []
+level2 = ["V8.4.1"]
+
+[[chapter]]
+id = "V9"
+name = "Self-contained Tokens"
+
+[[chapter.section]]
+id = "V9.1"
+name = "Token source and integrity"
+level1 = ["V9.1.1", "V9.1.2", "V9.1.3"]
+level2 = []
+
+[[chapter.section]]
+id = "V9.2"
+name = "Token content"
+level1 = ["V9.2.1"]
+level2 = ["V9.2.2", "V9.2.3", "V9.2.4"]
+
+[[chapter]]
+id = "V10"
+name = "OAuth and OIDC"
+
+[[chapter.section]]
+id = "V10.1"
+name = "Generic OAuth and OIDC Security"
+level1 = []
+level2 = ["V10.1.1", "V10.1.2"]
+
+[[chapter.section]]
+id = "V10.2"
+name = "OAuth Client"
+level1 = []
+level2 = ["V10.2.1", "V10.2.2"]
+
+[[chapter.section]]
+id = "V10.3"
+name = "OAuth Resource Server"
+level1 = []
+level2 = ["V10.3.1", "V10.3.2", "V10.3.3", "V10.3.4"]
+
+[[chapter.section]]
+id = "V10.4"
+name = "OAuth Authorization Server"
+level1 = ["V10.4.1", "V10.4.2", "V10.4.3", "V10.4.4", "V10.4.5"]
+level2 = ["V10.4.6", "V10.4.7", "V10.4.8", "V10.4.9", "V10.4.10", "V10.4.11"]
+
+[[chapter.section]]
+id = "V10.5"
+name = "OIDC Client"
+level1 = []
+level2 = ["V10.5.1", "V10.5.2", "V10.5.3", "V10.5.4", "V10.5.5"]
+
+[[chapter.section]]
+id = "V10.6"
+name = "OpenID Provider"
+level1 = []
+level2 = ["V10.6.1", "V10.6.2"]
+
+[[chapter.section]]
+id = "V10.7"
+name = "Consent Management"
+level1 = []
+level2 = ["V10.7.1", "V10.7.2", "V10.7.3"]
+
+[[chapter]]
+id = "V11"
+name = "Cryptography"
+
+[[chapter.section]]
+id = "V11.1"
+name = "Cryptographic Inventory and Documentation"
+level1 = []
+level2 = ["V11.1.1", "V11.1.2"]
+
+[[chapter.section]]
+id = "V11.2"
+name = "Secure Cryptography Implementation"
+level1 = []
+level2 = ["V11.2.1", "V11.2.2", "V11.2.3"]
+
+[[chapter.section]]
+id = "V11.3"
+name = "Encryption Algorithms"
+level1 = ["V11.3.1", "V11.3.2"]
+level2 = ["V11.3.3"]
+
+[[chapter.section]]
+id = "V11.4"
+name = "Hashing and Hash-based Functions"
+level1 = ["V11.4.1"]
+level2 = ["V11.4.2", "V11.4.3", "V11.4.4"]
+
+[[chapter.section]]
+id = "V11.5"
+name = "Random Values"
+level1 = []
+level2 = ["V11.5.1"]
+
+[[chapter.section]]
+id = "V11.6"
+name = "Public Key Cryptography"
+level1 = []
+level2 = ["V11.6.1"]
+
+[[chapter]]
+id = "V12"
+name = "Secure Communication"
+
+[[chapter.section]]
+id = "V12.1"
+name = "General TLS Security Guidance"
+level1 = ["V12.1.1"]
+level2 = ["V12.1.2", "V12.1.3"]
+
+[[chapter.section]]
+id = "V12.2"
+name = "HTTPS Communication with External Facing Services"
+level1 = ["V12.2.1", "V12.2.2"]
+level2 = []
+
+[[chapter.section]]
+id = "V12.3"
+name = "General Service to Service Communication Security"
+level1 = []
+level2 = ["V12.3.1", "V12.3.2", "V12.3.3", "V12.3.4"]
+
+[[chapter]]
+id = "V13"
+name = "Configuration"
+
+[[chapter.section]]
+id = "V13.1"
+name = "Configuration Documentation"
+level1 = []
+level2 = ["V13.1.1"]
+
+[[chapter.section]]
+id = "V13.2"
+name = "Backend Communication Configuration"
+level1 = []
+level2 = ["V13.2.1", "V13.2.2", "V13.2.3", "V13.2.4", "V13.2.5"]
+
+[[chapter.section]]
+id = "V13.3"
+name = "Secret Management"
+level1 = []
+level2 = ["V13.3.1", "V13.3.2"]
+
+[[chapter.section]]
+id = "V13.4"
+name = "Unintended Information Leakage"
+level1 = ["V13.4.1"]
+level2 = ["V13.4.2", "V13.4.3", "V13.4.4", "V13.4.5"]
+
+[[chapter]]
+id = "V14"
+name = "Data Protection"
+
+[[chapter.section]]
+id = "V14.1"
+name = "Data Protection Documentation"
+level1 = []
+level2 = ["V14.1.1", "V14.1.2"]
+
+[[chapter.section]]
+id = "V14.2"
+name = "General Data Protection"
+level1 = ["V14.2.1"]
+level2 = ["V14.2.2", "V14.2.3", "V14.2.4"]
+
+[[chapter.section]]
+id = "V14.3"
+name = "Client-side Data Protection"
+level1 = ["V14.3.1"]
+level2 = ["V14.3.2", "V14.3.3"]
+
+[[chapter]]
+id = "V15"
+name = "Secure Coding and Architecture"
+
+[[chapter.section]]
+id = "V15.1"
+name = "Secure Coding and Architecture Documentation"
+level1 = ["V15.1.1"]
+level2 = ["V15.1.2", "V15.1.3"]
+
+[[chapter.section]]
+id = "V15.2"
+name = "Security Architecture and Dependencies"
+level1 = ["V15.2.1"]
+level2 = ["V15.2.2", "V15.2.3"]
+
+[[chapter.section]]
+id = "V15.3"
+name = "Defensive Coding"
+level1 = ["V15.3.1"]
+level2 = ["V15.3.2", "V15.3.3", "V15.3.4", "V15.3.5", "V15.3.6", "V15.3.7"]
+
+[[chapter]]
+id = "V16"
+name = "Security Logging and Error Handling"
+
+[[chapter.section]]
+id = "V16.1"
+name = "Security Logging Documentation"
+level1 = []
+level2 = ["V16.1.1"]
+
+[[chapter.section]]
+id = "V16.2"
+name = "General Logging"
+level1 = []
+level2 = ["V16.2.1", "V16.2.2", "V16.2.3", "V16.2.4", "V16.2.5"]
+
+[[chapter.section]]
+id = "V16.3"
+name = "Security Events"
+level1 = []
+level2 = ["V16.3.1", "V16.3.2", "V16.3.3", "V16.3.4"]
+
+[[chapter.section]]
+id = "V16.4"
+name = "Log Protection"
+level1 = []
+level2 = ["V16.4.1", "V16.4.2", "V16.4.3"]
+
+[[chapter.section]]
+id = "V16.5"
+name = "Error Handling"
+level1 = []
+level2 = ["V16.5.1", "V16.5.2", "V16.5.3"]
+
+[[chapter]]
+id = "V17"
+name = "WebRTC"
+
+[[chapter.section]]
+id = "V17.1"
+name = "TURN Server"
+level1 = []
+level2 = ["V17.1.1"]
+
+[[chapter.section]]
+id = "V17.2"
+name = "Media"
+level1 = []
+level2 = ["V17.2.1", "V17.2.2", "V17.2.3", "V17.2.4"]
+
+[[chapter.section]]
+id = "V17.3"
+name = "Signaling"
+level1 = []
+level2 = ["V17.3.1", "V17.3.2"]

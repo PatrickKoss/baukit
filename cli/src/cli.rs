@@ -106,6 +106,32 @@ pub enum ComplianceCommand {
         #[arg(long)]
         check: bool,
     },
+    /// Write the TOM document, the SOC 2 and ISO 27001 matrix, the ASVS checklist and OSCAL JSON,
+    /// plus the record of processing, subprocessors and app store answers from data-inventory.toml.
+    Render {
+        /// Repository root; product controls in compliance/controls.toml join the baukit catalog.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Output directory. Default: compliance/generated under the root.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Work with data-inventory.toml.
+    Inventory {
+        #[command(subcommand)]
+        command: InventoryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum InventoryCommand {
+    /// Write data-inventory.toml listing every migrated table and column, unclassified, so
+    /// `baukit check data-inventory` fails on each until it is filled in. Never overwrites.
+    Init {
+        /// Product root.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -201,9 +227,9 @@ impl NewCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum GenerateCommand {
-    /// Render the backend Dockerfile from baukit.toml.
+    /// Render the backend Dockerfile and the web Dockerfile with its .dockerignore from baukit.toml.
     Dockerfile {
-        /// Fail if the committed file differs from the render.
+        /// Fail if a committed file differs from the render.
         #[arg(long)]
         check: bool,
     },

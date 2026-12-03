@@ -2,6 +2,7 @@ pub mod check;
 pub mod cli;
 pub mod compliance;
 mod components;
+pub mod continuity;
 mod dockerfile;
 mod doctor;
 mod doctor_auth;
@@ -32,6 +33,7 @@ mod openapi_client;
 pub mod policy;
 mod ports;
 mod release_age;
+mod rust_paths;
 pub mod security_txt;
 mod ts_aliases;
 
@@ -40,7 +42,8 @@ pub use ports::{PortDeclaration, PortMapping};
 pub use components::{Component, Components};
 pub use dockerfile::{
     BackendImage, BackendManifest, BuildInput, Download, ImageVariant, PreBuildStep, RuntimeBinary,
-    RuntimeFile, RuntimePackages, WritableDirectory, generate_dockerfile, render_dockerfile,
+    RuntimeFile, RuntimePackages, WebImage, WebManifest, WritableDirectory, generate_dockerfile,
+    render_dockerfile, render_image_files, render_web_image,
 };
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
@@ -69,8 +72,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0018_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 17;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0020_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 19;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",
@@ -170,6 +173,7 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/vitest.config.ts",
     "web/src/App.tsx",
     "web/src/api.ts",
+    "web/src/runtime-config.ts",
     "web/src/limits.ts",
     "web/src/limits.test.ts",
     "web/src/tokens.css",

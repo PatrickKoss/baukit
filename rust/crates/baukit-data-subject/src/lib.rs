@@ -5,6 +5,7 @@
 #![deny(missing_docs)]
 
 pub mod codes;
+pub mod consent;
 mod receipt;
 #[cfg(feature = "server")]
 mod server;

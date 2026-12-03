@@ -13,6 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use baukit_audit::{AuditAction, AuditEvents, LoginMethod, NoAuditEvents, Outcome};
 use baukit_http::{ApiError, RetryClass};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -48,15 +49,47 @@ pub struct BrowserSessionState<
     S = PostgresSessionStore,
     P = Arc<OidcTokenClient>,
     C = SystemClock,
+    A = NoAuditEvents,
 > {
     inner: Arc<StateInner<L, S, P, C>>,
+    audit: Arc<A>,
 }
 
-impl<L, S, P, C> Clone for BrowserSessionState<L, S, P, C> {
+impl<L, S, P, C, A> Clone for BrowserSessionState<L, S, P, C, A> {
     fn clone(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
+            audit: Arc::clone(&self.audit),
         }
+    }
+}
+
+impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
+    /// Records a `login` audit entry after each session the exchange route commits. A failed
+    /// audit write answers 503 without a cookie; the stored session is never handed out.
+    #[must_use]
+    pub fn with_audit_events<B: AuditEvents>(self, audit: B) -> BrowserSessionState<L, S, P, C, B> {
+        BrowserSessionState {
+            inner: self.inner,
+            audit: Arc::new(audit),
+        }
+    }
+}
+
+impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
+    /// Writes BffSessionFamily trace events for the refreshes this state
+    /// serves. Without the `trace-validation` feature the trace is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BrowserSessionError::SharedState`] when the state was cloned
+    /// before; attach the trace right after building it.
+    pub fn with_trace(mut self, trace: super::SessionTrace) -> Result<Self, BrowserSessionError> {
+        let service = Arc::get_mut(&mut self.inner)
+            .and_then(|inner| Arc::get_mut(&mut inner.service))
+            .ok_or(BrowserSessionError::SharedState)?;
+        service.set_trace(trace);
+        Ok(self)
     }
 }
 
@@ -68,7 +101,18 @@ struct StateInner<L, S, P, C> {
     rate_limits: BrowserSessionRateLimits,
 }
 
-impl<L, S, P, C> std::fmt::Debug for BrowserSessionState<L, S, P, C> {
+impl<L, S, P, C, A: AuditEvents> BrowserSessionState<L, S, P, C, A> {
+    async fn record_login(&self, subject: &str) -> Result<(), baukit_audit::AuditError> {
+        let action = AuditAction::Login {
+            account: subject,
+            method: LoginMethod::Oidc,
+            outcome: Outcome::Succeeded,
+        };
+        self.audit.record(action, jiff::Timestamp::now()).await
+    }
+}
+
+impl<L, S, P, C, A> std::fmt::Debug for BrowserSessionState<L, S, P, C, A> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BrowserSessionState")
@@ -88,6 +132,9 @@ pub enum BrowserSessionError {
     /// IdP discovery failed.
     #[error(transparent)]
     Discovery(#[from] IdpDiscoveryError),
+    /// [`BrowserSessionState::with_trace`] ran after the state was cloned.
+    #[error("attach the session trace before the browser session state is cloned")]
+    SharedState,
 }
 
 impl<L: BrowserSessionRateLimiter> BrowserSessionState<L> {
@@ -154,6 +201,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
                 rate_limiter,
                 rate_limits,
             }),
+            audit: Arc::new(NoAuditEvents),
         })
     }
 }
@@ -162,26 +210,27 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
 ///
 /// Merge the result into the product router. Every response carries
 /// `Cache-Control: no-store`.
-pub fn router<R, L, S, P, C>(state: BrowserSessionState<L, S, P, C>) -> Router<R>
+pub fn router<R, L, S, P, C, A>(state: BrowserSessionState<L, S, P, C, A>) -> Router<R>
 where
     R: Clone + Send + Sync + 'static,
     L: BrowserSessionRateLimiter,
     S: SessionStore,
     P: IdentityProvider,
     C: Clock,
+    A: AuditEvents + 'static,
 {
     Router::new()
         .route(
             &format!("{BROWSER_SESSION_PATH_PREFIX}/exchange"),
-            post(exchange::<L, S, P, C>),
+            post(exchange::<L, S, P, C, A>),
         )
         .route(
             &format!("{BROWSER_SESSION_PATH_PREFIX}/refresh"),
-            post(refresh::<L, S, P, C>),
+            post(refresh::<L, S, P, C, A>),
         )
         .route(
             &format!("{BROWSER_SESSION_PATH_PREFIX}/logout"),
-            post(logout::<L, S, P, C>),
+            post(logout::<L, S, P, C, A>),
         )
         .layer(middleware::map_response(no_store))
         .with_state(state)
@@ -233,8 +282,14 @@ struct LogoutResponse {
     end_session_url: String,
 }
 
-async fn exchange<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>(
-    State(state): State<BrowserSessionState<L, S, P, C>>,
+async fn exchange<
+    L: BrowserSessionRateLimiter,
+    S: SessionStore,
+    P: IdentityProvider,
+    C: Clock,
+    A: AuditEvents + 'static,
+>(
+    State(state): State<BrowserSessionState<L, S, P, C, A>>,
     Peer(peer): Peer,
     headers: HeaderMap,
     body: Bytes,
@@ -260,11 +315,28 @@ async fn exchange<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProv
             previous.as_ref(),
         )
         .await;
+    if let Ok(issued) = &issued
+        && let Err(error) = state.record_login(&issued.subject).await
+    {
+        tracing::error!(error = %error, "browser session login audit failed");
+        return ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "audit_unavailable",
+            "The sign-in could not be recorded. Retry later.",
+        )
+        .into_response();
+    }
     state.issued_response(issued)
 }
 
-async fn refresh<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>(
-    State(state): State<BrowserSessionState<L, S, P, C>>,
+async fn refresh<
+    L: BrowserSessionRateLimiter,
+    S: SessionStore,
+    P: IdentityProvider,
+    C: Clock,
+    A: AuditEvents + 'static,
+>(
+    State(state): State<BrowserSessionState<L, S, P, C, A>>,
     Peer(peer): Peer,
     headers: HeaderMap,
 ) -> Response {
@@ -282,8 +354,14 @@ async fn refresh<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvi
     state.issued_response(issued)
 }
 
-async fn logout<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>(
-    State(state): State<BrowserSessionState<L, S, P, C>>,
+async fn logout<
+    L: BrowserSessionRateLimiter,
+    S: SessionStore,
+    P: IdentityProvider,
+    C: Clock,
+    A: AuditEvents + 'static,
+>(
+    State(state): State<BrowserSessionState<L, S, P, C, A>>,
     Peer(peer): Peer,
     headers: HeaderMap,
 ) -> Response {
@@ -300,8 +378,8 @@ async fn logout<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvid
     state.with_cleared_cookie(response)
 }
 
-impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock>
-    BrowserSessionState<L, S, P, C>
+impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock, A>
+    BrowserSessionState<L, S, P, C, A>
 {
     /// Returns the response refusing the request, or `None` when it may proceed.
     async fn rejection(

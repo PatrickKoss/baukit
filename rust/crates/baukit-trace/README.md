@@ -91,6 +91,17 @@ builds it with the feature off and on.
    `BAUKIT_TRACE_DIR` set. `cargo tree -e features` on a product build must not list
    `baukit-trace`.
 
+## Lines from several processes
+
+With the `postgres` feature, `baukit_trace::database` puts lines from several processes into one
+order. Each line goes into the `baukit_trace_events` table with a `seq` taken from the
+`baukit_trace_seq` sequence (baukit-jobs migration 0010 creates it), in the same transaction as
+the change it describes. A rolled-back change takes its line with it. `DatabaseTrace::record_next`
+takes the next `seq` and inserts the line, `DatabaseTrace::prepare` creates the table once per
+process, and `database_trace_lines` reads every line back in `seq` order for `models/trace-check.sh`
+or `baukit models trace --collect`. baukit-jobs (JobLease), baukit-erasure (ErasureSaga) and
+baukit-auth (the ErasureSaga `Login`) write through it.
+
 ## Writes are synchronous
 
 The file sink writes each line with `std::fs` inside `emit`. Lines are small and the sink only runs

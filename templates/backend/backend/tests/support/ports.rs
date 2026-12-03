@@ -15,4 +15,19 @@ impl ApiPorts for InMemoryPorts {
 {% if context.auth_enabled %}    type Users = InMemoryUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
-{% endif %}}
+    type AuditEvents = baukit_audit::NoAuditEvents;
+    type Consent = baukit_data_subject::consent::InMemoryConsentStore;
+{% endif %}}{% if context.auth_enabled %}
+
+/// Consent over an in-memory store with the default policy.
+pub fn test_consent() -> Result<
+    baukit_data_subject::consent::ConsentService<
+        baukit_data_subject::consent::InMemoryConsentStore,
+    >,
+    baukit_data_subject::consent::ConsentError,
+> {
+    Ok(baukit_data_subject::consent::ConsentService::new(
+        baukit_data_subject::consent::InMemoryConsentStore::default(),
+        {{ context.app_crate }}_bin::ConsentConfig::default().policy()?,
+    ))
+}{% endif %}

@@ -186,6 +186,14 @@ async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
         ));
     }
     let event = state.decoder.decode(&body, now).map_err(api_error)?;
+    #[cfg(feature = "trace-validation")]
+    let event = match single_header(&headers, "tracestate").and_then(baukit_trace::tracestate_clock)
+    {
+        Some(clock) => event.with_trace_clock(clock),
+        None => event,
+    };
+    #[cfg(feature = "trace-validation")]
+    let event = event.with_trace_delivery(delivery_id);
     let handler = TimedHandler {
         inner: Arc::clone(&state.handler),
         now,

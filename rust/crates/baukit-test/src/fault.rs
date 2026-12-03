@@ -2,6 +2,8 @@ use std::{fmt, net::TcpListener, time::Duration};
 
 use testcontainers::{ContainerAsync, GenericImage, core::ExecCommand};
 
+use crate::InspectContainer as _;
+
 /// Maximum time a restarted dependency gets to accept work again.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -67,7 +69,7 @@ impl ContainerFault<'_> {
         if let Some(before) = self.client_host_port {
             let after = self
                 .container
-                .get_host_port_ipv4(self.container_port)
+                .inspect_host_port_ipv4(self.container_port)
                 .await?;
             if before != after {
                 return Err(FaultError::PortChanged { before, after });

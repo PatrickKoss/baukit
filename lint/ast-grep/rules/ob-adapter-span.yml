@@ -1,7 +1,7 @@
 id: ob-adapter-span
 language: rust
 severity: error
-message: "Adapter method without a span. Put #[tracing::instrument(skip_all, err)] on every async port method of an adapter impl (skip_all alone when it returns no Result)."
+message: "Adapter method without a span, or its span logs errors at ERROR. Put #[tracing::instrument(skip_all, err(level = \"warn\"))] on every async port method of an adapter impl (skip_all alone when it returns no Result). Bare err or err(level = \"error\") logs the same failure at ERROR again in every layer; the HTTP boundary already logs the one ERROR line with the cause."
 note: "OB-L2. One span per port call puts the database or provider call into the request trace with its duration and error. skip_all keeps arguments, which can hold personal data, out of the span."
 files:
   - "**/adapters/**/*.rs"
@@ -39,7 +39,7 @@ utils:
       kind: attribute_item
       all:
         - regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\bskip_all\b'
-        - regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\berr\b'
+        - regex: '^#\[\s*(tracing::)?instrument\s*\([^\]]*\berr\s*\(\s*level\s*=\s*("warn"|"WARN"|(tracing::)?Level::WARN)\s*\)'
   asynchronous:
     any:
       - has:

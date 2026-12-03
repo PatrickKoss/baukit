@@ -6,8 +6,8 @@ At the end of this page your product builds signed images on every push to `main
 
 A deploy combines four things from baukit:
 
-- `backend/Dockerfile`, rendered from `[backend.image]` in `baukit.toml`.
-- The `baukit-app` Helm chart in `deploy/chart/baukit-app/`. It runs the API, an optional worker, the migration Job, an opt-in seed Job and optional Redis.
+- `backend/Dockerfile`, rendered from `[backend.image]` in `baukit.toml`, and `web/Dockerfile` for a product with the web component.
+- The `baukit-app` Helm chart in `deploy/chart/baukit-app/`. It runs the API, an optional worker, the migration Job, an opt-in seed Job, optional Redis and the optional web app.
 - `deploy/gitops/` in the product, with a shared `base/` and one overlay each for `testing/` and `production/`. Flux applies them.
 - `.github/workflows/release.yml` and `promote.yml` in the product, with `scripts/release.sh` and `scripts/promote.sh` behind them.
 
@@ -31,6 +31,8 @@ baukit generate dockerfile --check   # fails if the committed file differs from 
 `[backend.image]` accepts `binaries`, `bin_crate`, `backend_context`, `cargo_build_jobs`, `build_inputs`, `pre_build`, `runtime_files`, `runtime_binaries`, `runtime_packages`, `variants`, `writable_directories`, `downloads` and `apt_packages`. The struct is `BackendImage` in `cli/src/dockerfile.rs`, and unknown keys fail. The [manifest guide](manifest.md) explains each key. The section needs `backend = true`, `binaries` must not be empty, and `cargo_build_jobs` must be positive.
 
 Each process gets its own image: `api`, `migrate`, and `worker` when the product has one.
+
+A product with a Vite web app also gets `web/Dockerfile` and `web/Dockerfile.dockerignore` from the same command, and `--check` covers them too. The web image is the same in every environment; it reads its origins from `BAUKIT_WEB_*` variables at start. [Build the web and mobile frontend](frontend.md#web-image) describes the image and its variables.
 
 ## Add the GitOps files
 
@@ -63,7 +65,31 @@ Both environments run in their own namespace on the same platform:
 | testing | `<app>-testing` | `<app>-testing.<domain>` |
 | production | `<app>-production` | `<app>.<domain>` |
 
-Each runs one replica and has its own database, reached through the `<app>-runtime` Secret. Postgres defaults to a database on the shared platform cluster. Redis defaults to off. Each overlay can switch either one to a shared or dedicated mode by adding one entry from `backing/` to its `components` list. The product's `deploy/gitops/README.md` lists the modes and the Secrets each needs.
+Testing runs one replica of each process and production runs two of the API, worker and web app. Each environment has its own database, reached through the `<app>-runtime` Secret. Postgres defaults to a database on the shared platform cluster. Redis defaults to off. Each overlay can switch either one to a shared or dedicated mode by adding one entry from `backing/` to its `components` list. The product's `deploy/gitops/README.md` lists the modes and the Secrets each needs.
+
+## The web app
+
+A product with the web component deploys its web app next to the API, from one image in both environments. The release builds `web/Dockerfile` with the repository root as context and pushes `<registry>/<app>-web:<sha12>`. The image carries its nginx config and the CSP, so nothing about an environment is in it. The overlays add:
+
+- `web.enabled: true` and the image repository in `base/helmrelease.yaml`, and a `# web image` pin line in each `release.yaml`, which release and promote treat like the other pins.
+- An `<app>-web` IngressRoute in `base/edge.yaml` on `<app>-web-testing.<domain>` and `<app>-web.<domain>`, with a Middleware that adds only HSTS, because the image sends its own security headers.
+- `web.runtime` in each `environment.yaml`. The chart passes every entry as `BAUKIT_WEB_<NAME>`, and the image validates the values at start and serves them as `/runtime-config.json`.
+
+| Name | Value in the overlays |
+|---|---|
+| `API_URL` | the API host of that environment, `https://<app>-testing.<domain>` or `https://<app>.<domain>` |
+| `OIDC_ISSUER` | `<identity_url>/realms/<realm>`, OIDC products only |
+| `OIDC_CLIENT_ID`, `OIDC_AUDIENCE` | `<app>-testing` or `<app>-production`, the realm client of that environment, OIDC products only |
+| `CLERK_PUBLISHABLE_KEY` | `REPLACE_ME`, Clerk products only |
+| `WORKOS_CLIENT_ID` | `REPLACE_ME`, WorkOS products only |
+
+`POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL` and `LOCAL_OIDC_ISSUER` are optional and left out. Add them to `web.runtime` when the app uses them. Replace each `REPLACE_ME` with the vendor value of that environment. The chart refuses to render without `API_URL`, and the image exits at start on a missing or invalid value, so a bad value stops the rollout.
+
+The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because browser sessions need the shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-browser-session`, with the keyring for stored refresh tokens. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. Clerk, WorkOS and products without auth get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie for them. The Clerk and WorkOS web apps send a bearer token.
+
+The Clerk and WorkOS web images sign in with the vendor, so their overlays do not point the API at the lab Keycloak realm. `<APP>__AUTH__ISSUER` holds `REPLACE_ME` in both environments, and WorkOS adds `<APP>__AUTH__CLIENT_ID` the same way. Clerk overlays also set `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts.
+
+The identity provider must allow the web host as a redirect target. The product's `deploy/gitops/README.md` lists the redirect URI, web origin and audience mapper for its flavor.
 
 ## Where the chart comes from
 
@@ -89,13 +115,13 @@ The `*.enc.yaml` files under `deploy/gitops/` start as plaintext placeholders. P
 sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testing/runtime-secret.enc.yaml
 ```
 
-Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `scripts/promote.sh` refuse to run while any `*.enc.yaml` lacks SOPS metadata, so a plaintext secret cannot reach the GitOps branch through them.
+Source: `templates/backend/deploy/gitops/README.md`. `scripts/release.sh` and `scripts/promote.sh` refuse to run while any `*.enc.yaml` lacks SOPS metadata, so a plaintext secret cannot reach the GitOps branch through them. `scripts/promote.sh` also refuses while the production overlay, or a backing component it lists, still holds `REPLACE_ME`, and names each file, line and key. Encrypted values are opaque to that check, so replace a secret's placeholders before encrypting it.
 
 ## Release and promote
 
 `release.yml` runs `scripts/release.sh` on every push to `main` that changes something outside `deploy/gitops/`. The script:
 
-1. builds each process image,
+1. builds each process image, and the web image when the product has one,
 2. pushes `<registry>/<app>-<process>:<sha12>`,
 3. signs each image by digest with cosign,
 4. attests a CycloneDX SBOM (`trivy image`), an OpenVEX document and a SLSA v1 provenance predicate onto each digest with `cosign attest --type cyclonedx`, `--type openvex` and `--type slsaprovenance1`, signed with the same key, then verifies all three,

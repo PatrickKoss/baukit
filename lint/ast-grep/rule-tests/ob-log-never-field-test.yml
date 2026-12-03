@@ -1,0 +1,27 @@
+id: ob-log-never-field
+valid:
+  - |
+    fn f() { info!(request_id = %id, "request completed"); }
+  - |
+    fn f() { debug!(client = %peer, "value, not field name"); }
+  - |
+    fn f() { let state = State { device_id: id }; }
+  - |
+    #[tracing::instrument(skip(device_id))]
+    fn f(device_id: &str) {}
+invalid:
+  - |
+    fn f() { info!(ip = %addr, "request completed"); }
+  - |
+    fn f() { trace!(%user_agent, "client seen"); }
+  - |
+    fn f() { debug!(device_id, "clock advanced"); }
+  - |
+    fn f() { tracing::info!(client.address = %addr, "accepted"); }
+  - |
+    fn f() { info!(user_agent.original = %ua, "accepted"); }
+  - |
+    fn f() { let s = trace_span!("sync", device.id = %d); }
+  - |
+    #[tracing::instrument(level = "debug", skip_all, fields(client_ip = %ip))]
+    fn f(ip: IpAddr) {}

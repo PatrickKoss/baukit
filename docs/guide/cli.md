@@ -28,13 +28,15 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | --- | --- |
 | `baukit new NAME` | Renders a new product from the templates. |
 | `baukit doctor` | Validates the product in the current directory against its `baukit.toml`. |
-| `baukit generate dockerfile` | Renders `backend/Dockerfile` from `[backend.image]`. |
+| `baukit generate dockerfile` | Renders `backend/Dockerfile` from `[backend.image]` and the web image files from `[web.image]`. |
 | `baukit generate openapi-client` | Writes TypeScript declarations for every `openapi.consumers` entry. |
 | `baukit generate gitops` | Adds the GitOps overlays and release workflows a product is missing. |
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
 | `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders. |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
+| `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
+| `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
 | `baukit models trace --collect DIR` | Merges the trace files of every process under `DIR`, splits them per model and entity, and checks each part with `models/trace-check.sh`. |
 
 `new`, `doctor`, `generate` and `compliance` exit 0 on success and 1 on any error. `check` and
@@ -142,6 +144,10 @@ file alone and fails when the committed file is missing or differs from the rend
 the same comparison. The output path is `doctor.backend_dockerfile`, or the directory of
 `doctor.backend_manifest`. See [`[backend.image]`](manifest.md#backendimage).
 
+A product with a Vite web app also gets `web/Dockerfile` and `web/Dockerfile.dockerignore`, and
+`--check` covers both. See [`[web.image]`](manifest.md#webimage). The command fails when the
+product has neither a backend nor a Vite web app.
+
 ### `baukit generate openapi-client`
 
 Runs `openapi-typescript@7.13.0` on `openapi.schema` for each path in `openapi.consumers`. It needs
@@ -209,20 +215,25 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`, or `AGENTS.md` is not a symlink to `CLAUDE.md`. |
 | `observability` | A dashboard or rule from `[observability]` in `baukit-check.toml` names an unknown metric or breaks a naming rule. Without that table it prints a note and passes. |
-| `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. Without the manifest it prints a note and passes. |
+| `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. When `template_version` in `baukit.toml` equals the CLI's, it also renders the template-owned files: one missing on disk is an error, and a tracked one that differs from the render is an error. Without the manifest it prints a note and passes. |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` it prints a note and passes, and so does each render it leaves out (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
+| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, names a delete text or route the product lacks, or misses an egress destination; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
+| `continuity` | `baukit.toml` has `capabilities.backend = true` but no `[continuity]` table, or `[continuity]` lacks `rto` or `rpo`, has an unknown key, a duration without a unit of `s`, `m`, `h` or `d`, or an `rto` of zero. See [`[continuity]`](manifest.md#continuity). Without `baukit.toml` it passes. |
 | `trace-build` | A `Dockerfile*` or a `.github/workflows/*.yml` sets `BAUKIT_TRACE_VALIDATION` to `1` or `true`. That arg builds the `trace-validation` feature, which refuses to start in staging and production. Compose files may set it. |
+| `model-traces` | A `models/<Name>/<Name>Trace.tla` has no Rust file that calls `trace_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, no file under `tests/` of that emitter's crate creates a `TraceRun`, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
 
 `security` reads non-test Rust, YAML and TOML files. It reports:
 
 - `axum::serve` without `into_make_service_with_connect_info`, because the IP rate limiter then
   cannot see the client address.
-- `.merge(x)` in a crate whose directory ends in `-bin` where `x` does not start with
-  `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`.
+- `.merge(x)` in a crate whose directory ends in `-bin` where `x` is not a call to
+  `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`. The first two count under any
+  path, such as `crate::rate_limits::rate_limited(`, and through the file's `use` items, renames
+  included. A `use` that binds `rate_limited` to another function does not count.
 - `opsService.type` in YAML set to anything but `ClusterIP`.
 - A CORS origin that is `null`. A CORS origin is a string under a key such as `allowedOrigins`,
   `cors_allowed_origins` or `publicApiOrigin`. A bare `origin` key does not count, and YAML files
@@ -247,6 +258,16 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
 - `baukit check template-files --update` rewrites the hashes after a deliberate upgrade, drops
   rows whose file is gone, and adds rows for template-owned files the product holds unchanged.
   A diverged template-owned file prints `template-owned but diverged, not tracked`.
+  When the product's `template_version` equals the CLI's, it never records a hash that differs
+  from the render: a tracked file that differs, or a rendered file that is missing, keeps its old
+  row and fails with the file's name. Restore the file from the template and move product changes
+  into a hook such as `scripts/quality-gate.local.sh`. A product on an older template version keeps
+  the old behaviour: the check compares only the recorded hashes, `--update` records the files as
+  they are, and both print a note that version pins and rendered files were not checked.
+  A version pin is a line the template renders from its version, such as the baukit checkout tag
+  in `scripts/quality-gate.sh`. The check renders the owned files at a second, made-up version and
+  treats only the lines that change as pins, so a literal that happens to equal the release
+  version, like a `Cargo.lock` fixture entry, is never a pin.
 
 ## `baukit policy check`
 
@@ -335,7 +356,7 @@ and the tie rule, and [jobs](jobs.md#check-a-multi-process-run-against-the-model
 
 ## The control catalog
 
-`compliance/controls.toml` lists baukit controls `BK-nn`. Each has a title, a statement, the
+`compliance/controls.toml` lists baukit controls `BK-nn`. A product file adds its own controls with another prefix; see [Compliance](compliance.md). Each has a title, a statement, the
 framework clauses it maps to and the gate steps, tests and files that enforce it:
 
 ```toml

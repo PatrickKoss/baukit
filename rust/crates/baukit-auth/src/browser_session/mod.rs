@@ -50,12 +50,14 @@ mod crypto;
 mod idp;
 #[cfg(test)]
 mod idp_tests;
+mod login_trace;
 mod rate_limit;
 #[cfg(test)]
 mod redirect_tests;
 mod router;
 mod service;
 mod store;
+mod trace;
 
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
@@ -76,6 +78,7 @@ pub use router::{
     router,
 };
 pub use store::{erase_subject_browser_sessions, purge_browser_sessions};
+pub use trace::{SessionTrace, SessionTraceError};
 
 /// Reference PostgreSQL schema for `baukit_auth_browser_sessions`.
 ///

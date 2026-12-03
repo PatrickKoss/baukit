@@ -1,14 +1,15 @@
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::Result;
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 use crate::{
+    TEMPLATE_VERSION,
     check::{TEMPLATE_FILES_MANIFEST, render_manifest, sha256_hex},
     manifest::read_manifest,
 };
 
-use super::{NewOptions, render::RenderedFiles, render_for_destination};
+use super::{NewOptions, render::RenderedFiles, render_for_destination_at};
 
 /// Rendered files the product extends through hooks instead of editing. The criterion: baukit
 /// tooling whose logic is the same in every product, so a fork stops template fixes from
@@ -19,6 +20,9 @@ const TEMPLATE_OWNED: &[&str] = &[
     // Web and mobile build, token and QA harness scripts.
     "web/scripts/**",
     "mobile/scripts/**",
+    // The web image's nginx config and entrypoint; products add `web/nginx/product.d/` files.
+    "web/nginx/*.conf",
+    "web/nginx/*.sh",
     // CI; product jobs go through the quality-gate.local.sh hook.
     ".github/workflows/**",
     // Docs that describe the owned tooling.
@@ -33,7 +37,7 @@ const TEMPLATE_OWNED: &[&str] = &[
 fn owned_set() -> Result<GlobSet> {
     let mut builder = GlobSetBuilder::new();
     for pattern in TEMPLATE_OWNED {
-        builder.add(Glob::new(pattern)?);
+        builder.add(GlobBuilder::new(pattern).literal_separator(true).build()?);
     }
     Ok(builder.build()?)
 }
@@ -44,9 +48,26 @@ pub(crate) fn render_template_owned(root: &Path) -> Result<BTreeMap<String, Vec<
     render_matching(root, &owned_set()?)
 }
 
+/// Renders the template-owned files like [`render_template_owned`], with `template_version` in
+/// place of the CLI's own.
+pub(crate) fn render_template_owned_at(
+    root: &Path,
+    template_version: &str,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    render_matching_at(root, &owned_set()?, template_version)
+}
+
 /// Renders what `baukit new` would write for the product at `root` from its `baukit.toml`, keeping
 /// only the paths `filter` matches.
 pub(crate) fn render_matching(root: &Path, filter: &GlobSet) -> Result<BTreeMap<String, Vec<u8>>> {
+    render_matching_at(root, filter, TEMPLATE_VERSION)
+}
+
+fn render_matching_at(
+    root: &Path,
+    filter: &GlobSet,
+    template_version: &str,
+) -> Result<BTreeMap<String, Vec<u8>>> {
     let manifest = read_manifest(root)?;
     let options = NewOptions {
         name: manifest.app.name,
@@ -61,7 +82,7 @@ pub(crate) fn render_matching(root: &Path, filter: &GlobSet) -> Result<BTreeMap<
         quality: manifest.quality.profile,
         issued_on: None,
     };
-    Ok(render_for_destination(&options, root)?
+    Ok(render_for_destination_at(&options, root, template_version)?
         .into_iter()
         .map(|(path, contents)| (path.to_string_lossy().replace('\\', "/"), contents))
         .filter(|(path, _)| filter.is_match(path))
@@ -102,6 +123,10 @@ mod tests {
             ".github/workflows/ci.yml",
             "backend/Cargo.toml",
             "docs/adr/0001.md",
+            "web/nginx/default.conf",
+            "web/nginx/30-baukit-runtime.sh",
+            "web/nginx/product.d/routes.conf",
+            "web/nginx/product.d/maps.values",
         ] {
             rendered.insert(PathBuf::from(path), b"x\n".to_vec());
         }
@@ -120,6 +145,15 @@ mod tests {
         );
         assert!(!manifest.contains("backend/Cargo.toml"), "{manifest}");
         assert!(!manifest.contains("docs/adr"), "{manifest}");
+        assert!(
+            manifest.contains("\"web/nginx/default.conf\" = "),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains("\"web/nginx/30-baukit-runtime.sh\" = "),
+            "{manifest}"
+        );
+        assert!(!manifest.contains("product.d"), "{manifest}");
         Ok(())
     }
 }

@@ -3,18 +3,22 @@ valid:
   - |
     impl<R: ItemRepository> ItemService<R> {
         pub fn new(repository: Arc<R>) -> Self { Self { repository } }
-        #[tracing::instrument(skip_all, err)]
+        #[tracing::instrument(skip_all, err(level = "warn"))]
         pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }
         async fn helper(&self) -> Result<(), ServiceError> { Ok(()) }
         pub(crate) async fn internal(&self) -> Result<(), ServiceError> { Ok(()) }
     }
   - |
     impl PlatformEvents for LoggingPlatformEvents {
-        #[tracing::instrument(skip_all, err)]
+        #[tracing::instrument(skip_all, err(level = "warn"))]
         async fn handle(&self, event: &PlatformEvent) -> Result<(), PlatformError> { Ok(()) }
     }
   - |
     impl Service { #[tracing::instrument(skip_all)] pub async fn tick(&self) {} }
+  - |
+    impl Service { #[instrument(err(level=tracing::Level::WARN), skip_all)] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
+  - |
+    impl Service { #[tracing::instrument(skip_all, err( level = "WARN" ))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
 invalid:
   - |
     impl<R: ItemRepository> ItemService<R> {
@@ -22,7 +26,7 @@ invalid:
     }
   - |
     impl<R: ItemRepository> ItemService<R> {
-        #[tracing::instrument(skip_all, err, name = "items.list")]
+        #[tracing::instrument(skip_all, err(level = "warn"), name = "items.list")]
         pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }
     }
   - |
@@ -31,3 +35,9 @@ invalid:
     }
   - |
     impl Service { #[tracing::instrument(skip_all, fields(x))] pub fn run(&self) -> impl Future<Output = Result<(), E>> + Send { async { Ok(()) } } }
+  - |
+    impl Service { #[tracing::instrument(skip_all, err)] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
+  - |
+    impl Service { #[tracing::instrument(skip_all, err(level = "error"))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }
+  - |
+    impl Service { #[tracing::instrument(skip_all, err(level = Level::ERROR))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }

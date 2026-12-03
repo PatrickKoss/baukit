@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## 0.37.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.37.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/integrations-client@0.37.0
+  - @baukit/localization-core@0.37.0
+  - @baukit/type-guards@0.37.0
+
 ## 0.36.1
 
 ### Patch Changes

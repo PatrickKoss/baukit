@@ -47,6 +47,8 @@ enum TestPeer {
     Http(Box<ReqwestSuitePeerClient>),
     InProcess(Arc<baukit_test::suite::InProcessSuitePeer>),
     Scripted(Arc<ScriptedExchangePeer>),
+    #[cfg(feature = "trace-validation")]
+    Gated(Arc<link_trace::GatedPeer>),
 }
 impl SuitePeerClient for TestPeer {
     async fn exchange(
@@ -58,6 +60,8 @@ impl SuitePeerClient for TestPeer {
             Self::Http(client) => client.exchange(peer, request).await,
             Self::InProcess(client) => client.exchange(peer, request).await,
             Self::Scripted(client) => client.exchange(peer, request).await,
+            #[cfg(feature = "trace-validation")]
+            Self::Gated(client) => client.exchange(request).await,
         }
     }
     async fn revoke(
@@ -69,6 +73,8 @@ impl SuitePeerClient for TestPeer {
             Self::Http(client) => client.revoke(peer, call).await,
             Self::InProcess(client) => client.revoke(peer, call).await,
             Self::Scripted(client) => client.revoke(peer, call).await,
+            #[cfg(feature = "trace-validation")]
+            Self::Gated(_) => Err(SuitePeerError::Transport),
         }
     }
     async fn deliver(
@@ -80,6 +86,8 @@ impl SuitePeerClient for TestPeer {
             Self::Http(client) => client.deliver(peer, call).await,
             Self::InProcess(client) => client.deliver(peer, call).await,
             Self::Scripted(client) => client.deliver(peer, call).await,
+            #[cfg(feature = "trace-validation")]
+            Self::Gated(_) => Err(SuitePeerError::Transport),
         }
     }
 }
@@ -118,6 +126,9 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn Error>>;
 #[path = "support/erasure.rs"]
 mod erasure;
+#[cfg(feature = "trace-validation")]
+#[path = "support/link_trace.rs"]
+mod link_trace;
 
 #[derive(Default)]
 struct Applier {
@@ -1994,6 +2005,17 @@ impl SuiteReplaySource for History {
     }
 }
 fn make_context(pool: &PgPool, registry: Arc<PeerRegistry>) -> Arc<SuiteContext> {
+    make_context_with(
+        pool,
+        registry,
+        TestPeer::Http(Box::new(ReqwestSuitePeerClient::new(true).expect("client"))),
+    )
+}
+fn make_context_with(
+    pool: &PgPool,
+    registry: Arc<PeerRegistry>,
+    peer: TestPeer,
+) -> Arc<SuiteContext> {
     let catalog = Arc::new(PayloadCatalog::from_json(CATALOG).expect("catalog"));
     let identities = Arc::new(Identities(pool.clone()));
     Arc::new(SuiteContext::new(
@@ -2008,9 +2030,7 @@ fn make_context(pool: &PgPool, registry: Arc<PeerRegistry>) -> Arc<SuiteContext>
                 Arc::<Identities>::clone(&identities),
                 true,
             )),
-            peer: Arc::new(TestPeer::Http(Box::new(
-                ReqwestSuitePeerClient::new(true).expect("client"),
-            ))),
+            peer: Arc::new(peer),
             limiter: TestLimiter::Memory(Arc::new(InMemoryRateLimitStore::default())),
             replay: Arc::new(History::default()),
             identities,

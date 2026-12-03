@@ -95,7 +95,12 @@ class AndroidScriptsTest(unittest.TestCase):
             "EVENTS": str(self.events),
             "BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE": "1000",
         }
-        for name in ("BAUKIT_QA_AVD_CONFIG", "BAUKIT_QA_GRADLE_WORKERS", "BAUKIT_QA_NATIVE_JOBS"):
+        for name in (
+            "BAUKIT_QA_AVD_CONFIG",
+            "BAUKIT_QA_GRADLE_WORKERS",
+            "BAUKIT_QA_NATIVE_JOBS",
+            "BAUKIT_GATE_EMULATOR_CORES_GRANTED",
+        ):
             self.environment.pop(name, None)
         self.environment["BAUKIT_QA_PROC_ROOT"] = str(write_proc(self.root / "proc", "0.00 1/100"))
 
@@ -949,6 +954,24 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
         self.assertEqual(self.launched_avds(emulator_args), ["test-qa"])
         serials = (self.root / "mobile/.qa/android-serial").read_text().split()
         self.assertEqual(serials, ["emulator-5556"])
+
+    def test_gate_grant_starts_every_emulator_on_a_busy_host(self) -> None:
+        emulator_args = self.booting_fixture()
+        write_proc(self.root / "proc", f"{os.cpu_count() or 1}.00 1/100")
+        self.environment["BAUKIT_QA_ANDROID_MAX_LOAD_PER_CORE"] = "0.1"
+        self.environment["BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS"] = "0"
+        self.environment["BAUKIT_GATE_EMULATOR_CORES_GRANTED"] = "4"
+        output = self.boot_log()
+        self.assertIn("qa: the gate granted 4 cores for emulators; starting 2", output)
+        self.assertNotIn("spare capacity", output)
+        self.assertEqual(self.launched_avds(emulator_args), ["test-qa", "test-qa-1"])
+
+    def test_gate_grant_caps_emulators_at_the_granted_cores(self) -> None:
+        emulator_args = self.booting_fixture()
+        self.environment["BAUKIT_GATE_EMULATOR_CORES_GRANTED"] = "3"
+        output = self.boot_log()
+        self.assertIn("qa: the gate granted 3 cores for emulators; starting 1", output)
+        self.assertEqual(self.launched_avds(emulator_args), ["test-qa"])
 
     def test_declared_shards_keep_every_emulator_on_a_busy_host(self) -> None:
         emulator_args = self.booting_fixture("qa_maestro_shards=(a.yaml b.yaml)\n")

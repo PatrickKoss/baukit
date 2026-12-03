@@ -23,6 +23,7 @@ egress = ["dep:baukit-egress"]
 trace-validation = [
     "dep:baukit-trace",
     "baukit-trace/trace-validation",
+    "baukit-trace/postgres",
     "baukit-telemetry/trace-validation",
 ]
 

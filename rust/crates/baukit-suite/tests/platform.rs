@@ -5,9 +5,8 @@ use axum::{
     http::{Request, StatusCode},
 };
 use baukit_config::{Secret, Validate};
-use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
 use baukit_resilience::ManualClock;
-use baukit_suite::platform::*;
+use baukit_suite::platform::{hub_stand_in::SignedDelivery, *};
 use jiff::SignedDuration;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
@@ -167,17 +166,16 @@ async fn memory_deduplicates_concurrent_events_rejects_conflicts_and_retries_fai
     );
 }
 fn request(body: &str, secret: &str, timestamp: i64) -> Request<Body> {
-    Request::post("/platform/inbound")
-        .header("content-type", "application/json")
-        .header("x-suite-source", fixture_source())
-        .header("x-suite-timestamp", timestamp.to_string())
-        .header("x-suite-delivery-id", "delivery-1")
-        .header(
-            "x-suite-signature",
-            sign_webhook_hmac_sha256(secret.as_bytes(), timestamp, "delivery-1", body.as_bytes()),
-        )
-        .body(Body::from(body.to_owned()))
-        .expect("request")
+    let source = fixture_source();
+    SignedDelivery {
+        source: &source,
+        delivery_id: "delivery-1",
+        timestamp,
+        body,
+        tracestate: None,
+    }
+    .request(secret.as_bytes())
+    .expect("request")
 }
 async fn assert_unknown_conflict_and_retry(app: axum::Router, body: &str, handler: &Handler) {
     let mut unknown: Value = serde_json::from_str(body).expect("json");

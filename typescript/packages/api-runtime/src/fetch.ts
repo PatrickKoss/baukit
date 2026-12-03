@@ -381,7 +381,7 @@ async function decorateRequest(context: FetchContext, request: Request): Promise
   }
 
   if (options.traceparentProvider !== undefined) {
-    const traceparent = await options.traceparentProvider(request);
+    const traceparent = await options.traceparentProvider(request, { requestId });
     throwIfAborted(request.signal, requestId);
     if (traceparent !== null) {
       headers.set('traceparent', traceparent);

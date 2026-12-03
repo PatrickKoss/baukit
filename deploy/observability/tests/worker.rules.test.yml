@@ -90,6 +90,32 @@ tests:
         exp_alerts: []
   - interval: 1m
     input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '0x5 2x5 0x5'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="",environment="test",namespace="fixture",job="scrape-worker"}'
+        values: '3x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 13m
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+  - interval: 1m
+    input_series:
       # One failed run every 10 minutes: 100% failures, but below the 0.01 runs/s floor.
       - series: 'worker_job_runs_total{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="scrape-worker",job_kind="rare",outcome="failure"}'
         values: '0+0.1x40'

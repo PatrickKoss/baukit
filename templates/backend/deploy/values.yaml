@@ -77,7 +77,8 @@ browserSession:
 #     PLATFORM__PRODUCT_ID: {{ context.app_crate }}
 #     PLATFORM__SOURCE_APP: identity_hub
 #     PLATFORM_HUB__TICKET_URL: https://hub.example/platform/v1/entitlements/tickets
-# platform:
+{% if not context.auth_enabled %}#     PLATFORM_HUB__API_URL: https://hub.example
+{% endif %}# platform:
 #   receiverSecretRef:
 #     name: {{ context.app_name }}-platform-receiver
 #     key: current

@@ -18,16 +18,19 @@ workspace = true
 [features]
 default = []
 sqlx-postgres = ["dep:sqlx", "dep:baukit-config", "dep:baukit-resilience"]
+log-level = ["dep:baukit-audit", "dep:baukit-config", "dep:baukit-http", "dep:jiff", "dep:subtle"]
 jobs = ["dep:baukit-config", "dep:baukit-http", "dep:baukit-jobs", "dep:subtle", "dep:uuid"]
 
 [dependencies]
 axum.workspace = true
+baukit-audit = { workspace = true, optional = true }
 baukit-config = { workspace = true, optional = true }
 baukit-core.workspace = true
 baukit-http = { workspace = true, optional = true }
 baukit-jobs = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true, features = ["startup"] }
 baukit-telemetry = { workspace = true, features = ["tokio-metrics"] }
+jiff = { workspace = true, optional = true }
 serde.workspace = true
 sqlx = { workspace = true, optional = true }
 subtle = { workspace = true, optional = true }
@@ -36,8 +39,13 @@ tracing.workspace = true
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+baukit-audit = { path = "../baukit-audit", default-features = false, features = ["test-support"] }
+baukit-ops = { path = ".", features = ["log-level"] }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-test = { path = "../baukit-test" }
 metrics-exporter-prometheus.workspace = true
 serde_json.workspace = true
+testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
+tracing-subscriber.workspace = true

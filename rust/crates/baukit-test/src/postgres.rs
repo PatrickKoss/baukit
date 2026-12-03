@@ -9,7 +9,6 @@ use testcontainers::{
     core::{IntoContainerPort as _, WaitFor},
 };
 
-use crate::StartContainer as _;
 use crate::fault::{FaultError, PostgresFault, reserve_host_port};
 #[cfg(feature = "sqlx-postgres")]
 use crate::postgres_database::{
@@ -17,6 +16,7 @@ use crate::postgres_database::{
 };
 #[cfg(feature = "sqlx-postgres")]
 use crate::{CleanupKind, OwnedResourceCheck};
+use crate::{InspectContainer as _, StartContainer as _};
 
 const POSTGRES_IMAGE_NAME: &str = "postgres";
 const POSTGRES_IMAGE_TAG: &str =
@@ -265,8 +265,8 @@ impl PostgresTestOptions {
             request
         };
         let container = request.start_container().await?;
-        let host = container.get_host().await?;
-        let port = container.get_host_port_ipv4(POSTGRES_PORT).await?;
+        let host = container.inspect_host().await?;
+        let port = container.inspect_host_port_ipv4(POSTGRES_PORT).await?;
         Ok((
             format!("postgres://postgres:postgres@{host}:{port}/postgres"),
             container,

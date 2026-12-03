@@ -9,7 +9,7 @@ spec:
   chart:
     spec:
       chart: hcloud-csi
-      version: "2.24.2"
+      version: "2.24.3"
       sourceRef:
         kind: HelmRepository
         name: hetzner
@@ -29,7 +29,7 @@ spec:
       priorityClassName: platform-critical
       image:
         hcloudCSIDriver:
-          tag: "v2.24.2@sha256:c231060c9d24d485c8ac25eeb3dd445994ce1abb7417c5a49b88301931a9fe29"
+          tag: "v2.24.3@sha256:3cb24d853d637893512c5a289956c19dd9f5ecefb3ceabb79a42f95fd7614b73"
         livenessProbe:
           tag: "v2.20.0@sha256:19f2cf2f40e1987c7943945deca5f65cd4e4bf5cc0657fc78a5df131861578e8"
         csiProvisioner:
@@ -85,7 +85,7 @@ spec:
       priorityClassName: platform-critical
       image:
         hcloudCSIDriver:
-          tag: "v2.24.2@sha256:c231060c9d24d485c8ac25eeb3dd445994ce1abb7417c5a49b88301931a9fe29"
+          tag: "v2.24.3@sha256:3cb24d853d637893512c5a289956c19dd9f5ecefb3ceabb79a42f95fd7614b73"
         livenessProbe:
           tag: "v2.20.0@sha256:19f2cf2f40e1987c7943945deca5f65cd4e4bf5cc0657fc78a5df131861578e8"
         csiNodeDriverRegistrar:

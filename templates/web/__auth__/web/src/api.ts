@@ -1,10 +1,18 @@
 import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
+import {
+  consentState,
+  decideConsent,
+  type ConsentDecision,
+  type ConsentRecord,
+  type ConsentState,
+} from './consent';
 import { apiSessionSubject } from './api-session';
 import { apiBaseUrl } from './api-base-url';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
+import { createAppTelemetry } from './telemetry';
 
 export interface Item {
   readonly id: string;
@@ -19,8 +27,11 @@ export interface CurrentUser {
 /** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
 export const apiCooldown = new OriginCooldown({}, Date.now);
 
+export const telemetry = createAppTelemetry(apiBaseUrl);
+
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
+  traceparentProvider: telemetry.traceparentProvider,
   sessionSubject: apiSessionSubject,
   baseUrl: apiBaseUrl,
   environment: import.meta.env.MODE,
@@ -31,6 +42,19 @@ const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');
   return parseItems(await response.json());
+}
+
+export function myConsents(fetch: FetchImplementation = apiFetch): Promise<ConsentState> {
+  return consentState(fetch);
+}
+
+export function decideMyConsent(
+  purpose: string,
+  decision: ConsentDecision,
+  policyVersion: string,
+  fetch: FetchImplementation = apiFetch,
+): Promise<readonly ConsentRecord[]> {
+  return decideConsent(fetch, purpose, decision, policyVersion);
 }
 
 export async function currentUser(fetch: FetchImplementation = apiFetch): Promise<CurrentUser> {

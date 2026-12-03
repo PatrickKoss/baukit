@@ -22,6 +22,15 @@ jobs = ["runtime"]
 runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
 delivery = ["runtime", "dep:baukit-egress", "dep:reqwest"]
 platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep:baukit-egress", "dep:reqwest", "dep:tokio", "dep:aws-lc-rs", "dep:baukit-auth", "dep:baukit-resilience"]
+# Emits MembershipCache trace events from the platform replica and reads the
+# hub's Lamport clock from a delivery's tracestate. With `postgres`, the inbox
+# emits SuiteInbox events into `baukit_trace_events`. Tests and local e2e trace
+# builds only, never a release build.
+# The hub side of a signed platform delivery and its SuiteInbox `Send` trace,
+# for tests, the trace stand-in example and trace fixtures. Products never
+# enable it.
+hub-stand-in = ["platform"]
+trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation", "baukit-trace/postgres", "dep:tokio"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
@@ -37,6 +46,7 @@ baukit-events.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-ratelimit = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true }
+baukit-trace = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
@@ -51,18 +61,20 @@ thiserror.workspace = true
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 url.workspace = true
-uuid = { workspace = true, features = ["v5"] }
+uuid = { workspace = true, features = ["v4", "v5"] }
 axum = { workspace = true, optional = true }
 utoipa = { workspace = true, optional = true, features = ["uuid", "jiff_0_2"] }
 
 [dev-dependencies]
+baukit-trace = { path = "../baukit-trace" }
 proptest = "1.12.0"
 metrics-util.workspace = true
 baukit-core = { path = "../baukit-core", features = ["webhook-signature"] }
-baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform"] }
+baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform", "hub-stand-in"] }
 baukit-test = { path = "../baukit-test", features = ["suite"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
+tempfile.workspace = true
 tracing.workspace = true
 baukit-resilience = { path = "../baukit-resilience", features = ["test-support"] }
 tower = { workspace = true, features = ["util"] }
@@ -71,3 +83,7 @@ tokio = { workspace = true, features = ["test-util"] }
 [[example]]
 name = "gen_suite_vectors"
 required-features = ["platform"]
+
+[[example]]
+name = "suite_hub_stand_in"
+required-features = ["hub-stand-in", "postgres", "trace-validation"]

@@ -1,0 +1,608 @@
+//! BffSessionFamily trace events (`models/BffSessionFamily`).
+//!
+//! [`SessionTrace`] is what the service emits through. `lines` is the one
+//! mapping from a model step to a trace line; the service and the
+//! `trace_tests` driver both call it. Without the `trace-validation` feature
+//! every method is a no-op and [`SessionTrace`] holds nothing.
+//!
+//! The service logs a family only when this process saw its exchange, because
+//! the model numbers rows from the family's first one. Rows are numbered in
+//! the order the process committed them. Every line carries the family id in
+//! `args.family`, which `BffSessionFamilyTrace.project` splits on.
+//!
+//! Each refresh takes a tab from a pool of the model's three tabs when it
+//! starts and frees it when it ends, the lowest free one first. A fourth
+//! refresh in flight logs the tab `overflow`, which the trace spec rejects.
+//!
+//! `CommitStore`, and `Replay` or `IdpRefresh` when they revoke the family, are
+//! committed to the database. They go through [`SessionTrace::committed`] and
+//! [`SessionTrace::revoked`], so moving them into the statement that commits
+//! them is a change in one place.
+
+use std::future::Future;
+
+use uuid::Uuid;
+
+use super::login_trace::Logins;
+pub(crate) use imp::Turn;
+
+/// A trace process name that is not ASCII letters, digits, `_` and `-`.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid trace process name {0:?}")]
+pub struct SessionTraceError(String);
+
+#[cfg(feature = "trace-validation")]
+impl SessionTraceError {
+    pub(crate) fn new(process: &str) -> Self {
+        Self(process.to_owned())
+    }
+}
+
+/// The BffSessionFamily trace output of one process. Attach it with
+/// `BrowserSessionState::with_trace`.
+///
+/// Without the `trace-validation` feature it is empty and changes nothing.
+#[derive(Clone, Debug, Default)]
+pub struct SessionTrace(imp::Tracer, Logins);
+
+impl SessionTrace {
+    /// A trace that writes nothing.
+    #[must_use]
+    pub const fn disabled() -> Self {
+        Self(imp::Tracer::none(), Logins::none())
+    }
+
+    /// With the `trace-validation` feature and `BAUKIT_TRACE_DIR` set, writes
+    /// `<dir>/BffSessionFamily/<process>-0.ndjson`. Name each process uniquely,
+    /// because processes share the directory. Otherwise the trace writes
+    /// nothing.
+    ///
+    /// # Errors
+    /// [`SessionTraceError`] when the feature is on and `process` is not ASCII
+    /// letters, digits, `_` and `-`.
+    pub fn from_env(process: &str) -> Result<Self, SessionTraceError> {
+        Ok(Self(imp::Tracer::from_env(process)?, Logins::none()))
+    }
+
+    /// Also writes an ErasureSaga `Login` line for every sign-in into
+    /// `baukit_trace_events` on `pool`, so an erasure trace sees the subject's
+    /// sessions. Needs the `trace-validation` feature and `BAUKIT_TRACE_DIR`;
+    /// otherwise it writes nothing. `process` names these lines, as in
+    /// [`Self::from_env`].
+    ///
+    /// # Errors
+    /// [`SessionTraceError`] when the feature is on and `process` is not ASCII
+    /// letters, digits, `_` and `-`.
+    pub fn with_subject_logins(
+        self,
+        process: &str,
+        pool: sqlx::PgPool,
+    ) -> Result<Self, SessionTraceError> {
+        Ok(Self(self.0, Logins::from_env(process, pool)?))
+    }
+
+    /// [`Self::with_subject_logins`] through `sink`, for trace tests.
+    #[cfg(feature = "trace-validation")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_subject_login_sink(
+        self,
+        sink: baukit_trace::SelectedTraceSink,
+        pool: sqlx::PgPool,
+    ) -> Self {
+        Self(self.0, Logins::from_sink(sink, pool))
+    }
+
+    /// The ErasureSaga `Login` of a sign-in by `subject`. The exchange calls it
+    /// after the session committed. Public for trace tests of other crates,
+    /// which sign in without a browser.
+    #[doc(hidden)]
+    pub fn signed_in<'a>(
+        &'a self,
+        subject: &'a str,
+    ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a {
+        self.1.signed_in(subject)
+    }
+
+    #[cfg(all(test, feature = "trace-validation"))]
+    pub(crate) fn from_sink(sink: baukit_trace::SelectedTraceSink) -> Self {
+        Self(imp::Tracer::from_sink(sink), Logins::none())
+    }
+
+    #[cfg(all(test, feature = "trace-validation"))]
+    pub(crate) async fn finish(&self) -> Result<(), baukit_trace::TraceError> {
+        self.0.finish().await
+    }
+
+    /// Takes the refresh's tab now, then waits until no other refresh is
+    /// logging, so a commit's line is written before the next `Begin`. Hold
+    /// the turn for the whole refresh.
+    pub(crate) fn turn(&self) -> impl Future<Output = Turn<'_>> + Send {
+        self.0.turn()
+    }
+
+    /// `exchange` committed the first row of a new family.
+    pub(crate) fn exchanged(&self, family: Uuid, row: Uuid) {
+        self.0.first_row(family, row);
+    }
+
+    /// `replay` served the successor's grace access token: `Begin`, `Replay`.
+    pub(crate) fn grace_replay<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+        presented: Uuid,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        self.0.step(turn, family, presented, Step::GraceReplay)
+    }
+
+    /// The IdP rotated the presented token: `Begin`, `IdpRefresh`.
+    pub(crate) fn idp_rotated<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+        presented: Uuid,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        self.0.step(turn, family, presented, Step::IdpRotated)
+    }
+
+    /// `rotate_unused_head` refreshed the presented row's successor at the
+    /// IdP after the successor's grace passed: `Begin`, `GraceLapse` of the
+    /// successor, `RecoverHead`.
+    pub(crate) fn head_recovered<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+        presented: Uuid,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        self.0.step(turn, family, presented, Step::RecoverHead)
+    }
+
+    /// The family was revoked and that revocation committed: `Begin`, then
+    /// `IdpRefresh` when the IdP refused the token, or `Replay` when a rotated
+    /// cookie came back, preceded by `GraceLapse` when its successor's grace
+    /// had passed.
+    pub(crate) fn revoked<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+        presented: Uuid,
+        revoke: Revoke,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        let step = match revoke {
+            Revoke::Idp => Step::IdpRevoked,
+            Revoke::Replay { lapsed: false } => Step::RevokingReplay,
+            Revoke::Replay { lapsed: true } => Step::LapsedReplay,
+        };
+        self.0.step(turn, family, presented, step)
+    }
+
+    /// The rotated successor committed: `CommitStore`.
+    pub(crate) fn committed<'a>(
+        &'a self,
+        turn: &'a Turn<'_>,
+        family: Uuid,
+        successor: Uuid,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        self.0.committed(turn, family, successor)
+    }
+}
+
+/// Why a refresh revoked the family.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Revoke {
+    /// The IdP answered `invalid_grant`.
+    Idp,
+    /// A rotated row came back; `lapsed` when its successor's grace had passed.
+    Replay { lapsed: bool },
+}
+
+/// The lines a refresh logs after `Begin`.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    GraceReplay,
+    RevokingReplay,
+    LapsedReplay,
+    IdpRotated,
+    IdpRevoked,
+    RecoverHead,
+}
+
+#[cfg(not(feature = "trace-validation"))]
+mod imp {
+    use std::future::{Future, ready};
+
+    use uuid::Uuid;
+
+    use super::{SessionTraceError, Step};
+
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct Tracer;
+
+    /// Without the feature there is nothing to serialize.
+    pub(crate) type Turn<'a> = std::marker::PhantomData<&'a ()>;
+
+    impl Tracer {
+        pub(crate) const fn none() -> Self {
+            Self
+        }
+
+        pub(crate) const fn from_env(_process: &str) -> Result<Self, SessionTraceError> {
+            Ok(Self)
+        }
+
+        pub(crate) fn turn(&self) -> impl Future<Output = Turn<'_>> + Send {
+            ready(std::marker::PhantomData)
+        }
+
+        pub(crate) const fn first_row(&self, _family: Uuid, _row: Uuid) {}
+
+        pub(crate) fn step(
+            &self,
+            _turn: &Turn<'_>,
+            _family: Uuid,
+            _presented: Uuid,
+            _step: Step,
+        ) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
+
+        pub(crate) fn committed(
+            &self,
+            _turn: &Turn<'_>,
+            _family: Uuid,
+            _successor: Uuid,
+        ) -> impl Future<Output = ()> + Send {
+            ready(())
+        }
+    }
+}
+
+#[cfg(feature = "trace-validation")]
+mod imp {
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::{Arc, Mutex},
+    };
+
+    use baukit_trace::{SelectedTraceSink, TraceRun};
+    use uuid::Uuid;
+
+    use super::{SessionTraceError, Step, lines};
+
+    /// `Tabs` in `BffSessionFamilyTrace.cfg`.
+    const TABS: [&str; 3] = ["t1", "t2", "t3"];
+    /// The tab of a refresh that found every tab taken. Not in `Tabs`, so the
+    /// trace spec rejects its lines.
+    pub(super) const OVERFLOW_TAB: &str = "overflow";
+
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct Tracer(Option<Arc<Inner>>);
+
+    #[derive(Debug)]
+    struct Inner {
+        sink: SelectedTraceSink,
+        families: Mutex<HashMap<Uuid, Family>>,
+        tabs: Mutex<[bool; TABS.len()]>,
+        turn: tokio::sync::Mutex<()>,
+    }
+
+    /// A family's row numbers in commit order and the rows whose grace
+    /// lapse was logged.
+    #[derive(Debug, Default)]
+    struct Family {
+        rows: HashMap<Uuid, i64>,
+        lapsed: HashSet<i64>,
+    }
+
+    /// A refresh's tab and its place in line. Frees the tab on drop.
+    #[derive(Debug, Default)]
+    pub(crate) struct Turn<'a> {
+        slot: Option<(&'a Inner, Option<usize>)>,
+        _guard: Option<tokio::sync::MutexGuard<'a, ()>>,
+    }
+
+    impl Turn<'_> {
+        pub(super) fn tab(&self) -> &'static str {
+            match self.slot {
+                Some((_, Some(index))) => TABS.get(index).copied().unwrap_or(OVERFLOW_TAB),
+                _ => OVERFLOW_TAB,
+            }
+        }
+    }
+
+    impl Drop for Turn<'_> {
+        fn drop(&mut self) {
+            if let Some((inner, Some(index))) = self.slot
+                && let Ok(mut tabs) = inner.tabs.lock()
+                && let Some(taken) = tabs.get_mut(index)
+            {
+                *taken = false;
+            }
+        }
+    }
+
+    /// The presented row's number and the family's row count.
+    #[derive(Clone, Copy)]
+    struct Rows {
+        cookie: i64,
+        nrows: i64,
+    }
+
+    impl Inner {
+        /// The lowest free tab, taken. `None` when all are taken.
+        fn take_tab(&self) -> Option<usize> {
+            let mut tabs = self.tabs.lock().ok()?;
+            let index = tabs.iter().position(|taken| !taken)?;
+            *tabs.get_mut(index)? = true;
+            Some(index)
+        }
+    }
+
+    impl Tracer {
+        pub(crate) const fn none() -> Self {
+            Self(None)
+        }
+
+        pub(crate) fn from_env(process: &str) -> Result<Self, SessionTraceError> {
+            let run = TraceRun::new(process, 0).map_err(|_| SessionTraceError::new(process))?;
+            Ok(Self::from_sink(SelectedTraceSink::from_env(run)))
+        }
+
+        pub(crate) fn from_sink(sink: SelectedTraceSink) -> Self {
+            Self(Some(Arc::new(Inner {
+                sink,
+                families: Mutex::new(HashMap::new()),
+                tabs: Mutex::new([false; TABS.len()]),
+                turn: tokio::sync::Mutex::new(()),
+            })))
+        }
+
+        #[cfg(test)]
+        pub(crate) async fn finish(&self) -> Result<(), baukit_trace::TraceError> {
+            use baukit_trace::TraceSink as _;
+            match &self.0 {
+                Some(inner) => inner.sink.finish().await,
+                None => Ok(()),
+            }
+        }
+
+        /// Takes the tab before waiting, so refreshes that wait hold tabs too.
+        pub(crate) fn turn(&self) -> impl std::future::Future<Output = Turn<'_>> + Send {
+            let slot = self.0.as_deref().map(|inner| (inner, inner.take_tab()));
+            async move {
+                let guard = match slot {
+                    Some((inner, _)) => Some(inner.turn.lock().await),
+                    None => None,
+                };
+                Turn {
+                    slot,
+                    _guard: guard,
+                }
+            }
+        }
+
+        fn with_family<T>(
+            &self,
+            family: Uuid,
+            update: impl FnOnce(&mut Family) -> Option<T>,
+        ) -> Option<T> {
+            let inner = self.0.as_ref()?;
+            let mut families = inner.families.lock().ok()?;
+            update(families.get_mut(&family)?)
+        }
+
+        pub(crate) fn first_row(&self, family: Uuid, row: Uuid) {
+            let Some(inner) = self.0.as_ref() else { return };
+            if let Ok(mut families) = inner.families.lock() {
+                let mut first = Family::default();
+                first.rows.insert(row, 1);
+                families.insert(family, first);
+            }
+        }
+
+        fn rows(&self, family: Uuid, presented: Uuid) -> Option<Rows> {
+            self.with_family(family, |family| {
+                Some(Rows {
+                    cookie: *family.rows.get(&presented)?,
+                    nrows: i64::try_from(family.rows.len()).ok()?,
+                })
+            })
+        }
+
+        /// Marks row `row`'s grace as lapsed. `false` when it already was.
+        fn lapse(&self, family: Uuid, row: i64) -> bool {
+            self.with_family(family, |family| Some(family.lapsed.insert(row)))
+                .unwrap_or(false)
+        }
+
+        pub(crate) async fn step(
+            &self,
+            turn: &Turn<'_>,
+            family: Uuid,
+            presented: Uuid,
+            step: Step,
+        ) {
+            let Some(inner) = self.0.as_ref() else { return };
+            let Some(rows) = self.rows(family, presented) else {
+                return;
+            };
+            let (sink, tab) = (&inner.sink, turn.tab());
+            lines::begin(sink, tab, family, rows.cookie, rows.nrows).await;
+            let successor = rows.cookie + 1;
+            match step {
+                Step::GraceReplay => lines::replay(sink, tab, family, true, false).await,
+                Step::RevokingReplay => lines::replay(sink, tab, family, false, true).await,
+                Step::LapsedReplay => {
+                    if self.lapse(family, successor) {
+                        lines::grace_lapse(sink, family, successor).await;
+                    }
+                    lines::replay(sink, tab, family, false, true).await;
+                }
+                Step::IdpRotated => lines::idp_refresh(sink, tab, family, None, false).await,
+                Step::IdpRevoked => lines::idp_refresh(sink, tab, family, None, true).await,
+                Step::RecoverHead => {
+                    if self.lapse(family, successor) {
+                        lines::grace_lapse(sink, family, successor).await;
+                    }
+                    lines::recover_head(sink, tab, family, None, false).await;
+                }
+            }
+        }
+
+        pub(crate) async fn committed(&self, turn: &Turn<'_>, family: Uuid, successor: Uuid) {
+            let Some(inner) = self.0.as_ref() else { return };
+            let nrows = self.with_family(family, |family| {
+                let next = i64::try_from(family.rows.len()).ok()?.checked_add(1)?;
+                family.rows.insert(successor, next);
+                Some(next)
+            });
+            if let Some(nrows) = nrows {
+                lines::commit_store(&inner.sink, turn.tab(), family, nrows, None).await;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use baukit_trace::{SelectedTraceSink, TraceRun};
+
+        use super::{OVERFLOW_TAB, Tracer};
+
+        #[tokio::test]
+        async fn refreshes_take_the_lowest_free_tab_and_overflow_past_three() {
+            let run = TraceRun::new("tab_pool", 1).expect("a valid trace name");
+            let tracer = Tracer::from_sink(SelectedTraceSink::from_dir(None, run));
+            let first = tracer.turn().await;
+            let (second, third, fourth) = (tracer.turn(), tracer.turn(), tracer.turn());
+            drop(first);
+            let second = second.await;
+            assert_eq!(second.tab(), "t2");
+            drop(second);
+            let third = third.await;
+            assert_eq!(third.tab(), "t3");
+            drop(third);
+            assert_eq!(fourth.await.tab(), OVERFLOW_TAB);
+            assert_eq!(tracer.turn().await.tab(), "t1");
+        }
+    }
+}
+
+/// One trace line per model step, shared by the service and the driver.
+#[cfg(feature = "trace-validation")]
+pub(crate) mod lines {
+    use baukit_trace::{TraceSink, trace_event};
+    use uuid::Uuid;
+
+    const MODEL: &str = "BffSessionFamily";
+
+    /// What the browser did with a rotated cookie. Only a test that drives the
+    /// browser knows it.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Browser {
+        pub(crate) delivered: bool,
+        /// The jar's row after the response.
+        pub(crate) cookie: i64,
+    }
+
+    /// `Begin(tab)`: the refresh holds the presented row's lock.
+    pub(crate) async fn begin<S: TraceSink + Sync>(
+        sink: &S,
+        tab: &str,
+        family: Uuid,
+        cookie: i64,
+        nrows: i64,
+    ) {
+        trace_event!(sink, model: MODEL, node: tab, event: "Begin",
+            args: { family: family.to_string(), tab: tab },
+            state: { cookie: cookie, nrows: nrows });
+    }
+
+    /// `Replay(tab)`: the presented row was rotated.
+    pub(crate) async fn replay<S: TraceSink + Sync>(
+        sink: &S,
+        tab: &str,
+        family: Uuid,
+        access: bool,
+        logged_out: bool,
+    ) {
+        trace_event!(sink, model: MODEL, node: tab, event: "Replay",
+            args: { family: family.to_string(), tab: tab },
+            state: { access: access, loggedOut: logged_out });
+    }
+
+    /// `IdpRefresh(tab)`. `idp_cur` is the IdP's live token number, known
+    /// only to a test that runs the IdP.
+    pub(crate) async fn idp_refresh<S: TraceSink + Sync>(
+        sink: &S,
+        tab: &str,
+        family: Uuid,
+        idp_cur: Option<i64>,
+        logged_out: bool,
+    ) {
+        match idp_cur {
+            Some(idp_cur) => {
+                trace_event!(sink, model: MODEL, node: tab, event: "IdpRefresh",
+                    args: { family: family.to_string(), tab: tab },
+                    state: { idpCur: idp_cur, loggedOut: logged_out });
+            }
+            None => {
+                trace_event!(sink, model: MODEL, node: tab, event: "IdpRefresh",
+                    args: { family: family.to_string(), tab: tab },
+                    state: { loggedOut: logged_out });
+            }
+        }
+    }
+
+    /// `GraceLapse(row)`: row `row`'s grace window passed. Time passing has
+    /// no tab.
+    pub(crate) async fn grace_lapse<S: TraceSink + Sync>(sink: &S, family: Uuid, row: i64) {
+        trace_event!(sink, model: MODEL, node: "clock", event: "GraceLapse",
+            args: { family: family.to_string(), row: row }, state: {});
+    }
+
+    /// `RecoverHead(tab)`: the IdP refresh of an unused head. `idp_cur` as in
+    /// [`idp_refresh`].
+    pub(crate) async fn recover_head<S: TraceSink + Sync>(
+        sink: &S,
+        tab: &str,
+        family: Uuid,
+        idp_cur: Option<i64>,
+        logged_out: bool,
+    ) {
+        match idp_cur {
+            Some(idp_cur) => {
+                trace_event!(sink, model: MODEL, node: tab, event: "RecoverHead",
+                    args: { family: family.to_string(), tab: tab },
+                    state: { idpCur: idp_cur, loggedOut: logged_out });
+            }
+            None => {
+                trace_event!(sink, model: MODEL, node: tab, event: "RecoverHead",
+                    args: { family: family.to_string(), tab: tab },
+                    state: { loggedOut: logged_out });
+            }
+        }
+    }
+
+    /// `CommitStore(tab, delivered)` with the family's row count afterwards.
+    pub(crate) async fn commit_store<S: TraceSink + Sync>(
+        sink: &S,
+        tab: &str,
+        family: Uuid,
+        nrows: i64,
+        browser: Option<Browser>,
+    ) {
+        match browser {
+            Some(Browser { delivered, cookie }) => {
+                trace_event!(sink, model: MODEL, node: tab, event: "CommitStore",
+                    args: { family: family.to_string(), tab: tab },
+                    state: { cookie: cookie, delivered: delivered, nrows: nrows });
+            }
+            None => {
+                trace_event!(sink, model: MODEL, node: tab, event: "CommitStore",
+                    args: { family: family.to_string(), tab: tab },
+                    state: { nrows: nrows });
+            }
+        }
+    }
+}

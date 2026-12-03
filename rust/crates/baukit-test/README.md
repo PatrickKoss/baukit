@@ -14,7 +14,7 @@ Products must replace testcontainers-modules with `GenericImage` to use this
 version of baukit-test. The advanced fixture guards also use `GenericImage`.
 
 ```rust,no_run
-use baukit_test::StartContainer as _;
+use baukit_test::{InspectContainer as _, StartContainer as _};
 use testcontainers::{GenericImage, ImageExt, core::{IntoContainerPort, WaitFor}};
 
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
@@ -24,8 +24,8 @@ let container = GenericImage::new("redis", "8.10.3-alpine@sha256:7958cfbb9d152f8
     .with_labels(baukit_test::container_labels())
     .start_container()
     .await?;
-let port = container.get_host_port_ipv4(6379).await?;
-let url = format!("redis://{}:{port}/", container.get_host().await?);
+let port = container.inspect_host_port_ipv4(6379).await?;
+let url = format!("redis://{}:{port}/", container.inspect_host().await?);
 # drop((url, container));
 # Ok(())
 # }
@@ -280,6 +280,18 @@ For a container started directly with testcontainers, apply `baukit_test::contai
 with `ImageExt::with_labels` before `.start_container()`. Use `StartContainer::start_container`
 instead of `AsyncRunner::start` because concurrent first starts in one process can panic inside
 conquer-once 0.4.0, which testcontainers' watchdog uses.
+
+### Stalled Docker calls
+
+testcontainers 0.28 bounds only container start and the readiness wait. `start_container` also
+bounds the Docker calls before them: it inspects the image (`IMAGE_INSPECT_TIMEOUT`, 30 s), pulls
+it only when it is not local (`IMAGE_PULL_TIMEOUT`, 600 s), and gives create
+`CONTAINER_CREATE_TIMEOUT` (120 s) on top of the request's startup timeout.
+`InspectContainer::inspect_host` and `inspect_host_port_ipv4` bound the host and port inspects of a
+started container to `CONTAINER_INSPECT_TIMEOUT` (30 s). A call that runs out returns
+`TestcontainersError::Other` holding a `ContainerStepTimeout` that names the step, the image or
+container id, and the elapsed time, so a stalled daemon fails the test instead of hanging it. Each
+call also logs `docker call started` and `docker call finished` at info level.
 
 Run [`scripts/reap-test-containers.sh`](../../../scripts/reap-test-containers.sh) on the
 local Linux Docker host to remove running or stopped containers whose owning process is

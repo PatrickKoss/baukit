@@ -85,7 +85,6 @@ async function main() {
   const outDir = await mkdtemp(join(tmpdir(), "production-bundle-"));
   const envCanary = `canary-${randomUUID()}`;
   const findings = [];
-  process.env.VITE_API_URL ??= "https://api.example.invalid";
   process.env[ENV_CANARY_KEY] = envCanary;
   try {
     await build({

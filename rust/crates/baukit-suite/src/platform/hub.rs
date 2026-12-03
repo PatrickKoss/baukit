@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use url::Url;
+use uuid::Uuid;
 
 pub use super::hub_request::HubRequest;
 use super::hub_request::Replay;
@@ -25,6 +26,14 @@ const CLIENT_ID_PREFIX: &str = "platform-";
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const JSON: &str = "application/json";
 const FORM: &str = "application/x-www-form-urlencoded";
+const ERASURES_SEGMENT: &str = "erasures";
+const COMPLETION_SEGMENT: &str = "completion";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ErasureCompletion<'a> {
+    product_id: &'a str,
+}
 
 /// Service credentials for the hub's `/platform/v1` API. Embed it next to
 /// `PlatformConfig`, for example as `platform_client`. Set either `token` or
@@ -362,19 +371,45 @@ impl<K: Clock> HubClient<K> {
     /// `InvalidResponse` when a URL cannot be built, the body is too large or does not decode into
     /// `T`, or the token response is malformed.
     pub async fn send_json<T: DeserializeOwned>(&self, request: HubRequest) -> Result<T, HubError> {
-        let egress = self.egress_request(&request)?;
+        let response = self.send(&request).await?;
+        serde_json::from_slice(response.body()).map_err(|_| HubError::InvalidResponse)
+    }
+    /// `POST <api_url>/platform/v1/erasures/{erasureId}/completion` with
+    /// `{"productId"}` and the erasure id as `Idempotency-Key`. Tells the hub
+    /// that this product finished the erasure it requested. The hub answers
+    /// 204 for the first and every repeated report of the same erasure, so a
+    /// retry after a lost answer is safe. Any 2xx counts as reported.
+    ///
+    /// # Errors
+    ///
+    /// The transport and status errors of [`Self::send_json`]. `Rejected`
+    /// with status 404 when the hub does not know the erasure for this product.
+    pub async fn report_erasure_completed(&self, erasure_id: Uuid) -> Result<(), HubError> {
+        let id = erasure_id.to_string();
+        let request = HubRequest::post(
+            &[ERASURES_SEGMENT, &id, COMPLETION_SEGMENT],
+            &ErasureCompletion {
+                product_id: &self.product_id,
+            },
+        )?
+        .with_idempotency_key(&id)?;
+        self.send(&request).await.map(|_| ())
+    }
+    async fn send(&self, request: &HubRequest) -> Result<EgressResponse, HubError> {
+        let egress = self.egress_request(request)?;
         let token = self.token().await?;
-        match self.execute(&egress, authorization(&token)?).await {
+        let result = match self.execute(&egress, authorization(&token)?).await {
             Err(EgressError::Status { status, .. })
                 if status == StatusCode::UNAUTHORIZED
                     && request.replay() == Replay::Allowed
                     && self.refreshes() =>
             {
                 let token = self.refreshed_token(&token).await?;
-                decode(self.execute(&egress, authorization(&token)?).await)
+                self.execute(&egress, authorization(&token)?).await
             }
-            result => decode(result),
-        }
+            result => result,
+        };
+        result.map_err(|error| classify(&error))
     }
     fn egress_request(&self, request: &HubRequest) -> Result<EgressRequest, HubError> {
         let mut url = self.url(&request.segment_refs())?;
@@ -546,11 +581,6 @@ fn token_error(error: StaleCacheError<HubError>) -> HubError {
         StaleCacheError::Fetch(error) => error,
         StaleCacheError::CoolingDown { retry_after } => HubError::CoolingDown { retry_after },
     }
-}
-
-fn decode<T: DeserializeOwned>(result: Result<EgressResponse, EgressError>) -> Result<T, HubError> {
-    let response = result.map_err(|error| classify(&error))?;
-    serde_json::from_slice(response.body()).map_err(|_| HubError::InvalidResponse)
 }
 
 fn classify(error: &EgressError) -> HubError {

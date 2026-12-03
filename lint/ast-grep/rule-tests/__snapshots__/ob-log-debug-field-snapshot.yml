@@ -1,0 +1,140 @@
+id: ob-log-debug-field
+snapshots:
+  "#[tracing::instrument(skip_all, err, fields(owner_id = %owner))]\nasync fn get(owner: &str) -> Result<(), E> { Ok(()) }\n":
+    labels:
+    - source: owner_id
+      style: primary
+      start: 44
+      end: 52
+    - source: "#[tracing::instrument(skip_all, err, fields(owner_id = %owner))]"
+      style: secondary
+      start: 0
+      end: 64
+    - source: fields
+      style: secondary
+      start: 37
+      end: 43
+    - source: (owner_id = %owner)
+      style: secondary
+      start: 43
+      end: 62
+    - source: "="
+      style: secondary
+      start: 53
+      end: 54
+  "fn f() { error!(?stack, \"panic\"); }\n":
+    labels:
+    - source: stack
+      style: primary
+      start: 17
+      end: 22
+    - source: error!(?stack, "panic")
+      style: secondary
+      start: 9
+      end: 32
+    - source: (?stack, "panic")
+      style: secondary
+      start: 15
+      end: 32
+    - source: "?"
+      style: secondary
+      start: 16
+      end: 17
+  "fn f() { event!(Level::WARN, exception.stacktrace = %s, \"panic\"); }\n":
+    labels:
+    - source: stacktrace
+      style: primary
+      start: 39
+      end: 49
+    - source: event!(Level::WARN, exception.stacktrace = %s, "panic")
+      style: secondary
+      start: 9
+      end: 64
+    - source: (Level::WARN, exception.stacktrace = %s, "panic")
+      style: secondary
+      start: 15
+      end: 64
+    - source: "="
+      style: secondary
+      start: 50
+      end: 51
+  "fn f() { info!(owner_id = %owner, \"item loaded\"); }\n":
+    labels:
+    - source: owner_id
+      style: primary
+      start: 15
+      end: 23
+    - source: info!(owner_id = %owner, "item loaded")
+      style: secondary
+      start: 9
+      end: 48
+    - source: (owner_id = %owner, "item loaded")
+      style: secondary
+      start: 14
+      end: 48
+    - source: "="
+      style: secondary
+      start: 24
+      end: 25
+  "fn f() { let s = info_span!(\"load\", table_name = TABLE); }\n":
+    labels:
+    - source: table_name
+      style: primary
+      start: 36
+      end: 46
+    - source: info_span!("load", table_name = TABLE)
+      style: secondary
+      start: 17
+      end: 55
+    - source: ("load", table_name = TABLE)
+      style: secondary
+      start: 27
+      end: 55
+    - source: "="
+      style: secondary
+      start: 47
+      end: 48
+  "fn f() { tracing::error!(error.message = %e, \"store failed\"); }\n":
+    labels:
+    - source: message
+      style: primary
+      start: 31
+      end: 38
+    - source: tracing::error!(error.message = %e, "store failed")
+      style: secondary
+      start: 9
+      end: 60
+    - source: (error.message = %e, "store failed")
+      style: secondary
+      start: 24
+      end: 60
+    - source: "="
+      style: secondary
+      start: 39
+      end: 40
+    - source: error
+      style: secondary
+      start: 25
+      end: 30
+    - source: '.'
+      style: secondary
+      start: 30
+      end: 31
+  "fn f() { warn!(%provider_status, \"provider rejected\"); }\n":
+    labels:
+    - source: provider_status
+      style: primary
+      start: 16
+      end: 31
+    - source: warn!(%provider_status, "provider rejected")
+      style: secondary
+      start: 9
+      end: 53
+    - source: (%provider_status, "provider rejected")
+      style: secondary
+      start: 14
+      end: 53
+    - source: "%"
+      style: secondary
+      start: 15
+      end: 16

@@ -146,15 +146,15 @@ fn replay_retry_after(last: Option<Timestamp>, now: Timestamp) -> u64 {
 }
 
 impl SuiteLinkStore for PostgresSuiteLinkStore {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn begin_transaction(&self) -> Result<SuiteTransaction, SuiteStoreError> {
         self.pool.begin().await.map_err(storage)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn commit_transaction(&self, tx: SuiteTransaction) -> Result<(), SuiteStoreError> {
         tx.commit().await.map_err(storage)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn create_request_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -206,7 +206,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map_err(storage)?;
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn find_request_by_state_hash(
         &self,
         hash: [u8; 32],
@@ -221,7 +221,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             .map(TryInto::try_into)
             .transpose()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn request_for_owner_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -240,7 +240,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map(TryInto::try_into)
         .transpose()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn prepare_exchange_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -262,7 +262,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         }
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn replay_retry_after(
         &self,
         owner: Uuid,
@@ -280,7 +280,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .ok_or(SuiteStoreError::NotFound)?;
         Ok(replay_retry_after(last.map(SqlTimestamp::to_jiff), now))
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn consume_request_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -310,7 +310,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         }
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn record_request_link_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -338,7 +338,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         }
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn create_code_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -368,7 +368,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map_err(storage)?;
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn code_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -391,7 +391,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map(TryInto::try_into)
         .transpose()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn link_for_code_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -403,7 +403,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .await
         .map_err(storage)?.map(TryInto::try_into).transpose()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn consume_code_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -431,7 +431,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         }
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn lock_ingest_user(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -440,7 +440,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         lock_owner(tx, user_id).await?;
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn link_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -450,7 +450,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         lock_owner(tx, owner).await?;
         lock_link_row(tx, owner, id).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn active_link_for_update(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -469,7 +469,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .await
         .map_err(storage)?.map(TryInto::try_into).transpose()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn insert_link_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -524,7 +524,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map_err(storage)?;
         Ok(())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn revoke_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -541,7 +541,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .await
         .map_err(storage)?.rows_affected())
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn find_link(&self, id: Uuid) -> Result<Option<SuiteLink>, SuiteStoreError> {
         sqlx::query_as::<_, LinkRow>(
             r#"SELECT id, user_id, peer_app, role, remote_link_id, remote_subject,
@@ -557,7 +557,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map(TryInto::try_into)
         .transpose()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn find_link_for_owner(
         &self,
         id: Uuid,
@@ -589,7 +589,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map(TryInto::try_into)
         .transpose()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn list_links(&self, owner: Uuid) -> Result<Vec<SuiteLink>, SuiteStoreError> {
         sqlx::query_as::<_, LinkRow>(r#"SELECT id, user_id, peer_app, role, remote_link_id, remote_subject,
             remote_display_name, suite_subject, status, secret_ciphertext, secret_nonce,
@@ -603,7 +603,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         .map(TryInto::try_into)
         .collect()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn update_preferences(
         &self,
         owner: Uuid,
@@ -639,7 +639,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         self.commit_transaction(tx).await?;
         Ok(row)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn reenable(
         &self,
         owner: Uuid,
@@ -667,7 +667,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         self.commit_transaction(tx).await?;
         Ok(row)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn record_delivery(
         &self,
         owner: Uuid,
@@ -677,7 +677,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     ) -> Result<DeliveryState, SuiteStoreError> {
         self.health(owner, id, action, now).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn claim_probe(
         &self,
         owner: Uuid,
@@ -686,7 +686,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     ) -> Result<bool, SuiteStoreError> {
         probe::claim(self, owner, id, now).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn complete_delivery(
         &self,
         owner: Uuid,
@@ -727,7 +727,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         }
         self.commit_transaction(tx).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn inbox_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -766,7 +766,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
             ledger_entry_id: row.ledger_entry_id,
         }))
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn record_inbound_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -812,7 +812,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         self.record_received_in_transaction(tx, e.user_id, e.link_id, e.received_at)
             .await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn record_received_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -833,7 +833,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
                 .rows_affected(),
         )
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn deliveries(
         &self,
         owner: Uuid,
@@ -876,14 +876,14 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         })
         .collect()
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn cleanup(&self, now: Timestamp) -> Result<SuiteCleanupOutcome, SuiteStoreError> {
         let mut tx = self.begin_transaction().await?;
         let outcome = cleanup_in_transaction(&mut tx, now).await?;
         self.commit_transaction(tx).await?;
         Ok(outcome)
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn legacy_secrets_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,
@@ -893,7 +893,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     ) -> Result<Vec<LegacySecret>, SuiteStoreError> {
         reseal::lock_legacy_secrets(tx, kind, after, limit).await
     }
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn reseal_secret_in_transaction(
         &self,
         tx: &mut sqlx::PgConnection,

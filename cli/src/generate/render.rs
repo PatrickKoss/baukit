@@ -10,10 +10,17 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use crate::{
     BACKEND_TEMPLATE, COMMON_TEMPLATE, MCP_REMOTE_TEMPLATE, MOBILE_TEMPLATE, PLATFORM_TEMPLATE,
-    WEB_TEMPLATE, WORKER_TEMPLATE, components::Components, dockerfile::render_dockerfile,
-    generate::NewOptions, generate::manifest_source::render_manifest,
-    generate::template_files::add_template_files_manifest, manifest::AuthProvider,
-    manifest::Manifest, security_txt::api_canonicals,
+    WEB_TEMPLATE, WORKER_TEMPLATE,
+    components::Components,
+    dockerfile::{
+        WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, render_dockerfile, render_web_image,
+    },
+    generate::NewOptions,
+    generate::manifest_source::render_manifest,
+    generate::template_files::add_template_files_manifest,
+    manifest::AuthProvider,
+    manifest::Manifest,
+    security_txt::api_canonicals,
 };
 
 /// Template variables for the selected auth provider.
@@ -203,6 +210,7 @@ pub(crate) fn render_product(
     if components.mobile() {
         renderer.component(&MOBILE_TEMPLATE)?;
         add_mobile_worker_scripts(&mut renderer.rendered)?;
+        add_privacy_manifest(&mut renderer.rendered)?;
     }
     if components.web() {
         renderer.component(&WEB_TEMPLATE)?;
@@ -223,6 +231,12 @@ pub(crate) fn render_product(
             PathBuf::from("backend/Dockerfile"),
             render_dockerfile(&manifest)?.into_bytes(),
         );
+    }
+    if components.web() {
+        let manifest: Manifest = toml::from_str(&source)?;
+        for (path, content) in render_web_image(&manifest)? {
+            rendered.insert(path, content.into_bytes());
+        }
     }
     rendered.insert(PathBuf::from("baukit.toml"), source.into_bytes());
     add_template_files_manifest(&mut rendered)?;
@@ -297,6 +311,21 @@ fn add_security_txt(
     Ok(())
 }
 
+/// The Expo privacy manifest follows from the rendered data inventory, as `baukit compliance
+/// render` writes it later.
+fn add_privacy_manifest(rendered: &mut RenderedFiles) -> Result<()> {
+    let inventory = rendered
+        .get(Path::new(crate::compliance::inventory::INVENTORY_PATH))
+        .map(|bytes| toml::from_slice(bytes))
+        .transpose()?;
+    rendered.insert(
+        PathBuf::from(crate::compliance::inventory::MOBILE_PRIVACY_MANIFEST),
+        crate::compliance::inventory::stores::expo_privacy_manifest(inventory.as_ref())?
+            .into_bytes(),
+    );
+    Ok(())
+}
+
 /// The Expo web export builds its PWA worker with the web template's scripts.
 fn add_mobile_worker_scripts(rendered: &mut RenderedFiles) -> Result<()> {
     for name in ["build-sw.mjs", "build-sw.test.mjs"] {
@@ -352,7 +381,10 @@ pub(crate) fn render_directory(
 ) -> Result<()> {
     for file in directory.files() {
         let relative = file.path();
-        if relative == Path::new("backend/Dockerfile.jinja") {
+        if relative == Path::new("backend/Dockerfile.jinja")
+            || relative == Path::new(WEB_DOCKERFILE_TEMPLATE)
+            || relative == Path::new(WEB_DOCKERIGNORE_TEMPLATE)
+        {
             continue;
         }
         if !context.auth.is(AuthProvider::Oidc)

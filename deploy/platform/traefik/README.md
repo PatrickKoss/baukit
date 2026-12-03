@@ -1,6 +1,6 @@
 # Traefik
 
-This base installs Traefik chart `42.4.1` (Traefik `v3.7.19`) as a Deployment
+This base installs Traefik chart `43.0.0` (Traefik `v3.8.0`) as a Deployment
 in the `traefik` namespace behind a `LoadBalancer` Service. On k3s, ServiceLB
 (klipper-lb) answers that Service: its `svclb-traefik` pods in `kube-system`
 hold host ports 80 and 443 and forward to the Traefik pods. Traefik itself uses
@@ -143,13 +143,13 @@ request timeout so the app answers its own timeout first. Idle upstream
 connections close after 5 s (`idleConnTimeout`). The API's 10 s header read
 timeout also runs while a keep-alive connection sits idle, so the API closes it
 after 10 s. With Traefik's 90 s default, Traefik would reuse a connection the API
-had just closed and answer 502, even for a `POST` it must not retry. Chart `42.4.1` maps
+had just closed and answer 502, even for a `POST` it must not retry. Chart `43.0.0` maps
 its `serversTransport` value only to the v3.8 read and write timeouts, so these
 two go in through `additionalArguments`.
 
 Retries belong to the app, not the entrypoint. The `baukit-app` chart and the
 generated IngressRoute attach a `retry` Middleware (2 attempts, 100ms initial
-interval) to the API route only. Traefik `v3.7.19` retries only when it cannot
+interval) to the API route only. Traefik `v3.8.0` retries only when it cannot
 reach a pod, stops once a pod answers whatever the status, and never retries
 `POST`, `PATCH` or `LOCK`. There is no circuit-breaker Middleware: with one or
 two API pods it would turn a partial failure into a full outage.

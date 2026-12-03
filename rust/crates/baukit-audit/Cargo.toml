@@ -1,0 +1,44 @@
+[package]
+name = "baukit-audit"
+description = "Tamper-evident, per-tenant hash-chained audit log on PostgreSQL."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[features]
+default = ["postgres", "maintenance"]
+# The PostgreSQL adapters: `PostgresAuditLog`, `PostgresAuditEvents` and `TransactionalAuditEvents`.
+postgres = ["dep:sqlx", "dep:jiff-sqlx"]
+# Chain verification with metrics and the recurring `audit.maintenance` job.
+maintenance = ["dep:baukit-jobs", "dep:baukit-telemetry"]
+# `RecordingAuditEvents`, an in-memory sink for tests of emitting services.
+test-support = []
+
+[dependencies]
+baukit-jobs = { workspace = true, optional = true }
+baukit-telemetry = { workspace = true, optional = true }
+jiff.workspace = true
+jiff-sqlx = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx = { workspace = true, optional = true }
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+baukit-runtime = { path = "../baukit-runtime" }
+baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
+metrics-util.workspace = true
+testcontainers.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

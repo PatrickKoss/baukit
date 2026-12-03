@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
+- Tenant Namespaces take `baukit.dev/container-max-cpu` and `baukit.dev/container-max-memory` annotations. `generate-tenant-defaults` writes them into the `default-limits` LimitRange max (default still 2 and 2Gi) and re-renders it when they change. The new Deny policy `restrict-tenant-container-max` holds them between the LimitRange default limit (500m, 256Mi) and 8 CPU, 8Gi, rejects malformed quantities, and stops a namespace's own service accounts from changing them.
+- e2e `ingress` also deploys the chart's `web` component from a stand-in web image (`e2e/web/`, on the echo image's digest-pinned nginx base). It proves the web Deployment's read-only root, its `/healthz` probes, `web.runtime` as `BAUKIT_WEB_*` env, its NetworkPolicy and its Ingress through Traefik. `run.sh` builds and imports `localhost/baukit-e2e/web:local`.
+- The e2e suites `postgres-failover` and `backup-restore` measure the recovery time and the data-loss window of their outage and write `continuity/<suite>.json` into the artifacts directory, in the format of `fixtures/continuity/result-v1.schema.json`. A value above its target fails the suite. The failover client now inserts a row per second instead of `select 1`, and `run.sh` exports `BAUKIT_E2E_ARTIFACTS`.
+- Newest-stable bumps, each pinned by version and multi-arch index digest: Flux 2.10.1 (CLI pin in `deploy/tools.toml`; source-controller v1.10.2, kustomize-controller v1.10.2, helm-controller v1.7.2, notification-controller v1.10.1), Traefik chart 43.0.0 with Traefik v3.8.0, hcloud-csi chart and driver 2.24.3, and rustfs 1.0.7. Traefik chart 43 drops support for Traefik before v3.7 and needs the Gateway API v1.7.0 CRDs only when the Gateway provider is on; the platform does not enable it. The new images no longer ship CVE-2026-97054, CVE-2026-78661 (except helm-, kustomize- and notification-controller) or the kustomize-controller git, libexpat and openssh findings, so their image findings shrink to CVE-2026-124709 plus CVE-2026-78661 where it remains. Those entries expire on 2026-12-31.
 - CVE-2026-140044, a BusyBox httpd applet that serves files outside an unconfigured document root (busybox, busybox-binsh, ssl_client), joins the image findings of the twenty-one pulled Alpine images it hits. None of them runs busybox httpd, and as of 2026-12-02 none has been rebuilt with the fixed busybox (1.37.0-r32 on Alpine 3.24, r31 on 3.23, r21 on 3.22). The e2e echo image adds `busybox busybox-binsh ssl_client` to its `apk upgrade` line instead.
 - CVE-2026-107494 and CVE-2026-124709, OpenSSL QUIC flaws in the Wolfi openssl-4.0 4.0.3-r8 packages, join the image findings of `falcosecurity/falco:0.45.2`, the newest Falco release. Falco uses OpenSSL only for TLS over TCP and never opens a QUIC connection.
 - CVE-2026-140234, CVE-2026-140236, CVE-2026-140238, CVE-2026-140239, CVE-2026-140240, CVE-2026-140244, CVE-2026-140246 and CVE-2026-140247, node-tar flaws fixed in tar 8.0.0 and 8.0.2, join the image findings of `posthog/posthog:release-1.43.1`, which bundles tar 6.1.12 and 6.1.13. No newer PostHog release exists.
@@ -65,6 +71,7 @@
 - e2e `ingress` sets `terminationGracePeriodSeconds: 11`. The chart refuses 10 since the drain budget change, so the suite could not install.
 
 ## [0.31.0] - 2026-11-26
+
 ## [0.30.6] - 2026-11-26
 
 ## [0.30.5] - 2026-11-26
@@ -138,6 +145,7 @@
 - PostHog's Postgres moves from `postgres:14.25-alpine` (`sha256:e7d9e6aa...43f20`) to `postgres:14.25-alpine3.23` (`sha256:cbc8ffe8...1abe0c`). The Alpine 3.24 build ships libxml2 2.13.9-r2 with CVE-2026-86144 (fixed in 2.13.9-r3), and no 3.24 rebuild has the fix yet; the 3.23 build reports a subset of the old findings and none in libxml2. PostgreSQL stays on 14.25.
 - `image-findings.toml` allows CVE-2026-86144 in the Loki gateway's `nginx/nginx-unprivileged:1.31.8-alpine`. The newest 1.31.9-alpine still ships libxml2 2.13.9-r2 and there is no Alpine 3.23 variant. The gateway loads no XML module.
 - `image-findings.toml` allows CVE-2026-58210 (nats-server 2.14.0 MQTT, fixed in 2.14.3) and CVE-2026-95839 (containerd, which trivy matches because it orders `v2.3.7-k3s1` below the fixed 2.3.7) in `rancher/k3s:v1.37.2-k3s1`. v1.37.2-k3s1 is still the newest k3s release. The platform runs embedded etcd, so the NATS code is not reached.
+
 ## [0.28.4] - 2026-11-19
 
 - `image-findings.toml` no longer allows CVE-2026-97054. Trivy's database now rates it MEDIUM (CVSS 5.9, as NVD and the CNA score it), below the HIGH and CRITICAL findings `platform-images` gates on, so the 48 entries became stale. The six images that had only this finding lose their entry again.

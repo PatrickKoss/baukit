@@ -3,17 +3,14 @@ use std::path::{Component, Path};
 use anyhow::Result;
 use serde_yaml_ng::Value as Yaml;
 
+use crate::rust_paths::{Imports, limiting_wrapper};
+
 use super::{CheckContext, Finding, Rule, relative, walk};
 
 const NAME: &str = "security";
 const SERVE_CALL: &str = "axum::serve(";
 const CONNECT_INFO: &str = "into_make_service_with_connect_info";
 const MERGE_CALL: &str = ".merge(";
-const LIMITED_WRAPPERS: [&str; 3] = [
-    "rate_limited(",
-    "protect_routes(",
-    "baukit_ratelimit::layers(",
-];
 const BIN_CRATE_SUFFIX: &str = "-bin";
 const CLUSTER_IP: &str = "ClusterIP";
 const LOCAL_MARKER: &str = "local";
@@ -85,7 +82,8 @@ fn rust_findings(path: &Path, shown: &str, text: &str) -> Vec<Finding> {
     let text = text.find(TEST_MODULE).map_or(text, |end| &text[..end]);
     let mut findings = serve_findings(shown, text);
     if is_in_bin_crate(path) {
-        findings.extend(merge_findings(shown, text));
+        let imports = Imports::parse(&crate::doctor_layout::symbols(text, true));
+        findings.extend(merge_findings(shown, text, &imports));
     }
     findings
 }
@@ -107,15 +105,13 @@ fn serve_findings(shown: &str, text: &str) -> Vec<Finding> {
         .collect()
 }
 
-fn merge_findings(shown: &str, text: &str) -> Vec<Finding> {
+fn merge_findings(shown: &str, text: &str, imports: &Imports) -> Vec<Finding> {
     text.match_indices(MERGE_CALL)
         .filter(|(offset, _)| {
             let argument: String = call_arguments(text, offset + MERGE_CALL.len())
                 .split_whitespace()
                 .collect();
-            !LIMITED_WRAPPERS
-                .iter()
-                .any(|wrapper| argument.starts_with(wrapper))
+            limiting_wrapper(&argument, imports).is_none()
         })
         .map(|(offset, _)| {
             Finding::error(
@@ -397,6 +393,29 @@ mod tests {
             ))
         );
         assert!(messages("crates/shop-api/src/lib.rs", &source).is_empty());
+    }
+
+    #[test]
+    fn bin_crate_merges_accept_qualified_and_imported_limiters() {
+        let source = [
+            "use crate::compose::rate_limits::rate_limited as limit;",
+            "use crate::compose::rate_limits;",
+            "use crate::cors::allow as protect_routes;",
+            "let api = api.merge(crate::compose::rate_limits::rate_limited(a, limits));",
+            "let api = api.merge(rate_limits::rate_limited(b, limits));",
+            "let api = api.merge(limit(c, limits));",
+            "let api = api.merge(super::protect_routes(d, late, auth, limits)?);",
+            "let api = api.merge(protect_routes(e, late, auth, limits)?);",
+            "let api = api.merge(rate_limits::not_rate_limited(f, limits));",
+            "let api = api.merge(rate_limited::wrap(g, limits));",
+        ]
+        .join("\n");
+        assert_eq!(
+            messages("crates/shop-bin/src/compose.rs", &source),
+            [8, 9, 10].map(|line| format!(
+                "security: crates/shop-bin/src/compose.rs:{line}: `.merge(x)` in a bin crate must wrap x in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`"
+            ))
+        );
     }
 
     #[test]

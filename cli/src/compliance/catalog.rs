@@ -152,7 +152,7 @@ impl Patterns {
     }
 }
 
-const CONTROL_ID: &str = r"^BK-\d{2,3}$";
+const CONTROL_ID: &str = r"^[A-Z][A-Z0-9]{1,9}-\d{2,3}$";
 const FRAMEWORK_KEY: &str = r"^[a-z][a-z0-9-]*$";
 const TIMESTAMP: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$";
 
@@ -207,7 +207,7 @@ fn control_problems(
     let id = &control.id;
     let mut problems = Vec::new();
     if !patterns.control_id.is_match(id) {
-        problems.push(format!("control id `{id}` must look like BK-01"));
+        problems.push(format!("control id `{id}` must look like BK-01 or APP-01"));
     }
     if control.title.trim().is_empty() || control.statement.trim().is_empty() {
         problems.push(format!("{id} needs a title and a statement"));

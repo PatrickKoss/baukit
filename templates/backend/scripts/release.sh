@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM, an OpenVEX
+# Builds, pushes and signs the backend{% if context.web %} and web{% endif %} images for HEAD, attests a CycloneDX SBOM, an OpenVEX
 # document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing.
 # Usage: scripts/release.sh [--dry-run]
 # A dry run builds and pushes nothing, invents digests and keeps the pin commit local.
@@ -15,7 +15,7 @@ esac
 registry={{ context.gitops.registry }}
 {% if context.gitops.lab_registry %}lab_registry={{ context.gitops.lab_registry }}
 {% endif %}app={{ context.app_name }}
-processes=(api migrate{% if context.worker %} worker{% endif %})
+processes=(api migrate{% if context.worker %} worker{% endif %}{% if context.web %} web{% endif %})
 release_file=deploy/gitops/testing/release.yaml
 # shellcheck source=scripts/image-signing.sh
 source "$repo_root/scripts/image-signing.sh"
@@ -54,14 +54,25 @@ fi
     -u "${LAB_REGISTRY_USER:?LAB_REGISTRY_USER must name the lab registry user}" --password-stdin
 fi
 {% endif %}
+# Builds and pushes <process> as <image>. Every build uses the repository root as its context.
+build_image() {
+  local process=$1 image=$2
+{% if context.web %}  if [[ $process == web ]]; then
+    run sh "$repo_root/scripts/docker.sh" buildx build \
+      --file "$repo_root/web/Dockerfile" --tag "$image" --push "$repo_root"
+    return
+  fi
+{% endif %}  run sh "$repo_root/scripts/docker.sh" buildx build \
+    --file "$repo_root/backend/Dockerfile" --target "$process" \
+    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
+    --tag "$image" --push "$repo_root"
+}
+
 pins=()
 for process in "${processes[@]}"; do
   image="${registry}/${app}-${process}:${tag}"
   printf 'Building %s\n' "$image" >&2
-  run sh "$repo_root/scripts/docker.sh" buildx build \
-    --file "$repo_root/backend/Dockerfile" --target "$process" \
-    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
-    --tag "$image" --push "$repo_root"
+  build_image "$process" "$image"
   pin=$(sign_image "$image")
   attest_image "${image%:*}@${pin#*@}" "$attestations" "$process"
 {% if context.gitops.lab_registry %}  # cosign copy keeps the digest, so the signature and the pin stay valid in the lab registry.

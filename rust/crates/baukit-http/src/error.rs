@@ -45,8 +45,9 @@ impl JsonRejectionClass {
 /// A safe public API error rendered in Baukit's standard JSON envelope.
 ///
 /// The public code and message must be stable and safe for clients. Attach
-/// internal diagnostic errors with [`ApiError::internal`]; causes are logged at
-/// the request span and are never serialized.
+/// internal diagnostic errors with [`ApiError::internal`]; the response logs
+/// the cause and its source chain once at ERROR in the request span and never
+/// serializes it.
 pub struct ApiError {
     status: StatusCode,
     code: String,
@@ -374,11 +375,25 @@ impl StdError for ApiError {
     }
 }
 
+struct CauseChain<'a>(&'a (dyn StdError + 'static));
+
+impl fmt::Display for CauseChain<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)?;
+        let mut source = self.0.source();
+        while let Some(cause) = source {
+            write!(formatter, ": {cause}")?;
+            source = cause.source();
+        }
+        Ok(())
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let request_id = current_request_id();
         if let Some(cause) = self.cause.as_deref() {
-            tracing::error!(error = %cause, "request failed with an internal error");
+            tracing::error!(error = %CauseChain(cause), "request failed with an internal error");
         }
 
         let envelope = ErrorEnvelope {

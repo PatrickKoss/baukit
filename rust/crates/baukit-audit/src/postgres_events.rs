@@ -1,0 +1,187 @@
+use jiff::Timestamp;
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::{
+    Actor, AuditAction, AuditError, AuditEvent, AuditEvents, SubjectRef, TenantId,
+    TransactionalAuditEvents, append_in_transaction,
+};
+
+/// [`AuditEvents`] on the `baukit_audit_*` tables for one tenant. Account ids become
+/// pseudonyms in `baukit_audit_subjects`; an erasure deletes the pseudonym after its entry.
+#[derive(Clone, Debug)]
+pub struct PostgresAuditEvents {
+    pool: PgPool,
+    tenant: TenantId,
+}
+
+impl PostgresAuditEvents {
+    #[must_use]
+    pub const fn new(pool: PgPool, tenant: TenantId) -> Self {
+        Self { pool, tenant }
+    }
+
+    #[must_use]
+    pub const fn tenant(&self) -> &TenantId {
+        &self.tenant
+    }
+}
+
+impl AuditEvents for PostgresAuditEvents {
+    async fn record(&self, action: AuditAction<'_>, at: Timestamp) -> Result<(), AuditError> {
+        let mut transaction = self.pool.begin().await?;
+        self.record_in(&mut transaction, action, at).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+}
+
+impl TransactionalAuditEvents for PostgresAuditEvents {
+    async fn record_in(
+        &self,
+        connection: &mut PgConnection,
+        action: AuditAction<'_>,
+        at: Timestamp,
+    ) -> Result<(), AuditError> {
+        let event = resolve(connection, &self.tenant, action).await?;
+        append_in_transaction(connection, &self.tenant, &event, at).await?;
+        if let AuditAction::SubjectErased { account, .. } = action {
+            forget_in(connection, &self.tenant, account).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn resolve(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    action: AuditAction<'_>,
+) -> Result<AuditEvent, AuditError> {
+    Ok(match action {
+        AuditAction::Login {
+            account,
+            method,
+            outcome,
+        } => AuditEvent::Login {
+            subject: pseudonym_in(connection, tenant, account).await?,
+            method,
+            outcome,
+        },
+        AuditAction::RoleChanged {
+            actor,
+            account,
+            role,
+            change,
+        } => AuditEvent::RoleChanged {
+            actor: actor_in(connection, tenant, actor).await?,
+            subject: pseudonym_in(connection, tenant, account).await?,
+            role: role.clone(),
+            change,
+        },
+        AuditAction::ApiTokenCreated { account, token_id } => {
+            let subject = pseudonym_in(connection, tenant, account).await?;
+            AuditEvent::ApiTokenCreated {
+                actor: Actor::Subject(subject),
+                subject,
+                token_id,
+            }
+        }
+        AuditAction::ApiTokenRevoked { account, token_id } => {
+            let subject = pseudonym_in(connection, tenant, account).await?;
+            AuditEvent::ApiTokenRevoked {
+                actor: Actor::Subject(subject),
+                subject,
+                token_id,
+            }
+        }
+        AuditAction::DataExported {
+            account,
+            request_id,
+        } => AuditEvent::DataExported {
+            actor: Actor::System,
+            subject: pseudonym_in(connection, tenant, account).await?,
+            request_id,
+        },
+        AuditAction::SubjectErased {
+            account,
+            request_id,
+            by_subject,
+        } => {
+            let subject = pseudonym_in(connection, tenant, account).await?;
+            let actor = if by_subject {
+                Actor::Subject(subject)
+            } else {
+                Actor::System
+            };
+            AuditEvent::SubjectErased {
+                actor,
+                subject,
+                request_id,
+            }
+        }
+        AuditAction::ConfigChanged { actor, key } => AuditEvent::ConfigChanged {
+            actor: actor_in(connection, tenant, actor).await?,
+            key: key.clone(),
+        },
+        AuditAction::ConsentChanged {
+            account,
+            purpose,
+            policy_version,
+            change,
+        } => AuditEvent::ConsentChanged {
+            subject: pseudonym_in(connection, tenant, account).await?,
+            purpose: purpose.clone(),
+            policy_version: policy_version.clone(),
+            change,
+        },
+    })
+}
+
+async fn actor_in(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    actor: Option<&str>,
+) -> Result<Actor, AuditError> {
+    Ok(match actor {
+        Some(account) => Actor::Subject(pseudonym_in(connection, tenant, account).await?),
+        None => Actor::System,
+    })
+}
+
+pub(crate) async fn pseudonym_in(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    external_id: &str,
+) -> Result<SubjectRef, AuditError> {
+    sqlx::query(
+        "INSERT INTO baukit_audit_subjects (tenant_id, subject, external_id) \
+         VALUES ($1, $2, $3) ON CONFLICT (tenant_id, external_id) DO NOTHING",
+    )
+    .bind(tenant.as_str())
+    .bind(Uuid::new_v4())
+    .bind(external_id)
+    .execute(&mut *connection)
+    .await?;
+    let subject: Uuid = sqlx::query_scalar(
+        "SELECT subject FROM baukit_audit_subjects WHERE tenant_id = $1 AND external_id = $2",
+    )
+    .bind(tenant.as_str())
+    .bind(external_id)
+    .fetch_one(&mut *connection)
+    .await?;
+    Ok(SubjectRef::from_uuid(subject))
+}
+
+pub(crate) async fn forget_in(
+    connection: &mut PgConnection,
+    tenant: &TenantId,
+    external_id: &str,
+) -> Result<bool, AuditError> {
+    let result =
+        sqlx::query("DELETE FROM baukit_audit_subjects WHERE tenant_id = $1 AND external_id = $2")
+            .bind(tenant.as_str())
+            .bind(external_id)
+            .execute(&mut *connection)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}

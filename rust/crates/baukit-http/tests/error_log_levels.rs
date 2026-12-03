@@ -1,0 +1,126 @@
+//! One failed request writes one ERROR line: inner spans record their error at WARN and the
+//! HTTP boundary logs the 500 with its cause chain. Runs as its own test binary so its
+//! subscriber sees every callsite.
+
+use std::sync::{Arc, Mutex};
+
+use axum::{Router, body::Body, http::Request, http::StatusCode, routing::get};
+use baukit_http::{ApiError, HttpOptions, finalize};
+use tower::ServiceExt as _;
+use tracing::{Event, Level, Subscriber, field::Field, field::Visit};
+use tracing_subscriber::{Layer, layer::Context, prelude::*};
+
+#[derive(Debug, thiserror::Error)]
+#[error("connection refused")]
+struct AdapterError;
+
+#[derive(Debug, thiserror::Error)]
+#[error("loading the item failed")]
+struct ServiceError(#[source] AdapterError);
+
+#[tracing::instrument(skip_all, err(level = "warn"))]
+async fn load_item() -> Result<String, AdapterError> {
+    Err(AdapterError)
+}
+
+#[tracing::instrument(skip_all, err(level = "warn"))]
+async fn get_item() -> Result<String, ServiceError> {
+    load_item().await.map_err(ServiceError)
+}
+
+#[tracing::instrument(skip_all, err(level = "warn"))]
+async fn item_handler() -> Result<String, ApiError> {
+    get_item().await.map_err(ApiError::internal)
+}
+
+#[derive(Clone, Debug)]
+struct CapturedEvent {
+    level: Level,
+    fields: String,
+}
+
+#[derive(Clone, Default)]
+struct EventLog(Arc<Mutex<Vec<CapturedEvent>>>);
+
+impl EventLog {
+    fn at(&self, level: Level) -> Vec<CapturedEvent> {
+        self.0
+            .lock()
+            .map(|events| {
+                events
+                    .iter()
+                    .filter(|event| event.level == level)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+struct FieldText(String);
+
+impl Visit for FieldText {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0.push_str(&format!("{}={value:?} ", field.name()));
+    }
+}
+
+impl<S: Subscriber> Layer<S> for EventLog {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let mut fields = FieldText(String::new());
+        event.record(&mut fields);
+        if let Ok(mut events) = self.0.lock() {
+            events.push(CapturedEvent {
+                level: *event.metadata().level(),
+                fields: fields.0,
+            });
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_request_logs_one_error_and_warns_in_inner_spans()
+-> Result<(), Box<dyn std::error::Error>> {
+    let log = EventLog::default();
+    let _guard = baukit_test::capture_default(tracing_subscriber::registry().with(log.clone()));
+    let app = finalize(
+        Router::new().route("/items", get(item_handler)),
+        HttpOptions::default(),
+    );
+
+    let response = app
+        .oneshot(Request::builder().uri("/items").body(Body::empty())?)
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let errors = log.at(Level::ERROR);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .fields
+            .contains("loading the item failed: connection refused"),
+        "{errors:?}"
+    );
+    let warnings = log.at(Level::WARN);
+    let messages: Vec<&str> = warnings.iter().map(|event| event.fields.as_str()).collect();
+    assert_eq!(warnings.len(), 3, "{messages:?}");
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("error=connection refused")),
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("error=loading the item failed")),
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("error=An internal error occurred")),
+        "{messages:?}"
+    );
+    Ok(())
+}

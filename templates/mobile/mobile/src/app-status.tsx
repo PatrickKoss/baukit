@@ -1,4 +1,5 @@
-import { Component, useEffect, type ReactElement, type ReactNode } from 'react';
+import { useEffect, type ReactElement, type ReactNode } from 'react';
+import { TelemetryErrorBoundary, type TelemetryClient } from '@baukit/telemetry-native';
 import { announce } from '@baukit/a11y-core';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
@@ -35,27 +36,22 @@ export function ApiUnavailableBanner({
   );
 }
 
-interface ErrorBoundaryState {
-  readonly failed: boolean;
-}
-
-export class AppErrorBoundary extends Component<{ readonly children: ReactNode }, ErrorBoundaryState> {
-  public override state: ErrorBoundaryState = { failed: false };
-
-  public static getDerivedStateFromError(): ErrorBoundaryState {
-    return { failed: true };
-  }
-
-  public override render(): ReactNode {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <AppCrashed
-        onRetry={() => {
-          this.setState({ failed: false });
-        }}
-      />
-    );
-  }
+/** Root error boundary: reports a render error to the API relay, then offers a retry. */
+export function AppErrorBoundary({
+  telemetry,
+  children,
+}: {
+  readonly telemetry: Pick<TelemetryClient, 'captureError'>;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <TelemetryErrorBoundary
+      client={telemetry}
+      fallback={(reset) => <AppCrashed onRetry={reset} />}
+    >
+      {children}
+    </TelemetryErrorBoundary>
+  );
 }
 
 function AppCrashed({ onRetry }: { readonly onRetry: () => void }): ReactElement {

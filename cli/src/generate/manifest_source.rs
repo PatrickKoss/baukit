@@ -1,5 +1,5 @@
 use crate::{
-    gate_settings,
+    continuity, gate_settings,
     generate::NewOptions,
     generate::render::TemplateContext,
     manifest::{AnalyticsAdapter, AuthProvider, Capabilities, QualityProfile},
@@ -43,6 +43,11 @@ pub(crate) fn render_manifest(context: &TemplateContext, options: &NewOptions) -
     } else {
         ""
     };
+    let continuity_manifest = if options.components.backend() {
+        continuity::default_section()
+    } else {
+        String::new()
+    };
     let consumers = "[\"generated/openapi.d.ts\"]";
     format!(
         "schema_version = {MANIFEST_SCHEMA_VERSION}\n\
@@ -61,7 +66,7 @@ name = \"{}\"\n\
 \n\
 [openapi]\n\
 schema = \"backend/openapi.json\"\n\
-consumers = {}\n{}{}{}",
+consumers = {}\n{}{}{}{}",
         context.template_version,
         port_offset,
         context.app_name,
@@ -72,6 +77,7 @@ consumers = {}\n{}{}{}",
         platform_manifest,
         gitops_manifest,
         postgres_manifest,
+        continuity_manifest,
     )
 }
 

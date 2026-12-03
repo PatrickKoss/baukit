@@ -1,0 +1,39 @@
+id: ob-log-debug-field
+valid:
+  - |
+    fn f() { debug!(owner_id = %owner, "item loaded"); }
+  - |
+    fn f() { tracing::trace!(error.message = %e, "retrying"); }
+  - |
+    fn f() { let s = debug_span!("load", owner_id = %owner); }
+  - |
+    fn f() { event!(Level::DEBUG, stack = %s, "panic hook"); }
+  - |
+    fn f() { info!(item_id = %id, owner = "system", "item created"); }
+  - |
+    fn f() { info!(user = %owner_id, "value, not field name"); }
+  - |
+    #[tracing::instrument(skip(owner_id), err)]
+    async fn get(owner_id: &str) -> Result<(), E> { Ok(()) }
+  - |
+    #[tracing::instrument(level = "debug", skip_all, fields(owner_id = %owner))]
+    async fn get(owner: &str) {}
+  - |
+    #[cfg(test)]
+    mod tests { fn f() { info!(owner_id = %o, "x"); } }
+invalid:
+  - |
+    fn f() { info!(owner_id = %owner, "item loaded"); }
+  - |
+    fn f() { tracing::error!(error.message = %e, "store failed"); }
+  - |
+    fn f() { warn!(%provider_status, "provider rejected"); }
+  - |
+    fn f() { error!(?stack, "panic"); }
+  - |
+    fn f() { let s = info_span!("load", table_name = TABLE); }
+  - |
+    fn f() { event!(Level::WARN, exception.stacktrace = %s, "panic"); }
+  - |
+    #[tracing::instrument(skip_all, err, fields(owner_id = %owner))]
+    async fn get(owner: &str) -> Result<(), E> { Ok(()) }

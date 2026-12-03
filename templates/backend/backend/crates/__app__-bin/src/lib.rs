@@ -1,10 +1,11 @@
-use std::{
+{% if context.auth_enabled %}use std::{
     collections::BTreeMap,
     sync::{Arc, RwLock},
 {% if context.worker %}    time::Duration,
 {% endif %}};
-
-use axum::Router;
+{% elif context.worker %}use std::time::Duration;
+{% endif %}{% if context.auth_enabled or context.worker %}
+{% endif %}use axum::Router;
 use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, ValidationError{% endif %}, ValidationErrors};
 {% if context.auth_enabled %}use baukit_erasure::IdentityAccountDeleter;
 {% endif %}{% if context.worker %}use baukit_jobs::{JobHandler, JobTrace, StoreError, WorkerConfig, WorkerRunner};
@@ -13,21 +14,24 @@ use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, Val
     ServiceIdentity, TrafficGate,
 };
 {% if context.worker %}use baukit_runtime::{DrainBudget, DrainBudgetError};
-{% endif %}
+{% endif %}use baukit_sync::trace::{SyncTrace, SyncTraceError};
+
 {% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
-use {{ context.app_crate }}_domain::Item;
-{% else %}use {{ context.app_crate }}_domain::Item;
+{% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_domain::ItemPull;
+use {{ context.app_crate }}_domain::ItemPullPage;
 {% endif %}use {{ context.app_crate }}_ports::ItemRepository;
-use {{ context.app_crate }}_ports::RepositoryError;
-{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+{% if context.auth_enabled or not context.platform %}use {{ context.app_crate }}_ports::RepositoryError;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}
 use {{ context.app_crate }}_services::ItemService;
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-
+{% if context.auth_enabled or not context.platform %}use uuid::Uuid;
+{% endif %}
 mod compose;
 mod config;
+mod memory;
 {% if context.platform %}pub mod platform;
 {% endif %}mod probe;
 mod rate_limits;
@@ -38,15 +42,18 @@ pub use compose::{
 };
 
 pub use config::config_loader;
+pub use memory::InMemoryItemRepository;
 pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
 {% if context.auth_enabled %}mod browser_session;
+mod consent;
 mod identity;
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router,
 };
+pub use consent::ConsentConfig;
 {% if context.mcp %}pub use identity::{auth_verifier, mcp_policy, mcp_verifier};
 {% else %}pub use identity::auth_verifier;
 {% endif %}
@@ -56,6 +63,7 @@ const PRODUCT: &str = "{{ context.app_name }}";
 #[serde(default)]
 {% if context.auth_enabled or context.worker or context.platform %}pub struct ProductConfig {
 {% if context.auth_enabled %}    pub auth: AuthConfig,
+    pub consent: ConsentConfig,
 {% if context.mcp %}    pub mcp: baukit_mcp::McpConfig,
 {% endif %}{% endif %}{% if context.worker %}    pub worker: WorkerProductConfig,
 {% endif %}{% if context.platform %}    pub platform: baukit_suite::platform::PlatformConfig,
@@ -69,6 +77,7 @@ impl Validate for ProductConfig {
 {% if context.auth_enabled %}        if let Err(auth) = self.auth.validate() {
             errors.extend(auth.into_errors());
         }
+        errors.extend(self.consent.validation_error());
 {% endif %}{% if context.worker %}        if let Err(worker) = self.worker.validate() {
             errors.extend(worker.into_errors());
         }
@@ -245,16 +254,7 @@ impl WorkerProductConfig {
 /// [`StoreError::InvalidInput`] when `role` has characters a trace file name
 /// does not allow.
 pub fn job_trace(role: &str) -> Result<JobTrace, StoreError> {
-    let host: String = std::env::var("HOSTNAME")
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    if host.is_empty() {
-        JobTrace::from_env(role)
-    } else {
-        JobTrace::from_env(&format!("{role}-{host}"))
-    }
+    JobTrace::from_env(&trace_process(role))
 }
 
 /// Checks the drain against the runner's release reserve, not the job timeout,
@@ -299,85 +299,7 @@ impl Validate for WorkerProductConfig {
     }
 }
 
-{% endif %}#[derive(Clone, Default)]
-pub struct InMemoryItemRepository {
-    items: Arc<RwLock<BTreeMap<Uuid, Item>>>,
-}
-
-impl InMemoryItemRepository {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl InMemoryItemRepository {
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<Uuid, Item>> {
-        self.items
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<Uuid, Item>> {
-        self.items
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-impl ItemRepository for InMemoryItemRepository {
-    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        Ok(self
-            .read()
-            .values()
-            .filter(|item| item.owner_id == owner_id)
-            .cloned()
-            .collect())
-    }
-
-    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
-        Ok(self
-            .read()
-            .get(&id)
-            .filter(|item| item.owner_id == owner_id)
-            .cloned())
-    }
-
-    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
-        let mut items = self.write();
-        if items.contains_key(&item.id) {
-            return Err(RepositoryError::Conflict);
-        }
-        items.insert(item.id, item.clone());
-        Ok(item)
-    }
-
-    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
-        let mut items = self.write();
-        match items.get_mut(&item.id) {
-            Some(stored) if stored.owner_id == item.owner_id => {
-                stored.clone_from(&item);
-                Ok(Some(item))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
-        let mut items = self.write();
-        if items.get(&id).is_some_and(|item| item.owner_id == owner_id) {
-            items.remove(&id);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    async fn ready(&self) -> Result<(), RepositoryError> {
-        Ok(())
-    }
-}
-
-{% if context.auth_enabled %}#[derive(Clone, Default)]
+{% endif %}{% if context.auth_enabled %}#[derive(Clone, Default)]
 pub struct InMemoryUserRepository {
     users: Arc<RwLock<BTreeMap<String, Uuid>>>,
 }
@@ -448,6 +370,13 @@ impl ItemRepository for ItemStore {
         }
     }
 
+    async fn pull(&self, owner_id: &str, pull: ItemPull) -> Result<ItemPullPage, RepositoryError> {
+        match self {
+            Self::Postgres(repository) => repository.pull(owner_id, pull).await,
+            Self::InMemory(repository) => repository.pull(owner_id, pull).await,
+        }
+    }
+
     async fn ready(&self) -> Result<(), RepositoryError> {
         match self {
             Self::Postgres(repository) => repository.ready().await,
@@ -456,10 +385,36 @@ impl ItemRepository for ItemStore {
     }
 }
 
-{% endif %}pub fn operations_router<R: ItemRepository>(
+{% endif %}/// A trace process name, `<role>-<HOSTNAME>`, so replicas that share `BAUKIT_TRACE_DIR` keep
+/// separate files.
+fn trace_process(role: &str) -> String {
+    let host: String = std::env::var("HOSTNAME")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if host.is_empty() {
+        role.to_owned()
+    } else {
+        format!("{role}-{host}")
+    }
+}
+
+/// The SyncPull trace of this process. It writes nothing unless the binary was built with
+/// `BAUKIT_TRACE_VALIDATION=1` and `BAUKIT_TRACE_DIR` is set.
+///
+/// # Errors
+///
+/// [`SyncTraceError::Process`] when `role` has characters a trace file name does not allow.
+pub fn sync_trace(role: &str) -> Result<SyncTrace, SyncTraceError> {
+    SyncTrace::from_env(&trace_process(role))
+}
+
+pub fn operations_router<R: ItemRepository>(
     service: ItemService<R>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -474,15 +429,82 @@ impl ItemRepository for ItemStore {
     })?;
     let router = OpsRouter::new(identity, metrics)
         .with_readiness(readiness.clone())
+        .with_exemplars(exemplars)
         .with_traffic_gate(traffic_gate)
         .into_router();
     Ok((router, readiness))
-}{% if context.worker %}
+}
+
+/// Log-level changes one client IP may make per [`LOG_LEVEL_PERIOD`] before the route answers 429.
+pub const LOG_LEVEL_REQUESTS_PER_PERIOD: u64 = 10;
+/// Refill period of the log-level route's IP quota.
+pub const LOG_LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Merges `PUT /ops/log-level` into `operations` only when `ops.admin_token` is configured.
+///
+{% if context.auth_enabled %}/// The route sits behind its own in-memory IP limiter. Every accepted change records a
+/// `config_changed` event in `audit` first; when that fails the filter stays and the route
+/// answers 503.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route<A>(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+    audit: A,
+) -> Result<Router, baukit_ratelimit::QuotaError>
+where
+    A: baukit_audit::AuditEvents + Clone + 'static,
+{
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::audited_log_level_router(control, token.clone(), audit);{% else %}/// The route sits behind its own in-memory IP limiter.
+///
+/// # Errors
+///
+/// Returns an error when the log-level quota is invalid.
+pub fn mount_log_level_route(
+    operations: Router,
+    control: baukit_telemetry::LogLevelControl,
+    admin_token: Option<&baukit_config::Secret<String>>,
+) -> Result<Router, baukit_ratelimit::QuotaError> {
+    let Some(token) = admin_token else {
+        return Ok(operations);
+    };
+    let limits = operator_ip_limits(LOG_LEVEL_REQUESTS_PER_PERIOD, LOG_LEVEL_PERIOD)?;
+    let route = baukit_ops::log_level::log_level_router(control, token.clone());{% endif %}
+    Ok(operations.merge(rate_limited(route, Some(&limits))))
+}
+
+fn operator_ip_limits(
+    requests: u64,
+    period: std::time::Duration,
+) -> Result<RateLimits, baukit_ratelimit::QuotaError> {
+    let mut options = baukit_ratelimit::RateLimitOptions::default();
+    options.identity.enabled = false;
+    options.ip = baukit_ratelimit::RateLimitScopeOptions {
+        enabled: true,
+        quota: baukit_ratelimit::Quota::new(requests, period, OPERATOR_BURST)?,
+    };
+    Ok(RateLimits {
+        store: baukit_ratelimit::SharedRateLimitStore::new(
+            baukit_ratelimit::InMemoryRateLimitStore::default(),
+        ),
+        options,
+    })
+}
+
+const OPERATOR_BURST: u64 = 0;{% if context.worker %}
 
 pub fn worker_operations_router<H: JobHandler>(
     runner: WorkerRunner<H>,
     identity: ServiceIdentity,
     metrics: PrometheusHandle,
+    exemplars: baukit_ops::ExemplarStore,
     traffic_gate: TrafficGate,
 ) -> Result<(Router, ReadinessRegistry), RegistrationError> {
     let readiness = ReadinessRegistry::new();
@@ -501,6 +523,7 @@ pub fn worker_operations_router<H: JobHandler>(
         }
     })?;
     let router = OpsRouter::new(identity, metrics)
+        .with_exemplars(exemplars)
         .with_readiness(readiness.clone())
         .with_traffic_gate(traffic_gate)
         .into_router();
@@ -511,7 +534,6 @@ pub fn worker_operations_router<H: JobHandler>(
 pub const REQUEUE_REQUESTS_PER_PERIOD: u64 = 10;
 /// Refill period of the requeue route's IP quota.
 pub const REQUEUE_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
-const REQUEUE_BURST: u64 = 0;
 
 /// Merges the failed-job requeue route into `operations` only when an admin token is configured.
 ///
@@ -536,22 +558,7 @@ pub fn mount_requeue_route<R: baukit_ops::jobs_admin::FailedJobRequeue>(
 }
 
 fn requeue_limits() -> Result<RateLimits, baukit_ratelimit::QuotaError> {
-    let mut options = baukit_ratelimit::RateLimitOptions::default();
-    options.identity.enabled = false;
-    options.ip = baukit_ratelimit::RateLimitScopeOptions {
-        enabled: true,
-        quota: baukit_ratelimit::Quota::new(
-            REQUEUE_REQUESTS_PER_PERIOD,
-            REQUEUE_PERIOD,
-            REQUEUE_BURST,
-        )?,
-    };
-    Ok(RateLimits {
-        store: baukit_ratelimit::SharedRateLimitStore::new(
-            baukit_ratelimit::InMemoryRateLimitStore::default(),
-        ),
-        options,
-    })
+    operator_ip_limits(REQUEUE_REQUESTS_PER_PERIOD, REQUEUE_PERIOD)
 }{% endif %}{% if context.auth_enabled %}
 
 /// The identity provider's account deleter, picked from `auth.provider` at startup.
@@ -592,7 +599,32 @@ impl IdentityAccountDeleter for IdentityDeleter {
     }
 }
 
-pub type IdentityErasureService = baukit_erasure::ErasureService<Arc<IdentityDeleter>>;
+/// The audit chain this deployment appends to. One product deployment is one tenant.
+pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
+pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
+
+/// Records erasures, sign-ins and log-level changes in the hash-chained audit log.
+pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
+    Ok(baukit_audit::PostgresAuditEvents::new(
+        pool,
+        baukit_audit::TenantId::new(AUDIT_TENANT)?,
+    ))
+}
+
+/// The consent store the API runs on; every change lands in the audit chain.
+pub type ProductConsentStore =
+    baukit_data_subject::consent::PostgresConsentStore<ProductAuditEvents>;
+
+/// Consent records in PostgreSQL, audited in the same transaction.
+pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_audit::AuditError> {
+    Ok(
+        baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
+            .with_audit_events(audit_events(pool)?),
+    )
+}
+
+pub type IdentityErasureService =
+    baukit_erasure::ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>;
 pub type IdentityDeletionHandler = baukit_erasure::IdentityDeletionHandler<Arc<IdentityDeleter>>;
 
 /// Fails readiness while the identity provider rejects the deleter's base URL or credentials.
@@ -660,13 +692,17 @@ pub fn identity_erasure(
     };
     let provider = deleter.provider_id();
     let deleter = Arc::new(deleter);
+    let audit = audit_events(pool.clone())?;
     let store = baukit_erasure::PostgresErasureStore::new(
         pool,
         secret(
             &auth.erasure_hash_key,
             "local-erasure-hash-key-not-for-production",
         )?,
-    )?;
+    )?
+    .with_trace(baukit_erasure::ErasureTrace::from_env(&trace_process(
+        "api",
+    ))?);
     let handler = baukit_erasure::IdentityDeletionHandler::new(
         store.clone(),
         provider.into(),
@@ -680,6 +716,7 @@ pub fn identity_erasure(
             inline_timeout: std::time::Duration::from_secs(3),
             max_attempts: 12,
         },
-    )?;
+    )?
+    .with_audit_events(audit);
     Ok((service, handler))
 }{% endif %}

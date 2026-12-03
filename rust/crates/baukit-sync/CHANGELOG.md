@@ -4,6 +4,16 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
+- Add `SyncTrace::commit_write`, which commits a write transaction and logs its `WriteOne`. With `trace-validation` it holds an in-process lock across the commit and the line, and `SyncTrace::open_pull_window` takes the same lock to log `Begin`, because the counter `UPDATE` does not conflict with the guard's `FOR KEY SHARE`. Nothing waits on a row lock while holding it: at `READ COMMITTED` the pull takes its guard first and reads `hi` again under the lock without a row lock, so a pull waiting on an erasure's `FOR UPDATE` no longer stalls every traced write of the process. At `REPEATABLE READ` the guard statement takes the snapshot `hi` comes from, so it still runs under the lock. The feature now pulls in `tokio` for that lock.
+- Add `SyncTrace::erased`, which logs the new SyncPull `Erase` event: an account erasure deleted the owner's rows and raised its counter and horizon to one new revision. Call it inside the erasure transaction after locking the owner's `sync_revisions` row `FOR UPDATE`. `SyncPull.tla` gains the `Erase` action, and the model's verdicts are unchanged.
+- Add `SyncTrace::for_client`, which returns the same trace with every pull line (`Begin`, `ReadTable`, `Finish`) naming the pulling device in `args.client`. Writes and purges carry no client and belong to every device of their owner. `SyncPullTrace.project` splits a trace by owner and client, so two devices of one owner check as two runs of the model's one client instead of one client whose cursor moves backwards. `tests/pull_trace.rs` gains `pull_two_devices`. Lines without a client keep their old projection, and the existing goldens keep their verdicts.
+
+- Add `trace::SyncTrace`, which writes `models/SyncPull` trace lines from the pull, write and purge steps behind the `trace-validation` feature. It wraps `open_pull_window` and `purge_tombstones`, takes `table_read`, `page_served` and `committed_write` calls for the steps the product owns, and tags every line with the owner. The `trace-validation` feature now enables `sqlx-postgres` and an optional `baukit-trace` dependency. Without it `SyncTrace` only runs the wrapped steps. `tests/pull_trace.rs` uses the same emitter and gains a UUIDv7 run and runs at page sizes 3 and 50. `table_read` takes the query's `LIMIT` and every returned row, and logs `ReadTable` with the row count and one `ReadRow` per row; `SyncPull.tla` has a `PageSize` constant.
+
+- Breaking: `open_pull_window` takes a fourth argument, the client's `horizonRevision`, and `PullWindow` has a `horizon` field. A rebuild from cursor zero used to stop at its second page whenever that page ended below the purge horizon: the guard answered `resync_required`, the client restarted at zero, and an owner with more than one page of rows older than the horizon never finished. A page below the horizon now returns `window.pass_horizon(&page.next)`, and `open_pull_window` accepts a cursor below the horizon while the value sent back still equals the owner's horizon. A purge during the pass still forces a restart. Add `horizon::check_pass_cursor`, `horizon::page_pass_horizon` and `PASS_HORIZON_FIELD`; `fixtures/sync/pull-pass-v1.json` holds the vectors `@baukit/sync-client` shares.
+
 ## [0.36.1] - 2026-12-02
 
 ## [0.36.0] - 2026-12-01

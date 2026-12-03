@@ -42,6 +42,72 @@ snapshots:
       style: secondary
       start: 46
       end: 139
+  "impl Service { #[tracing::instrument(skip_all, err(level = \"error\"))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }\n":
+    labels:
+    - source: pub async fn run(&self) -> Result<(), E> { Ok(()) }
+      style: primary
+      start: 70
+      end: 121
+    - source: pub
+      style: secondary
+      start: 70
+      end: 73
+    - source: async
+      style: secondary
+      start: 74
+      end: 79
+    - source: "impl Service { #[tracing::instrument(skip_all, err(level = \"error\"))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }"
+      style: secondary
+      start: 0
+      end: 123
+    - source: "{ #[tracing::instrument(skip_all, err(level = \"error\"))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }"
+      style: secondary
+      start: 13
+      end: 123
+  "impl Service { #[tracing::instrument(skip_all, err(level = Level::ERROR))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }\n":
+    labels:
+    - source: pub async fn run(&self) -> Result<(), E> { Ok(()) }
+      style: primary
+      start: 75
+      end: 126
+    - source: pub
+      style: secondary
+      start: 75
+      end: 78
+    - source: async
+      style: secondary
+      start: 79
+      end: 84
+    - source: "impl Service { #[tracing::instrument(skip_all, err(level = Level::ERROR))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }"
+      style: secondary
+      start: 0
+      end: 128
+    - source: "{ #[tracing::instrument(skip_all, err(level = Level::ERROR))] pub async fn run(&self) -> Result<(), E> { Ok(()) } }"
+      style: secondary
+      start: 13
+      end: 128
+  "impl Service { #[tracing::instrument(skip_all, err)] pub async fn run(&self) -> Result<(), E> { Ok(()) } }\n":
+    labels:
+    - source: pub async fn run(&self) -> Result<(), E> { Ok(()) }
+      style: primary
+      start: 53
+      end: 104
+    - source: pub
+      style: secondary
+      start: 53
+      end: 56
+    - source: async
+      style: secondary
+      start: 57
+      end: 62
+    - source: "impl Service { #[tracing::instrument(skip_all, err)] pub async fn run(&self) -> Result<(), E> { Ok(()) } }"
+      style: secondary
+      start: 0
+      end: 106
+    - source: "{ #[tracing::instrument(skip_all, err)] pub async fn run(&self) -> Result<(), E> { Ok(()) } }"
+      style: secondary
+      start: 13
+      end: 106
   "impl Service { #[tracing::instrument(skip_all, fields(x))] pub fn run(&self) -> impl Future<Output = Result<(), E>> + Send { async { Ok(()) } } }\n":
     labels:
     - source: >-
@@ -66,6 +132,36 @@ snapshots:
       style: secondary
       start: 13
       end: 145
+  "impl<R: ItemRepository> ItemService<R> {\n    #[tracing::instrument(skip_all, err(level = \"warn\"), name = \"items.list\")]\n    pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }\n}\n":
+    labels:
+    - source: "pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }"
+      style: primary
+      start: 124
+      end: 210
+    - source: pub
+      style: secondary
+      start: 124
+      end: 127
+    - source: async
+      style: secondary
+      start: 128
+      end: 133
+    - source: |-
+        impl<R: ItemRepository> ItemService<R> {
+            #[tracing::instrument(skip_all, err(level = "warn"), name = "items.list")]
+            pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }
+        }
+      style: secondary
+      start: 0
+      end: 212
+    - source: |-
+        {
+            #[tracing::instrument(skip_all, err(level = "warn"), name = "items.list")]
+            pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }
+        }
+      style: secondary
+      start: 39
+      end: 212
   "impl<R: ItemRepository> ItemService<R> {\n    #[tracing::instrument(skip_all, err, name = \"items.list\")]\n    pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }\n}\n":
     labels:
     - source: "pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> { todo() }"

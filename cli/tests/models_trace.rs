@@ -133,6 +133,50 @@ fn merges_by_seq_then_clock_and_splits_by_job() -> Result<()> {
     Ok(())
 }
 
+fn sync_line(seq: u64, event: &str, owner: &str, client: Option<&str>) -> String {
+    let client = client.map_or_else(String::new, |client| format!(",\"client\":\"{client}\""));
+    format!(
+        "{{\"v\":1,\"model\":\"SyncPull\",\"seq\":{seq},\"clock\":{seq},\"node\":\"api\",\"event\":\"{event}\",\"args\":{{\"owner\":\"{owner}\"{client}}},\"state\":{{}}}}"
+    )
+}
+
+#[test]
+fn a_view_key_gives_each_client_the_owners_shared_lines() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let traces = root.path().join("traces");
+    write_lines(
+        &traces.join("SyncPull/api-0.ndjson"),
+        &[
+            sync_line(1, "WriteOne", "o1", None),
+            sync_line(2, "Begin", "o1", Some("phone")),
+            sync_line(3, "Begin", "o1", Some("laptop")),
+            sync_line(4, "WriteOne", "o1", None),
+            sync_line(5, "Finish", "o1", Some("phone")),
+            sync_line(6, "WriteOne", "o2", None),
+        ],
+    )?;
+    let models = models(root.path())?;
+    fs::create_dir_all(models.join("SyncPull"))?;
+    fs::write(
+        models.join("SyncPull/SyncPullTrace.project"),
+        "owner client\n",
+    )?;
+    let out = root.path().join("split");
+    let (code, stdout, stderr) = collect(&traces, &models, &out)?;
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(
+        events(&out.join("SyncPull/o1.phone.ndjson"))?,
+        ["1:1:WriteOne", "2:2:Begin", "4:4:WriteOne", "5:5:Finish"]
+    );
+    assert_eq!(
+        events(&out.join("SyncPull/o1.laptop.ndjson"))?,
+        ["1:1:WriteOne", "3:3:Begin", "4:4:WriteOne"]
+    );
+    assert_eq!(events(&out.join("SyncPull/o2.ndjson"))?, ["6:6:WriteOne"]);
+    assert!(!out.join("SyncPull/o1.ndjson").exists());
+    Ok(())
+}
+
 #[test]
 fn a_model_without_a_project_file_stays_one_part_and_old_output_is_removed() -> Result<()> {
     let root = tempfile::tempdir()?;

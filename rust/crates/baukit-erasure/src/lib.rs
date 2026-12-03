@@ -10,6 +10,7 @@ pub mod kernel;
 mod keycloak;
 mod metrics;
 mod store;
+mod trace;
 mod worker;
 mod write_fence;
 
@@ -24,6 +25,7 @@ pub use store::{
     DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureService,
     ErasureState, IdentityRetention, PostgresErasureStore, ProductErasure, reject_fenced_subject,
 };
+pub use trace::{ErasureTrace, observe_deletion_status};
 pub use worker::IdentityDeletionHandler;
 pub use write_fence::{WriteFence, begin_fenced_write, with_write_fence};
 
@@ -139,6 +141,7 @@ pub mod internals {
     #[cfg(any(feature = "api-providers", feature = "keycloak"))]
     pub use crate::egress::{MissingUserDialect, body_says_missing, user_url};
     pub use crate::store::REJECTED_SESSION_SQL;
+    pub use crate::trace::observe_deletion_status_with;
     pub use crate::worker::parse_payload;
 }
 

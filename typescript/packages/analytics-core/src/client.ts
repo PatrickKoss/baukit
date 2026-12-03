@@ -11,6 +11,13 @@ import {
   validateContext,
   type NodeStyleTimeout,
 } from './runtime.js';
+import {
+  browserGlobalPrivacyControl,
+  captureAllowed,
+  DEFAULT_CONSENT_POLICY,
+  parseConsentPolicy,
+  type ConsentPolicy,
+} from './privacy-signals.js';
 import { scrubProperties, type ScrubberOptions } from './scrubber.js';
 import {
   analyticsStorageKeys,
@@ -54,6 +61,8 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   readonly #now: () => Date;
   readonly #onWarning: (message: string) => void;
   readonly #onTransportFailure: ((failure: TransportFailure<E>) => void) | undefined;
+  readonly #consentPolicy: ConsentPolicy;
+  readonly #globalPrivacyControl: () => boolean;
   readonly #queue: AnalyticsEnvelope<E>[] = [];
   readonly #warnedEventNames = new Set<string>();
   #consent: ConsentState;
@@ -87,6 +96,8 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     this.#now = options.now ?? (() => new Date());
     this.#onWarning = options.onWarning ?? defaultWarning;
     this.#onTransportFailure = options.onTransportFailure;
+    this.#consentPolicy = parseConsentPolicy(options.consentPolicy ?? DEFAULT_CONSENT_POLICY);
+    this.#globalPrivacyControl = globalPrivacyControlSource(options.globalPrivacyControl);
 
     this.#consent = storedConsentState(this.#readStorage(this.#storageKeys.consent));
     this.#anonymousId =
@@ -98,6 +109,11 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
 
   public get consent(): ConsentState {
     return this.#consent;
+  }
+
+  /** Whether capture runs now: consent or an exemption, and no Global Privacy Control opt-out. */
+  public get captureAllowed(): boolean {
+    return this.#hasConsent();
   }
 
   public get anonymousId(): string {
@@ -113,7 +129,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   }
 
   public capture(event: E): void {
-    if (this.#consent !== 'granted') {
+    if (!this.#hasConsent()) {
       return;
     }
 
@@ -147,7 +163,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   }
 
   public identify(userId: string, traits?: SafeTraits): void {
-    if (this.#consent !== 'granted') {
+    if (!this.#hasConsent()) {
       return;
     }
     if (!isUuid(userId)) {
@@ -174,7 +190,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   }
 
   public alias(anonymousId: string, userId: string): void {
-    if (this.#consent !== 'granted') {
+    if (!this.#hasConsent()) {
       return;
     }
     if (!isUuid(anonymousId) || anonymousId !== this.#anonymousId) {
@@ -206,7 +222,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     const previousUserId = this.#userId;
     const nextAnonymousId = this.#generateAnonymousId(previousAnonymousId);
 
-    if (this.#consent === 'granted') {
+    if (this.#hasConsent()) {
       const envelope: ResetEnvelope = {
         type: 'reset',
         captured_at: this.#timestamp(),
@@ -247,7 +263,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
       if (this.#activeFlush === operation) {
         this.#activeFlush = undefined;
       }
-      if (this.#queue.length > 0 && this.#consent === 'granted') {
+      if (this.#queue.length > 0 && this.#hasConsent()) {
         this.#armFlushTimer();
       }
     });
@@ -268,7 +284,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   }
 
   #enqueue(envelope: AnalyticsEnvelope<E>): void {
-    if (this.#consent !== 'granted') {
+    if (!this.#hasConsent()) {
       return;
     }
     if (this.#queue.length === this.#maxQueueSize) {
@@ -377,7 +393,11 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   }
 
   #hasConsent(): boolean {
-    return this.#consent === 'granted';
+    return captureAllowed(
+      this.#consent === 'granted',
+      this.#consentPolicy,
+      this.#globalPrivacyControl(),
+    );
   }
 
   async #retryDelay(attempt: number): Promise<void> {
@@ -463,4 +483,14 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
       // Warnings are advisory and never alter analytics behavior.
     }
   }
+}
+
+function globalPrivacyControlSource(option: boolean | (() => boolean) | undefined): () => boolean {
+  if (option === undefined) {
+    return browserGlobalPrivacyControl;
+  }
+  if (typeof option === 'function') {
+    return option;
+  }
+  return () => option;
 }

@@ -67,6 +67,7 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
         runner.clone(),
         service_info.telemetry_identity().clone(),
         telemetry.prometheus_handle().clone(),
+        telemetry.exemplars().clone(),
         TrafficGate::new(),
     )?;
     baukit_test::assert_ops_router_conformance(&ops, &readiness).await;
@@ -122,7 +123,10 @@ async fn retention_job_purges_expired_browser_sessions() -> Result<(), Box<dyn E
     insert_browser_session(&pool, "expired", now - three_days).await?;
     insert_browser_session(&pool, "active", now + three_days).await?;
 
-    let handler = Arc::new(RetentionJobHandler::new(pool.clone())?);
+    let handler = Arc::new(RetentionJobHandler::new(
+        pool.clone(),
+        PostgresJobStore::new(pool.clone()),
+    )?);
     let job_id = handler.enqueue_initial(now).await?.job.id;
     let runner = WorkerRunner::new(
         Arc::new(PostgresJobStore::new(pool.clone())),
@@ -197,7 +201,7 @@ async fn pending_erasure(
             "worker-erasure-subject",
             None,
             "worker-erasure-key-001",
-            &PostgresProfileErasure,
+            &PostgresProfileErasure::default(),
         )
         .await?;
     assert_eq!(operation.status, ErasureState::Pending);

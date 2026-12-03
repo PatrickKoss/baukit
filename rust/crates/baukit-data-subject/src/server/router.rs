@@ -21,12 +21,12 @@ use crate::{
     DataSubjectRequest, OperationKind, codes, normalize_request, validate_idempotency_key,
 };
 
-struct RouterState<P, D, X> {
-    store: PostgresDataSubjectStore<D, X>,
+struct RouterState<P, D, X, A> {
+    store: PostgresDataSubjectStore<D, X, A>,
     product: Arc<P>,
 }
 
-impl<P, D, X> Clone for RouterState<P, D, X> {
+impl<P, D, X, A> Clone for RouterState<P, D, X, A> {
     fn clone(&self) -> Self {
         Self {
             store: self.store.clone(),
@@ -37,54 +37,61 @@ impl<P, D, X> Clone for RouterState<P, D, X> {
 
 /// Enabled operation POST, status and part routes. Mount behind the product's authentication middleware.
 /// Missing principals are still rejected with the standard 401 envelope.
-pub fn authenticated_routes<P, D, X>(
-    store: PostgresDataSubjectStore<D, X>,
+pub fn authenticated_routes<P, D, X, A>(
+    store: PostgresDataSubjectStore<D, X, A>,
     product: Arc<P>,
 ) -> Router
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     let mut router = Router::new()
         .route(
             "/api/v1/data-subject/erasures",
-            post(start_erasure::<P, D, X>),
+            post(start_erasure::<P, D, X, A>),
         )
         .route(
             "/api/v1/data-subject/erasures/{operationId}",
-            get(erasure_status::<P, D, X>),
+            get(erasure_status::<P, D, X, A>),
         );
     if store.config.export_product.is_some() {
         router = router
             .route(
                 "/api/v1/data-subject/exports",
-                post(start_export::<P, D, X>),
+                post(start_export::<P, D, X, A>),
             )
             .route(
                 "/api/v1/data-subject/exports/{operationId}",
-                get(export_status::<P, D, X>),
+                get(export_status::<P, D, X, A>),
             )
             .route(
                 "/api/v1/data-subject/exports/{operationId}/parts/{partNumber}",
-                get(export_part::<P, D, X>),
+                get(export_part::<P, D, X, A>),
             );
     }
     router.with_state(RouterState { store, product })
 }
 
 /// Unauthenticated discovery with `Cache-Control: public, max-age=300`.
-pub fn discovery_routes<D, X>(store: PostgresDataSubjectStore<D, X>) -> Router
+pub fn discovery_routes<D, X, A>(store: PostgresDataSubjectStore<D, X, A>) -> Router
 where
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: Send + Sync + 'static,
 {
     Router::new()
-        .route("/.well-known/baukit/data-subject", get(discovery::<D, X>))
+        .route(
+            "/.well-known/baukit/data-subject",
+            get(discovery::<D, X, A>),
+        )
         .with_state(store)
 }
 
-async fn discovery<D, X>(State(store): State<PostgresDataSubjectStore<D, X>>) -> impl IntoResponse {
+async fn discovery<D, X, A>(
+    State(store): State<PostgresDataSubjectStore<D, X, A>>,
+) -> impl IntoResponse {
     (
         [(CACHE_CONTROL, "public, max-age=300")],
         Json(store.discovery()),
@@ -103,8 +110,8 @@ fn is_client_credentials_subject(subject: &str, client: &str) -> bool {
             .is_some_and(|prefix| prefix == client)
 }
 
-fn authorize<D, X>(
-    store: &PostgresDataSubjectStore<D, X>,
+fn authorize<D, X, A>(
+    store: &PostgresDataSubjectStore<D, X, A>,
     principal: Option<Extension<Principal>>,
     kind: OperationKind,
 ) -> Result<String, ApiError> {
@@ -135,8 +142,8 @@ fn authorize<D, X>(
     Ok(client.to_owned())
 }
 
-async fn start_erasure<P, D, X>(
-    State(state): State<RouterState<P, D, X>>,
+async fn start_erasure<P, D, X, A>(
+    State(state): State<RouterState<P, D, X, A>>,
     principal: Option<Extension<Principal>>,
     headers: HeaderMap,
     body: Result<Json<DataSubjectRequest>, JsonRejection>,
@@ -144,13 +151,14 @@ async fn start_erasure<P, D, X>(
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     start_operation(state, principal, headers, body, OperationKind::Erasure).await
 }
 
-async fn start_export<P, D, X>(
-    State(state): State<RouterState<P, D, X>>,
+async fn start_export<P, D, X, A>(
+    State(state): State<RouterState<P, D, X, A>>,
     principal: Option<Extension<Principal>>,
     headers: HeaderMap,
     body: Result<Json<DataSubjectRequest>, JsonRejection>,
@@ -158,13 +166,14 @@ async fn start_export<P, D, X>(
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     start_operation(state, principal, headers, body, OperationKind::Export).await
 }
 
-async fn start_operation<P, D, X>(
-    state: RouterState<P, D, X>,
+async fn start_operation<P, D, X, A>(
+    state: RouterState<P, D, X, A>,
     principal: Option<Extension<Principal>>,
     headers: HeaderMap,
     body: Result<Json<DataSubjectRequest>, JsonRejection>,
@@ -173,6 +182,7 @@ async fn start_operation<P, D, X>(
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     let client = authorize(&state.store, principal, kind)?;
@@ -226,34 +236,36 @@ where
     Ok((status, Json(operation)).into_response())
 }
 
-async fn erasure_status<P, D, X>(
-    State(state): State<RouterState<P, D, X>>,
+async fn erasure_status<P, D, X, A>(
+    State(state): State<RouterState<P, D, X, A>>,
     principal: Option<Extension<Principal>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError>
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     operation_status(state, principal, id, OperationKind::Erasure).await
 }
 
-async fn export_status<P, D, X>(
-    State(state): State<RouterState<P, D, X>>,
+async fn export_status<P, D, X, A>(
+    State(state): State<RouterState<P, D, X, A>>,
     principal: Option<Extension<Principal>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError>
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     operation_status(state, principal, id, OperationKind::Export).await
 }
 
-async fn operation_status<P, D, X>(
-    state: RouterState<P, D, X>,
+async fn operation_status<P, D, X, A>(
+    state: RouterState<P, D, X, A>,
     principal: Option<Extension<Principal>>,
     id: String,
     kind: OperationKind,
@@ -261,6 +273,7 @@ async fn operation_status<P, D, X>(
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     let client = authorize(&state.store, principal, kind)?;
@@ -274,14 +287,15 @@ where
     Ok(Json(operation).into_response())
 }
 
-async fn export_part<P, D, X>(
-    State(state): State<RouterState<P, D, X>>,
+async fn export_part<P, D, X, A>(
+    State(state): State<RouterState<P, D, X, A>>,
     principal: Option<Extension<Principal>>,
     Path((id, number)): Path<(String, String)>,
 ) -> Result<Response, ApiError>
 where
     P: DataSubjectProduct,
     D: Send + Sync + 'static,
+    A: Send + Sync + 'static,
     X: DataSubjectExportProduct,
 {
     let client = authorize(&state.store, principal, OperationKind::Export)?;

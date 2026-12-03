@@ -118,7 +118,7 @@ pub struct IngestResult {
 pub enum NoSuiteApplier {}
 
 impl SuiteEventApplier for NoSuiteApplier {
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn apply(
         &self,
         _: &mut sqlx::PgConnection,
@@ -200,7 +200,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
     /// malformed or rejected envelope, `LinkRevoked` for a revoked link, `Unavailable` without an
     /// applier, `Store(InvalidData)` when the applier grants a reward for a replay, and `Store` when
     /// persistence or the applier fails.
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn ingest(
         &self,
         id: Uuid,
@@ -360,7 +360,7 @@ impl<P: SuitePorts, A: SuiteEventApplier> SuiteIngestService<P, A> {
     /// `PayloadInvalid` unless the body is `{}` with a UUID delivery id and no replay flag,
     /// `SignatureInvalid`, `RateLimited` or `RateLimiter` when authentication fails, and `Store` when
     /// loading, locking or revoking the link fails. An already revoked link returns `Ok`.
-    #[tracing::instrument(skip_all, err)]
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn revoke_from_peer(
         &self,
         id: Uuid,

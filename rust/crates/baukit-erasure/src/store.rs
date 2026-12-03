@@ -1,11 +1,13 @@
 use crate::kernel::{ReplayDecision, replay_decision};
-use crate::metrics::{Outcome, Step, record, record_result};
+use crate::metrics::{Step, record_result};
+use crate::trace::{ErasureTrace, Event};
 use crate::{IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError};
 use aws_lc_rs::hmac;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use baukit_audit::{AuditAction, AuditError, NoAuditEvents, TransactionalAuditEvents};
 use baukit_config::Secret;
 use baukit_http::{ApiError, IdempotencyKeyRule};
 use baukit_jobs::{NewJob, PostgresJobStore};
@@ -104,6 +106,9 @@ pub enum ErasureError {
     /// Invalid stored response.
     #[error("invalid erasure receipt")]
     Receipt(#[from] serde_json::Error),
+    /// Recording the audit entry failed; the erasure rolled back.
+    #[error("erasure audit entry failed")]
+    Audit(#[from] AuditError),
 }
 impl ErasureError {
     fn class(&self) -> &'static str {
@@ -116,6 +121,7 @@ impl ErasureError {
             Self::Database(_) => "database",
             Self::Jobs(_) => "job_store",
             Self::Receipt(_) => "receipt",
+            Self::Audit(_) => "audit",
         }
     }
 }
@@ -194,6 +200,7 @@ pub struct PostgresErasureStore {
     hash_key: Arc<Secret<String>>,
     /// Keys from before a rotation, read until every row moved to `hash_key`.
     retired_keys: Arc<[Secret<String>]>,
+    trace: ErasureTrace,
 }
 impl PostgresErasureStore {
     /// Requires at least 32 bytes of secret key material.
@@ -229,7 +236,18 @@ impl PostgresErasureStore {
             pool,
             hash_key: Arc::new(hash_key),
             retired_keys: Arc::from(retired),
+            trace: ErasureTrace::disabled(),
         })
+    }
+    /// Emits ErasureSaga trace events for every erase, identity deletion and guarded write
+    /// that goes through this store. Without the `trace-validation` feature it changes nothing.
+    #[must_use]
+    pub fn with_trace(mut self, trace: ErasureTrace) -> Self {
+        self.trace = trace;
+        self
+    }
+    pub(crate) const fn trace(&self) -> &ErasureTrace {
+        &self.trace
     }
     /// Underlying product pool for worker composition.
     pub fn pool(&self) -> &PgPool {
@@ -314,6 +332,29 @@ impl PostgresErasureStore {
     /// [`ErasureError::ProfileErased`] when the session is fenced, and
     /// [`ErasureError::Database`] when locking or the fence query fails.
     pub async fn guard_subject(
+        &self,
+        transaction: &mut Transaction<'_, Postgres>,
+        subject: &str,
+        authenticated_at: Option<Timestamp>,
+    ) -> Result<(), ErasureError> {
+        let tracer = self.trace.tracer();
+        tracer.prepare(&self.pool).await?;
+        match self.guard(transaction, subject, authenticated_at).await {
+            Ok(()) => {
+                tracer
+                    .emit(transaction, subject, Event::request_guarded())
+                    .await
+            }
+            Err(ErasureError::ProfileErased) => {
+                tracer
+                    .emit_on(&self.pool, subject, Event::request_rejected())
+                    .await?;
+                Err(ErasureError::ProfileErased)
+            }
+            Err(error) => Err(error),
+        }
+    }
+    async fn guard(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
         subject: &str,
@@ -491,10 +532,29 @@ pub enum IdentityRetention<D> {
     Retain,
 }
 /// Coordinates product erasure and the chosen identity retention mode.
+///
+/// `A` records a `subject_erased` audit entry in the erasure transaction; see
+/// [`Self::with_audit_events`].
 #[derive(Clone)]
-pub struct ErasureService<D> {
+pub struct ErasureService<D, A = NoAuditEvents> {
     store: PostgresErasureStore,
     identity_retention: IdentityRetention<D>,
+    audit: A,
+}
+impl<D, A> ErasureService<D, A> {
+    /// Records every erasure through `audit`, in the same transaction as the erasure.
+    #[must_use]
+    pub fn with_audit_events<B: TransactionalAuditEvents>(self, audit: B) -> ErasureService<D, B> {
+        ErasureService {
+            store: self.store,
+            identity_retention: self.identity_retention,
+            audit,
+        }
+    }
+    /// The audit sink erasures record through.
+    pub const fn audit_events(&self) -> &A {
+        &self.audit
+    }
 }
 impl<D: IdentityAccountDeleter> ErasureService<D> {
     /// Builds a service with an explicit identity retention mode.
@@ -521,8 +581,11 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
         Ok(Self {
             store,
             identity_retention,
+            audit: NoAuditEvents,
         })
     }
+}
+impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A> {
     /// Receipt and fence store for status handlers and subject resolution.
     pub fn store(&self) -> &PostgresErasureStore {
         &self.store
@@ -585,6 +648,8 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
             .execute(&mut **transaction).await?;
         sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, now()) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = now()")
             .bind(subject_hash).execute(&mut **transaction).await?;
+        self.record_erased(transaction, subject, outcome.operation_id, false)
+            .await?;
         if let IdentityRetention::Delete {
             provider_id,
             max_attempts,
@@ -658,6 +723,9 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
             let key_hashes = self.store.hashes(KEY_DOMAIN, key);
             let key_hash = self.store.hash(KEY_DOMAIN, key);
             let subject_hash = self.store.subject_hash(subject);
+            let trace = self.saga_trace();
+            let tracer = trace.tracer();
+            tracer.prepare(&self.store.pool).await?;
             let mut transaction = self.store.pool.begin().await?;
             lock_all(&mut transaction, &key_hashes).await?;
             let previous: Option<(Vec<u8>, Value)> = sqlx::query_as(
@@ -670,9 +738,15 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
                 return Ok(outcome);
             }
             self.store
-                .guard_subject(&mut transaction, subject, authenticated_at)
+                .guard(&mut transaction, subject, authenticated_at)
+                .await?;
+            tracer
+                .emit(&mut transaction, subject, Event::erase_lock())
                 .await?;
             product.erase(&mut transaction, subject).await?;
+            tracer
+                .emit(&mut transaction, subject, Event::erase_product())
+                .await?;
             let outcome = ErasureOutcome {
                 status: ErasureState::Pending,
                 operation_id: Uuid::now_v7(),
@@ -685,6 +759,8 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
             .bind(subject_hash)
             .execute(&mut *transaction)
             .await?;
+            self.record_erased(&mut transaction, subject, outcome.operation_id, true)
+                .await?;
             let IdentityRetention::Delete {
                 deleter,
                 provider_id,
@@ -709,109 +785,39 @@ impl<D: IdentityAccountDeleter> ErasureService<D> {
                 )
                 .await?
                 .job;
+            tracer
+                .emit(&mut transaction, subject, Event::erase_commit())
+                .await?;
             transaction.commit().await?;
-            match self
-                .inline(subject, job.id, outcome.clone(), deleter, *inline_timeout)
-                .await
-            {
-                Ok(outcome) => Ok(outcome),
-                // Acceptance is already durable. The worker also reconciles a provider
-                // success whose receipt update failed.
-                Err(error) => {
-                    tracing::warn!(
-                        operation_id = %outcome.operation_id,
-                        error_class = error.class(),
-                        "inline erasure reconciliation failed",
-                    );
-                    Ok(outcome)
-                }
-            }
+            Ok(self
+                .attempt_inline(subject, job.id, outcome, deleter, *inline_timeout)
+                .await)
         };
         async move { record_result(Step::ProductErase, erased.await) }.instrument(span)
     }
-    async fn inline(
-        &self,
-        subject: &str,
-        job_id: Uuid,
-        outcome: ErasureOutcome,
-        deleter: &D,
-        inline_timeout: Duration,
-    ) -> Result<ErasureOutcome, ErasureError> {
-        let error_class =
-            match tokio::time::timeout(inline_timeout, deleter.delete_account(subject)).await {
-                Ok(Ok(())) => None,
-                Ok(Err(IdentityDeletionError::Retryable)) => Some("retryable"),
-                Ok(Err(IdentityDeletionError::Permanent)) => Some("permanent"),
-                Ok(Err(IdentityDeletionError::Unavailable { .. })) => Some("unavailable"),
-                Err(_) => Some("timeout"),
-            };
-        if let Some(error_class) = error_class {
-            record(Step::IdentityInline, Outcome::Retry);
-            tracing::warn!(
-                operation_id = %outcome.operation_id,
-                error_class,
-                "inline identity deletion failed",
-            );
-            self.release_reservation(job_id, outcome.operation_id).await;
-            return Ok(outcome);
-        }
-        record(Step::IdentityInline, Outcome::Success);
-        match self.complete_reserved(subject, job_id, &outcome).await {
-            Ok(completed) => Ok(completed),
-            Err(error) => {
-                self.release_reservation(job_id, outcome.operation_id).await;
-                Err(error)
-            }
+    /// The model covers delete mode only, so retain mode emits nothing.
+    fn saga_trace(&self) -> ErasureTrace {
+        match self.identity_retention {
+            IdentityRetention::Delete { .. } => self.store.trace.clone(),
+            IdentityRetention::Retain => ErasureTrace::disabled(),
         }
     }
-    /// Completes the operation only while no worker has claimed its job.
-    async fn complete_reserved(
+    async fn record_erased(
         &self,
+        connection: &mut PgConnection,
         subject: &str,
-        job_id: Uuid,
-        outcome: &ErasureOutcome,
-    ) -> Result<ErasureOutcome, ErasureError> {
-        let mut transaction = self.store.pool.begin().await?;
-        let status: Option<String> =
-            sqlx::query_scalar("SELECT status FROM job_outbox WHERE id = $1 FOR UPDATE")
-                .bind(job_id)
-                .fetch_optional(&mut *transaction)
-                .await?;
-        if status.as_deref() != Some("pending") {
-            transaction.rollback().await?;
-            return Ok(self
-                .store
-                .status(subject, outcome.operation_id)
-                .await?
-                .unwrap_or_else(|| outcome.clone()));
-        }
-        let completed = self
-            .store
-            .complete(&mut transaction, outcome.operation_id)
-            .await?;
-        sqlx::query("DELETE FROM job_outbox WHERE id = $1")
-            .bind(job_id)
-            .execute(&mut *transaction)
-            .await?;
-        transaction.commit().await?;
-        Ok(completed)
-    }
-    /// Makes a reserved job claimable now, so a worker retries without waiting out the reservation.
-    ///
-    /// A failure only delays the worker until the reservation ends, so it is logged, not returned.
-    async fn release_reservation(&self, job_id: Uuid, operation_id: Uuid) {
-        let released = sqlx::query(
-            "UPDATE job_outbox SET run_after = LEAST(run_after, now()) WHERE id = $1 AND status = 'pending'",
-        )
-        .bind(job_id)
-        .execute(&self.store.pool)
-        .await;
-        if released.is_err() {
-            tracing::warn!(
-                %operation_id,
-                "inline identity job release failed; a worker claims it after the reservation"
-            );
-        }
+        operation_id: Uuid,
+        by_subject: bool,
+    ) -> Result<(), ErasureError> {
+        let action = AuditAction::SubjectErased {
+            account: subject,
+            request_id: operation_id,
+            by_subject,
+        };
+        Ok(self
+            .audit
+            .record_in(connection, action, Timestamp::now())
+            .await?)
     }
 }
 
@@ -860,76 +866,8 @@ fn replay_outcome(
     }
 }
 
+#[path = "store_inline.rs"]
+mod inline;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn receipts_match_shared_wire_vectors() {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct ReceiptVector {
-            name: String,
-            http_status: u16,
-            receipt: Value,
-        }
-        #[derive(Deserialize)]
-        struct Vectors {
-            cases: Vec<ReceiptVector>,
-        }
-        let vectors: Vectors = serde_json::from_str(include_str!(
-            "../../../../fixtures/erasure/receipts-v1.json"
-        ))
-        .expect("shared erasure receipts");
-        for vector in vectors.cases {
-            let receipt: ErasureOutcome =
-                serde_json::from_value(vector.receipt.clone()).expect("receipt");
-            assert_eq!(
-                receipt.status_code().as_u16(),
-                vector.http_status,
-                "{}",
-                vector.name
-            );
-            assert_eq!(
-                serde_json::to_value(receipt).expect("receipt"),
-                vector.receipt,
-                "{}",
-                vector.name
-            );
-        }
-    }
-    #[test]
-    fn shared_wire_receipts_require_operation_ids() {
-        let vectors: Value = serde_json::from_str(include_str!(
-            "../../../../fixtures/erasure/receipts-v1.json"
-        ))
-        .expect("shared receipts");
-        for vector in vectors["cases"].as_array().expect("receipt cases") {
-            let mut receipt = vector["receipt"].clone();
-            receipt
-                .as_object_mut()
-                .expect("receipt object")
-                .remove("operationId");
-            assert!(serde_json::from_value::<ErasureOutcome>(receipt.clone()).is_err());
-            receipt["operationId"] = Value::Null;
-            assert!(serde_json::from_value::<ErasureOutcome>(receipt).is_err());
-        }
-    }
-
-    #[test]
-    fn outcomes_use_contract_status_codes_and_camel_case() {
-        let mut outcome = ErasureOutcome {
-            status: ErasureState::Pending,
-            operation_id: Uuid::nil(),
-            completed_at: None,
-        };
-        assert_eq!(outcome.status_code(), StatusCode::ACCEPTED);
-        assert_eq!(
-            serde_json::to_value(&outcome).expect("serialize"),
-            serde_json::json!({"status":"pending", "operationId":Uuid::nil()})
-        );
-        outcome.status = ErasureState::Completed;
-        outcome.completed_at = Some(Timestamp::now());
-        assert_eq!(outcome.status_code(), StatusCode::OK);
-        assert!(serde_json::to_value(outcome).expect("serialize")["completedAt"].is_string());
-    }
-}
+#[path = "store_tests.rs"]
+mod tests;

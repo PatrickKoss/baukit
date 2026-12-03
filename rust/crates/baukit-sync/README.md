@@ -15,11 +15,12 @@ should. The clock orders timestamps. It does not choose which record wins.
 |---|---|---|
 | none | `hlc`, the `horizon` cursor rule and wire constants, and the reference SQL constants | `serde`, `thiserror` |
 | `sqlx-postgres` | `next_revision`, `ensure_owner`, `current_revision`, `current_revision_for_update`, and the `purge` module | SQLx 0.9 with PostgreSQL, `jiff`, `jiff-sqlx`, `uuid` |
+| `trace-validation` | `trace::SyncTrace` writes `models/SyncPull` trace lines to `BAUKIT_TRACE_DIR` (see `models/SyncPull/README.md`). Without it `SyncTrace` only runs the steps it wraps | `sqlx-postgres`, `baukit-trace` |
 
 A backend that allocates revisions or purges tombstones enables the feature:
 
 ```toml
-baukit-sync = { version = "0.36", features = ["sqlx-postgres"] }
+baukit-sync = { version = "0.37", features = ["sqlx-postgres"] }
 ```
 
 A crate that only needs the clock uses the plain dependency and pulls in no database driver.
@@ -162,6 +163,14 @@ it: that client would never learn about the deletion. The fix in
 is a per-owner purge horizon, the greatest revision of any tombstone purged for that owner. A pull
 cursor above zero and below the horizon gets `resync_required`, and the client rebuilds from zero.
 
+The rebuild is a resync pass, and most of its pages end below the horizon. A pull page whose next
+cursor is still below the horizon returns `horizonRevision` (`PASS_HORIZON_FIELD`), and the client
+sends that value back with the cursor. `open_pull_window` accepts a cursor below the horizon while the
+owner's horizon still equals the value sent. A purge that raised the horizon during the pass answers
+`resync_required` again, because it may have removed a tombstone the pass had not reached yet.
+Without the field, an owner with more than one page of rows below the horizon could never finish a
+rebuild.
+
 Copy [`migrations/0002_baukit_sync_purge_horizons.sql`](migrations/0002_baukit_sync_purge_horizons.sql)
 after the revision migration. It creates `sync_purge_horizons (owner_id, horizon_revision,
 updated_at)`. The table name is fixed, like `sync_revisions`. Its foreign key to `sync_revisions`
@@ -278,7 +287,8 @@ filters `revision <= hi` and pages with a `(revision, id)` cursor. Both matter:
 
 `merge_pull_page` handles the last case. It ends the page at the lowest last row among tables that
 filled their limit, drops rows above it, and sets `more`. Once no table fills its limit it returns
-`window.drained_cursor()`. `guard_pull_cursor` still
+`window.drained_cursor()`. Return `window.pass_horizon(&page.next)` as `horizonRevision` next to
+the cursor, and read it back from the next request. `guard_pull_cursor` still
 works but returns no window; new code should not use it. `PullCursor::after_revision(n)` converts a
 stored revision-only cursor.
 
@@ -302,9 +312,10 @@ async fn pull_page(
     pool: &sqlx::PgPool,
     owner_id: uuid::Uuid,
     after: PullCursor,
-) -> Result<MergedPullPage<Row>, ApiError> {
+    pass_horizon: Option<i64>,
+) -> Result<(MergedPullPage<Row>, Option<i64>), ApiError> {
     let mut transaction = pool.begin().await.map_err(ApiError::internal)?;
-    let window = open_pull_window(&mut transaction, owner_id, after)
+    let window = open_pull_window(&mut transaction, owner_id, after, pass_horizon)
         .await
         .map_err(pull_guard_error)?;
     let mut tables = Vec::new();
@@ -325,9 +336,11 @@ async fn pull_page(
         tables.push(rows);
     }
     transaction.commit().await.map_err(ApiError::internal)?;
-    Ok(merge_pull_page(&window, tables, PAGE_SIZE, |&(revision, id)| {
+    let page = merge_pull_page(&window, tables, PAGE_SIZE, |&(revision, id)| {
         PullCursor::after_row(revision, id)
-    }))
+    });
+    let horizon_revision = window.pass_horizon(&page.next);
+    Ok((page, horizon_revision))
 }
 
 fn pull_guard_error(error: PullGuardError) -> ApiError {
@@ -346,8 +359,9 @@ fn pull_guard_error(error: PullGuardError) -> ApiError {
 ```
 
 `RESYNC_REQUIRED_STATUS` is 409, the same status as `StatusCode::CONFLICT`.
-`check_pull_cursor(cursor, horizon)` is the same rule without a database, for products that load
-the horizon another way. Cursor zero is always accepted. A cursor equal to the horizon is valid,
+`check_pass_cursor(cursor, horizon, pass_horizon)` is the same rule without a database, for
+products that load the horizon another way, and `check_pull_cursor(cursor, horizon)` is that rule
+outside a pass. Cursor zero is always accepted. A cursor equal to the horizon is valid,
 because that client has already seen the purged tombstone's revision.
 
 The response carries only the code and the horizon. Owner IDs, table names, and deleted row data

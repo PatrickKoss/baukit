@@ -348,6 +348,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
                 users: users.clone(),
                 auth: AuthState::from_shared(verifier),
                 erasure: fixture.erasure.clone(),
+                consent: ports::test_consent()?,
             },
             &baukit_config::HttpConfig::default(),
             baukit_config::Environment::Local,

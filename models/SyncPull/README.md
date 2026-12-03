@@ -10,6 +10,7 @@ A paged sync pull for one owner against concurrent writers and tombstone purge. 
 | `WriteSameRev` | one revision stamped on every row of a push (`baukit-sync/src/lib.rs` example, F-06) |
 | `WriteCross` | one transaction writing two tables with two revisions (F-07) |
 | `Purge` | `purge_tombstones` and `raise_horizons` (`baukit-sync/src/purge.rs`); it locks `sync_revisions` `FOR UPDATE`, so it waits for an open pull |
+| `Erase` | the product's account erasure (`PostgresProfileErasure` in the template); it locks the owner's `sync_revisions` row `FOR UPDATE`, deletes the rows and raises counter and horizon to one new revision |
 | `Begin` | `guard_pull_cursor` (`FOR KEY SHARE` plus `check_pull_cursor` in `horizon.rs`); resync on a cursor below the horizon |
 | `ReadTable` | one `SELECT ... WHERE revision > $cursor ORDER BY revision LIMIT n` per table (`baukit-sync/README.md` pull example) |
 | `Finish` | commit, then the client stores the largest revision it saw |
@@ -32,11 +33,16 @@ across tables (a merged page), or jumps to `(hi, max id)` when nothing is left.
 
 | Config | Expect | Constants |
 |---|---|---|
-| `SyncPull.cfg` | pass | fixed, RC, paged, same-revision writes on |
+| `SyncPull.cfg` | pass, with `ResyncCompletes` | fixed, RC, paged, same-revision writes on, `PassHorizon` on |
+| `SyncPull_page2_fixed.cfg` | pass, with `ResyncCompletes` | as `SyncPull.cfg` with `PageSize = 2`, rows 1 to 4, table by parity |
+| `SyncPull_resync_current.cfg` | violation (`ResyncCompletes`) | as `SyncPull.cfg` with `PassHorizon` off |
 | `SyncPull_current.cfg` | violation (F-06) | current, RC, paged, same-revision writes on |
 | `SyncPull_crossTable_current.cfg` | violation (F-07) | current, RC, unpaged, same-revision writes off |
 
-Rows 1 to 3 (row 3 in table 2), revisions up to 3.
+Rows 1 to 3 (row 3 in table 2), revisions up to 3, page size 1, unless the table says otherwise.
+
+Every config sets `Tables = {1, 2}`. The trace spec sets `Tables` to the table ids its trace names in a
+write or a read, so a product with one syncable table pulls one table a page.
 
 ## Counterexamples on today's code
 
@@ -57,3 +63,115 @@ skips the rest of table 1. The fixed design's merged page avoids it.
 
 P-11 (sync state machine on Postgres) runs the same actions against the real tables at RC and RR and checks
 that the replica equals the reference after a full pull.
+
+## Trace validation
+
+`SyncPullTrace.tla` checks a trace of one owner against the fixed design (`SyncPullTrace.cfg`, the `LIMIT` each `ReadTable` logs,
+same-revision writes on). Nothing is silent: every write, purge and pull step logs a line. Three things
+differ from `SyncPull.cfg`, besides the page size:
+
+- The isolation level is chosen per pull. `Begin` logs it, the trace spec keeps it in `iso`, and the cfg
+  replaces `View` with `TraceView`, which reads `snap` under `RR` and `srv` under `RC`.
+- Rows are `1..512` (`RowBound`). TLC evaluates a constant that a cfg replaces with a definition at every
+  use, so the bound is a literal instead of the largest row in the trace. `MaxId` is 512, the row number
+  that stands for `Uuid::max()` in a drained cursor.
+- A row's table is its parity (`TraceTableOf`), and row numbers follow the id order the queries sort by.
+
+### Emission points
+
+baukit-sync has the building blocks of a pull (`next_revision`, `open_pull_window`, `merge_pull_page`,
+`purge_tombstones`), and the product writes the rows and the per-table queries. `baukit_sync::trace::SyncTrace`
+wraps the crate's steps and takes the product's as calls, and its `lines` module is the only code that writes
+SyncPull lines. `tests/pull_trace.rs` uses the same `SyncTrace`. Without the `trace-validation` feature each
+method only runs the step it wraps.
+
+`SyncTrace` numbers an owner's rows in the order it first sees their ids, skipping one number when needed so
+the parity names the table. Ids must therefore arrive in increasing order, as UUIDv7 ids from one process do.
+An id below one already numbered, a third table, or more than 511 rows stops that owner's lines, and
+`SyncTrace::finish` returns the first such error. Every line carries `args.owner`. A trace from
+`SyncTrace::for_client(device)` also puts `args.client` on `Begin`, `ReadTable`, `ReadRow` and `Finish`.
+`SyncPullTrace.project` reads `owner client`: the trace splits by owner, then each owner splits by client,
+and the owner's writes and purges, which carry no client, go into every client's part. Each part is then
+one client against the owner's whole server history, which is what the model describes. The split is sound
+because the model's client state (cursor, replica, pass) belongs to one device and devices share nothing
+but the server rows, and a pull's reads never change those rows. Without `client` an owner stays one part,
+so traces from one device and the golden traces check as before. `ReadTable` logs the query's `LIMIT` and row count, and one
+`ReadRow` line follows per returned row, so a trace matches at any page size.
+
+`WriteOne`, `WriteSameRev` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. A write's counter `UPDATE` does not conflict with the pull guard's `FOR KEY SHARE`, so `SyncTrace::commit_write` commits and logs under an in-process lock that `open_pull_window` also holds across the guard and `Begin`: a pull's `hi` and its `Begin` line then sit on the same side of every `WriteOne`. The lock exists only with the `trace-validation` feature. They are logged only by
+`SyncTrace::committed_write` and by the purge's `committed` step in `trace.rs`.
+
+| Event | Model action | Logged by | `args` | `state` |
+|---|---|---|---|---|
+| `WriteOne` | `WriteOne(row, live)` | `commit_write` (or `committed_write`) with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
+| `WriteSameRev` | `WriteSameRev(row1, row2)` | `committed_write` with two live rows, `row1 < row2` | `owner`, `row1`, `row2`, `table1`, `table2` | `counter` |
+| `Purge` | `Purge(row)` | `SyncTrace::purge_tombstones`, after each batch commits, once per removed tombstone in revision order; owners the trace never saw are skipped | `owner`, `row` | `horizon` on the owner's last line of the batch |
+| `Erase` | `Erase` | `SyncTrace::erased`, inside the account erasure's transaction after it locked the owner's `sync_revisions` row `FOR UPDATE`; owners the trace never saw are skipped | `owner` | `counter`, `horizon` (both the retired revision) |
+| `Begin` | `Begin` | `SyncTrace::open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `owner`, `resync` | `hi` (the window's `hi`) unless resync |
+| `ReadTable` | `ReadTable(table)` with `Limit` replaced by `TraceLimit`, the logged `limit` | `table_read` after each windowed table query | `limit`, `owner`, `rows` (how many the query returned), `table` | none |
+| `ReadRow` | none; checks that the last query returned the row at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
+| `Finish` | `Finish` | `page_served` after `merge_pull_page`, before the pull commits | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
+
+### Paired test
+
+`sync_pull_trace_replica_matches_reference` (`tests/pull_trace.rs`) is P-11 in model shape. It runs eight
+seeds of 40 steps and only takes the steps the model has: one-row writes (live or tombstone), two live rows
+at one revision, purges between pulls, and pulls with page size 1, 3 or 50 at `RC` or `RR`, where a writer may commit
+between the two table reads. P-11 itself also writes three rows per revision, mixes tombstones into
+multi-row writes, erases the owner and pages two rows at a time; the model has none of those. After every
+full pull the replica must equal the reference, as in P-11. With `--features trace-validation` and
+`BAUKIT_TRACE_DIR` set, each seed writes `SyncPull/pull_trace-<seed>.ndjson`, and `make model-traces`
+checks all eight. `sync_pull_v7_ids_trace_matches_the_model` runs the same machine with `Uuid::now_v7()` ids
+and writes `SyncPull/pull_v7-<seed>.ndjson`. `sync_pull_trace_pages_of_three_match_the_model` and
+`sync_pull_trace_pages_of_fifty_match_the_model` run it with `LIMIT 3` and `LIMIT 50` and write
+`SyncPull/pull_trace_page3-<seed>.ndjson` and `pull_trace_page50-<seed>.ndjson`.
+
+The model's `PageSize` constant is the `LIMIT` of the fixed design. `ReadTable` returns the `PageSize`
+smallest keys of a table, and `Finish` cuts the page at the smallest last key of the tables that filled
+their page, as `merge_pull_page` does. `SyncPull.cfg` checks page size 1 with three rows.
+`SyncPull_page2_fixed.cfg` checks page size 2 with four rows split by parity (`ParityTableOf`), so both
+tables can fill; `check.sh` runs every `<Name>_*_fixed.cfg` as a config that must pass. With two rows per table a
+full page has nothing after it, so this config cannot show the highest-cut revert; the page-3 trace below
+does.
+
+Reverting the merged-page fix in `merge_pull_page` (cutting at the highest last position across full tables
+instead of the lowest) fails the test's replica assertion on seed 1, and trace validation rejects the same
+trace at the `Finish` on line 165: the logged cursor is past the smaller row the model applies. At page
+size 3 the same revert fails seed 1 of `sync_pull_trace_pages_of_three_match_the_model`, and trace
+validation rejects its `Finish` on line 129. The page-50 run never fills a page in 40 steps, so it passes
+with the revert too; it shows that a realistic page size matches, and the page-3 run is the one that
+catches the revert.
+
+### Golden traces
+
+| File | Expect | Shows |
+|---|---|---|
+| `traces/same_revision_paged.ndjson` | accepted | two rows at one revision, paged one at a time with the tuple cursor |
+| `traces/revision_only_cursor_skips_row_rejected_at_7.ndjson` | rejected at 7 | F-06: the second page comes back empty, as with a revision-only cursor |
+| `traces/repeatable_read_snapshot.ndjson` | accepted | a write commits between the table reads; the `RR` pull still sees the old version |
+| `traces/read_committed_sees_old_version_rejected_at_6.ndjson` | rejected at 6 | the same run at `RC`: the newer version is above `hi`, so the old one cannot come back |
+| `traces/purge_forces_resync.ndjson` | accepted | a purge raises the horizon past the cursor, the next pull resyncs |
+| `traces/stale_cursor_skips_resync_rejected_at_9.ndjson` | rejected at 9 | the pull after the purge is served without a resync |
+| `traces/misspelled_state_key_invalid_at_2.ndjson` | invalid at 2 | `high` for `hi` |
+| `traces/pull_trace_seed1_highest_cut_rejected_at_165.ndjson` | rejected at 165 | the first 165 lines of seed 1 with the merged-page fix reverted |
+| `traces/pull_trace_page3_seed1_highest_cut_rejected_at_129.ndjson` | rejected at 129 | the first 129 lines of page-3 seed 1 with the merged-page fix reverted |
+
+### Resync passes (was: a paged resync can restart forever)
+
+A pull at cursor `(r, id)` with `0 < r < horizon` got `resync_required`, and the client restarted from 0.
+With page size 1 its next cursor is the first live row's position, and if that row's revision is below the
+horizon the following pull got `resync_required` again. The trace test showed long runs of resyncs (seed 6
+logged 101).
+
+The model now has `quiet` (a `Quiesce` action stops writers and purges) and the progress property
+`ResyncCompletes == quiet ~> Synced` under `WF_vars(PullStep)`. With `PassHorizon = FALSE`
+(`SyncPull_resync_current.cfg`) TLC reports the livelock: `WriteCross(3, 2)`, `WriteOne(1, FALSE)`,
+`Purge(1)` to horizon 3, `Quiesce`, then `Begin`, `ReadTable`, `Finish` from cursor `<<1, 2>>` loop back to
+the same state.
+
+The fix is the pass: a page whose next revision is below the horizon returns that horizon as
+`horizonRevision` (`pass` in the model), and the client sends it back. The server accepts a cursor below the
+horizon only while that value equals the current horizon; a purge that moves the horizon still forces a
+restart. `SyncPull.cfg` passes the safety invariants and `ResyncCompletes`. `Finish` logs `pass` (-1 for
+none), and `tests/pull_window.rs` has `resync_over_several_pages_below_the_horizon_completes`, which fails
+its bound of 50 pulls without the field and matches the reference with it.

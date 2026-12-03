@@ -301,21 +301,90 @@ A queue-age alert with no failures often means a job type that no deployed handl
 ## Check a multi-process run against the model
 
 A product built with `BAUKIT_TRACE_VALIDATION=1` writes a JobLease trace from every api and worker
-process. The generated `compose.yaml` of a worker product without auth has a `trace` profile for this:
+process. The generated `compose.yaml` of every backend product has a `trace` profile for this, with
+auth, platform and MCP too:
 
 ```bash
+export BAUKIT_TRACE_USER="$(id -u):$(id -g)"
 docker compose --profile trace up -d --build
 # drive the api, for example POST /items a few times, then let the workers drain the queue
 docker compose --profile trace stop
-docker run --rm -v "$(basename "$PWD")_traces:/traces" -v "$PWD/out:/out" busybox cp -r /traces /out/
-baukit models trace --collect out/traces --models path/to/baukit/models
+docker compose run --rm trace-export
+baukit models trace --collect .traces --models path/to/baukit/models
 ```
 
 The profile builds `trace-api`, `trace-worker-1` and `trace-worker-2` with the arg, gives the workers
-the ids `w1` and `w2` that the model uses (`[worker] worker_id`), and mounts one `traces` volume at
-`BAUKIT_TRACE_DIR`. Every job event takes its `seq` from the `baukit_trace_seq` sequence
+the ids `w1` and `w2` that the model uses (`[worker] worker_id`, overridden by `BAUKIT_TRACE_WORKER_1_ID`
+and `BAUKIT_TRACE_WORKER_2_ID`), and mounts `BAUKIT_TRACE_HOST_DIR` (default `./.traces`) at
+`BAUKIT_TRACE_DIR`. The trace services stay on the compose network and share the network namespace of
+`trace-net`, which publishes their ports and, with auth, forwards its `localhost` Keycloak port to the
+`keycloak` service, so `config/` applies unchanged. A JobLease event that changed a row goes into the
+`baukit_trace_events` table in the same transaction as the change, so a process killed after a commit
+still leaves its line. The table exists only in trace builds, which create it on first use; no migration
+adds it. `trace-export` writes it to `database.ndjson` in the trace directory, and the files hold only
+the events that changed no row. A web product with auth runs the same check after its Playwright stack
+specs: `E2E_TRACE_DIR` turns on the global teardown that runs `trace-export` and then
+`baukit models trace --collect`. Every job event takes its `seq` from the `baukit_trace_seq` sequence
 (`0017_baukit_jobs_trace_seq.sql` in the template), and the enqueuing process's Lamport clock travels
 in the job's `tracestate` as `baukit=lc:<n>`, so the merged trace has one order across processes.
+
+With auth, the trace build also turns on `baukit-auth/trace-validation`, and the api attaches
+`SessionTrace::from_env("api")` to its browser session state, so every refresh the specs drive writes a
+BffSessionFamily trace next to the JobLease ones. The generated realm turns on refresh-token reuse
+detection (`revokeRefreshToken`), which is the IdP the model assumes.
+
+`scripts/trace-e2e.sh fixture PARENT NAME` generates that product as `PARENT/NAME` with
+`--backend --worker --web --auth oidc`, linked to this checkout's `rust/` and `typescript/`, and installs
+its web dependencies. It first runs `cargo clean -p baukit-cli` and rebuilds the CLI with an empty
+`RUSTC_WRAPPER`, because a cached CLI build can still embed the old templates.
+
+`scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against that product: `stack` (the Playwright stack specs),
+`refresh-cancel` (`e2e/faults`: `scripts/idp_delay_proxy.py` holds Keycloak's answer to the first refresh grant for 6 s, past a 3 s API request timeout), `two-workers`,
+`worker-kill`, `pg-restart`, `f05` (two processes as `w1`, one holding a slow purge past its
+lease), `sync` and `delete-during-sync`. The `sync` scenario signs in the realm's `test` user through the product's
+`scripts/pkce-login.py` and has one device pull `GET /sync/items` one row a page while the owner
+creates, renames and deletes items; the API writes the SyncPull trace. It sends one request at a
+time, because the tracer logs a write after its commit and concurrent requests could log out of
+order. `pg-restart` runs the same kind of device: it writes and pulls before the restart and
+catches up after it, so JobLease and SyncPull both span the restart.
+
+`delete-during-sync` runs `web/e2e/stack/sync.spec.ts` with one Playwright worker. Two devices of
+one account pull with their own `deviceId`, then both pull and one keeps creating items while
+`DELETE /me` erases the account.
+The API reaches Keycloak's admin API through `scripts/idp_delay_proxy.py --bare-not-found-deletes`,
+so every identity deletion gets a bare 404. The fixed deleter does not take that for a deleted
+account, so the erasure ends `failed` and the spec runs with `E2E_ERASURE_STATE=failed`. A device
+that pulls after the erase commits gets `resync_required` and starts over from revision 0, and
+the SyncPull trace logs the erase as `Erase`. The
+script holds the erase at a barrier: a statement trigger on `items` DELETE waits for an advisory
+lock the script holds, so the erase stops after its `EraseLock` line. The script lets it go once a
+create either waits for the subject lock (the fixed design) or commits a `RequestGuarded` line while
+the erase holds that lock (F-42), and prints which one it saw. The scenario fails unless collect
+accepts ErasureSaga, SyncPull and JobLease traces. It builds the trace images from a copy of `rust/`, runs the scenario, collects, prints the
+accepted parts per model and removes the compose project. `REVERT` puts a fixed design back into that
+copy only: `joblease-attempt` (JobLease_current.cfg, F-05), `bff-inline-refresh`
+(BffSessionFamily_current.cfg), `erasure-any-not-found` (F-40, a deleter that takes a bare 404 for
+a deleted account) or `erasure-lock-free-guard` (F-42, a request guard that reads the fence without
+the subject lock). Run the two erasure reverts with `delete-during-sync`. Run a scenario with its revert to see the trace rejected. The fixed
+build and each revert compile in their own image target cache (`CARGO_TARGET_CACHE_PREFIX`). Cargo
+judges freshness by file mtime, and the copy keeps the checkout's mtimes, so a fixed build sharing the
+cache a revert just used would ship the reverted crates.
+
+`scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform`
+added. With `--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the
+`PostgresPlatformInbox` writes SuiteInbox lines (`PreRead`, `Commit`, `Cancel`, `Purge`) into
+`baukit_trace_events`. Only the `suite-peer-leaves` scenario runs against it. The API starts in hub
+mode, and the baukit-suite example `suite_hub_stand_in` plays the hub on the host. It delivers six
+signed `family.membership_changed` events with revisions 1 to 6 to `/platform/inbound`, one at a
+time 1.5 s apart, and logs each `Send` into the product database before it posts. Once two events
+are acknowledged the scenario kills the API and starts it again, and it fails unless at least one
+delivery failed while the API was gone. The hub retries every 300 ms with a new
+delivery ID until each event has a receipt, then resends the first event once, which the inbox
+answers as a duplicate. The scenario then backdates the receipts by 31 days and queues a
+`retention.purge` job, and the worker deletes them. Collect must accept a SuiteInbox trace. There is
+no revert for this scenario, because no released inbox had a bug to put back. The golden
+`models/SuiteInbox/traces/second_claim_applies_rejected_at_11.ndjson` covers the inbox without its
+duplicate branch, and `model-traces` checks that it stays rejected.
 
 A binary built with the arg refuses to start in staging and production, and `baukit check trace-build`
 fails a Dockerfile or GitHub workflow that sets it to `1`.

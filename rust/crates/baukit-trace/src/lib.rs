@@ -6,6 +6,8 @@
 //! optional dependency behind their own `trace-validation` feature.
 
 mod clock;
+#[cfg(feature = "postgres")]
+pub mod database;
 mod encode;
 mod error;
 mod macros;

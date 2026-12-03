@@ -133,8 +133,16 @@ RequestCancel ==
 
 Release(s) == Complete(s) \/ (\E r \in BOOLEAN : Fail(s, r)) \/ Cancel(s)
 
+\* The store call that records the outcome failed (PostgreSQL down), so the
+\* slot drops its attempt without a write: runner/attempt.rs `process_in_span`,
+\* `Unsettled::Store`. The row keeps its lease until it expires.
+Abandon(s) ==
+    /\ held[s] # 0
+    /\ held' = [held EXCEPT ![s] = 0]
+    /\ UNCHANGED <<status, attempts, lockedBy, leaseLive, cancelReq, writes>>
+
 Next ==
-    \/ \E s \in Slots : Claim(s) \/ Release(s)
+    \/ \E s \in Slots : Claim(s) \/ Release(s) \/ Abandon(s)
     \/ Sweep \/ Expire \/ RequestCancel
 
 \* Weak fairness: some idle slot eventually claims a claimable job, and a slot

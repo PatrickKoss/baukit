@@ -1,0 +1,7 @@
+{"v":1,"model":"ErasureSaga","seq":1,"clock":1,"node":"erase","event":"EraseLock","args":{"subject":"alice"},"state":{}}
+{"v":1,"model":"ErasureSaga","seq":2,"clock":2,"node":"erase","event":"EraseCrash","args":{"subject":"alice"},"state":{"rows":[0]}}
+{"v":1,"model":"ErasureSaga","seq":3,"clock":3,"node":"request","event":"RequestGuarded","args":{"subject":"alice"},"state":{"rows":[0]}}
+{"v":1,"model":"ErasureSaga","seq":4,"clock":4,"node":"erase","event":"EraseLock","args":{"subject":"alice"},"state":{}}
+{"v":1,"model":"ErasureSaga","seq":5,"clock":5,"node":"erase","event":"EraseProduct","args":{"subject":"alice"},"state":{"deleted":[0,0]}}
+{"v":1,"model":"ErasureSaga","seq":6,"clock":6,"node":"erase","event":"EraseCommit","args":{"subject":"alice"},"state":{"job":"pending","op":"pending","rows":[]}}
+{"v":1,"model":"ErasureSaga","seq":7,"clock":7,"node":"request","event":"RequestGuarded","args":{"subject":"alice"},"state":{"rows":[0]}}

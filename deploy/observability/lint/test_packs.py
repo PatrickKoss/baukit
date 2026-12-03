@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import tempfile
@@ -276,6 +277,58 @@ class AppChartTests(unittest.TestCase):
             result.stdout.count("runbook_url: https://runbooks.test/app/service-scrape-down"), 2
         )
         self.assertNotIn("RUNBOOK_BASE_URL", result.stdout)
+
+
+TRACE_LINK_VALUES = (
+    "--set",
+    "traceLinks.enabled=true",
+    "--set",
+    "traceLinks.loki.url=http://loki.test",
+)
+
+
+class TraceLinkTests(unittest.TestCase):
+    """Both packs provision the same Loki trace_id link to the trace datasource."""
+
+    def render(self, chart: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+        runbooks = "runbookBaseUrl=https://runbooks.test/"
+        return helm_template(chart, "--set", runbooks, *arguments)
+
+    def test_enabled_links_point_loki_trace_ids_at_the_trace_datasource(self) -> None:
+        for chart in (APP_PACK, PLATFORM_PACK):
+            with self.subTest(chart=chart.name):
+                result = self.render(chart, *TRACE_LINK_VALUES)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('grafana_datasource: "1"', result.stdout)
+                self.assertIn("type: loki", result.stdout)
+                self.assertIn('url: "http://loki.test"', result.stdout)
+                self.assertIn('datasourceUid: "tempo"', result.stdout)
+                self.assertIn("url: '${__value.raw}'", result.stdout)
+
+    def test_the_matcher_finds_the_trace_id_of_a_baukit_json_line(self) -> None:
+        values = (APP_PACK / "values.yaml").read_text(encoding="utf-8")
+        pattern = re.search(r"matcherRegex: '(.+)'", values)
+        self.assertIsNotNone(pattern)
+        assert pattern is not None
+        trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+        line = f'{{"level":"INFO","message":"request completed","trace_id":"{trace_id}"}}'
+        match = re.search(pattern.group(1), line)
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match.group(1), trace_id)
+        self.assertIsNone(re.search(pattern.group(1), '{"request_id":"abc"}'))
+        platform = (PLATFORM_PACK / "values.yaml").read_text(encoding="utf-8")
+        self.assertIn(pattern.group(0), platform)
+
+    def test_links_are_off_by_default_and_need_a_loki_url(self) -> None:
+        for chart in (APP_PACK, PLATFORM_PACK):
+            with self.subTest(chart=chart.name):
+                result = self.render(chart)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("trace-links", result.stdout)
+                result = self.render(chart, "--set", "traceLinks.enabled=true")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("traceLinks.loki.url is required", result.stderr)
 
 
 if __name__ == "__main__":

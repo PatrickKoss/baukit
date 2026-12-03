@@ -8,12 +8,12 @@ Certificate. The route still lists `tls.domains` for `{{ context.gitops.domain }
 server-side apply turns an empty `tls: {}` into `null`, which the IngressRoute CRD rejects. The tenant itself (namespace, Flux registration, database, age identity) lives in the
 platform repository.
 
-| Environment | Namespace | Host |
-|---|---|---|
-| testing | `{{ context.app_name }}-testing` | `{{ context.app_name }}-testing.{{ context.gitops.domain }}` |
-| production | `{{ context.app_name }}-production` | `{{ context.app_name }}.{{ context.gitops.domain }}` |
+| Environment | Namespace | Host |{% if context.web %} Web host |{% endif %}
+|---|---|---|{% if context.web %}---|{% endif %}
+| testing | `{{ context.app_name }}-testing` | `{{ context.app_name }}-testing.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web-testing.{{ context.gitops.domain }}` |{% endif %}
+| production | `{{ context.app_name }}-production` | `{{ context.app_name }}.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web.{{ context.gitops.domain }}` |{% endif %}
 
-Testing runs one API{% if context.worker %} and one worker{% endif %} pod. Production runs two{% if context.worker %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. Neither uses an HPA. Both use their own database through `{{ context.app_name }}-runtime`. The IngressRoute retries a request once through the `{{ context.app_name }}-retry` Middleware when Traefik cannot reach an API pod.
+Testing runs one API{% if context.worker and context.web %}, one worker{% elif context.worker %} and one worker{% endif %}{% if context.web %} and one web{% endif %} pod. Production runs two{% if context.worker or context.web %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. Neither uses an HPA. Both use their own database through `{{ context.app_name }}-runtime`. The IngressRoute retries a request once through the `{{ context.app_name }}-retry` Middleware when Traefik cannot reach an API pod.
 {% if context.auth_enabled %}The API trusts `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}`{% if context.auth_oidc %}
 with the audience `{{ context.app_name }}-testing` or `{{ context.app_name }}-production`, one realm client
 per environment{% endif %}.
@@ -21,7 +21,79 @@ per environment{% endif %}.
 The domain, registry, identity URL and realm come from `[gitops]` in `baukit.toml`
 (`domain`, `registry`, optional `identity_url` and `realm`). Change them there and regenerate, or
 edit these files directly; they belong to the product.
+{% if context.web %}
+## Web app
 
+The HelmRelease turns on the chart's `web` component with the `{{ context.app_name }}-web` image. The
+`{{ context.app_name }}-web` IngressRoute in `base/edge.yaml` serves it on the web host above, with an
+HSTS-only Middleware, because the image sends its own CSP and security headers. One image runs in
+both environments. Each overlay's `environment.yaml` sets the values the image reads at start under
+`web.runtime`, and the chart passes each one as `BAUKIT_WEB_<NAME>`:
+
+| Name | testing | production |
+|---|---|---|
+| `API_URL` | `https://{{ context.app_name }}-testing.{{ context.gitops.domain }}` | `https://{{ context.app_name }}.{{ context.gitops.domain }}` |
+{% if context.auth_oidc %}| `OIDC_ISSUER` | `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}` | `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}` |
+| `OIDC_CLIENT_ID` | `{{ context.app_name }}-testing` | `{{ context.app_name }}-production` |
+| `OIDC_AUDIENCE` | `{{ context.app_name }}-testing` | `{{ context.app_name }}-production` |
+{% elif context.auth_clerk %}| `CLERK_PUBLISHABLE_KEY` | `REPLACE_ME` | `REPLACE_ME` |
+{% elif context.auth_workos %}| `WORKOS_CLIENT_ID` | `REPLACE_ME` | `REPLACE_ME` |
+{% endif %}
+Add `POSTHOG_HOST`, `MEDIA_ORIGIN` or `SUITE_HUB_API_URL` there when the app uses them. The image
+refuses to start on a missing or invalid value, so a bad value stops the rollout instead of serving a
+broken app.
+{% if context.auth_clerk %}Replace `REPLACE_ME` with the publishable key of the Clerk instance each environment signs in
+with, for example `pk_test_...` for testing and `pk_live_...` for production.
+{% elif context.auth_workos %}Replace `REPLACE_ME` with the client ID (`client_...`) of the AuthKit environment each
+environment signs in with.
+{% endif %}
+### Sign-in and CORS
+
+{% if context.auth_oidc %}The web app signs in through the API's browser session routes (`/auth/session/*`). Each
+overlay sets the chart's `browserSession` values to its web host: `allowedOrigins` (the chart passes it
+on as `HTTP__CORS_ALLOWED_ORIGINS`, and the API then answers CORS with credentials), `redirectUris`,
+`postLogoutRedirectUri` and `publicApiOrigin`. The API checks every sign-in return URL and logout
+target against them. `{{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_ID` names the same realm client as
+the web app's `OIDC_CLIENT_ID`, because the API redeems the code the browser receives.
+
+The API sets the session cookie as `__Host-{{ context.app_name }}-session` with `Secure`, `HttpOnly`,
+`SameSite=Strict` and no `Domain`, so only the API host receives it. The web host and the API host
+both sit under `{{ context.gitops.domain }}` and share its registrable domain, so the browser counts a call from the
+web app to the API as same-site and sends the cookie. The API refuses to start when an allowed origin
+is cross-site, for example when the domain is itself a public suffix.
+
+Browser sessions need the shared rate-limit store, so both overlays list `backing/redis-dedicated`.
+The refresh tokens they store are encrypted with the keyring in Secret
+`{{ context.app_name }}-browser-session`, the second document of `runtime-secret.enc.yaml`.
+
+The realm needs one client per environment, `{{ context.app_name }}-testing` and `{{ context.app_name }}-production`, each with:
+
+- standard flow with PKCE S256, and direct access grants off;
+- the valid redirect URI and post-logout redirect URI `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or
+  `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`;
+- the web origin `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}`;
+- an audience mapper that adds the client's own ID. Keycloak ignores the `audience` sign-in
+  parameter, so the mapper is what puts the audience the API checks into the access token.
+
+A confidential client also works. Put its secret into `{{ context.app_name }}-runtime` as
+`{{ context.app_env }}__AUTH__BROWSER_SESSION__CLIENT_SECRET`.
+{% else %}Each overlay sets `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides` to its web origin, a JSON array such as
+`'["https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}"]'`. {% if context.auth_enabled %}The web app sends its token in the `Authorization`
+header and the API sets no cookie{% else %}The API sets no cookie{% endif %}, so CORS runs without credentials.
+{% if context.auth_clerk %}
+In each Clerk instance, allow `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`
+as a redirect URL for hosted sign-in. The web image signs in with Clerk, so the API verifies Clerk
+session tokens. Each overlay sets `AUTH__AUTHORIZED_PARTIES` to its web origin, because the API accepts
+only tokens whose `azp` is in that list. Add your native app's authorized parties there if it calls the API.
+Set the `REPLACE_ME` in `{{ context.app_env }}__AUTH__ISSUER` to the Frontend API URL of the environment's
+Clerk instance. The API refuses to start with the placeholder.
+{% elif context.auth_workos %}
+In each AuthKit environment, add `https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/` or `https://{{ context.app_name }}-web.{{ context.gitops.domain }}/`
+as a redirect URI and the web origin without the trailing slash to the CORS origins. The web image
+signs in with WorkOS, so the API verifies WorkOS access tokens. Set the `REPLACE_ME` in
+`{{ context.app_env }}__AUTH__ISSUER` to the environment's AuthKit issuer, `https://api.workos.com/` unless it has a
+custom one, and in `{{ context.app_env }}__AUTH__CLIENT_ID` to the same client ID as `WORKOS_CLIENT_ID`.
+{% endif %}{% endif %}{% endif %}
 ## Backing services
 
 Each environment picks Postgres and Redis separately. The mode is one entry in that overlay's
@@ -33,9 +105,9 @@ between modes is that one entry plus a data migration.
 |---|---|---|---|
 | Postgres | shared (default) | none | `{{ context.app_env }}__DATABASE__URL` in `{{ context.app_name }}-runtime`, a database and role on the platform cluster `postgres/postgres-cluster` |
 | Postgres | dedicated | `backing/postgres-dedicated` | key `uri` of the CNPG Secret `{{ context.app_name }}-postgres-app` |
-| Redis | off (default) | none | not set |
+| Redis | off (default{% if context.web and context.auth_oidc %} without browser sessions{% endif %}) | none | not set |
 | Redis | shared | `backing/redis-shared` | `{{ context.app_env }}__RATE_LIMIT__REDIS_URL` in Secret `{{ context.app_name }}-redis` |
-| Redis | dedicated | `backing/redis-dedicated` | the chart, pointing at its own Redis |
+| Redis | dedicated{% if context.web and context.auth_oidc %} (default here){% endif %} | `backing/redis-dedicated` | the chart, pointing at its own Redis |
 
 With Redis on, the API keeps its keys under `{{ context.app_env }}__RATE_LIMIT__REDIS_KEY_NAMESPACE`,
 `{{ context.app_name }}-testing:` or `{{ context.app_name }}-production:`.
@@ -113,16 +185,20 @@ sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testin
 ```
 
 `scripts/release.sh` and `scripts/promote.sh` refuse to run while any `*.enc.yaml` lacks sops
-metadata.
+metadata. `scripts/promote.sh` also refuses while the production overlay, or a backing component its
+`kustomization.yaml` lists, still holds `REPLACE_ME`. It names each file, line and key. Replace the
+placeholders in a secret before you encrypt it, because the check cannot read encrypted values.
 
 ## Releases
 
 `.github/workflows/release.yml` runs `scripts/release.sh` on every push to `main` outside
-`deploy/gitops/`. It builds the `api`, `migrate`{% if context.worker %} and `worker`{% endif %} images, pushes
+`deploy/gitops/`. It builds the `api`, `migrate`{% if context.worker and context.web %}, `worker`{% elif context.worker %} and `worker`{% endif %}{% if context.web %} and `web`{% endif %} images, pushes
 `{{ context.gitops.registry }}/{{ context.app_name }}-<process>:<sha12>`, signs each by digest with cosign,
 attests a CycloneDX SBOM and an OpenVEX document of the accepted advisories onto each digest with
 `cosign attest`, and commits the `<sha12>@sha256:<digest>` pins to `testing/release.yaml`.
-{% if context.gitops.lab_registry %}With `lab_registry` set in `[gitops]`, the release then copies each image and its signature by digest with `cosign copy` to
+{% if context.web %}The backend images are targets of `backend/Dockerfile`; the web image is `web/Dockerfile`. Both
+build with the repository root as context.
+{% endif %}{% if context.gitops.lab_registry %}With `lab_registry` set in `[gitops]`, the release then copies each image and its signature by digest with `cosign copy` to
 `{{ context.gitops.lab_registry }}/{{ context.app_name }}-<process>:<sha12>`. The digest does not change, so
 the pins and signatures hold in both registries. Both overlays pull from the lab registry, so they
 ship no GHCR pull secret; give the lab cluster pull access to that registry outside this repository.

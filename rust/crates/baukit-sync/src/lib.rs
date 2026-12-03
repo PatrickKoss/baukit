@@ -85,6 +85,8 @@ pub mod pull;
 pub mod purge;
 #[cfg(feature = "sqlx-postgres")]
 mod revision;
+#[cfg(feature = "sqlx-postgres")]
+pub mod trace;
 
 #[cfg(feature = "sqlx-postgres")]
 pub use revision::{current_revision, current_revision_for_update, ensure_owner, next_revision};

@@ -29,20 +29,59 @@ Each rule's `message` says what to do instead and its `note` says why.
 
 ### Operability rules
 
-The `ob-` rules carry the operability contract (OB-L1 to OB-L7 in `docs/assurance-plan.md`).
+The `ob-` rules carry the operability contract (OB-L1 to OB-L12 in `docs/assurance-plan.md`).
 `baukit check operability` runs them; `baukit check patterns` runs only the `rust-` and `ts-` rules.
-All of them skip tests the same way: `tests/`, `benches/`, `examples/`, `tests.rs`, `*_tests.rs`,
+The Rust rules skip tests the same way: `tests/`, `benches/`, `examples/`, `tests.rs`, `*_tests.rs`,
 `tests_*.rs`, `*_test.rs`, `baukit-test`, `*-test-support` and `#[cfg(test)]` modules.
 
 | Rule | Plan | Flags |
 |---|---|---|
 | `ob-log-format` | OB-L1 | a `{...}` placeholder in the message of `trace!`, `debug!`, `info!`, `warn!`, `error!` or `event!` (`info!("user {id}")`, `info!("user {}", id)`); field values and `target:` are not messages, and `{{` is a literal brace |
-| `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err)]` (`skip_all` alone when the return type has no `Result`); axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span |
+| `ob-adapter-span` | OB-L2 | an `async fn`, or a `fn` returning `impl Future`, in an `impl Trait for Type` in an adapter path, without `#[tracing::instrument(skip_all, err(level = "warn"))]` (`skip_all` alone when the return type has no `Result`; the level may be `"warn"`, `"WARN"` or `Level::WARN`). Bare `err` and `err(level = "error")` fail, because the HTTP boundary already logs the one ERROR line per failed request; axum `FromRequestParts` and `FromRequest` impls are exempt because they run inside the request span |
 | `ob-service-span` | OB-L3 | the same for a `pub` method of an inherent impl and every method of a trait impl in a service path; the attribute may not set `name =`, so the span carries the method name |
 | `ob-spawn-span` | OB-L4 | `tokio::spawn`, `tokio::task::spawn`, `task::spawn`, `spawn` imported from tokio, and `x.spawn(f)` / `x.spawn_local(f)` (`JoinSet`, `Handle`) whose argument does not end in `.instrument(..)` or `.in_current_span()`; closures (`std::thread`) are not futures and pass |
-| `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()` and neither awaits an event source nor ends with a result, outside `baukit-*`, `*-load`, `load`, `xtask`, `tools`, `test-support` and `*-cli` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
+| `ob-loop-heartbeat` | OB-L5 | the outermost `loop` or `while` that calls `sleep`, `sleep_until` or `.tick()` and neither awaits an event source, ends with a result nor checks a deadline, outside `baukit-*`, `*-load`, `load`, `xtask`, `tools`, `test-support`, `*-cli`, `fake-*`, `*-fake` and `fakes` directories; run the work as a `baukit-jobs` recurring job or through `baukit_runtime::supervised_loop` |
 | `ob-metric-label` | OB-L6 | a `counter!`, `gauge!` or `histogram!` label value that is not a string literal, a SCREAMING_CASE constant, or a call ending in `.as_str()` or `.as_label()` |
 | `ob-log-secret-field` | OB-L7 | a field name in a tracing event or span macro that contains `email`, `token`, `password`, `authorization`, `cookie` or `secret` (any case, so `access_token` and `client_secret` too): `name = v`, `a.name = v`, `%name`, `?name` and the bare `name` shorthand |
+| `ob-raw-fetch` | OB-L8 | a call to the global `fetch`, and `globalThis.fetch`, `window.fetch` or `self.fetch` read as a value, in TypeScript; a function that takes `fetch` as a parameter may call it |
+| `ob-log-debug-field` | OB-L12 | a `[debug]` field from `lint/log-fields.toml` in `info!`, `warn!`, `error!`, `event!`, `span!` and their `_span!` forms, or in `#[instrument(fields(..))]`; `debug!`, `trace!`, `Level::DEBUG` and `level = "debug"` pass |
+| `ob-log-never-field` | OB-L12 | a `[never]` field (`ip`, `user_agent`, `device_id` and their OpenTelemetry names) in any tracing macro or `#[instrument(fields(..))]` |
+| `ob-ts-debug-field` | OB-L12 | a `[debug]` field, snake_case, camelCase or dotted, as a key of a client telemetry attribute object outside `buildDebugAttributes` |
+| `ob-ts-never-field` | OB-L12 | a `[never]` field as a key of a client telemetry attribute object, `buildDebugAttributes` included |
+
+The TypeScript rules skip `*.test.ts(x)`, `*.spec.ts(x)`, `__tests__/`, `test/`, `tests/`, `e2e/`,
+`test-utils/`, `test-support/` and `testing/`.
+
+OB-L8 treats every TypeScript file as app code except the packages that implement a transport, which
+the rule names by path: `api-runtime` (the client everything else calls), `telemetry-*` (the OTLP
+exporter), `pwa-web` (the service worker answers the browser's own requests) and `auth-web`,
+`auth-node`, `auth-native` (they talk to the identity provider, which must not get the product's
+`traceparent`). Product `web/` and `mobile/` sources take a `FetchImplementation` from
+`createApiRuntime` instead.
+
+`lint/log-fields.toml` is the field list for OB-L12. `[debug]` holds what may carry personal data
+(error text, stacks, owner ids, table and column names, provider details, navigation steps), and
+`[never]` holds what identifies a person or a device. The four rules spell out the same names; a CLI
+test generates a log line and an attribute object for every name in the file and fails when a rule
+misses one, so edit the file and the rules together. On the client a telemetry attribute object is
+an object passed to `setAttributes`, `addEvent`, `recordException`, `startSpan`, `startActiveSpan`,
+`emit`, `captureException`, `captureMessage` or `reportError`, an object bound to a name ending in
+`attributes`, an object built in a function whose name ends in `Attributes`, and the first argument
+of `setAttribute`. `buildDebugAttributes` in `@baukit/telemetry-web` and `@baukit/telemetry-native`
+runs only in a support session the user starts.
+
+`baukit check operability` also checks OB-L10 without ast-grep (`ob-domain-tracing`): the
+`Cargo.toml` of a crate whose directory ends in `-domain`, and of `baukit-core`, may not list
+`tracing` or a `tracing-*` crate under `[dependencies]` or `[build-dependencies]`, including renamed
+and `[target.*]` entries. Dev-dependencies are allowed. In a generated product that is
+`backend/crates/<app>-domain`. In baukit, `baukit-core` is the one domain crate: it holds the
+framework-free shared types, and every other `baukit-*` crate is a boundary or adapter crate that
+logs. Domain code returns errors, and the HTTP or job boundary logs them once.
+
+OB-L9 lives in `@baukit/eslint-config`: `base` sets `no-console` to `error`, `consoleSinkFiles`
+(`**/packages/telemetry-*/**`) turns it off for the telemetry packages, and `scripts` leaves it off
+for command-line scripts. OB-L11 lives in `deploy/observability/lint/check-metric-names.py`; see
+[`deploy/observability/README.md`](../deploy/observability/README.md).
 
 Adapter paths (OB-L2) are a directory named `adapters`, a file named `adapters.rs`, and the sources
 of a crate whose directory ends in `-postgres`. In baukit that is `baukit-suite/src/adapters`. In a
@@ -70,6 +109,16 @@ awaits a state check. A bare `break` or `return`, `return Err(..)` and a return 
 tests cancellation or shutdown are stop paths, so a loop that only exits through them still fails,
 as does a `select!` over two ticks or over a tick and a shutdown token.
 
+A loop that checks a deadline is bounded too, whatever its exits look like. The check is a
+condition that names `elapsed()`, `Instant::now()` or a deadline (`deadline`, `POLL_DEADLINE`):
+`assert!(started.elapsed() < POLL_DEADLINE)` or `ensure!(Instant::now() < deadline, ..)`, or an
+`if` on such a condition with a branch that breaks, returns, bails or panics. A loop that only
+records `started.elapsed()` in a histogram or a log line, or warns from an `if` on it, has no
+deadline and still fails. `debug_assert!` does not count either, because release builds drop it.
+The condition of `assert!` and `ensure!` is the text before the first comma, so `assert!(ok,
+"took {:?}", started.elapsed())` does not count. A comma inside the condition itself, as in
+`assert!(within(a, b) && started.elapsed() < LIMIT)`, hides the deadline too.
+
 ast-grep cannot see types, so these are text checks on the loop. A method of one of those names on
 something that is not a channel or stream exempts the loop, and so does an event await or a
 returned value inside a closure in the loop. A call with nested parentheses in its arguments is not
@@ -77,7 +126,9 @@ recognized as an event and stays flagged.
 
 Load-test crates (`*-load`, `load`), `xtask`, `tools` and `*-cli` crates pace requests or poll with
 sleeps by design and are not service code, so the rule skips them like tests, examples and
-`test-support`. `baukit check` already skips `vendor/` for every rule.
+`test-support`. Test fakes that stand in for a third-party service (`fake-*`, `*-fake` and `fakes`
+directories, such as `infra/fake-fints`) are skipped for the same reason. `baukit check` already
+skips `vendor/` for every rule.
 
 A label value that is not a literal or an enum, such as a route template, a configured destination
 or a build version, goes through `baukit_telemetry::MetricLabel`. `MetricLabel::fixed` takes a
@@ -150,7 +201,7 @@ Lines marked `note:` never fail the run.
 | `file-size` | Rust files stay at or under 1000 lines, TS/TSX files at or under 500. Tests, `*.test.*`, `*.spec.*`, `tests.rs`, `*_tests.rs`, `.d.ts` and generated files are exempt. |
 | `suppressions` | Counts each suppression form against its `[suppressions.max]` key (see below). Flags a suppression without its reason, `@ts-ignore`, and every bulk suppression mechanism, including a nested ruff config that selects fewer rules than the root and a gitleaks allowlist with an unscoped pattern regex. Needs `ruff` for `# noqa` in `.py` files. |
 | `patterns` | Runs the ast-grep rules above with ast-grep 0.51.1, embedded in the CLI. `error` rules fail; `hint` rules print with `--verbose`. |
-| `operability` | Runs the `ob-` ast-grep rules (see "Operability rules" above) the same way, plus the product metric allowlist check from `[observability]`. |
+| `operability` | Runs the `ob-` ast-grep rules (see "Operability rules" above) the same way, the domain crate `tracing` check (OB-L10), plus the product metric allowlist check from `[observability]`. |
 | `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. |
 | `observability` | Dashboards, alerts and recording rules from `[observability]` in `baukit-check.toml`. See below. Without that table it prints a note and passes. |
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |

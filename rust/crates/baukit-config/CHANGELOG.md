@@ -4,6 +4,10 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
+- `OpsConfig::admin_token`, unset by default, holds the bearer token for operator routes on the operations listener such as `PUT /ops/log-level`.
+
 ## [0.36.1] - 2026-12-02
 
 ## [0.36.0] - 2026-12-01
