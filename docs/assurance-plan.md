@@ -644,7 +644,7 @@ then merges forward into `task/assurance`.
 ### 0.38.0
 
 - [x] KY-4 platform components under the new policies
-- [ ] KY-5 chainsaw admission e2e
+- [x] KY-5 chainsaw admission e2e
 - [ ] KY-6 Audit to Deny
 - [x] TV-8 TypeScript emitter
 - [ ] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
@@ -987,6 +987,14 @@ then merges forward into `task/assurance`.
   was red because docs/README.md lacked the data portability page; fixed in ce1c2c29a and green on
   rerun. The node_exporter change passed platform-validate and has not run in a cluster yet. Batch 2
   is in progress: cp12, cp17, cp18, cp20, ky5, tve6, mcache, scaffold; weblocal is queued.
+- 2026-12-03: 0.38.0 batch 2 merged (ky5, cp12, cp17, cp18, cp20, tve6, scaffold, gitopskey, weblocal,
+  mcache), head 24d894a52. On k3d at 039c40d60 the tenant-policies and admission suites passed, which
+  closes KY-5. postgres-failover and node-drain failed there because the trace workload called the
+  wrong Service port; fixed in 6988786e6, rerun queued. The other boxes stay open until their runs
+  pass. Queued behind the products' 0.37 bumps: the web, clerk and workos fixtures, six platform-e2e
+  suites, and the membership-cache and suite-link trace scenarios with their reverts, which have never
+  run. Still owed: the full platform-e2e, the platform fixture gate, the remaining fixture flavors and
+  the native Android gate. KY-6 waits for all 13 products to pass `baukit policy check`.
 
 ## Sources
 
