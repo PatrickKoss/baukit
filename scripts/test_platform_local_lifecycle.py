@@ -803,6 +803,11 @@ class RestoreTestScriptTest(unittest.TestCase):
         self.read_log = self.work / "read.txt"
         self.sql = self.work / "sentinel.sql"
         self.sentinel_file = self.work / "sentinel"
+        self.pgpass = self.work / "pgpass"
+        credentials = self.work / "db-credentials"
+        credentials.mkdir()
+        credentials.joinpath("username").write_text("product_owner")
+        credentials.joinpath("password").write_text("sec:ret")
 
     def container_env(self, container: dict[str, Any], **values: str) -> dict[str, str]:
         names = {item["name"] for item in container["env"]}
@@ -817,11 +822,16 @@ class RestoreTestScriptTest(unittest.TestCase):
             **values,
         }
 
+    def script(self, container: dict[str, Any]) -> str:
+        return textwrap.dedent(container["args"][0]).replace(
+            "/db-credentials/", f"{self.work}/db-credentials/"
+        )
+
     def run_script(
         self, container: dict[str, Any], env: dict[str, str]
     ) -> subprocess.CompletedProcess[str]:
         return run_process(
-            ["sh", "-ec", textwrap.dedent(container["args"][0])],
+            ["sh", "-ec", self.script(container)],
             env=env,
             check=False,
             capture_output=True,
@@ -835,10 +845,18 @@ class RestoreTestScriptTest(unittest.TestCase):
             POD_NAME="postgres-restore-test-abc",
             PGHOST="postgres-cluster-rw",
             PGDATABASE="product",
-            PGUSER="product_owner",
-            PGPASSWORD="secret",
+            PGPASSFILE=str(self.pgpass),
             WAIT_SECONDS="300",
         )
+
+    def assert_reads_mounted_credentials(self, container: dict[str, Any]) -> None:
+        self.assertFalse({item["name"] for item in container["env"]} & {"PGUSER", "PGPASSWORD"})
+        mounts = {mount["name"]: mount["mountPath"] for mount in container["volumeMounts"]}
+        self.assertEqual(mounts["db-credentials"], "/db-credentials")
+        cronjob = next(doc for doc in self.manifest if doc["kind"] == "CronJob")
+        volumes = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["volumes"]
+        volume = next(v for v in volumes if v["name"] == "db-credentials")
+        self.assertEqual(volume["secret"]["secretName"], "product-db-credentials")
 
     def stub_psql(self, probe_failures: int = 0) -> Path:
         probes = self.work / "psql-probe.calls"
@@ -901,8 +919,7 @@ esac
             self.reader,
             PGDATABASE="product",
             PGSSLMODE="require",
-            PGUSER="product_owner",
-            PGPASSWORD="secret",
+            PGPASSFILE=str(self.pgpass),
             **{"WAIT_SECONDS": "300", "POLL_SECONDS": "0", **values},
         )
 
@@ -940,7 +957,7 @@ esac
         if not reader:
             return self.run_script(self.restorer, env)
         with start_process(
-            ["sh", "-ec", textwrap.dedent(self.reader["args"][0])],
+            ["sh", "-ec", self.script(self.reader)],
             env=self.reader_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -981,13 +998,8 @@ esac
         self.assertIn(
             "ON CONFLICT (id) DO UPDATE SET token = EXCLUDED.token, written_at = now()", sql
         )
-        env = {item["name"]: item for item in self.writer["env"]}
-        self.assertEqual(
-            env["PGUSER"]["valueFrom"]["secretKeyRef"]["name"], "product-db-credentials"
-        )
-        self.assertEqual(
-            env["PGPASSWORD"]["valueFrom"]["secretKeyRef"]["name"], "product-db-credentials"
-        )
+        self.assertEqual(self.pgpass.read_text(), "*:*:*:*:sec\\:ret")
+        self.assert_reads_mounted_credentials(self.writer)
 
     def test_restored_sentinel_round_trip_pushes_the_metric(self) -> None:
         token = self.write_sentinel()
@@ -1016,12 +1028,8 @@ esac
             read.startswith(f"{self.RESTORE_HOST} product_owner product require "), read
         )
         self.assertIn("SELECT token FROM baukit_restore_sentinel WHERE id = 1", read)
-        self.assertNotIn("secret", read)
-        env = {item["name"]: item for item in self.reader["env"]}
-        for name in ("PGUSER", "PGPASSWORD"):
-            self.assertEqual(
-                env[name]["valueFrom"]["secretKeyRef"]["name"], "product-db-credentials"
-            )
+        self.assertNotIn("sec:ret", read)
+        self.assert_reads_mounted_credentials(self.reader)
         restorer_env = {item["name"] for item in self.restorer["env"]}
         self.assertFalse(restorer_env & {"PGUSER", "PGPASSWORD"})
 
