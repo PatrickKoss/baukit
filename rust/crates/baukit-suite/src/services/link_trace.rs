@@ -72,6 +72,7 @@ impl SuiteLinkTrace {
     ///
     /// # Errors
     /// [`SuiteLinkTraceError::Write`] when a line was lost.
+    #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn finish(&self) -> Result<(), SuiteLinkTraceError> {
         self.0.finish().await
     }
