@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `compliance/controls.toml` takes `[[crypto]]` entries: one per use of cryptography, with its algorithm, the calling file, a post-quantum rating (`resistant`, `hybrid` or `vulnerable`) and a plan. `baukit check compliance` fails on a missing file, an unknown control, a repeated name or an unknown rating. The baukit catalog lists twelve uses; token verification, suite tickets, data subject receipts and image signing are rated `vulnerable` with a migration plan.
+- New `docs/compliance/c5-customer-criteria.md` answers the 60 BSI C5:2026 complementary customer criteria with the baukit controls that cover them and the operator's share.
+- New contract templates in `docs/compliance/contracts/`: a GDPR Art. 28 data processing agreement with the generated TOM document as annex, a DORA Art. 28 to 30 exit and audit-rights annex and a HIPAA business associate agreement, with marked product and customer fields.
+
 ## [0.37.0] - 2026-12-03
 
 - Breaking for products: the `ob-adapter-span` and `ob-service-span` rules of `baukit check` require `err(level = "warn")` where they required `err`, and fail on bare `err` and `err(level = "error")`. Replace `err` with `err(level = "warn")` in each `#[tracing::instrument(...)]` they report. The level may be written `"warn"`, `"WARN"`, `Level::WARN` or `tracing::Level::WARN`. Inner spans then log the error at WARN and the HTTP response writes the one ERROR line per failed request.

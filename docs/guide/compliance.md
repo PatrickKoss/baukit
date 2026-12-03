@@ -117,6 +117,36 @@ ISO 27001, SOC 2 or ASVS clause the CLI does not list fail the render.
 The clause lists live in `compliance/frameworks/` in baukit. They hold identifiers and short
 self-written names only. Read each clause's text at the `source` URL in that file.
 
+## Customer criteria and contracts
+
+[`docs/compliance/c5-customer-criteria.md`](../compliance/c5-customer-criteria.md) answers the
+BSI C5:2026 complementary customer criteria once for every product: which `BK-nn` control covers
+each one and what the operator still has to do. Its last section summarizes post-quantum
+readiness.
+
+That readiness lives in the catalog. Each `[[crypto]]` entry in `compliance/controls.toml` names a
+use of cryptography, its algorithm, the file that calls it, a `quantum` rating (`resistant`,
+`hybrid` or `vulnerable`), a plan and optionally the controls that rely on it:
+
+```toml
+[[crypto]]
+name = "Outbound webhook signatures"
+algorithm = "HMAC-SHA256 with a per-subscription secret"
+file = "rust/crates/baukit-core/src/webhook_signature.rs"
+quantum = "resistant"
+plan = "A symmetric MAC with a 256-bit key. No change needed."
+```
+
+`baukit check compliance` fails when the file does not exist, a control id is unknown, a name
+repeats, or the rating is not one of the three. Only a full catalog (with `[catalog]`) holds
+crypto entries.
+
+[`docs/compliance/contracts/`](../compliance/contracts/README.md) holds templates for a data
+processing agreement with the rendered TOM document as its annex, a DORA exit and audit-rights
+annex and a HIPAA business associate agreement. Copy them into the product, fill the
+`{{product.*}}` fields once, and fill `{{customer.*}}` per signed copy. They are templates, not
+legal advice.
+
 ## Reference
 
 - [CLI](cli.md)
