@@ -45,9 +45,10 @@ parts of an operation can wrap them in the document above.
 
 A product generated with `--auth` serves `GET /me/export`. It returns the caller's profile, items
 and consent history as one format version 1 document. The route sits behind authentication, the
-erasure fence and the rate limiter like every other `/me` route. The `consent_conformance` test
-creates data for two accounts, checks that the export validates against `EXPORT_SCHEMA`, and checks
-that one account never sees the other's items.
+erasure fence and the rate limiter like every other `/me` route. Each export writes a
+`data_exported` entry to the audit log first; if that fails, the route answers 503 without data. The
+`consent_conformance` test creates data for two accounts, checks that the export validates against
+`EXPORT_SCHEMA`, and checks that one account never sees the other's items.
 
 ## Add your own tables
 
