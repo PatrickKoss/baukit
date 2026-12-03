@@ -159,6 +159,8 @@ spec:
           resource: configmap
           skipReload: true
           initDatasources: true
+          # The init container lists once and exits; WATCH never returns.
+          watchMethod: LIST
           defaultDatasourceEnabled: true
           uid: prometheus
           exemplarTraceIdDestinations:
