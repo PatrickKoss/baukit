@@ -17,7 +17,9 @@ pub use domain::{
     Purpose, current_consents,
 };
 #[cfg(feature = "consent")]
-pub use http::{ConsentOpenApi, GPC_HEADER, consent_routes, record_global_privacy_control};
+pub use http::{
+    ConsentOpenApi, ConsentRecordDto, GPC_HEADER, consent_routes, record_global_privacy_control,
+};
 pub use memory::InMemoryConsentStore;
 pub use policy::{ConsentPolicy, global_privacy_control};
 #[cfg(feature = "consent")]

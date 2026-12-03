@@ -6,6 +6,7 @@
 
 pub mod codes;
 pub mod consent;
+mod portable;
 mod receipt;
 #[cfg(feature = "server")]
 mod server;
@@ -15,6 +16,10 @@ mod validation;
 #[cfg(feature = "server")]
 pub use server::*;
 
+pub use portable::{
+    EXPORT_FORMAT, EXPORT_FORMAT_VERSION, EXPORT_SCHEMA, PortableCategory, PortableExport,
+    PortableExportError,
+};
 pub use receipt::{
     RECEIPT_PAYLOAD_TYPE, RECEIPT_TYPE, ReceiptError, ReceiptSigner, ReceiptVerifier, pae,
 };
