@@ -9,7 +9,7 @@
 [catalog]
 title = "Baukit engineering controls"
 description = "Technical controls that baukit crates, templates, gate steps and platform policies enforce by default in every product."
-revision = "5"
+revision = "6"
 last_modified = "2026-12-03T00:00:00Z"
 
 [frameworks.bsig]
@@ -182,6 +182,13 @@ title = "Recovery objectives and disaster recovery"
 statement = "Every product with a database states its recovery time and recovery point objectives in baukit.toml and ships a disaster recovery runbook. The platform failover and restore tests measure both values on every run, write a result record and fail when a value exceeds its target."
 enforced_by = [{ step = "baukit-check" }, { test = "cli/tests/check_continuity.rs", name = "a_backend_without_objectives_fails" }, { file = "templates/backend/docs/runbooks/disaster-recovery.md" }, { file = "deploy/platform/e2e/tests/postgres-failover/chainsaw-test.yaml" }, { test = "deploy/platform/e2e/test_continuity.py", name = "test_a_slow_recovery_fails_the_rto" }, { step = "platform-e2e" }]
 mappings = { iso22301 = ["8.2.2", "8.4.4", "8.4.5", "8.5"], soc2 = ["A1.2", "A1.3"], c5 = ["BCM-02", "BCM-03", "BCM-04"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 3"], iso27001 = ["5.29", "5.30", "8.14"] }
+
+[[control]]
+id = "BK-18"
+title = "Prototype data read audit"
+statement = "Data classed confidential-prototype loads as a type that returns its value only after writing a confidential_read audit entry with the actor, record id and purpose. The check fails when a table with such a column names no code that loads it this way."
+enforced_by = [{ step = "baukit-check" }, { test = "cli/tests/data_inventory.rs", name = "a_confidential_prototype_column_needs_a_read_audit_in_the_backend" }, { test = "rust/crates/baukit-audit/tests/confidential_read.rs", name = "a_read_of_a_prototype_record_writes_exactly_one_entry" }]
+mappings = { iso27001 = ["5.12", "8.15"] }
 
 [[crypto]]
 name = "Outbound TLS"

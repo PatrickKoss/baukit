@@ -70,6 +70,7 @@ fails when:
 - a column a migration creates is not classified, or a classified column no migration creates;
 - a migration uses a statement the reader does not follow;
 - a personal table lacks erasure or export, or names a delete text or route the product lacks;
+- a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
   list, or `[egress]` lists one nothing opens;
 - `mobile/privacy-manifest.json` differs from what the inventory produces.
@@ -87,6 +88,27 @@ Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (
 (baukit-mcp), `expo` (baukit-push) and `suite-peer` (baukit-suite with `delivery`). The check
 adds them when the backend depends on the crate with the needed feature.
 
+## Prototype data and TISAX
+
+Class a column that holds a customer's prototype data:
+
+```toml
+[tables.prototypes]
+read_audit = "drawing: Confidential<String>"
+
+[tables.prototypes.columns]
+drawing = { category = "operational", personal = false, class = "confidential-prototype" }
+```
+
+`read_audit` names the backend code that loads the column as `baukit_audit::Confidential<T>`. That
+type returns the value only after it has written an audit entry with the actor, record id and
+purpose. The check finds the text in the code, but it cannot see a second query that loads the same
+column as a plain `String`. Look for that in review.
+
+The VDA ISA workbook refers chapters 1 to 7 to ISO 27001 controls, and `control-matrix.md` lists
+them. Chapter 8 (prototypes) covers buildings, transport, test drives and events, and chapter 9
+covers data protection. Neither has an ISO 27001 reference, so the operator answers them.
+
 ## Render the documents
 
 ```bash
@@ -99,7 +121,7 @@ The render merges the product controls into the baukit catalog and writes:
 | File | Content |
 |---|---|
 | `tom.md` | The Article 32 TOM document (Technische und organisatorische Maßnahmen) with German headings per Art. 32(1)(a) to (d) and Art. 25. |
-| `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it. |
+| `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it, and the VDA ISA (TISAX) chapters by their ISO 27001 controls. |
 | `asvs-l2-checklist.md` | Every ASVS 5.0 level 1 and level 2 requirement, checked when a control maps to it. |
 | `component-definition.json` | The merged catalog as an OSCAL 1.1.3 component definition. |
 | `record-of-processing.md` | The GDPR Art. 30(1) record: purposes, personal columns, recipients, transfers, erasure and export. |

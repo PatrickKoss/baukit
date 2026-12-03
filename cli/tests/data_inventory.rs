@@ -87,6 +87,47 @@ fn a_new_column_fails_until_it_is_classified() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_confidential_prototype_column_needs_a_read_audit_in_the_backend() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    fs::write(
+        root.join("backend/migrations/9001_items_drawing.sql"),
+        "ALTER TABLE items ADD COLUMN drawing TEXT;\n",
+    )?;
+    let classified = fs::read_to_string(root.join("data-inventory.toml"))?.replace(
+        "name = { category = \"user-content\", personal = true }\n",
+        "name = { category = \"user-content\", personal = true }\ndrawing = { category = \"user-content\", personal = true, class = \"confidential-prototype\" }\n",
+    );
+    fs::write(root.join("data-inventory.toml"), &classified)?;
+    assert_eq!(
+        messages(&root)?,
+        vec!["data-inventory.toml: table items has a confidential-prototype column and needs `read_audit = \"...\"` naming the code that loads it as Confidential<...>".to_owned()]
+    );
+
+    let audited = classified.replace(
+        "[tables.items.columns]",
+        "read_audit = \"drawing: Confidential<String>\"\n\n[tables.items.columns]",
+    );
+    fs::write(root.join("data-inventory.toml"), audited)?;
+    assert_eq!(
+        messages(&root)?,
+        vec!["data-inventory.toml: items: read_audit text `drawing: Confidential<String>` does not appear in the backend source".to_owned()]
+    );
+
+    let source = root.join("backend/crates/prototypes/src");
+    fs::create_dir_all(&source)?;
+    fs::write(source.join("lib.rs"), "// drawing: Confidential<String>\n")?;
+    assert_eq!(messages(&root)?.len(), 1, "a comment is not a read");
+
+    fs::write(
+        source.join("lib.rs"),
+        "struct Row {\n    drawing: Confidential<String>,\n}\n",
+    )?;
+    assert_eq!(messages(&root)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn a_dropped_column_left_in_the_inventory_is_stale() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = platform_product(parent.path())?;

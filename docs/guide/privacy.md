@@ -198,7 +198,8 @@ in the analytics provider as part of the product's deletion runbook.
 ## Audit log
 
 `baukit-audit` records sign-ins, role changes, API token creation and revocation, exports,
-erasures, admin actions and config changes in a hash chain per tenant. Call
+erasures, admin actions, config changes and reads of `confidential-prototype` data (see
+[Compliance](compliance.md#prototype-data-and-tisax)) in a hash chain per tenant. Call
 `baukit_audit::append_in_transaction` inside the transaction that makes the change, so the entry
 and the change commit together. Entries carry a pseudonymous subject UUID from
 `AuditLog::pseudonym`, never the account id, an email address, a token, an IP address or a user
