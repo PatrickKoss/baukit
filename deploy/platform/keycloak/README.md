@@ -56,8 +56,8 @@ An overlay must:
 
 No credential reaches a container through its environment (`disallow-secrets-in-env`). The
 `wait-for-database` init container writes the database and bootstrap admin credentials from the
-mounted Secrets into `keycloak.conf` on a memory volume, and Keycloak starts with
-`--config-file`. The import Job reads the admin login as a Spring config tree.
+mounted Secrets into `keycloak.conf` on a memory volume, which Keycloak reads as
+`/opt/keycloak/conf/keycloak.conf`. The import Job reads the admin login as a Spring config tree.
 
 Products that call Keycloak in cluster (JWKS, token exchange) label both their namespace and their
 pods `baukit.dev/keycloak-client: "true"`. Everything else reaches it through Traefik.

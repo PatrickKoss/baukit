@@ -18,6 +18,44 @@ images:
 resources:
   - default-service-account.yaml
 patches:
+  # Memory request = limit = 1.3 x the e2e peak working set, no CPU limit
+  # (require-memory-limit-equals-request). GOMEMLIMIT follows limits.memory.
+  - target:
+      kind: Deployment
+      name: source-controller
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 100m, memory: 80Mi}
+          limits: {memory: 80Mi}
+  - target:
+      kind: Deployment
+      name: kustomize-controller
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 100m, memory: 144Mi}
+          limits: {memory: 144Mi}
+  - target:
+      kind: Deployment
+      name: helm-controller
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 100m, memory: 288Mi}
+          limits: {memory: 288Mi}
+  - target:
+      kind: Deployment
+      name: notification-controller
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 100m, memory: 64Mi}
+          limits: {memory: 64Mi}
   - target:
       kind: Deployment
       name: (kustomize-controller|helm-controller)

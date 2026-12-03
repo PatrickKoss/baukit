@@ -37,8 +37,9 @@ spec:
         cpu: 100m
         memory: 384Mi
       limits:
-        cpu: 1000m
-        memory: 1Gi
+        memory: 384Mi
+        # null drops the chart's default CPU limit.
+        cpu: null
     driver:
       kind: modern_ebpf
       modernEbpf:
@@ -120,8 +121,7 @@ spec:
           cpu: 10m
           memory: 32Mi
         limits:
-          cpu: 100m
-          memory: 64Mi
+          memory: 32Mi
       webui:
         enabled: false
       serviceMonitor:

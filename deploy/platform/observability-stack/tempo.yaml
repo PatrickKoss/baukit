@@ -39,8 +39,7 @@ spec:
           cpu: 100m
           memory: 256Mi
         limits:
-          cpu: 750m
-          memory: 1Gi
+          memory: 256Mi
       # Traces retention budget (§8.5): the single source of truth.
       retention: 168h
       # Sized to the 10Gi PVC; see the README storage section.

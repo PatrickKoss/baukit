@@ -12,24 +12,21 @@ spec:
             cpu: 10m
             memory: 48Mi
           limits:
-            cpu: 100m
-            memory: 128Mi
+            memory: 48Mi
     grafana:
       resources:
         requests:
           cpu: 25m
-          memory: 256Mi
+          memory: 384Mi
         limits:
-          cpu: 200m
-          memory: 768Mi
+          memory: 384Mi
     prometheusOperator:
       resources:
         requests:
           cpu: 25m
           memory: 96Mi
         limits:
-          cpu: 200m
-          memory: 256Mi
+          memory: 96Mi
     prometheus:
       prometheusSpec:
         retention: 2d
@@ -66,8 +63,7 @@ spec:
           cpu: 75m
           memory: 192Mi
         limits:
-          cpu: 500m
-          memory: 640Mi
+          memory: 192Mi
       persistence:
         size: 2Gi
     gateway:
@@ -97,8 +93,7 @@ spec:
           cpu: 75m
           memory: 192Mi
         limits:
-          cpu: 500m
-          memory: 512Mi
+          memory: 192Mi
     persistence:
       size: 2Gi
 ---
@@ -113,7 +108,6 @@ spec:
       resources:
         requests:
           cpu: 25m
-          memory: 64Mi
+          memory: 112Mi
         limits:
-          cpu: 200m
-          memory: 192Mi
+          memory: 112Mi

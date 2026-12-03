@@ -88,8 +88,7 @@ spec:
           cpu: 100m
           memory: 256Mi
         limits:
-          cpu: 750m
-          memory: 1Gi
+          memory: 256Mi
       persistence:
         enabled: true
         size: 20Gi
@@ -117,8 +116,7 @@ spec:
           cpu: 20m
           memory: 32Mi
         limits:
-          cpu: 150m
-          memory: 128Mi
+          memory: 32Mi
       metrics:
         image:
           digest: sha256:9709581d7e6693663fdcb70e67993679b1d116329c6fc62bf318bd461bd28b14
@@ -128,8 +126,7 @@ spec:
             cpu: 10m
             memory: 16Mi
           limits:
-            cpu: 100m
-            memory: 64Mi
+            memory: 16Mi
 
     chunksCache:
       enabled: false

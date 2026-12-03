@@ -75,8 +75,7 @@ spec:
             cpu: 20m
             memory: 64Mi
           limits:
-            cpu: 200m
-            memory: 192Mi
+            memory: 64Mi
         storage:
           volumeClaimTemplate:
             spec:
@@ -99,9 +98,8 @@ spec:
         resources:
           requests:
             cpu: 10m
-            memory: 32Mi
+            memory: 64Mi
           limits:
-            cpu: 100m
             memory: 64Mi
       # The overlay creates this Secret with admin-user and admin-password. Grafana expands
       # $__file{} from the mounted files, so neither value sits in the pod's environment
@@ -123,10 +121,9 @@ spec:
       resources:
         requests:
           cpu: 50m
-          memory: 256Mi
+          memory: 384Mi
         limits:
-          cpu: 300m
-          memory: 768Mi
+          memory: 384Mi
       sidecar:
         image:
           sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880
@@ -135,10 +132,9 @@ spec:
         resources:
           requests:
             cpu: 10m
-            memory: 64Mi
+            memory: 144Mi
           limits:
-            cpu: 100m
-            memory: 256Mi
+            memory: 144Mi
         # The sidecars read ConfigMaps only and do not call Grafana's reload API, so they need
         # neither the admin credentials nor list and watch on Secrets. Grafana rescans the
         # dashboard files itself; datasources load once at start through the init container.
@@ -358,10 +354,9 @@ spec:
       resources:
         requests:
           cpu: 20m
-          memory: 64Mi
+          memory: 128Mi
         limits:
-          cpu: 150m
-          memory: 192Mi
+          memory: 128Mi
 
     nodeExporter:
       enabled: true
@@ -391,8 +386,7 @@ spec:
           cpu: 20m
           memory: 32Mi
         limits:
-          cpu: 150m
-          memory: 96Mi
+          memory: 32Mi
 
     prometheusOperator:
       priorityClassName: platform-standard
@@ -412,9 +406,8 @@ spec:
           resources:
             requests:
               cpu: 10m
-              memory: 32Mi
+              memory: 64Mi
             limits:
-              cpu: 100m
               memory: 64Mi
       prometheusConfigReloader:
         image:
@@ -425,15 +418,13 @@ spec:
             cpu: 10m
             memory: 32Mi
           limits:
-            cpu: 100m
-            memory: 64Mi
+            memory: 32Mi
       resources:
         requests:
           cpu: 50m
           memory: 128Mi
         limits:
-          cpu: 300m
-          memory: 384Mi
+          memory: 128Mi
 
     prometheus:
       # Flux controllers, as in fluxcd/flux2-monitoring-example.
@@ -475,12 +466,12 @@ spec:
         retention: 30d
         # About 85% of the 30Gi PVC, in Prometheus base-2 units. Change both together.
         retentionSize: 25GB
+        # The local peak was 549Mi; a production series count and a WAL replay need the old limit.
         resources:
           requests:
             cpu: 200m
-            memory: 512Mi
+            memory: 2Gi
           limits:
-            cpu: "1"
             memory: 2Gi
         storageSpec:
           volumeClaimTemplate:

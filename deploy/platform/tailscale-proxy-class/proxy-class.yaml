@@ -21,15 +21,13 @@ spec:
         resources:
           requests:
             cpu: 10m
-            memory: 32Mi
+            memory: 128Mi
           limits:
-            cpu: 500m
             memory: 128Mi
       tailscaleInitContainer:
         resources:
           requests:
             cpu: 1m
-            memory: 8Mi
+            memory: 32Mi
           limits:
-            cpu: 50m
             memory: 32Mi

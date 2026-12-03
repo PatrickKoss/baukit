@@ -38,8 +38,7 @@ spec:
               cpu: 1m
               memory: 4Mi
             limits:
-              cpu: 20m
-              memory: 16Mi
+              memory: 4Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

@@ -58,37 +58,32 @@ spec:
         csiAttacher:
           requests:
             cpu: 10m
-            memory: 32Mi
+            memory: 128Mi
           limits:
-            cpu: 100m
-            memory: 64Mi
+            memory: 128Mi
         csiResizer:
           requests:
             cpu: 10m
-            memory: 32Mi
+            memory: 128Mi
           limits:
-            cpu: 100m
-            memory: 64Mi
+            memory: 128Mi
         csiProvisioner:
           requests:
             cpu: 10m
-            memory: 32Mi
+            memory: 128Mi
           limits:
-            cpu: 100m
-            memory: 64Mi
+            memory: 128Mi
         livenessProbe:
           requests:
             cpu: 5m
-            memory: 16Mi
+            memory: 128Mi
           limits:
-            cpu: 50m
-            memory: 32Mi
+            memory: 128Mi
         hcloudCSIDriver:
           requests:
             cpu: 25m
-            memory: 64Mi
+            memory: 128Mi
           limits:
-            cpu: 200m
             memory: 128Mi
     node:
       priorityClassName: platform-critical
@@ -103,23 +98,20 @@ spec:
         csiNodeDriverRegistrar:
           requests:
             cpu: 10m
-            memory: 32Mi
+            memory: 128Mi
           limits:
-            cpu: 100m
-            memory: 64Mi
+            memory: 128Mi
         livenessProbe:
           requests:
             cpu: 5m
-            memory: 16Mi
+            memory: 128Mi
           limits:
-            cpu: 50m
-            memory: 32Mi
+            memory: 128Mi
         hcloudCSIDriver:
           requests:
             cpu: 25m
-            memory: 64Mi
+            memory: 128Mi
           limits:
-            cpu: 200m
             memory: 128Mi
     metrics:
       enabled: true

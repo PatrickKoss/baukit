@@ -37,8 +37,9 @@ spec:
         cpu: 10m
         memory: 32Mi
       limits:
-        cpu: 250m
-        memory: 256Mi
+        memory: 32Mi
+        # null drops the chart's default CPU limit.
+        cpu: null
 
     securityContext:
       enabled: true

@@ -76,7 +76,7 @@ spec:
               mountPath: /kc-conf
           resources:
             requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 200m, memory: 64Mi}
+            limits: {memory: 16Mi}
           securityContext: &container-security
             allowPrivilegeEscalation: false
             capabilities:
@@ -88,8 +88,8 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -c, cp -R /opt/keycloak/lib/quarkus/. /seed/]
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 200m, memory: 64Mi}
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 64Mi}
           securityContext: *container-security
           volumeMounts:
             - name: quarkus
@@ -111,7 +111,7 @@ spec:
               value: local
           resources:
             requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: "1", memory: 768Mi}
+            limits: {memory: 256Mi}
           securityContext: *container-security
           volumeMounts: &keycloak-mounts
             - name: quarkus
@@ -124,7 +124,7 @@ spec:
         - name: keycloak
           image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
           imagePullPolicy: IfNotPresent
-          args: [start, --optimized, --config-file=/kc-conf/keycloak.conf]
+          args: [start, --optimized]
           env:
             - name: KC_DB
               value: postgres
@@ -190,9 +190,8 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 640Mi
+              memory: 1Gi
             limits:
-              cpu: "1"
               memory: 1Gi
           securityContext: *container-security
           volumeMounts:
@@ -202,8 +201,10 @@ spec:
               mountPath: /opt/keycloak/data
             - name: tmp
               mountPath: /tmp
+            # Keycloak 26 has no --config-file; it reads conf/keycloak.conf.
             - name: kc-conf
-              mountPath: /kc-conf
+              mountPath: /opt/keycloak/conf/keycloak.conf
+              subPath: keycloak.conf
               readOnly: true
       volumes:
         - name: credentials

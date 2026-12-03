@@ -80,9 +80,8 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 768Mi
             limits:
-              cpu: 400m
               memory: 768Mi
           securityContext:
             allowPrivilegeEscalation: false
@@ -184,9 +183,8 @@ spec:
           resources:
             requests:
               cpu: 10m
-              memory: 128Mi
+              memory: 256Mi
             limits:
-              cpu: 200m
               memory: 256Mi
           securityContext:
             allowPrivilegeEscalation: false

@@ -41,8 +41,7 @@ patches:
             cpu: 25m
             memory: 64Mi
           limits:
-            cpu: 200m
-            memory: 256Mi
+            memory: 64Mi
       - op: add
         path: /spec/template/spec/priorityClassName
         value: platform-standard

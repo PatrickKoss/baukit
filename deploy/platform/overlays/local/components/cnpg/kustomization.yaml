@@ -22,8 +22,5 @@ patches:
         path: /spec/values/resources/requests/memory
         value: 64Mi
       - op: replace
-        path: /spec/values/resources/limits/cpu
-        value: 150m
-      - op: replace
         path: /spec/values/resources/limits/memory
-        value: 192Mi
+        value: 64Mi
