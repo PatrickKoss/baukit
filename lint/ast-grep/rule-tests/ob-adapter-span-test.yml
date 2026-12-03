@@ -2,12 +2,12 @@ id: ob-adapter-span
 valid:
   - |
     impl ItemRepository for PostgresItemRepository {
-        #[tracing::instrument(skip_all, err)]
+        #[tracing::instrument(skip_all, err(level = "warn"))]
         async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
     }
   - |
     impl ItemRepository for PostgresItemRepository {
-        #[instrument(err, skip_all)]
+        #[instrument(err(level = Level::WARN), skip_all)]
         /// Loads one item.
         #[expect(clippy::too_many_lines, reason = "one query")]
         fn get(&self, id: Uuid) -> impl Future<Output = Result<Item, RepositoryError>> + Send { async move { load(id).await } }
@@ -37,10 +37,20 @@ invalid:
     }
   - |
     impl ItemRepository for PostgresItemRepository {
-        #[tracing::instrument(err)]
+        #[tracing::instrument(err(level = "warn"))]
         async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
     }
   - |
     impl<P: Ports> Store for Pg<P> {
         fn get(&self) -> impl Future<Output = Result<u8, E>> + Send { async move { Ok(1) } }
+    }
+  - |
+    impl ItemRepository for PostgresItemRepository {
+        #[tracing::instrument(skip_all, err)]
+        async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+    }
+  - |
+    impl ItemRepository for PostgresItemRepository {
+        #[tracing::instrument(skip_all, err(level = "error"))]
+        async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
     }

@@ -1,5 +1,35 @@
 id: ob-adapter-span
 snapshots:
+  "impl ItemRepository for PostgresItemRepository {\n    #[tracing::instrument(err(level = \"warn\"))]\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
+    labels:
+    - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
+      style: primary
+      start: 101
+      end: 182
+    - source: async
+      style: secondary
+      start: 101
+      end: 106
+    - source: ItemRepository
+      style: secondary
+      start: 5
+      end: 19
+    - source: |-
+        impl ItemRepository for PostgresItemRepository {
+            #[tracing::instrument(err(level = "warn"))]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 0
+      end: 184
+    - source: |-
+        {
+            #[tracing::instrument(err(level = "warn"))]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 47
+      end: 184
   "impl ItemRepository for PostgresItemRepository {\n    #[tracing::instrument(err)]\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
     labels:
     - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
@@ -60,6 +90,66 @@ snapshots:
       style: secondary
       start: 47
       end: 173
+  "impl ItemRepository for PostgresItemRepository {\n    #[tracing::instrument(skip_all, err(level = \"error\"))]\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
+    labels:
+    - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
+      style: primary
+      start: 112
+      end: 193
+    - source: async
+      style: secondary
+      start: 112
+      end: 117
+    - source: ItemRepository
+      style: secondary
+      start: 5
+      end: 19
+    - source: |-
+        impl ItemRepository for PostgresItemRepository {
+            #[tracing::instrument(skip_all, err(level = "error"))]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 0
+      end: 195
+    - source: |-
+        {
+            #[tracing::instrument(skip_all, err(level = "error"))]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 47
+      end: 195
+  "impl ItemRepository for PostgresItemRepository {\n    #[tracing::instrument(skip_all, err)]\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
+    labels:
+    - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
+      style: primary
+      start: 95
+      end: 176
+    - source: async
+      style: secondary
+      start: 95
+      end: 100
+    - source: ItemRepository
+      style: secondary
+      start: 5
+      end: 19
+    - source: |-
+        impl ItemRepository for PostgresItemRepository {
+            #[tracing::instrument(skip_all, err)]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 0
+      end: 178
+    - source: |-
+        {
+            #[tracing::instrument(skip_all, err)]
+            async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }
+        }
+      style: secondary
+      start: 47
+      end: 178
   "impl ItemRepository for PostgresItemRepository {\n    async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }\n}\n":
     labels:
     - source: "async fn get(&self, id: Uuid) -> Result<Item, RepositoryError> { load(id).await }"
