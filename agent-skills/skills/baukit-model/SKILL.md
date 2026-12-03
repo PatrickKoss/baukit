@@ -72,17 +72,18 @@ TraceInit == Init /\ TraceCursorInit
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, l>>
 ```
 
-An action nothing logs, such as `Expire`, goes in `Silent`. Keep those few, because each one can explain away a bad trace. Copy the last four lines of `JobLeaseTrace.cfg` (`TraceProgress`, `TraceIncomplete`, `CHECK_DEADLOCK`) and the constants of the fixed config. `BaukitTrace.tla` is built into the CLI.
+An action nothing logs, such as `Expire`, goes in `Silent`. Keep those few, because each one can explain away a bad trace. Copy the last three lines of `JobLeaseTrace.cfg` (`TraceProgress`, `TraceIncomplete`, `CHECK_DEADLOCK`) and the constants of the fixed config. `BaukitTrace.tla` is built into the CLI.
 
 The model covers one row, but a real trace mixes many. `JobLeaseTrace.project` holds `job`, so each job's lines are checked on their own. Split this way only when no statement couples two rows.
 
 ## 5. Emit the events
 
-Add `baukit-trace` as an optional dependency behind a `trace-validation` feature of the product crate, and add that feature to the `trace-validation` list of the `-bin` crate. A release build must not contain it, and `baukit check trace-build` enforces that.
+Add `baukit-trace` as an optional dependency of the product crate and a feature `trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation"]`, and add that feature to the `trace-validation` list of the `-bin` crate. A release build must not contain it, and `baukit check trace-build` enforces that.
 
 Emit from the row the statement returned (`RETURNING`), never from a second read:
 
 ```rust
+#[cfg(feature = "trace-validation")]
 baukit_trace::trace_event!(sink, model: "Payment", node: "api", event: "Charge",
     args: { order: order_id },
     state: { status: "charged" });
