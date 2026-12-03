@@ -53,16 +53,11 @@ spec:
             - -c
             - ulimit -Sn 65536 && exec /etc/rustfs/entrypoint.sh rustfs
           env:
-            - name: RUSTFS_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: rustfs-root
-                  key: username
-            - name: RUSTFS_SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: rustfs-root
-                  key: password
+            # Read from the mounted Secret, so the keys stay out of the environment.
+            - name: RUSTFS_ACCESS_KEY_FILE
+              value: /credentials/username
+            - name: RUSTFS_SECRET_KEY_FILE
+              value: /credentials/password
             - name: RUSTFS_REGION
               value: us-east-1
             - name: RUSTFS_CONSOLE_ENABLE
@@ -97,10 +92,17 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: credentials
+              mountPath: /credentials
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: rustfs
+        - name: credentials
+          secret:
+            secretName: rustfs-root
+            defaultMode: 0440
 ---
 apiVersion: v1
 kind: Service
@@ -159,6 +161,9 @@ spec:
             - -ec
           args:
             - |
+              # The keys come from the mounted Secret into the credentials file, not the environment.
+              (umask 077; printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' \
+                "$(cat /credentials/username)" "$(cat /credentials/password)" > "$AWS_SHARED_CREDENTIALS_FILE")
               aws configure set default.s3.addressing_style path
               until curl -fsS "$AWS_ENDPOINT_URL/health" >/dev/null; do
                 sleep 2
@@ -168,16 +173,6 @@ spec:
                   aws s3api create-bucket --bucket "$bucket"
               done
           env:
-            - name: AWS_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef:
-                  name: rustfs-root
-                  key: username
-            - name: AWS_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: rustfs-root
-                  key: password
             - name: AWS_DEFAULT_REGION
               value: us-east-1
             - name: AWS_ENDPOINT_URL
@@ -198,3 +193,13 @@ spec:
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - name: credentials
+              mountPath: /credentials
+              readOnly: true
+      volumes:
+        # The pod runs as 1000 without an fsGroup.
+        - name: credentials
+          secret:
+            secretName: rustfs-root
+            defaultMode: 0444

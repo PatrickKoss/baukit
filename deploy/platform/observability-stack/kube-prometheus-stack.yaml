@@ -103,11 +103,22 @@ spec:
           limits:
             cpu: 100m
             memory: 64Mi
-      # The overlay creates this Secret with admin-user and admin-password.
+      # The overlay creates this Secret with admin-user and admin-password. Grafana expands
+      # $__file{} from the mounted files, so neither value sits in the pod's environment
+      # (disallow-secrets-in-env). The distroless image has no run.sh for __FILE.
       admin:
         existingSecret: grafana-admin
         userKey: admin-user
         passwordKey: admin-password
+      env:
+        GF_SECURITY_ADMIN_USER: $__file{/etc/secrets/grafana-admin/admin-user}
+        GF_SECURITY_ADMIN_PASSWORD: $__file{/etc/secrets/grafana-admin/admin-password}
+      extraSecretMounts:
+        - name: grafana-admin
+          secretName: grafana-admin
+          mountPath: /etc/secrets/grafana-admin
+          readOnly: true
+          defaultMode: 0400
       # Grafana 13.3 idles near 350Mi before provisioning; 384Mi OOM-killed it.
       resources:
         requests:
@@ -128,8 +139,13 @@ spec:
           limits:
             cpu: 100m
             memory: 256Mi
+        # The sidecars read ConfigMaps only and do not call Grafana's reload API, so they need
+        # neither the admin credentials nor list and watch on Secrets. Grafana rescans the
+        # dashboard files itself; datasources load once at start through the init container.
         dashboards:
           enabled: true
+          resource: configmap
+          skipReload: true
           label: grafana_dashboard
           labelValue: "1"
           searchNamespace: ALL
@@ -140,6 +156,9 @@ spec:
             foldersFromFilesStructure: true
         datasources:
           enabled: true
+          resource: configmap
+          skipReload: true
+          initDatasources: true
           defaultDatasourceEnabled: true
           uid: prometheus
           exemplarTraceIdDestinations:
@@ -184,6 +203,36 @@ spec:
         sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
         tag: v2.20.0
       replicas: 1
+      # The chart default without secrets: no dashboard or alert reads kube_secret_*, and the
+      # collector would need list and watch on every Secret.
+      collectors:
+        - certificatesigningrequests
+        - configmaps
+        - cronjobs
+        - daemonsets
+        - deployments
+        - endpointslices
+        - horizontalpodautoscalers
+        - ingresses
+        - jobs
+        - leases
+        - limitranges
+        - mutatingwebhookconfigurations
+        - namespaces
+        - networkpolicies
+        - nodes
+        - persistentvolumeclaims
+        - persistentvolumes
+        - poddisruptionbudgets
+        - pods
+        - replicasets
+        - replicationcontrollers
+        - resourcequotas
+        - services
+        - statefulsets
+        - storageclasses
+        - validatingwebhookconfigurations
+        - volumeattachments
       # Platform alerts select namespaces by this label through kube_namespace_labels.
       metricLabelsAllowlist:
         - namespaces=[app.kubernetes.io/part-of]
@@ -512,6 +561,41 @@ spec:
   postRenderers:
     - kustomize:
         patches:
+          # The chart grants its sidecars configmaps and secrets in one rule; they read only
+          # ConfigMaps. It also passes REQ_USERNAME from the admin Secret to the sidecars, which
+          # skip the reload call and do not use it.
+          - target:
+              group: rbac.authorization.k8s.io
+              version: v1
+              kind: ClusterRole
+              name: kube-prometheus-stack-grafana-clusterrole
+            patch: |-
+              - op: replace
+                path: /rules/0/resources
+                value: [configmaps]
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: kube-prometheus-stack-grafana
+            patch: |-
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: kube-prometheus-stack-grafana
+              spec:
+                template:
+                  spec:
+                    initContainers:
+                      - name: grafana-init-sc-datasources
+                        env:
+                          - name: REQ_USERNAME
+                            $patch: delete
+                    containers:
+                      - name: grafana-sc-dashboard
+                        env:
+                          - name: REQ_USERNAME
+                            $patch: delete
           - target:
               version: v1
               kind: Pod

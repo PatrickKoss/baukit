@@ -75,3 +75,14 @@ rules:
   - secrets
   verbs:
   - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: named-secret-watcher
+  namespace: platform
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [webhook-ca]
+    verbs: [get, list, watch, update]

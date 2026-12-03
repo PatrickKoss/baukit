@@ -7,11 +7,13 @@ metadata:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
     baukit.dev/reason: >-
-      prometheus-operator creates and deletes the StatefulSets, ConfigMaps and Secrets of the Prometheus and Alertmanager it runs and owns every monitoring.coreos.com kind, so the chart grants all verbs on those resources.
+      prometheus-operator creates and deletes the StatefulSets, ConfigMaps and Secrets of the Prometheus and Alertmanager it runs and owns every monitoring.coreos.com kind, so the chart grants all verbs on those resources. It lists and watches the Secrets that ServiceMonitors, PodMonitors and Alertmanager configs reference for scrape auth and TLS in any namespace (restrict-secret-list-rbac).
 spec:
   policyRefs:
     - kind: ValidatingPolicy
       name: restrict-wildcard-rbac
+    - kind: ValidatingPolicy
+      name: restrict-secret-list-rbac
   matchConditions:
     - name: workload
       expression: >-

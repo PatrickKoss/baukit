@@ -39,12 +39,21 @@ spec:
         csiAttacher:
           tag: "v4.13.0@sha256:d1a26170efed45491074ca4545c81844eee2b9043fb885ac01fb4aed6f8b72d2"
       replicaCount: 1
+      # The driver reads the token from the mounted Secret, not the environment
+      # (disallow-secrets-in-env).
       hcloudToken:
         value: ""
-        file: ""
-        existingSecret:
-          name: hcloud
-          key: token
+        file: /etc/hetzner/token
+      extraVolumes:
+        - name: hcloud-token
+          secret:
+            secretName: hcloud
+            items:
+              - {key: token, path: token}
+      extraVolumeMounts:
+        - name: hcloud-token
+          mountPath: /etc/hetzner
+          readOnly: true
       resources:
         csiAttacher:
           requests:

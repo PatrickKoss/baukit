@@ -46,6 +46,23 @@ patches:
       - op: add
         path: /spec/template/spec/priorityClassName
         value: platform-standard
+      # The sidecar image reference is public; upstream ships it in a Secret read through env,
+      # which disallow-secrets-in-env reports.
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0
+        value:
+          name: SIDECAR_IMAGE
+          value: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+  - target:
+      version: v1
+      kind: Secret
+      name: plugin-barman-cloud-5kkd8f288d
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: plugin-barman-cloud-5kkd8f288d
   - target:
       kind: NetworkPolicy
       name: allow-prometheus-scrape

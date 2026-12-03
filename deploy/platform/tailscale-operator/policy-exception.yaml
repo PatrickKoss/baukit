@@ -28,3 +28,26 @@ spec:
         object.metadata.?namespace.orValue("") == "tailscale" &&
         object.kind in ["StatefulSet", "Pod"] &&
         object.metadata.?labels[?"tailscale.com/managed"].orValue("") == "true"
+---
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: tailscale-secret-rbac
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      The Tailscale operator creates one state and auth-key Secret per proxy it runs and watches
+      them to reconcile each proxy's tailnet node, and every proxy stores its tailscaled state in a
+      Secret it finds at start. Both Roles are scoped to the tailscale namespace, where only the
+      operator's own Secrets live, and the Secret names are generated per proxy at runtime.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: restrict-secret-list-rbac
+  matchConditions:
+    - name: role
+      expression: >-
+        object.kind == "Role" && object.metadata.?namespace.orValue("") == "tailscale" &&
+        object.metadata.name in ["operator", "proxies"]

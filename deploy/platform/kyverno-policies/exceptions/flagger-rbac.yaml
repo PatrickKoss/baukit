@@ -7,11 +7,13 @@ metadata:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
     baukit.dev/reason: >-
-      Flagger reads whatever external metric a Canary names, so the chart grants get, list and watch on every resource of external.metrics.k8s.io; it writes nothing there.
+      Flagger reads whatever external metric a Canary names, so the chart grants get, list and watch on every resource of external.metrics.k8s.io; it writes nothing there. It also lists and watches Secrets to read the credentials of the metric providers and webhooks a Canary references, in that Canary's namespace (restrict-secret-list-rbac).
 spec:
   policyRefs:
     - kind: ValidatingPolicy
       name: restrict-wildcard-rbac
+    - kind: ValidatingPolicy
+      name: restrict-secret-list-rbac
   matchConditions:
     - name: workload
       expression: >-
