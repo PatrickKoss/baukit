@@ -20,6 +20,7 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Push and notifications](guide/push-and-notifications.md)
 - [Privacy](guide/privacy.md)
 - [Compliance](guide/compliance.md)
+- [BSI TR-03161 for health apps](guide/tr-03161.md)
 - [Outbound HTTP and limits](guide/outbound-and-limits.md)
 - [Frontend](guide/frontend.md)
 - [Observability](guide/observability.md)

@@ -95,6 +95,8 @@ migrations = 30
 "templates/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
 "templates/backend/**/openapi.json" = ["rust", "model-traces"]
+# rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
+"docs/guide/tr-03161.md" = ["rust", "model-traces"]
 "agent-skills/**" = ["cli", "fixtures"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
