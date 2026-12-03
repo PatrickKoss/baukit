@@ -179,15 +179,56 @@ pub async fn open_pull_window(
     pass_horizon: Option<i64>,
 ) -> Result<PullWindow, PullGuardError> {
     check_pull_cursor(after.revision, FULL_RESYNC_CURSOR)?;
-    let hi: Option<i64> = sqlx::query_scalar(
-        "SELECT last_revision FROM sync_revisions WHERE owner_id = $1 FOR KEY SHARE",
-    )
-    .bind(owner_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let hi = lock_counter(transaction, owner_id).await?;
     let horizon = purge_horizon(transaction, owner_id)
         .await?
         .unwrap_or(FULL_RESYNC_CURSOR);
+    pull_window(after, pass_horizon, hi, horizon)
+}
+
+async fn lock_counter(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT last_revision FROM sync_revisions WHERE owner_id = $1 FOR KEY SHARE")
+        .bind(owner_id)
+        .fetch_optional(&mut **transaction)
+        .await
+}
+
+/// Checks `after`, takes `FOR KEY SHARE` on the owner's counter row and
+/// returns the purge horizon, which that lock keeps still until the
+/// transaction ends.
+pub(crate) async fn lock_pull_guard(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+    after: PullCursor,
+) -> Result<i64, PullGuardError> {
+    check_pull_cursor(after.revision, FULL_RESYNC_CURSOR)?;
+    lock_counter(transaction, owner_id).await?;
+    Ok(purge_horizon(transaction, owner_id)
+        .await?
+        .unwrap_or(FULL_RESYNC_CURSOR))
+}
+
+/// The owner's counter without a row lock, so it never waits.
+pub(crate) async fn read_counter(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT last_revision FROM sync_revisions WHERE owner_id = $1")
+        .bind(owner_id)
+        .fetch_optional(&mut **transaction)
+        .await
+}
+
+/// The window for `after` once the guard holds: `hi` is the counter it read.
+pub(crate) fn pull_window(
+    after: PullCursor,
+    pass_horizon: Option<i64>,
+    hi: Option<i64>,
+    horizon: i64,
+) -> Result<PullWindow, PullGuardError> {
     check_pass_cursor(after.revision, horizon, pass_horizon)?;
     let hi = hi.unwrap_or(FULL_RESYNC_CURSOR);
     if after.revision > hi {

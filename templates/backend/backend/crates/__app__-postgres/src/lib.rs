@@ -9,7 +9,7 @@ pub use platform::*;
     horizon::PullCursorError,
     pull::{PullCursor, merge_pull_page},
     purge::PullGuardError,
-    trace::{PullIsolation, SyncTrace, TracedRow, WriteOrder},
+    trace::{PullIsolation, SyncTrace, TracedRow},
 };
 use sqlx::{PgPool, Postgres, Transaction, pool::PoolConnection};
 use uuid::Uuid;
@@ -147,14 +147,13 @@ async fn allocate_revision(
 impl PostgresItemRepository {
     async fn commit_write(
         &self,
-        order: WriteOrder<'_>,
         transaction: Transaction<'_, Postgres>,
         owner: Uuid,
         revision: i64,
         row: TracedRow,
     ) -> Result<(), RepositoryError> {
         self.sync_trace
-            .commit_write(order, transaction, owner, revision, &[row])
+            .commit_write(transaction, owner, revision, &[row])
             .await
             .map_err(RepositoryError::unavailable)
     }
@@ -197,7 +196,6 @@ impl ItemRepository for PostgresItemRepository {
     async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
         let owner = sync_owner_id(&item.owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
-        let order = self.sync_trace.write_order().await;
         let revision = allocate_revision(&mut transaction, owner).await?;
         let created = sqlx::query_as::<_, ItemRow>(
             "INSERT INTO items (owner_id, id, name, revision) VALUES ($1, $2, $3, $4) \
@@ -229,8 +227,7 @@ impl ItemRepository for PostgresItemRepository {
             id: created.id,
             live: true,
         };
-        self.commit_write(order, transaction, owner, revision, row)
-            .await?;
+        self.commit_write(transaction, owner, revision, row).await?;
         Ok(created)
     }
 
@@ -238,7 +235,6 @@ impl ItemRepository for PostgresItemRepository {
     async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
         let owner = sync_owner_id(&item.owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
-        let order = self.sync_trace.write_order().await;
         let revision = allocate_revision(&mut transaction, owner).await?;
         let updated = sqlx::query_as::<_, ItemRow>(
             "UPDATE items SET name = $3, revision = $4, updated_at = now() \
@@ -260,8 +256,7 @@ impl ItemRepository for PostgresItemRepository {
             id: updated.0,
             live: true,
         };
-        self.commit_write(order, transaction, owner, revision, row)
-            .await?;
+        self.commit_write(transaction, owner, revision, row).await?;
         Ok(Some(item_from_row(&item.owner_id, updated)))
     }
 
@@ -269,7 +264,6 @@ impl ItemRepository for PostgresItemRepository {
     async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
         let owner = sync_owner_id(owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
-        let order = self.sync_trace.write_order().await;
         let revision = allocate_revision(&mut transaction, owner).await?;
         let tombstoned = sqlx::query(TOMBSTONE_ITEM)
             .bind(owner)
@@ -286,8 +280,7 @@ impl ItemRepository for PostgresItemRepository {
             id,
             live: false,
         };
-        self.commit_write(order, transaction, owner, revision, row)
-            .await?;
+        self.commit_write(transaction, owner, revision, row).await?;
         Ok(true)
     }
 

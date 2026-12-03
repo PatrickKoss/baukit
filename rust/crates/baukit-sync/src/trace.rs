@@ -34,7 +34,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    pull::{PullCursor, PullWindow, open_pull_window},
+    pull::{PullCursor, PullWindow, lock_pull_guard, open_pull_window, pull_window, read_counter},
     purge::{
         Candidate as PurgedRow, PullGuardError, PurgeError, PurgedTable, TombstoneTable,
         purge_tombstones_with,
@@ -133,6 +133,14 @@ impl SyncTrace {
     ///
     /// # Errors
     /// Whatever [`open_pull_window`] returns.
+    ///
+    /// A trace build orders `Begin` against [`Self::commit_write`] with an
+    /// in-process lock, because the counter `UPDATE` does not conflict with the
+    /// guard's `FOR KEY SHARE`. Under `READ COMMITTED` the guard locks first,
+    /// outside that lock, so a pull waiting on an erasure or a purge never
+    /// holds it; `hi` is then read again under it without a row lock. Under
+    /// `REPEATABLE READ` the guard statement takes the snapshot `hi` comes
+    /// from, so the whole guard runs under the lock.
     pub async fn open_pull_window(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
@@ -141,39 +149,43 @@ impl SyncTrace {
         pass_horizon: Option<i64>,
         isolation: PullIsolation,
     ) -> Result<PullWindow, PullGuardError> {
-        let _order = self.0.order().await;
-        let window = open_pull_window(transaction, owner_id, after, pass_horizon).await;
-        self.0.begin(owner_id, isolation, &window).await;
-        window
-    }
-
-    /// Orders a write against pulls. Take it before the write's first
-    /// `sync_revisions` statement and pass it to [`Self::commit_write`]. A
-    /// trace build holds an in-process lock from here to the logged commit,
-    /// and [`Self::open_pull_window`] holds the same lock across the guard and
-    /// `Begin`, so a pull's `Begin` lands on the side of the `WriteOne` its `hi`
-    /// saw: the write's counter `UPDATE` does not conflict with the guard's
-    /// `FOR KEY SHARE`. Taking it before the counter row means no write waits
-    /// for the lock while it holds that row, which a pull blocked on an
-    /// erasure's `FOR UPDATE` would otherwise wait behind.
-    pub async fn write_order(&self) -> WriteOrder<'_> {
-        WriteOrder(self.0.order().await)
+        if !self.0.enabled() {
+            return open_pull_window(transaction, owner_id, after, pass_horizon).await;
+        }
+        match isolation {
+            PullIsolation::RepeatableRead => {
+                let _order = self.0.order().await;
+                let window = open_pull_window(transaction, owner_id, after, pass_horizon).await;
+                self.0.begin(owner_id, isolation, &window).await;
+                window
+            }
+            PullIsolation::ReadCommitted => {
+                let horizon = lock_pull_guard(transaction, owner_id, after).await?;
+                let _order = self.0.order().await;
+                let hi = read_counter(transaction, owner_id).await?;
+                let window = pull_window(after, pass_horizon, hi, horizon);
+                self.0.begin(owner_id, isolation, &window).await;
+                window
+            }
+        }
     }
 
     /// Commits a write transaction that stamped `rows` with `revision`, then logs
-    /// it like [`Self::committed_write`], and releases `order`.
+    /// it like [`Self::committed_write`]. A trace build holds the lock
+    /// [`Self::open_pull_window`] takes for `Begin` across the commit and the
+    /// line, and nothing waits on a row lock while holding it: a commit does
+    /// not, and a pull reads `hi` under it without one.
     ///
     /// # Errors
     /// Whatever the commit returns; nothing is logged then.
     pub async fn commit_write(
         &self,
-        order: WriteOrder<'_>,
         transaction: Transaction<'_, Postgres>,
         owner_id: Uuid,
         revision: i64,
         rows: &[TracedRow],
     ) -> Result<(), sqlx::Error> {
-        let WriteOrder(_order) = order;
+        let _order = self.0.order().await;
         transaction.commit().await?;
         self.0.write(owner_id, revision, rows).await;
         Ok(())
@@ -241,16 +253,6 @@ impl SyncTrace {
 }
 
 pub(crate) use imp::Tracer;
-
-/// A write's place in the trace order, from [`SyncTrace::write_order`].
-#[must_use = "pass it to SyncTrace::commit_write"]
-pub struct WriteOrder<'a>(imp::Order<'a>);
-
-impl std::fmt::Debug for WriteOrder<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("WriteOrder")
-    }
-}
 
 #[cfg(not(feature = "trace-validation"))]
 mod imp {
@@ -336,6 +338,10 @@ mod imp {
             _revision: i64,
         ) -> impl Future<Output = ()> + Send {
             ready(())
+        }
+
+        pub(crate) const fn enabled(&self) -> bool {
+            false
         }
 
         pub(crate) fn order(&self) -> impl Future<Output = Order<'_>> + Send {
@@ -596,6 +602,10 @@ mod imp {
             if let Some((sink, numbered)) = numbered {
                 lines::write(sink, owner, revision, &numbered).await;
             }
+        }
+
+        pub(crate) const fn enabled(&self) -> bool {
+            self.inner.is_some()
         }
 
         /// Holds nothing when tracing is off.
