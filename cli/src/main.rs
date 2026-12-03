@@ -5,11 +5,13 @@ use baukit_cli::{
     NewOptions,
     check::{CheckOptions, CheckRequest, run_check},
     cli::{
-        CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, InventoryCommand,
-        ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
+        CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
+        InventoryCommand, ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
     },
     compliance::{inventory::init as init_inventory, render as render_compliance, write_oscal},
-    doctor, generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
+    doctor,
+    evidence::{CosignSigner, EvidenceRequest, GhReleaseAssets},
+    generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
     models::{CollectRequest, collect},
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
                     command: InventoryCommand::Init { root },
                 },
         } => report(init_inventory(&root).map(|line| vec![line])),
+        Commands::Evidence(command) => report(evidence(command)),
         Commands::Models {
             command:
                 ModelsCommand::Trace {
@@ -49,6 +52,33 @@ fn main() -> ExitCode {
                 },
         } => trace_collect(dir, models, out),
     }
+}
+
+fn evidence(command: EvidenceCommand) -> Result<Vec<String>> {
+    let root = command.root;
+    let default_config = root.join("deploy/cosign-signing-config.json");
+    let signer = CosignSigner {
+        key: command.key,
+        public_key: root.join(command.public_key),
+        signing_config: command
+            .signing_config
+            .map(|config| root.join(config))
+            .or_else(|| default_config.is_file().then_some(default_config)),
+    };
+    let request = EvidenceRequest {
+        out: root.join(command.out),
+        release: command.release,
+        attestations: command.attestations,
+        gate_dir: command.gate_dir,
+        policy_reports: command.policy_reports,
+        restore_drills: command.restore_drills,
+        allow_missing: command.allow_missing,
+        root,
+    };
+    let assets = GhReleaseAssets {
+        repository: command.repo,
+    };
+    baukit_cli::evidence::collect(&request, &assets, &signer).map(|report| report.lines)
 }
 
 fn trace_collect(dir: PathBuf, models: PathBuf, out: Option<PathBuf>) -> ExitCode {

@@ -117,8 +117,68 @@ ISO 27001, SOC 2 or ASVS clause the CLI does not list fail the render.
 The clause lists live in `compliance/frameworks/` in baukit. They hold identifiers and short
 self-written names only. Read each clause's text at the `source` URL in that file.
 
+## Collect the evidence of a release
+
+An auditor for SOC 2 Type II or ISO 27001 asks for the same files every release. `baukit evidence`
+puts them into one tar archive and signs it with the product cosign key:
+
+```bash
+baukit evidence --release v1.4.0
+baukit evidence --release v1.4.0 --attestations build/attestations --allow-missing policy-report
+```
+
+| Directory in the archive | Taken from | Default flag value |
+|---|---|---|
+| `sbom/` | `*.cdx.json` and `*.spdx.json` release assets and `--attestations` directories | |
+| `vex/` | `*.openvex.json` and `*.vex.json`, same sources | |
+| `provenance/` | `*.slsa.json`, `*.provenance.json` and `*.intoto.jsonl`, same sources | |
+| `gate/` | `timings.txt` of the last gate run | `--gate-dir .ci-gate` |
+| `policy-reports/` | every `*.json` file | `--policy-reports .ci-gate/policy-reports` |
+| `restore-drills/` | each continuity record and its `.sigstore.json` signature | `--restore-drills .ci-gate/platform-e2e/continuity` |
+| `controls/` | `control-matrix.md` and `component-definition.json`, rendered from the catalog at that moment | |
+
+Release assets come from the GitHub release named by `--release`, through `gh release download`
+(`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so run the
+command on the commit the tag points to, after its gate and platform e2e run.
+
+The archive lands at `<out>/baukit-evidence-<release>.tar` (`--out`, default `.ci-gate/evidence`) with
+a `manifest.json` that lists every file with its kind, source and SHA-256. cosign signs it into
+`baukit-evidence-<release>.tar.sigstore.json` with `--key` (default `env://COSIGN_PRIVATE_KEY`, password
+in `COSIGN_PASSWORD`), then verifies that signature with `--public-key` (default `deploy/cosign.pub`).
+`--signing-config` defaults to `deploy/cosign-signing-config.json` when it exists, as for image signing.
+An auditor checks the archive with:
+
+```bash
+cosign verify-blob --key deploy/cosign.pub --insecure-ignore-tlog=true \
+  --bundle baukit-evidence-v1.4.0.tar.sigstore.json baukit-evidence-v1.4.0.tar
+```
+
+The command fails when a category has no file. `--allow-missing KIND` (one of `sbom`, `vex`,
+`provenance`, `gate-summary`, `policy-report`, `restore-drill`, `control-matrix`) accepts the gap and
+writes it under `missing` in the manifest, so the archive says what it lacks.
+
+### Restore drill records
+
+The platform e2e suites `backup-restore`, `postgres-failover` and `restore-test-cronjob` each write a
+continuity record (`fixtures/continuity/result-v1.schema.json`). With `BAUKIT_EVIDENCE_COSIGN_KEY` set
+to a cosign key reference, `deploy/platform/e2e/run.sh` signs each record into
+`<record>.sigstore.json` after the suites pass (`BAUKIT_EVIDENCE_SIGNING_CONFIG` passes a signing
+config). `baukit evidence` verifies every record against `--public-key` and refuses a record without a
+signature or with one that does not match, so the archive holds only drills the product key signed.
+
+The `postgres-restore-test` CronJob logs a `restore drill timing:` line with the restore start, the
+moment it verified the sentinel and the moment it wrote the sentinel. The `restore-test-cronjob` suite
+turns that line into its record. In a long-lived cluster, copy the line from the job log and run
+`deploy/platform/e2e/continuity.py record` and `continuity.py sign` the same way.
+
+### Release workflow
+
+baukit's own `release.yml` does not run `baukit evidence`: it holds no cosign key secret, and its
+release carries SBOMs only. Run the command by hand for a release that needs an archive, then attach
+the two files with `gh release upload <tag> .ci-gate/evidence/baukit-evidence-<tag>.tar*`.
+
 ## Reference
 
 - [CLI](cli.md)
 - [Privacy](privacy.md)
-- `cli/src/compliance/`, `cli/src/check/data_inventory.rs`
+- `cli/src/compliance/`, `cli/src/evidence/`, `cli/src/check/data_inventory.rs`

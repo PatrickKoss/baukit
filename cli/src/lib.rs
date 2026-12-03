@@ -23,6 +23,7 @@ mod doctor_screens;
 #[cfg(test)]
 mod doctor_tests;
 mod doctor_walk;
+pub mod evidence;
 mod gate_settings;
 mod gate_worker_caps;
 mod generate;

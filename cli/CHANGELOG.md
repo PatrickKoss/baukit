@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- New `baukit evidence --release TAG` writes `baukit-evidence-TAG.tar` with the release's SBOMs, VEX and provenance (GitHub release assets and `--attestations` directories), the gate's `timings.txt`, JSON policy reports, the signed restore drill records and the control matrix, plus a `manifest.json` with each file's SHA-256. cosign signs the archive with the product key and verifies the signature. A missing category fails unless `--allow-missing` names it, and a restore drill record without a valid signature always fails.
+
 ## [0.37.0] - 2026-12-03
 
 - Breaking for products: the `ob-adapter-span` and `ob-service-span` rules of `baukit check` require `err(level = "warn")` where they required `err`, and fail on bare `err` and `err(level = "error")`. Replace `err` with `err(level = "warn")` in each `#[tracing::instrument(...)]` they report. The level may be written `"warn"`, `"WARN"`, `Level::WARN` or `tracing::Level::WARN`. Inner spans then log the error at WARN and the HTTP response writes the one ERROR line per failed request.

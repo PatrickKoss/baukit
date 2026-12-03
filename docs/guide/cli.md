@@ -37,9 +37,10 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 | `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
 | `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
+| `baukit evidence --release TAG` | Collects SBOMs, VEX, provenance, the gate summary, policy reports, signed restore drill records and the control matrix into one archive signed with the product cosign key. Flags: `--root`, `--out`, `--repo`, `--attestations`, `--gate-dir`, `--policy-reports`, `--restore-drills`, `--key`, `--public-key`, `--signing-config`, `--allow-missing`. See [Compliance](compliance.md#collect-the-evidence-of-a-release). |
 | `baukit models trace --collect DIR` | Merges the trace files of every process under `DIR`, splits them per model and entity, and checks each part with `models/trace-check.sh`. |
 
-`new`, `doctor`, `generate` and `compliance` exit 0 on success and 1 on any error. `check` and
+`new`, `doctor`, `generate`, `compliance` and `evidence` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models trace` exits 1 on a rejected trace and 2
 when it cannot read the traces; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
