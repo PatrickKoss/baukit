@@ -3,6 +3,7 @@
 ## [Unreleased]
 {% if context.backend and context.auth_enabled %}
 - `GET /me/export` returns the caller's profile, items and consent history in the baukit data subject export format version 1. Copy `backend/crates/<app>-api/src/export.rs`, add `mod export;` and the route next to `GET /me` in the API crate, and add `export::export_current_user` to the OpenAPI paths. `data-inventory.toml` points `items`, `user_identities` and `consent_records` at the new route. Add your own personal tables to the export as described in the baukit data portability guide.
+{% endif %}{% if context.platform and context.auth_enabled %}- `GET /organizations/{organizationId}/membership` returns the caller's role in a hub organization. Set `{{ context.app_env }}__PLATFORM_HUB__API_URL` and `{{ context.app_env }}__PLATFORM_HUB__IDENTITY_DOMAIN` together to turn it on; without them it answers 403 and existing hub settings stay valid. Copy `crates/<app>-api/src/organizations.rs` and `tests/organization_membership.rs`, and take the changes in `crates/<app>-api/src/lib.rs` and `platform.rs`, and in `crates/<app>-bin/src/compose.rs` and `platform.rs`, from a fresh render. `PlatformServices` has a new field `organization_routes`; code that builds the struct itself must set it. Then run `scripts/openapi.sh` and `scripts/openapi-client.sh`.
 {% endif %}
 ## [0.37.0] - 2026-12-03
 

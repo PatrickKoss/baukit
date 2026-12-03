@@ -166,4 +166,9 @@ path = "src/bin/platform-purge.rs"
 [[test]]
 name = "platform_integration"
 path = "../../tests/platform_integration.rs"
+{% endif -%}
+{% if context.platform and context.auth_enabled %}
+[[test]]
+name = "organization_membership"
+path = "../../tests/organization_membership.rs"
 {% endif %}

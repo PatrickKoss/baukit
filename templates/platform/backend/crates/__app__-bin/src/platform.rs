@@ -5,10 +5,14 @@ use baukit_suite::platform::{
     EitherHandler, EntitlementEventHandler, EntitlementSource, Entitlements,
     PostgresEntitlementCache, PostgresPlatformInbox,
 };
-{% if not context.auth_enabled %}use baukit_telemetry::tracing::Instrument as _;
+{% if context.auth_enabled %}use baukit_suite::platform::{MembershipEvictionHandler, MembershipTrace};
+{% endif %}{% if not context.auth_enabled %}use baukit_telemetry::tracing::Instrument as _;
 {% endif %}{% if not context.auth_enabled %}use {{ context.app_crate }}_api::HubErasureCompletions;
 {% endif %}use {{ context.app_crate }}_api::HubTicketSource;
-{% if not context.auth_enabled %}use {{ context.app_crate }}_ports::ErasureCompletions;
+{% if context.auth_enabled %}use {{ context.app_crate }}_api::OrganizationApi;
+use {{ context.app_crate }}_api::organization_membership_router;
+use {{ context.app_crate }}_api::organization_plan;
+{% endif %}{% if not context.auth_enabled %}use {{ context.app_crate }}_ports::ErasureCompletions;
 {% endif %}use {{ context.app_crate }}_ports::PlatformEvents;
 use {{ context.app_crate }}_postgres::ProductPlatformHandler;
 {% if not context.auth_enabled %}use {{ context.app_crate }}_postgres::{ErasedSubjectFilter, PostgresPlatformErasures};
@@ -30,7 +34,9 @@ pub type ProductEntitlements<S = HubTicketSource> = Entitlements<PostgresEntitle
 pub struct PlatformServices<S = HubTicketSource> {
     pub router: Router,
     pub entitlements: ProductEntitlements<S>,
-}
+{% if context.auth_enabled %}    /// Organization routes that need the caller's `Principal`.
+    pub organization_routes: Router,
+{% endif %}}
 
 pub fn compose(
     pool: PgPool,
@@ -61,7 +67,14 @@ pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
         source.clone(),
     )?;
     let product = ProductPlatformHandler(events);
-    let handler = match source {
+{% if context.auth_enabled %}    let membership_trace = MembershipTrace::from_env(&crate::trace_process("api"), "r1")?;
+    let plan = organization_plan(
+        &config.platform,
+        &config.platform_hub,
+        Arc::<PostgresEntitlementCache>::clone(&cache),
+    )?
+    .map(|plan| Arc::new(plan.with_membership_trace(membership_trace.clone())));
+{% endif %}    let handler = match source {
         Some(source) => EitherHandler::Left(EntitlementEventHandler::new(
             config.platform.product_id.clone(),
             cache,
@@ -70,7 +83,18 @@ pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
         )),
         None => EitherHandler::Right(product),
     };
-{% if not context.auth_enabled %}    // Erased subjects are fenced before the entitlement handler pulls a fresh snapshot.
+{% if context.auth_enabled %}    // Hub membership events evict this replica's cached roles before the product sees them.
+    let organization_routes = organization_membership_router(OrganizationApi::new(
+        plan.clone(),
+        config.platform_hub.identity_domain.clone(),
+    ));
+    let handler = match plan {
+        Some(plan) => EitherHandler::Left(
+            MembershipEvictionHandler::new(plan, Arc::new(handler)).with_trace(membership_trace),
+        ),
+        None => EitherHandler::Right(handler),
+    };
+{% endif %}{% if not context.auth_enabled %}    // Erased subjects are fenced before the entitlement handler pulls a fresh snapshot.
     let handler = ErasedSubjectFilter::new(pool, handler);
 {% endif %}    let handler = Arc::new(handler);
     let router = match config.platform.receiver(inbox, handler)? {
@@ -80,7 +104,8 @@ pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
     Ok(PlatformServices {
         router,
         entitlements,
-    })
+{% if context.auth_enabled %}        organization_routes,
+{% endif %}    })
 }{% if not context.worker %}
 
 /// Daily scheduler hook. The cutoff keeps at least 30 days of delivery receipts.

@@ -340,6 +340,22 @@ fn add_mobile_worker_scripts(rendered: &mut RenderedFiles) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct OpenApiFragment {
+    paths: serde_json::Map<String, serde_json::Value>,
+    schemas: serde_json::Map<String, serde_json::Value>,
+}
+
+fn schema_object<'a>(
+    schema: &'a mut serde_json::Value,
+    pointer: &str,
+) -> Result<&'a mut serde_json::Map<String, serde_json::Value>> {
+    schema
+        .pointer_mut(pointer)
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| anyhow!("backend OpenAPI schema has no {pointer} object"))
+}
+
 fn add_platform_files(context: &TemplateContext, rendered: &mut RenderedFiles) -> Result<()> {
     if context.components.worker() {
         rendered.remove(Path::new(&format!(
@@ -353,14 +369,17 @@ fn add_platform_files(context: &TemplateContext, rendered: &mut RenderedFiles) -
             .get(schema_path)
             .ok_or_else(|| anyhow!("backend OpenAPI schema is missing"))?,
     )?;
-    schema
-        .get_mut("paths")
-        .and_then(serde_json::Value::as_object_mut)
-        .ok_or_else(|| anyhow!("backend OpenAPI schema has no paths object"))?
-        .insert(
-            "/platform/inbound".to_owned(),
-            serde_json::from_str(include_str!("../../resources/platform-openapi.json"))?,
-        );
+    schema_object(&mut schema, "/paths")?.insert(
+        "/platform/inbound".to_owned(),
+        serde_json::from_str(include_str!("../../resources/platform-openapi.json"))?,
+    );
+    if context.auth.enabled() {
+        let organizations: OpenApiFragment = serde_json::from_str(include_str!(
+            "../../resources/platform-organizations-openapi.json"
+        ))?;
+        schema_object(&mut schema, "/paths")?.extend(organizations.paths);
+        schema_object(&mut schema, "/components/schemas")?.extend(organizations.schemas);
+    }
     rendered.insert(
         schema_path.to_path_buf(),
         format!("{}\n", serde_json::to_string_pretty(&schema)?).into_bytes(),

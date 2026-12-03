@@ -22,7 +22,7 @@ ef0978d9905e7ddb52d6bb4d4a2913ddb87a28160cbfe91d9297365852c87987  CLAUDE.md
 52615a4c92581a4287845889f18138c40e9f05da8753d3bedf8b40c1c37870d5  backend/clippy.toml
 7ea1ec6e44d8eee68840d6719d56b3cd757f6ada8f254ebe3ad2dbb0623e96d0  backend/crates/snapshot-app-api/Cargo.toml
 03c5e787a985680eb4e9160bd1ef61d784d9a83e91ea65cf546e8452291d3179  backend/crates/snapshot-app-api/src/export.rs
-0732eed45597bb315cf9268c90424b82be323ca17f0ac42e836fc756cfd97ace  backend/crates/snapshot-app-api/src/lib.rs
+e4bc1d0f4ab3f434f2f96199404156d81c77b68d2b9257e0dc4b9e0a7631b017  backend/crates/snapshot-app-api/src/lib.rs
 53d0c804662698a7a5905a760f6c3fe5be59321e5ba2259fc0e1fced036798a0  backend/crates/snapshot-app-bin/Cargo.toml
 281fef12460811740cc82ec809e3ef2084ba046437b72aa60bfccad9180e6e7d  backend/crates/snapshot-app-bin/src/bin/api.rs
 2abd3cb01d4321cc4067185a22af4ac8ecc01a9cc77998f96a3f59d9393dc57a  backend/crates/snapshot-app-bin/src/bin/migrate.rs

@@ -143,8 +143,12 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
 {% endif %}    let api = protect_routes(
-        routes(deps.api_state.clone()),
-        late,
+{% if context.platform %}        routes(deps.api_state.clone()).merge({{ context.app_crate }}_api::account_layers(
+            platform.organization_routes,
+            &deps.api_state,
+        )),
+{% else %}        routes(deps.api_state.clone()),
+{% endif %}        late,
         deps.auth.clone(),
         limits.as_ref(),
     )?;

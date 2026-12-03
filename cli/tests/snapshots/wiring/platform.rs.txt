@@ -381,7 +381,10 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
     let api = protect_routes(
-        routes(deps.api_state.clone()),
+        routes(deps.api_state.clone()).merge(snapshot_app_api::account_layers(
+            platform.organization_routes,
+            &deps.api_state,
+        )),
         late,
         deps.auth.clone(),
         limits.as_ref(),

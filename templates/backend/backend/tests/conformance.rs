@@ -272,7 +272,8 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
     let fixtures = baukit_test::OperationFixtures::new()
         .path_value("id", &item_id)
         .path_value("operationId", "00000000-0000-0000-0000-000000000000")
-        .body(
+{% if context.platform %}        .path_value("organizationId", ZERO_ID)
+{% endif %}        .body(
             "put",
             "/items/{id}",
             serde_json::json!({"name": "bob-overwrite"}),
@@ -298,7 +299,12 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
                 "put",
                 "/me/consents/{purpose}",
                 "purpose is a policy code, not an owned id; consent_conformance.rs proves the caller scope",
-            ),
+            ){% if context.platform %}
+            .exclude(
+                "get",
+                "/organizations/{organizationId}/membership",
+                "the hub owns memberships; organization_membership.rs proves a second principal is denied",
+            ){% endif %},
     )
     .await;
     assert!(!cross_tenant.probed.is_empty(), "{cross_tenant}");
@@ -412,12 +418,14 @@ fn unreachable_pool() -> Result<sqlx::PgPool, sqlx::Error> {
 fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 {% if context.platform %}    let mut document = serde_json::to_value({{ context.app_crate }}_api::openapi_document())?;
     // baukit-suite serves `/platform/inbound`, and `compose_api` mounts it only when a hub is configured.
-    document
+{% if context.auth_enabled %}    // It also merges the organization route; organization_membership.rs runs the same check on it.
+{% endif %}    let paths = document
         .get_mut("paths")
         .and_then(Value::as_object_mut)
-        .ok_or("the OpenAPI document has no paths")?
-        .remove("/platform/inbound");
-    Ok(document)
+        .ok_or("the OpenAPI document has no paths")?;
+    paths.remove("/platform/inbound");
+{% if context.auth_enabled %}    paths.remove("/organizations/{organizationId}/membership");
+{% endif %}    Ok(document)
 {% else %}    let document = {{ context.app_crate }}_api::openapi_document();
     Ok(serde_json::to_value(document)?)
 {% endif %}}
