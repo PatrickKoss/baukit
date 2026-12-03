@@ -177,7 +177,7 @@ fn check(command: &CheckCommand) -> ExitCode {
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
-    reason = "CLI user output: `baukit check` `baukit policy check` and `baukit models check` and `baukit models trace` print findings and map them to their exit codes"
+    reason = "CLI user output: the check commands print findings and map them to their exit codes"
 )]
 fn findings_report(outcome: Result<(Vec<String>, bool)>) -> ExitCode {
     match outcome {

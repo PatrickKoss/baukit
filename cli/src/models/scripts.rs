@@ -112,7 +112,7 @@ impl Workspace {
     }
 }
 
-/// Model directory names under `models`, without `lib` and `smoke`.
+/// Directories under `models` that hold a spec or a config, without `lib` and `smoke`.
 pub(super) fn model_names(models: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(models) {
         Ok(entries) => entries,
@@ -123,12 +123,28 @@ pub(super) fn model_names(models: &Path) -> Result<Vec<String>> {
     for entry in entries {
         let entry = entry.with_context(|| format!("read {}", models.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if entry.file_type()?.is_dir() && !NOT_MODELS.contains(&name.as_str()) {
+        if entry.file_type()?.is_dir()
+            && !NOT_MODELS.contains(&name.as_str())
+            && holds_spec(&entry.path())?
+        {
             names.push(name);
         }
     }
     names.sort_unstable();
     Ok(names)
+}
+
+fn holds_spec(directory: &Path) -> Result<bool> {
+    for entry in fs::read_dir(directory).with_context(|| format!("read {}", directory.display()))? {
+        let path = entry
+            .with_context(|| format!("read {}", directory.display()))?
+            .path();
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        if matches!(extension, Some("tla" | "cfg")) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Writes the scripts, `lib/` and, when asked, the specs of baukit's models. Golden traces and
@@ -180,10 +196,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_names_skip_files_lib_and_smoke() -> Result<()> {
+    fn model_names_skip_files_lib_smoke_and_directories_without_a_spec() -> Result<()> {
         let models = tempfile::tempdir()?;
-        for dir in ["Payment", "lib", "smoke", "Inbox"] {
-            fs::create_dir(models.path().join(dir))?;
+        for file in [
+            "Payment/Payment.tla",
+            "lib/Common.tla",
+            "smoke/Smoke.tla",
+            "Inbox/Inbox.cfg",
+            "diagrams/flow.svg",
+        ] {
+            write(&models.path().join(file), b"")?;
         }
         fs::write(models.path().join("README.md"), "# Models\n")?;
         assert_eq!(model_names(models.path())?, ["Inbox", "Payment"]);
