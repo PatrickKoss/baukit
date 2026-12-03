@@ -57,7 +57,7 @@ tower.workspace = true
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
 # profile builds it, and the binary then refuses staging and production.
-trace-validation = ["baukit-telemetry/trace-validation", "baukit-sync/trace-validation"{% if context.auth_enabled or context.worker %}, "baukit-jobs/trace-validation"{% endif %}{% if context.auth_enabled %}, "baukit-auth/trace-validation"{% endif %}]
+trace-validation = ["baukit-telemetry/trace-validation", "baukit-sync/trace-validation"{% if context.auth_enabled or context.worker %}, "baukit-jobs/trace-validation"{% endif %}{% if context.auth_enabled %}, "baukit-auth/trace-validation"{% endif %}{% if context.platform %}, "baukit-suite/trace-validation"{% endif %}]
 
 [[bin]]
 name = "api"

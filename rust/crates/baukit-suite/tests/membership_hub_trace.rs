@@ -41,8 +41,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use baukit_config::Secret;
-use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
-use baukit_suite::platform::*;
+use baukit_suite::platform::{hub_stand_in::SignedDelivery, *};
 use baukit_trace::{TRACE_DIR_ENV, tracestate_with_clock};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -304,19 +303,15 @@ fn delivery(
         }
     })
     .to_string();
-    let mut request = Request::post("/platform/inbound")
-        .header("content-type", "application/json")
-        .header("x-suite-source", SOURCE)
-        .header("x-suite-timestamp", timestamp.to_string())
-        .header("x-suite-delivery-id", event_id)
-        .header(
-            "x-suite-signature",
-            sign_webhook_hmac_sha256(SECRET.as_bytes(), timestamp, event_id, body.as_bytes()),
-        );
-    if let Some(clock) = clock {
-        request = request.header("tracestate", tracestate_with_clock(Some("vendor=x"), clock));
+    let tracestate = clock.map(|clock| tracestate_with_clock(Some("vendor=x"), clock));
+    Ok(SignedDelivery {
+        source: SOURCE,
+        delivery_id: event_id,
+        timestamp,
+        body: &body,
+        tracestate: tracestate.as_deref(),
     }
-    Ok(request.body(Body::from(body))?)
+    .request(SECRET.as_bytes())?)
 }
 
 #[derive(Clone, Copy)]

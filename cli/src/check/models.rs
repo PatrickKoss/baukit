@@ -8,13 +8,15 @@ use super::{CheckContext, Finding, Rule, relative, walk};
 const NAME: &str = "model-traces";
 const MODELS_DIR: &str = "models";
 const EMIT_MACRO: &str = "trace_event!";
+const EMIT_RECORD: &str = "TraceRecord::new(";
 const TRACE_RUN: &str = "TraceRun::new(";
 const EVENT_CALL: &str = "IsEvent(\"";
 
 /// Every model with a `models/<Name>/<Name>Trace.tla` has Rust code that emits its events and a
 /// test that writes its traces, and every event the trace spec matches is still emitted.
 ///
-/// An emitter is a `.rs` file that calls `trace_event!` and holds the string literal `"<Name>"`.
+/// An emitter is a `.rs` file that calls `trace_event!` or builds a `TraceRecord::new(` for a
+/// database-ordered line, and holds the string literal `"<Name>"`.
 /// An event name is emitted when its literal sits in one of those files, which also covers a
 /// `trace_event!` whose `event:` comes from a helper in the same file. The trace test is a file
 /// of an emitter's crate that creates a `TraceRun` and sits under `tests/` or holds a test fn. A renamed event in code then
@@ -117,14 +119,17 @@ fn check_model(model: &str, shown: &str, spec: &str, sources: &[RustSource]) -> 
     let literal = format!("\"{model}\"");
     let emitters: Vec<&RustSource> = sources
         .iter()
-        .filter(|source| source.text.contains(EMIT_MACRO) && source.text.contains(&literal))
+        .filter(|source| {
+            (source.text.contains(EMIT_MACRO) || source.text.contains(EMIT_RECORD))
+                && source.text.contains(&literal)
+        })
         .collect();
     if emitters.is_empty() {
         return vec![Finding::error(
             NAME,
             shown,
             format!(
-                "no Rust file calls {EMIT_MACRO} for model {literal}; add the emission points the trace spec maps"
+                "no Rust file calls {EMIT_MACRO} or {EMIT_RECORD} for model {literal}; add the emission points the trace spec maps"
             ),
         )];
     }
@@ -159,7 +164,7 @@ fn check_model(model: &str, shown: &str, spec: &str, sources: &[RustSource]) -> 
                 Finding::error(
                     NAME,
                     shown,
-                    format!("event {quoted} is matched by the trace spec but no {EMIT_MACRO} emitter of {model} names it"),
+                    format!("event {quoted} is matched by the trace spec but no emitter of {model} names it"),
                 )
                 .at_line(line),
             );

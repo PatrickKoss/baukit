@@ -93,6 +93,32 @@ fn a_renamed_event_in_code_leaves_an_orphan() -> Result<()> {
 }
 
 #[test]
+fn a_database_record_emitter_passes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    lease_repo(root.path())?;
+    let emitter = EMITTER.replace(
+        "trace_event!(sink, model: MODEL, node: \"n\", event: ",
+        "TraceRecord::new(MODEL, \"n\", ",
+    );
+    write(root.path(), "crates/lease/src/lib.rs", &emitter)?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn a_database_record_emitter_still_needs_every_event() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    lease_repo(root.path())?;
+    let emitter = "const MODEL: &str = \"Lease\";\nfn grab() -> TraceRecord {\n    TraceRecord::new(MODEL, \"n\", \"Grab\")\n}\n";
+    write(root.path(), "crates/lease/src/lib.rs", emitter)?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    assert!(stdout.contains("event \"Drop\""), "{stdout}");
+    Ok(())
+}
+
+#[test]
 fn a_trace_spec_without_an_emitter_fails() -> Result<()> {
     let root = tempfile::tempdir()?;
     lease_repo(root.path())?;
@@ -104,7 +130,7 @@ fn a_trace_spec_without_an_emitter_fails() -> Result<()> {
     let (code, stdout) = check(root.path())?;
     assert_eq!(code, FINDINGS_EXIT, "{stdout}");
     assert!(
-        stdout.contains("no Rust file calls trace_event! for model \"Lease\""),
+        stdout.contains("no Rust file calls trace_event! or TraceRecord::new( for model \"Lease\""),
         "{stdout}"
     );
     Ok(())

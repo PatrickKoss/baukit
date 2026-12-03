@@ -1,3 +1,4 @@
+use super::inbox_trace::pre_read_outcome;
 use super::*;
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
@@ -5,13 +6,30 @@ use sqlx::{PgConnection, PgPool};
 /// Copy into a forward product migration. No peer-link or jobs schema required.
 pub const PLATFORM_MIGRATION_SQL: &str = include_str!("../../migrations/004_platform.sql");
 
+const RECEIPT_HASH_SQL: &str = "SELECT body_hash FROM platform_inbound_receipts WHERE event_id=$1";
+const PURGE_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED)";
+const PURGE_RETURNING_SQL: &str = "DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING event_id";
+
 #[derive(Clone)]
 pub struct PostgresPlatformInbox {
     pool: PgPool,
+    trace: SuiteInboxTrace,
 }
 impl PostgresPlatformInbox {
+    /// With the `trace-validation` feature and `BAUKIT_TRACE_DIR` set, the
+    /// inbox logs SuiteInbox trace lines under a process name of its own (see
+    /// [`SuiteInboxTrace`]). Otherwise it logs nothing.
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            trace: SuiteInboxTrace::for_inbox(),
+        }
+    }
+    /// Replaces the trace [`Self::new`] read from the environment.
+    #[must_use]
+    pub fn with_trace(mut self, trace: SuiteInboxTrace) -> Self {
+        self.trace = trace;
+        self
     }
     /// Purge a bounded batch. Keep receipts for at least 30 days before pruning.
     ///
@@ -26,8 +44,38 @@ impl PostgresPlatformInbox {
         if batch == 0 {
             return Err(PlatformError::Invalid);
         }
-        Ok(sqlx::query("DELETE FROM platform_inbound_receipts WHERE event_id IN (SELECT event_id FROM platform_inbound_receipts WHERE received_at < $1 ORDER BY received_at,event_id LIMIT $2 FOR UPDATE SKIP LOCKED)")
-            .bind(cutoff.to_sqlx()).bind(i64::from(batch)).execute(&self.pool).await.map_err(storage)?.rows_affected())
+        if self.trace.0.active() {
+            return self.purge_traced(cutoff, batch).await;
+        }
+        Ok(sqlx::query(PURGE_SQL)
+            .bind(cutoff.to_sqlx())
+            .bind(i64::from(batch))
+            .execute(&self.pool)
+            .await
+            .map_err(storage)?
+            .rows_affected())
+    }
+    /// The purge with one `Purge` line per deleted receipt, in its transaction.
+    async fn purge_traced(
+        &self,
+        cutoff: jiff::Timestamp,
+        batch: u32,
+    ) -> Result<u64, PlatformError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let traced = self.trace.0.lock_exclusive(&mut tx).await;
+        let purged: Vec<String> = sqlx::query_scalar(PURGE_RETURNING_SQL)
+            .bind(cutoff.to_sqlx())
+            .bind(i64::from(batch))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
+        if traced {
+            for event_id in &purged {
+                self.trace.0.purged(&mut tx, event_id).await;
+            }
+        }
+        tx.commit().await.map_err(storage)?;
+        u64::try_from(purged.len()).map_err(|_| PlatformError::Unavailable)
     }
 }
 impl PlatformInbox for PostgresPlatformInbox {
@@ -39,18 +87,14 @@ impl PlatformInbox for PostgresPlatformInbox {
     ) -> Result<ReceiptOutcome, PlatformError> {
         // Avoid network work for completed receipts, releasing the connection
         // before prepare. The transactional insert below resolves concurrent claims.
-        let previous: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT body_hash FROM platform_inbound_receipts WHERE event_id=$1")
-                .bind(&event.envelope().event_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(storage)?;
+        let event_id = &event.envelope().event_id;
+        let request = &mut self.trace.0.request(&self.pool, event).await;
+        let previous = request
+            .pre_read(&self.pool, RECEIPT_HASH_SQL, event_id, &body_hash)
+            .await
+            .map_err(storage)?;
         if let Some(previous) = previous {
-            return if previous == body_hash {
-                Ok(ReceiptOutcome::Duplicate)
-            } else {
-                Err(PlatformError::EventIdConflict)
-            };
+            return receipt_outcome(&previous, &body_hash);
         }
         let known = !matches!(event.kind(), PlatformEventKind::Unknown);
         let prepared = if known {
@@ -59,29 +103,39 @@ impl PlatformInbox for PostgresPlatformInbox {
             None
         };
         let mut tx = self.pool.begin().await.map_err(storage)?;
+        request.lock(&mut tx).await;
         let inserted = sqlx::query("INSERT INTO platform_inbound_receipts(event_id,body_hash) VALUES($1,$2) ON CONFLICT DO NOTHING")
-            .bind(&event.envelope().event_id).bind(body_hash.as_slice())
+            .bind(event_id).bind(body_hash.as_slice())
             .execute(&mut *tx).await.map_err(storage)?.rows_affected();
         if inserted == 0 {
-            let previous: Vec<u8> = sqlx::query_scalar(
-                "SELECT body_hash FROM platform_inbound_receipts WHERE event_id=$1",
-            )
-            .bind(&event.envelope().event_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(storage)?;
-            return if previous == body_hash {
-                Ok(ReceiptOutcome::Duplicate)
-            } else {
-                Err(PlatformError::EventIdConflict)
-            };
+            let previous: Vec<u8> = sqlx::query_scalar(RECEIPT_HASH_SQL)
+                .bind(event_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(storage)?;
+            let outcome = receipt_outcome(&previous, &body_hash);
+            if request.active() {
+                request
+                    .committing(&mut tx, pre_read_outcome(Some(&previous), &body_hash))
+                    .await;
+                tx.commit().await.map_err(storage)?;
+            }
+            return outcome;
         }
         if known {
             let mut context = EventContext::with_postgres(&mut tx);
             handle_prepared(handler, prepared.as_ref(), event, &mut context).await?;
         }
+        request.committing(&mut tx, "applied").await;
         tx.commit().await.map_err(storage)?;
         Ok(ReceiptOutcome::Applied)
+    }
+}
+fn receipt_outcome(previous: &[u8], body_hash: &[u8]) -> Result<ReceiptOutcome, PlatformError> {
+    if previous == body_hash {
+        Ok(ReceiptOutcome::Duplicate)
+    } else {
+        Err(PlatformError::EventIdConflict)
     }
 }
 #[derive(Clone)]
