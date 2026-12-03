@@ -9,7 +9,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{CheckContext, Finding, Rule};
-use crate::{TEMPLATE_VERSION, generate::render_template_owned, manifest::read_manifest};
+use crate::{
+    TEMPLATE_VERSION,
+    generate::{render_template_owned, render_template_owned_at},
+    manifest::read_manifest,
+};
 
 mod pins;
 
@@ -85,6 +89,10 @@ impl Rule for TemplateFiles {
     }
 }
 
+/// A template version no release carries. Rendering the owned files with it as well shows which
+/// lines depend on the template version: only those are pins.
+const PROBE_VERSION: &str = "0.0.0-pin-probe";
+
 /// Template-rendered version pins must carry the product's `template_version`. The CLI renders the
 /// owned files at its own version, so the check runs only when that matches the product; doctor
 /// reports a mismatch.
@@ -103,11 +111,15 @@ fn version_pins(
             ),
         )]);
     }
+    let probe = render_template_owned_at(root, PROBE_VERSION)?;
     pins::stale_pins(
         root,
         manifest.files.keys(),
-        owned,
-        TEMPLATE_VERSION,
+        &pins::Renders {
+            current: owned,
+            probe: &probe,
+            version: TEMPLATE_VERSION,
+        },
         &expected,
     )
 }

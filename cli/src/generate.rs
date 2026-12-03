@@ -5,7 +5,7 @@ mod render;
 mod template_files;
 
 pub use gitops::generate_gitops;
-pub(crate) use template_files::render_template_owned;
+pub(crate) use template_files::{render_template_owned, render_template_owned_at};
 
 use std::{
     collections::BTreeMap,
@@ -80,13 +80,28 @@ fn render_for_destination(
     options: &NewOptions,
     destination: &Path,
 ) -> Result<render::RenderedFiles> {
+    render_for_destination_at(options, destination, TEMPLATE_VERSION)
+}
+
+/// Renders like [`render_for_destination`], with `template_version` in place of the CLI's own.
+fn render_for_destination_at(
+    options: &NewOptions,
+    destination: &Path,
+    template_version: &str,
+) -> Result<render::RenderedFiles> {
     let (ports, existing_manifest) = ports::generation_ports(destination, options.port_offset)?;
     let manifest = existing_manifest
         .as_deref()
         .map(toml::from_str::<Manifest>)
         .transpose()?;
     let platform_migration = resolve_platform_migration(destination, manifest.as_ref(), options)?;
-    let context = template_context(options, &ports, manifest.as_ref(), platform_migration)?;
+    let context = template_context(
+        options,
+        &ports,
+        manifest.as_ref(),
+        platform_migration,
+        template_version,
+    )?;
     let mut rendered = render_product(&context, options)?;
     if let Some(source) = existing_manifest {
         rendered.insert(PathBuf::from("baukit.toml"), source.into_bytes());
@@ -164,6 +179,7 @@ fn template_context(
     ports: &PortConfiguration,
     manifest: Option<&Manifest>,
     platform_migration: String,
+    template_version: &str,
 ) -> Result<TemplateContext> {
     let dependency = dependency_context(options)?;
     let auth_manifest = manifest
@@ -176,7 +192,7 @@ fn template_context(
         app_name: options.name.clone(),
         app_crate: options.name.replace('-', "_"),
         app_env: options.name.replace('-', "_").to_ascii_uppercase(),
-        template_version: TEMPLATE_VERSION.to_owned(),
+        template_version: template_version.to_owned(),
         baukit_dependencies: dependency.cargo,
         baukit_web_typescript_dependencies: dependency.web_typescript,
         baukit_web_typescript_dev_dependencies: dependency.web_dev_typescript,

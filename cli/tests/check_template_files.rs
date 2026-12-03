@@ -248,3 +248,17 @@ fn stale_template_version_pin_fails_even_after_update() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn template_literals_that_equal_the_release_version_are_not_pins() -> Result<()> {
+    const LOCK_TEST: &str = "scripts/osv-resolved-lock.test.py";
+    let parent = tempfile::tempdir()?;
+    let root = backend_product(parent.path(), "literal-pin")?;
+    ensure!(root.join(LOCK_TEST).is_file(), "{LOCK_TEST} not rendered");
+    for extra in [&[][..], &["--update"][..], &[][..]] {
+        let (code, output) = check_template_files(&root, extra)?;
+        ensure!(code == 0, "{output}");
+        ensure!(!output.contains(LOCK_TEST), "{output}");
+    }
+    Ok(())
+}
