@@ -6,7 +6,9 @@ metadata:
 spec:
   description: >-
     The postgres-restore-test CronJob backs up postgres-cluster, restores it into a scratch Cluster and
-    finds its sentinel row. It shares no objects with backup-restore, so the two run in parallel.
+    finds its sentinel row. The job logs when the restore started, when it verified the sentinel and when
+    the sentinel was written; continuity.py turns them into continuity/restore-test-cronjob.json. It
+    shares no objects with backup-restore, so the two run in parallel.
   timeouts:
     exec: 45m
   steps:
@@ -36,4 +38,19 @@ spec:
                 fi
                 sleep 10
               done
-              kubectl -n "$ns" logs job/"$job" -c restore-test | grep 'restored sentinel .* matches'
+              log="$(kubectl -n "$ns" logs job/"$job" -c restore-test)"
+              printf '%s\n' "$log" | grep 'restored sentinel .* matches'
+              timing="$(printf '%s\n' "$log" | sed -n 's/^restore drill timing: //p')"
+              restore_started="$(printf '%s\n' "$timing" | sed -n 's/.*restore-started=\([0-9]*\).*/\1/p')"
+              verified="$(printf '%s\n' "$timing" | sed -n 's/.*verified=\([0-9]*\).*/\1/p')"
+              written="$(printf '%s\n' "$timing" | sed -n 's/.*sentinel-written=\([0-9]*\).*/\1/p')"
+              if [ -z "$restore_started" ] || [ -z "$verified" ] || [ -z "$written" ]; then
+                printf 'restore-test logged no complete timing line: %s\n' "${timing:-<none>}" >&2
+                exit 1
+              fi
+              python3 ../../continuity.py record --suite restore-test-cronjob --cluster "${BAUKIT_E2E_CLUSTER:-unknown}" \
+                --out "${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/continuity/restore-test-cronjob.json" \
+                --outage-start "$restore_started" --recovered-at "$verified" \
+                --last-acknowledged-write "$written" --last-recovered-write "$written" \
+                --rto-target-seconds "${BAUKIT_E2E_RESTORE_RTO_SECONDS:-1800}" \
+                --rpo-target-seconds "${BAUKIT_E2E_RESTORE_RPO_SECONDS:-900}"

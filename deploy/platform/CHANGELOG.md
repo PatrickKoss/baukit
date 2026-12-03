@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The `postgres-restore-test` CronJob logs a `restore drill timing:` line, and e2e `restore-test-cronjob` turns it into `continuity/restore-test-cronjob.json`. `continuity.py sign` signs records with cosign, and `run.sh` signs every record after the suites when `BAUKIT_EVIDENCE_COSIGN_KEY` is set, so `baukit evidence` can collect them.
+
 ## [0.37.0] - 2026-12-03
 
 - Tenant Namespaces take `baukit.dev/container-max-cpu` and `baukit.dev/container-max-memory` annotations. `generate-tenant-defaults` writes them into the `default-limits` LimitRange max (default still 2 and 2Gi) and re-renders it when they change. The new Deny policy `restrict-tenant-container-max` holds them between the LimitRange default limit (500m, 256Mi) and 8 CPU, 8Gi, rejects malformed quantities, and stops a namespace's own service accounts from changing them.

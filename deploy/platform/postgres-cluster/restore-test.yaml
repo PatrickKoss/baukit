@@ -105,6 +105,7 @@ spec:
                   INSERT INTO baukit_restore_sentinel (id, token) VALUES (1, :'token')
                     ON CONFLICT (id) DO UPDATE SET token = EXCLUDED.token, written_at = now();
                   SQL
+                  date +%s > "${SENTINEL_FILE}.written-at"
                   printf '%s\n' "${token}" > "${SENTINEL_FILE}"
               env:
                 - name: POD_NAME
@@ -218,6 +219,7 @@ spec:
                   kubectl -n "${POD_NAMESPACE}" delete cluster "${restore_cluster}" \
                     --ignore-not-found=true --wait=true --timeout=5m
 
+                  restore_started="$(date +%s)"
                   kubectl apply -f - <<EOF
                   apiVersion: postgresql.cnpg.io/v1
                   kind: Cluster
@@ -282,6 +284,9 @@ spec:
                     exit 1
                   fi
                   printf 'restored sentinel %s matches\n' "${restored}"
+                  # The platform e2e turns this line into a continuity record (fixtures/continuity).
+                  printf 'restore drill timing: restore-started=%s verified=%s sentinel-written=%s\n' \
+                    "${restore_started}" "$(date +%s)" "$(cat "${SENTINEL_FILE}.written-at")"
 
                   now="$(date +%s)"
                   printf '%s\n' \
