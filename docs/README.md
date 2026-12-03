@@ -20,6 +20,8 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Push and notifications](guide/push-and-notifications.md)
 - [Privacy](guide/privacy.md)
 - [Compliance](guide/compliance.md)
+- [PCI DSS SAQ A](guide/pci-saq-a.md)
+- [Data portability](guide/data-portability.md)
 - [Outbound HTTP and limits](guide/outbound-and-limits.md)
 - [Frontend](guide/frontend.md)
 - [Observability](guide/observability.md)
