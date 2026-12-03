@@ -264,6 +264,10 @@ forms. The [quality gates guide](quality-gates.md) shows where the gate runs the
   into a hook such as `scripts/quality-gate.local.sh`. A product on an older template version keeps
   the old behaviour: the check compares only the recorded hashes, `--update` records the files as
   they are, and both print a note that version pins and rendered files were not checked.
+  A version pin is a line the template renders from its version, such as the baukit checkout tag
+  in `scripts/quality-gate.sh`. The check renders the owned files at a second, made-up version and
+  treats only the lines that change as pins, so a literal that happens to equal the release
+  version, like a `Cargo.lock` fixture entry, is never a pin.
 
 ## `baukit policy check`
 

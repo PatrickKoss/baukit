@@ -4,11 +4,12 @@ use anyhow::Result;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 use crate::{
+    TEMPLATE_VERSION,
     check::{TEMPLATE_FILES_MANIFEST, render_manifest, sha256_hex},
     manifest::read_manifest,
 };
 
-use super::{NewOptions, render::RenderedFiles, render_for_destination};
+use super::{NewOptions, render::RenderedFiles, render_for_destination_at};
 
 /// Rendered files the product extends through hooks instead of editing. The criterion: baukit
 /// tooling whose logic is the same in every product, so a fork stops template fixes from
@@ -47,9 +48,26 @@ pub(crate) fn render_template_owned(root: &Path) -> Result<BTreeMap<String, Vec<
     render_matching(root, &owned_set()?)
 }
 
+/// Renders the template-owned files like [`render_template_owned`], with `template_version` in
+/// place of the CLI's own.
+pub(crate) fn render_template_owned_at(
+    root: &Path,
+    template_version: &str,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    render_matching_at(root, &owned_set()?, template_version)
+}
+
 /// Renders what `baukit new` would write for the product at `root` from its `baukit.toml`, keeping
 /// only the paths `filter` matches.
 pub(crate) fn render_matching(root: &Path, filter: &GlobSet) -> Result<BTreeMap<String, Vec<u8>>> {
+    render_matching_at(root, filter, TEMPLATE_VERSION)
+}
+
+fn render_matching_at(
+    root: &Path,
+    filter: &GlobSet,
+    template_version: &str,
+) -> Result<BTreeMap<String, Vec<u8>>> {
     let manifest = read_manifest(root)?;
     let options = NewOptions {
         name: manifest.app.name,
@@ -64,7 +82,7 @@ pub(crate) fn render_matching(root: &Path, filter: &GlobSet) -> Result<BTreeMap<
         quality: manifest.quality.profile,
         issued_on: None,
     };
-    Ok(render_for_destination(&options, root)?
+    Ok(render_for_destination_at(&options, root, template_version)?
         .into_iter()
         .map(|(path, contents)| (path.to_string_lossy().replace('\\', "/"), contents))
         .filter(|(path, _)| filter.is_match(path))
