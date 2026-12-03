@@ -1,0 +1,2 @@
+{"v":1,"model":"ClientAccountSwitch","seq":1,"clock":1,"node":"tab1","event":"Deliver","args":{"op":"select"},"state":{"active":"account-a"}}
+{"v":1,"model":"ClientAccountSwitch","seq":2,"clock":2,"node":"tab1","event":"EraseLocalDelete","args":{"subject":"account-b"},"state":{}}

@@ -143,8 +143,11 @@ directory, checks every fresh trace, then checks the golden traces. The tests st
 Testcontainers, so the step needs Docker. `trace_tests` in `scripts/ci-gate.sh` lists the pairs as
 `<crate>:<test>`; today that is P-10 (`baukit-jobs:postgres_state_machine`) and the two-worker merge
 (`baukit-jobs:postgres_trace_two_workers`) for JobLease. The second writes its merged trace, which must be
-accepted, and a copy with one claim moved after the job's next event, which must be rejected. A change under
-`models/`, `rust/crates/`, the template OpenAPI documents or `scripts/trace_to_tla.py` selects the step.
+accepted, and a copy with one claim moved after the job's next event, which must be rejected. The step
+then runs the TypeScript C-02 test in `@baukit/data-contracts`, which writes ClientAccountSwitch traces
+through `@baukit/trace-validation`. A change under `models/`, `rust/crates/`, the template OpenAPI
+documents, `scripts/trace_to_tla.py`, `typescript/packages/data-contracts/` or
+`typescript/packages/trace-validation/` selects the step.
 
 A model of one entity can still check a trace that mixes many. When `<Name>/<Name>Trace.project` names an
 `args` key, `trace-check.sh` splits each trace by that key's value
