@@ -111,6 +111,7 @@ jobs:
               - 'rust/deny.toml'
               - 'rust/Cargo.toml'
               - 'renovate*.json'
+              - 'scripts/trace-e2e.sh'
               - 'deploy/platform/**'
               - 'deploy/observability/**'
               - 'deploy/observability-platform/**'
