@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The e2e suites `postgres-failover` and `node-drain` run a generated backend built with the trace feature, under write, pull and job traffic, and fail when `baukit models trace --collect` rejects its JobLease or SyncPull trace. `run.sh` then needs `cargo`, `java`, `rsync` and tla2tools.
 - The `postgres-restore-test` CronJob logs a `restore drill timing:` line, and e2e `restore-test-cronjob` turns it into `continuity/restore-test-cronjob.json`. `continuity.py sign` signs records with cosign, and `run.sh` signs every record after the suites when `BAUKIT_EVIDENCE_COSIGN_KEY` is set, so `baukit evidence` can collect them.
 - `validate-pdb` denies in every namespace, and `validate-pdb-platform` is gone (KY-4). The four Kyverno controller PDBs set `unhealthyPodEvictionPolicy: AlwaysAllow` through chart values, Traefik's through a `postRenderers` patch (the chart has no key for it), and `redis-ha`'s and the baremetal overlay's `postgres-cluster-pooler-rw` PDB set it in their manifests. No new exception for it.
 - `redis-ha` prefers to put its three pods on different nodes (a preferred `podAntiAffinity` on `kubernetes.io/hostname`), so `require-pod-antiaffinity` passes. Preferred, so the single-node local platform still schedules all three.

@@ -140,7 +140,7 @@ step_kyverno_policies() {
   sh scripts/kyverno-policies.sh all
 }
 step_platform_e2e() {
-  scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize
+  scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
   ./deploy/platform/e2e/run.sh
 }
 step_platform_images() {
