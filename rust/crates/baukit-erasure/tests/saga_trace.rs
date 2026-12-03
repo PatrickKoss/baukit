@@ -183,6 +183,12 @@ enum Step {
     Worker,
 }
 
+/// What the worker's answer led to: the next claim, or a job status with no claim yet.
+enum AfterAnswer {
+    Claimed(oneshot::Sender<Answer>),
+    Settled(String),
+}
+
 struct Saga<'a> {
     sink: &'a SelectedTraceSink,
     random: Random,
@@ -506,12 +512,12 @@ impl<'a> Saga<'a> {
         let requeued = tokio::time::timeout(WAIT, async {
             loop {
                 if let Ok(call) = self.worker_calls.try_recv() {
-                    return Ok::<_, TestError>(Some(call));
+                    return Ok::<_, TestError>(AfterAnswer::Claimed(call));
                 }
                 let job = self.job().await?;
                 let next_attempt = self.attempts().await? > attempts;
                 if job == "done" || job == "failed" || (job == "pending" && !next_attempt) {
-                    return Ok(None);
+                    return Ok(AfterAnswer::Settled(job));
                 }
                 tokio::time::sleep(POLL).await;
             }
@@ -519,12 +525,13 @@ impl<'a> Saga<'a> {
         .await??;
         match requeued {
             // The runner requeued the job and a worker already claimed it again.
-            Some(call) => {
+            AfterAnswer::Claimed(call) => {
                 self.log_job("WorkerDelete", answer, "pending").await?;
                 self.log_claim(call).await
             }
-            None => {
-                self.log_saga("worker", "WorkerDelete", answer).await?;
+            // Logs the status the poll saw: a second read can already see the next claim.
+            AfterAnswer::Settled(job) => {
+                self.log_job("WorkerDelete", answer, &job).await?;
                 self.await_claim().await
             }
         }
