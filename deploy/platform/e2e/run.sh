@@ -492,6 +492,18 @@ collect_artifacts() {
   done < <(kubectl get pods -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name)
 }
 
+# Signs continuity/*.json for `baukit evidence` when BAUKIT_EVIDENCE_COSIGN_KEY names a cosign key.
+sign_continuity_records() {
+  local records=$artifacts_dir/continuity config_args=()
+  [[ -d $records ]] || return 0
+  if [[ -z ${BAUKIT_EVIDENCE_COSIGN_KEY:-} ]]; then
+    printf 'Continuity records in %s stay unsigned; set BAUKIT_EVIDENCE_COSIGN_KEY to sign them\n' "$records"
+    return 0
+  fi
+  [[ -z ${BAUKIT_EVIDENCE_SIGNING_CONFIG:-} ]] || config_args=(--signing-config "$BAUKIT_EVIDENCE_SIGNING_CONFIG")
+  python3 "$e2e_dir/continuity.py" sign --dir "$records" --key "$BAUKIT_EVIDENCE_COSIGN_KEY" "${config_args[@]}"
+}
+
 main() {
   parse_args "$@"
   require_tools
@@ -522,6 +534,7 @@ main() {
   wait_for_platform
   printf 'Platform Ready after %ss\n' "$((SECONDS - started))"
   run_tests
+  sign_continuity_records
   kube_bench_report "$artifacts_dir" "k3d-$cluster_name-server-0"
   printf 'platform-e2e passed in %ss\n' "$((SECONDS - started))"
 }

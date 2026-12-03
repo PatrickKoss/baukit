@@ -12,5 +12,11 @@ directory (`BAUKIT_E2E_ARTIFACTS`, default `.ci-gate/platform-e2e`).
   means no acknowledged write was lost.
 - `passed` is false when either value exceeds its target, and the suite then fails.
 
-Signing the record and collecting it with `baukit evidence` comes with CP-9. A change to a field
-is a new `v2` schema, not an edit of this one.
+The `restore-test-cronjob` suite writes a third record from the timing line the
+`postgres-restore-test` CronJob logs. Its data-loss window is zero by construction, since the drill
+restores a backup taken after the sentinel; the restore time is what it measures.
+
+`continuity.py sign` signs each record with cosign into `<record>.sigstore.json`. `run.sh` calls it
+when `BAUKIT_EVIDENCE_COSIGN_KEY` is set, and `baukit evidence` verifies the signature before it puts
+the record into a release's evidence archive. A change to a field is a new `v2` schema, not an edit
+of this one.

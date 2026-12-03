@@ -167,7 +167,13 @@ The restore replays only archived WAL, so the last row of `backup-restore` is of
 window covers the time since the last archived segment. `BAUKIT_E2E_FAILOVER_RTO_SECONDS`,
 `BAUKIT_E2E_FAILOVER_RPO_SECONDS`, `BAUKIT_E2E_RESTORE_RTO_SECONDS` and
 `BAUKIT_E2E_RESTORE_RPO_SECONDS` change the targets. A value above its target writes the record with
-`"passed": false` and fails the suite. `test_continuity.py` covers the measurement and runs in
+`"passed": false` and fails the suite.
+
+`tests/restore-test-cronjob` writes `continuity/restore-test-cronjob.json` from the `restore drill
+timing:` line of the CronJob: restore start to verified sentinel is the recovery time, against the
+`BAUKIT_E2E_RESTORE_*` targets. When `BAUKIT_EVIDENCE_COSIGN_KEY` names a cosign key, `run.sh` signs
+every record with `continuity.py sign` after the suites pass, for `baukit evidence`
+(`BAUKIT_EVIDENCE_SIGNING_CONFIG` adds a signing config). `test_continuity.py` covers the measurement and runs in
 `platform-validate`.
 
 ## Persistent clusters

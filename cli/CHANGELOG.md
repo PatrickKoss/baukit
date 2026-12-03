@@ -5,6 +5,7 @@
 - `compliance/controls.toml` takes `[[crypto]]` entries: one per use of cryptography, with its algorithm, the calling file, a post-quantum rating (`resistant`, `hybrid` or `vulnerable`) and a plan. `baukit check compliance` fails on a missing file, an unknown control, a repeated name or an unknown rating. The baukit catalog lists twelve uses; token verification, suite tickets, data subject receipts and image signing are rated `vulnerable` with a migration plan.
 - New `docs/compliance/c5-customer-criteria.md` answers the 60 BSI C5:2026 complementary customer criteria with the baukit controls that cover them and the operator's share.
 - New contract templates in `docs/compliance/contracts/`: a GDPR Art. 28 data processing agreement with the generated TOM document as annex, a DORA Art. 28 to 30 exit and audit-rights annex and a HIPAA business associate agreement, with marked product and customer fields.
+- New `baukit evidence --release TAG` writes `baukit-evidence-TAG.tar` with the release's SBOMs, VEX and provenance (GitHub release assets and `--attestations` directories), the gate's `timings.txt`, JSON policy reports, the signed restore drill records and the control matrix, plus a `manifest.json` with each file's SHA-256. cosign signs the archive with the product key and verifies the signature. A missing category fails unless `--allow-missing` names it, and a restore drill record without a valid signature always fails.
 
 ## [0.37.0] - 2026-12-03
 
