@@ -162,7 +162,7 @@ baukit evidence --release v1.4.0 --attestations build/attestations --allow-missi
 | `sbom/` | `*.cdx.json` and `*.spdx.json` release assets and `--attestations` directories | |
 | `vex/` | `*.openvex.json` and `*.vex.json`, same sources | |
 | `provenance/` | `*.slsa.json`, `*.provenance.json` and `*.intoto.jsonl`, same sources | |
-| `gate/` | `timings.txt` of the last gate run | `--gate-dir .ci-gate` |
+| `gate/` | `timings.txt` of the last gate run | `--gate-dir`, else `.quality-gate` when it holds `timings.txt`, else `.ci-gate` |
 | `policy-reports/` | every `*.json` file | `--policy-reports .ci-gate/policy-reports` |
 | `restore-drills/` | each continuity record and its `.sigstore.json` signature | `--restore-drills .ci-gate/platform-e2e/continuity` |
 | `controls/` | `control-matrix.md` and `component-definition.json`, rendered from the catalog at that moment | |
@@ -171,10 +171,11 @@ Release assets come from the GitHub release named by `--release`, through `gh re
 (`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so run the
 command on the commit the tag points to, after its gate and platform e2e run.
 
-The archive lands at `<out>/baukit-evidence-<release>.tar` (`--out`, default `.ci-gate/evidence`) with
+The archive lands at `<out>/baukit-evidence-<release>.tar` (`--out`, default `evidence` in the gate directory) with
 a `manifest.json` that lists every file with its kind, source and SHA-256. cosign signs it into
 `baukit-evidence-<release>.tar.sigstore.json` with `--key` (default `env://COSIGN_PRIVATE_KEY`, password
-in `COSIGN_PASSWORD`), then verifies that signature with `--public-key` (default `deploy/cosign.pub`).
+in `COSIGN_PASSWORD`), then verifies that signature with `--public-key` (default `deploy/cosign.pub`, which the product
+commits as `deploy/gitops/README.md` describes).
 `--signing-config` defaults to `deploy/cosign-signing-config.json` when it exists, as for image signing.
 An auditor checks the archive with:
 

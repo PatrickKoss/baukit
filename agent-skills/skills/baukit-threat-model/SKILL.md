@@ -91,7 +91,11 @@ Last reviewed: YYYY-MM-DD, commit <sha>.
 - before go-live and before enabling a new deployment target.
 ```
 
-## 6. Finish
+## 6. List the protocols to model
+
+Under "Protocols to model", list every flow the product adds that spans transactions, processes or devices and retries. The `baukit-model` skill turns a row into a TLA+ model.
+
+## 7. Finish
 
 - Every threat row has a control or `gap`, and a test path or a task ID.
 - Every `covered` test runs in the product quality gate. Run it.
