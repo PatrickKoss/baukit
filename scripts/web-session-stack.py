@@ -21,6 +21,7 @@ READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
 WEB_PORT = 5173
 OPS_PORT = 9090
+STACK_CPUS = 2
 
 
 def get_status(port: int, path: str) -> int:
@@ -72,6 +73,20 @@ def backend_environment(name: str) -> dict[str, str]:
     return environment
 
 
+def erasure_state(fixture: Path) -> str:
+    """The end state the stack lets an erasure reach.
+
+    Only the Keycloak flavor wires an identity admin API into compose. Clerk and WorkOS fixtures
+    delete the identity through their hosted API, which the stack cannot reach, so the provider
+    call fails permanently and the erasure ends `failed`.
+    """
+    prefix = fixture.name.upper().replace("-", "_")
+    compose = (fixture / "compose.yaml").read_text()
+    if f"{prefix}__AUTH__IDENTITY_ADMIN_BASE_URL" in compose:
+        return "completed"
+    return "failed"
+
+
 def binary_directory(fixture: Path) -> Path:
     target = os.environ.get("CARGO_TARGET_DIR") or fixture / "backend/target"
     return Path(target).resolve() / "debug"
@@ -113,9 +128,15 @@ def run_inside(fixture: Path, binaries: Path) -> None:
                     "test",
                     "--config",
                     "e2e/playwright.stack.config.ts",
+                    "--workers",
+                    str(STACK_CPUS),
                 ],
                 cwd=web,
-                env={**os.environ, "E2E_WEB_PORT": str(WEB_PORT)},
+                env={
+                    **os.environ,
+                    "E2E_WEB_PORT": str(WEB_PORT),
+                    "E2E_ERASURE_STATE": erasure_state(fixture),
+                },
                 check=True,
             )
         except BaseException:
@@ -160,7 +181,7 @@ def compose_override(repository: Path, fixture: Path, binaries: Path) -> str:
       HOME: /tmp
       PYTHONDONTWRITEBYTECODE: \"1\"
     volumes: {json.dumps(mounts)}
-    cpus: 2
+    cpus: {STACK_CPUS}
     mem_limit: 2g
     shm_size: 1g
 """

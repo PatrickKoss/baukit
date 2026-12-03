@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -39,6 +40,24 @@ class WebSessionStackTest(unittest.TestCase):
             self.assertEqual(
                 STACK.binary_directory(fixture), Path("/repo/fixture/backend/target/debug")
             )
+
+    def test_erasure_state_follows_the_identity_admin_api_the_stack_wires(self) -> None:
+        cases = (
+            ("    APP__AUTH__IDENTITY_ADMIN_BASE_URL: http://keycloak:8080\n", "completed"),
+            ("    APP__AUTH__ISSUER: http://keycloak:8080\n", "failed"),
+        )
+        for compose, expected in cases:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as temporary:
+                fixture = Path(temporary) / "app"
+                fixture.mkdir()
+                (fixture / "compose.yaml").write_text(compose)
+                self.assertEqual(STACK.erasure_state(fixture), expected)
+
+    def test_playwright_workers_match_the_stack_cpus(self) -> None:
+        override = STACK.compose_override(
+            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug")
+        )
+        self.assertIn(f"    cpus: {STACK.STACK_CPUS}\n", override.split("  stack:\n", 1)[1])
 
     def test_stack_is_torn_down_even_when_startup_fails(self) -> None:
         for fail_startup in (False, True):
