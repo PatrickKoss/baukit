@@ -209,6 +209,7 @@ the two files with `gh release upload <tag> .ci-gate/evidence/baukit-evidence-<t
 
 ## Reference
 
+- [PCI DSS SAQ A](pci-saq-a.md)
 - [CLI](cli.md)
 - [Privacy](privacy.md)
 - `cli/src/compliance/`, `cli/src/evidence/`, `cli/src/check/data_inventory.rs`

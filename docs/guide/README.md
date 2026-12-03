@@ -17,6 +17,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Privacy](privacy.md): profile erasure, data-subject requests and analytics consent.
 - [Data portability](data-portability.md): the versioned export format, `GET /me/export`, and the switching and exit process.
 - [Compliance](compliance.md): the data inventory, its check, and the TOM, control matrix, ASVS, record of processing and app store documents.
+- [PCI DSS SAQ A](pci-saq-a.md): the payment page policy, the script inventory and what the merchant still answers.
 - [Outbound HTTP and limits](outbound-and-limits.md): `baukit-egress` and rate limiting.
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
