@@ -18,12 +18,16 @@ import sys
 import time
 import urllib.parse
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from pathlib import Path
 
 REQUEST_TIMEOUT_SECONDS = 5
 PAGE_SIZE = 2
 MAX_PULLS_PER_ROUND = 200
-RESYNC_STATUS = 409
+RENAME_OR_DELETE_CYCLE = 3
+RENAME_ROUND = 1
+DELETE_ROUND = 2
+MIN_ITEMS_TO_DELETE = 3
 
 
 class RoundFailed(Exception):
@@ -77,7 +81,7 @@ class Workload:
             connection.request(method, path, data, {"content-type": "application/json"})
             response = connection.getresponse()
             text = response.read()
-            if response.status >= 300:
+            if response.status >= HTTPStatus.MULTIPLE_CHOICES:
                 return response.status, {}
             return response.status, json.loads(text) if text else {}
         except (OSError, ValueError, http.client.HTTPException) as error:
@@ -87,17 +91,17 @@ class Workload:
 
     def expect(self, method: str, path: str, body: dict | None = None) -> dict:
         status, payload = self.call(method, path, body)
-        if status >= 300:
+        if status >= HTTPStatus.MULTIPLE_CHOICES:
             raise RoundFailed(f"{method} {path}: HTTP {status}")
         return payload
 
     def catch_up(self) -> None:
         for _ in range(MAX_PULLS_PER_ROUND):
             status, page = self.call("GET", "/sync/items?" + self.device.query(PAGE_SIZE))
-            if status == RESYNC_STATUS:
+            if status == HTTPStatus.CONFLICT:
                 self.device.reset()
                 continue
-            if status >= 300:
+            if status >= HTTPStatus.MULTIPLE_CHOICES:
                 raise RoundFailed(f"GET /sync/items: HTTP {status}")
             if not self.device.advance(page):
                 return
@@ -106,9 +110,10 @@ class Workload:
     def round(self, number: int) -> None:
         created = self.expect("POST", "/items", {"name": f"trace round {number}"})
         self.items.append(str(created["id"]))
-        if number % 3 == 1 and len(self.items) > 1:
+        step = number % RENAME_OR_DELETE_CYCLE
+        if step == RENAME_ROUND and len(self.items) > 1:
             self.expect("PUT", f"/items/{self.items[0]}", {"name": f"renamed in round {number}"})
-        if number % 3 == 2 and len(self.items) > 2:
+        if step == DELETE_ROUND and len(self.items) >= MIN_ITEMS_TO_DELETE:
             self.expect("DELETE", f"/items/{self.items.pop(1)}")
         self.catch_up()
 

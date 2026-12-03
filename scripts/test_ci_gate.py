@@ -145,7 +145,8 @@ class CiGateTests(unittest.TestCase):
         text = GATE_SCRIPT.read_text()
         self.assertIn("step_platform_e2e() {\n", text)
         self.assertIn(
-            "--only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools\n  ./deploy/platform/e2e/run.sh\n}",
+            "--only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools\n"
+            "  ./deploy/platform/e2e/run.sh\n}",
             text,
         )
 
