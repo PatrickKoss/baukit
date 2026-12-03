@@ -8,6 +8,7 @@ allowedPriorityClasses: [tenant-standard]
 topologySpread:
   whenUnsatisfiable: DoNotSchedule
 config:
+  secretDelivery: files
   otlpEndpoint: http://tempo.observability.svc.cluster.local:4317
   existingSecretRefs:
     - name: ci-all-options-runtime

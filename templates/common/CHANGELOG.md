@@ -1,7 +1,9 @@
 # Changelog
 
 ## [Unreleased]
-{% if context.backend and context.auth_enabled %}
+{% if context.backend %}
+- `deploy/values.yaml` and the HelmRelease in `deploy/gitops/base` set `config.secretDelivery: files`, so the pods read their secrets from mounted files and pass the `disallow-secrets-in-env` policy. An existing product keeps working without the change. To adopt it, release an image built with this baukit version, promote it, then set `config.secretDelivery: files` in each environment that runs it. Move any `secretKeyRef` entry under `api.env`, `worker.env` or `migration.env` into the runtime Secret under its full `{{ context.app_env }}__` name.
+{% endif %}{% if context.backend and context.auth_enabled %}
 - `GET /me/export` returns the caller's profile, items and consent history in the baukit data subject export format version 1. Copy `backend/crates/<app>-api/src/export.rs`, add `mod export;` and the route next to `GET /me` in the API crate, and add `export::export_current_user` to the OpenAPI paths. `data-inventory.toml` points `items`, `user_identities` and `consent_records` at the new route. Add your own personal tables to the export as described in the baukit data portability guide.
 - Each `GET /me/export` writes a `data_exported` entry to the audit log, and answers 503 when the entry cannot be written. If you already copied `export.rs`, copy it again.
 {% endif %}

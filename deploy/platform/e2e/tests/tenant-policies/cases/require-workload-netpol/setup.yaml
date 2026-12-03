@@ -1,0 +1,19 @@
+# Only this policy counts; the generated default-deny and allow-dns-egress select every pod but do not.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-admission-selected
+  namespace: e2e-deny-require-workload-netpol
+spec:
+  podSelector:
+    matchLabels:
+      app: admission-selected
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: admission-client
+      ports:
+        - protocol: TCP
+          port: 8080

@@ -478,7 +478,9 @@ Partial hub settings fail validation. No secret value appears in settings debug
 output. During rotation, install the previous secret alongside the current secret,
 then remove it after in-flight attempts and the timestamp window have drained.
 
-The Helm chart can mount an existing Kubernetes Secret only into the API:
+The Helm chart reads the receiver secret from an existing Kubernetes Secret. With
+`config.secretDelivery: files` the API, worker and migration get it as a mounted file. With `env`
+only the API gets it:
 
 ```yaml
 config:

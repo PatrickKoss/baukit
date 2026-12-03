@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import unittest
 from pathlib import Path
 
@@ -108,6 +107,8 @@ def pod_problems(doc: dict) -> list[str]:
             "secretKeyRef" in (entry.get("valueFrom") or {}) for entry in container.get("env") or []
         ):
             problems.append(f"{container['name']}: secretKeyRef in env")
+        if any("secretRef" in entry for entry in container.get("envFrom") or []):
+            problems.append(f"{container['name']}: secretRef in envFrom")
         problems += [
             f"{container['name']}: {p}"
             for p in (
@@ -257,20 +258,6 @@ def problems_in(docs: list[dict]) -> dict[str, list[str]]:
     return found
 
 
-def without_secret_env(docs: list[dict]) -> list[dict]:
-    """KY-S3 is not met yet: the runtime reads secrets from env (see the chart README)."""
-    trimmed = copy.deepcopy(docs)
-    for doc in trimmed:
-        if doc["kind"] in WORKLOADS:
-            for container in pod_spec(doc)["containers"]:
-                container["env"] = [
-                    entry
-                    for entry in container.get("env") or []
-                    if "secretKeyRef" not in (entry.get("valueFrom") or {})
-                ]
-    return trimmed
-
-
 class ProfilesTest(unittest.TestCase):
     def test_the_expected_profiles_exist(self) -> None:
         self.assertLessEqual({"replicas-1", "replicas-3", "hpa", "all-options"}, set(PROFILES))
@@ -278,19 +265,14 @@ class ProfilesTest(unittest.TestCase):
     def test_every_profile_meets_the_workload_rules(self) -> None:
         for profile, values in PROFILES.items():
             with self.subTest(profile=profile):
-                self.assertEqual(problems_in(without_secret_env(render(values))), {})
+                self.assertEqual(problems_in(render(values)), {})
 
-    def test_default_values_render_no_secret_env(self) -> None:
-        for profile in ("default", "replicas-1", "replicas-3", "hpa"):
-            with self.subTest(profile=profile):
-                self.assertEqual(problems_in(render(PROFILES[profile])), {})
-
-    def test_secret_env_is_reported_where_the_app_needs_it(self) -> None:
-        found = problems_in(render(PROFILES["all-options"]))
+    def test_secret_env_is_reported_with_env_delivery(self) -> None:
+        found = problems_in(render(PROFILES["all-options"], "config.secretDelivery=env"))
         self.assertIn(f"Deployment/{RELEASE}-baukit-app-api", found)
         for workload, problems in found.items():
             with self.subTest(workload=workload):
-                self.assertTrue(all("secretKeyRef in env" in problem for problem in problems))
+                self.assertTrue(all("in env" in problem for problem in problems))
 
     def test_one_replica_renders_no_budget_and_no_spread(self) -> None:
         docs = render(PROFILES["replicas-1"])
@@ -383,6 +365,9 @@ class CheckerBitesTest(unittest.TestCase):
             ].update(maxUnavailable="100%"),
             "secretKeyRef": lambda d: container(d)["env"].append(
                 {"name": "X", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}
+            ),
+            "secretRef in envFrom": lambda d: container(d).update(
+                envFrom=[{"secretRef": {"name": "s"}}]
             ),
         }
         for problem, mutate in cases.items():

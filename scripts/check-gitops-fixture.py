@@ -196,21 +196,24 @@ def rendered_setting(env: list[dict], suffix: str, want: object) -> object:
     return value
 
 
-def credential_keys_source(env: list[dict]) -> dict | None:
-    entry = next(
-        (item for item in env if item["name"].endswith("__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS")),
-        None,
-    )
-    return entry.get("valueFrom", {}).get("secretKeyRef") if entry else None
+def credential_keys_source(deployment: dict) -> dict | None:
+    """The Secret name and key behind the mounted browser-session keyring file."""
+    for volume in deployment["spec"]["template"]["spec"].get("volumes", []):
+        for source in volume.get("projected", {}).get("sources", []):
+            secret = source.get("secret", {})
+            for item in secret.get("items", []):
+                if item["path"].endswith("__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS"):
+                    return {"name": secret["name"], "key": item["key"]}
+    return None
 
 
 def check_browser_session(
-    env: list[dict], values: dict, documents: list[dict], environment: str
+    api: dict, values: dict, documents: list[dict], environment: str
 ) -> list[str]:
     errors = []
     if not values.get("backing", {}).get("redis", {}).get("mode"):
         errors.append(f"{environment}: browser sessions need Redis, backing.redis.mode is unset")
-    source = credential_keys_source(env)
+    source = credential_keys_source(api)
     secret = source and find(documents, "Secret", source["name"])
     if not secret or source["key"] not in secret.get("stringData", {}):
         errors.append(
@@ -235,7 +238,7 @@ def check_api_origins(
         if (actual := rendered_setting(env, suffix, want)) != want
     ]
     if manifest["capabilities"].get("auth") == "oidc":
-        errors.extend(check_browser_session(env, values, documents, environment))
+        errors.extend(check_browser_session(api, values, documents, environment))
     return errors
 
 
