@@ -334,7 +334,7 @@ on one registrable domain (ADR 0006 section 8).
 | `web.terminationGracePeriodSeconds` | `30` | nginx pod grace period. |
 | `web.preStopSleepSeconds` | `5` | `preStop` sleep that keeps nginx serving while endpoints drop. Must be lower than the grace period. |
 | `web.startupProbe.enabled` / `periodSeconds` / `timeoutSeconds` / `failureThreshold` | `true` / `2` / `2` / `15` | `/healthz` startup probe. Turning it off needs `web.livenessProbe.enabled=false`. |
-| `web.livenessProbe.*` / `web.readinessProbe.*` | `10s` / `5s` period, `2s` timeout, `3` failures | `/healthz` liveness and readiness; the periods differ so the two probes are never identical. |
+| `web.livenessProbe.*` / `web.readinessProbe.*` | `10s` / `5s` period, `2s` timeout, `3` failures | TCP liveness on the http port, so only an nginx that stops accepting connections is restarted; `/healthz` readiness. |
 | `web.runtime` | `{}` | Map of `NAME` to value, passed as `BAUKIT_WEB_<NAME>`. `API_URL` is required. |
 | `web.cacheSizeLimit` | `64Mi` | `sizeLimit` of the nginx cache `emptyDir`. |
 | `web.resources` | `10m` CPU, `64Mi` memory, `32Mi`/`128Mi` ephemeral storage | Memory limit equals the request; no CPU limit. |

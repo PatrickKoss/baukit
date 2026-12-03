@@ -47,6 +47,14 @@ ids = [
   "CVE-2026-9538",
 ]
 
+[images."docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e"]
+expires = 2027-01-16
+reason = "docker.io/falcosecurity/falco:0.45.2: no fixed upstream release exists as of 2026-12-02. 0.45.2 is the newest Falco release (built 2026-10-29) and still resolves to the pinned digest. Both findings are in the Wolfi openssl-4.0, openssl-4.0-libcrypto and openssl-4.0-libssl 4.0.3-r8 packages, fixed in 4.0.4-r0. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak; both need a QUIC connection, and Falco uses OpenSSL only for TLS over TCP on its webserver and gRPC output. Follow-up RF29."
+ids = [
+  "CVE-2026-107494",
+  "CVE-2026-124709",
+]
+
 [images."docker.io/falcosecurity/falcoctl:0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023"]
 expires = 2027-01-16
 reason = "docker.io/falcosecurity/falcoctl:0.14.3: no fixed upstream release exists as of 2026-11-19. 0.14.3 is the newest falcoctl release and :latest resolves to this digest; the findings are go-jose 4.1.5 and golang.org/x/net 0.61.0 compiled into the binary. falcoctl only runs as the falco-k8saudit init container, pulls one digest-pinned, cosign-verified plugin from ghcr.io and exits; it parses no HTML, and a crafted JWK needs a hostile ghcr.io or sigstore endpoint, so the worst case is a failed init that retries. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."

@@ -7,6 +7,9 @@
 
 - With the `trace-validation` feature, `HubAccountPlan` and `MembershipEvictionHandler` log MembershipCache trace events (`CachedRequest`, `StartRead`, `FinishRead`, `DeliverEvent`), and `MembershipHubTrace` logs `Remove` and `ChangeRole` for a hub stand-in. `PlatformReceiver` reads the Lamport clock from the delivery's `tracestate` onto `PlatformEvent::trace_clock`. `OrganizationGrants` gains `subject_organizations_traced`, whose default body returns the page with no clock, so existing implementations compile unchanged. Without the feature all of it is a no-op.
 
+- With the `trace-validation` feature, `PostgresPlatformInbox` logs SuiteInbox trace events into `baukit_trace_events`: `PreRead` and `Commit` from `receive`, `Cancel` when a request that passed its pre-read fails or is dropped before the receipt transaction commits, and one `Purge` per receipt `purge_received_before` deleted. A failed trace write is logged and never fails a request. The trace takes `baukit_trace_seq` from the baukit-jobs migration. `PostgresPlatformInbox::new` reads the trace from `BAUKIT_TRACE_DIR`, and `with_trace(SuiteInboxTrace)` replaces it. The receiver copies `x-suite-delivery-id` onto `PlatformEvent::trace_delivery`. Without the feature nothing changes.
+- New `hub-stand-in` feature with `platform::hub_stand_in`: `SignedDelivery` builds a signed `/platform/inbound` delivery, and `InboxSendTrace` logs the hub's SuiteInbox `Send`. It is for tests and trace fixtures; products never enable it.
+
 ## [0.36.1] - 2026-12-02
 
 ## [0.36.0] - 2026-12-01

@@ -42,34 +42,41 @@ The platform inbox tests in `rust/crates/baukit-suite/tests` (duplicate, conflic
 
 ## Trace validation
 
-`SuiteInboxTrace.tla` checks a trace against `SuiteInbox` with two events, two workers and the bounds
-raised to 100 (`SuiteInboxTrace.cfg`). Nothing is silent: every send, pre-read, receipt transaction,
-cancellation and purged receipt logs a line.
+`SuiteInboxTrace.tla` checks a trace against `SuiteInbox` with the bounds raised to 100
+(`SuiteInboxTrace.cfg`). `Events` and `Workers` are the event ids and workers the trace names, and
+`TraceRevOf` replaces `RevOf` with the revision each event's `Send` logged. `SuiteInbox.tla` is unchanged.
+Nothing is silent: every send, pre-read, receipt transaction, cancellation and purged receipt logs a line.
 
-The driver is `rust/crates/baukit-suite/tests/inbox_trace.rs` (Docker). The hub sends
-`family.membership_changed` events `e1` (revision 1) and `e2` (revision 2) to the real
-`PostgresPlatformInbox::receive`. The handler's `prepare` waits at a gate, so a request can sit between the
-pre-read and the receipt transaction while the other worker runs, be dropped there (`Cancel`), or commit.
-`handle` raises `product_state.rev` only to a newer revision, inside the receipt transaction. A tampered
-body is a different body hash under an id the hub already saw acknowledged. Purge calls
-`purge_received_before` with a cutoff in the future and logs one `Purge` per deleted receipt. `Cancel` only
-drops a request at the gate; the model's cancel from `sent` is not driven. `model-traces` runs 10 seeds.
+`PostgresPlatformInbox` (`rust/crates/baukit-suite/src/platform/postgres.rs` and `inbox_trace.rs`) logs
+every line but `Send` itself with the `trace-validation` feature. The hub's `Send` comes from
+`hub_stand_in::InboxSendTrace`. All lines go to `baukit_trace_events`, each with a `seq` from
+`baukit_trace_seq`, in the transaction of the change it describes. A traced pre-read takes a shared
+advisory lock and the receipt and purge transactions take it exclusively, so the table's order is the order
+PostgreSQL applied the steps. The model's worker is the delivery attempt (`x-suite-delivery-id`). A request
+killed with its process leaves its worker in flight, which the model allows.
 
-| Event | Model action | Emitted in `inbox_trace.rs` | `args` | `state` |
+| Event | Model action | Emitted by | `args` | `state` |
 |---|---|---|---|---|
-| `Send` | `Send(w, e, b)` | `Machine::send` before `receive` is called | `w`, `e`, `body` | |
-| `PreRead` | `PreRead(w)` | `Machine::send` when `prepare` was reached, or `receive` answered first | `w` | `outcome` (`prepared`, `duplicate`, `conflict`) |
-| `Commit` | `Commit(w)` | `Machine::commit` after the gate opened and `receive` returned | `w` | `outcome` (`applied`, `duplicate`, `conflict`), `stateRev`, `effect` |
-| `Cancel` | `Cancel(w)` | `Machine::cancel` after the request was aborted at the gate | `w` | |
-| `Purge` | `Purge(e)` | `Machine::purge` for each receipt `purge_received_before` deleted | `e` | |
+| `Send` | `Send(w, e, b)` | the hub, `InboxSendTrace::send`, before it posts the attempt | `w`, `e`, `rev`, `body` | |
+| `PreRead` | `PreRead(w)` | `receive`, in the pre-read transaction | `w` | `outcome` (`prepared`, `duplicate`, `conflict`) |
+| `Commit` | `Commit(w)` | `receive`, in the receipt transaction before it commits | `w` | `outcome` (`applied`, `duplicate`, `conflict`) |
+| `Cancel` | `Cancel(w)` | `receive`, when a request in flight returns an error or is dropped before the receipt transaction commits | `w` | |
+| `Purge` | `Purge(e)` | `purge_received_before`, for each receipt it deleted | `e` | |
+
+The production `Commit` does not log `stateRev` or `effect`, because the inbox does not know the
+product's state. The schema still allows them. The driver `rust/crates/baukit-suite/tests/inbox_trace.rs`
+(Docker) instead asserts that the revision-guarded handler changed product state at most once per event.
+
+The driver logs only `Send` and holds requests at a gate. The hub sends `family.membership_changed` events
+`e1` (revision 1) and `e2` (revision 2) from workers `w1` and `w2`. The handler's `prepare` waits at the
+gate, so a request can sit between the pre-read and the receipt transaction while the other worker runs,
+be dropped there (`Cancel`), or commit. A tampered body is a different body hash under an id the hub already
+saw acknowledged. Purge calls `purge_received_before` with a cutoff in the future. After every step the
+driver compares the table with the lines it expects from the answers it saw. `model-traces` runs 10
+seeds. `scripts/trace-e2e.sh platform-fixture` runs the same check against a generated platform product
+(scenario `suite-peer-leaves`).
 
 Goldens in `traces/`: `concurrent_claims_purge_and_tamper.ndjson` is seed 10.
 `second_claim_applies_rejected_at_11.ndjson` is the same seed with the `inserted == 0` branch in
 `receive` skipped, so a request that lost the receipt race runs the handler and answers `applied`. The
-revision guard keeps `effect` false, but the answer is wrong, and line 11 is rejected. That mutation was
-rejected on 6 of the 10 seeds.
-
-Production emission, for TV-E4, would go in `platform/postgres.rs`: `PreRead` after the first receipt read
-in `receive`, `Commit` after `tx.commit()` or at the in-transaction duplicate and conflict returns, and
-`Purge` in `purge_received_before` (it would need the deleted ids from a `RETURNING` clause). `Send` and
-`Cancel` happen at the hub and the HTTP layer, outside the inbox.
+revision guard keeps product state right, but the answer is wrong, and line 11 is rejected.

@@ -4,24 +4,32 @@
 //!
 //! The hub sends `family.membership_changed` events `e1` (revision 1) and `e2`
 //! (revision 2) to `PostgresPlatformInbox::receive`, from two workers that can
-//! be in flight at once. Each request's `prepare` waits at a gate, so the driver
-//! can hold a request between the receipt pre-read and the receipt
-//! transaction, drop it there (`Cancel`), or let it commit. The handler is
-//! revision-guarded: it raises `product_state.rev` only to a newer revision.
-//! Receipts are purged with `purge_received_before`. With `BAUKIT_TRACE_DIR`
-//! set, every seed writes `SuiteInbox/inbox_trace-<seed>.ndjson`, and
+//! be in flight at once. The driver logs only the hub's `Send`, through
+//! `hub_stand_in::InboxSendTrace`; the inbox logs `PreRead`, `Commit`, `Cancel`
+//! and `Purge` itself into `baukit_trace_events`. Each request's `prepare`
+//! waits at a gate, so the driver can hold a request between the receipt
+//! pre-read and the receipt transaction, drop it there (`Cancel`), or let it
+//! commit. The handler is revision-guarded: it raises `product_state.rev` only
+//! to a newer revision. Receipts are purged with `purge_received_before`.
+//!
+//! After every step the driver compares the lines in the table with the ones
+//! it expects from the answers it saw. With `BAUKIT_TRACE_DIR` set, every seed
+//! writes the table to `SuiteInbox/inbox_trace-<seed>.ndjson`, and
 //! `models/trace-check.sh` checks it against `SuiteInboxTrace.tla`.
 use std::{
     error::Error,
+    path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
+    time::Duration,
 };
 
-use baukit_suite::platform::*;
-use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
+use baukit_suite::platform::{hub_stand_in::InboxSendTrace, *};
+use baukit_trace::{SelectedTraceSink, TRACE_DIR_ENV, TraceRun, database::database_trace_lines};
 use jiff::{SignedDuration, Timestamp};
+use serde_json::Value;
 use sqlx::PgPool;
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -35,8 +43,10 @@ const SEEDS: u64 = 10;
 const STEPS: usize = 30;
 const TAMPERED: [u8; 32] = [0xff; 32];
 const PURGE_BATCH: u32 = 100;
+const LINE_WAIT: Duration = Duration::from_millis(10);
+const LINE_WAIT_ROUNDS: u32 = 500;
 
-fn revision(event: usize) -> u64 {
+fn revision(event: usize) -> u32 {
     if event == 0 { 1 } else { 2 }
 }
 
@@ -44,9 +54,13 @@ fn good_hash(event: usize) -> [u8; 32] {
     [u8::try_from(event + 1).unwrap_or(u8::MAX); 32]
 }
 
+fn event_id(seed: u64, event: usize) -> String {
+    format!("seed-{seed}-{}", EVENTS[event])
+}
+
 fn decode(seed: u64, event: usize) -> Result<PlatformEvent, TestError> {
     let body = serde_json::json!({
-        "eventId": format!("seed-{seed}-{}", EVENTS[event]),
+        "eventId": event_id(seed, event),
         "type": "schluesselbund.family.membership_changed",
         "userId": "suite-test|alice",
         "occurredAt": "2027-01-15T08:00:00Z",
@@ -64,12 +78,14 @@ fn decode(seed: u64, event: usize) -> Result<PlatformEvent, TestError> {
         .decode(&serde_json::to_vec(&body)?, "2027-01-15T08:00:00Z".parse()?)?)
 }
 
-/// `prepare` signals its arrival and waits; `handle` applies newer revisions.
+/// `prepare` signals its arrival and waits; `handle` applies newer revisions
+/// and counts the changes it made per event.
 struct GatedHandler {
     arrived: Mutex<Option<oneshot::Sender<()>>>,
     gate: tokio::sync::Mutex<Option<oneshot::Receiver<()>>>,
     seed: i64,
-    effect: Arc<AtomicBool>,
+    effects: Arc<[AtomicU32; 2]>,
+    event: usize,
 }
 
 impl PlatformEventHandler for GatedHandler {
@@ -105,7 +121,9 @@ impl PlatformEventHandler for GatedHandler {
             .await
             .map_err(|_| PlatformError::Unavailable)?
             .rows_affected();
-        self.effect.store(applied == 1, Ordering::SeqCst);
+        if applied == 1 {
+            self.effects[self.event].fetch_add(1, Ordering::SeqCst);
+        }
         Ok(())
     }
 }
@@ -116,58 +134,152 @@ async fn suite_inbox_trace_applies_each_event_once() -> Result<(), TestError> {
     let container = baukit_test::start_postgres().await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
-    sqlx::raw_sql("CREATE TABLE product_state (seed bigint PRIMARY KEY, rev bigint NOT NULL)")
-        .execute(&pool)
-        .await?;
+    sqlx::raw_sql(
+        "CREATE SEQUENCE baukit_trace_seq;
+         CREATE TABLE product_state (seed bigint PRIMARY KEY, rev bigint NOT NULL)",
+    )
+    .execute(&pool)
+    .await?;
+    let scratch = tempfile::tempdir()?;
+    let out = std::env::var_os(TRACE_DIR_ENV).filter(|dir| !dir.is_empty());
     for seed in 1..=SEEDS {
-        let sink = SelectedTraceSink::from_env(TraceRun::new("inbox_trace", seed)?);
-        Machine::new(seed, &sink, &pool).await?.run().await?;
-        sink.finish().await?;
+        let lines = Machine::new(seed, scratch.path(), &pool)
+            .await?
+            .run()
+            .await?;
+        if let Some(out) = &out {
+            let path = TraceRun::new("inbox_trace", seed)?.file_path(Path::new(out), MODEL);
+            std::fs::create_dir_all(path.parent().ok_or("trace path")?)?;
+            std::fs::write(path, lines.join("\n") + "\n")?;
+        }
     }
     Ok(())
+}
+
+/// A request without a trace dir logs nothing, and the inbox answers as usual.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn suite_inbox_without_trace_logs_nothing() -> Result<(), TestError> {
+    let container = baukit_test::start_postgres().await?;
+    let pool = PgPool::connect(container.connection_url()).await?;
+    sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
+    let inbox = PostgresPlatformInbox::new(pool.clone()).with_trace(SuiteInboxTrace::disabled());
+    let event = decode(1, 0)?.with_trace_delivery("w1");
+    assert_eq!(
+        inbox.receive(&event, good_hash(0), &Unhandled).await,
+        Ok(ReceiptOutcome::Applied)
+    );
+    assert_eq!(
+        inbox.receive(&event, TAMPERED, &Unhandled).await,
+        Err(PlatformError::EventIdConflict)
+    );
+    let purged = inbox
+        .purge_received_before(
+            Timestamp::now() + SignedDuration::from_hours(1),
+            PURGE_BATCH,
+        )
+        .await?;
+    assert_eq!(purged, 1);
+    assert!(database_trace_lines(&pool).await?.is_empty());
+    Ok(())
+}
+
+struct Unhandled;
+
+impl PlatformEventHandler for Unhandled {
+    type Prepared = Unprepared;
+    async fn handle(
+        &self,
+        _: &PlatformEvent,
+        _: &mut EventContext<'_>,
+    ) -> Result<(), PlatformError> {
+        Ok(())
+    }
 }
 
 struct InFlight {
     event: usize,
     tampered: bool,
     gate: oneshot::Sender<()>,
-    effect: Arc<AtomicBool>,
     task: JoinHandle<Receipt>,
 }
 
-struct Machine<'a> {
-    sink: &'a SelectedTraceSink,
+/// A line the driver expects the hub or the inbox to have logged.
+#[derive(Debug, PartialEq, Eq)]
+struct Expected {
+    event: &'static str,
+    w: Option<&'static str>,
+    outcome: Option<&'static str>,
+}
+
+impl Expected {
+    const fn line(event: &'static str, w: &'static str, outcome: Option<&'static str>) -> Self {
+        Self {
+            event,
+            w: Some(w),
+            outcome,
+        }
+    }
+
+    fn parse(line: &str) -> Result<(String, Option<String>, Option<String>), TestError> {
+        let value: Value = serde_json::from_str(line)?;
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        Ok((
+            text(&value["event"]).ok_or("event")?,
+            text(&value["args"]["w"]),
+            text(&value["state"]["outcome"]),
+        ))
+    }
+}
+
+struct Machine {
     random: Random,
     seed: u64,
     pool: PgPool,
+    hub: InboxSendTrace,
     inbox: Arc<PostgresPlatformInbox>,
     events: Vec<PlatformEvent>,
+    effects: Arc<[AtomicU32; 2]>,
     acked: [bool; 2],
     workers: Vec<Option<InFlight>>,
+    expected: Vec<Expected>,
 }
 
-impl<'a> Machine<'a> {
-    async fn new(seed: u64, sink: &'a SelectedTraceSink, pool: &PgPool) -> Result<Self, TestError> {
+impl Machine {
+    async fn new(seed: u64, dir: &Path, pool: &PgPool) -> Result<Self, TestError> {
         sqlx::query("INSERT INTO product_state(seed, rev) VALUES($1, 0)")
             .bind(i64::try_from(seed)?)
             .execute(pool)
             .await?;
-        sqlx::query("DELETE FROM platform_inbound_receipts")
-            .execute(pool)
-            .await?;
+        sqlx::raw_sql(
+            "DELETE FROM platform_inbound_receipts; DROP TABLE IF EXISTS baukit_trace_events",
+        )
+        .execute(pool)
+        .await?;
+        let sink = |name: &str| -> Result<SelectedTraceSink, TestError> {
+            Ok(SelectedTraceSink::from_dir(
+                Some(dir.as_os_str()),
+                TraceRun::new(name, seed)?,
+            ))
+        };
+        let inbox = PostgresPlatformInbox::new(pool.clone())
+            .with_trace(SuiteInboxTrace::from_sink(sink("inbox")?));
         Ok(Self {
-            sink,
             random: Random(seed),
             seed,
             pool: pool.clone(),
-            inbox: Arc::new(PostgresPlatformInbox::new(pool.clone())),
+            hub: InboxSendTrace::from_sink(sink("hub")?),
+            inbox: Arc::new(inbox),
             events: vec![decode(seed, 0)?, decode(seed, 1)?],
+            effects: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
             acked: [false; 2],
             workers: WORKERS.iter().map(|_| None).collect(),
+            expected: Vec::new(),
         })
     }
 
-    async fn run(mut self) -> Result<(), TestError> {
+    /// Drives the seed and returns the trace lines from the table.
+    async fn run(mut self) -> Result<Vec<String>, TestError> {
         for _ in 0..STEPS {
             let worker = self.random.below(WORKERS.len());
             match (self.workers[worker].is_some(), self.random.below(8)) {
@@ -193,7 +305,14 @@ impl<'a> Machine<'a> {
                 }
             }
         }
-        Ok(())
+        for effects in self.effects.iter() {
+            assert!(
+                effects.load(Ordering::SeqCst) <= 1,
+                "an event changed product state twice"
+            );
+        }
+        assert_eq!(self.state_rev().await?, 2);
+        self.lines().await
     }
 
     async fn state_rev(&self) -> Result<i64, TestError> {
@@ -203,6 +322,36 @@ impl<'a> Machine<'a> {
                 .fetch_one(&self.pool)
                 .await?,
         )
+    }
+
+    /// Waits until the table holds exactly the expected lines, which the
+    /// spawned `Cancel` of an aborted request needs, and returns them.
+    async fn lines(&self) -> Result<Vec<String>, TestError> {
+        let mut lines = Vec::new();
+        for _ in 0..LINE_WAIT_ROUNDS {
+            lines = database_trace_lines(&self.pool).await?;
+            if lines.len() >= self.expected.len() {
+                break;
+            }
+            tokio::time::sleep(LINE_WAIT).await;
+        }
+        let logged = lines
+            .iter()
+            .map(|line| Expected::parse(line))
+            .collect::<Result<Vec<_>, _>>()?;
+        let expected: Vec<_> = self
+            .expected
+            .iter()
+            .map(|e| {
+                (
+                    e.event.to_owned(),
+                    e.w.map(str::to_owned),
+                    e.outcome.map(str::to_owned),
+                )
+            })
+            .collect();
+        assert_eq!(logged, expected, "seed {}", self.seed);
+        Ok(lines)
     }
 
     fn answer(&mut self, event: usize, tampered: bool, receipt: Receipt) -> &'static str {
@@ -225,39 +374,46 @@ impl<'a> Machine<'a> {
     async fn send(&mut self, worker: usize, event: usize) -> Result<(), TestError> {
         let tampered = self.acked[event] && self.random.below(3) == 0;
         let hash = if tampered { TAMPERED } else { good_hash(event) };
-        let (w, e, body) = (
-            WORKERS[worker],
-            EVENTS[event],
-            if tampered { "tampered" } else { "good" },
-        );
-        trace_event!(self.sink, model: MODEL, node: "hub", event: "Send",
-            args: { w: w, e: e, body: body }, state: {});
+        let w = WORKERS[worker];
+        self.hub
+            .send(
+                &self.pool,
+                w,
+                &event_id(self.seed, event),
+                revision(event),
+                tampered,
+            )
+            .await?;
+        self.expected.push(Expected {
+            event: "Send",
+            w: Some(w),
+            outcome: None,
+        });
         let (arrived_tx, arrived) = oneshot::channel();
         let (gate, gate_rx) = oneshot::channel();
-        let effect = Arc::new(AtomicBool::new(false));
         let handler = GatedHandler {
             arrived: Mutex::new(Some(arrived_tx)),
             gate: tokio::sync::Mutex::new(Some(gate_rx)),
             seed: i64::try_from(self.seed)?,
-            effect: Arc::clone(&effect),
+            effects: Arc::clone(&self.effects),
+            event,
         };
         let inbox = Arc::clone(&self.inbox);
-        let platform_event = self.events[event].clone();
+        let platform_event = self.events[event].clone().with_trace_delivery(w);
         let mut task =
             tokio::spawn(async move { inbox.receive(&platform_event, hash, &handler).await });
         tokio::select! {
             biased;
             Ok(()) = arrived => {
-                trace_event!(self.sink, model: MODEL, node: w, event: "PreRead",
-                    args: { w: w }, state: { outcome: "prepared" });
-                self.workers[worker] = Some(InFlight { event, tampered, gate, effect, task });
+                self.expected.push(Expected::line("PreRead", w, Some("prepared")));
+                self.workers[worker] = Some(InFlight { event, tampered, gate, task });
             }
             receipt = &mut task => {
                 let outcome = self.answer(event, tampered, receipt?);
-                trace_event!(self.sink, model: MODEL, node: w, event: "PreRead",
-                    args: { w: w }, state: { outcome: outcome });
+                self.expected.push(Expected::line("PreRead", w, Some(outcome)));
             }
         }
+        self.lines().await?;
         Ok(())
     }
 
@@ -268,48 +424,45 @@ impl<'a> Machine<'a> {
         let _ = flight.gate.send(());
         let receipt = flight.task.await?;
         let outcome = self.answer(flight.event, flight.tampered, receipt);
-        let (state_rev, effect) = (
-            self.state_rev().await?,
-            flight.effect.load(Ordering::SeqCst),
-        );
-        let w = WORKERS[worker];
-        trace_event!(self.sink, model: MODEL, node: w, event: "Commit",
-            args: { w: w }, state: { outcome: outcome, stateRev: state_rev, effect: effect });
+        self.expected
+            .push(Expected::line("Commit", WORKERS[worker], Some(outcome)));
+        self.lines().await?;
         Ok(())
     }
 
-    /// The request is dropped while `prepare` waits: nothing is written.
+    /// The request is dropped while `prepare` waits: the inbox logs `Cancel`.
     async fn cancel(&mut self, worker: usize) -> Result<(), TestError> {
         let Some(flight) = self.workers[worker].take() else {
             return Ok(());
         };
         flight.task.abort();
         let _ = flight.task.await;
-        let w = WORKERS[worker];
-        trace_event!(self.sink, model: MODEL, node: w, event: "Cancel", args: { w: w }, state: {});
+        self.expected
+            .push(Expected::line("Cancel", WORKERS[worker], None));
+        self.lines().await?;
         Ok(())
     }
 
-    async fn purge(&self) -> Result<(), TestError> {
-        let stored: Vec<String> =
-            sqlx::query_scalar("SELECT event_id FROM platform_inbound_receipts ORDER BY event_id")
-                .fetch_all(&self.pool)
-                .await?;
+    async fn purge(&mut self) -> Result<(), TestError> {
+        let stored: Vec<String> = sqlx::query_scalar(
+            "SELECT event_id FROM platform_inbound_receipts ORDER BY received_at, event_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
         let cutoff = Timestamp::now() + SignedDuration::from_hours(1);
         let purged = self
             .inbox
             .purge_received_before(cutoff, PURGE_BATCH)
             .await?;
         assert_eq!(purged, u64::try_from(stored.len())?);
-        for id in stored {
-            let e = EVENTS
-                .iter()
-                .copied()
-                .find(|e| id.ends_with(e))
-                .ok_or("a receipt of another event")?;
-            trace_event!(self.sink, model: MODEL, node: "inbox", event: "Purge",
-                args: { e: e }, state: {});
+        for _ in stored {
+            self.expected.push(Expected {
+                event: "Purge",
+                w: None,
+                outcome: None,
+            });
         }
+        self.lines().await?;
         Ok(())
     }
 }

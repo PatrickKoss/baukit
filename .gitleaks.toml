@@ -42,3 +42,12 @@ description = "flux-tenancy e2e fixture: a placeholder SOPS Secret whose age key
 condition = "AND"
 commits = ["036e31ddf997d2480e23b2006e5786b147ab420d"]
 paths = ['''^deploy/platform/e2e/tests/flux-tenancy/chainsaw-test\.yaml$''']
+
+[[allowlists]]
+description = "Fake Clerk publishable keys (base64 of example domains) in the web runtime-config and GitOps fixture tests, replaced by pk_test_example"
+condition = "AND"
+commits = ["49a4f2b3fadb7365923093c5929ed7e710684dd8", "ca35d92e0ba6c5ab0a15bfdb746e137711b85fdb", "d87f552821df7d82e0b8373f51c30a71d5227fbf"]
+paths = [
+  '''^scripts/test_check_gitops_fixture\.py$''',
+  '''^templates/web/web/src/runtime-config\.test\.ts$''',
+]

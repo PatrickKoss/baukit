@@ -192,6 +192,8 @@ async fn inbound<I: PlatformInbox, H: PlatformEventHandler, K: PlatformClock>(
         Some(clock) => event.with_trace_clock(clock),
         None => event,
     };
+    #[cfg(feature = "trace-validation")]
+    let event = event.with_trace_delivery(delivery_id);
     let handler = TimedHandler {
         inner: Arc::clone(&state.handler),
         now,

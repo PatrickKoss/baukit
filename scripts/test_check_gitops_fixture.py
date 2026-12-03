@@ -141,7 +141,7 @@ class CheckWebTest(unittest.TestCase):
     def test_vendor_flavors_need_their_key_and_no_oidc_values(self) -> None:
         routes = {"demo-web": web_route()}
         cases = [
-            ("clerk", "CLERK_PUBLISHABLE_KEY", "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k", "sk_test_abc"),
+            ("clerk", "CLERK_PUBLISHABLE_KEY", "pk_test_example", "sk_test_abc"),
             ("workos", "WORKOS_CLIENT_ID", "client_01HXYZ", "client_"),
         ]
         for auth, name, real, malformed in cases:
@@ -200,7 +200,7 @@ class PlaceholderTest(unittest.TestCase):
     def test_filled_values_and_products_without_web_or_auth_list_none(self) -> None:
         filled = {
             "api": {"env": [{"name": "DEMO__AUTH__ISSUER", "value": "https://clerk.example.com"}]},
-            "web": {"runtime": {"CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZXhhbXBsZS5jb20k"}},
+            "web": {"runtime": {"CLERK_PUBLISHABLE_KEY": "pk_live_example"}},
         }
         secret_ref = {"name": "DEMO__KEYS", "valueFrom": {"secretKeyRef": {"name": "s"}}}
         self.assertEqual(check.placeholders(filled, "production"), [])
