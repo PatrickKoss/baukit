@@ -190,36 +190,51 @@ printf 'image smoke: %s inline script hash(es) checked; served %s\n' \
     "$(printf '%s' "$inline_hashes" | grep -c sha256 || true)" \
     "$(header "$work/headers" content-security-policy)"
 
-[ "$(header "$work/index.headers" reporting-endpoints)" = 'baukit-csp="/csp-reports"' ] ||
-    fail "/ does not name the CSP report endpoint"
-
+secret=smoke-report-secret
 report() {
-    curl -sS -o /dev/null -w '%{http_code}' -H "Content-Type: $1" --data-binary "$2" "$base/csp-reports"
+    curl -sS -o /dev/null -w '%{http_code}' -H "Content-Type: $1" -H "Referer: $base/pay?code=$secret" \
+        --data-binary "$2" "$base/csp-reports"
 }
 
-blocked=https://skimmer.smoke.example.test/x.js
-[ "$(report application/csp-report "{\"csp-report\":{\"blocked-uri\":\"$blocked\"}}")" = 204 ] ||
-    fail "/csp-reports refuses application/csp-report"
-[ "$(report application/reports+json "[{\"body\":{\"blockedURL\":\"$blocked\"}}]")" = 204 ] ||
-    fail "/csp-reports refuses application/reports+json"
-[ "$(report text/plain not-a-report)" = 415 ] || fail "/csp-reports accepts text/plain"
+accepted() {
+    [ "$(report application/csp-report "$2")" = 204 ] || fail "/csp-reports refuses $1"
+}
+
+skimmer=https://skimmer.smoke.example.test
+accepted "a report with query strings" "{\"csp-report\":{\"document-uri\":\"https://shop.smoke.example.test/pay?code=$secret\",\"referrer\":\"https://shop.smoke.example.test/?code=$secret\",\"effective-directive\":\"script-src-elem\",\"blocked-uri\":\"$skimmer/plain.js?code=$secret\",\"line-number\":7,\"source-file\":\"https://shop.smoke.example.test/app.js?code=$secret\",\"script-sample\":\"$secret\"}}"
+accepted "escaped slashes" "{\"csp-report\":{\"effective-directive\":\"img-src\",\"blocked-uri\":\"https:\\/\\/skimmer.smoke.example.test\\/slashes.png?code=$secret\"}}"
+accepted "an escaped quote" "{\"csp-report\":{\"script-sample\":\"\\\"blocked-uri\\\":\\\"$secret\",\"effective-directive\":\"font-src\",\"blocked-uri\":\"$skimmer/quote\\\"$secret\"}}"
+accepted "an escaped question mark" "{\"csp-report\":{\"effective-directive\":\"media-src\",\"blocked-uri\":\"$skimmer/unicode\\u003fcode=$secret\"}}"
+[ "$(report application/reports+json "[]")" = 415 ] || fail "/csp-reports accepts application/reports+json"
 [ "$(fetch /csp-reports)" = 403 ] || fail "/csp-reports answers GET"
-head -c 70000 /dev/zero | tr '\0' a >"$work/large"
-[ "$(report application/csp-report "@$work/large")" = 413 ] || fail "/csp-reports accepts 70 kB"
+head -c 20000 /dev/zero | tr '\0' a >"$work/large"
+[ "$(report application/csp-report "@$work/large")" = 413 ] || fail "/csp-reports accepts 20 kB"
 limited=0
 for _ in $(seq 60); do
     [ "$(report application/csp-report '{}')" != 429 ] || limited=$((limited + 1))
 done
 [ "$limited" -gt 0 ] || fail "/csp-reports does not rate limit 60 reports in a row"
 docker logs "$container" >"$work/log" 2>&1
-python3 - "$work/log" "$blocked" <<'PY' || fail "the container log lacks the violation reports as JSON lines"
+! grep -n "$secret" "$work/log" || fail "the container log holds a secret from a violation report"
+python3 - "$work/log" "$skimmer" <<'PY' || fail "the container log lacks the violation reports as JSON lines"
 import json
 import sys
 
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 reports = [json.loads(line) for line in lines if '"csp_violation_report"' in line]
-assert sum(sys.argv[2] in report["report"] for report in reports) == 2, reports
-assert not any("not-a-report" in report["report"] for report in reports), reports
+blocked = {r["effective_directive"]: r["blocked_uri"].replace("\\/", "/") for r in reports}
+expected = {
+    "script-src-elem": "/plain.js",
+    "img-src": "/slashes.png",
+    "font-src": "/quote",
+    "media-src": "/unicode",
+}
+for directive, path in expected.items():
+    assert blocked.get(directive) == sys.argv[2] + path, reports
+first = next(r for r in reports if r["effective_directive"] == "script-src-elem")
+assert first["document_uri"] == "https://shop.smoke.example.test/pay", first
+assert first["source_file"] == "https://shop.smoke.example.test/app.js", first
+assert first["line_number"] == "7", first
 PY
 
 refused "BAUKIT_WEB_API_URL unset" API_URL

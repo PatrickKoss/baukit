@@ -42,8 +42,14 @@ fields there.
 file. Hashes change with every code change, so a stale hash prints a notice and does not fail the
 build. `dist/script-inventory.json` has the exact hashes of each build. Keep it with the release.
 
-The "CSP violation reports" panel on the service dashboard shows the reports. They hold the page URL
-with its query string, so keep personal data out of URLs.
+The "CSP violation reports" panel on the service dashboard shows the reports. Each one
+has the page, the blocked URL, the source file, the directive and the line number. nginx cuts the URLs at
+the query string, but logs their paths, so keep tokens out of paths. Behind an ingress all visitors share one
+rate limit, and a flood can suppress reports. To query Loki directly:
+
+```text
+{service="<product>-web"} |= "csp_violation_report" | json
+```
 
 ## What you still answer
 

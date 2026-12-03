@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- Adds `paymentPageContentSecurityPolicy` for pages that embed a payment iframe, `integrity` helpers for script tags and import maps, and an optional `reporting` endpoint in `PolicyOptions`.
+- Adds `paymentPageContentSecurityPolicy` for pages that embed a payment iframe, `integrity` helpers for script tags and import maps, and an optional `reporting` endpoint (`report-uri`) in `PolicyOptions`.
 
 ## 0.37.0
 

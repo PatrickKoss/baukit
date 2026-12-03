@@ -28,7 +28,7 @@ export interface PolicyOptions {
   readonly scriptHashes: readonly string[];
   /** Adds `blob:` to `frame-src`, for in-app previews that render a blob URL in an iframe. */
   readonly blobFrames?: boolean;
-  /** Adds `report-uri` and `report-to`, so browsers report violations to this endpoint. */
+  /** Adds `report-uri`, so browsers report violations to this endpoint. */
   readonly reporting?: CspReporting;
 }
 

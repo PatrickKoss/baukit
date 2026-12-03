@@ -1051,7 +1051,7 @@
             "uid": "${DS_LOKI}"
           },
           "editorMode": "code",
-          "expr": "{service=~\"(${product:regex})-web\", environment=~\"$environment\"} |= \"csp_violation_report\" | json",
+          "expr": "{service=~\"(${product:regex})-web\", environment=~\"$environment\"} |= \"csp_violation_report\" | json | line_format \"{{.effective_directive}} blocked {{.blocked_uri}} on {{.document_uri}}\"",
           "queryType": "range",
           "refId": "A"
         }

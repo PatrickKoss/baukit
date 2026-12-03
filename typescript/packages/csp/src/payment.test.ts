@@ -12,7 +12,7 @@ import {
   type PaymentPageOptions,
   policySlot,
   renderPolicyTemplate,
-  reportingEndpoints,
+  reportingDirectives,
 } from './index.js';
 
 function digest(algorithm: string, text: string): string {
@@ -28,7 +28,7 @@ function directives(policy: string): Map<string, string[]> {
   );
 }
 
-const reporting = { endpoint: '/csp-reports', group: 'baukit-csp' };
+const reporting = { endpoint: '/csp-reports' };
 const entry = integrityValue(digest('sha384', 'entry chunk'));
 const inline = hashSource(digest('sha256', 'window.boot = true;'));
 const options: PaymentPageOptions = {
@@ -53,7 +53,7 @@ describe('payment page policy', () => {
     expect(policy.get('object-src')).toEqual(["'none'"]);
     expect(policy.get('base-uri')).toEqual(["'none'"]);
     expect(policy.get('report-uri')).toEqual(['/csp-reports']);
-    expect(policy.get('report-to')).toEqual(['baukit-csp']);
+    expect(policy.has('report-to')).toBe(false);
     expect(policy.has('upgrade-insecure-requests')).toBe(true);
   });
 
@@ -109,18 +109,18 @@ describe('payment page policy', () => {
     expect(() =>
       paymentPageContentSecurityPolicy({
         ...options,
-        reporting: { endpoint: 'http://reports.example.test', group: 'baukit-csp' },
+        reporting: { endpoint: 'http://reports.example.test' },
       }),
     ).toThrow('not a same-origin path or HTTPS URL');
   });
 });
 
 describe('violation reporting', () => {
-  it('adds report-uri and report-to to the app policy only when asked', () => {
+  it('adds report-uri to the app policy only when asked', () => {
     const base = { styles: 'files', origins: {}, scriptHashes: [] } as const;
 
-    expect(directives(contentSecurityPolicy({ ...base, reporting })).get('report-to')).toEqual([
-      'baukit-csp',
+    expect(directives(contentSecurityPolicy({ ...base, reporting })).get('report-uri')).toEqual([
+      '/csp-reports',
     ]);
     expect(directives(contentSecurityPolicy(base)).has('report-uri')).toBe(false);
   });
@@ -138,18 +138,14 @@ describe('violation reporting', () => {
     );
 
     expect(policy.get('report-uri')).toEqual(['/csp-reports']);
-    expect(policy.get('report-to')).toEqual(['baukit-csp']);
+    expect(policy.has('report-to')).toBe(false);
   });
 
-  it('formats the Reporting-Endpoints header and refuses unsafe names', () => {
-    expect(reportingEndpoints(reporting)).toBe('baukit-csp="/csp-reports"');
-    expect(reportingEndpoints({ endpoint: 'https://reports.example.test/csp', group: 'csp' })).toBe(
-      'csp="https://reports.example.test/csp"',
-    );
-    expect(() => reportingEndpoints({ endpoint: '/csp-reports', group: 'a b' })).toThrow(
-      'not a reporting group name',
-    );
-    expect(() => reportingEndpoints({ endpoint: '/csp"; x', group: 'csp' })).toThrow(
+  it('takes an HTTPS endpoint and refuses one that would break out of the directive', () => {
+    expect(reportingDirectives({ endpoint: 'https://reports.example.test/csp' })).toEqual([
+      ['report-uri', ['https://reports.example.test/csp']],
+    ]);
+    expect(() => reportingDirectives({ endpoint: '/csp; script-src *' })).toThrow(
       'not a same-origin path or HTTPS URL',
     );
   });

@@ -17,8 +17,6 @@ import {
   type PaymentPageOptions,
   type PolicyOrigins,
   renderPolicyTemplate,
-  REPORTING_ENDPOINTS_HEADER,
-  reportingEndpoints,
   resolvePolicySlots,
   SECURITY_HEADERS,
   type SlotValues,
@@ -38,7 +36,7 @@ export const POLICY_TEMPLATE_FILE = 'csp-template.txt';
 export const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 export const CSP_HEADER = 'Content-Security-Policy';
 /** The nginx route in `nginx/default.conf` that logs violation reports for Loki. */
-export const CSP_REPORTING: CspReporting = { endpoint: '/csp-reports', group: 'baukit-csp' };
+export const CSP_REPORTING: CspReporting = { endpoint: '/csp-reports' };
 
 /** The payment provider whose iframe the app embeds. */
 export type PaymentProvider = Pick<PaymentPageOptions, 'providerFrames' | 'providerScripts'>;
@@ -215,7 +213,6 @@ export function contentSecurityPolicyPlugin(options: CspPluginOptions): Plugin {
       server.middlewares.use(runtimeConfigMiddleware(body));
       server.middlewares.use((_request, response, next) => {
         response.setHeader(CSP_HEADER, policy);
-        response.setHeader(REPORTING_ENDPOINTS_HEADER, reportingEndpoints(CSP_REPORTING));
         for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
           response.setHeader(name, value);
         }

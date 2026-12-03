@@ -35,10 +35,4 @@ export {
   paymentPageDirectives,
   type PaymentPageOptions,
 } from './payment.js';
-export {
-  assertReporting,
-  REPORTING_ENDPOINTS_HEADER,
-  reportingDirectives,
-  reportingEndpoints,
-  type CspReporting,
-} from './reporting.js';
+export { assertReporting, reportingDirectives, type CspReporting } from './reporting.js';

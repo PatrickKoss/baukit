@@ -26,7 +26,6 @@ same policy.
 | `addScriptIntegrity(html, integrityFor)`                      | Adds `integrity` to script tags and module preloads.                                                                |
 | `integrityImportMap(integrity)`, `insertImportMap(html, map)` | Pin modules loaded with `import()`.                                                                                 |
 | `scriptsWithoutIntegrity(html)`                               | The script URLs that lack `integrity`.                                                                              |
-| `reportingEndpoints(reporting)`                               | The `Reporting-Endpoints` header value for a `reporting` option.                                                    |
 
 `PolicyOptions` takes `styles` (`'files'` or `'runtime-injected'`), `origins`, `scriptHashes` and
 the optional `blobFrames` and `reporting`. `PolicyOrigins` names `api`, `issuer`, `analytics`, `media` and

@@ -75,6 +75,16 @@ async function filesUnder(directory: string): Promise<string[]> {
     .sort();
 }
 
+/** Gives scripts that share a stable name their own entries: `assets/index.js`, `assets/index.js#2`. */
+function numberRepeats(scripts: readonly EmittedScript[]): EmittedScript[] {
+  const seen = new Map<string, number>();
+  return scripts.map((script) => {
+    const count = (seen.get(script.name) ?? 0) + 1;
+    seen.set(script.name, count);
+    return count === 1 ? script : { ...script, name: `${script.name}#${String(count)}` };
+  });
+}
+
 /** Every script file and inline script in a build. */
 export async function emittedScripts(outDir: string): Promise<EmittedScript[]> {
   const files = await filesUnder(outDir);
@@ -98,7 +108,7 @@ export async function emittedScripts(outDir: string): Promise<EmittedScript[]> {
         })),
       ),
   );
-  return [...external, ...pages.flat()];
+  return [...numberRepeats(external), ...pages.flat()];
 }
 
 /** Matches what the build emitted against the committed inventory. */

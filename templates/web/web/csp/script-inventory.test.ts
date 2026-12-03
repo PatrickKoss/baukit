@@ -98,6 +98,15 @@ describe('script inventory', () => {
     ]);
   });
 
+  it('fails a second chunk that shares the base name of a listed one', async () => {
+    const second = 'assets/index-Zz98Yy76.js';
+    const outDir = await pinnedBuild({ [second]: 'skim();' });
+
+    const { findings } = await checkBuild(outDir, INVENTORY);
+
+    expect(findings).toEqual([`no purpose in csp/script-inventory.json: assets/index.js#2 (${second})`]);
+  });
+
   it('reports inventory entries the build did not emit without failing', async () => {
     const outDir = await pinnedBuild();
     const inventory = JSON.stringify({
