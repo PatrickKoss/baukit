@@ -23,8 +23,8 @@ use serde::Deserialize;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-const PEERS: &str = include_str!("suite_peers.json");
-const CATALOG: &str = include_str!("suite_catalog.json");
+const PEERS: &str = include_str!("../../fixtures/suite-events/v1/peers.json");
+const CATALOG: &str = include_str!("../../fixtures/suite-events/v1/catalog.json");
 const SETTINGS_ENV: &str = "SUITE_LINK_SETTINGS";
 
 #[derive(Deserialize)]

@@ -11,15 +11,14 @@ Lamport clock of each answer's tracestate into its next request.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shutil
-import subprocess
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http import HTTPStatus
 from pathlib import Path
 
@@ -45,8 +44,8 @@ def overlay(product: Path) -> None:
     replace_once(source / "lib.rs", "pub mod platform;\n", "pub mod platform;\nmod suite;\n")
     replace_once(
         source / "compose.rs",
-        "routes(deps.api_state.clone()).merge(",
-        "routes(deps.api_state.clone()).merge(crate::suite::router(&deps.pool)?).merge(",
+        "        routes(deps.api_state.clone()),\n",
+        "        routes(deps.api_state.clone()).merge(crate::suite::router(&deps.pool)?),\n",
     )
     replace_once(
         crate / "Cargo.toml",
@@ -55,52 +54,37 @@ def overlay(product: Path) -> None:
         'features = ["delivery", "http", "platform", "postgres"] }',
     )
     shutil.copy(REPO / "scripts/suite-link-fixture/suite.rs", source)
-    shutil.copy(VECTORS / "peers.json", source / "suite_peers.json")
-    shutil.copy(VECTORS / "catalog.json", source / "suite_catalog.json")
+    for vector in ("peers.json", "catalog.json"):
+        shutil.copy(VECTORS / vector, source / f"suite_{vector}")
+        replace_once(
+            source / "suite.rs", f"../../fixtures/suite-events/v1/{vector}", f"suite_{vector}"
+        )
     taken = max(int(file.name[:4]) for file in (backend / "migrations").glob("*.sql"))
     suite = [file for file in sorted(MIGRATIONS.glob("*.sql")) if file.name != PLATFORM_MIGRATION]
     for number, file in enumerate(suite, start=taken + 1):
         shutil.copy(file, backend / f"migrations/{number:04}_{file.name[4:]}")
 
 
-def refresh_lockfile(product: Path) -> None:
-    """The image builds with --locked, and the overlay's features add dependencies."""
-    manifest = product / "backend/Cargo.toml"
-    subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(manifest)],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-
-
-class KeepRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_: object) -> None:
-        return None
-
-
 class Client:
     def __init__(self, clock: str = "") -> None:
         self.clock = clock
-        self.opener = urllib.request.build_opener(KeepRedirects())
 
     def send(self, url: str, token: str = "", body: object = None) -> tuple[bytes, str]:
         """The answer's body and Location header."""
-        request = urllib.request.Request(
-            url,
-            data=None if body is None else json.dumps(body).encode(),
-            headers={"content-type": "application/json", "tracestate": self.clock},
-        )
+        parts = urllib.parse.urlsplit(url)
+        headers = {"content-type": "application/json", "tracestate": self.clock}
         if token:
-            request.add_header("authorization", f"Bearer {token}")
-        try:
-            answer = self.opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS)
-        except urllib.error.HTTPError as error:
-            if error.code != HTTPStatus.SEE_OTHER:
-                raise SystemExit(f"{url}: {error.code} {error.read().decode()}") from error
-            answer = error
-        with answer:
-            self.clock = answer.headers.get("tracestate") or self.clock
-            return answer.read(), answer.headers.get("location") or ""
+            headers["authorization"] = f"Bearer {token}"
+        method, data = ("GET", None) if body is None else ("POST", json.dumps(body))
+        connection = http.client.HTTPConnection(parts.netloc, timeout=REQUEST_TIMEOUT_SECONDS)
+        with closing(connection):
+            connection.request(method, f"{parts.path}?{parts.query}", data, headers)
+            answer = connection.getresponse()
+            content = answer.read()
+        if answer.status >= HTTPStatus.BAD_REQUEST:
+            raise SystemExit(f"{url}: {answer.status} {content.decode()}")
+        self.clock = answer.getheader("tracestate") or self.clock
+        return content, answer.getheader("location") or ""
 
 
 def parameters(url: str) -> dict[str, str]:
@@ -149,7 +133,6 @@ def main(arguments: list[str]) -> None:
     match arguments:
         case ["overlay", product]:
             overlay(Path(product).resolve())
-            refresh_lockfile(Path(product).resolve())
         case ["authorize", state]:
             authorize(Path(state))
         case ["complete", state]:

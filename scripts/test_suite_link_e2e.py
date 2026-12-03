@@ -18,9 +18,7 @@ class OverlayTest(unittest.TestCase):
         (self.product / "backend/migrations").mkdir()
         (self.product / "backend/migrations/0020_platform.sql").touch()
         (self.crate / "src/lib.rs").write_text(LIB)
-        (self.crate / "src/compose.rs").write_text(
-            "routes(deps.api_state.clone()).merge(organizations)"
-        )
+        (self.crate / "src/compose.rs").write_text("        routes(deps.api_state.clone()),\n")
         (self.crate / "Cargo.toml").write_text(
             'baukit-suite = { workspace = true, features = ["platform", "postgres"] }\n'
         )
@@ -32,6 +30,9 @@ class OverlayTest(unittest.TestCase):
         self.assertIn('"http"', (self.crate / "Cargo.toml").read_text())
         for name in ("suite.rs", "suite_peers.json", "suite_catalog.json"):
             self.assertTrue((self.crate / "src" / name).is_file(), name)
+        suite = (self.crate / "src/suite.rs").read_text()
+        for name in ("suite_peers.json", "suite_catalog.json"):
+            self.assertIn(f'include_str!("{name}")', suite)
         migrations = sorted(file.name for file in (self.product / "backend/migrations").iterdir())
         self.assertEqual(
             migrations[:4],

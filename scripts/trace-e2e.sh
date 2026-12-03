@@ -157,7 +157,11 @@ if [ "${1:-}" = suite-link-fixture ]; then
   [ $# -eq 3 ] || usage
   generate_platform_fixture "$2" "$3"
   generate_platform_fixture "$2" "$3-peer"
-  for product in "$2/$3" "$2/$3-peer"; do python3 "$REPO/scripts/suite_link_e2e.py" overlay "$product"; done
+  for product in "$2/$3" "$2/$3-peer"; do
+    python3 "$REPO/scripts/suite_link_e2e.py" overlay "$product"
+    # The image builds with --locked, and the overlay's features add dependencies.
+    cargo metadata --format-version 1 --manifest-path "$product/backend/Cargo.toml" >/dev/null
+  done
   exit 0
 fi
 if [ "${1:-}" = fixture ]; then
