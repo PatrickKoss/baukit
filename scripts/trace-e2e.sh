@@ -390,8 +390,10 @@ scenario_sync() {
 # delete-during-sync holds the erase at a barrier between its EraseLock line and its product delete:
 # a statement trigger on `items` DELETE waits for an advisory lock this script holds. The spec keeps
 # creating items while the erase runs. The script lets the erase go once a create met it there:
-# either the create waits for the subject lock the erase holds (the fixed design), or it committed a
-# RequestGuarded line after the erase locked (F-42).
+# either the create waits for the subject lock the erase holds (the fixed design), or it passed the
+# guard after the erase locked (F-42). Such a create then waits on the erase's counter row lock with
+# its RequestGuarded line uncommitted, so the script looks for that wait as well as for a committed
+# line. The erase must be released before its lock_timeout cancels it.
 ERASE_BARRIER_KEY=7311
 ERASE_BARRIER_POLLS=600
 BARRIER_LOCK="locktype = 'advisory' AND classid = 0 AND objid = $ERASE_BARRIER_KEY AND objsubid = 1"
@@ -418,6 +420,14 @@ barrier_polls() {
   done
 }
 
+# Counts creates that passed the guard after trace sequence $1: committed RequestGuarded lines plus
+# counter updates waiting on a lock.
+admitted_creates() {
+  echo "(SELECT count(*) FROM baukit_trace_events WHERE seq > $1 AND line LIKE '%\"RequestGuarded\"%')
+        + (SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+             AND query LIKE '%UPDATE sync_revisions%SET last_revision%')"
+}
+
 # Runs beside Playwright and writes the release reason to $OUT/barrier.reason.
 erase_barrier_release() {
   local seq reason='the erase never reached the barrier'
@@ -426,9 +436,8 @@ erase_barrier_release() {
     reason='no request met the held erase'
     if barrier_polls "SELECT (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
                                 AND NOT ($BARRIER_LOCK))
-                           + (SELECT count(*) FROM baukit_trace_events
-                                WHERE seq > $seq AND line LIKE '%\"RequestGuarded\"%')"; then
-      if [ "$(sql "SELECT count(*) FROM baukit_trace_events WHERE seq > $seq AND line LIKE '%\"RequestGuarded\"%'")" -gt 0 ]; then
+                           + $(admitted_creates "$seq")"; then
+      if [ "$(sql "SELECT $(admitted_creates "$seq")")" -gt 0 ]; then
         reason='a create was admitted while the erase held the subject lock'
       else
         reason='a create waited for the subject lock the erase held'
