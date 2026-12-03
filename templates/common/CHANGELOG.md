@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 {% if context.backend %}- Migration first: replace `err` with `err(level = "warn")` in every `#[tracing::instrument(...)]` on an adapter, service or handler method, for example `#[tracing::instrument(skip_all, err(level = "warn"))]`. `baukit check` enforces it from 0.37 and fails on bare `err` and on `err(level = "error")`. Bare `err` made each layer write its own ERROR event, so one failed request logged two or three ERROR lines. Inner spans now record the error at WARN, and the HTTP response stays the one ERROR line, which now carries the cause's whole source chain. The generated adapters and services already use the new form.
 {% endif %}{% if context.web %}- `web/Dockerfile` adds `busybox busybox-binsh ssl_client` to its `apk upgrade --no-cache` line, which pulls 1.37.0-r32 for CVE-2026-140044, a flaw in the BusyBox httpd applet. Copy the `RUN apk upgrade` line into a forked Dockerfile.
 {% endif %}{% if context.backend and context.auth_enabled %}- The `trace-validation` feature of the bin crate also turns on `baukit-auth/trace-validation`, and the API attaches `SessionTrace::from_env("api")` with `BrowserSessionState::with_trace`, so a trace build writes a BffSessionFamily trace for every browser session refresh. The local realm sets `revokeRefreshToken: true` and `refreshTokenMaxReuse: 0`, so Keycloak refuses a rotated refresh token. Copy the `with_trace` line in `crates/<app>-bin/src/browser_session.rs`, the feature line and the two realm keys from a fresh render.

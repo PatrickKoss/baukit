@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 - Adapter, service and job handler spans record errors at WARN (`err(level = "warn")`) instead of ERROR. A failed request now writes one ERROR line, from the HTTP response. A failed job attempt writes the existing `Suite job failed` WARN line; the job store keeps the failure and retries it.
 - Add `HubClient::report_erasure_completed(erasure_id)`, which sends `POST /platform/v1/erasures/{erasureId}/completion` with `{"productId"}` and the erasure id as `Idempotency-Key`. `docs/platform/platform-receiver.md` documents the hub contract.
 - The router mounts the signed routes as `/suite/inbound/{linkId}` and `/suite/links/{remoteLinkId}/revoke`, the names `SuiteOpenApi` documents, instead of `{id}`. A product test that matches OpenAPI paths to router templates no longer has to rewrite them. A test now fails when any router template and its OpenAPI path differ.

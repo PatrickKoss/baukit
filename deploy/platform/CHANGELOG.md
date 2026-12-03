@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 - Tenant Namespaces take `baukit.dev/container-max-cpu` and `baukit.dev/container-max-memory` annotations. `generate-tenant-defaults` writes them into the `default-limits` LimitRange max (default still 2 and 2Gi) and re-renders it when they change. The new Deny policy `restrict-tenant-container-max` holds them between the LimitRange default limit (500m, 256Mi) and 8 CPU, 8Gi, rejects malformed quantities, and stops a namespace's own service accounts from changing them.
 - e2e `ingress` also deploys the chart's `web` component from a stand-in web image (`e2e/web/`, on the echo image's digest-pinned nginx base). It proves the web Deployment's read-only root, its `/healthz` probes, `web.runtime` as `BAUKIT_WEB_*` env, its NetworkPolicy and its Ingress through Traefik. `run.sh` builds and imports `localhost/baukit-e2e/web:local`.
 - The e2e suites `postgres-failover` and `backup-restore` measure the recovery time and the data-loss window of their outage and write `continuity/<suite>.json` into the artifacts directory, in the format of `fixtures/continuity/result-v1.schema.json`. A value above its target fails the suite. The failover client now inserts a row per second instead of `select 1`, and `run.sh` exports `BAUKIT_E2E_ARTIFACTS`.

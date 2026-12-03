@@ -4,6 +4,8 @@ All notable changes to `baukit-trace` are documented here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 - The `postgres` feature adds `baukit_trace::database`: `DatabaseTrace`, `TraceTx`, `next_seq`, `seq_value` and `database_trace_lines`, moved from baukit-jobs, so every crate orders its lines through `baukit_trace_seq` and `baukit_trace_events`. `TraceError::Database` wraps the sqlx error.
 
 ## [0.36.1] - 2026-12-02

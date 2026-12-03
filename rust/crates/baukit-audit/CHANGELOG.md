@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 - Add the `consent_changed` event (privacy class) and `AuditAction::ConsentChanged`, with the purpose, the policy version and `ConsentChange::{Granted, Withdrawn}`. `PostgresConsentStore` in baukit-data-subject emits it.
 - New crate: typed audit events (schema v1), a per-tenant SHA-256 hash chain with a documented
   canonical encoding, the `AuditLog` port with a PostgreSQL adapter, database triggers that deny

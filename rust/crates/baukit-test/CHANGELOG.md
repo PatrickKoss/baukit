@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 - `start_container` bounds image inspect, image pull and container create, and the new `InspectContainer` trait bounds host and port inspects. A stalled Docker daemon now fails with a `ContainerStepTimeout` naming the step and elapsed time instead of hanging the test. The baukit fixtures use the bounded inspects.
 - The watchdog cleanup test's child logs each Docker call to stderr, and a start timeout includes `docker ps` for the child's pid label.
 

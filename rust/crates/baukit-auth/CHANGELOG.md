@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 - `SessionTrace::with_subject_logins(process, pool)` makes the session exchange log the ErasureSaga `Login` into `baukit_trace_events` after the session commits, tagged with the subject. The `trace-validation` feature now also enables `baukit-trace/postgres`. Without the feature it does nothing.
 
 - Add `SessionTrace` and `BrowserSessionState::with_trace`. With the `trace-validation` feature the refresh service writes `models/BffSessionFamily` trace lines tagged with the family id; without it `SessionTrace` is zero-sized and does nothing. `BrowserSessionError::SharedState` is returned when `with_trace` runs on a state that was already cloned. The `trace-validation` feature now pulls `baukit-trace` as an optional dependency, and the trace test driver uses the same line mapping as the service. Refreshes in flight at once log tabs t1 to t3, the lowest free one first, and a fourth logs `overflow`, which the trace spec rejects. `rotate_unused_head` logs `RecoverHead` and a passed grace window logs `GraceLapse`, both now model actions in `BffSessionFamily.tla`.

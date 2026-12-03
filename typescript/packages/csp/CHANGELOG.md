@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.37.0
+
+### Minor Changes
+
+- 3148c72: Adds `contentSecurityPolicyTemplate`, `renderPolicyTemplate`, `resolvePolicySlots` and `policySlot`. A build writes the policy with `@NAME@` slots for runtime origins and the server fills them at start, so one built app runs against any set of origins. `SECURITY_HEADERS` adds `Referrer-Policy: no-referrer`. `unhashedInlineScripts` also reads a policy whose directives end with a newline, so the build check works on a template.
+- Release the coordinated baukit 0.37.0 train.
+
 ## 0.36.1
 
 ### Patch Changes

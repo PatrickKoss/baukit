@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 - Each API token and each OAuth client of a subject now gets its own identity bucket. Before, every client of one issuer and subject shared a bucket.
 - The per-user bucket is on by default. With `user_requests_per_minute` unset it uses `requests_per_minute`, so one user across all tokens and clients gets the same per-minute limit as one identity. Set `user_requests_per_minute` higher to give a user with several clients more room.
 - Rate-limit store keys are now `mcp:<bucket>:<sha256 hex>` and no longer hold issuers, subjects or client ids in plain text. Existing keys change, so every counter restarts once after the upgrade.
