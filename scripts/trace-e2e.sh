@@ -4,23 +4,28 @@
 #
 #   scripts/trace-e2e.sh fixture PARENT NAME
 #   scripts/trace-e2e.sh platform-fixture PARENT NAME
+#   scripts/trace-e2e.sh suite-link-fixture PARENT NAME
 #   scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]
 #   scripts/trace-e2e.sh revert NAME RUST_DIR
 #
 # fixture rebuilds the CLI from clean and generates PARENT/NAME with --backend --worker --web --auth oidc.
-# platform-fixture does the same with --platform added; only suite-peer-leaves runs against it.
+# platform-fixture does the same with --platform added; only suite-peer-leaves and membership-cache run against it.
+# suite-link-fixture generates two platform products, PARENT/NAME and PARENT/NAME-peer, and adds suite
+# linking to both; suite-link runs against PARENT/NAME.
 # FIXTURE is a product generated that way. SCENARIO is one of: stack, two-workers, worker-kill,
-# pg-restart, f05, refresh-cancel, sync, delete-during-sync, suite-peer-leaves. REVERT puts a fixed design back into a
-# copy of rust/ before the build: joblease-attempt (F-05, JobLease_current.cfg), bff-inline-refresh
-# (BffSessionFamily_current.cfg), erasure-any-not-found (F-40) or erasure-lock-free-guard (F-42, both
-# ErasureSaga_current.cfg). The checkout is never changed. Exit status: 0 when every trace is
-# accepted, 1 when collect rejects one or a model the scenario needs has no accepted trace, 2 on
+# pg-restart, f05, refresh-cancel, sync, delete-during-sync, suite-peer-leaves, membership-cache,
+# suite-link. REVERT puts a fixed design back into a copy of rust/ before the build: joblease-attempt
+# (F-05, JobLease_current.cfg), bff-inline-refresh (BffSessionFamily_current.cfg),
+# erasure-any-not-found (F-40), erasure-lock-free-guard (F-42, both ErasureSaga_current.cfg),
+# membership-no-epoch (MembershipCache, run it with membership-cache) or suitelink-fresh-prepare
+# (SuiteLink, run it with suite-link). The checkout is never changed. Exit status: 0 when every trace
+# is accepted, 1 when collect rejects one or a model the scenario needs has no accepted trace, 2 on
 # usage or setup errors.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves"
-REVERTS="joblease-attempt bff-inline-refresh erasure-any-not-found erasure-lock-free-guard"
+SCENARIOS="stack two-workers worker-kill pg-restart f05 refresh-cancel sync delete-during-sync suite-peer-leaves membership-cache suite-link"
+REVERTS="joblease-attempt bff-inline-refresh erasure-any-not-found erasure-lock-free-guard membership-no-epoch suitelink-fresh-prepare"
 DRAIN_SECONDS=180
 TRACED_SERVICES="trace-migrate trace-api trace-worker-1 trace-worker-2"
 REFRESH_CANCEL_REQUEST_TIMEOUT=3
@@ -36,7 +41,7 @@ PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
 
 usage() {
-  sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,23p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -75,6 +80,24 @@ revert_erasure_lock_free_guard() {
   grep -q '\.fetch_one(&self\.pool)' "$store" && ! grep -q 'self.lock_subject(transaction, subject).await?;' "$store"
 }
 
+# A hub read stores its answer even when an eviction overtook it.
+revert_membership_no_epoch() {
+  local plan=$1/crates/baukit-suite/src/platform/plan_organization.rs
+  sed -i 's/if members\.epoch(&key) != started {/if false \&\& members.epoch(\&key) != started {/' "$plan"
+  grep -q 'if false && members.epoch(&key) != started {' "$plan"
+}
+
+# Every complete prepares its own link id and secret instead of the one the request stored.
+revert_suitelink_fresh_prepare() {
+  local src=$1/crates/baukit-suite/src
+  sed -i 's/prepared_exchange(&mut tx, id, user\.id, request\.exchange\.clone())/prepared_exchange(\&mut tx, id, user.id, None)/' \
+    "$src/services/link.rs"
+  sed -i '/UPDATE suite_link_requests SET initiator_link_id=/s/ AND initiator_link_id IS NULL//' \
+    "$src/adapters/postgres/mod.rs"
+  grep -q 'prepared_exchange(&mut tx, id, user\.id, None)' "$src/services/link.rs" \
+    && ! grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs"
+}
+
 apply_revert() {
   local name=$1 rust=$2
   contains "$REVERTS" "$name" || { echo "unknown revert $name (one of: $REVERTS)" >&2; exit 2; }
@@ -84,6 +107,8 @@ apply_revert() {
     bff-inline-refresh) revert_bff_inline_refresh "$rust" || applied=$? ;;
     erasure-any-not-found) revert_erasure_any_not_found "$rust" || applied=$? ;;
     erasure-lock-free-guard) revert_erasure_lock_free_guard "$rust" || applied=$? ;;
+    membership-no-epoch) revert_membership_no_epoch "$rust" || applied=$? ;;
+    suitelink-fresh-prepare) revert_suitelink_fresh_prepare "$rust" || applied=$? ;;
   esac
   if [ "$applied" != 0 ]; then
     echo "revert $name did not apply to $rust; the fixed code moved" >&2
@@ -113,7 +138,7 @@ generate_fixture() {
 }
 
 # The platform flavor of the generated-fixture gate. The web client is generated but not installed:
-# suite-peer-leaves drives only the backend.
+# its scenarios drive only the backend.
 generate_platform_fixture() {
   local parent=$1 name=$2
   build_cli
@@ -126,6 +151,13 @@ generate_platform_fixture() {
 if [ "${1:-}" = platform-fixture ]; then
   [ $# -eq 3 ] || usage
   generate_platform_fixture "$2" "$3"
+  exit 0
+fi
+if [ "${1:-}" = suite-link-fixture ]; then
+  [ $# -eq 3 ] || usage
+  generate_platform_fixture "$2" "$3"
+  generate_platform_fixture "$2" "$3-peer"
+  for product in "$2/$3" "$2/$3-peer"; do python3 "$REPO/scripts/suite_link_e2e.py" overlay "$product"; done
   exit 0
 fi
 if [ "${1:-}" = fixture ]; then
@@ -160,7 +192,7 @@ compose() { docker compose -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" --profile t
 sql() { compose exec -T postgres psql -U postgres -d "$APP" -tAc "$1"; }
 
 cleanup() {
-  compose down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
+  compose --profile peer down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
   bash "$REPO/scripts/reap-test-containers.sh" >/dev/null 2>&1 || true
 }
 
@@ -216,6 +248,10 @@ prepare() {
   mkdir -p "$TRACES"
   rsync -a --exclude target "$REPO/rust/" "$FIXTURE/baukit-rust/"
   [ -z "$REVERT" ] || apply_revert "$REVERT" "$FIXTURE/baukit-rust"
+  if [ "$SCENARIO" = suite-link ]; then
+    [ -d "$FIXTURE-peer" ] || { echo "$FIXTURE-peer is missing; run suite-link-fixture" >&2; exit 2; }
+    rsync -a --delete "$FIXTURE/baukit-rust/" "$FIXTURE-peer/baukit-rust/"
+  fi
   # Cargo in the image decides freshness by mtime. rsync keeps the checkout's old mtimes, so a build
   # after a revert build in the same target cache would reuse the reverted crates; each variant gets
   # its own cache.
@@ -228,12 +264,20 @@ prepare() {
       printf '        CARGO_TARGET_CACHE_PREFIX: %s\n' "$cache_prefix"
       [ "$service" != trace-api ] || [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_api
       [ "$service" != trace-api ] || [ "$SCENARIO" != suite-peer-leaves ] || suite_peer_leaves_api
+      [ "$service" != trace-api ] || [ "$SCENARIO" != membership-cache ] || membership_cache_api
+      [ "$service" != trace-api ] || [ "$SCENARIO" != suite-link ] || suite_link_api
       [ "$service" != trace-api ] || [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_api
     done
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
     [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
+    [ "$SCENARIO" != membership-cache ] || membership_hub_service
+    [ "$SCENARIO" != suite-link ] || suite_peer_services
   } >"$OVERRIDE"
+  [ "$SCENARIO" != membership-cache ] || build_stand_in membership_hub_stand_in || exit 2
   compose build >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
+  if [ "$SCENARIO" = suite-link ]; then
+    compose --profile peer build peer-migrate peer-api >>"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log" >&2; exit 2; }
+  fi
   compose up -d --wait trace-api trace-worker-1 trace-worker-2 >"$OUT/up.log" 2>&1 \
     || { tail -20 "$OUT/up.log" >&2; compose logs --no-color trace-api >"$OUT/api.log" 2>&1; tail -20 "$OUT/api.log" >&2; exit 2; }
 }
@@ -337,10 +381,12 @@ scenario_f05() {
   compose stop trace-worker-1 trace-worker-2 >/dev/null
 }
 
-# An access token for the realm's `test` user through the web client, from the product's own
-# headless PKCE helper. The API accepts only tokens whose `azp` is a listed client.
+# An access token for the `test` user of product $1's realm (default: the fixture's) through the web
+# client, from the product's own headless PKCE helper. The API accepts only tokens whose `azp` is a
+# listed client.
 sync_token() {
-  python3 - "$FIXTURE/scripts/pkce-login.py" "$KEYCLOAK_URL/realms/$APP" "$APP-web" <<'PY'
+  local app=${1:-$APP}
+  python3 - "$FIXTURE/scripts/pkce-login.py" "$KEYCLOAK_URL/realms/$app" "$app-web" <<'PY'
 import http.cookiejar, importlib.util, sys, urllib.request
 spec = importlib.util.spec_from_file_location("pkce_login", sys.argv[1])
 helper = importlib.util.module_from_spec(spec)
@@ -435,6 +481,12 @@ suite_db() { printf '%s' "$APP" | tr '-' '_'; }
 suite_sql() { compose exec -T postgres psql -U postgres -d "$(suite_db)" -tAc "$1"; }
 suite_receipts() { suite_sql "SELECT count(*) FROM platform_inbound_receipts"; }
 
+build_stand_in() {
+  RUSTC_WRAPPER=${RUSTC_WRAPPER:-sccache} cargo build --manifest-path "$REPO/rust/Cargo.toml" -p baukit-suite \
+    --example "$1" --features hub-stand-in,postgres,trace-validation >"$OUT/hub-build.log" 2>&1 \
+    || { tail -20 "$OUT/hub-build.log" >&2; return 1; }
+}
+
 # The hub stand-in (baukit-suite example suite_hub_stand_in) delivers revisioned events. After it saw
 # SUITE_HUB_KILL_AFTER acknowledgements the API is killed and started again; the hub retries every
 # event until it has a receipt. Then the receipts are backdated past the 30-day retention and the
@@ -442,9 +494,7 @@ suite_receipts() { suite_sql "SELECT count(*) FROM platform_inbound_receipts"; }
 scenario_suite_peer_leaves() {
   local port hub_log=$OUT/hub.log hub
   port=$(compose port postgres 5432 | sed 's/.*://')
-  RUSTC_WRAPPER=${RUSTC_WRAPPER:-sccache} cargo build --manifest-path "$REPO/rust/Cargo.toml" -p baukit-suite \
-    --example suite_hub_stand_in --features hub-stand-in,postgres,trace-validation >"$OUT/hub-build.log" 2>&1 \
-    || { tail -20 "$OUT/hub-build.log" >&2; return 1; }
+  build_stand_in suite_hub_stand_in || return 1
   HUB_INBOUND_URL=$API_URL/platform/inbound HUB_RECEIVER_SECRET=$SUITE_HUB_SECRET \
     HUB_DATABASE_URL="postgres://postgres:postgres@localhost:$port/$(suite_db)" HUB_SOURCE_APP=$SUITE_HUB_SOURCE \
     HUB_EVENTS=$SUITE_HUB_EVENTS HUB_PACE_MILLIS=$SUITE_HUB_PACE_MILLIS HUB_DEADLINE_SECONDS=$SUITE_HUB_DEADLINE_SECONDS BAUKIT_TRACE_DIR=$TRACES \
@@ -468,6 +518,123 @@ scenario_suite_peer_leaves() {
   for _ in $(seq 1 "$DRAIN_SECONDS"); do [ "$(suite_receipts)" = 0 ] && break; sleep 1; done
   echo "receipts left after purge: $(suite_receipts)"
   [ "$(suite_receipts)" = 0 ]
+}
+
+# membership-cache: the hub stand-in (baukit-suite example membership_hub_stand_in) runs in trace-net's
+# network namespace, because the API reaches plain HTTP only on loopback. The stand-in plays the
+# member too, with a token for the realm's test user.
+MEMBERSHIP_HUB_PORT=8097
+MEMBERSHIP_HUB_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
+
+membership_cache_api() {
+  local prefix
+  prefix=$(printf '%s' "$APP" | tr 'a-z-' 'A-Z_')
+  suite_peer_leaves_api
+  printf '      %s__PLATFORM_HUB__API_URL: http://localhost:%s\n' "$prefix" "$MEMBERSHIP_HUB_PORT"
+  printf '      %s__PLATFORM_HUB__IDENTITY_DOMAIN: suite-test\n' "$prefix"
+}
+
+membership_hub_service() {
+  printf '  trace-hub:\n    profiles: [trace-hub]\n    image: %s\n    user: "%s"\n' "$MEMBERSHIP_HUB_IMAGE" "$BAUKIT_TRACE_USER"
+  printf '    network_mode: service:trace-net\n    entrypoint: [/hub]\n    environment:\n'
+  printf '      HUB_LISTEN: 127.0.0.1:%s\n      HUB_API_URL: %s\n' "$MEMBERSHIP_HUB_PORT" "$API_URL"
+  printf '      HUB_RECEIVER_SECRET: %s\n      HUB_SOURCE_APP: %s\n' "$SUITE_HUB_SECRET" "$SUITE_HUB_SOURCE"
+  printf '      HUB_USER_TOKEN:\n      BAUKIT_TRACE_DIR: /traces\n    volumes:\n'
+  printf '      - %s/rust/target/debug/examples/membership_hub_stand_in:/hub:ro\n      - %s:/traces\n' "$REPO" "$TRACES"
+}
+
+scenario_membership_cache() {
+  local token
+  token=$(sync_token) || return 1
+  HUB_USER_TOKEN=$token compose run --rm --no-deps -T trace-hub
+}
+
+# suite-link: $FIXTURE is alpha and links with beta, the product in $FIXTURE-peer. Beta runs in the same
+# Compose project with its own database and Keycloak realm, and shares trace-net's loopback with
+# alpha because the suite accepts plain HTTP only there.
+SUITE_PEER_PORT=8098
+SUITE_PEER_OPS_PORT=9098
+SUITE_PEER_URL=http://localhost:$SUITE_PEER_PORT
+# Base64 of 32 zero bytes. The scenario's link secrets live as long as its containers.
+SUITE_CIPHER_KEYS="1:$(printf 'A%.0s' $(seq 43))="
+SUITE_BARRIER_POLLS=40
+SUITE_CODES_LOCK="relation = 'suite_link_codes'::regclass"
+
+suite_link_settings() {
+  local app_id=$1 own=$2 other=$3 other_url=$4
+  printf '      SUITE_LINK_SETTINGS: >-\n        {"app_id": "%s", "cipher_keys": "%s", "suite": {"allow_loopback": true,\n' \
+    "$app_id" "$SUITE_CIPHER_KEYS"
+  printf '        "public_api_url": "%s", "public_web_url": "%s",\n' "$own" "$own"
+  printf '        "peers": {"%s": {"api_url": "%s", "web_url": "%s"}}}}\n' "$other" "$other_url" "$other_url"
+}
+
+suite_link_api() {
+  printf '    environment:\n'
+  suite_link_settings alpha "$API_URL" beta "$SUITE_PEER_URL"
+}
+
+suite_peer_build() {
+  printf '    build:\n      context: %s\n      dockerfile: backend/Dockerfile\n      target: %s\n      args:\n' "$FIXTURE-peer" "$1"
+  printf '        BACKEND_CONTEXT: backend\n        LIMITS_FILE: limits.json\n        BAUKIT_TRACE_VALIDATION: "1"\n'
+  printf '        BAUKIT_CONTEXT: baukit-rust\n        BAUKIT_DESTINATION: %s/rust\n' "$REPO"
+  printf '        CARGO_TARGET_CACHE_PREFIX: %s-peer\n' "$PROJECT-${REVERT:-fixed}"
+}
+
+suite_peer_services() {
+  local prefix database
+  prefix=$(printf '%s' "$APP-peer" | tr 'a-z-' 'A-Z_')
+  database="postgres://app:app@postgres:5432/$(suite_db)_peer"
+  printf '  keycloak:\n    volumes:\n      - %s/keycloak/realm.json:/opt/keycloak/data/import/%s-realm.json:ro\n' \
+    "$FIXTURE-peer" "$APP-peer"
+  printf '  trace-net:\n    ports:\n      - 127.0.0.1:%s:%s\n' "$SUITE_PEER_PORT" "$SUITE_PEER_PORT"
+  printf '  peer-migrate:\n    profiles: [peer]\n'
+  suite_peer_build migrate
+  printf '    environment:\n      %s__DATABASE__URL: %s\n' "$prefix" "$database"
+  printf '  peer-api:\n    profiles: [peer]\n    network_mode: service:trace-net\n    user: "%s"\n' "$BAUKIT_TRACE_USER"
+  suite_peer_build api
+  printf '    volumes:\n      - %s:/traces\n      - %s/config:/app/config:ro\n' "$TRACES" "$FIXTURE-peer"
+  printf '    healthcheck:\n      test: [CMD, /app/api, --probe-readiness]\n      interval: 2s\n      timeout: 3s\n      retries: 60\n'
+  printf '    environment:\n      HOSTNAME: peer-api\n      BAUKIT_TRACE_DIR: /traces\n'
+  printf '      %s__DATABASE__URL: %s\n      %s__RATE_LIMIT__REDIS_URL: redis://redis:6379/1\n' "$prefix" "$database" "$prefix"
+  printf '      %s__HTTP__BIND_ADDRESS: 0.0.0.0\n      %s__HTTP__PORT: "%s"\n' "$prefix" "$prefix" "$SUITE_PEER_PORT"
+  printf '      %s__OPS__PORT: "%s"\n' "$prefix" "$SUITE_PEER_OPS_PORT"
+  suite_link_settings beta "$SUITE_PEER_URL" alpha "$API_URL"
+}
+
+suite_peer_sql() { compose exec -T postgres psql -U postgres -d "$(suite_db)_peer" -qtAc "$1"; }
+
+# Holds beta's code table until both completes wait there, so both prepared their exchange before
+# beta answers either. Gives up after SUITE_BARRIER_POLLS polls, below the 5 s lock timeout.
+suite_link_barrier() {
+  suite_peer_sql "BEGIN; LOCK TABLE suite_link_codes IN ACCESS EXCLUSIVE MODE;
+    DO \$\$ DECLARE waiting int; BEGIN
+      FOR _ IN 1..$SUITE_BARRIER_POLLS LOOP
+        SELECT count(*) INTO waiting FROM pg_locks WHERE $SUITE_CODES_LOCK AND NOT granted;
+        EXIT WHEN waiting = 2;
+        PERFORM pg_sleep(0.1);
+      END LOOP;
+      RAISE WARNING 'completes held at the barrier: %', waiting;
+    END \$\$; COMMIT;" >"$OUT/barrier.log" 2>&1
+}
+
+scenario_suite_link() {
+  local barrier status=0
+  compose exec -T postgres psql -U postgres -qc "CREATE DATABASE $(suite_db)_peer OWNER app" || return 1
+  compose run --rm --no-deps -T peer-migrate || return 1
+  compose up -d --no-deps --wait peer-api || { compose logs --no-color peer-api | tail -20 >&2; return 1; }
+  ALPHA_TOKEN=$(sync_token) || return 1
+  BETA_TOKEN=$(sync_token "$APP-peer") || return 1
+  export ALPHA_TOKEN BETA_TOKEN ALPHA_URL=$API_URL BETA_URL=$SUITE_PEER_URL
+  python3 "$REPO/scripts/suite_link_e2e.py" authorize "$OUT/link.json" || return 1
+  suite_link_barrier &
+  barrier=$!
+  for _ in $(seq 1 "$SUITE_BARRIER_POLLS"); do
+    [ "$(suite_peer_sql "SELECT count(*) FROM pg_locks WHERE $SUITE_CODES_LOCK AND granted AND mode = 'AccessExclusiveLock'")" = 1 ] && break
+  done
+  python3 "$REPO/scripts/suite_link_e2e.py" complete "$OUT/link.json" || status=$?
+  wait "$barrier"
+  grep -q 'barrier: 2' "$OUT/barrier.log" || { cat "$OUT/barrier.log" >&2; return 1; }
+  return "$status"
 }
 
 # delete-during-sync holds the erase at a barrier between its EraseLock line and its product delete:
@@ -575,6 +742,8 @@ case $SCENARIO in
   sync) scenario_sync || scenario_status=$? ;;
   suite-peer-leaves) scenario_suite_peer_leaves || scenario_status=$? ;;
   delete-during-sync) scenario_delete_during_sync || scenario_status=$? ;;
+  membership-cache) scenario_membership_cache || scenario_status=$? ;;
+  suite-link) scenario_suite_link || scenario_status=$? ;;
 esac
 echo "scenario_exit=$scenario_status"
 collect_status=0
@@ -586,6 +755,8 @@ case $SCENARIO in
   pg-restart) needed="JobLease SyncPull" ;;
   delete-during-sync) needed="ErasureSaga SyncPull JobLease" ;;
   suite-peer-leaves) needed=SuiteInbox ;;
+  membership-cache) needed=MembershipCache ;;
+  suite-link) needed=SuiteLink ;;
   *) needed= ;;
 esac
 for model in $needed; do

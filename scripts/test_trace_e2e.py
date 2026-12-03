@@ -9,6 +9,9 @@ from process_runner import run_process
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/trace-e2e.sh"
 JOBS = Path("crates/baukit-jobs/src")
+PLAN = Path("crates/baukit-suite/src/platform/plan_organization.rs")
+LINK = Path("crates/baukit-suite/src/services/link.rs")
+SUITE_STORE = Path("crates/baukit-suite/src/adapters/postgres/mod.rs")
 SESSION = Path("crates/baukit-auth/src/browser_session/service.rs")
 JOBS_FILES = (JOBS / "store.rs", JOBS / "store/lease.rs")
 
@@ -86,7 +89,7 @@ class TraceE2eRevertTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rust = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.rust)
-        for relative in (*JOBS_FILES, SESSION):
+        for relative in (*JOBS_FILES, SESSION, PLAN, LINK, SUITE_STORE):
             target = self.rust / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "rust" / relative, target)
@@ -111,6 +114,25 @@ class TraceE2eRevertTest(unittest.TestCase):
         )
         self.assertNotIn("service.refresh_detached(&credential)", reverted)
         self.assertIn("self.refresh_detached(credential).await", reverted)
+
+    def test_membership_revert_ignores_the_eviction_epoch(self) -> None:
+        check = "if members.epoch(&key) != started {"
+        self.assertIn(check, (ROOT / "rust" / PLAN).read_text())
+        code, output = run("revert", "membership-no-epoch", str(self.rust))
+        self.assertEqual(code, 0, output)
+        reverted = (self.rust / PLAN).read_text()
+        self.assertNotIn(check, reverted)
+        self.assertIn("if false && members.epoch(&key) != started {", reverted)
+
+    def test_suite_link_revert_prepares_a_new_link_for_every_complete(self) -> None:
+        stored = "request.exchange.clone())"
+        guard = "AND consumed_at IS NULL AND initiator_link_id IS NULL"
+        self.assertIn(stored, (ROOT / "rust" / LINK).read_text())
+        self.assertIn(guard, (ROOT / "rust" / SUITE_STORE).read_text())
+        code, output = run("revert", "suitelink-fresh-prepare", str(self.rust))
+        self.assertEqual(code, 0, output)
+        self.assertNotIn(stored, (self.rust / LINK).read_text())
+        self.assertNotIn(guard, (self.rust / SUITE_STORE).read_text())
 
     def test_revert_fails_when_the_fixed_code_moved(self) -> None:
         (self.rust / SESSION).write_text("fn refresh() {}\n")
@@ -236,6 +258,15 @@ class TraceE2ePlatformTest(unittest.TestCase):
         self.assertIn("TVP_APP__PLATFORM__RECEIVER_SECRET:", api)
         self.assertIn('TVP_APP__PLATFORM_HUB__ALLOW_LOCAL_HTTP: "true"', api)
         self.assertEqual(override.count("RECEIVER_SECRET"), 1)
+
+    def test_membership_cache_runs_the_hub_next_to_the_api(self) -> None:
+        override = self.override("membership-cache")
+        api = override.split("  trace-api:")[1].split("  trace-worker-1:")[0]
+        hub = override.split("  trace-hub:")[1]
+        self.assertIn("TVP_APP__PLATFORM_HUB__API_URL: http://localhost:8097", api)
+        self.assertIn("TVP_APP__PLATFORM_HUB__IDENTITY_DOMAIN:", api)
+        self.assertIn("HUB_LISTEN: 127.0.0.1:8097", hub)
+        self.assertIn("network_mode: service:trace-net", hub)
 
     def test_other_scenarios_keep_the_api_standalone(self) -> None:
         self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
