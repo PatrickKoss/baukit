@@ -19,6 +19,10 @@ fi
 
 flavors=(backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos platform-standalone platform)
 if (($#)); then flavors=("$@"); fi
+tla2tools_jar="${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2tools"
+if printf '%s\n' "${flavors[@]}" | grep -q '^platform'; then
+    scripts/install-deploy-tools.sh --only tla2tools
+fi
 report_flavor() {
     if [[ -n "${previous:-}" ]]; then echo "Fixture flavor $previous took $((SECONDS - flavor_started)) s"; fi
 }
@@ -74,6 +78,9 @@ for flavor in "${flavors[@]}"; do
             echo "standalone platform values unexpectedly inject receiver secrets" >&2
             exit 1
         fi
+        # The trace build of this backend runs a sync and job workload; a rejected trace fails the flavor.
+        BAUKIT_BIN="$repo_root/cli/target/debug/baukit" TLA2TOOLS_JAR="$tla2tools_jar" \
+            scripts/trace-e2e.sh run "$fixture" "$fixture_parent/$flavor-traces" fixture-gate
     fi
     if "$web"; then
         corepack pnpm --dir "$fixture/web" install --frozen-lockfile
