@@ -157,7 +157,10 @@ fn a_view_key_gives_each_client_the_owners_shared_lines() -> Result<()> {
     )?;
     let models = models(root.path())?;
     fs::create_dir_all(models.join("SyncPull"))?;
-    fs::write(models.join("SyncPull/SyncPullTrace.project"), "owner client\n")?;
+    fs::write(
+        models.join("SyncPull/SyncPullTrace.project"),
+        "owner client\n",
+    )?;
     let out = root.path().join("split");
     let (code, stdout, stderr) = collect(&traces, &models, &out)?;
     assert_eq!(code, 0, "{stdout}{stderr}");

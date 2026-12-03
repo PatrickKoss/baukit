@@ -187,7 +187,11 @@ fn split_views(entity: &str, lines: &[TraceLine], view: &str) -> Vec<(String, Ve
         .map(|name| {
             let part = lines
                 .iter()
-                .filter(|line| line.args.get(view).is_none_or(|value| part_name(value) == name))
+                .filter(|line| {
+                    line.args
+                        .get(view)
+                        .is_none_or(|value| part_name(value) == name)
+                })
                 .cloned()
                 .collect();
             (format!("{entity}.{name}"), part)
