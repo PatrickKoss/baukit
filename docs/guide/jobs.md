@@ -341,15 +341,31 @@ its web dependencies. It first runs `cargo clean -p baukit-cli` and rebuilds the
 `scripts/trace-e2e.sh run FIXTURE OUT SCENARIO [REVERT]` drives one scenario against that product: `stack` (the Playwright stack specs),
 `refresh-cancel` (`e2e/faults`: `scripts/idp_delay_proxy.py` holds Keycloak's answer to the first refresh grant for 6 s, past a 3 s API request timeout), `two-workers`,
 `worker-kill`, `pg-restart`, `f05` (two processes as `w1`, one holding a slow purge past its
-lease) and `sync`. The `sync` scenario signs in the realm's `test` user through the product's
+lease), `sync` and `delete-during-sync`. The `sync` scenario signs in the realm's `test` user through the product's
 `scripts/pkce-login.py` and has one device pull `GET /sync/items` one row a page while the owner
-creates, renames and deletes items; the API writes the SyncPull trace. SyncPull has one client per
-owner, so the scenario uses one device. It sends one request at a
+creates, renames and deletes items; the API writes the SyncPull trace. It sends one request at a
 time, because the tracer logs a write after its commit and concurrent requests could log out of
-order. It builds the trace images from a copy of `rust/`, runs the scenario, collects, prints the
+order. `pg-restart` runs the same kind of device: it writes and pulls before the restart and
+catches up after it, so JobLease and SyncPull both span the restart.
+
+`delete-during-sync` runs `web/e2e/stack/sync.spec.ts` with one Playwright worker. Two devices of
+one account pull with their own `deviceId`, then both pull and one keeps creating items while
+`DELETE /me` erases the account.
+The API reaches Keycloak's admin API through `scripts/idp_delay_proxy.py --bare-not-found-deletes`,
+so every identity deletion gets a bare 404. The fixed deleter does not take that for a deleted
+account, so the erasure ends `failed` and the spec runs with `E2E_ERASURE_STATE=failed`. A device
+that pulls after the erase commits gets `resync_required` and starts over from revision 0, and
+the SyncPull trace logs the erase as `Erase`. The
+script holds the erase at a barrier: a statement trigger on `items` DELETE waits for an advisory
+lock the script holds, so the erase stops after its `EraseLock` line. The script lets it go once a
+create either waits for the subject lock (the fixed design) or commits a `RequestGuarded` line while
+the erase holds that lock (F-42), and prints which one it saw. The scenario fails unless collect
+accepts ErasureSaga, SyncPull and JobLease traces. It builds the trace images from a copy of `rust/`, runs the scenario, collects, prints the
 accepted parts per model and removes the compose project. `REVERT` puts a fixed design back into that
-copy only: `joblease-attempt` (JobLease_current.cfg, F-05) or `bff-inline-refresh`
-(BffSessionFamily_current.cfg). Run a scenario with its revert to see the trace rejected. The fixed
+copy only: `joblease-attempt` (JobLease_current.cfg, F-05), `bff-inline-refresh`
+(BffSessionFamily_current.cfg), `erasure-any-not-found` (F-40, a deleter that takes a bare 404 for
+a deleted account) or `erasure-lock-free-guard` (F-42, a request guard that reads the fence without
+the subject lock). Run the two erasure reverts with `delete-during-sync`. Run a scenario with its revert to see the trace rejected. The fixed
 build and each revert compile in their own image target cache (`CARGO_TARGET_CACHE_PREFIX`). Cargo
 judges freshness by file mtime, and the copy keeps the checkout's mtimes, so a fixed build sharing the
 cache a revert just used would ship the reverted crates.
