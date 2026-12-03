@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: plain
+  labels:
+    baukit.dev/tenant: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: emulators
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "4"
+    baukit.dev/container-max-memory: "6Gi"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: upper-bound
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "8"
+    baukit.dev/container-max-memory: "8Gi"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lower-bound
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "500m"
+    baukit.dev/container-max-memory: "256Mi"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cpu-over-cap
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "9"
+    baukit.dev/container-max-memory: "2Gi"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: memory-over-cap
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "2"
+    baukit.dev/container-max-memory: "9Gi"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cpu-malformed
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "four"
+    baukit.dev/container-max-memory: "2Gi"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: memory-malformed
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "2"
+    baukit.dev/container-max-memory: "6 GB"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cpu-below-default
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "400m"
+    baukit.dev/container-max-memory: "2Gi"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: memory-below-default
+  labels:
+    baukit.dev/tenant: "true"
+  annotations:
+    baukit.dev/container-max-cpu: "2"
+    baukit.dev/container-max-memory: "128Mi"
