@@ -145,7 +145,12 @@ class KeyTests(unittest.TestCase):
             self.assertTrue(all(before[name] != after[name] for name in before), environment)
 
     def test_host_sharing_variables_leave_the_keys_alone(self):
-        environment = {"BAUKIT_GATE_CORES": "3", "BAUKIT_GATE_LOG_DIR": "/x", "CARGO_HOME": "/y"}
+        environment = {
+            "BAUKIT_GATE_CORES": "3",
+            "BAUKIT_GATE_LOG_DIR": "/x",
+            "BAUKIT_QA_DEVICE_OWNER_PID": "4242",
+            "CARGO_HOME": "/y",
+        }
         self.assertEqual(self.repository.keys(), self.repository.keys(environment=environment))
 
     def test_the_base_resolves_to_a_commit(self):

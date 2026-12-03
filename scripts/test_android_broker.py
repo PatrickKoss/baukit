@@ -2,8 +2,10 @@ import contextlib
 import os
 import signal
 import sys
+import threading
 import time
 import unittest
+from pathlib import Path
 
 import test_android_qa as qa
 from process_runner import run_process, start_process
@@ -25,6 +27,34 @@ for ((n = 1; n <= $5; n++)); do
 done
 while :; do sleep 0.1; done
 """
+GATE_STEPS = """\
+if [ "$1" = --list-steps ]; then
+  printf '%s\\n' 'android-boot mobile - selected -' 'android-e2e mobile android-boot selected -'
+  exit 0
+fi
+case "$2" in
+  android-boot) bash "$QA_SCRIPTS/android-env.sh" boot ;;
+  android-e2e)
+    [ -z "${OWNER_EXIT:-}" ] || touch "$OWNER_EXIT"
+    sleep "$OWNER_CHECK_SECONDS"
+    for pid_file in android-forward.pid android-heartbeat.pid; do
+      [ ! -f "$QA_STATE/$pid_file" ] || ! kill -0 "$(cat "$QA_STATE/$pid_file")" 2>/dev/null ||
+        echo "e2e found $pid_file alive" >> "$EVENTS"
+    done
+    bash "$QA_SCRIPTS/android-env.sh" stop
+    ;;
+  android-stop) bash "$QA_SCRIPTS/android-env.sh" stop ;;
+esac
+"""
+GATE_SCRIPTS = Path(__file__).resolve().parents[1] / "templates/common/__strict__/scripts"
+PROCESS_RUNNER = Path(__file__).resolve().parents[1] / "templates/common/scripts"
+OWNER_UNTIL_FILE = """\
+import pathlib, sys, time
+while not pathlib.Path(sys.argv[1]).exists():
+    time.sleep(0.1)
+"""
+# Longer than the lease watchdog's 2 s poll, so a watchdog keyed to the boot step would fire.
+OWNER_CHECK_SECONDS = "5"
 BROKER = "https://pruefstand.lab.example"
 SIGTERM_WAIT_SECONDS = 15
 
@@ -203,6 +233,104 @@ class ForwardingBrokerTests(BrokerTestCase):
         stopped = self.stop()
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         self.assertIn("released or expire after their TTL", stopped.stdout)
+
+
+class GateOwnedLeaseTests(BrokerTestCase):
+    """Boot and e2e run as separate gate steps; the gate process owns the leases."""
+
+    def run_gate(self, pruefstand, **environment):
+        self.addCleanup(ForwardingBrokerTests.kill_forwarding_lease, self)
+        self.prepare_start()
+        self.executable(self.tools / "pruefstand", pruefstand)
+        self.environment.pop("ANDROID_AVD_HOME")
+        self.events.write_text("{}\n")
+        self.attached.touch()
+        steps = self.root / "steps.sh"
+        steps.write_text(GATE_STEPS)
+        settings = self.root / "settings.toml"
+        settings.write_text("")
+        return run_process(
+            [
+                sys.executable,
+                str(GATE_SCRIPTS / "gate.py"),
+                "run",
+                "--script",
+                f"sh {steps}",
+                "--settings",
+                str(settings),
+                "--log-dir",
+                str(self.root / "gate-logs"),
+            ],
+            env={
+                **self.environment,
+                "PYTHONPATH": str(PROCESS_RUNNER),
+                "QA_SCRIPTS": str(self.scripts),
+                "OWNER_CHECK_SECONDS": OWNER_CHECK_SECONDS,
+                "BAUKIT_GATE_CORES": "8",
+                "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                "BAUKIT_GATE_CACHE": "off",
+                "BAUKIT_GATE_ADMISSION": "off",
+                "BAUKIT_QA_DEVICE_BROKER": BROKER,
+                "BAUKIT_QA_ANDROID_EMULATORS": "2",
+                **environment,
+            },
+            capture_output=True,
+            text=True,
+            timeout=qa.HANG_WATCHDOG_SECONDS,
+            check=False,
+        )
+
+    def gate_output(self, result):
+        logs = self.root / "gate-logs"
+        return (
+            result.stdout
+            + result.stderr
+            + "".join(path.read_text() for path in logs.rglob("*") if path.is_file())
+        )
+
+    def test_the_forwarding_lease_outlives_the_boot_step(self):
+        result = self.run_gate(FAKE_FORWARDING_PRUEFSTAND, BAUKIT_QA_DEVICE_PORT_FORWARD="k3d-lab")
+        self.assertEqual(result.returncode, 0, self.gate_output(result))
+        events = self.events.read_text().splitlines()
+        self.assertIn("e2e found android-forward.pid alive", events)
+        self.assertEqual(events.count("pruefstand got SIGTERM"), 1)
+        self.assertLess(
+            events.index("e2e found android-forward.pid alive"),
+            events.index("pruefstand got SIGTERM"),
+        )
+        self.assertFalse((self.state / "android-forward.pid").exists())
+        self.assertFalse((self.state / "android-leases").exists())
+
+    def test_the_heartbeat_outlives_the_boot_step(self):
+        result = self.run_gate(FAKE_PRUEFSTAND, BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS="1")
+        self.assertEqual(result.returncode, 0, self.gate_output(result))
+        events = self.events.read_text().splitlines()
+        self.assertIn("e2e found android-heartbeat.pid alive", events)
+        self.assertGreater(len(self.broker_calls("heartbeat")), 0)
+        self.assertEqual(
+            self.broker_calls("release"), [f"pruefstand release lease-1 lease-2 url={BROKER}"]
+        )
+        self.assertFalse((self.state / "android-heartbeat.pid").exists())
+        self.assertFalse((self.state / "android-leases").exists())
+
+    def test_the_lease_ends_when_its_owner_dies(self):
+        exit_file = self.root / "owner-exit"
+        owner = start_process(
+            [sys.executable, "-c", OWNER_UNTIL_FILE, str(exit_file)], start_new_session=True
+        )
+        reaper = threading.Thread(target=owner.wait, daemon=True)
+        reaper.start()
+        self.addCleanup(owner.kill)
+        result = self.run_gate(
+            FAKE_FORWARDING_PRUEFSTAND,
+            BAUKIT_QA_DEVICE_PORT_FORWARD="k3d-lab",
+            BAUKIT_QA_DEVICE_OWNER_PID=str(owner.pid),
+            OWNER_EXIT=str(exit_file),
+        )
+        self.assertEqual(result.returncode, 0, self.gate_output(result))
+        events = self.events.read_text()
+        self.assertNotIn("e2e found android-forward.pid alive", events)
+        self.assertIn("pruefstand got SIGTERM", events)
 
 
 if __name__ == "__main__":

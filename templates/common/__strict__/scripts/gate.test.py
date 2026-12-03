@@ -705,6 +705,7 @@ if [ "$1" = --list-steps ]; then
   printf '%s\\n' "$STEPS"; exit 0
 fi
 echo "ran $2" >> "$RAN"
+echo "$2 ${BAUKIT_QA_DEVICE_OWNER_PID:-unset}" >> "$RAN.owner"
 pause() {
   sleep "$1" &
   echo "$$ $!" >> "$RAN.pids"
@@ -831,6 +832,31 @@ class TeardownTests(unittest.TestCase):
                 _, ran = self.run_gate(steps)
                 self.assertIn("ran android-e2e", ran)
                 self.assertEqual(ran.count("ran android-stop"), 0)
+
+    def owners(self, root):
+        return dict(line.split() for line in (root / "ran.owner").read_text().splitlines())
+
+    def test_every_step_and_teardown_gets_the_gate_pid_as_device_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(root, ["android-boot mobile - selected -"])
+            output, _ = process.communicate(timeout=60)
+            self.assertEqual(
+                self.owners(root),
+                {"android-boot": str(process.pid), "android-stop": str(process.pid)},
+                output,
+            )
+
+    def test_a_caller_device_owner_wins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = self.gate_process(
+                root, ["android-boot mobile - selected -"], {"BAUKIT_QA_DEVICE_OWNER_PID": "4242"}
+            )
+            output, _ = process.communicate(timeout=60)
+            self.assertEqual(
+                self.owners(root), {"android-boot": "4242", "android-stop": "4242"}, output
+            )
 
     def test_no_stop_when_boot_is_not_planned(self):
         _, ran = self.run_gate(["android-e2e mobile - selected -"])
