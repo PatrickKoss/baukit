@@ -639,7 +639,7 @@ then merges forward into `task/assurance`.
   subdirectory walks anchored at the product root)
 - [x] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
 - [x] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
-- [ ] release 0.37.0
+- [x] release 0.37.0
 
 ### 0.38.0
 
@@ -968,6 +968,13 @@ then merges forward into `task/assurance`.
   cause chain at the HTTP boundary, a breaking `baukit check` change for products (spanwarn, user
   decision 2026-12-03); tenant LimitRange max via Namespace annotations capped at 8 CPU / 8Gi (lrmax).
   PR #55 allowlisted new alloy, tempo, posthog and k3s image findings on main.
+- 2026-12-03: released 0.37.0 (tag v0.37.0 on 410f5303d, PR #56). Gate fixes before the tag: watchdog
+  test matched container-id= only at line start, but RUST_TEST_THREADS=1 from the gate made libtest
+  print the test name first (8118d72de); the ErasureSaga trace emitter re-read the job status after
+  its poll and could log a reclaimed job (098effb2b); the template-files pin check treated a fixture
+  literal equal to the version as a pin (pinfix). baukit-audit, @baukit/telemetry-web and
+  @baukit/telemetry-native got a manual first publish and trusted publishers; every crate and npm
+  package is at 0.37.0.
 
 ## Sources
 
