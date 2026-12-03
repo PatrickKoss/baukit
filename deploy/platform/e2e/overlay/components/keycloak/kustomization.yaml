@@ -18,8 +18,8 @@ patches:
       name: keycloak
     patch: |-
       - op: test
-        path: /spec/template/spec/containers/0/env/13/name
+        path: /spec/template/spec/containers/0/env/9/name
         value: KC_HOSTNAME
       - op: replace
-        path: /spec/template/spec/containers/0/env/13/value
+        path: /spec/template/spec/containers/0/env/9/value
         value: http://keycloak.keycloak.svc.cluster.local:8080

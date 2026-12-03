@@ -44,7 +44,6 @@ resources:
   - policies/validate-hpa.yaml
   - policies/validate-jobs.yaml
   - policies/validate-pdb.yaml
-  - policies/validate-pdb-platform.yaml
   - policies/validate-rollout.yaml
   - policies/block-ephemeral-containers.yaml
   - policies/deny-legacy-sa-token-secrets.yaml

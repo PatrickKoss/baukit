@@ -125,8 +125,8 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 10
           resources:
-            requests: {cpu: 50m, memory: 256Mi}
-            limits: {cpu: 750m, memory: 1Gi}
+            requests: {cpu: 50m, memory: 1Gi}
+            limits: {memory: 1Gi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -211,11 +211,9 @@ spec:
               value: posthog
             - name: POSTGRES_USER
               value: posthog
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: posthog-secrets
-                  key: postgresql-password
+            # The entrypoint reads the password from the mounted Secret (disallow-secrets-in-env).
+            - name: POSTGRES_PASSWORD_FILE
+              value: /credentials/postgresql-password
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           ports:
@@ -234,8 +232,8 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 6
           resources:
-            requests: {cpu: 15m, memory: 64Mi}
-            limits: {cpu: 300m, memory: 384Mi}
+            requests: {cpu: 15m, memory: 384Mi}
+            limits: {memory: 384Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -246,6 +244,16 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: credentials
+              mountPath: /credentials
+              readOnly: true
+      volumes:
+        - name: credentials
+          secret:
+            secretName: posthog-secrets
+            defaultMode: 0440
+            items:
+              - {key: postgresql-password, path: postgresql-password}
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -323,8 +331,8 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 100m, memory: 128Mi}
+            requests: {cpu: 10m, memory: 128Mi}
+            limits: {memory: 128Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -347,8 +355,8 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
           resources:
-            requests: {cpu: 5m, memory: 16Mi}
-            limits: {cpu: 50m, memory: 32Mi}
+            requests: {cpu: 5m, memory: 32Mi}
+            limits: {memory: 32Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -430,8 +438,8 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 10
           resources:
-            requests: {cpu: 5m, memory: 128Mi}
-            limits: {cpu: 200m, memory: 256Mi}
+            requests: {cpu: 5m, memory: 256Mi}
+            limits: {memory: 256Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -546,8 +554,8 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
           resources:
-            requests: {cpu: 10m, memory: 160Mi}
-            limits: {cpu: 500m, memory: 640Mi}
+            requests: {cpu: 10m, memory: 640Mi}
+            limits: {memory: 640Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

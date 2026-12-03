@@ -40,10 +40,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/resources/requests/memory
-        value: 192Mi
-      - op: replace
-        path: /spec/resources/limits/cpu
-        value: 300m
+        value: 384Mi
       - op: replace
         path: /spec/resources/limits/memory
         value: 384Mi

@@ -474,6 +474,17 @@ run_tests() {
     --report-name chainsaw-report
 }
 
+# Peak working set per container over the run, from the in-cluster Prometheus, for sizing
+# memory requests and limits.
+memory_peaks() {
+  local pod
+  pod=$(kubectl -n observability get pods -l app.kubernetes.io/name=prometheus \
+    -o jsonpath='{.items[0].metadata.name}')
+  kubectl -n observability exec "$pod" -c prometheus -- promtool query instant \
+    http://localhost:9090 \
+    "max by (namespace, pod, container) (max_over_time(container_memory_working_set_bytes{container!=\"\",container!=\"POD\"}[3h]))"
+}
+
 collect_artifacts() {
   printf 'Collecting artifacts into %s\n' "$artifacts_dir"
   kubectl get events -A --sort-by=.lastTimestamp >"$artifacts_dir/events.txt" 2>&1 || true
@@ -482,6 +493,8 @@ collect_artifacts() {
   kubectl get nodes,pods -A -o wide >"$artifacts_dir/pods.txt" 2>&1 || true
   kubectl get networkpolicies -A -o yaml >"$artifacts_dir/network-policies.yaml" 2>&1 || true
   kubectl get jobs -A -o yaml >"$artifacts_dir/jobs.yaml" 2>&1 || true
+  kubectl get nodes,pods -A -o json >"$artifacts_dir/pods.json" 2>&1 || true
+  memory_peaks >"$artifacts_dir/memory-peaks.txt" 2>&1 || true
   mkdir -p "$artifacts_dir/logs"
   local server=k3d-$cluster_name-server-0 namespace pod
   docker logs --timestamps "$server" >"$artifacts_dir/logs/$server.log" 2>&1 || true

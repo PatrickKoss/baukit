@@ -22,7 +22,8 @@ Flux-managed copy would be pruned (deleted) when the base is removed. CSI-backed
 of this base, and are not backups.
 
 The overlay **must** create a Secret named `hcloud` in `kube-system` with key
-`token`. Both charts read that same Secret; the base ships no Secret or token.
+`token`. Both charts mount that same Secret and read the token from the file
+(`HCLOUD_TOKEN_FILE`); the base ships no Secret or token.
 The token needs only the cloud permissions required by the enabled components.
 The overlay should also remove k3s `local-path` as the default StorageClass (or
 patch `hcloud-volumes` to non-default) so the cluster has exactly one default.

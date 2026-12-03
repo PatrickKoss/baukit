@@ -43,8 +43,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `require-memory-limit-equals-request` | all Pods: memory limit equals the request, no CPU limit | Audit |
 | `require-pdb-for-replicated` | replicated tenant Deployments and StatefulSets: a PDB selects their pods | Audit, background off |
 | `require-topology-spread` | replicated tenant Deployments and StatefulSets: a `kubernetes.io/hostname` spread that selects their pods | Deny |
-| `validate-pdb` | tenant PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
-| `validate-pdb-platform` | PDBs outside tenants: the same checks as `validate-pdb` | Audit until KY-4 |
+| `validate-pdb` | all PDBs: `maxUnavailable` above zero, `minAvailable` below the replicas, `unhealthyPodEvictionPolicy: AlwaysAllow` | Deny |
 | `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource, `minReplicas` at least 1 | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
@@ -148,7 +147,10 @@ or a ClusterRole by name. `../lint/budget.toml` holds their count, which may onl
 | `cnpg-tenant-jobs` | CNPG Jobs in tenant namespaces, `validate-jobs` only | CloudNativePG 1.30.2 has no Cluster field for a Job's `ttlSecondsAfterFinished` or `backoffLimit` and deletes the Jobs itself; only Jobs the operator creates, owned by the Cluster named in `cnpg.io/cluster`, qualify |
 | `cnpg-tenant-roles` | Per-Cluster Roles from the CNPG operator and plugin-barman-cloud, `restrict-rbac-escalation` only | CloudNativePG 1.30.2 (`pkg/specs/roles.go`) lets each instance manager `get` and `watch` its Cluster's Secrets to reload certificates and passwords; plugin-barman-cloud 0.16.0 (`specs/role.go`) grants `get`, `watch` and `list` on the ObjectStore credentials. Both name the Secrets in `resourceNames`; the Role must be owned by the Cluster and created by that operator's service account |
 | `cnpg-barman-plugin-volume` | CNPG pods and Jobs, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
-| `prometheus-operator-rbac`, `flagger-rbac`, `kyverno-migrate-rbac` | chart ClusterRoles | upstream RBAC with `*` verbs or resources, see each reason |
+| `prometheus-operator-rbac`, `flagger-rbac`, `kyverno-migrate-rbac` | chart ClusterRoles | upstream RBAC with `*` verbs or resources; the first two also list Secrets that monitors and Canaries reference, see each reason |
+| `cert-manager-secret-rbac`, `cnpg-operator-secret-rbac`, `traefik-secret-rbac`, `tailscale-secret-rbac` | operator ClusterRoles and the `tailscale` Roles, `restrict-secret-list-rbac` only | each operator reconciles Secrets that user objects name at runtime (certificates and ACME keys, Cluster credentials and ObjectStore keys, route TLS, proxy state), so `resourceNames` cannot list them |
+| `posthog-env-secrets` | PostHog web, events, plugins, migrate and ClickHouse, `disallow-secrets-in-env` only | `posthog/posthog` release-1.43.1 and `clickhouse-server` 22.8 read their credentials from env alone |
+| `falcosidekick-env-config` | falcosidekick Deployment, `disallow-secrets-in-env` only | chart 0.14.1 loads its output config Secret through `envFrom` with no file option; it holds no credential |
 
 `tests/policy-exceptions` proves that an exception lifts only its own workload;
 `tests/cnpg-operator-exceptions` and `tests/cnpg-operator-exceptions-tenant` do the same for the

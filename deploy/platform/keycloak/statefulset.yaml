@@ -34,12 +34,24 @@ spec:
           type: RuntimeDefault
       initContainers:
         # The Database and DatabaseRole apply with this StatefulSet, so CNPG may not have created them yet.
+        # It also writes the credentials from the mounted Secrets into keycloak.conf on a memory
+        # volume, so no credential sits in a container's environment (disallow-secrets-in-env).
         - name: wait-for-database
           image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c437b7c6c00aa7e66f5d6de1dd83602391fdebd4ff776ffb1ab7aaba5e7351ad
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
             - |
+              PGUSER="$(cat /credentials/db/username)"
+              export PGUSER
+              (umask 077; sed 's/[\\:]/\\&/g; s/^/*:*:*:*:/' /credentials/db/password > "${PGPASSFILE}")
+              escape() { sed 's/\\/\\\\/g' "$1"; }
+              (umask 077; {
+                printf 'db-username=%s\n' "$(escape /credentials/db/username)"
+                printf 'db-password=%s\n' "$(escape /credentials/db/password)"
+                printf 'bootstrap-admin-username=%s\n' "$(escape /credentials/admin/username)"
+                printf 'bootstrap-admin-password=%s\n' "$(escape /credentials/admin/password)"
+              } > /kc-conf/keycloak.conf)
               deadline=$(( $(date +%s) + WAIT_SECONDS ))
               until psql -XtAq -v ON_ERROR_STOP=1 -c 'select 1' >/dev/null; do
                 [ "$(date +%s)" -lt "${deadline}" ] || { printf 'database %s not reachable as %s after %ss\n' "${PGDATABASE}" "${PGUSER}" "${WAIT_SECONDS}" >&2; exit 1; }
@@ -54,19 +66,17 @@ spec:
               value: keycloak
             - name: PGCONNECT_TIMEOUT
               value: "3"
-            - name: PGUSER
-              valueFrom:
-                secretKeyRef:
-                  name: keycloak-db-credentials
-                  key: username
-            - name: PGPASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: keycloak-db-credentials
-                  key: password
+            - name: PGPASSFILE
+              value: /kc-conf/pgpass
+          volumeMounts:
+            - name: credentials
+              mountPath: /credentials
+              readOnly: true
+            - name: kc-conf
+              mountPath: /kc-conf
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 200m, memory: 64Mi}
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 64Mi}
           securityContext: &container-security
             allowPrivilegeEscalation: false
             capabilities:
@@ -78,8 +88,8 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -c, cp -R /opt/keycloak/lib/quarkus/. /seed/]
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 200m, memory: 64Mi}
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 64Mi}
           securityContext: *container-security
           volumeMounts:
             - name: quarkus
@@ -100,8 +110,8 @@ spec:
             - name: KC_CACHE
               value: local
           resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: "1", memory: 768Mi}
+            requests: {cpu: 100m, memory: 768Mi}
+            limits: {memory: 768Mi}
           securityContext: *container-security
           volumeMounts: &keycloak-mounts
             - name: quarkus
@@ -130,30 +140,10 @@ spec:
               value: postgres-cluster-rw.postgres.svc.cluster.local
             - name: KC_DB_URL_DATABASE
               value: keycloak
-            - name: KC_DB_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: keycloak-db-credentials
-                  key: username
-            - name: KC_DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: keycloak-db-credentials
-                  key: password
             - name: KC_DB_POOL_MIN_SIZE
               value: "1"
             - name: KC_DB_POOL_MAX_SIZE
               value: "10"
-            - name: KC_BOOTSTRAP_ADMIN_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: keycloak-bootstrap-admin
-                  key: username
-            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: keycloak-bootstrap-admin
-                  key: password
             # The overlay replaces this with the public issuer origin.
             - name: KC_HOSTNAME
               value: https://keycloak.example.invalid
@@ -200,13 +190,41 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 640Mi
+              memory: 1Gi
             limits:
-              cpu: "1"
               memory: 1Gi
           securityContext: *container-security
-          volumeMounts: *keycloak-mounts
+          volumeMounts:
+            - name: quarkus
+              mountPath: /opt/keycloak/lib/quarkus
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: tmp
+              mountPath: /tmp
+            # Keycloak 26 has no --config-file; it reads conf/keycloak.conf.
+            - name: kc-conf
+              mountPath: /opt/keycloak/conf/keycloak.conf
+              subPath: keycloak.conf
+              readOnly: true
       volumes:
+        - name: credentials
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: keycloak-db-credentials
+                  items:
+                    - {key: username, path: db/username}
+                    - {key: password, path: db/password}
+              - secret:
+                  name: keycloak-bootstrap-admin
+                  items:
+                    - {key: username, path: admin/username}
+                    - {key: password, path: admin/password}
+        - name: kc-conf
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         - name: quarkus
           emptyDir:
             sizeLimit: 64Mi

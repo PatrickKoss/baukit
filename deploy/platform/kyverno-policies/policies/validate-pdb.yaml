@@ -5,13 +5,13 @@ metadata:
   labels:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
-    policies.kyverno.io/title: Tenant PodDisruptionBudgets that let a node drain
+    policies.kyverno.io/title: PodDisruptionBudgets that let a node drain
     policies.kyverno.io/severity: medium
     policies.kyverno.io/description: >-
       maxUnavailable must stay above zero and minAvailable below 100% and below the replicas of
       every Deployment or StatefulSet it selects (the HPA minReplicas for an autoscaled one), or
       no node can drain. unhealthyPodEvictionPolicy
-      must be AlwaysAllow, so a crash-looping pod cannot block a drain.
+      must be AlwaysAllow, so a crash-looping pod cannot block a drain. Denies in every namespace.
 spec:
   validationActions:
     - Deny
@@ -24,9 +24,6 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [poddisruptionbudgets]
-    namespaceSelector:
-      matchLabels:
-        baukit.dev/tenant: "true"
   variables:
     - name: namespace
       expression: object.metadata.?namespace.orValue("")

@@ -31,7 +31,7 @@
       "emailVerified": true,
       "firstName": "E2E",
       "lastName": "User",
-      "credentials": [{"type": "password", "value": "$(env:E2E_USER_PASSWORD)", "temporary": false}]
+      "credentials": [{"type": "password", "value": "$(file:UTF-8:/realm-secrets/E2E_USER_PASSWORD)", "temporary": false}]
     }
   ]
 }
