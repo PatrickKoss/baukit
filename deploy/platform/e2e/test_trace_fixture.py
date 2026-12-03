@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -16,6 +17,7 @@ import yaml
 E2E = Path(__file__).resolve().parent
 REPO = E2E.parent.parent.parent
 SCRIPT = E2E / "trace-fixture.sh"
+HTTP_PORT = 80
 SPEC = importlib.util.spec_from_file_location("trace_workload", E2E / "trace_workload.py")
 assert SPEC is not None and SPEC.loader is not None
 trace_workload = importlib.util.module_from_spec(SPEC)
@@ -227,10 +229,6 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(container["image"], r"@sha256:[0-9a-f]{64}$")
         self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
         self.assertIn("ephemeral-storage", container["resources"]["limits"])
-        self.assertIn(
-            "--api-url http://trace-x:8080",
-            " ".join(container["args"] + container.get("command", [])),
-        )
         volumes = {volume["name"]: volume for volume in pod["volumes"]}
         claims = [
             v["persistentVolumeClaim"] for v in volumes.values() if "persistentVolumeClaim" in v
@@ -278,6 +276,10 @@ class ManifestTests(unittest.TestCase):
             ]
             self.assertEqual(claims, ["trace-x-traces"])
         self.assertIn("deploymentEnvironment: local", values.stdout)
+        workload = run_script("workload", "trace-x").stdout
+        url = urlparse(re.search(r"--api-url (\S+)", workload)[1])
+        ports = [port["port"] for port in docs["Service", url.hostname]["spec"]["ports"]]
+        self.assertIn(url.port or HTTP_PORT, ports)
 
 
 class ScriptTests(unittest.TestCase):
