@@ -1,0 +1,121 @@
+use std::str::FromStr;
+
+use url::{Host, Url};
+
+const WILDCARD_PREFIX: &str = "*.";
+const MIN_WILDCARD_LABELS: usize = 2;
+
+/// Host names a guarded client may reach, read from deployment config.
+///
+/// Entries are exact host names (`api.eu.posthog.com`) or a `*.` wildcard over
+/// one registrable domain with at least two labels (`*.eu-central-1.amazonaws.com`).
+/// A wildcard matches subdomains only, never the bare domain. Matching ignores
+/// ASCII case and a trailing dot. IP literals never match, so the allowlist
+/// decides by name and the [`AddressPolicy`](crate::AddressPolicy) still checks
+/// every DNS answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HostAllowlist {
+    entries: Vec<HostEntry>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum HostEntry {
+    Exact(String),
+    Subdomains(String),
+}
+
+/// A rejected host allowlist. Messages omit the input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum HostAllowlistError {
+    /// The list held no entry.
+    #[error("host allowlist must not be empty")]
+    Empty,
+    /// An entry was not a host name or a `*.` wildcard over one.
+    #[error("host allowlist entries must be host names or *.domain wildcards")]
+    InvalidEntry,
+    /// A wildcard covered a top-level domain or a bare `*`.
+    #[error("host allowlist wildcards must cover a domain with at least two labels")]
+    WildcardTooBroad,
+}
+
+impl HostAllowlist {
+    /// Parses entries separated by commas or whitespace.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostAllowlistError::Empty`] for a list without entries,
+    /// [`HostAllowlistError::WildcardTooBroad`] for `*` or `*.tld`, and
+    /// [`HostAllowlistError::InvalidEntry`] for a URL, a port, an IP literal or
+    /// a name that does not parse as a domain.
+    pub fn parse(value: &str) -> Result<Self, HostAllowlistError> {
+        let entries = value
+            .split(|character: char| character == ',' || character.is_whitespace())
+            .filter(|entry| !entry.is_empty())
+            .map(parse_entry)
+            .collect::<Result<Vec<_>, _>>()?;
+        if entries.is_empty() {
+            return Err(HostAllowlistError::Empty);
+        }
+        Ok(Self { entries })
+    }
+
+    /// Returns whether the URL's host is on the list.
+    #[must_use]
+    pub fn permits(&self, url: &Url) -> bool {
+        let Some(Host::Domain(name)) = url.host() else {
+            return false;
+        };
+        let name = normalize(name);
+        self.entries.iter().any(|entry| match entry {
+            HostEntry::Exact(host) => *host == name,
+            HostEntry::Subdomains(domain) => name
+                .strip_suffix(domain.as_str())
+                .is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.')),
+        })
+    }
+}
+
+impl FromStr for HostAllowlist {
+    type Err = HostAllowlistError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
+fn parse_entry(entry: &str) -> Result<HostEntry, HostAllowlistError> {
+    if entry == "*" {
+        return Err(HostAllowlistError::WildcardTooBroad);
+    }
+    let (wildcard, name) = entry
+        .strip_prefix(WILDCARD_PREFIX)
+        .map_or((false, entry), |rest| (true, rest));
+    let name = normalize(name);
+    if !is_domain_name(&name) {
+        return Err(HostAllowlistError::InvalidEntry);
+    }
+    if !wildcard {
+        return Ok(HostEntry::Exact(name));
+    }
+    if name.split('.').count() < MIN_WILDCARD_LABELS {
+        return Err(HostAllowlistError::WildcardTooBroad);
+    }
+    Ok(HostEntry::Subdomains(name))
+}
+
+fn normalize(name: &str) -> String {
+    name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
+}
+
+fn is_domain_name(name: &str) -> bool {
+    let valid_labels = !name.is_empty()
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        });
+    valid_labels && matches!(Host::parse(name), Ok(Host::Domain(_)))
+}

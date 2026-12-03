@@ -403,6 +403,11 @@ impl GuardedClient {
     }
 
     async fn send_headers(&self, request: EgressRequest) -> Result<Sent, EgressError> {
+        if let Some(allowlist) = self.options.host_allowlist()
+            && !allowlist.permits(&request.url)
+        {
+            return Err(EgressError::Destination(DestinationRejection::Host));
+        }
         validate_destination(&request.url, self.options.policy())?;
         let client = self.client_for(&request.url)?;
         let (timeout, judged) = self.request_timeout()?;

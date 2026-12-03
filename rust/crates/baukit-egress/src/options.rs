@@ -4,7 +4,7 @@ use axum::http::HeaderName;
 use baukit_resilience::BreakerPolicy;
 use reqwest::Certificate;
 
-use crate::AddressPolicy;
+use crate::{AddressPolicy, HostAllowlist};
 
 const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -41,6 +41,7 @@ pub struct EgressOptions {
     extra_roots: ExtraRoots,
     circuit_breaker: Option<BreakerPolicy>,
     max_in_flight: usize,
+    host_allowlist: Option<HostAllowlist>,
 }
 
 /// A rejected [`EgressOptions`] value.
@@ -117,6 +118,7 @@ impl Default for EgressOptions {
             extra_roots: ExtraRoots::default(),
             circuit_breaker: Some(BreakerPolicy::default()),
             max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+            host_allowlist: None,
         }
     }
 }
@@ -135,6 +137,22 @@ impl EgressOptions {
     #[must_use]
     pub const fn redirect_responses(&self) -> bool {
         self.redirect_responses
+    }
+
+    /// Refuses every URL whose host is not on `allowlist`, before any lookup.
+    ///
+    /// Use it for a data-residency profile such as the EU-only list in the
+    /// compliance guide. Every DNS answer still has to pass the address policy.
+    #[must_use]
+    pub fn with_host_allowlist(mut self, allowlist: HostAllowlist) -> Self {
+        self.host_allowlist = Some(allowlist);
+        self
+    }
+
+    /// Returns the host allowlist, if one is set.
+    #[must_use]
+    pub const fn host_allowlist(&self) -> Option<&HostAllowlist> {
+        self.host_allowlist.as_ref()
     }
 
     /// Sets which resolved addresses may be reached.
