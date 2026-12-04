@@ -3,8 +3,8 @@
 
 Prints a markdown table (plan ID, crate, harness, bounds). `--check` fails when a Kani harness has
 no `Bounds:` line, or when any proof lacks a valid `Guards:` and `Mutant:` line. The grammar is in
-proof_headers.py. `--count CRATE` prints how many harnesses one crate has, which the Kani gate
-compares with the number Kani verified.
+proof_headers.py. `--kani-log CRATE LOG` fails when the `cargo kani` run in LOG missed a harness of
+CRATE, or did not reach every `kani::cover!` in it.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import proof_headers
+import proof_kani
 from proof_headers import Proof
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,21 +40,33 @@ def check(proofs: list[Proof], misplaced: list[str], root: Path) -> int:
     return 1 if errors else 0
 
 
+def check_kani_log(harnesses: list[Proof], crate: str, log: str) -> int:
+    names = [harness.name for harness in harnesses if harness.crate == crate]
+    errors = proof_kani.log_errors(names, Path(log).read_text(encoding="utf-8"))
+    for error in errors:
+        print(f"ERROR: {crate}: {error}", file=sys.stderr)
+    return 1 if errors else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check", action="store_true", help="fail on a proof with a missing or stale header"
     )
-    parser.add_argument("--count", metavar="CRATE", help="print how many harnesses CRATE has")
+    parser.add_argument(
+        "--kani-log",
+        nargs=2,
+        metavar=("CRATE", "LOG"),
+        help="fail on a harness of CRATE that LOG does not show as verified and reached",
+    )
     parser.add_argument("--root", type=Path, default=ROOT / "rust")
     args = parser.parse_args(argv)
     proofs, misplaced = proof_headers.collect(args.root)
     if args.check:
         return check(proofs, misplaced, args.root)
     harnesses = [proof for proof in proofs if proof.is_kani]
-    if args.count:
-        print(sum(1 for harness in harnesses if harness.crate == args.count))
-        return 0
+    if args.kani_log:
+        return check_kani_log(harnesses, *args.kani_log)
     print(table(harnesses))
     return 0
 

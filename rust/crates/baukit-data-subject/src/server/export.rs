@@ -103,10 +103,12 @@ mod proofs {
         match placement(current, prefix, record, limit) {
             Placement::TooLarge => assert!(closed(prefix + record) > limit),
             Placement::NewPart => {
+                kani::cover!();
                 assert!(closed(prefix + record) <= limit);
                 assert!(current > prefix);
             }
             Placement::Append => {
+                kani::cover!();
                 assert!(closed(current + usize::from(current > prefix) + record) <= limit);
             }
         }

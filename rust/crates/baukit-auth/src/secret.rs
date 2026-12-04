@@ -60,5 +60,6 @@ mod proofs {
             return;
         };
         assert_eq!(constant_time_eq(left, right), left == right);
+        kani::cover!(left == right && left_len > 0);
     }
 }

@@ -112,6 +112,8 @@ mod proofs {
         );
         let expected = last.is_none_or(|last| now.saturating_sub(last) >= cooldown_secs);
         assert_eq!(allowed, expected);
+        kani::cover!(allowed && last.is_some());
+        kani::cover!(!allowed);
     }
 
     /// K-06: for every `i64` input the kernel never overflows, and it accepts
@@ -133,5 +135,6 @@ mod proofs {
         if !not_expired {
             assert_eq!(result, Err(TimeError::Expired));
         }
+        kani::cover!(result.is_ok() && nbf.is_some());
     }
 }

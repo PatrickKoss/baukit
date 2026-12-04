@@ -105,6 +105,7 @@ mod proofs {
             now,
             kani::any(),
         ));
+        kani::cover!(row_worker == caller_worker && now < until);
     }
 }
 
