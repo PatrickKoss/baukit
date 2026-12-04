@@ -1,4 +1,4 @@
-import { type LoginOptions } from './login-options.js';
+import type { LoginOptions } from './login-options.js';
 import {
   browserSessionEnvironment,
   isIssuedSession,

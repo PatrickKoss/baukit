@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import type { DetailRouteState } from './route-state';
 
@@ -6,6 +6,11 @@ interface DetailRouteStateViewProps<T> {
   readonly state: DetailRouteState<T>;
   readonly onExit: () => void;
   readonly renderReady: (value: T) => ReactNode;
+}
+
+interface ExitControlProps {
+  readonly status: Exclude<DetailRouteState<unknown>['status'], 'ready'>;
+  readonly onExit: () => void;
 }
 
 export function DetailRouteStateView<T>({
@@ -33,22 +38,30 @@ export function DetailRouteStateView<T>({
     >
       <h2>{content[0]}</h2>
       <p className={state.status === 'error' ? 'error' : 'muted'}>{content[1]}</p>
-      {state.status === 'loading' ? null : state.status === 'not-found' ? (
-        <a
-          className="action secondary"
-          href="/"
-          onClick={(event) => {
-            event.preventDefault();
-            onExit();
-          }}
-        >
-          Back to items
-        </a>
-      ) : (
-        <button className="action secondary" type="button" onClick={onExit}>
-          Back to items
-        </button>
-      )}
+      <ExitControl status={state.status} onExit={onExit} />
     </section>
+  );
+}
+
+function ExitControl({ status, onExit }: ExitControlProps): ReactElement | null {
+  if (status === 'loading') return null;
+  if (status !== 'not-found') {
+    return (
+      <button className="action secondary" type="button" onClick={onExit}>
+        Back to items
+      </button>
+    );
+  }
+  return (
+    <a
+      className="action secondary"
+      href="/"
+      onClick={(event) => {
+        event.preventDefault();
+        onExit();
+      }}
+    >
+      Back to items
+    </a>
   );
 }

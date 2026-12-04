@@ -1,10 +1,7 @@
 import type { MaybePromise } from './contracts.js';
 import type { ProfileErasureMarkerStore } from './erasure.js';
-import {
-  isPersistenceIdentityMismatchError,
-  PersistenceIdentityMismatchError,
-  requiredIdentityPart,
-} from './identity-error.js';
+import type { PersistenceIdentityMismatchError } from './identity-error.js';
+import { isPersistenceIdentityMismatchError, requiredIdentityPart } from './identity-error.js';
 import {
   removeScopedPersistenceRegistryEntry,
   resolveScopedStore,

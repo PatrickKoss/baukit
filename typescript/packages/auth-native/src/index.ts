@@ -1,3 +1,4 @@
+import { retryableOnce } from '@baukit/async';
 import { OidcError } from './oidc-errors.js';
 import {
   discoverProvider,
@@ -14,7 +15,6 @@ import {
   type NormalizedConfig,
   type ReceivedTokenResponse,
 } from './oidc-support.js';
-import { SharedLoad } from './shared-load.js';
 
 export {
   AUTHORIZATION_STATE_ENTROPY_BYTES,
@@ -73,8 +73,8 @@ export class NativeOidcClient {
   private readonly sessionExpiredListeners = new Set<SessionExpiredListener>();
   private currentSession: OidcSession | undefined;
   private initialized = false;
-  private readonly initialization = new SharedLoad(() => this.initializeOnce());
-  private readonly metadata = new SharedLoad(
+  private readonly initialization = retryableOnce(() => this.initializeOnce());
+  private readonly metadata = retryableOnce(
     () =>
       this.environment.protocol?.discover() ??
       discoverProvider(this.config.issuer, this.environment.fetch),
@@ -93,7 +93,7 @@ export class NativeOidcClient {
     if (this.initialized) {
       return Promise.resolve(this.currentSession);
     }
-    return this.initialization.get();
+    return this.initialization();
   }
 
   /** Returns the last initialized session without performing I/O. */
@@ -117,7 +117,7 @@ export class NativeOidcClient {
   }
 
   public discover(): Promise<OidcProviderMetadata> {
-    return this.metadata.get();
+    return this.metadata();
   }
 
   public async signIn(options: SignInOptions = {}): Promise<SignInResult> {

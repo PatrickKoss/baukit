@@ -7,6 +7,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import reactNativeA11y from 'eslint-plugin-react-native-a11y';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
+import { adoptedRules, reactQueryRules } from './adopted-rules.js';
 import { baukitPlugin } from './plugin.js';
 import { base, scripts, sourceFiles, testFiles, testRelaxedRules } from './presets.js';
 
@@ -77,8 +78,20 @@ const guardRules = {
   rules: { 'baukit/no-local-type-guard': 'error' },
 };
 
-/** A tool may print the text of an exception, an app may not show it. */
-const appRules = { ...productionFiles, rules: { 'baukit/no-error-message-text': 'error' } };
+/**
+ * A tool may print the text of an exception, an app may not show it. A generic library has to assert
+ * its type parameters, an app can check its data.
+ */
+const appRules = (root) => [
+  {
+    ...productionFiles,
+    rules: {
+      'baukit/no-error-message-text': 'error',
+      '@typescript-eslint/no-unsafe-type-assertion': 'error',
+    },
+  },
+  ...reactQueryRules(root).map((config) => ({ ...productionFiles, ...config })),
+];
 
 /** Rules for every TypeScript and JavaScript file. Playwright's `use` is not a React hook. */
 function shared(options) {
@@ -86,6 +99,7 @@ function shared(options) {
     ...base(),
     { ...reactHooks.configs.flat.recommended, files: sourceFiles, ignores: e2eFiles },
     { files: specFiles, rules: testRelaxedRules },
+    { ...productionFiles, ...adoptedRules },
     ownRules,
     guardRules,
     typed(options),
@@ -118,14 +132,14 @@ const nativeAccessibility = {
 export const kinds = {
   webApp: ({ tokenFiles = WEB_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
-    appRules,
+    ...appRules(options.root),
     domAccessibility,
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
     noRawColor(tokenFiles),
   ],
   mobileApp: ({ tokenFiles = MOBILE_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
-    appRules,
+    ...appRules(options.root),
     nativeAccessibility,
     noRawColor(tokenFiles),
   ],
@@ -134,7 +148,7 @@ export const kinds = {
       ...options,
       globals: { ...globals.browser, ...globals.webextensions, ...globals.node },
     }),
-    appRules,
+    ...appRules(options.root),
     domAccessibility,
     { files: servedFiles, languageOptions: { globals: globals.webextensions } },
   ],

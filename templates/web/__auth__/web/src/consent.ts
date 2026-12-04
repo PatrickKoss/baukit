@@ -1,4 +1,5 @@
 import type { FetchImplementation } from '@baukit/api-runtime';
+import { isRecord, isStringArray } from '@baukit/type-guards';
 
 export type ConsentDecision = 'granted' | 'withdrawn';
 
@@ -50,14 +51,6 @@ export async function decideConsent(
   return value;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isStringList(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
-}
-
 function isConsentRecord(value: unknown): value is ConsentRecord {
   return (
     isRecord(value) &&
@@ -73,8 +66,8 @@ function isConsentState(value: unknown): value is ConsentState {
   return (
     isRecord(value) &&
     typeof value['policyVersion'] === 'string' &&
-    isStringList(value['purposes']) &&
-    isStringList(value['exempt']) &&
+    isStringArray(value['purposes']) &&
+    isStringArray(value['exempt']) &&
     Array.isArray(value['consents']) &&
     value['consents'].every(isConsentRecord)
   );

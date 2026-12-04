@@ -1,3 +1,4 @@
+import { retryableOnce } from '@baukit/async';
 import {
   authorizationPrompt,
   decoratedAuthorizationState,
@@ -13,7 +14,6 @@ import {
   requiredText,
   requiredUrl,
 } from './oidc-helpers.js';
-import { SharedLoad } from './shared-load.js';
 import { discoverProvider, readTransaction } from './oidc-validation.js';
 
 export interface OidcClientConfig {
@@ -90,7 +90,7 @@ export class OidcClient {
   private readonly environment: OidcClientEnvironment;
   private readonly transactionStorageKey: string;
   private readonly forceLoginStorageKey: string;
-  private readonly metadata = new SharedLoad(() =>
+  private readonly metadata = retryableOnce(() =>
     discoverProvider(this.config.issuer, this.environment.fetch),
   );
 
@@ -106,7 +106,7 @@ export class OidcClient {
   }
 
   public discover(): Promise<OidcProviderMetadata> {
-    return this.metadata.get();
+    return this.metadata();
   }
 
   /** Stores the PKCE transaction in sessionStorage and navigates to the provider. */

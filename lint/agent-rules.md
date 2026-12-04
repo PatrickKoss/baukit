@@ -23,6 +23,10 @@ Edit it there, not here.
 - No file grows past 1000 lines (Rust) or 500 lines (TS). Allowlisted files may not grow at all: split them.
 - Domain logic stays free of frameworks. I/O sits behind a port with an adapter, and services orchestrate.
 - TypeScript parses untrusted data with guards (`@baukit/type-guards`), never `as unknown as T`.
+- TypeScript keeps every failure. Load data with `useAsyncData`, run actions with `useAsyncAction`, and name
+  why a failure does not matter with `ignoreFailure` (`@baukit/async`). An empty `catch` is a lint error.
+- Errors that callers tell apart are a `CodedError`. Users read a translated text, never `error.message`.
+- Days come from `@baukit/localization-core`, never from the first 10 characters of a timestamp.
 
 ### Ownership and dispatch
 

@@ -140,6 +140,33 @@ describe('lint config', () => {
   });
 });
 
+describe('rules from ESLint and its plugins', () => {
+  it('reports an adopted rule that is off', async () => {
+    const weaker = "{ files: ['src/**'], rules: { 'no-nested-ternary': 'off', eqeqeq: 'off' } }";
+    assert.deepEqual((await problemsOf({ 'eslint.config.js': config('library', weaker) })).sort(), [
+      'src/a.ts: lint rule eqeqeq is off or weaker than the shared config',
+      'src/a.ts: lint rule no-nested-ternary is off or weaker than the shared config',
+    ]);
+  });
+
+  it('requires the React Query rules only in an app that uses React Query', async () => {
+    const webOnLibraryConfig = async (dependencies) => {
+      const manifest = { type: 'module', scripts: { lint: LINT }, dependencies };
+      const found = await problemsOf({ 'package.json': JSON.stringify(manifest) });
+      return found.join('\n');
+    };
+    const reactDom = { 'react-dom': '19.0.0' };
+    const withQuery = { ...reactDom, '@tanstack/react-query': '5.0.0' };
+    assert.match(
+      await webOnLibraryConfig(withQuery),
+      /missing: .*@tanstack\/query\/exhaustive-deps/,
+    );
+    const withoutQuery = await webOnLibraryConfig(reactDom);
+    assert.match(withoutQuery, /missing: .*no-unsafe-type-assertion/);
+    assert.doesNotMatch(withoutQuery, /@tanstack/);
+  });
+});
+
 describe('exceptions to the shared config', () => {
   it('reports unused disable directives that are not errors', async () => {
     const lenient = "{ linterOptions: { reportUnusedDisableDirectives: 'off' } }";

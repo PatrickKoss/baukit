@@ -1,5 +1,5 @@
 import { useEffect, type ReactElement } from 'react';
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
 import { AccessibleDialogExample } from './accessible-dialog';
@@ -98,15 +98,18 @@ function useDeletionReturn(authenticated: boolean, refreshSearch: () => void): v
   }, [authenticated, refreshSearch]);
 }
 
+const itemsQuery = (subject: string | undefined) =>
+  queryOptions({
+    queryKey: ['items', subject],
+    queryFn: () => listItems(),
+    enabled: subject !== undefined,
+  });
+
 export function App(): ReactElement {
   useAriaHiddenInert();
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
-  const items = useQuery({
-    queryKey: ['items', partition?.subject],
-    queryFn: () => listItems(),
-    enabled: partition !== undefined,
-  });
+  const items = useQuery(itemsQuery(partition?.subject));
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
