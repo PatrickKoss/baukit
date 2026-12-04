@@ -1,6 +1,6 @@
 # Traefik
 
-This base installs Traefik chart `43.0.0` (Traefik `v3.8.0`) as a Deployment
+This base installs Traefik chart `43.0.1` (Traefik `v3.8.0`) as a Deployment
 in the `traefik` namespace behind a `LoadBalancer` Service. On k3s, ServiceLB
 (klipper-lb) answers that Service: its `svclb-traefik` pods in `kube-system`
 hold host ports 80 and 443 and forward to the Traefik pods. Traefik itself uses
@@ -51,6 +51,14 @@ which the chart renders from `tlsOptions.default`: TLS 1.2 is the minimum,
 `sniStrict` rejects handshakes whose SNI matches no certificate, curves are
 X25519, P-256 and P-384, and TLS 1.2 offers only ECDHE AES-GCM and
 ChaCha20-Poly1305 suites. Go fixes the TLS 1.3 suites.
+
+Traefik `v3.8.0` applies no TLSOption to Gateway listeners
+([traefik#13818](https://github.com/traefik/traefik/issues/13818)), so the base
+sets `GODEBUG=fips140=on`. Go then refuses CBC and ChaCha20 suites and clients
+that offer only X25519, and it allows P-521. The setting covers every TLS
+connection of the process, outgoing ones too, so the `default` TLSOption's
+ChaCha20 suites and plain X25519 no longer apply. Replace `GODEBUG` with
+`tlsOptions` once a Traefik release applies them to Gateway listeners.
 
 The `web` entrypoint answers every request with a permanent redirect to
 `websecure` (`ports.web.http.redirections.entryPoint`). The `websecure`
@@ -148,7 +156,7 @@ request timeout so the app answers its own timeout first. Idle upstream
 connections close after 5 s (`idleConnTimeout`). The API's 10 s header read
 timeout also runs while a keep-alive connection sits idle, so the API closes it
 after 10 s. With Traefik's 90 s default, Traefik would reuse a connection the API
-had just closed and answer 502, even for a `POST` it must not retry. Chart `43.0.0` maps
+had just closed and answer 502, even for a `POST` it must not retry. Chart `43.0.1` maps
 its `serversTransport` value only to the v3.8 read and write timeouts, so these
 two go in through `additionalArguments`.
 

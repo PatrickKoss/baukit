@@ -50,6 +50,10 @@ spec:
       - --serversTransport.forwardingTimeouts.responseHeaderTimeout=35s
       # Below the API's 10 s header read timeout, which also closes idle keep-alive connections.
       - --serversTransport.forwardingTimeouts.idleConnTimeout=5s
+    # Traefik applies no TLSOption to Gateway listeners. In FIPS mode Go refuses CBC and ChaCha20 there.
+    env:
+      - name: GODEBUG
+        value: fips140=on
     service:
       enabled: true
       spec:
@@ -130,6 +134,11 @@ spec:
       kubernetesIngress:
         allowExternalNameServices: false
         allowEmptyServices: true
+      kubernetesGateway:
+        enabled: true
+        crossProviderNamespaces: [traefik]
+    gateway:
+      enabled: false
     tlsOptions:
       default:
         minVersion: VersionTLS12

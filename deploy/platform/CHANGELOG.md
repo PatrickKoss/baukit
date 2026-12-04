@@ -4,6 +4,8 @@
 
 - k3s no longer installs its own Gateway API CRDs: `gateway-api-crd` joins the disabled components of the local, e2e, bare-metal and smoke clusters. An existing cluster needs `disable: [traefik, gateway-api-crd]` in `/etc/rancher/k3s/config.yaml` and a k3s restart on every server before it takes the rest of this release. k3s deletes its CRDs on that restart, and with them any Gateway or HTTPRoute.
 - New base `gateway-api`: Flux applies the Gateway API v1.7.0 CRDs from the upstream repository at a pinned commit and never deletes them. A consumer overlay adds the base after its baseline and makes `kyverno-policies`, `traefik` and `flagger` depend on it. `validate.sh` fetches the same commit once, and `validate.sh --kubeconform` then rejects a misspelled field in a Gateway API manifest.
+- Traefik chart 43.0.1 with the Gateway API provider on. The chart creates GatewayClass `traefik` and no Gateway, and only routes in namespace `traefik` may name a `TraefikService` backend.
+- Security: Traefik runs with `GODEBUG=fips140=on`, because it applies no TLSOption to Gateway listeners. The edge refuses a client that offers only ChaCha20-Poly1305 or only X25519. Traefik's own connections to TLS backends follow the same rules.
 
 ## [0.38.0] - 2026-12-04
 

@@ -74,6 +74,6 @@ tests = false
 crds = false
 tests = false
 
-["traefik@43.0.0"]
+["traefik@43.0.1"]
 crds = true
 tests = false
