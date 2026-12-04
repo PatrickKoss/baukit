@@ -17,21 +17,21 @@ components: []
   - path: environment.yaml
   - path: release.yaml
   - target:
-      group: traefik.io
-      version: v1alpha1
-      kind: IngressRoute
+      group: gateway.networking.k8s.io
+      version: v1
+      kind: HTTPRoute
       name: {{ context.app_name }}
     patch: |-
       - op: replace
-        path: /spec/routes/0/match
-        value: Host(`{{ context.app_name }}.{{ context.gitops.domain }}`)
+        path: /spec/hostnames/0
+        value: {{ context.app_name }}.{{ context.gitops.domain }}
 {% if context.web %}  - target:
-      group: traefik.io
-      version: v1alpha1
-      kind: IngressRoute
+      group: gateway.networking.k8s.io
+      version: v1
+      kind: HTTPRoute
       name: {{ context.app_name }}-web
     patch: |-
       - op: replace
-        path: /spec/routes/0/match
-        value: Host(`{{ context.app_name }}-web.{{ context.gitops.domain }}`)
+        path: /spec/hostnames/0
+        value: {{ context.app_name }}-web.{{ context.gitops.domain }}
 {% endif %}

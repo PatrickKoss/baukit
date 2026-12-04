@@ -218,6 +218,63 @@ fn a_freshly_generated_product_passes_the_check() -> Result<()> {
     Ok(())
 }
 
+/// The hostnames an overlay patches into the API's HTTPRoute.
+fn api_route_hosts(overlay: &Path) -> Result<Vec<String>> {
+    let source = fs::read_to_string(overlay.join("kustomization.yaml"))?;
+    let kustomization: serde_json::Value = serde_yaml_ng::from_str(&source)?;
+    let patches = kustomization["patches"].as_array().context("patches")?;
+    patches
+        .iter()
+        .filter(|patch| {
+            patch["target"]["kind"] == "HTTPRoute" && patch["target"]["name"] == "disclosed"
+        })
+        .map(|patch| {
+            let operations: serde_json::Value =
+                serde_yaml_ng::from_str(patch["patch"].as_str().context("inline patch")?)?;
+            ensure!(operations[0]["path"] == "/spec/hostnames/0", "{operations}");
+            Ok(operations[0]["value"].as_str().context("host")?.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn a_product_with_only_http_routes_passes_doctor_and_names_their_hosts() -> Result<()> {
+    let (_parent, root) = generated(&[Component::Backend, Component::Web], None)?;
+    let gitops = root.join("deploy/gitops");
+    let edge = fs::read_to_string(gitops.join("base/edge.yaml"))?;
+    let kinds: Vec<&str> = edge
+        .lines()
+        .filter_map(|line| line.strip_prefix("kind: "))
+        .collect();
+    assert_eq!(kinds, ["HTTPRoute", "HTTPRoute"]);
+
+    let api = fs::read_to_string(root.join("backend/crates/disclosed-bin/src/security.txt"))?;
+    let canonicals: Vec<&str> = api
+        .lines()
+        .filter_map(|line| line.strip_prefix("Canonical: "))
+        .collect();
+    let mut served = Vec::new();
+    for environment in ["testing", "production"] {
+        for host in api_route_hosts(&gitops.join(environment))? {
+            served.push(format!("https://{host}/.well-known/security.txt"));
+        }
+    }
+    assert_eq!(canonicals, served);
+
+    let (code, output) = check(&root, &[])?;
+    ensure!(code == 0, "{output}");
+    let doctor = Command::new(env!("CARGO_BIN_EXE_baukit"))
+        .current_dir(&root)
+        .arg("doctor")
+        .output()?;
+    ensure!(
+        doctor.status.success(),
+        "{}",
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    Ok(())
+}
+
 #[test]
 fn the_api_file_must_name_every_api_origin() -> Result<()> {
     let root = tempfile::tempdir()?;

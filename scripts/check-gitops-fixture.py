@@ -27,6 +27,7 @@ ENVIRONMENTS = ("testing", "production")
 SCALED_PROCESSES = ("api", "worker", "web")
 SCALED_REPLICAS = {"testing": 1, "production": 2}
 PLACEHOLDER = "REPLACE_ME"
+PLATFORM_LISTENER = {"name": "platform", "namespace": "traefik", "sectionName": "https"}
 # The vendor keys the web image accepts; the template ships PLACEHOLDER in their place.
 VENDOR_KEYS = {
     "clerk": ("CLERK_PUBLISHABLE_KEY", re.compile(r"pk_(live|test)_[A-Za-z0-9+/=_-]+")),
@@ -60,13 +61,33 @@ def web_host(app: str, environment: str, domain: str) -> str:
     return f"{app}-web-testing.{domain}" if environment == "testing" else f"{app}-web.{domain}"
 
 
-def check_route(route: dict, environment: str, domain: str, expected_host: str) -> list[str]:
+def check_route(route: dict, environment: str, expected_host: str) -> list[str]:
     name = route["metadata"]["name"]
-    match = route["spec"]["routes"][0]["match"]
+    spec = route["spec"]
     errors = []
-    if match != f"Host(`{expected_host}`)":
-        errors.append(f"{environment}: {name} route matches {match}")
-    return errors + check_route_tls(route, environment, domain)
+    if spec.get("hostnames") != [expected_host]:
+        errors.append(
+            f"{environment}: {name} route serves {spec.get('hostnames')}, want {expected_host}"
+        )
+    if spec.get("parentRefs") != [PLATFORM_LISTENER]:
+        errors.append(
+            f"{environment}: {name} route attaches to {spec.get('parentRefs')}, "
+            f"want {PLATFORM_LISTENER}"
+        )
+    return errors
+
+
+def check_backends(routes: list[dict], services: set[str], environment: str) -> list[str]:
+    targets = {
+        backend["name"]
+        for route in routes
+        for rule in route["spec"]["rules"]
+        for backend in rule["backendRefs"]
+    }
+    return [
+        f"{environment}: route targets Service {name}, chart renders {sorted(services)}"
+        for name in sorted(targets - services)
+    ]
 
 
 def api_setting(values: dict, suffix: str) -> str | None:
@@ -193,7 +214,7 @@ def check_web(
         return [
             f"{environment}: capabilities.web is set but the web route or Deployment is missing"
         ]
-    errors = check_route(route, environment, domain, web_host(app, environment, domain))
+    errors = check_route(route, environment, web_host(app, environment, domain))
     env = {item["name"]: item.get("value", "") for item in container_env(deployment)}
     expected = expected_web_env(manifest, values, environment)
     if not env_matches(env, expected):
@@ -278,16 +299,6 @@ def check_api_origins(
     return errors
 
 
-def check_route_tls(route: dict, environment: str, domain: str) -> list[str]:
-    expected = [{"main": domain, "sans": [f"*.{domain}"]}]
-    tls = route["spec"].get("tls")
-    if not tls:
-        return [f"{environment}: tls is empty; Flux server-side apply nulls it"]
-    if tls.get("domains") != expected:
-        return [f"{environment}: IngressRoute tls.domains is {tls.get('domains')}, want {expected}"]
-    return []
-
-
 def check_environment(root: Path, manifest: dict, environment: str) -> tuple[list[str], list[str]]:
     """Returns the errors and the placeholders left in the environment."""
     app = manifest["app"]["name"]
@@ -297,17 +308,17 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
     kinds = {document["kind"] for document in documents}
     errors: list[str] = []
     if "Certificate" in kinds:
-        errors.append(f"{environment}: renders a Certificate; TLS comes from the default TLSStore")
+        errors.append(f"{environment}: renders a Certificate; the platform Gateway holds it")
     for document in documents:
         if document["metadata"].get("namespace") != f"{app}-{environment}":
             errors.append(f"{environment}: {document['kind']} is outside {app}-{environment}")
     routes = {
         document["metadata"]["name"]: document
         for document in documents
-        if document["kind"] == "IngressRoute"
+        if document["kind"] == "HTTPRoute"
     }
     route = routes[app]
-    errors.extend(check_route(route, environment, domain, expected_host))
+    errors.extend(check_route(route, environment, expected_host))
     release = next(document for document in documents if document["kind"] == "HelmRelease")
     values = release["spec"]["values"]
     if values["deploymentEnvironment"] != environment:
@@ -321,12 +332,7 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
     services = {
         document["metadata"]["name"] for document in rendered if document["kind"] == "Service"
     }
-    for each in routes.values():
-        service = each["spec"]["routes"][0]["services"][0]["name"]
-        if service not in services:
-            errors.append(
-                f"{environment}: route targets Service {service}, chart renders {sorted(services)}"
-            )
+    errors.extend(check_backends(list(routes.values()), services, environment))
     errors.extend(check_web(routes, values, rendered, manifest, environment))
     errors.extend(check_api_origins(documents, values, rendered, manifest, environment))
     errors.extend(check_vendor_auth(values, manifest, environment))
