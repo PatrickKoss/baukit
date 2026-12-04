@@ -58,6 +58,8 @@ Use `make e2e-android` or `make e2e-ios` for one disposable automated run. Mobil
 
 The generated `.maestro/smoke.yaml` signs in with the local test account{% if not context.auth_oidc %} through Keycloak{% endif %}, reaches the main screen, and persists analytics consent. Add product critical paths beside it. QA state and logs live under `.qa/`; generated native projects and build output are ignored by Git. `qa-down` removes only the QA compose project's volumes.
 
+`.maestro/screens.yaml` signs in and opens every static screen through its deep link. `pnpm run screens` writes it from the route types, and `pnpm run typecheck` fails when it is out of date. Each step waits for the route that `<ScreenMarker />` reports, so a screen that throws or redirects fails the run. A blank screen passes. Screens in `app/(auth)` open before sign-in. `.maestro/shared/` holds the sign-in steps, the deep-link scheme and the text of the error screen. Change them there when the product changes them.
+
 The Baukit packages come from {{ context.baukit_typescript_dependency_description }} and the generated lockfile makes the first install reproducible. Native compilation is outside the portable CI gates; run `corepack pnpm typecheck`, `corepack pnpm lint`, and `corepack pnpm test`.
 
 ## Build variants

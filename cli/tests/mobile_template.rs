@@ -153,8 +153,13 @@ fn keycloak_sign_in_flows_hide_the_keyboard_after_each_field() -> anyhow::Result
         Some(AuthProvider::Oidc),
     ))?;
     let mut sign_in_flows = 0;
-    for entry in fs::read_dir(root.join("mobile/.maestro"))? {
-        let source = fs::read_to_string(entry?.path())?;
+    let maestro = root.join("mobile/.maestro");
+    for entry in fs::read_dir(&maestro)?.chain(fs::read_dir(maestro.join("shared"))?) {
+        let path = entry?.path();
+        if path.is_dir() {
+            continue;
+        }
+        let source = fs::read_to_string(path)?;
         let Some(flow) = source.split("\n---\n").nth(1) else {
             continue;
         };

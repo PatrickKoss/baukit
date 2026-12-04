@@ -123,6 +123,7 @@ When updating QA files generated before this template version, replace `field` a
 | Spec                 | What it proves                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, on any route, overlay, or route state                                              |
+| `qa-smoke`           | Every static page opens without an axe violation, an uncaught exception or a console error                                           |
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |

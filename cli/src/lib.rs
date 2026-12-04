@@ -194,6 +194,7 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/e2e/tests/qa-scroll.spec.ts",
     "web/e2e/tests/qa-geometry.spec.ts",
     "web/e2e/tests/qa-console.spec.ts",
+    "web/e2e/tests/qa-smoke.spec.ts",
 ];
 
 const EXPECTED_AUTH_WEB_FILES: &[&str] = &[
