@@ -307,7 +307,10 @@ def main(argv: list[str] | None = None) -> int:
         fcntl.flock(lock, fcntl.LOCK_EX)
         copy = ScratchCopy(arguments.root, work)
         copy.restore()
-        proofs = select(arguments, proof_headers.collect(copy.workspace)[0], copy)
+        copied = proof_headers.collect(copy.workspace)[0]
+        if not copied and proof_headers.collect(arguments.root)[0]:
+            raise SystemExit(f"proof-mutants: git ignores every proof in {arguments.root}")
+        proofs = select(arguments, copied, copy)
         failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
         copy.restore()
     print(f"proof-mutants: {len(proofs)} proofs, {failures} failures")

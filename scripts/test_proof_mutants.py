@@ -131,6 +131,12 @@ class ProofMutantsTest(unittest.TestCase):
                 self.assertTrue((self.root / workspace / "target/proof-mutants").is_dir())
                 shutil.rmtree(self.root / workspace / "crates")
 
+    def test_a_workspace_that_git_ignores_is_refused(self) -> None:
+        self.write(".gitignore", "target\nrust\n")
+        for args in ([], ["--changed-since", "HEAD"]):
+            with self.subTest(args), self.assertRaisesRegex(SystemExit, "git ignores"):
+                self.run_kernel("cost < left", EXACT, *args)
+
     def test_an_unknown_proof_name_is_refused(self) -> None:
         self.write("rust/Cargo.toml", "[workspace]\n")
         with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):
