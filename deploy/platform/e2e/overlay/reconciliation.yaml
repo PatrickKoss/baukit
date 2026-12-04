@@ -244,14 +244,14 @@ spec:
     # Leaves the node room for the suites' databases.
     - target:
         kind: HelmRelease
-        name: falco
+        name: falco-k8saudit
       patch: |-
         - op: replace
           path: /spec/values/resources/requests/memory
-          value: 512Mi
+          value: 256Mi
         - op: replace
           path: /spec/values/resources/limits/memory
-          value: 512Mi
+          value: 256Mi
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
