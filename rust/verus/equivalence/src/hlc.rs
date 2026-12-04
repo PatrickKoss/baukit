@@ -160,6 +160,7 @@ mod proofs {
     /// Guards: baukit_sync::hlc::observe_step
     /// Mutant: crates/baukit-sync/src/hlc.rs: `state.1.max(remote_counter) + 1` -> `state.1 + 1`
     #[kani::proof]
+    #[kani::solver(kissat)]
     fn observe_step_equivalent() {
         let (state, physical) = ((kani::any(), kani::any()), kani::any());
         let (remote, max_drift) = (kani::any(), kani::any());
@@ -173,6 +174,7 @@ mod proofs {
     /// Guards: baukit_sync::hlc::decode
     /// Mutant: crates/baukit-sync/src/hlc.rs: `encoded > MAX_ENCODED_TIMESTAMP` -> `encoded >= MAX_ENCODED_TIMESTAMP`
     #[kani::proof]
+    #[kani::solver(kissat)]
     fn codec_equivalent() {
         let (wall, counter, timestamp) = (kani::any(), kani::any(), kani::any());
         assert!(codec_matches(wall, counter, timestamp));

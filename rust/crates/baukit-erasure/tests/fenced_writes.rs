@@ -552,7 +552,8 @@ fn classify(result: Result<(), ErasureError>) -> Result<Expected, ErasureError> 
 #[ignore = "requires Docker PostgreSQL"]
 fn erasure_service_matches_the_model() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Runtime::new()?;
-    let (container, pool, store) = runtime.block_on(postgres_database::database())?;
+    let _context = runtime.enter();
+    let (_container, pool, store) = runtime.block_on(postgres_database::database())?;
     runtime.block_on(sqlx::raw_sql(NOTES_TABLE).execute(&pool))?;
     let harness = Harness {
         service: ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?,
@@ -576,6 +577,5 @@ fn erasure_service_matches_the_model() -> Result<(), Box<dyn Error>> {
             })
             .map_err(|error| TestCaseError::fail(error.to_string()))
     })?;
-    runtime.block_on(async move { drop(container) });
     Ok(())
 }
