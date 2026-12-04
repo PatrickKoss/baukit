@@ -22,15 +22,20 @@ Keep ServiceLB enabled on k3s (do not pass `--disable=servicelb`). A cluster
 without ServiceLB needs another LoadBalancer implementation, for example the
 Hetzner CCM with a managed Load Balancer.
 
-Before applying this base, disable k3s's packaged Traefik on every server:
+Before applying this base, disable k3s's packaged Traefik and Gateway API CRDs
+on every server:
 
 ```yaml
 # /etc/rancher/k3s/config.yaml
-disable: [traefik]
+disable: [traefik, gateway-api-crd]
 ```
 
 Restart k3s after changing that file and remove any old packaged Traefik
-resources before Flux reconciles this release.
+resources before Flux reconciles this release. k3s uninstalls its Gateway API
+chart on that restart and deletes the chart's CRDs with every Gateway and
+HTTPRoute in them, so restart every server before the cluster gets the
+`gateway-api` base. A k3s that keeps the component enabled replaces the CRDs of
+that base with its older ones on every restart.
 
 The chart release ships `default-rate-limit` and `default-connection-limit`
 Middleware objects and attaches them to both public entrypoints, so every route

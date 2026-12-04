@@ -160,6 +160,7 @@ class BindAddressTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for arg in (
             "--disable=traefik",
+            "--disable=gateway-api-crd",
             "--secrets-encryption",
             "--protect-kernel-defaults",
             "--kube-apiserver-arg=admission-control-config-file=/etc/baukit/k3s/pod-security.yaml",

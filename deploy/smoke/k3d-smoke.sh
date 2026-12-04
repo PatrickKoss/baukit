@@ -106,6 +106,7 @@ set -- cluster create "$cluster_name" \
     --kubeconfig-update-default=false \
     --kubeconfig-switch-context=false \
     --k3s-arg '--disable=traefik@server:0' \
+    --k3s-arg '--disable=gateway-api-crd@server:0' \
     --wait
 for port_mapping in $k3d_ports; do
     set -- "$@" --port "$port_mapping"

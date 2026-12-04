@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- k3s no longer installs its own Gateway API CRDs: `gateway-api-crd` joins the disabled components of the local, e2e, bare-metal and smoke clusters. An existing cluster needs `disable: [traefik, gateway-api-crd]` in `/etc/rancher/k3s/config.yaml` and a k3s restart on every server before it takes the rest of this release. k3s deletes its CRDs on that restart, and with them any Gateway or HTTPRoute.
+
 ## [0.38.0] - 2026-12-04
 
 - Security: a tenant could create an IngressRoute to `api@internal` and publish the routing config of every namespace. Traefik now accepts references to other providers only from namespace `traefik` (`providers.kubernetesCRD.crossProviderNamespaces`), and `restrict-tenant-traefik-routes` denies a service name with `@` in a tenant's IngressRoute, IngressRouteTCP, TraefikService or Middleware. A platform IngressRoute outside namespace `traefik` that names such a service or middleware stops loading.
