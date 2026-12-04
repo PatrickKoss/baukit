@@ -44,7 +44,8 @@ gate lock such as `android.lock` or `browser.lock`.
 `--without NAME` drops `e2e-NAME` from the rendered overlay and from every `dependsOn` list. It is for
 debugging and for measuring while a known blocker is open; a run with it is not a passing gate. If the
 platform does not converge, the runner prints every Kustomization and HelmRelease that is not Ready
-with its condition message.
+with its condition message, and every Pending pod with the scheduler's message. The node has 15900 MiB
+of memory, like a hosted CI runner.
 
 `overlay/` holds the GitRepository and one Flux Kustomization per base. It composes every base except
 `hcloud` and `posthog`, plus:

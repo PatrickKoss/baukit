@@ -41,6 +41,8 @@ heavy_slot_dir=${BAUKIT_HEAVY_SLOT_DIR:-}
 ready_poll_seconds=30
 dependency_requeue=5s
 node_registration_attempts=60
+# A hosted CI runner's 16 GB, so a platform that outgrows it also fails on larger hosts.
+node_memory=15900m
 # The suites import the echo image long before a pod uses it. On a host disk above kubelet's 85%
 # default, image GC would delete it and the tenant pod fails with ErrImageNeverPull.
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
@@ -275,6 +277,7 @@ create_cluster() {
   create_k3d_cluster "$image" "$(free_port)" "$(free_port)" "$(free_port)" \
     --registry-config "$state_dir/registries.yaml" \
     --k3s-arg "$kubelet_image_gc_arg" \
+    --servers-memory "$node_memory" \
     "${etcd_args[@]}" \
     "${kubelet_args[@]}" \
     "${mirror_args[@]}"
@@ -410,6 +413,9 @@ report_not_ready() {
   kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A --no-headers \
     -o 'custom-columns=KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,MESSAGE:.status.conditions[?(@.type=="Ready")].message' |
     awk '$4 != "True"' >&2 || true
+  printf 'Pods that are Pending:\n' >&2
+  kubectl get pods -A --field-selector=status.phase=Pending --no-headers \
+    -o 'custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,MESSAGE:.status.conditions[?(@.type=="PodScheduled")].message' >&2 || true
 }
 
 # Usage: flux_items_json <resource>. Prints the list as JSON, or nothing while the API server is

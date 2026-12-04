@@ -18,8 +18,8 @@ images:
 resources:
   - default-service-account.yaml
 patches:
-  # Memory request = the upstream 1Gi limit, no CPU limit
-  # (require-memory-limit-equals-request). GOMEMLIMIT follows limits.memory.
+  # Memory limit = request, no CPU limit (require-memory-limit-equals-request). At the upstream 1Gi
+  # limit the platform's requests exceed a 16 GB node. GOMEMLIMIT follows limits.memory.
   - target:
       kind: Deployment
       name: source-controller
@@ -27,8 +27,8 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
-          requests: {cpu: 100m, memory: 1Gi}
-          limits: {memory: 1Gi}
+          requests: {cpu: 100m, memory: 512Mi}
+          limits: {memory: 512Mi}
   - target:
       kind: Deployment
       name: kustomize-controller
@@ -36,8 +36,8 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
-          requests: {cpu: 100m, memory: 1Gi}
-          limits: {memory: 1Gi}
+          requests: {cpu: 100m, memory: 512Mi}
+          limits: {memory: 512Mi}
   - target:
       kind: Deployment
       name: helm-controller
@@ -45,8 +45,8 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
-          requests: {cpu: 100m, memory: 1Gi}
-          limits: {memory: 1Gi}
+          requests: {cpu: 100m, memory: 512Mi}
+          limits: {memory: 512Mi}
   - target:
       kind: Deployment
       name: notification-controller
@@ -54,8 +54,8 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/resources
         value:
-          requests: {cpu: 100m, memory: 1Gi}
-          limits: {memory: 1Gi}
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {memory: 256Mi}
   - target:
       kind: Deployment
       name: (kustomize-controller|helm-controller)
