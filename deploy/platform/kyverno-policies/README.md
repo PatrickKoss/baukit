@@ -15,16 +15,16 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 |---|---|---|
 | `require-container-resources` | all Pods | Audit |
 | `disallow-latest-image-tag` | all Pods | Audit |
-| `protect-operations-ports` | public Services, Ingresses | Audit |
+| `protect-operations-ports` | public Services, Ingresses, HTTPRoutes | Audit |
 | `restrict-image-registries` | Pods outside tenants | Audit |
 | `restrict-image-registries-tenants` | tenant Pods | Deny |
 | `require-image-digest` | tenants labelled `baukit.dev/environment=production` | Deny |
 | `require-probes` | tenant Deployments and StatefulSets | Deny |
 | `require-baukit-labels` | tenant workloads | Deny |
-| `disallow-default-namespace` | all workloads and Ingresses | Deny |
+| `disallow-default-namespace` | all workloads, Ingresses and HTTPRoutes | Deny |
 | `restrict-service-external-ips` | all Services | Deny |
 | `restrict-loadbalancer-and-nodeport` | all Services | Deny |
-| `unique-ingress-host-and-path` | all Ingresses | Deny |
+| `unique-ingress-host-and-path` | all Ingresses: no host and path of another Ingress, no host of another namespace's HTTPRoute | Deny |
 | `disallow-sa-token-automount` | tenant Pods | Deny |
 | `restrict-wildcard-rbac` | Roles and ClusterRoles outside system namespaces | Audit |
 | `restrict-cluster-admin-binding` | all bindings to `cluster-admin` | Deny |

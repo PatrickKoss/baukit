@@ -2,7 +2,9 @@
 
 The Kyverno CLI accepts an expected `skip` for a resource the policy never matched, so a suite
 whose rows are all pass or skip can stay green while its policy matches nothing. Each suite must
-therefore expect at least one fail, and so must every validating policy it tests.
+therefore expect at least one fail, and so must every validating policy it tests. The CLI also
+passes an expected `pass` or `fail` for a resource of a known kind that the policy never matched,
+marked `Excluded`. Only an expected `skip` may be excluded.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ class Expectations:
     counts: Counter = field(default_factory=Counter)
     fails_by_policy: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     generating: set[str] = field(default_factory=set)
+    skips: set[tuple[str, str]] = field(default_factory=set)
 
     def add(self, row: dict) -> None:
         policy = str(row.get("policy", "?"))
@@ -36,6 +39,8 @@ class Expectations:
         self.fails_by_policy.setdefault(policy, 0)
         if outcome == "fail":
             self.fails_by_policy[policy] += rows
+        if outcome == "skip":
+            self.skips.update((policy, base_name(name)) for name in row.get("resources") or [])
         if row.get("isGeneratingPolicy"):
             self.generating.add(policy)
 
@@ -47,6 +52,22 @@ class Expectations:
             for policy, fails in sorted(self.fails_by_policy.items())
             if fails == 0 and policy not in self.generating
         ]
+
+
+def base_name(resource: object) -> str:
+    return str(resource).rpartition("/")[2]
+
+
+def unmatched(rows: list[dict], skips: set[tuple[str, str]]) -> list[str]:
+    """Resources a test expects a verdict on although the policy never evaluated them."""
+    reasons: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in rows:
+        reasons[str(row.get("POLICY")), str(row.get("RESOURCE"))].add(str(row.get("REASON")))
+    return [
+        f"{policy} never matched {resource}, which expects a pass or fail"
+        for (policy, resource), found in sorted(reasons.items())
+        if found == {"Excluded"} and (policy, base_name(resource)) not in skips
+    ]
 
 
 def expectations(suite: Path) -> Expectations:
@@ -98,6 +119,7 @@ def check_suite(suite: Path, run: Runner) -> list[str]:
         for row in failed
     ]
     found = expectations(suite)
+    problems += [f"{suite}: {problem}" for problem in unmatched(rows or [], found.skips)]
     problems += found.problems(suite)
     print(
         f"{suite}: {len(rows or [])} results checked, expected "

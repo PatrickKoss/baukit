@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - Security: the new Deny policy `restrict-tenant-http-routes` limits tenant HTTPRoutes. The parent must be Gateway `traefik/platform` with a `sectionName`, hostnames must be set, without a wildcard and not served by another namespace, and backends and request mirrors must be Services in the same namespace. `timeouts.backendRequest` and extensions other than a Middleware are refused.
+- Security: `restrict-tenant-traefik-routes` and `unique-ingress-host-and-path` refuse a host that an HTTPRoute in another namespace serves. `protect-operations-ports` and `disallow-default-namespace` check HTTPRoutes too.
+- `kyverno_suites.py` fails a kyverno test that expects a pass or fail for a resource its policy never matched. The Kyverno CLI passes it.
 
 ## [0.38.0] - 2026-12-04
 

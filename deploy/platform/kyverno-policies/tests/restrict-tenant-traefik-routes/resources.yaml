@@ -529,3 +529,29 @@ spec:
       service:
         kind: TraefikService
         name: api@internal
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: taken-http-route-host
+  namespace: shop
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`Gateway.example.test.`)
+      services:
+        - name: web
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: own-http-route-host
+  namespace: shop
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`moving.example.test`)
+      services:
+        - name: web
+          port: 80

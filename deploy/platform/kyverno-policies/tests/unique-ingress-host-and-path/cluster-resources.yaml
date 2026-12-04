@@ -3,6 +3,8 @@ kind: ClusterResource
 metadata:
   name: ingresses
 spec:
+  crds:
+    - ../restrict-tenant-http-routes/crds/httproute.yaml
   resources:
     - apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -21,3 +23,17 @@ spec:
                       name: web
                       port:
                         name: http
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: gateway
+        namespace: other
+      spec:
+        hostnames: [gateway.example.test]
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: own
+        namespace: shop
+      spec:
+        hostnames: [moving.example.test]

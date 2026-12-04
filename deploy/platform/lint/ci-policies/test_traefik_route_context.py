@@ -141,6 +141,11 @@ class TraefikRouteContextTest(unittest.TestCase):
         self.assertEqual(outcome, "fail")
         self.assertIn(f"Hosts {HOST} already belong to another namespace", message)
 
+    def test_host_claimed_by_a_platform_httproute_fails(self) -> None:
+        outcome, message = apply(APP_ROUTE, context(APP_ROUTE, PLATFORM_HTTP))
+        self.assertEqual(outcome, "fail")
+        self.assertIn(f"Hosts {HOST} already belong to another namespace", message)
+
     def test_platform_httproute_is_listed_as_foreign(self) -> None:
         namespaces = [
             obj["metadata"]["namespace"]
