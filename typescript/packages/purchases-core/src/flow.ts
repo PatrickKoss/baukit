@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import type {
   CreditBalanceSnapshot,
   EntitlementBackend,
@@ -290,7 +291,7 @@ export class PurchaseFlow {
 
   #refreshQuietly(): void {
     if (this.#state.suiteSubject === null) return;
-    this.refreshEntitlement().catch(() => undefined);
+    void ignoreFailure(this.refreshEntitlement(), 'the next refresh tries again');
   }
 
   #setState(state: PurchaseState): void {

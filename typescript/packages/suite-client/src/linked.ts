@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import { suiteErrorCode } from './api.js';
 import { SuiteSession } from './session.js';
 import { type SuiteNavigationStore } from './navigation.js';
@@ -39,7 +40,7 @@ export class SuiteLinkedMachine {
     this.#state = { type: 'completing' };
     try {
       const result = await this.options.session.handleRedirect(this.options.originalUrl);
-      await this.options.refresh().catch(() => undefined);
+      await ignoreFailure(this.options.refresh(), 'the connection is stored already');
       this.#state = {
         type: 'connected_apps',
         ...(result.type === 'connected'

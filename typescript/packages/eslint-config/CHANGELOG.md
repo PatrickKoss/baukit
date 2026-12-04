@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New `baukit` plugin with six rules about lost errors, stuck loads and error codes. The factories turn them on. The README lists them.
 - New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package. The existing exports keep working.
 - New `tsconfig/strict.json` holds the strict compiler flags.
 - New command `baukit-lint-audit` fails on tracked files without a lint config, with weaker rules or without the strict compiler flags.

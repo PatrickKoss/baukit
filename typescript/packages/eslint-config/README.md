@@ -26,6 +26,20 @@ Extend the compiler flags in `tsconfig.json`:
 { "extends": "@baukit/eslint-config/tsconfig/strict.json" }
 ```
 
+## Baukit rules
+
+The factories turn on the rules of the `baukit` plugin for production TypeScript. Each message names
+the helper to use instead.
+
+| Rule                           | Reports                                                      | Use instead                     |
+| ------------------------------ | ------------------------------------------------------------ | ------------------------------- |
+| `baukit/no-discarded-error`    | a `catch` that sets state or does nothing, without the error | `useAsyncData`, `ignoreFailure` |
+| `baukit/no-error-message-text` | `error.message` as a text for users, in apps only            | error codes, `hasErrorCode`     |
+| `baukit/no-sticky-rejection`   | `this.loading ??= load()` that keeps a failed load           | `retryableOnce`                 |
+| `baukit/prefer-async-action`   | `setBusy(true)` with `finally { setBusy(false) }`            | `useAsyncAction`                |
+| `baukit/stable-async-load`     | a load function that is new on every render                  | `useCallback`                   |
+| `baukit/typed-error-code`      | `new Error('some_code')` and comparing `error.message`       | `CodedError`, `hasErrorCode`    |
+
 ## `baukit-lint-audit`
 
 `baukit-lint-audit [PATH...]` asks ESLint for the effective config of every tracked TypeScript and

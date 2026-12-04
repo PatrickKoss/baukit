@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import {
   defaultUuidFactory,
   followsEventNameConvention,
@@ -304,14 +305,11 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
       return;
     }
     this.#immediateFlushScheduled = true;
-    void Promise.resolve()
-      .then(() => {
-        this.#immediateFlushScheduled = false;
-        return this.flush();
-      })
-      .catch(() => {
-        // flush() is deliberately no-throw; this guard prevents future regressions leaking rejections.
-      });
+    const flushed = Promise.resolve().then(() => {
+      this.#immediateFlushScheduled = false;
+      return this.flush();
+    });
+    void ignoreFailure(flushed, 'flush reports its own failures');
   }
 
   #armFlushTimer(): void {

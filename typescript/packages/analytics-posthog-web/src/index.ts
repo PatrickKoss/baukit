@@ -215,7 +215,10 @@ export class PostHogWebTransport<
   }
 
   #getClient(firstEnvelope: AnalyticsEnvelope): Promise<PostHogWebClient> {
-    this.#client ??= Promise.resolve(this.#clientFactory(firstEnvelope));
+    this.#client ??= Promise.resolve(this.#clientFactory(firstEnvelope)).catch((error: unknown) => {
+      this.#client = undefined;
+      throw error;
+    });
     return this.#client;
   }
 

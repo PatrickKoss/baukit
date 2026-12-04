@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
+
 ## 0.38.0
 
 ### Minor Changes

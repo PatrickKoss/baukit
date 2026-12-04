@@ -46,6 +46,9 @@
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },
+  "dependencies": {
+    "@baukit/async": "^0.38.0"
+  },
   "devDependencies": {
     "@baukit/analytics-core": "workspace:*",
     "posthog-react-native": "4.78.4",

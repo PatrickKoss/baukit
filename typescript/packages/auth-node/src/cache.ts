@@ -1,5 +1,7 @@
 /// <reference types="node" />
 
+import { ignoreFailure } from '@baukit/async';
+
 import { constants, type Stats } from 'node:fs';
 import {
   chmod,
@@ -195,7 +197,7 @@ export class NodeTokenCache {
       if (error instanceof AuthNodeError) throw error;
       throw cacheIoError(error, 'cache_read_failed');
     } finally {
-      await handle.close().catch(() => undefined);
+      await ignoreFailure(handle.close(), 'the file handle is not used again');
     }
   }
 
@@ -215,8 +217,8 @@ export class NodeTokenCache {
       await assertNoSymlink(this.path, true);
       await rename(temporaryPath, this.path);
     } catch (error) {
-      await handle?.close().catch(() => undefined);
-      await unlink(temporaryPath).catch(() => undefined);
+      if (handle) await ignoreFailure(handle.close(), 'the write failed already');
+      await ignoreFailure(unlink(temporaryPath), 'the file may not exist');
       if (error instanceof AuthNodeError) throw error;
       throw cacheIoError(error, 'cache_write_failed');
     }
@@ -245,15 +247,15 @@ export class NodeTokenCache {
   }
 
   async #removeStaleLock(lockPath: string): Promise<boolean> {
-    const judged = await lstat(lockPath).catch(() => undefined);
+    const judged = await ignoreFailure(lstat(lockPath), 'the lock may be gone');
     if (judged === undefined) return true;
     const holder = await readFile(lockPath, 'utf8').then(lockHolder, () => undefined);
     const createdAt = holder?.createdAt ?? judged.mtimeMs;
     const dead = holder !== undefined && !this.#isProcessAlive(holder.pid);
     if (!dead && this.#now() - createdAt < this.#staleLockMs) return false;
-    const current = await lstat(lockPath).catch(() => undefined);
+    const current = await ignoreFailure(lstat(lockPath), 'the lock may be gone');
     if (current?.ino !== judged.ino || current.dev !== judged.dev) return true;
-    await unlink(lockPath).catch(() => undefined);
+    await ignoreFailure(unlink(lockPath), 'the lock may be gone');
     return true;
   }
 
@@ -267,8 +269,8 @@ export class NodeTokenCache {
     } catch {
       stillOwned = false;
     }
-    await handle.close().catch(() => undefined);
-    if (stillOwned) await unlink(lockPath).catch(() => undefined);
+    await ignoreFailure(handle.close(), 'the file handle is not used again');
+    if (stillOwned) await ignoreFailure(unlink(lockPath), 'the lock may be gone');
   }
 }
 
