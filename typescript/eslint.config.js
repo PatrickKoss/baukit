@@ -5,7 +5,7 @@ import { defineConfig } from 'eslint/config';
 const domFiles = ['packages/navigation/src/web.tsx'];
 
 export default defineConfig(
-  ...reactWeb({ files: domFiles, domFiles }),
+  ...reactWeb({ files: [...domFiles, 'packages/async/src/react.ts'], domFiles }),
   ...library({
     root: import.meta.dirname,
     tsconfigs: ['./tsconfig.tools.json', './packages/*/tsconfig*.json'],

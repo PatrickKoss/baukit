@@ -1,6 +1,8 @@
 # @baukit/type-guards
 
-## Unreleased
+## [Unreleased]
+
+- Add `isOneOf`, `parseJson`, `keysOf`, `CodedError` and `hasErrorCode`.
 
 ## 0.38.0
 

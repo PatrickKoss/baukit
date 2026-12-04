@@ -1,13 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
+  CodedError,
+  hasErrorCode,
   isBoolean,
   isNonEmptyString,
   isNonNegativeSafeInteger,
+  isOneOf,
   isRecord,
   isSafeInteger,
   isString,
   isStringArray,
+  keysOf,
   nullable,
+  parseJson,
 } from './index.js';
 
 describe('type guards', () => {
@@ -48,5 +53,64 @@ describe('type guards', () => {
     expect(nullableString(null)).toBe(true);
     expect(nullableString('a')).toBe(true);
     expect(nullableString(undefined)).toBe(false);
+  });
+});
+
+describe('isOneOf', () => {
+  it('accepts only the listed values and narrows to them', () => {
+    const isTheme = isOneOf(['light', 'dark']);
+    const value: unknown = 'dark';
+    expect(isTheme(value)).toBe(true);
+    expect(isTheme('blue')).toBe(false);
+    expect(isOneOf([15, 30])('15')).toBe(false);
+    if (isTheme(value)) expectTypeOf(value).toEqualTypeOf<'light' | 'dark'>();
+  });
+});
+
+describe('parseJson', () => {
+  it('returns the value only when the guard accepts it', () => {
+    expect(parseJson('["a"]', isStringArray)).toEqual(['a']);
+    expect(parseJson('[1]', isStringArray)).toBeUndefined();
+  });
+
+  it('gives undefined for malformed JSON and for a missing storage value', () => {
+    expect(parseJson('{', isRecord)).toBeUndefined();
+    expect(parseJson(null, nullable(isRecord))).toBeUndefined();
+  });
+});
+
+describe('keysOf', () => {
+  it('keeps the key type of constants and interfaces with optional fields', () => {
+    interface Filter {
+      readonly owner: string;
+      readonly tag?: string;
+    }
+    const filter: Filter = { owner: 'a' };
+    expect(keysOf({ a: 1, b: 2 })).toEqual(['a', 'b']);
+    expectTypeOf(keysOf({ a: 1, b: 2 })).toEqualTypeOf<('a' | 'b')[]>();
+    expectTypeOf(keysOf(filter)).toEqualTypeOf<('owner' | 'tag')[]>();
+  });
+});
+
+describe('CodedError and hasErrorCode', () => {
+  it('carries the code and the cause', () => {
+    const cause = new Error('socket closed');
+    const error = new CodedError('sync_failed', { cause });
+    expect(error).toMatchObject({ name: 'CodedError', code: 'sync_failed', cause });
+    expect(error.message).toBe('sync_failed');
+    expectTypeOf(error.code).toEqualTypeOf<'sync_failed'>();
+  });
+
+  it('matches any error with one of the codes', () => {
+    const error: unknown = new CodedError('not_found');
+    expect(hasErrorCode(error, 'not_found')).toBe(true);
+    expect(hasErrorCode(error, 'offline', 'not_found')).toBe(true);
+    expect(hasErrorCode(error, 'offline')).toBe(false);
+    expect(hasErrorCode(Object.assign(new Error('x'), { code: 'offline' }), 'offline')).toBe(true);
+    expect(hasErrorCode(new Error('not_found'), 'not_found')).toBe(false);
+    expect(hasErrorCode(undefined, 'not_found')).toBe(false);
+    if (hasErrorCode(error, 'offline', 'not_found')) {
+      expectTypeOf(error.code).toEqualTypeOf<'offline' | 'not_found'>();
+    }
   });
 });

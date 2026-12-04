@@ -107,7 +107,7 @@ The image runs with a read-only root filesystem and no capabilities. Only `/tmp`
 
 ## Parse untrusted data with `@baukit/type-guards`
 
-Anything from the network, storage or a URL is `unknown` until a guard says otherwise. `@baukit/type-guards` has no dependencies and exports `isRecord`, `isString`, `isNonEmptyString`, `isBoolean`, `isSafeInteger`, `isNonNegativeSafeInteger`, `isStringArray` and `nullable`. This snippet is from the package README:
+Anything from the network, storage or a URL is `unknown` until a guard says otherwise. `@baukit/type-guards` has no dependencies and exports `isRecord`, `isString`, `isNonEmptyString`, `isBoolean`, `isSafeInteger`, `isNonNegativeSafeInteger`, `isStringArray`, `nullable` and `isOneOf`. `parseJson` parses a text and checks it with a guard in one call. This snippet is from the package README:
 
 ```ts
 import { isNonEmptyString, isRecord } from '@baukit/type-guards';
@@ -119,6 +119,15 @@ function subject(claims: unknown): string | undefined {
 ```
 
 `isRecord` accepts plain objects only, not `null` and not arrays. `baukit check` rejects `as unknown as T` in TypeScript, so a guard is the only way to narrow parsed JSON.
+
+Throw `CodedError` for a failure that callers tell apart, test for it with `hasErrorCode` and map the code to a translated text. Do not compare `error.message` or show it to users.
+
+## Handle promises with `@baukit/async`
+
+- `runInBackground(promise, onError)` runs work you do not await and passes a rejection to `onError`.
+- `ignoreFailure(promise, reason)` is for a failure that does not matter. Call `reportIgnoredFailures(telemetry)` once at startup to see these failures during a debug session.
+- `retryableOnce(load)` shares one load between callers and tries again after a failed one.
+- `useAsyncData` and `useAsyncAction` from `@baukit/async/react` replace hand-written busy flags. Apps with React Query keep `useQuery` and `useMutation`.
 
 ## Lint with `@baukit/eslint-config`
 
@@ -161,6 +170,7 @@ Baukit has no iCalendar encoder. The [calendar export recipe](../platform/calend
 - [`@baukit/pwa-web`](../../typescript/packages/pwa-web/README.md)
 - [`@baukit/csp`](../../typescript/packages/csp/README.md)
 - [`@baukit/type-guards`](../../typescript/packages/type-guards/README.md)
+- [`@baukit/async`](../../typescript/packages/async/README.md)
 - [`@baukit/eslint-config`](../../typescript/packages/eslint-config/README.md)
 - [Accessibility contract](../platform/accessibility-contract.md)
 - [Localization contract](../platform/localization-contract.md)

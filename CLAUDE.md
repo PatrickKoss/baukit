@@ -20,7 +20,7 @@ rust/crates/        baukit-audit, -auth, -config, -core, -credential-vault, -dat
 rust/fuzz           cargo-fuzz targets for decoders of untrusted bytes
 rust/verus          Verus proofs on twins of production kernels
 typescript/packages/ a11y-core, analytics-core, analytics-posthog-{web,native},
-                    api-runtime, auth-{native,node,web}, csp,
+                    api-runtime, async, auth-{native,node,web}, csp,
                     data-contracts{,-dexie,-expo-sqlite}, eslint-config, events,
                     integrations-client, localization-core, navigation,
                     notifications-{core,expo}, preferences-core,
