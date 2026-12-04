@@ -547,8 +547,10 @@ Every workstream reaches products the same way, through a baukit release and the
 | 0.35.0 | KL-1 to KL-4, KY-0, KY-1, TV-0 to TV-4, OB-1, CP-3, CP-5 |
 | 0.36.0 | KY-2, KY-3, KL-3, KL-5, TV-5, TV-6, TV-E1 to TV-E3, OB-2, OB-L1 to OB-L7, OB-6 to OB-10, CP-1, CP-6 |
 | 0.37.0 | OB-3 to OB-5, OB-L8 to OB-L12, TV-7, TV-9, TV-E4, TV-E5, CP-2, CP-4, CP-7, CP-8, CP-15 |
-| 0.38.0 | KY-4 to KY-6, TV-8, TV-E6, CP-9 to CP-13, CP-16 to CP-20, product `models` and `compliance` scaffolds |
+| 0.38.0 | KY-4 to KY-6, TV-8, TV-E6, CP-9 to CP-13, CP-16 to CP-20, product `models` and `compliance` scaffolds, SEC-1 to SEC-3 |
 | 0.39.0 | PV-0 to PV-6, OB-L13, then PV-7 in the bump wave |
+| 0.40.0 | Gateway API plan, Phases 1 to 3, then Phase 4 in the repositories that consume baukit |
+| after 0.40.0 | Gateway API plan, Phase 5 |
 | later | TV-10, CP-14, product-specific models, Verus scaffold for products if one needs it |
 
 Each release goes through the full gate, the generated-fixture gate in all flavors, and the product bump
@@ -672,6 +674,7 @@ then merges forward into `task/assurance`.
 - [ ] web images of Clerk and WorkOS products sign in through the lab Keycloak (platform-infra request, 2026-12-03); code merged, no production image has signed in against a real Keycloak yet
 - [x] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
 - [x] product `models` and `compliance` scaffolds
+- [ ] SEC-1 to SEC-3 a tenant route cannot publish Traefik's internal API (Gateway API plan, Phase 0)
 - [ ] release 0.38.0
 
 ### 0.39.0
@@ -692,6 +695,27 @@ then merges forward into `task/assurance`.
 - [ ] TV-10 reverse direction replay
 - [ ] CP-14 AI transparency
 - [ ] product-specific models
+
+### Gateway API
+
+Replaces every `Ingress`, `IngressRoute` and `TraefikService` with Gateway API resources. It starts after 0.39.0. The
+tasks and their acceptance checks are in `gateway-api-plan.md`, a local file next to this one. It is not committed, because it
+describes private repositories.
+
+- [ ] Phase 1 CRDs and Gateway: GW-1 to GW-6
+- [ ] Phase 2 policies and permissions: POL-1 to POL-4
+- [ ] Phase 3 chart, CLI and templates: CH-1 to CH-4, GW-7, DOC-1
+- [ ] release 0.40.0
+- [ ] Phase 4 the repositories that consume baukit: INF-1 to INF-4, PRD-1 to PRD-3
+- [ ] Phase 5 remove Ingress: RM-1 to RM-4, and its release
+
+### Close the plan
+
+A finished plan leaves the repository (user, 2026-12-04).
+
+- [ ] delete `docs/reliability-plan.md` once REL2, its last open item, is done; `scripts/test_gate_template.py` uses the path as a sample
+- [ ] ask the user what happens to the items under Later that are still open
+- [ ] delete this document, and the mentions of it in `deploy/observability/README.md`, `deploy/chart/baukit-app/README.md` and `lint/README.md`
 
 ### Log
 
@@ -1025,6 +1049,9 @@ then merges forward into `task/assurance`.
   across processes and the hub clock in `HubOrganizations`.
 - 2026-12-04: User added OB-L13: the linter fails a metric that no dashboard or alert uses. Scheduled
   for 0.39.0.
+- 2026-12-04: The gate on 860152323 failed in `falco-audit`. CNPG instances of tenant clusters raised a ticket for each read
+  of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
+  added the Gateway API plan, to start after this plan; its Phase 0 went into 0.38.0.
 
 ## Sources
 
