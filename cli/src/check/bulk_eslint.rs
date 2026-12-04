@@ -117,7 +117,9 @@ impl Rules {
         if self.depth == 1 || !self.unfinished.is_empty() {
             let text = format!("{} {}", self.unfinished, line.trim());
             found.extend(rule_levels(&text).map(|message| (line_number, message)));
-            self.unfinished = unfinished_rule(&text).unwrap_or_default().to_owned();
+            unfinished_rule(&text)
+                .unwrap_or_default()
+                .clone_into(&mut self.unfinished);
         }
         self.depth += bracket_balance(line);
         if self.depth > 0 {

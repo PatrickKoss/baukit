@@ -311,6 +311,19 @@ pub fn validate_template_steps(
     }
 }
 
+const MOBILE_TOKENS: [&str; 10] = [
+    "mobile",
+    "mobile-install",
+    "mobile-typecheck",
+    "mobile-lint",
+    "expo-doctor",
+    "mobile-unit",
+    "ios-check",
+    "android-build",
+    "android-boot",
+    "android-e2e",
+];
+
 fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&'static str> {
     let mut tokens = vec![
         "fast",
@@ -360,18 +373,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
         ]);
     }
     if capabilities.components.mobile() {
-        tokens.extend([
-            "mobile",
-            "mobile-install",
-            "mobile-typecheck",
-            "mobile-lint",
-            "expo-doctor",
-            "mobile-unit",
-            "ios-check",
-            "android-build",
-            "android-boot",
-            "android-e2e",
-        ]);
+        tokens.extend(MOBILE_TOKENS);
         if !capabilities.components.web() {
             tokens.push("mobile-service-worker");
         }

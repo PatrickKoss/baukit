@@ -429,6 +429,8 @@ mod tests {
                 "minimumReleaseAgeExclude:",
                 "  - '@baukit/csp@0.30.3'",
                 "  - '@baukit/eslint-config@0.30.3'",
+                "  - '@baukit/type-guards@0.30.3'",
+                "  - '@baukit/ui-tokens@0.30.3'",
             ]
         );
         Ok(())

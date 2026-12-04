@@ -1,4 +1,4 @@
-import { library } from '../typescript/packages/eslint-config/index.js';
+import { library } from '../typescript/node_modules/@baukit/eslint-config/index.js';
 
 export default [
   ...library({ root: import.meta.dirname }),
