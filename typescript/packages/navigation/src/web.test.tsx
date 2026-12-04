@@ -11,7 +11,7 @@ const labels = {
 };
 
 const icon: NavigationIcon = ({ active }) => <span>{active ? 'filled' : 'outline'}</span>;
-const section: NavigationItem<NavigationIcon> = {
+const section: NavigationItem<string, NavigationIcon> = {
   id: 'progress',
   label: 'Progress',
   href: '/progress',
@@ -22,7 +22,7 @@ const section: NavigationItem<NavigationIcon> = {
   ],
 };
 const items = [{ id: 'home', label: 'Home', href: '/', icon }, section];
-const profile: NavigationProfile = { label: 'Account', initials: 'AB', href: '/profile' };
+const profile: NavigationProfile<string> = { label: 'Account', initials: 'AB', href: '/profile' };
 afterEach(cleanup);
 
 describe('rail', () => {

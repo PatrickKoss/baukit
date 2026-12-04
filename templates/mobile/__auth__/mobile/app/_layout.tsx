@@ -8,6 +8,7 @@ import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useServerProfile } from '../src/server-profile';
+import { useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
@@ -42,6 +43,7 @@ function AppNavigator({
   readonly profileError: Error | undefined;
 }) {
   const { theme } = useTheme();
+  useSignInReturn(auth.accessToken !== undefined);
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },

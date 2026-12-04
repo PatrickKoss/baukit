@@ -44,7 +44,7 @@ const labels = {
 };
 
 const icon: NavigationIcon = ({ active }) => <Text>{active ? 'filled' : 'outline'}</Text>;
-const section: NavigationItem<NavigationIcon> = {
+const section: NavigationItem<string, NavigationIcon> = {
   id: 'progress',
   label: 'Progress',
   href: '/progress',

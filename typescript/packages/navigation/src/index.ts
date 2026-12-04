@@ -1,27 +1,32 @@
 import { getLayoutMode } from '@baukit/ui-tokens';
 import type { ReactNode } from 'react';
 
-export interface NavigationSubItem<Icon = unknown> {
+export { createRouteGuard, type RouteOf } from './route-guard.js';
+
+export interface NavigationSubItem<Route extends string, Icon = unknown> {
   readonly id: string;
   readonly label: string;
-  readonly href: string;
+  readonly href: Route;
   readonly icon?: Icon;
   readonly matches?: (pathname: string) => boolean;
 }
 
-export interface NavigationItem<Icon = unknown> extends NavigationSubItem<Icon> {
+export interface NavigationItem<Route extends string, Icon = unknown> extends NavigationSubItem<
+  Route,
+  Icon
+> {
   readonly icon: Icon;
-  readonly children?: readonly NavigationSubItem<Icon>[];
+  readonly children?: readonly NavigationSubItem<Route, Icon>[];
 }
 
-export type NavigationProfileMenuEntry = {
+export type NavigationProfileMenuEntry<Route extends string> = {
   readonly id: string;
   readonly label: string;
   readonly disabled?: boolean;
   readonly tone?: 'default' | 'danger';
 } & (
   | {
-      readonly href: string;
+      readonly href: Route;
       readonly matches?: (pathname: string) => boolean;
       readonly onSelect?: never;
     }
@@ -33,26 +38,26 @@ export interface NavigationAvatarState {
   readonly size: number;
 }
 
-export type NavigationProfile = {
+export type NavigationProfile<Route extends string> = {
   readonly label: string;
   readonly subtitle?: string;
   readonly initials: string;
   readonly imageUrl?: string;
   readonly renderAvatar?: (state: NavigationAvatarState) => ReactNode;
 } & (
-  | { readonly href: string; readonly menu?: never }
-  | { readonly menu: readonly NavigationProfileMenuEntry[]; readonly href?: never }
+  | { readonly href: Route; readonly menu?: never }
+  | { readonly menu: readonly NavigationProfileMenuEntry<Route>[]; readonly href?: never }
 );
 
-export function getNavigationProfileLabel(profile: NavigationProfile): string {
+export function getNavigationProfileLabel(profile: NavigationProfile<string>): string {
   return profile.subtitle === undefined || profile.subtitle.trim() === ''
     ? profile.label
     : `${profile.label}, ${profile.subtitle}`;
 }
 
-export interface ActiveNavigation<Icon = unknown> {
-  readonly item: NavigationItem<Icon> | null;
-  readonly subItem: NavigationSubItem<Icon> | null;
+export interface ActiveNavigation<Route extends string, Icon = unknown> {
+  readonly item: NavigationItem<Route, Icon> | null;
+  readonly subItem: NavigationSubItem<Route, Icon> | null;
 }
 
 export const NAVIGATION_BAR_DIMENSIONS = {
@@ -138,14 +143,14 @@ function routePath(href: string): string {
   return href.split(/[?#]/, 1)[0] ?? href;
 }
 
-export function navigationMatches(item: NavigationSubItem, pathname: string): boolean {
+export function navigationMatches(item: NavigationSubItem<string>, pathname: string): boolean {
   if (item.matches !== undefined) return item.matches(pathname);
   const path = routePath(pathname);
   const href = routePath(item.href);
   return path === href || (href !== '/' && path.startsWith(`${href}/`));
 }
 
-function bestMatch<Item extends NavigationSubItem>(
+function bestMatch<Item extends NavigationSubItem<string>>(
   items: readonly Item[],
   pathname: string,
 ): Item | null {
@@ -155,20 +160,20 @@ function bestMatch<Item extends NavigationSubItem>(
   }, null);
 }
 
-export function resolveActiveMenuEntry(
-  entries: readonly NavigationProfileMenuEntry[],
+export function resolveActiveMenuEntry<Route extends string>(
+  entries: readonly NavigationProfileMenuEntry<Route>[],
   pathname: string,
-): NavigationProfileMenuEntry | null {
+): NavigationProfileMenuEntry<Route> | null {
   return bestMatch(
-    entries.filter((entry) => entry.href !== undefined),
+    entries.filter((entry) => entry.onSelect === undefined),
     pathname,
   );
 }
 
-export function resolveActiveNavigation<Icon>(
-  items: readonly NavigationItem<Icon>[],
+export function resolveActiveNavigation<Route extends string, Icon>(
+  items: readonly NavigationItem<Route, Icon>[],
   pathname: string,
-): ActiveNavigation<Icon> {
+): ActiveNavigation<Route, Icon> {
   const subItem = bestMatch(
     items.flatMap((item) => item.children ?? []),
     pathname,
@@ -180,7 +185,10 @@ export function resolveActiveNavigation<Icon>(
   return { item, subItem };
 }
 
-export function nextSectionHref(item: NavigationItem, pathname: string): string {
+export function nextSectionHref<Route extends string>(
+  item: NavigationItem<Route>,
+  pathname: string,
+): Route {
   const routes = item.children ?? [];
   if (routes.length === 0) return item.href;
   const current = bestMatch(routes, pathname);
@@ -221,7 +229,7 @@ export function navigationReducer(
   };
 }
 
-function validateItems(items: readonly NavigationItem[], ids: Set<string>): void {
+function validateItems(items: readonly NavigationItem<string>[], ids: Set<string>): void {
   if (items.length > NAVIGATION_MAX_MAIN_ITEMS)
     throw new RangeError(
       `Navigation supports at most ${String(NAVIGATION_MAX_MAIN_ITEMS)} main items plus profile.`,
@@ -235,7 +243,10 @@ function validateItems(items: readonly NavigationItem[], ids: Set<string>): void
   }
 }
 
-function validateProfileMenu(menu: readonly NavigationProfileMenuEntry[], ids: Set<string>): void {
+function validateProfileMenu(
+  menu: readonly NavigationProfileMenuEntry<string>[],
+  ids: Set<string>,
+): void {
   if (menu.length === 0) throw new Error('Profile menu is empty.');
   for (const entry of menu) {
     if (entry.id.trim() === '' || ids.has(entry.id))
@@ -247,8 +258,8 @@ function validateProfileMenu(menu: readonly NavigationProfileMenuEntry[], ids: S
 }
 
 export function validateNavigation(
-  items: readonly NavigationItem[],
-  profile?: NavigationProfile,
+  items: readonly NavigationItem<string>[],
+  profile?: NavigationProfile<string>,
 ): void {
   const ids = new Set<string>();
   validateItems(items, ids);

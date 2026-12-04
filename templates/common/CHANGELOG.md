@@ -13,6 +13,9 @@
 {% endif %}{% if context.backend %}- `baukit check observability` fails a metric your backend emits that no dashboard panel and no alert in this repository uses, and a metric name that is neither a string literal nor a string constant. Add a panel or an alert for each reported metric, or delete the metric.
 - Baukit's service dashboard now charts every metric Baukit emits. If you run `deploy/smoke/k3d-smoke.sh` or `verify-observability.sh`, list the metrics of the Baukit crates you do not use in the known-gaps file.
 {% endif %}{% if context.platform and not context.auth_enabled %}- `baukit_runtime::LoopSpec::new` takes only the loop name and the interval. Drop the metric prefix argument in `backend/crates/<app>-bin/src/platform.rs`. The heartbeat is now `background_loop_last_success_timestamp_seconds{loop}`, so change queries on `{{ context.app_crate }}_loop_last_success_timestamp_seconds` and drop that name from `product-metrics.txt`.
+{% endif %}{% if context.web or context.mobile %}- Breaking: the `@baukit/navigation` types take the app's route type first, so `NavigationItem<NavigationIcon>` becomes `NavigationItem<AppRoute, NavigationIcon>`. Copy `src/routes.ts` from a fresh render, list the routes that a notification or a sign-in return may open, and pass each such path through `parseAppRoute`.
+{% endif %}{% if context.mobile %}- The mobile app has typed routes. Set `experiments: { typedRoutes: true }` in `app.config.ts`, copy the `routes` and `typecheck` scripts from `mobile/package.json` and the new `include` entries from `mobile/tsconfig.json`, add `expo-env.d.ts` to `mobile/.gitignore`, and run `pnpm run typecheck` in CI. Links to missing screens then fail.
+{% endif %}{% if context.mobile and context.auth_enabled %}- After sign-in the mobile app opens the route in `returnTo`. Copy `mobile/src/sign-in-return.ts` and call `useSignInReturn` in `mobile/app/_layout.tsx`.
 {% endif %}
 ## [0.38.0] - 2026-12-04
 

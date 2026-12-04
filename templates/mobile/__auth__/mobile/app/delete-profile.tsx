@@ -28,7 +28,7 @@ export default function DeleteProfileRoute(): ReactElement {
         {...(auth.ready && auth.subject === undefined
           ? {
               onSignIn: () => {
-                router.replace('/sign-in');
+                router.replace({ pathname: '/sign-in', params: { returnTo: '/delete-profile' } });
               },
             }
           : {})}

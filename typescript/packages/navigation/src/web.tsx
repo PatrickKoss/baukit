@@ -65,13 +65,13 @@ function serverWidth(): number {
   return 0;
 }
 
-export interface AppNavigationProps extends CollapseProps, NavigationSlots {
+export interface AppNavigationProps<Route extends string> extends CollapseProps, NavigationSlots {
   readonly closeLabel: string;
-  readonly items: readonly NavigationItem<NavigationIcon>[];
-  readonly profile?: NavigationProfile;
+  readonly items: readonly NavigationItem<Route, NavigationIcon>[];
+  readonly profile?: NavigationProfile<Route>;
   readonly pathname: string;
-  readonly onNavigate?: Navigate;
-  readonly renderLink?: NavigationLinkRenderer;
+  readonly onNavigate?: Navigate<Route>;
+  readonly renderLink?: NavigationLinkRenderer<Route>;
   readonly label: string;
   readonly collapseLabel: string;
   readonly expandLabel: string;
@@ -80,15 +80,16 @@ export interface AppNavigationProps extends CollapseProps, NavigationSlots {
 }
 
 type NavigationLayout = ReturnType<typeof getNavigationLayout>;
-type VisibleItem = NavigationItem<NavigationIcon> | NavigationSubItem<NavigationIcon>;
+type VisibleItem<Route extends string> =
+  NavigationItem<Route, NavigationIcon> | NavigationSubItem<Route, NavigationIcon>;
 
-interface NavigationModel {
-  readonly props: AppNavigationProps;
+interface NavigationModel<Route extends string> {
+  readonly props: AppNavigationProps<Route>;
   readonly layout: NavigationLayout;
   readonly collapsed: boolean;
-  readonly state: NavigationStateHandle<NavigationIcon>;
+  readonly state: NavigationStateHandle<Route, NavigationIcon>;
   readonly id: string;
-  readonly visible: readonly VisibleItem[];
+  readonly visible: readonly VisibleItem<Route>[];
   readonly roving: ReturnType<typeof useRovingMenu>;
 }
 
@@ -112,17 +113,19 @@ function useBarHeightReport(
   }, [navigationRef, layout, onBarHeightChange]);
 }
 
-function visibleItems(
-  items: readonly NavigationItem<NavigationIcon>[],
+function visibleItems<Route extends string>(
+  items: readonly NavigationItem<Route, NavigationIcon>[],
   expanded: boolean,
   openIds: readonly string[],
-): VisibleItem[] {
+): VisibleItem<Route>[] {
   return items.flatMap((item) =>
     expanded && openIds.includes(item.id) ? [item, ...(item.children ?? [])] : [item],
   );
 }
 
-function useNavigationModel(props: AppNavigationProps): NavigationModel {
+function useNavigationModel<Route extends string>(
+  props: AppNavigationProps<Route>,
+): NavigationModel<Route> {
   const { items, pathname, profile } = props;
   validateNavigation(items, profile);
   useAriaHiddenInert();
@@ -149,7 +152,11 @@ function rendersSomething(node: ReactNode): boolean {
   return node !== null && node !== undefined && typeof node !== 'boolean';
 }
 
-function Slots({ model }: { readonly model: NavigationModel }): ReactNode {
+function Slots<Route extends string>({
+  model,
+}: {
+  readonly model: NavigationModel<Route>;
+}): ReactNode {
   const slotState = { layout: model.layout, collapsed: model.collapsed };
   const brand = model.props.renderBrand?.(slotState);
   const accessory = model.props.renderAccessory?.(slotState);
@@ -164,7 +171,11 @@ function Slots({ model }: { readonly model: NavigationModel }): ReactNode {
   );
 }
 
-function CollapseToggle({ model }: { readonly model: NavigationModel }): ReactNode {
+function CollapseToggle<Route extends string>({
+  model,
+}: {
+  readonly model: NavigationModel<Route>;
+}): ReactNode {
   const { collapsed, props } = model;
   return (
     <button
@@ -181,14 +192,14 @@ function CollapseToggle({ model }: { readonly model: NavigationModel }): ReactNo
   );
 }
 
-function SectionChildren({
+function SectionChildren<Route extends string>({
   model,
   item,
   groupId,
   open,
 }: {
-  readonly model: NavigationModel;
-  readonly item: NavigationItem<NavigationIcon>;
+  readonly model: NavigationModel<Route>;
+  readonly item: NavigationItem<Route, NavigationIcon>;
   readonly groupId: string;
   readonly open: boolean;
 }): ReactNode {
@@ -234,17 +245,21 @@ function activeMarker(active: boolean, ancestor: boolean): 'ancestor' | 'page' |
   return ancestor ? 'ancestor' : 'page';
 }
 
-function sectionHref(item: NavigationItem, cycle: boolean, pathname: string): string {
+function sectionHref<Route extends string>(
+  item: NavigationItem<Route>,
+  cycle: boolean,
+  pathname: string,
+): Route {
   return cycle ? nextSectionHref(item, pathname) : item.href;
 }
 
-function NavigationSection({
+function NavigationSection<Route extends string>({
   model,
   item,
   index,
 }: {
-  readonly model: NavigationModel;
-  readonly item: NavigationItem<NavigationIcon>;
+  readonly model: NavigationModel<Route>;
+  readonly item: NavigationItem<Route, NavigationIcon>;
   readonly index: number;
 }): ReactNode {
   const { layout, collapsed, state, props } = model;
@@ -302,7 +317,9 @@ function NavigationSection({
   );
 }
 
-function barGridStyle(model: NavigationModel): CSSProperties | undefined {
+function barGridStyle<Route extends string>(
+  model: NavigationModel<Route>,
+): CSSProperties | undefined {
   if (model.layout !== 'bar') return undefined;
   const { items, profile } = model.props;
   const columns = Math.max(1, items.length + (profile === undefined ? 0 : 1));
@@ -316,7 +333,7 @@ function motionState(resolved: boolean, reducedMotion: boolean): string {
   return reducedMotion ? 'reduced' : 'standard';
 }
 
-export function AppNavigation(props: AppNavigationProps): ReactNode {
+export function AppNavigation<Route extends string>(props: AppNavigationProps<Route>): ReactNode {
   const model = useNavigationModel(props);
   const { layout, collapsed } = model;
   const { reducedMotion, resolved } = useReducedMotionPreference();
