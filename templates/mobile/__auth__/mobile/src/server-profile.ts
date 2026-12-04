@@ -28,14 +28,20 @@ export function useServerProfile(
         setState({ accessToken, subject, profile });
       },
       (cause: unknown) => {
-        if (active) setState({
-          accessToken,
-          subject,
-          error: cause instanceof Error ? cause : new Error('Could not confirm the server profile.'),
-        });
+        if (active)
+          setState({
+            accessToken,
+            subject,
+            error:
+              cause instanceof Error ? cause : new Error('Could not confirm the server profile.'),
+          });
       },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [accessToken, subject]);
-  return accessToken === undefined || state.accessToken !== accessToken || state.subject !== subject ? {} : state;
+  return accessToken === undefined || state.accessToken !== accessToken || state.subject !== subject
+    ? {}
+    : state;
 }

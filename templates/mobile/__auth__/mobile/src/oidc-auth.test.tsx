@@ -12,12 +12,16 @@ import type { PropsWithChildren } from 'react';
 jest.mock('expo-crypto', () => ({ getRandomBytesAsync: jest.fn() }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
-  default: { expoConfig: { extra: {
-    oidcAudience: 'https://api.example.test',
-    oidcResource: 'https://api.example.test',
-    oidcScopes: 'openid api/read',
-    oidcOfflineAccess: false,
-  } } },
+  default: {
+    expoConfig: {
+      extra: {
+        oidcAudience: 'https://api.example.test',
+        oidcResource: 'https://api.example.test',
+        oidcScopes: 'openid api/read',
+        oidcOfflineAccess: false,
+      },
+    },
+  },
 }));
 jest.mock('@baukit/auth-native/expo', () => {
   const client = {
@@ -113,8 +117,7 @@ describe('useAuth', () => {
     expect(clientEnvironment?.storage).toBe(authStorage);
   });
 
-{% endif %}
-  it('requires the provider', async () => {
+{% endif %}  it('requires the provider', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await expect(renderHook(() => useAuth())).rejects.toThrow(
@@ -138,8 +141,18 @@ describe('useAuth', () => {
   });
 
   it('reads the user and organization from the access token', async () => {
-    const claims = btoa(JSON.stringify({ sub: 'subject-123', sid: 'sess_1', org_id: 'org_local', role: 'admin', permissions: ['items:read'] }));
-    client.initialize.mockResolvedValue(session({ accessToken: `header.${claims.replace(/=+$/u, '')}.signature` }));
+    const claims = btoa(
+      JSON.stringify({
+        sub: 'subject-123',
+        sid: 'sess_1',
+        org_id: 'org_local',
+        role: 'admin',
+        permissions: ['items:read'],
+      }),
+    );
+    client.initialize.mockResolvedValue(
+      session({ accessToken: `header.${claims.replace(/=+$/u, '')}.signature` }),
+    );
 
     const { result } = await renderAuth();
 
@@ -173,17 +186,20 @@ describe('useAuth', () => {
     expect(unsubscribeExpired).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['refresh_rejected', 'refresh_unavailable', 'profile_erased'] as const)('announces an expired session for %s', async (reason) => {
-    const { result } = await renderAuth();
+  it.each(['refresh_rejected', 'refresh_unavailable', 'profile_erased'] as const)(
+    'announces an expired session for %s',
+    async (reason) => {
+      const { result } = await renderAuth();
 
-    await act(() => {
-      expiredListener?.({ type: 'session-expired', reason });
-    });
+      await act(() => {
+        expiredListener?.({ type: 'session-expired', reason });
+      });
 
-    expect(result.current.sessionExpired).toBe(true);
-    expect(result.current.sessionExpiredReason).toBe(reason);
-    expect(result.current.announcement).toBe('Your session expired. Sign in again to continue.');
-  });
+      expect(result.current.sessionExpired).toBe(true);
+      expect(result.current.sessionExpiredReason).toBe(reason);
+      expect(result.current.announcement).toBe('Your session expired. Sign in again to continue.');
+    },
+  );
 
   it('keeps a transient renewal failure silent while the token is still valid', async () => {
     jest.useFakeTimers();

@@ -1,7 +1,6 @@
 {% if context.auth_oidc %}import { isBoolean, isNonEmptyString, isRecord } from '@baukit/type-guards';
 {% else %}import { isNonEmptyString, isRecord } from '@baukit/type-guards';
 {% endif %}
-
 /** The environment-specific values the web image serves at `/runtime-config.json`. */
 export interface RuntimeConfig {
   readonly apiUrl: string;

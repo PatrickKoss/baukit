@@ -90,7 +90,8 @@ function browserClient(): SignInClient {
       new BrowserSessionClient({
         apiBaseUrl: apiBaseUrl || window.location.origin,
         issuer,
-        clientId: typeof configuredWebClientId === 'string' ? configuredWebClientId : `${PRODUCT_NAME}-web`,
+        clientId:
+          typeof configuredWebClientId === 'string' ? configuredWebClientId : `${PRODUCT_NAME}-web`,
         redirectUri: `${window.location.origin}/`,
         scopes,
         ...tokenBinding,

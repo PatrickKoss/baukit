@@ -45,10 +45,7 @@ export function AppErrorBoundary({
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <TelemetryErrorBoundary
-      client={telemetry}
-      fallback={(reset) => <AppCrashed onRetry={reset} />}
-    >
+    <TelemetryErrorBoundary client={telemetry} fallback={(reset) => <AppCrashed onRetry={reset} />}>
       {children}
     </TelemetryErrorBoundary>
   );

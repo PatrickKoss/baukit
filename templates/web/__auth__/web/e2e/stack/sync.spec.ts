@@ -43,7 +43,8 @@ interface PullPage {
 interface Device {
   readonly id: string;
   readonly items: Map<string, string>;
-  cursor?: { readonly revision: number; readonly id: string; readonly horizon?: number } | undefined;
+  cursor?:
+    { readonly revision: number; readonly id: string; readonly horizon?: number } | undefined;
 }
 
 function isChange(value: unknown): value is Change {
@@ -80,10 +81,16 @@ function bearer(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}` };
 }
 
-async function writeItem(request: APIRequestContext, token: string, path: string, name: string): Promise<string> {
-  const response = path === '/items'
-    ? await request.post(`${apiUrl}${path}`, { headers: bearer(token), data: { name } })
-    : await request.put(`${apiUrl}${path}`, { headers: bearer(token), data: { name } });
+async function writeItem(
+  request: APIRequestContext,
+  token: string,
+  path: string,
+  name: string,
+): Promise<string> {
+  const response =
+    path === '/items'
+      ? await request.post(`${apiUrl}${path}`, { headers: bearer(token), data: { name } })
+      : await request.put(`${apiUrl}${path}`, { headers: bearer(token), data: { name } });
   expect(response.ok()).toBe(true);
   const body: unknown = await response.json();
   if (!isRecord(body) || !isString(body['id'])) {
@@ -93,14 +100,21 @@ async function writeItem(request: APIRequestContext, token: string, path: string
 }
 
 /** One page for the device: `true` while more pages wait, `undefined` once the API refuses the account. */
-async function tryPullPage(request: APIRequestContext, token: string, device: Device): Promise<boolean | undefined> {
+async function tryPullPage(
+  request: APIRequestContext,
+  token: string,
+  device: Device,
+): Promise<boolean | undefined> {
   const query = new URLSearchParams({ limit: PAGE_SIZE, deviceId: device.id });
   if (device.cursor !== undefined) {
     query.set('afterRevision', String(device.cursor.revision));
     query.set('afterId', device.cursor.id);
-    if (device.cursor.horizon !== undefined) query.set('horizonRevision', String(device.cursor.horizon));
+    if (device.cursor.horizon !== undefined)
+      query.set('horizonRevision', String(device.cursor.horizon));
   }
-  const response = await request.get(`${apiUrl}/sync/items?${query.toString()}`, { headers: bearer(token) });
+  const response = await request.get(`${apiUrl}/sync/items?${query.toString()}`, {
+    headers: bearer(token),
+  });
   if (response.status() === UNAUTHORIZED) return undefined;
   if (response.status() === CONFLICT) {
     expect(resyncCode(await response.json())).toBe('resync_required');
@@ -117,11 +131,19 @@ async function tryPullPage(request: APIRequestContext, token: string, device: De
     if (change.deleted || change.name === undefined) device.items.delete(change.id);
     else device.items.set(change.id, change.name);
   }
-  device.cursor = { revision: page.nextRevision, id: page.nextId, ...(page.horizonRevision === undefined ? {} : { horizon: page.horizonRevision }) };
+  device.cursor = {
+    revision: page.nextRevision,
+    id: page.nextId,
+    ...(page.horizonRevision === undefined ? {} : { horizon: page.horizonRevision }),
+  };
   return page.more;
 }
 
-async function pullPage(request: APIRequestContext, token: string, device: Device): Promise<boolean> {
+async function pullPage(
+  request: APIRequestContext,
+  token: string,
+  device: Device,
+): Promise<boolean> {
   const more = await tryPullPage(request, token, device);
   if (more === undefined) throw new Error(`device ${device.id} was refused`);
   return more;
@@ -131,7 +153,11 @@ async function pullPage(request: APIRequestContext, token: string, device: Devic
  * Repeats `step` until the API refuses the erased account, `PACE_MS` apart so a slow erase does not
  * flood the trace; returns how many steps it served.
  */
-async function untilRefused(page: Page, name: string, step: () => Promise<boolean>): Promise<number> {
+async function untilRefused(
+  page: Page,
+  name: string,
+  step: () => Promise<boolean>,
+): Promise<number> {
   const deadline = Date.now() + REFUSAL_DEADLINE_MS;
   let served = 0;
   while (Date.now() < deadline) {
@@ -139,15 +165,24 @@ async function untilRefused(page: Page, name: string, step: () => Promise<boolea
     served += 1;
     await page.waitForTimeout(PACE_MS);
   }
-  throw new Error(`${name} was still served ${String(REFUSAL_DEADLINE_MS)} ms after the erase started`);
+  throw new Error(
+    `${name} was still served ${String(REFUSAL_DEADLINE_MS)} ms after the erase started`,
+  );
 }
 
 /**
  * Creates an item: `true` when the API stored or throttled it, `false` once it refuses the account.
  * An erase that admits writes while it runs lets the loop reach the item-write limit.
  */
-async function tryCreate(request: APIRequestContext, token: string, name: string): Promise<boolean> {
-  const response = await request.post(`${apiUrl}/items`, { headers: bearer(token), data: { name } });
+async function tryCreate(
+  request: APIRequestContext,
+  token: string,
+  name: string,
+): Promise<boolean> {
+  const response = await request.post(`${apiUrl}/items`, {
+    headers: bearer(token),
+    data: { name },
+  });
   if (response.status() === UNAUTHORIZED) return false;
   if (response.status() === TOO_MANY_REQUESTS) return true;
   expect(response.status()).toBe(CREATED);
@@ -163,7 +198,10 @@ async function catchUp(request: APIRequestContext, token: string, device: Device
 
 // Requests run one at a time: a write's SyncPull line follows its commit, so a pull running
 // beside a write could log before it.
-test('two devices of one account pull the same items with their own cursors', async ({ context, page }) => {
+test('two devices of one account pull the same items with their own cursors', async ({
+  context,
+  page,
+}) => {
   const issuedTokens = recordIssuedTokens(context);
   await signInNewUser(page);
   const token = (await issuedTokens()).at(-1);
@@ -176,7 +214,9 @@ test('two devices of one account pull the same items with their own cursors', as
   await catchUp(page.request, token, phone);
   await pullPage(page.request, token, laptop);
   await writeItem(page.request, token, `/items/${first}`, 'first renamed');
-  const deleted = await page.request.delete(`${apiUrl}/items/${second}`, { headers: bearer(token) });
+  const deleted = await page.request.delete(`${apiUrl}/items/${second}`, {
+    headers: bearer(token),
+  });
   expect(deleted.ok()).toBe(true);
   await catchUp(page.request, token, laptop);
   await catchUp(page.request, token, phone);
@@ -186,11 +226,16 @@ test('two devices of one account pull the same items with their own cursors', as
   expect(laptop.items).toEqual(expected);
 });
 
-async function erasureState(request: APIRequestContext, token: string, location: string): Promise<string> {
+async function erasureState(
+  request: APIRequestContext,
+  token: string,
+  location: string,
+): Promise<string> {
   const response = await request.get(`${apiUrl}${location}`, { headers: bearer(token) });
   expect(response.ok()).toBe(true);
   const body: unknown = await response.json();
-  if (!isRecord(body) || !isString(body['status'])) throw new Error('the erasure status carried no status');
+  if (!isRecord(body) || !isString(body['status']))
+    throw new Error('the erasure status carried no status');
   return body['status'];
 }
 
@@ -213,13 +258,24 @@ test('erasing the account while two devices pull stops both devices', async ({ c
   });
   const [erased] = await Promise.all([
     erase,
-    untilRefused(page, 'phone pulls', async () => (await tryPullPage(page.request, token, phone)) !== undefined),
-    untilRefused(page, 'laptop pulls', async () => (await tryPullPage(page.request, token, laptop)) !== undefined),
-    untilRefused(page, 'phone creates', async () => tryCreate(page.request, token, `during erase ${randomUUID()}`)),
+    untilRefused(
+      page,
+      'phone pulls',
+      async () => (await tryPullPage(page.request, token, phone)) !== undefined,
+    ),
+    untilRefused(
+      page,
+      'laptop pulls',
+      async () => (await tryPullPage(page.request, token, laptop)) !== undefined,
+    ),
+    untilRefused(page, 'phone creates', async () =>
+      tryCreate(page.request, token, `during erase ${randomUUID()}`),
+    ),
   ]);
   expect([200, 202]).toContain(erased.status());
   const body: unknown = await erased.json();
-  if (!isRecord(body) || !isString(body['operationId'])) throw new Error('the erasure carried no operation id');
+  if (!isRecord(body) || !isString(body['operationId']))
+    throw new Error('the erasure carried no operation id');
   const location = `/me/erasures/${body['operationId']}`;
   let state = await erasureState(page.request, token, location);
   for (let poll = 0; state === 'pending' && poll < ERASURE_POLLS; poll += 1) {

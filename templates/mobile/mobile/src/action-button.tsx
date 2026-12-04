@@ -29,12 +29,7 @@ export function ActionButton({
         disabled ? styles.buttonDisabled : undefined,
       ]}
     >
-      <Text
-        style={[
-          styles.buttonText,
-          secondary ? styles.buttonTextSecondary : undefined,
-        ]}
-      >
+      <Text style={[styles.buttonText, secondary ? styles.buttonTextSecondary : undefined]}>
         {label}
       </Text>
     </Pressable>

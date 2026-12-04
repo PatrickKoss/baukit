@@ -10,11 +10,16 @@ jest.mock('expo-constants', () => ({
   default: {
     expoConfig: {
       scheme: 'demo-dev',
-      extra: { labOidcIssuer: 'https://id.lab.example.test/realms/demo', labOidcClientId: 'demo-mobile' },
+      extra: {
+        labOidcIssuer: 'https://id.lab.example.test/realms/demo',
+        labOidcClientId: 'demo-mobile',
+      },
     },
   },
 }));
-jest.mock('expo-crypto', () => ({ getRandomBytesAsync: (size: number) => Promise.resolve(new Uint8Array(size)) }));
+jest.mock('expo-crypto', () => ({
+  getRandomBytesAsync: (size: number) => Promise.resolve(new Uint8Array(size)),
+}));
 jest.mock('expo-web-browser', () => ({
   maybeCompleteAuthSession: jest.fn(),
   openAuthSessionAsync: jest.fn(() => Promise.resolve({ type: 'success' })),
@@ -59,11 +64,16 @@ function requestBody(init: RequestInit | undefined): string | undefined {
 }
 
 jest.mock('@baukit/auth-native/expo', () => {
-  const actual = jest.requireActual<typeof import('@baukit/auth-native/expo')>('@baukit/auth-native/expo');
+  const actual = jest.requireActual<typeof import('@baukit/auth-native/expo')>(
+    '@baukit/auth-native/expo',
+  );
   return {
     ...actual,
     createExpoOidcClient: (...[config, options]: Parameters<typeof actual.createExpoOidcClient>) =>
-      actual.createExpoOidcClient(config, { ...options, fetch: (url, init) => mockFetch(url, init) }),
+      actual.createExpoOidcClient(config, {
+        ...options,
+        fetch: (url, init) => mockFetch(url, init),
+      }),
   };
 });
 
@@ -93,7 +103,11 @@ const accessToken = unsignedJwt({
 });
 
 function json(body: unknown): Response {
-  const response: Pick<Response, 'ok' | 'status' | 'json'> = { ok: true, status: 200, json: () => Promise.resolve(body) };
+  const response: Pick<Response, 'ok' | 'status' | 'json'> = {
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve(body),
+  };
   return response as Response;
 }
 
@@ -114,14 +128,24 @@ describe('lab realm sign-in adapter', () => {
         );
       }
       if (url.endsWith('/userinfo')) return Promise.resolve(json({ sub: 'local-user' }));
-      return Promise.resolve(json({ access_token: accessToken, expires_in: 300, refresh_token: 'refresh' }));
+      return Promise.resolve(
+        json({ access_token: accessToken, expires_in: 300, refresh_token: 'refresh' }),
+      );
     });
-    mockBrowser.prompt.mockResolvedValue({ type: 'success', params: { code: 'local-code', state: 'expected-state' } });
+    mockBrowser.prompt.mockResolvedValue({
+      type: 'success',
+      params: { code: 'local-code', state: 'expected-state' },
+    });
 
     expect(signInAdapter.providerLabel).toBe('the lab realm');
-    await expect(signInAdapter.client.signIn()).resolves.toEqual({ status: 'success', subject: 'local-user' });
+    await expect(signInAdapter.client.signIn()).resolves.toEqual({
+      status: 'success',
+      subject: 'local-user',
+    });
 
-    expect(calls[0]?.url).toBe('https://id.lab.example.test/realms/demo/.well-known/openid-configuration');
+    expect(calls[0]?.url).toBe(
+      'https://id.lab.example.test/realms/demo/.well-known/openid-configuration',
+    );
     expect(mockBrowser.requests[0]).toMatchObject({
       clientId: 'demo-mobile',
       redirectUri: `demo-dev://${OIDC_REDIRECT_PATH}`,
@@ -144,7 +168,10 @@ describe('lab realm sign-in adapter', () => {
   it('reports a cancelled browser sign-in', async () => {
     mockBrowser.prompt.mockResolvedValue({ type: 'cancel' });
 
-    await expect(signInAdapter.client.signIn()).resolves.toEqual({ status: 'cancelled', reason: 'cancel' });
+    await expect(signInAdapter.client.signIn()).resolves.toEqual({
+      status: 'cancelled',
+      reason: 'cancel',
+    });
   });
 
   it.each(['labOidcIssuer', 'labOidcClientId'])('refuses to load without %s', (name) => {

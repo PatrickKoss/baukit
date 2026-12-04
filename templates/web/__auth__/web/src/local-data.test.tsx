@@ -69,7 +69,10 @@ describe('useAuthenticatedLocalData', () => {
   });
 
   it('blocks on terminal session expiry', async () => {
-    const { result, rerender } = renderLocalData({ profileId: 'account-a', sessionExpiredReason: undefined });
+    const { result, rerender } = renderLocalData({
+      profileId: 'account-a',
+      sessionExpiredReason: undefined,
+    });
     await waitFor(() => {
       expect(result.current.state.status).toBe('ready');
     });
@@ -85,7 +88,10 @@ describe('useAuthenticatedLocalData', () => {
   });
 
   it('clears local data when another tab signs out', async () => {
-    const { result, rerender } = renderLocalData({ profileId: 'account-a', sessionExpiredReason: undefined });
+    const { result, rerender } = renderLocalData({
+      profileId: 'account-a',
+      sessionExpiredReason: undefined,
+    });
     await waitFor(() => {
       expect(result.current.state.status).toBe('ready');
     });
@@ -108,43 +114,67 @@ describe('useAuthenticatedLocalData', () => {
     expect(result.current.state.status).toBe('signed-out');
   });
 
-  it.each([false, true, 'refresh_rejected'] as const)('erases on profile expiry after token clearing: %s', async (closed) => {
-    const queryClient = new QueryClient();
-    const { result, rerender } = renderLocalData(
-      { profileId: 'erased-profile', sessionExpiredReason: undefined }, queryClient,
-    );
-    await waitFor(() => { expect(result.current.state.status).toBe('ready'); });
-    queryClient.setQueryData(['private'], 'erased data');
-    if (closed !== false) {
-      rerender({ profileId: undefined, sessionExpiredReason: closed === 'refresh_rejected' ? closed : undefined });
+  it.each([false, true, 'refresh_rejected'] as const)(
+    'erases on profile expiry after token clearing: %s',
+    async (closed) => {
+      const queryClient = new QueryClient();
+      const { result, rerender } = renderLocalData(
+        { profileId: 'erased-profile', sessionExpiredReason: undefined },
+        queryClient,
+      );
       await waitFor(() => {
-        expect(result.current.state.status).toBe(closed === 'refresh_rejected' ? 'blocked' : 'signed-out');
+        expect(result.current.state.status).toBe('ready');
       });
-    }
+      queryClient.setQueryData(['private'], 'erased data');
+      if (closed !== false) {
+        rerender({
+          profileId: undefined,
+          sessionExpiredReason: closed === 'refresh_rejected' ? closed : undefined,
+        });
+        await waitFor(() => {
+          expect(result.current.state.status).toBe(
+            closed === 'refresh_rejected' ? 'blocked' : 'signed-out',
+          );
+        });
+      }
 
-    rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
+      rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
 
-    await waitFor(() => {
-      expect(result.current.state).toMatchObject({ status: 'blocked', reason: 'profile-erased', cleanup: 'complete' });
-    });
-    expect(queryClient.getQueryData(['private'])).toBeUndefined();
-    const registry = Object.keys(localStorage).find((key) => key.endsWith(':local-data-registry:v1'));
-    expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
-  });
+      await waitFor(() => {
+        expect(result.current.state).toMatchObject({
+          status: 'blocked',
+          reason: 'profile-erased',
+          cleanup: 'complete',
+        });
+      });
+      expect(queryClient.getQueryData(['private'])).toBeUndefined();
+      const registry = Object.keys(localStorage).find((key) =>
+        key.endsWith(':local-data-registry:v1'),
+      );
+      expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
+    },
+  );
 
   it('keeps expiry cleanup stable when profile confirmation clears, then opens a fresh profile', async () => {
     const queryClient = new QueryClient();
     const clear = vi.spyOn(queryClient, 'clear');
     const { result, rerender } = renderLocalData(
-      { profileId: 'erased-profile', sessionExpiredReason: undefined }, queryClient,
+      { profileId: 'erased-profile', sessionExpiredReason: undefined },
+      queryClient,
     );
-    await waitFor(() => { expect(result.current.state.status).toBe('ready'); });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
     const previous = result.current.state;
     if (previous.status !== 'ready') throw new Error('Expected a ready partition.');
 
     rerender({ profileId: 'erased-profile', sessionExpiredReason: 'profile_erased' });
     await waitFor(() => {
-      expect(result.current.state).toMatchObject({ status: 'blocked', reason: 'profile-erased', cleanup: 'complete' });
+      expect(result.current.state).toMatchObject({
+        status: 'blocked',
+        reason: 'profile-erased',
+        cleanup: 'complete',
+      });
     });
     clear.mockClear();
     await act(async () => {
@@ -154,44 +184,63 @@ describe('useAuthenticatedLocalData', () => {
     expect(clear).not.toHaveBeenCalled();
 
     rerender({ profileId: 'new-profile', sessionExpiredReason: undefined });
-    await waitFor(() => { expect(result.current.state.status).toBe('ready'); });
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
     const next = result.current.state;
     if (next.status !== 'ready') throw new Error('Expected a ready partition.');
     expect(next.partition.subject).toBe('new-profile');
     expect(next.partition.storeName).not.toBe(previous.partition.storeName);
-    const registry = Object.keys(localStorage).find((key) => key.endsWith(':local-data-registry:v1'));
+    const registry = Object.keys(localStorage).find((key) =>
+      key.endsWith(':local-data-registry:v1'),
+    );
     expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
     expect(localStorage.getItem(registry ?? '')).toContain('new-profile');
   });
 
   it('opens a fresh partition after re-onboarding without an expiry event', async () => {
     const first = renderLocalData({ profileId: 'old-profile', sessionExpiredReason: undefined });
-    await waitFor(() => { expect(first.result.current.state.status).toBe('ready'); });
+    await waitFor(() => {
+      expect(first.result.current.state.status).toBe('ready');
+    });
     const oldState = first.result.current.state;
     if (oldState.status !== 'ready') throw new Error('Expected a ready partition.');
     first.rerender({ profileId: undefined, sessionExpiredReason: 'refresh_rejected' });
-    await waitFor(() => { expect(first.result.current.state.status).toBe('blocked'); });
+    await waitFor(() => {
+      expect(first.result.current.state.status).toBe('blocked');
+    });
     first.unmount();
 
     const next = renderLocalData({ profileId: 'new-profile', sessionExpiredReason: undefined });
-    await waitFor(() => { expect(next.result.current.state.status).toBe('ready'); });
+    await waitFor(() => {
+      expect(next.result.current.state.status).toBe('ready');
+    });
     const newState = next.result.current.state;
     if (newState.status !== 'ready') throw new Error('Expected a ready partition.');
     expect(newState.partition.storeName).not.toBe(oldState.partition.storeName);
-    const registry = Object.keys(localStorage).find((key) => key.endsWith(':local-data-registry:v1'));
+    const registry = Object.keys(localStorage).find((key) =>
+      key.endsWith(':local-data-registry:v1'),
+    );
     expect(localStorage.getItem(registry ?? '')).toContain('old-profile');
     expect(localStorage.getItem(registry ?? '')).toContain('new-profile');
   });
 
   it('erases the account registry and cached data', async () => {
     const queryClient = new QueryClient();
-    const { result } = renderLocalData({ profileId: 'account-erase', sessionExpiredReason: undefined }, queryClient);
-    await waitFor(() => { expect(result.current.state.status).toBe('ready'); });
+    const { result } = renderLocalData(
+      { profileId: 'account-erase', sessionExpiredReason: undefined },
+      queryClient,
+    );
+    await waitFor(() => {
+      expect(result.current.state.status).toBe('ready');
+    });
     queryClient.setQueryData(['private'], 'private content');
     await act(() => result.current.erase('account-erase'));
     expect(result.current.state.status).toBe('signed-out');
     expect(queryClient.getQueryData(['private'])).toBeUndefined();
-    const registry = Object.keys(localStorage).find((key) => key.endsWith(':local-data-registry:v1'));
+    const registry = Object.keys(localStorage).find((key) =>
+      key.endsWith(':local-data-registry:v1'),
+    );
     expect(registry).toBeDefined();
     expect(localStorage.getItem(registry ?? '')).not.toContain('account-erase');
   });
@@ -202,7 +251,9 @@ describe('useAuthenticatedLocalData', () => {
       expect(result.current.state.status).toBe('ready');
     });
 
-    await act(() => result.current.blockIdentityMismatch('account-a', new PersistenceIdentityMismatchError()));
+    await act(() =>
+      result.current.blockIdentityMismatch('account-a', new PersistenceIdentityMismatchError()),
+    );
 
     expect(result.current.state).toMatchObject({
       status: 'blocked',
@@ -238,10 +289,14 @@ describe('useAuthenticatedLocalData', () => {
   });
 });
 
-
 it('retains a different account partition if the subject changes during erasure', async () => {
   const { result } = renderLocalData({ profileId: 'account-b', sessionExpiredReason: undefined });
-  await waitFor(() => { expect(result.current.state.status).toBe('ready'); });
+  await waitFor(() => {
+    expect(result.current.state.status).toBe('ready');
+  });
   await expect(result.current.erase('account-a')).rejects.toThrow(PersistenceIdentityMismatchError);
-  expect(result.current.state).toMatchObject({ status: 'ready', partition: { subject: 'account-b' } });
+  expect(result.current.state).toMatchObject({
+    status: 'ready',
+    partition: { subject: 'account-b' },
+  });
 });

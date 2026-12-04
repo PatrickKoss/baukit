@@ -55,24 +55,34 @@ describe('parseRuntimeConfig', () => {
   const localIssuer = 'https://id.lab.example.test/realms/lab';
 
   it.each(['local', 'testing'])('accepts a local issuer in the %s environment', (environment) => {
-    expect(parseRuntimeConfig({ apiUrl: VALID.apiUrl, environment, localOidcIssuer: localIssuer })).toMatchObject({
+    expect(
+      parseRuntimeConfig({ apiUrl: VALID.apiUrl, environment, localOidcIssuer: localIssuer }),
+    ).toMatchObject({
       localOidcIssuer: localIssuer,
     });
   });
 
-  it.each(['production', 'staging', 'Testing', '', undefined])('refuses a local issuer in environment %j', (environment) => {
-    expect(() => parseRuntimeConfig({ ...VALID, environment, localOidcIssuer: localIssuer })).toThrow(
-      'localOidcIssuer needs a local or testing environment',
-    );
-  });
+  it.each(['production', 'staging', 'Testing', '', undefined])(
+    'refuses a local issuer in environment %j',
+    (environment) => {
+      expect(() =>
+        parseRuntimeConfig({ ...VALID, environment, localOidcIssuer: localIssuer }),
+      ).toThrow('localOidcIssuer needs a local or testing environment');
+    },
+  );
 {% endif %}});
 
 describe('loadRuntimeConfig', () => {
   it('fetches the config without caches or credentials', async () => {
     const fetch = vi.fn(() => Promise.resolve(jsonResponse(JSON.stringify(VALID))));
 
-    await expect(loadRuntimeConfig(fetch)).resolves.toMatchObject({ apiUrl: 'https://api.example.test' });
-    expect(fetch).toHaveBeenCalledWith('/runtime-config.json', { cache: 'no-store', credentials: 'omit' });
+    await expect(loadRuntimeConfig(fetch)).resolves.toMatchObject({
+      apiUrl: 'https://api.example.test',
+    });
+    expect(fetch).toHaveBeenCalledWith('/runtime-config.json', {
+      cache: 'no-store',
+      credentials: 'omit',
+    });
   });
 
   it('fails on a missing config', async () => {
@@ -82,9 +92,9 @@ describe('loadRuntimeConfig', () => {
   });
 
   it('fails on a body that is not JSON', async () => {
-    await expect(loadRuntimeConfig(() => Promise.resolve(jsonResponse('<!doctype html>')))).rejects.toThrow(
-      '/runtime-config.json is not JSON',
-    );
+    await expect(
+      loadRuntimeConfig(() => Promise.resolve(jsonResponse('<!doctype html>'))),
+    ).rejects.toThrow('/runtime-config.json is not JSON');
   });
 });
 

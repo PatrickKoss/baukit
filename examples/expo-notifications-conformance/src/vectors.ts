@@ -1,15 +1,15 @@
 import {
   zonedTimeVectorChecks,
   type ZonedTimeVectorFixture,
-} from "@baukit/localization-core/vectors";
+} from '@baukit/localization-core/vectors';
 import {
   notificationPlanVectorChecks,
   type NotificationPlanVectorFixture,
-} from "@baukit/notifications-core/vectors";
+} from '@baukit/notifications-core/vectors';
 
-import planVectors from "../../../fixtures/notifications/plan-vectors-v1.json";
-import zonedVectors from "../../../fixtures/zoned-time/vectors-v1.json";
-import { mismatch, type Mismatch } from "./check";
+import planVectors from '../../../fixtures/notifications/plan-vectors-v1.json';
+import zonedVectors from '../../../fixtures/zoned-time/vectors-v1.json';
+import { mismatch, type Mismatch } from './check';
 
 interface VectorCheck {
   readonly label: string;
@@ -33,9 +33,7 @@ export function runVectors(): VectorResults {
   return {
     zonedTime: runChecks(zoned),
     notificationPlan: runChecks(
-      notificationPlanVectorChecks(
-        planVectors as NotificationPlanVectorFixture,
-      ),
+      notificationPlanVectorChecks(planVectors as NotificationPlanVectorFixture),
     ),
   };
 }
@@ -54,27 +52,17 @@ function evaluate(check: VectorCheck): unknown {
     return check.actual();
   } catch (cause) {
     return {
-      thrown:
-        cause instanceof Error
-          ? `${cause.name}: ${cause.message}`
-          : String(cause),
+      thrown: cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause),
     };
   }
 }
 
 // Expected instants come from Date.parse in this runtime; a parser that returned NaN on both
 // sides would otherwise compare equal.
-function assertParsedInstants(
-  checks: ReturnType<typeof zonedTimeVectorChecks>,
-): void {
+function assertParsedInstants(checks: ReturnType<typeof zonedTimeVectorChecks>): void {
   for (const check of checks) {
-    if (
-      check.expected.ok &&
-      !Number.isFinite(check.expected.epochMilliseconds)
-    ) {
-      throw new Error(
-        `${check.label}: Date.parse did not read the expected instant`,
-      );
+    if (check.expected.ok && !Number.isFinite(check.expected.epochMilliseconds)) {
+      throw new Error(`${check.label}: Date.parse did not read the expected instant`);
     }
   }
 }

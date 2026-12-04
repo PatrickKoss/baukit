@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
-import { apiAvailability, type ApiAvailability, type ApiAvailabilityStore } from './api-availability';
+import {
+  apiAvailability,
+  type ApiAvailability,
+  type ApiAvailabilityStore,
+} from './api-availability';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
 
@@ -15,7 +19,9 @@ export function statusCopy(locale: string = currentLocale()): StatusCopy {
 }
 
 export function unavailableMessage(retryAt: number, locale: string = currentLocale()): string {
-  const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
+  const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(
+    retryAt,
+  );
   return statusCopy(locale).unavailable.replace('{time}', time);
 }
 

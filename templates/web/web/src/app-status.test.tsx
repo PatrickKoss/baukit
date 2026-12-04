@@ -54,7 +54,9 @@ describe('api unavailable banner', () => {
   });
 
   it('formats the retry time for German', () => {
-    const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(RETRY_AT);
+    const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(
+      RETRY_AT,
+    );
     expect(unavailableMessage(RETRY_AT, 'de-DE')).toBe(
       `Der Dienst ist nicht erreichbar. Neuer Versuch um ${time}.`,
     );
@@ -95,7 +97,9 @@ describe('runtime config failure', () => {
 
 describe('status catalog', () => {
   it('has the same keys in German as in English', () => {
-    expect(Object.keys(germanCatalog.status).sort()).toEqual(Object.keys(englishCatalog.status).sort());
+    expect(Object.keys(germanCatalog.status).sort()).toEqual(
+      Object.keys(englishCatalog.status).sort(),
+    );
   });
 });
 

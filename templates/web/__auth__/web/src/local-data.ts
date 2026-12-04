@@ -108,15 +108,18 @@ export function useAuthenticatedLocalData(
     setState(lifecycle.state);
   }, [lifecycle]);
 
-  const erase = useCallback(async (profileId: string): Promise<void> => {
-    if (lifecycle.current()?.subject !== profileId) {
-      throw new PersistenceIdentityMismatchError();
-    }
-    if (!(await lifecycle.eraseActivePartition())) {
-      throw new Error('No active local account partition to erase.');
-    }
-    setState(lifecycle.state);
-  }, [lifecycle]);
+  const erase = useCallback(
+    async (profileId: string): Promise<void> => {
+      if (lifecycle.current()?.subject !== profileId) {
+        throw new PersistenceIdentityMismatchError();
+      }
+      if (!(await lifecycle.eraseActivePartition())) {
+        throw new Error('No active local account partition to erase.');
+      }
+      setState(lifecycle.state);
+    },
+    [lifecycle],
+  );
 
   const blockIdentityMismatch = useCallback(
     async (subject: string, error: PersistenceIdentityMismatchError): Promise<void> => {

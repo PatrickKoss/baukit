@@ -164,9 +164,7 @@ const OWNER_ITEMS = [
 
 const OTHER_ITEMS = [{ id: '9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a', name: 'Other item' }];
 
-const ITEM_API_STUBS: readonly QaApiStub[] = [
-  { url: '**/items', status: 200, body: OWNER_ITEMS },
-];
+const ITEM_API_STUBS: readonly QaApiStub[] = [{ url: '**/items', status: 200, body: OWNER_ITEMS }];
 
 export const qaConfig: QaConfig = {
   routes: [
@@ -179,8 +177,7 @@ export const qaConfig: QaConfig = {
       screenSelector: '.shell',
       apiStubs: ITEM_API_STUBS,
 {% if context.auth_enabled %}      authenticated: true,
-{% endif %}
-    },
+{% endif %}    },
 {% if context.auth_enabled %}    {
       name: 'delete-profile',
       path: '/?page=delete-profile',
@@ -202,8 +199,7 @@ export const qaConfig: QaConfig = {
       dismiss: 'Cancel',
       apiStubs: ITEM_API_STUBS,
 {% if context.auth_enabled %}      authenticated: true,
-{% endif %}
-    },
+{% endif %}    },
   ],
   submits: [
     {
@@ -219,8 +215,7 @@ export const qaConfig: QaConfig = {
       result: 'Saved once.',
       apiStubs: ITEM_API_STUBS,
 {% if context.auth_enabled %}      authenticated: true,
-{% endif %}
-    },
+{% endif %}    },
   ],
   routeStates: [
     {
@@ -231,8 +226,7 @@ export const qaConfig: QaConfig = {
       recoveryRole: 'button',
       apiStubs: ITEM_API_STUBS,
 {% if context.auth_enabled %}      authenticated: true,
-{% endif %}
-    },
+{% endif %}    },
     {
       name: 'missing-detail',
       path: '/?item=00000000-0000-4000-8000-000000000000',
@@ -241,8 +235,7 @@ export const qaConfig: QaConfig = {
       recoveryRole: 'link',
       apiStubs: ITEM_API_STUBS,
 {% if context.auth_enabled %}      authenticated: true,
-{% endif %}
-    },
+{% endif %}    },
   ],
   protectedRoutes: [
     {
@@ -251,36 +244,36 @@ export const qaConfig: QaConfig = {
       api: '**/items',
 {% if context.auth_enabled %}      expiredMessage: 'Sign in to open your local data partition.',
 {% else %}      expiredMessage: 'HTTP 401',
-{% endif %}
-      privateText: 'Owner item',
+{% endif %}      privateText: 'Owner item',
 {% if context.auth_enabled %}      authenticated: true,
-{% endif %}
-    },
+{% endif %}    },
   ],
   accounts: [
     {
       name: 'owner',
-      apiStubs: [
+{% if context.auth_enabled %}      apiStubs: [
         { url: '**/items', status: 200, body: OWNER_ITEMS },
-{% if context.auth_enabled %}        {
+        {
           url: '**/me',
           status: 200,
           body: { id: '00000000-0000-4000-8000-000000000001', subject: 'qa-owner' },
         },
-{% endif %}      ],
-      privateText: 'Owner item',
+      ],
+{% else %}      apiStubs: [{ url: '**/items', status: 200, body: OWNER_ITEMS }],
+{% endif %}      privateText: 'Owner item',
     },
     {
       name: 'other',
-      apiStubs: [
+{% if context.auth_enabled %}      apiStubs: [
         { url: '**/items', status: 200, body: OTHER_ITEMS },
-{% if context.auth_enabled %}        {
+        {
           url: '**/me',
           status: 200,
           body: { id: '00000000-0000-4000-8000-000000000002', subject: 'qa-other' },
         },
-{% endif %}      ],
-      privateText: 'Other item',
+      ],
+{% else %}      apiStubs: [{ url: '**/items', status: 200, body: OTHER_ITEMS }],
+{% endif %}      privateText: 'Other item',
     },
   ],
   screenSelector: '.shell',
@@ -292,15 +285,15 @@ export const qaConfig: QaConfig = {
     interactiveTargetSelector: 'a, button, input',
     minimumTargetSize: 44,
   },
-  apiStubs: [
+{% if context.auth_enabled %}  apiStubs: [
     ...ITEM_API_STUBS,
-{% if context.auth_enabled %}    {
+    {
       url: '**/me',
       status: 200,
       body: { id: '00000000-0000-4000-8000-000000000001', subject: 'qa-owner' },
     },
-{% endif %}  ],
-{% if context.auth_enabled %}  authentication: {
+  ],
+  authentication: {
     localStorage: [
       {
         key: `${PRODUCT_NAME}:{{ "oidc" if context.auth_oidc else "local-oidc" }}:account`,
@@ -319,4 +312,5 @@ export const qaConfig: QaConfig = {
       },
     ],
   },
+{% else %}  apiStubs: [...ITEM_API_STUBS],
 {% endif %}};

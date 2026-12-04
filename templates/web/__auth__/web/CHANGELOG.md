@@ -231,6 +231,7 @@
 - Wait for automatic polling before asserting calls in profile deletion tests.
 
 ## [0.7.0] - tag v0.7.0
+
 Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.7.0

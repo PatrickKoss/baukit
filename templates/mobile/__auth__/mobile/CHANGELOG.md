@@ -252,6 +252,7 @@
 - Wait for polling and accessibility effects in profile deletion tests.
 
 ## [0.7.0] - tag v0.7.0
+
 Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.7.0

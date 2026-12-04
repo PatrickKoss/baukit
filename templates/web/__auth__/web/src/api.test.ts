@@ -89,9 +89,17 @@ describe('currentUser', () => {
   });
 
   it('expires the session without navigating away from partition cleanup', async () => {
-    const mock = new MockFetch().enqueueJson({
-      error: { code: 'profile_erased', message: 'The profile has been erased', requestId: 'erased', details: {} },
-    }, { status: 401 });
+    const mock = new MockFetch().enqueueJson(
+      {
+        error: {
+          code: 'profile_erased',
+          message: 'The profile has been erased',
+          requestId: 'erased',
+          details: {},
+        },
+      },
+      { status: 401 },
+    );
     const replace = vi.fn();
     vi.stubGlobal('window', { location: { replace } });
     vi.stubGlobal('fetch', mock.fetch);

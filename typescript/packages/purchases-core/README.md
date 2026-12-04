@@ -43,11 +43,11 @@ const outcome = await flow.purchase(current!.packages[0]!);
 
 Generated mobile apps read three variables in `app.config.ts` and pass them as `extra.revenueCat`:
 
-| Variable | Use |
-|---|---|
-| `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY` | RevenueCat public SDK key for the App Store app |
-| `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` | RevenueCat public SDK key for the Play Store app |
-| `EXPO_PUBLIC_REVENUECAT_OFFERING_ID` | Optional offering to show. Blank uses RevenueCat's current offering. |
+| Variable                                 | Use                                                                  |
+| ---------------------------------------- | -------------------------------------------------------------------- |
+| `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY`     | RevenueCat public SDK key for the App Store app                      |
+| `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` | RevenueCat public SDK key for the Play Store app                     |
+| `EXPO_PUBLIC_REVENUECAT_OFFERING_ID`     | Optional offering to show. Blank uses RevenueCat's current offering. |
 
 `src/purchases-config.ts` picks the key for `Platform.OS`. A blank key gives the no-op port. Offering and product IDs live in RevenueCat and in the hub catalog (`providerPriceIds.<env>.revenuecat`), never in app code. These are public SDK keys. Keep RevenueCat secret keys and webhook secrets out of the app. `react-native-purchases` 10.14.0 needs no config plugin. Store purchases need a development or release build, not Expo Go.
 
@@ -74,13 +74,13 @@ A failed refresh keeps the last verified entitlement, as the backend keeps its c
 
 `paywallFor(entitlement, {productId, feature})` picks the paywall from the `billing` claim:
 
-| Billing | Paywall |
-| --- | --- |
-| none or `promo` | `purchase` with the Plans link |
-| `web` | `manage` with the Plans link, or the claim's `manageUrl` without a plans URL |
+| Billing                   | Paywall                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------- |
+| none or `promo`           | `purchase` with the Plans link                                                           |
+| `web`                     | `manage` with the Plans link, or the claim's `manageUrl` without a plans URL             |
 | `app_store`, `play_store` | `manage` with `soldBy`. Open the store's subscription settings, never a second purchase. |
-| `family`, `organization` | `covered`, no purchase |
-| standalone mode | `none` |
+| `family`, `organization`  | `covered`, no purchase                                                                   |
+| standalone mode           | `none`                                                                                   |
 
 An organization's plan ignores `billing`. It answers `covered` with channel `organization` when it has the feature, and `organization_managed` with `organizationId` and `organizationName` when it lacks it. Show that the organization's admins manage the plan. Never offer a purchase.
 

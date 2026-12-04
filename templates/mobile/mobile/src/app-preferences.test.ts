@@ -18,9 +18,7 @@ describe('app preferences', () => {
       analytics_consent: 'denied',
     });
     const visible: AppPreferences[] = [];
-    const runtime = new AppPreferenceRuntime(records, (values) =>
-      visible.push(values),
-    );
+    const runtime = new AppPreferenceRuntime(records, (values) => visible.push(values));
 
     await expect(runtime.switchIdentity('subject-a')).resolves.toEqual({
       language: 'de',
@@ -58,9 +56,7 @@ describe('app preferences', () => {
       analytics_consent: 'denied',
     });
     const visible: AppPreferences[] = [];
-    const runtime = new AppPreferenceRuntime(records, (values) =>
-      visible.push(values),
-    );
+    const runtime = new AppPreferenceRuntime(records, (values) => visible.push(values));
     await runtime.switchIdentity('subject-a');
 
     const switched = runtime.switchIdentity('subject-b');
@@ -78,14 +74,11 @@ describe('app preferences', () => {
 
   it('publishes an optimistic theme and rolls it back when persistence fails', async () => {
     let writesFail = false;
-    const records = new InMemoryRecordStore<AppPreferenceRecord>(
-      undefined,
-      () => {
-        if (writesFail) {
-          throw new Error('theme persistence failed');
-        }
-      },
-    );
+    const records = new InMemoryRecordStore<AppPreferenceRecord>(undefined, () => {
+      if (writesFail) {
+        throw new Error('theme persistence failed');
+      }
+    });
     await records.put({
       id: 'subject-a',
       language: 'system',
@@ -93,9 +86,7 @@ describe('app preferences', () => {
       analytics_consent: 'unknown',
     });
     const visible: AppPreferences[] = [];
-    const runtime = new AppPreferenceRuntime(records, (values) =>
-      visible.push(values),
-    );
+    const runtime = new AppPreferenceRuntime(records, (values) => visible.push(values));
     await runtime.switchIdentity('subject-a');
     writesFail = true;
 

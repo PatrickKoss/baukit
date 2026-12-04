@@ -1,20 +1,16 @@
 (() => {
-  const STATE_PATTERN =
-    /^ap1\.([dls])(?:\.([\dA-Fa-f]{6})\.([\dA-Fa-f]{6}))?\.[\da-f]{64,}$/u;
-  const MODE_NAMES = { d: "dark", l: "light", s: "system" };
-  const DARK_MODE_CLASS = "pf-v5-theme-dark";
-  const DARK_TEXT = "#0F172A";
-  const LIGHT_TEXT = "#FFFFFF";
+  const STATE_PATTERN = /^ap1\.([dls])(?:\.([\dA-Fa-f]{6})\.([\dA-Fa-f]{6}))?\.[\da-f]{64,}$/u;
+  const MODE_NAMES = { d: 'dark', l: 'light', s: 'system' };
+  const DARK_MODE_CLASS = 'pf-v5-theme-dark';
+  const DARK_TEXT = '#0F172A';
+  const LIGHT_TEXT = '#FFFFFF';
 
   function decodeClientData(value) {
     try {
-      const base64 = value.replaceAll("-", "+").replaceAll("_", "/");
-      const padded = base64.padEnd(
-        base64.length + ((4 - (base64.length % 4)) % 4),
-        "=",
-      );
+      const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
       const parsed = JSON.parse(globalThis.atob(padded));
-      return typeof parsed.st === "string" ? parsed.st : null;
+      return typeof parsed.st === 'string' ? parsed.st : null;
     } catch {
       return null;
     }
@@ -22,17 +18,15 @@
 
   function authorizationState() {
     const params = new URL(globalThis.location.href).searchParams;
-    const direct = params.get("state");
+    const direct = params.get('state');
     if (direct !== null) return direct;
-    const clientData = params.get("client_data");
+    const clientData = params.get('client_data');
     return clientData === null ? null : decodeClientData(clientData);
   }
 
   function channel(value) {
     const normalized = value / 255;
-    return normalized <= 0.04045
-      ? normalized / 12.92
-      : ((normalized + 0.055) / 1.055) ** 2.4;
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
   }
 
   function luminance(color) {
@@ -50,9 +44,9 @@
   }
 
   function applyColors(root, primary, secondary) {
-    root.style.setProperty("--baukit-auth-primary", primary);
-    root.style.setProperty("--baukit-auth-secondary", secondary);
-    root.style.setProperty("--baukit-auth-on-primary", readableText(primary));
+    root.style.setProperty('--baukit-auth-primary', primary);
+    root.style.setProperty('--baukit-auth-secondary', secondary);
+    root.style.setProperty('--baukit-auth-on-primary', readableText(primary));
   }
 
   // keycloak.v2 follows prefers-color-scheme through its own module script,
@@ -66,7 +60,7 @@
     apply();
     new MutationObserver(apply).observe(root, {
       attributes: true,
-      attributeFilter: ["class"],
+      attributeFilter: ['class'],
     });
   }
 
@@ -76,15 +70,11 @@
   const root = document.documentElement;
   const [, modeCode, primary, secondary] = match;
   if (primary && secondary) {
-    applyColors(
-      root,
-      `#${primary.toUpperCase()}`,
-      `#${secondary.toUpperCase()}`,
-    );
+    applyColors(root, `#${primary.toUpperCase()}`, `#${secondary.toUpperCase()}`);
   }
 
   const mode = MODE_NAMES[modeCode];
-  if (mode === "system") return;
+  if (mode === 'system') return;
   root.dataset.baukitTheme = mode;
-  pinDarkMode(root, mode === "dark");
+  pinDarkMode(root, mode === 'dark');
 })();

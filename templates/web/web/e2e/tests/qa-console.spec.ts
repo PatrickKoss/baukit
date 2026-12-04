@@ -54,7 +54,9 @@ for (const route of qaConfig.routes) {
     await expect.poll(() => unexpected).toEqual([]);
   });
 
-  test(`${route.name} reports no Content Security Policy violations`, async ({ page }, testInfo) => {
+  test(`${route.name} reports no Content Security Policy violations`, async ({
+    page,
+  }, testInfo) => {
     const violations = await collectContentSecurityPolicyViolations(page);
     await stubApi(page, qaConfig.apiStubs);
     await stubApi(page, route.apiStubs ?? []);

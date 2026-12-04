@@ -112,7 +112,10 @@ export async function emittedScripts(outDir: string): Promise<EmittedScript[]> {
 }
 
 /** Matches what the build emitted against the committed inventory. */
-export function compareInventory(scripts: readonly EmittedScript[], inventory: Inventory): InventoryResult {
+export function compareInventory(
+  scripts: readonly EmittedScript[],
+  inventory: Inventory,
+): InventoryResult {
   const listed = new Map(Object.entries(inventory));
   const names = new Set(scripts.map((script) => script.name));
   return {
@@ -130,7 +133,10 @@ export function compareInventory(scripts: readonly EmittedScript[], inventory: I
 }
 
 /** The inventory of a build. Known scripts keep their purpose; new ones get an empty one to fill in. */
-export function generateInventory(scripts: readonly EmittedScript[], inventory: Inventory): Inventory {
+export function generateInventory(
+  scripts: readonly EmittedScript[],
+  inventory: Inventory,
+): Inventory {
   const purposes = new Map(Object.entries(inventory).map(([name, entry]) => [name, entry.purpose]));
   return Object.fromEntries(
     scripts.map(({ name, integrity }) => [name, { purpose: purposes.get(name) ?? '', integrity }]),
@@ -148,8 +154,14 @@ export async function writeBuiltInventory(
   inventory: Inventory,
 ): Promise<void> {
   const purposes = new Map(Object.entries(inventory));
-  const body = scripts.map((script) => ({ ...script, purpose: purposes.get(script.name)?.purpose ?? '' }));
-  await writeFile(join(outDir, BUILT_INVENTORY_FILE), `${JSON.stringify({ scripts: body }, null, 2)}\n`);
+  const body = scripts.map((script) => ({
+    ...script,
+    purpose: purposes.get(script.name)?.purpose ?? '',
+  }));
+  await writeFile(
+    join(outDir, BUILT_INVENTORY_FILE),
+    `${JSON.stringify({ scripts: body }, null, 2)}\n`,
+  );
 }
 
 /** The `integrity` entries of a page's import map, the only inline script that is a JSON object. */
@@ -158,8 +170,11 @@ function importMapReferences(html: string): { url: string; integrity: string }[]
     .filter((script) => script.trimStart().startsWith('{"integrity"'))
     .flatMap((script) => {
       const parsed: unknown = JSON.parse(script);
-      const integrity = isRecord(parsed) && isRecord(parsed['integrity']) ? parsed['integrity'] : {};
-      return Object.entries(integrity).flatMap(([url, value]) => (isString(value) ? [{ url, integrity: value }] : []));
+      const integrity =
+        isRecord(parsed) && isRecord(parsed['integrity']) ? parsed['integrity'] : {};
+      return Object.entries(integrity).flatMap(([url, value]) =>
+        isString(value) ? [{ url, integrity: value }] : [],
+      );
     });
 }
 
@@ -189,5 +204,7 @@ async function integrityProblem(
     return [];
   }
   const actual = scriptIntegrity(await readFile(join(outDir, url.split(/[?#]/u)[0] ?? url)));
-  return actual === integrity ? [] : [`${page}: ${url} integrity ${integrity} does not match the file (${actual})`];
+  return actual === integrity
+    ? []
+    : [`${page}: ${url} integrity ${integrity} does not match the file (${actual})`];
 }

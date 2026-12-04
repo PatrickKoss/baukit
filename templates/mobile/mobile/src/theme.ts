@@ -8,11 +8,7 @@ import {
   useMemo,
   type ReactElement,
 } from 'react';
-import {
-  DarkTheme,
-  DefaultTheme,
-  ThemeProvider as NavigationThemeProvider,
-} from 'expo-router';
+import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { Theme as NavigationTheme } from 'expo-router';
 import { Platform, StatusBar, useColorScheme } from 'react-native';
 import { parseTokens, type DesignTokens } from '@baukit/ui-tokens';
@@ -215,20 +211,14 @@ export function AppThemeProvider({
   const navigationTheme = useMemo(() => createNavigationTheme(theme), [theme]);
 
   useEffect(() => {
-    StatusBar.setBarStyle(
-      resolvedScheme === 'dark' ? 'light-content' : 'dark-content',
-      true,
-    );
+    StatusBar.setBarStyle(resolvedScheme === 'dark' ? 'light-content' : 'dark-content', true);
   }, [resolvedScheme]);
 
   useEffect(() => {
     applyWebFocusColor(theme.color.focus);
   }, [theme.color.focus]);
 
-  const setMode = useCallback(
-    (nextMode: ThemePreference) => persistMode(nextMode),
-    [persistMode],
-  );
+  const setMode = useCallback((nextMode: ThemePreference) => persistMode(nextMode), [persistMode]);
   const value = useMemo<ThemeContextValue>(
     () => ({ mode, navigationTheme, resolvedScheme, setMode, theme }),
     [mode, navigationTheme, resolvedScheme, setMode, theme],

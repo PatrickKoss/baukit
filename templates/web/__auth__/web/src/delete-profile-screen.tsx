@@ -53,7 +53,9 @@ function screenMessage(
 
 function isRetryable(state: State): boolean {
   if (state === 'preparation-failure') return true;
-  return typeof state !== 'string' && (state.status === 'server-failure' || state.status === 'ambiguous');
+  return (
+    typeof state !== 'string' && (state.status === 'server-failure' || state.status === 'ambiguous')
+  );
 }
 
 function pendingOperationId(state: State): string | null {
@@ -77,7 +79,9 @@ function useOperationStatus(poll: PollStatus | undefined, pendingId: string | nu
       } catch (cause) {
         if (!controller.signal.aborted) {
           setStatusError(
-            cause instanceof ApiError && cause.status === HTTP_UNAUTHORIZED ? 'expired' : 'unavailable',
+            cause instanceof ApiError && cause.status === HTTP_UNAUTHORIZED
+              ? 'expired'
+              : 'unavailable',
           );
         }
       } finally {

@@ -200,28 +200,40 @@ describe('authenticated local data', () => {
     expect(mockDeleteDatabase).not.toHaveBeenCalled();
   });
 
-  it.each([false, true, 'refresh_rejected'] as const)('deletes an erased profile after token clearing: %s', async (closed) => {
-    const { result, rerender } = await renderReady(`erased-profile-${String(closed)}`);
-    const state = result.current.state;
-    if (state.status !== 'ready') throw new Error('Expected a ready partition.');
-    if (closed !== false) {
-      await rerender({ profileId: undefined, sessionExpiredReason: closed === 'refresh_rejected' ? closed : undefined });
+  it.each([false, true, 'refresh_rejected'] as const)(
+    'deletes an erased profile after token clearing: %s',
+    async (closed) => {
+      const { result, rerender } = await renderReady(`erased-profile-${String(closed)}`);
+      const state = result.current.state;
+      if (state.status !== 'ready') throw new Error('Expected a ready partition.');
+      if (closed !== false) {
+        await rerender({
+          profileId: undefined,
+          sessionExpiredReason: closed === 'refresh_rejected' ? closed : undefined,
+        });
+        await waitFor(() => {
+          expect(result.current.state.status).toBe(
+            closed === 'refresh_rejected' ? 'blocked' : 'signed-out',
+          );
+        });
+      }
+
+      await rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
+
       await waitFor(() => {
-        expect(result.current.state.status).toBe(closed === 'refresh_rejected' ? 'blocked' : 'signed-out');
+        expect(result.current.state).toMatchObject({
+          status: 'blocked',
+          reason: 'profile-erased',
+          cleanup: 'complete',
+        });
       });
-    }
-
-    await rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
-
-    await waitFor(() => {
-      expect(result.current.state).toMatchObject({ status: 'blocked', reason: 'profile-erased', cleanup: 'complete' });
-    });
-    expect(mockStoreClose).toHaveBeenCalledTimes(1);
-    expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
-    expect(mockDeleteDatabase).toHaveBeenCalledWith(`${state.partition.storeName}.db`);
-    const registry = storedRegistry();
-    expect(registry).not.toContain(state.partition.subject);
-  });
+      expect(mockStoreClose).toHaveBeenCalledTimes(1);
+      expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
+      expect(mockDeleteDatabase).toHaveBeenCalledWith(`${state.partition.storeName}.db`);
+      const registry = storedRegistry();
+      expect(registry).not.toContain(state.partition.subject);
+    },
+  );
 
   it('preserves ownership and reports a failed expiry deletion', async () => {
     const { result, rerender } = await renderReady('profile-delete-failed');
@@ -231,7 +243,12 @@ describe('authenticated local data', () => {
     await rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
 
     await waitFor(() => {
-      expect(result.current.state).toEqual({ status: 'blocked', reason: 'profile-erased', cleanup: 'failed', error: failure });
+      expect(result.current.state).toEqual({
+        status: 'blocked',
+        reason: 'profile-erased',
+        cleanup: 'failed',
+        error: failure,
+      });
     });
     const registry = storedRegistry();
     expect(registry).toContain('profile-delete-failed');
@@ -240,31 +257,58 @@ describe('authenticated local data', () => {
   it('does not repeat erasure when profile confirmation clears after the expiry reason', async () => {
     const { result, rerender } = await renderReady('profile-repeated-expiry');
 
-    await rerender({ profileId: 'profile-repeated-expiry', sessionExpiredReason: 'profile_erased' });
+    await rerender({
+      profileId: 'profile-repeated-expiry',
+      sessionExpiredReason: 'profile_erased',
+    });
     await waitFor(() => {
       expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
-      expect(result.current.state).toMatchObject({ status: 'blocked', reason: 'profile-erased', cleanup: 'complete' });
+      expect(result.current.state).toMatchObject({
+        status: 'blocked',
+        reason: 'profile-erased',
+        cleanup: 'complete',
+      });
     });
     await rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
 
     expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
-    expect(result.current.state).toMatchObject({ status: 'blocked', reason: 'profile-erased', cleanup: 'complete' });
+    expect(result.current.state).toMatchObject({
+      status: 'blocked',
+      reason: 'profile-erased',
+      cleanup: 'complete',
+    });
   });
 
   it('does not reopen the erased profile during cleanup', async () => {
     const { result, rerender } = await renderReady('profile-concurrent-erasure');
     let finish: (() => void) | undefined;
-    mockDeleteDatabase.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    mockDeleteDatabase.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
     await rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
-    await waitFor(() => { expect(mockDeleteDatabase).toHaveBeenCalledTimes(1); });
-    expect(result.current.state).toMatchObject({ status: 'blocked', reason: 'profile-erased', cleanup: 'pending' });
+    await waitFor(() => {
+      expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
+    });
+    expect(result.current.state).toMatchObject({
+      status: 'blocked',
+      reason: 'profile-erased',
+      cleanup: 'pending',
+    });
     mockOpenDatabase.mockClear();
 
     await rerender({ profileId: 'profile-concurrent-erasure', sessionExpiredReason: undefined });
-    await act(() => { finish?.(); });
+    await act(() => {
+      finish?.();
+    });
 
     await waitFor(() => {
-      expect(result.current.state).toMatchObject({ status: 'blocked', reason: 'profile-erased', cleanup: 'complete' });
+      expect(result.current.state).toMatchObject({
+        status: 'blocked',
+        reason: 'profile-erased',
+        cleanup: 'complete',
+      });
     });
     expect(mockOpenDatabase).not.toHaveBeenCalled();
     expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
@@ -273,15 +317,26 @@ describe('authenticated local data', () => {
   it('does not block a fresh login when the previous profile cleanup finishes', async () => {
     const { result, rerender } = await renderReady('profile-slow-erasure');
     let finish: (() => void) | undefined;
-    mockDeleteDatabase.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    mockDeleteDatabase.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
     await rerender({ profileId: undefined, sessionExpiredReason: 'profile_erased' });
-    await waitFor(() => { expect(mockDeleteDatabase).toHaveBeenCalledTimes(1); });
+    await waitFor(() => {
+      expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
+    });
     await rerender({ profileId: 'fresh-profile', sessionExpiredReason: undefined });
 
-    await act(() => { finish?.(); });
+    await act(() => {
+      finish?.();
+    });
 
     await waitFor(() => {
-      expect(result.current.state).toMatchObject({ status: 'ready', partition: { subject: 'fresh-profile' } });
+      expect(result.current.state).toMatchObject({
+        status: 'ready',
+        partition: { subject: 'fresh-profile' },
+      });
     });
     expect(mockDeleteDatabase).toHaveBeenCalledTimes(1);
   });
@@ -291,7 +346,9 @@ describe('authenticated local data', () => {
     const oldState = first.result.current.state;
     if (oldState.status !== 'ready') throw new Error('Expected a ready partition.');
     await first.rerender({ profileId: undefined, sessionExpiredReason: 'refresh_rejected' });
-    await waitFor(() => { expect(first.result.current.state.status).toBe('blocked'); });
+    await waitFor(() => {
+      expect(first.result.current.state.status).toBe('blocked');
+    });
     await first.unmount();
 
     const next = await renderReady('new-profile');
@@ -320,7 +377,10 @@ describe('authenticated local data', () => {
     mockStoreInitialize.mockRejectedValueOnce(failure);
     mockStoreClose.mockRejectedValueOnce(new Error('already closed'));
 
-    const { result } = await renderLocalData({ profileId: 'subject-failed', sessionExpiredReason: undefined });
+    const { result } = await renderLocalData({
+      profileId: 'subject-failed',
+      sessionExpiredReason: undefined,
+    });
 
     await waitFor(() => {
       expect(result.current.state).toEqual({
@@ -354,10 +414,14 @@ describe('authenticated local data', () => {
   });
 });
 
-
 it('retains a different account database if the subject changes during erasure', async () => {
   const { result } = await renderReady('subject-new-account');
-  await expect(result.current.erase('subject-old-account')).rejects.toThrow(PersistenceIdentityMismatchError);
+  await expect(result.current.erase('subject-old-account')).rejects.toThrow(
+    PersistenceIdentityMismatchError,
+  );
   expect(mockDeleteDatabase).not.toHaveBeenCalled();
-  expect(result.current.state).toMatchObject({ status: 'ready', partition: { subject: 'subject-new-account' } });
+  expect(result.current.state).toMatchObject({
+    status: 'ready',
+    partition: { subject: 'subject-new-account' },
+  });
 });

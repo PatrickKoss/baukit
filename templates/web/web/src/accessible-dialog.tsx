@@ -38,12 +38,7 @@ export function AccessibleDialog({
   }
 
   return createPortal(
-    <div
-      className="dialog-backdrop"
-      onKeyDown={onKeyDown}
-      ref={backdropRef}
-      role="presentation"
-    >
+    <div className="dialog-backdrop" onKeyDown={onKeyDown} ref={backdropRef} role="presentation">
       <section
         className="dialog"
         ref={dialogRef}
@@ -162,11 +157,7 @@ export function AccessibleDialogExample(): ReactElement {
         This small example demonstrates modal focus, background inertness, linked validation, and a
         same-tick mutation guard.
       </p>
-      <button
-        className="action"
-        type="button"
-        onClick={form.show}
-      >
+      <button className="action" type="button" onClick={form.show}>
         Open dialog example
       </button>
       <AccessibleDialog

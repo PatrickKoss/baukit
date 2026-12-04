@@ -39,6 +39,21 @@ JavaScript file and exits with 1 when
 Files outside every package, such as `scripts/*.mjs` at the repository root, have no lint script. The
 audit lints them itself. It loads every package's config, so install the packages first.
 
+## `baukit-format`
+
+`baukit-format [--write] [PATH...]` compares tracked files with prettier's output for the config in
+`@baukit/eslint-config/prettier` and exits with 1 when one differs. `--write` rewrites them. It covers
+
+- every file type prettier formats in a package below the repository root,
+- TypeScript and JavaScript files outside the packages.
+
+It skips `pnpm-lock.yaml`, `privacy-manifest.json` and files with `@generated` in their first 5 lines,
+and ignores `.prettierignore` and other prettier configs. For editors, set this in `package.json`:
+
+```json
+{ "prettier": "@baukit/eslint-config/prettier" }
+```
+
 ## Exports
 
 | Export                                                      | What it is                                                               |

@@ -47,7 +47,12 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     }
     const timing = tokenTiming(token);
     if (current?.accessToken !== token) {
-      publish({ subject: timing.subject, accessToken: token, issuedAt, expiresAt: timing.expiresAt });
+      publish({
+        subject: timing.subject,
+        accessToken: token,
+        issuedAt,
+        expiresAt: timing.expiresAt,
+      });
     }
     return token;
   };

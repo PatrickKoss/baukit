@@ -7,7 +7,9 @@ import { refreshUrl, signedIn, signInNewUser } from '../stack/session';
 const IDP_HOLD_MS = 6_000;
 const COMMIT_SETTLE_MS = 2_000;
 
-test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({ page }) => {
+test('a refresh the API times out after the IdP rotated keeps the account signed in', async ({
+  page,
+}) => {
   const user = await signInNewUser(page);
 
   const refreshOutcomes: string[] = [];

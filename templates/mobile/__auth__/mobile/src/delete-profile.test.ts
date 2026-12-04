@@ -6,7 +6,9 @@ const mockRemoveKey = jest.fn((key: string) => {
   return Promise.resolve();
 });
 const mockReadToken = jest.fn(() => Promise.resolve('token-before-deletion'));
-const mockClearSession = jest.fn<Promise<void>, [{ readonly reason?: 'profile_erased' }?]>(() => Promise.resolve());
+const mockClearSession = jest.fn<Promise<void>, [{ readonly reason?: 'profile_erased' }?]>(() =>
+  Promise.resolve(),
+);
 const mockDeletePreference = jest.fn(() => Promise.resolve());
 const mockCloseDatabase = jest.fn(() => Promise.resolve());
 

@@ -49,7 +49,9 @@ describe('ApiUnavailableBanner', () => {
     await render(<ApiUnavailableBanner store={store} />);
 
     expect(
-      screen.getByText(`Der Dienst ist nicht erreichbar. Neuer Versuch um ${formatRetryTime(RETRY_AT, 'de')}.`),
+      screen.getByText(
+        `Der Dienst ist nicht erreichbar. Neuer Versuch um ${formatRetryTime(RETRY_AT, 'de')}.`,
+      ),
     ).toBeOnTheScreen();
     store.markAvailable();
   });

@@ -14,11 +14,17 @@ const IOS_COMPLETE_PROTECTION = 'NSFileProtectionComplete';
 const PLUGIN_PATH = /(?:^|\/)with-data-protection(?:\.cjs)?$/u;
 const XML_HEADER = '<?xml version="1.0" encoding="utf-8"?>';
 const CREDENTIAL_DOMAINS = ['root', 'file', 'database', 'sharedpref'];
-const BACKUP_DOMAINS = [...CREDENTIAL_DOMAINS, 'external', ...CREDENTIAL_DOMAINS.map((name) => `device_${name}`)];
+const BACKUP_DOMAINS = [
+  ...CREDENTIAL_DOMAINS,
+  'external',
+  ...CREDENTIAL_DOMAINS.map((name) => `device_${name}`),
+];
 const DEBUG_VARIANTS = ['debug', 'debugOptimized'];
 
 function excludeAll(indent) {
-  return BACKUP_DOMAINS.map((domain) => `${indent}<exclude domain="${domain}" path="." />`).join('\n');
+  return BACKUP_DOMAINS.map((domain) => `${indent}<exclude domain="${domain}" path="." />`).join(
+    '\n',
+  );
 }
 
 /** Release trust: system CAs only. Cleartext stays off unless a QA build talks to local services. */
@@ -102,7 +108,9 @@ function completeFileProtectionChosen(plugins = []) {
 
 function androidResourceFiles({ cleartextTraffic }) {
   return {
-    [`app/src/main/res/xml/${NETWORK_SECURITY_CONFIG}.xml`]: releaseNetworkSecurityConfig({ cleartextTraffic }),
+    [`app/src/main/res/xml/${NETWORK_SECURITY_CONFIG}.xml`]: releaseNetworkSecurityConfig({
+      cleartextTraffic,
+    }),
     ...Object.fromEntries(
       DEBUG_VARIANTS.map((variant) => [
         `app/src/${variant}/res/xml/${NETWORK_SECURITY_CONFIG}.xml`,
@@ -127,10 +135,16 @@ function androidProblems({ manifestXml, releaseNetworkConfig, cleartextTraffic }
     problems.push('android:fullBackupContent must exclude app data from backups');
   }
   if (attribute(manifestXml, 'android:dataExtractionRules') !== `@xml/${DATA_EXTRACTION_RULES}`) {
-    problems.push('android:dataExtractionRules must exclude app data from cloud backup and device transfer');
+    problems.push(
+      'android:dataExtractionRules must exclude app data from cloud backup and device transfer',
+    );
   }
-  if (attribute(manifestXml, 'android:networkSecurityConfig') !== `@xml/${NETWORK_SECURITY_CONFIG}`) {
-    problems.push('android:networkSecurityConfig must point at the release network security config');
+  if (
+    attribute(manifestXml, 'android:networkSecurityConfig') !== `@xml/${NETWORK_SECURITY_CONFIG}`
+  ) {
+    problems.push(
+      'android:networkSecurityConfig must point at the release network security config',
+    );
   }
   if (releaseNetworkConfig.includes('src="user"')) {
     problems.push('the release network security config must not trust user-installed CAs');
@@ -138,7 +152,10 @@ function androidProblems({ manifestXml, releaseNetworkConfig, cleartextTraffic }
   if (!releaseNetworkConfig.includes('src="system"')) {
     problems.push('the release network security config must trust system CAs');
   }
-  if (!cleartextTraffic && attribute(releaseNetworkConfig, 'cleartextTrafficPermitted') !== 'false') {
+  if (
+    !cleartextTraffic &&
+    attribute(releaseNetworkConfig, 'cleartextTrafficPermitted') !== 'false'
+  ) {
     problems.push('the release network security config must refuse cleartext traffic');
   }
   return problems;
@@ -152,7 +169,9 @@ function iosProblems({ entitlementsXml, iosCompleteFileProtection }) {
     `<key>${IOS_DATA_PROTECTION.replaceAll('.', '\\.')}</key>\\s*<string>${IOS_COMPLETE_PROTECTION}</string>`,
     'u',
   );
-  return protection.test(entitlementsXml) ? [] : [`${IOS_DATA_PROTECTION} must be ${IOS_COMPLETE_PROTECTION}`];
+  return protection.test(entitlementsXml)
+    ? []
+    : [`${IOS_DATA_PROTECTION} must be ${IOS_COMPLETE_PROTECTION}`];
 }
 
 /**
@@ -166,7 +185,10 @@ function dataProtectionProblems({ android, ios, cleartextTraffic = false }) {
   ];
 }
 
-function withDataProtection(config, { cleartextTraffic = false, iosCompleteFileProtection = false } = {}) {
+function withDataProtection(
+  config,
+  { cleartextTraffic = false, iosCompleteFileProtection = false } = {},
+) {
   const withManifest = withAndroidManifest(config, (mod) => {
     applyAndroidManifest(mod.modResults);
     return mod;
@@ -175,7 +197,9 @@ function withDataProtection(config, { cleartextTraffic = false, iosCompleteFileP
     'android',
     async (mod) => {
       const androidRoot = mod.modRequest.platformProjectRoot;
-      for (const [relative, contents] of Object.entries(androidResourceFiles({ cleartextTraffic }))) {
+      for (const [relative, contents] of Object.entries(
+        androidResourceFiles({ cleartextTraffic }),
+      )) {
         const target = path.join(androidRoot, relative);
         await fs.promises.mkdir(path.dirname(target), { recursive: true });
         await fs.promises.writeFile(target, contents);

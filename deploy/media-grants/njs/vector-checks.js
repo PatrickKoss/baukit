@@ -20,38 +20,33 @@ function mismatch(section, name, expected, actual) {
 function loadKeys(corpus, grants) {
   const keys = {};
   corpus.keys.forEach((fixture) => {
-    keys[fixture.name] = grants.loadMediaGrantKey(
-      fixture.keyId,
-      fixture.secretBase64url,
-    );
+    keys[fixture.name] = grants.loadMediaGrantKey(fixture.keyId, fixture.secretBase64url);
   });
   return keys;
 }
 
 function ringFor(keys, grants, current, previous) {
-  return grants.loadMediaGrantKeyRing(
-    keys[current],
-    previous === null ? null : keys[previous],
-  );
+  return grants.loadMediaGrantKeyRing(keys[current], previous === null ? null : keys[previous]);
 }
 
 function checkProtocol(corpus, grants) {
   const expected = describe(corpus.protocol);
   const actual = describe(grants.protocol);
-  return expected === actual ? [] : [mismatch("protocol", "constants", corpus.protocol, grants.protocol)];
+  return expected === actual
+    ? []
+    : [mismatch('protocol', 'constants', corpus.protocol, grants.protocol)];
 }
 
 function checkKeyCases(corpus, grants) {
   const failures = [];
   corpus.keyCases.forEach((testCase) => {
     const result = outcome(() =>
-      grants.loadMediaGrantKey(testCase.keyId, testCase.secretBase64url)
+      grants.loadMediaGrantKey(testCase.keyId, testCase.secretBase64url),
     );
-    const actual = result.error === undefined
-      ? { keyId: result.value.keyId }
-      : { error: result.error };
+    const actual =
+      result.error === undefined ? { keyId: result.value.keyId } : { error: result.error };
     if (describe(actual) !== describe(testCase.expected)) {
-      failures.push(mismatch("keyCases", testCase.name, testCase.expected, actual));
+      failures.push(mismatch('keyCases', testCase.name, testCase.expected, actual));
     }
   });
   return failures;
@@ -60,19 +55,18 @@ function checkKeyCases(corpus, grants) {
 function checkRingCases(corpus, grants, keys) {
   const failures = [];
   corpus.ringCases.forEach((testCase) => {
-    const result = outcome(() =>
-      ringFor(keys, grants, testCase.current, testCase.previous)
-    );
+    const result = outcome(() => ringFor(keys, grants, testCase.current, testCase.previous));
     const ring = result.value;
-    const actual = result.error === undefined
-      ? {
-        keyIds: [ring.current.keyId].concat(
-          ring.previous === null ? [] : [ring.previous.keyId],
-        ),
-      }
-      : { error: result.error };
+    const actual =
+      result.error === undefined
+        ? {
+            keyIds: [ring.current.keyId].concat(
+              ring.previous === null ? [] : [ring.previous.keyId],
+            ),
+          }
+        : { error: result.error };
     if (describe(actual) !== describe(testCase.expected)) {
-      failures.push(mismatch("ringCases", testCase.name, testCase.expected, actual));
+      failures.push(mismatch('ringCases', testCase.name, testCase.expected, actual));
     }
   });
   return failures;
@@ -82,28 +76,23 @@ function checkRingCases(corpus, grants, keys) {
 // signing refusals are checked against the Rust signer only.
 async function checkSignCases(corpus, grants, keys) {
   const failures = [];
-  const signed = corpus.signCases.filter((testCase) =>
-    testCase.expected.error === undefined
-  );
+  const signed = corpus.signCases.filter((testCase) => testCase.expected.error === undefined);
   for (let index = 0; index < signed.length; index++) {
     const testCase = signed[index];
     const key = keys[testCase.key];
     const input = grants.signingInput(testCase.path, testCase.expires, key.keyId);
     if (input !== testCase.expected.signingInput) {
-      failures.push(mismatch("signCases", testCase.name, testCase.expected.signingInput, input));
+      failures.push(mismatch('signCases', testCase.name, testCase.expected.signingInput, input));
     }
-    const result = await grants.verifyMediaGrant(
-      grants.loadMediaGrantKeyRing(key, null),
-      {
-        method: "GET",
-        path: testCase.path,
-        query: testCase.expected.query,
-        now: testCase.now,
-      },
-    );
+    const result = await grants.verifyMediaGrant(grants.loadMediaGrantKeyRing(key, null), {
+      method: 'GET',
+      path: testCase.path,
+      query: testCase.expected.query,
+      now: testCase.now,
+    });
     const expected = { ok: true, keyId: key.keyId, expires: testCase.expires };
     if (describe(result) !== describe(expected)) {
-      failures.push(mismatch("signCases", testCase.name, expected, result));
+      failures.push(mismatch('signCases', testCase.name, expected, result));
     }
   }
   return failures;
@@ -126,7 +115,7 @@ async function checkVerifyCases(corpus, grants, keys) {
       ? { keyId: result.keyId, expires: result.expires }
       : { error: result.error };
     if (describe(actual) !== describe(testCase.expected)) {
-      failures.push(mismatch("verifyCases", testCase.name, testCase.expected, actual));
+      failures.push(mismatch('verifyCases', testCase.name, testCase.expected, actual));
     }
   }
   return failures;
@@ -137,8 +126,11 @@ async function checkVectors(corpus, grants) {
   const signFailures = await checkSignCases(corpus, grants, keys);
   const verifyFailures = await checkVerifyCases(corpus, grants, keys);
   return {
-    cases: corpus.keyCases.length + corpus.ringCases.length +
-      corpus.signCases.length + corpus.verifyCases.length,
+    cases:
+      corpus.keyCases.length +
+      corpus.ringCases.length +
+      corpus.signCases.length +
+      corpus.verifyCases.length,
     failures: checkProtocol(corpus, grants)
       .concat(checkKeyCases(corpus, grants))
       .concat(checkRingCases(corpus, grants, keys))

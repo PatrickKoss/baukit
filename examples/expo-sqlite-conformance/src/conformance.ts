@@ -1,17 +1,17 @@
-import { ExpoSqliteStore } from "@baukit/data-contracts-expo-sqlite";
-import * as SQLite from "expo-sqlite";
+import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
+import * as SQLite from 'expo-sqlite';
 
-import { connectionCases } from "./connection-cases";
-import { identityCases } from "./identity-cases";
-import { keyValueCases } from "./key-value-cases";
-import { queueCases } from "./queue-cases";
-import { recordCases } from "./record-cases";
-import { storageCases } from "./storage-cases";
-import { transactionCases } from "./transaction-cases";
-import type { Case, CaseContext, ContractRecord } from "./harness";
-import { checkReopening } from "./reopening";
+import { connectionCases } from './connection-cases';
+import { identityCases } from './identity-cases';
+import { keyValueCases } from './key-value-cases';
+import { queueCases } from './queue-cases';
+import { recordCases } from './record-cases';
+import { storageCases } from './storage-cases';
+import { transactionCases } from './transaction-cases';
+import type { Case, CaseContext, ContractRecord } from './harness';
+import { checkReopening } from './reopening';
 
-const DATABASE_NAME = "baukit-contract.db";
+const DATABASE_NAME = 'baukit-contract.db';
 
 // These cases mirror every case registered by @baukit/data-contracts/vitest.
 // The small runner avoids bringing Vitest's Node runtime into a native app.
@@ -41,10 +41,7 @@ function caseContext(database: SQLite.SQLiteDatabase): CaseContext {
   };
 }
 
-async function runCase(
-  { name, run }: Case,
-  context: CaseContext,
-): Promise<void> {
+async function runCase({ name, run }: Case, context: CaseContext): Promise<void> {
   try {
     await run(context);
   } catch (cause) {

@@ -41,9 +41,7 @@ export interface AnalyticsConsent {
 
 export interface AppPreferencesContextValue extends AnalyticsConsent {
   readonly preferences: AppPreferences;
-  readonly updatePreferences: (
-    patch: Partial<AppPreferences>,
-  ) => Promise<AppPreferences>;
+  readonly updatePreferences: (patch: Partial<AppPreferences>) => Promise<AppPreferences>;
   readonly resetPreferenceIdentity: () => Promise<void>;
 }
 
@@ -52,9 +50,7 @@ interface AppShellProps extends PropsWithChildren {
   readonly telemetry: Pick<TelemetryClient, 'captureError'>;
 }
 
-const AppPreferencesContext = createContext<
-  AppPreferencesContextValue | undefined
->(undefined);
+const AppPreferencesContext = createContext<AppPreferencesContextValue | undefined>(undefined);
 
 interface PreferenceServices {
   readonly recordStore: RecordStore<AppPreferenceRecord> | undefined;
@@ -62,16 +58,13 @@ interface PreferenceServices {
 }
 
 function usePreferenceServices(): PreferenceServices {
-  const [recordStore, setRecordStore] =
-    useState<RecordStore<AppPreferenceRecord>>();
+  const [recordStore, setRecordStore] = useState<RecordStore<AppPreferenceRecord>>();
   const [analytics, setAnalytics] = useState<AnalyticsClient<ProductEvent>>();
 
   useEffect(() => {
     let active = true;
     let database: SQLite.SQLiteDatabase | undefined;
-    const openRecordStore = SQLite.openDatabaseAsync(
-      `${PRODUCT_NAME}-preferences.db`,
-    )
+    const openRecordStore = SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`)
       .then(async (opened) => {
         database = opened;
         return createAppPreferenceRecordStore(opened);
@@ -81,16 +74,14 @@ function usePreferenceServices(): PreferenceServices {
         database = undefined;
         return new InMemoryRecordStore<AppPreferenceRecord>();
       });
-    void Promise.all([openRecordStore, loadAnalytics()]).then(
-      ([store, client]) => {
-        if (active) {
-          setRecordStore(store);
-          setAnalytics(client);
-        } else {
-          void database?.closeAsync();
-        }
-      },
-    );
+    void Promise.all([openRecordStore, loadAnalytics()]).then(([store, client]) => {
+      if (active) {
+        setRecordStore(store);
+        setAnalytics(client);
+      } else {
+        void database?.closeAsync();
+      }
+    });
     return () => {
       active = false;
       void database?.closeAsync();
@@ -115,9 +106,7 @@ function usePreferenceRuntime(
   const [ready, setReady] = useState(false);
   const runtime = useMemo(
     () =>
-      recordStore === undefined
-        ? undefined
-        : new AppPreferenceRuntime(recordStore, setPreferences),
+      recordStore === undefined ? undefined : new AppPreferenceRuntime(recordStore, setPreferences),
     [recordStore],
   );
 
@@ -214,9 +203,7 @@ export function AppShell({
   telemetry,
 }: AppShellProps): ReactElement {
   const subjectId =
-    preferenceSubjectId === undefined
-      ? DEVICE_PREFERENCE_SUBJECT
-      : preferenceSubjectId;
+    preferenceSubjectId === undefined ? DEVICE_PREFERENCE_SUBJECT : preferenceSubjectId;
   const purchases = purchaseFlow();
   const services = usePreferenceServices();
   const state = usePreferenceRuntime(services, subjectId);
@@ -240,13 +227,7 @@ export function AppShell({
       setConsent,
       updatePreferences,
     }),
-    [
-      analytics,
-      preferences,
-      resetPreferenceIdentity,
-      setConsent,
-      updatePreferences,
-    ],
+    [analytics, preferences, resetPreferenceIdentity, setConsent, updatePreferences],
   );
 
   if (!state.ready) {

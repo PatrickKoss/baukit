@@ -96,7 +96,12 @@ describe('Clerk production sign-in adapter', () => {
     expect(unverifiedSignInSessionFromJwt(token ?? '')).toEqual({
       sessionId: 'sess_clerk',
       user: { id: 'user_clerk' },
-      organization: { id: 'org_clerk', role: 'admin', slug: 'acme', permissions: ['items:read', 'items:write'] },
+      organization: {
+        id: 'org_clerk',
+        role: 'admin',
+        slug: 'acme',
+        permissions: ['items:read', 'items:write'],
+      },
     });
 
     await signInAdapter.client.signOut();
@@ -117,15 +122,17 @@ import { createAuthenticatedApiRuntime } from '../authenticated-api';
 import { PRODUCT_NAME } from '../product';
 import type { SignInAdapter } from './port';
 
-const mockOpenAuthSession = jest.fn<Promise<WebBrowser.WebBrowserAuthSessionResult>, unknown[]>(() =>
-  Promise.resolve({ type: 'success' as const, url: '' }),
+const mockOpenAuthSession = jest.fn<Promise<WebBrowser.WebBrowserAuthSessionResult>, unknown[]>(
+  () => Promise.resolve({ type: 'success' as const, url: '' }),
 );
 const mockBrowser = {
   prompt: jest.fn<Promise<unknown>, []>(),
   requests: [] as unknown[],
 };
 
-jest.mock('expo-crypto', () => ({ getRandomBytesAsync: (size: number) => Promise.resolve(new Uint8Array(size)) }));
+jest.mock('expo-crypto', () => ({
+  getRandomBytesAsync: (size: number) => Promise.resolve(new Uint8Array(size)),
+}));
 jest.mock('expo-web-browser', () => ({
   maybeCompleteAuthSession: jest.fn(),
   openAuthSessionAsync: (...args: unknown[]) => mockOpenAuthSession(...args),
@@ -150,10 +157,14 @@ jest.mock('expo-auth-session', () => ({
 const mockFetch = jest.fn<Promise<Response>, [string, RequestInit | undefined]>();
 
 jest.mock('@baukit/auth-native/expo', () => {
-  const actual = jest.requireActual<typeof import('@baukit/auth-native/expo')>('@baukit/auth-native/expo');
+  const actual = jest.requireActual<typeof import('@baukit/auth-native/expo')>(
+    '@baukit/auth-native/expo',
+  );
   return {
     ...actual,
-    createExpoOidcEnvironment: (...[options]: Parameters<typeof actual.createExpoOidcEnvironment>) =>
+    createExpoOidcEnvironment: (
+      ...[options]: Parameters<typeof actual.createExpoOidcEnvironment>
+    ) =>
       actual.createExpoOidcEnvironment({ ...options, fetch: (url, init) => mockFetch(url, init) }),
   };
 });
@@ -181,12 +192,21 @@ describe('WorkOS production sign-in adapter', () => {
         }),
       );
     });
-    mockBrowser.prompt.mockResolvedValue({ type: 'success', params: { code: 'workos-code', state: 'expected-state' } });
+    mockBrowser.prompt.mockResolvedValue({
+      type: 'success',
+      params: { code: 'workos-code', state: 'expected-state' },
+    });
 
     expect(signInAdapter.providerLabel).toBe('WorkOS');
-    await expect(signInAdapter.client.signIn()).resolves.toEqual({ status: 'success', subject: 'user_workos' });
+    await expect(signInAdapter.client.signIn()).resolves.toEqual({
+      status: 'success',
+      subject: 'user_workos',
+    });
 
-    expect(mockBrowser.requests[0]).toMatchObject({ clientId: 'client_placeholder', usePKCE: true });
+    expect(mockBrowser.requests[0]).toMatchObject({
+      clientId: 'client_placeholder',
+      usePKCE: true,
+    });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe('https://auth.example.invalid/user_management/authenticate');
     expect(JSON.parse(calls[0]?.body ?? '{}')).toMatchObject({
@@ -205,7 +225,10 @@ describe('WorkOS production sign-in adapter', () => {
   it('reports a dismissed browser sign-in', async () => {
     mockBrowser.prompt.mockResolvedValue({ type: 'dismiss' });
 
-    await expect(signInAdapter.client.signIn()).resolves.toEqual({ status: 'cancelled', reason: 'dismiss' });
+    await expect(signInAdapter.client.signIn()).resolves.toEqual({
+      status: 'cancelled',
+      reason: 'dismiss',
+    });
   });
 });
 
@@ -226,16 +249,22 @@ function accessTokenAt(nowMs: number): string {
 
 function tokenResponse(refreshToken: string): Promise<Response> {
   return Promise.resolve(
-    new Response(JSON.stringify({ access_token: accessTokenAt(Date.now()), refresh_token: refreshToken }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    }),
+    new Response(
+      JSON.stringify({ access_token: accessTokenAt(Date.now()), refresh_token: refreshToken }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      },
+    ),
   );
 }
 
 function refreshBodies(): Record<string, unknown>[] {
   return mockFetch.mock.calls
-    .map(([, init]) => JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+    .map(
+      ([, init]) =>
+        JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>,
+    )
     .filter((body) => body['grant_type'] === 'refresh_token');
 }
 
@@ -255,9 +284,15 @@ function freshAdapter(): SignInAdapter {
 
 async function signedInAdapter(): Promise<SignInAdapter> {
   mockFetch.mockImplementationOnce(() => tokenResponse('refresh_1'));
-  mockBrowser.prompt.mockResolvedValue({ type: 'success', params: { code: 'workos-code', state: 'expected-state' } });
+  mockBrowser.prompt.mockResolvedValue({
+    type: 'success',
+    params: { code: 'workos-code', state: 'expected-state' },
+  });
   const adapter = freshAdapter();
-  await expect(adapter.client.signIn()).resolves.toEqual({ status: 'success', subject: 'user_workos' });
+  await expect(adapter.client.signIn()).resolves.toEqual({
+    status: 'success',
+    subject: 'user_workos',
+  });
   return adapter;
 }
 
@@ -300,7 +335,10 @@ describe('WorkOS production session', () => {
     mockFetch.mockImplementationOnce(() => tokenResponse('refresh_3'));
     await adapter.client.accessToken({ forceRefresh: true });
 
-    expect(refreshBodies().map((body) => body['refresh_token'])).toEqual(['refresh_1', 'refresh_2']);
+    expect(refreshBodies().map((body) => body['refresh_token'])).toEqual([
+      'refresh_1',
+      'refresh_2',
+    ]);
     expect(storedSession()).toMatchObject({ refreshToken: 'refresh_3' });
     expect([...mockSecureStore.values()].join()).not.toContain('refresh_2');
   });
@@ -309,7 +347,17 @@ describe('WorkOS production session', () => {
     const adapter = await signedInAdapter();
     const stale = await adapter.client.accessToken();
     const api = new MockFetch()
-      .enqueueJson({ error: { code: 'unauthenticated', message: 'Authentication required', requestId: 'r', details: {} } }, { status: 401 })
+      .enqueueJson(
+        {
+          error: {
+            code: 'unauthenticated',
+            message: 'Authentication required',
+            requestId: 'r',
+            details: {},
+          },
+        },
+        { status: 401 },
+      )
       .enqueueJson({ id: 'user-1' });
     mockFetch.mockImplementationOnce(() => tokenResponse('refresh_2'));
     const runtime = createAuthenticatedApiRuntime({
@@ -323,7 +371,9 @@ describe('WorkOS production session', () => {
 
     expect(refreshBodies()).toHaveLength(1);
     expect(api.request(0).headers.get('authorization')).toBe(`Bearer ${stale ?? ''}`);
-    expect(api.request(1).headers.get('authorization')).toBe(`Bearer ${(await adapter.client.accessToken()) ?? ''}`);
+    expect(api.request(1).headers.get('authorization')).toBe(
+      `Bearer ${(await adapter.client.accessToken()) ?? ''}`,
+    );
     expect(api.request(1).headers.get('authorization')).not.toBe(`Bearer ${stale ?? ''}`);
   });
 
@@ -360,10 +410,16 @@ describe('WorkOS production session', () => {
     const expired = jest.fn();
     adapter.client.subscribeSessionExpired(expired);
     mockFetch.mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: 'invalid_grant', error_description: 'Refresh token already exchanged.' }), {
-        status: 400,
-        headers: { 'content-type': 'application/json' },
-      }),
+      new Response(
+        JSON.stringify({
+          error: 'invalid_grant',
+          error_description: 'Refresh token already exchanged.',
+        }),
+        {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        },
+      ),
     );
 
     await expect(adapter.client.accessToken({ forceRefresh: true })).resolves.toBeUndefined();
@@ -387,14 +443,22 @@ describe('WorkOS production session', () => {
     expect(expired).not.toHaveBeenCalled();
 
     mockFetch.mockImplementationOnce(() => tokenResponse('refresh_2'));
-    await expect(adapter.client.accessToken({ forceRefresh: true })).resolves.toEqual(expect.any(String));
-    expect(refreshBodies().map((body) => body['refresh_token'])).toEqual(['refresh_1', 'refresh_1']);
+    await expect(adapter.client.accessToken({ forceRefresh: true })).resolves.toEqual(
+      expect.any(String),
+    );
+    expect(refreshBodies().map((body) => body['refresh_token'])).toEqual([
+      'refresh_1',
+      'refresh_1',
+    ]);
     expect(storedSession()).toMatchObject({ refreshToken: 'refresh_2' });
   });
 
   it('signs out locally, then ends the WorkOS session with the sid in the system browser', async () => {
     const adapter = await signedInAdapter();
-    mockOpenAuthSession.mockResolvedValueOnce({ type: 'success' as const, url: `${PRODUCT_NAME}://oauth` });
+    mockOpenAuthSession.mockResolvedValueOnce({
+      type: 'success' as const,
+      url: `${PRODUCT_NAME}://oauth`,
+    });
 
     await expect(adapter.client.signOut()).resolves.toEqual({ providerLogout: 'completed' });
 
@@ -408,7 +472,10 @@ describe('WorkOS production session', () => {
 
   it.each<[string, () => Promise<WebBrowser.WebBrowserAuthSessionResult>]>([
     ['the browser cannot reach WorkOS', () => Promise.reject(new Error('offline'))],
-    ['the user dismisses the browser', () => Promise.resolve({ type: WebBrowser.WebBrowserResultType.DISMISS })],
+    [
+      'the user dismisses the browser',
+      () => Promise.resolve({ type: WebBrowser.WebBrowserResultType.DISMISS }),
+    ],
   ])('drops the local session even when %s', async (_case, outcome) => {
     const adapter = await signedInAdapter();
     mockOpenAuthSession.mockImplementationOnce(outcome);
@@ -426,7 +493,10 @@ describe('WorkOS production session', () => {
 
     const restored = freshAdapter();
 
-    await expect(restored.client.initialize()).resolves.toMatchObject({ subject: 'user_workos', refreshToken: 'refresh_1' });
+    await expect(restored.client.initialize()).resolves.toMatchObject({
+      subject: 'user_workos',
+      refreshToken: 'refresh_1',
+    });
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

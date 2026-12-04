@@ -19,7 +19,10 @@ const extra = {
 
 describe('purchases configuration', () => {
   it('reads the key for the running platform', () => {
-    expect(readPurchasesConfig(extra, 'ios')).toEqual({ apiKey: 'appl_key', offeringId: 'default' });
+    expect(readPurchasesConfig(extra, 'ios')).toEqual({
+      apiKey: 'appl_key',
+      offeringId: 'default',
+    });
     expect(readPurchasesConfig(extra, 'android').apiKey).toBe('goog_key');
   });
 
@@ -53,7 +56,9 @@ describe('purchases configuration', () => {
     };
     const revenueCat = jest.fn<(apiKey: string) => PurchasesPort>(() => configured);
 
-    expect(createPurchasesPort({ apiKey: 'goog_key', offeringId: null }, revenueCat)).toBe(configured);
+    expect(createPurchasesPort({ apiKey: 'goog_key', offeringId: null }, revenueCat)).toBe(
+      configured,
+    );
     expect(revenueCat).toHaveBeenCalledWith('goog_key');
   });
 });

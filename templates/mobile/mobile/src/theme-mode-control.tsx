@@ -23,11 +23,7 @@ export function ThemeModeControl(): ReactElement {
     try {
       await setMode(nextMode);
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Could not save the color scheme.',
-      );
+      setError(cause instanceof Error ? cause.message : 'Could not save the color scheme.');
     }
   }
 
@@ -53,17 +49,9 @@ export function ThemeModeControl(): ReactElement {
               onPress={() => {
                 void chooseMode(option.value);
               }}
-              style={[
-                styles.option,
-                selected ? styles.optionSelected : undefined,
-              ]}
+              style={[styles.option, selected ? styles.optionSelected : undefined]}
             >
-              <Text
-                style={[
-                  styles.optionText,
-                  selected ? styles.optionTextSelected : undefined,
-                ]}
-              >
+              <Text style={[styles.optionText, selected ? styles.optionTextSelected : undefined]}>
                 {option.label}
               </Text>
             </Pressable>

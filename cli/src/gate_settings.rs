@@ -379,7 +379,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
         }
     }
     if capabilities.components.web() || capabilities.components.mobile() {
-        tokens.push("lint-audit");
+        tokens.extend(["ts-format", "lint-audit"]);
     }
     if matches!(
         capabilities.auth,

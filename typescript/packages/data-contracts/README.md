@@ -108,12 +108,15 @@ const schema = {
   sections: { text: ['max_characters'], ranges: ['interval_seconds'] },
   rangeKeys: ['ranges.interval_seconds'],
 } as const;
-const policy = parseLimitsPolicy({
-  $comment: 'Reviewed limits.',
-  version: 1,
-  text: { max_characters: 200 },
-  ranges: { interval_seconds: { minimum: 3600, maximum: 2678400 } },
-}, schema);
+const policy = parseLimitsPolicy(
+  {
+    $comment: 'Reviewed limits.',
+    version: 1,
+    text: { max_characters: 200 },
+    ranges: { interval_seconds: { minimum: 3600, maximum: 2678400 } },
+  },
+  schema,
+);
 // policy.ranges.interval_seconds has minimum and maximum number properties.
 ```
 
@@ -122,7 +125,11 @@ const policy = parseLimitsPolicy({
 described above. Other errors pass through.
 
 ```ts
-import { checkTrimmedUnicodeScalars, enforceLimit, parseLimitsPolicy } from '@baukit/data-contracts/limits';
+import {
+  checkTrimmedUnicodeScalars,
+  enforceLimit,
+  parseLimitsPolicy,
+} from '@baukit/data-contracts/limits';
 
 const schema = { version: 1, sections: { text: ['max_characters'] } } as const;
 const policy = parseLimitsPolicy(limitsJson, schema);

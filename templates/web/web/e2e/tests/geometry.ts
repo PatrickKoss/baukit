@@ -107,14 +107,12 @@ export async function expectMinimumInteractiveTargetSize(
 ): Promise<void> {
   const count = await targets.count();
   expect(count).toBeGreaterThan(0);
-  const rectangles = await targets
-    .filter({ visible: true })
-    .evaluateAll((elements) =>
-      elements.map((element) => {
-        const { width, height } = element.getBoundingClientRect();
-        return { width, height };
-      }),
-    );
+  const rectangles = await targets.filter({ visible: true }).evaluateAll((elements) =>
+    elements.map((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return { width, height };
+    }),
+  );
 
   for (const [index, rectangle] of rectangles.entries()) {
     expect(

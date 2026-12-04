@@ -468,6 +468,9 @@ importers:
       globals:
         specifier: 17.13.0
         version: 17.13.0
+      prettier:
+        specifier: 3.9.9
+        version: 3.9.9
       typescript-eslint:
         specifier: 8.71.0
         version: 8.71.0(eslint@10.12.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)

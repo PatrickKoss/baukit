@@ -135,8 +135,8 @@ function IdentityCard({
         </Text>
       )}
       <Text style={styles.muted}>
-        OIDC subject {auth.subject}; backend subject {user?.subject ?? 'loading…'}; internal user
-        ID {user?.id ?? 'loading…'}.
+        OIDC subject {auth.subject}; backend subject {user?.subject ?? 'loading…'}; internal user ID{' '}
+        {user?.id ?? 'loading…'}.
       </Text>
       <Text style={styles.muted}>Local data: {localData.state.status}.</Text>
       <ActionButton
@@ -240,9 +240,7 @@ export default function TodayScreen(): ReactElement {
   const auth = useAuth();
   const localData = useAuthenticatedLocalData();
   const partition =
-    localData.state.status === 'ready' &&
-    auth.accessToken !== undefined &&
-    !auth.sessionExpired
+    localData.state.status === 'ready' && auth.accessToken !== undefined && !auth.sessionExpired
       ? localData.state.partition
       : undefined;
   const data = useAuthenticatedItems(partition, localData.blockIdentityMismatch);
