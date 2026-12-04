@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - The trace table and sequence code moved to `baukit_trace::database`; the `trace-validation` feature enables `baukit-trace/postgres`. JobLease lines and `database_trace_lines` are unchanged.

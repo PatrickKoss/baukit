@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - Each API token and each OAuth client of a subject now gets its own identity bucket. Before, every client of one issuer and subject shared a bucket.

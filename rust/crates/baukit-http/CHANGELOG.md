@@ -4,6 +4,8 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - `ApiError::internal` logs its cause with the whole `source()` chain (`loading the item failed: connection refused`) in the one `request failed with an internal error` ERROR line, instead of the outermost message only. A test drives a failing request through handler, service and adapter spans that use `err(level = "warn")` and checks that it writes exactly one ERROR event.

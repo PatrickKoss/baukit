@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.38.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.38.0 train.
+
 ## 0.37.0
 
 - Add `checkPassCursor`, `pagePassHorizon`, `PASS_HORIZON_FIELD` and `FULL_RESYNC_CURSOR`, the resync-pass rules of `baukit_sync::horizon`, tested against the shared `fixtures/sync/pull-pass-v1.json`. A client stores each page's `horizonRevision` with its cursor and sends it back, so a rebuild with more than one page below the purge horizon finishes instead of restarting at every second page.

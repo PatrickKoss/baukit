@@ -4,6 +4,8 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - `log_level::audited_log_level_router` takes a `baukit_audit::AuditEvents` and records one `config_changed` event (key `log_level`, actor `ops-admin-token`) before it changes the filter. When the record fails, the filter stays and the route answers 503 `audit_unavailable`. `log_level_router` keeps its signature and records nothing. The `log-level` feature now pulls in `baukit-audit` without default features.

@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.38.0
+
 ### Minor Changes
 
 - Adds `paymentPageContentSecurityPolicy` for pages that embed a payment iframe, `integrity` helpers for script tags and import maps, and an optional `reporting` endpoint (`report-uri`) in `PolicyOptions`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.38.0 train.
 
 ## 0.37.0
 

@@ -242,7 +242,7 @@ importers:
   packages/analytics-core:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
     devDependencies:
       typescript:
@@ -276,7 +276,7 @@ importers:
   packages/api-runtime:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
       openapi-fetch:
         specifier: ^0.17.0
@@ -298,7 +298,7 @@ importers:
   packages/auth-native:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
     devDependencies:
       '@clerk/expo':
@@ -326,7 +326,7 @@ importers:
   packages/auth-node:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
     devDependencies:
       '@playwright/test':
@@ -345,7 +345,7 @@ importers:
   packages/auth-web:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
       jose:
         specifier: 6.2.12
@@ -385,10 +385,10 @@ importers:
   packages/data-contracts:
     devDependencies:
       '@baukit/trace-validation':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../trace-validation
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
       fast-check:
         specifier: 'catalog:'
@@ -621,7 +621,7 @@ importers:
   packages/purchases-core:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
     devDependencies:
       '@testing-library/react':
@@ -679,7 +679,7 @@ importers:
   packages/suite-client:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
       '@noble/curves':
         specifier: 1.9.7
@@ -728,7 +728,7 @@ importers:
   packages/telemetry-native:
     dependencies:
       '@baukit/telemetry-web':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../telemetry-web
       react:
         specifier: ^19.2.0
@@ -741,7 +741,7 @@ importers:
   packages/telemetry-web:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
     devDependencies:
       '@baukit/api-runtime':
@@ -772,7 +772,7 @@ importers:
   packages/trace-validation:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -799,7 +799,7 @@ importers:
   packages/ui-tokens:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.37.0
+        specifier: ^0.38.0
         version: link:../type-guards
     devDependencies:
       '@types/estree':

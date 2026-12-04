@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 - e2e `tenant-policies` proves admission Deny for the tenant policies that still run in Audit (KY-5): `disallow-secrets-in-env`, `require-workload-netpol`, `require-memory-limit-equals-request`, `require-pdb-for-replicated`, `require-priorityclass`, `require-pod-antiaffinity` and `restrict-secret-list-rbac`. It applies a Deny copy of each live policy that matches one labelled namespace, sends a violating and a compliant manifest per policy, and checks the `generate-tenant-defaults` objects: present, admitted by every Deny policy, and recreated after a delete. The cluster keeps those policies in Audit.
 - The e2e suites `postgres-failover` and `node-drain` run a generated backend built with the trace feature, under write, pull and job traffic, and fail when `baukit models trace --collect` rejects its JobLease or SyncPull trace. `node-drain` does not check SyncPull after it evicts the API pod. `run.sh` then needs `cargo`, `java`, `rsync` and tla2tools.
 - The `postgres-restore-test` CronJob logs a `restore drill timing:` line, and e2e `restore-test-cronjob` turns it into `continuity/restore-test-cronjob.json`. `continuity.py sign` signs records with cosign, and `run.sh` signs every record after the suites when `BAUKIT_EVIDENCE_COSIGN_KEY` is set, so `baukit evidence` can collect them.

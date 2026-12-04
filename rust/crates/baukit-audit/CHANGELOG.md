@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 - Add `Confidential<T>` for columns classed `confidential-prototype`. `reveal` writes the new `confidential_read` event (security class) before it returns the value, and returns an error instead of the value when the write fails.
 - Add `AuditAction::OwnDataExported`, a `data_exported` entry whose actor is the account itself. `DataExported` still records the system as actor. An exhaustive `match` on `AuditAction` needs arms for `OwnDataExported` and `ConfidentialRead`, and one on `AuditEvent` needs `ConfidentialRead`.
 

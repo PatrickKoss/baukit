@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 - Add export format version 1 for data portability (GDPR Art. 20, Data Act switching). `PortableExport` and `PortableCategory` build a document that always matches the JSON Schema in `schema/export-v1.schema.json`, exposed as `EXPORT_SCHEMA`, with `EXPORT_FORMAT` and `EXPORT_FORMAT_VERSION`. `PortableExport::parse` reads one back and rejects other versions. `consent::ConsentRecordDto` is now public so a product can put consent history into its export.
 
 ## [0.37.0] - 2026-12-03
