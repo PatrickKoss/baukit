@@ -116,6 +116,10 @@ the product's workflows are covered. Add product journeys under
 `mobile/.maestro/` and keep manual checks for keyboard behavior, safe areas,
 orientation, permissions, deep links, and accessibility services.
 
+An Android run also fails when the app crashed or logged a `ReactNativeJS` error,
+even if every flow passed. `run-maestro.sh` reads the device log for that and
+ignores other processes.
+
 ## Smoke and release evidence
 
 Native compile proves linkage, not behavior. Product smoke coverage should

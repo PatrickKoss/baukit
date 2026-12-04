@@ -1,0 +1,4 @@
+--------- beginning of main
+01-01 10:00:01.200   690   730 I ActivityManager: Start proc 4200:dev.baukit.test/u0a216 for next-top-activity {dev.baukit.test/dev.baukit.test.MainActivity}
+01-01 10:00:02.300  4200  4230 I ReactNativeJS: Running "main"
+01-01 10:00:03.500  4200  4230 E ReactNativeJS: TypeError: undefined is not a function

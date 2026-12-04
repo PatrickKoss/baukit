@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `baukit check suppressions` reports an ESLint rule level on a line below the rule name, as prettier formats long options.
+- `baukit doctor` requires the `maestro-lint` and `native-lint` steps in the gate of a strict mobile product.
 - `baukit generate openapi-client` writes `@generated` as the first line of each client.
 
 ## [0.38.0] - 2026-12-04
