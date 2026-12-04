@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GATE = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
 FUNCTIONS = ("kani_crates", "use_kani", "verify_kani_crate", "step_kani", "step_proof_mutants")
 HARNESS = "#[cfg(kani)]\nmod proofs {\n    #[kani::proof]\n    fn bounded() {}\n}\n"
-# `cargo install` creates the binary it would build; `cargo kani -p` reports KANI_VERIFIED harnesses.
+# `install` creates the binary. `kani -p` verifies `bounded` and reaches KANI_COVERED covers.
 FAKE_CARGO = """#!/bin/sh
 printf '%s\\n' "$*" >> "$CARGO_LOG"
 if [ "$1" = install ]; then
@@ -20,8 +20,10 @@ if [ "$1" = install ]; then
   printf '#!/bin/sh\\n' > "$2/bin/cargo-kani"
   chmod +x "$2/bin/cargo-kani"
 fi
-if [ "$2" = -p ]; then
-  echo "Complete - $KANI_VERIFIED successfully verified harnesses, 0 failures, $KANI_VERIFIED total."
+if [ "$2" = -p ] && [ "$KANI_COVERED" != none ]; then
+  echo "Checking harness proofs::bounded..."
+  echo " ** $KANI_COVERED of 1 cover properties satisfied"
+  echo "VERIFICATION:- SUCCESSFUL"
 fi
 """
 
@@ -45,7 +47,7 @@ class StrictKaniStepTests(unittest.TestCase):
         source.parent.mkdir(parents=True)
         source.write_text(text)
 
-    def run_step(self, step="step_kani", verified=1, **env):
+    def run_step(self, step="step_kani", covered="1", **env):
         functions = "".join(map(gate_function, FUNCTIONS))
         script = (
             f"set -eu\nrepository_root={self.root}\nkani_version={pinned_version()}\n"
@@ -63,7 +65,7 @@ class StrictKaniStepTests(unittest.TestCase):
                 "HOME": str(self.root),
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "CARGO_LOG": str(self.root / "cargo.log"),
-                "KANI_VERIFIED": str(verified),
+                "KANI_COVERED": covered,
                 **env,
             },
         )
@@ -97,11 +99,12 @@ class StrictKaniStepTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([call.split()[2] for call in calls if " -p " in call], ["shop-api"])
 
-    def test_a_harness_that_kani_did_not_verify_fails(self):
+    def test_a_harness_that_kani_skipped_or_verified_vacuously_fails(self):
         self.write_crate("shop-domain", HARNESS)
-        result, _ = self.run_step(verified=0)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("verified 0 of the 1 harnesses in shop-domain", result.stderr)
+        for covered, error in (("none", "did not run it"), ("0", "only 0 of 1")):
+            result, _ = self.run_step(covered=covered)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"shop-domain: bounded: {error}", result.stderr.replace("Kani ", ""))
 
     def test_products_pin_the_kani_version_baukit_uses(self):
         tools = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]

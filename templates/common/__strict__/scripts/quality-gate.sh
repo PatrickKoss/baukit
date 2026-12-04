@@ -501,7 +501,6 @@ kani_crates() {
 verify_kani_crate() {
   kani_log=${BAUKIT_GATE_LOG_DIR:-$repository_root/.quality-gate}/kani-$1.log
   mkdir -p "${kani_log%/*}"
-  expected=$(python3 "$baukit_root/scripts/list-proofs.py" --root backend --count "$1")
   status=0
   (
     cd backend
@@ -509,11 +508,7 @@ verify_kani_crate() {
   ) >"$kani_log" 2>&1 || status=$?
   cat "$kani_log"
   [ "$status" -eq 0 ] || return "$status"
-  verified=$(sed -n 's/^Complete - \([0-9]*\) successfully verified harnesses, 0 failures.*/\1/p' "$kani_log" | tail -n 1)
-  if [ "${verified:-0}" -ne "$expected" ]; then
-    echo "quality gate: kani verified ${verified:-0} of the $expected harnesses in $1" >&2
-    return 1
-  fi
+  python3 "$baukit_root/scripts/list-proofs.py" --root backend --kani-log "$1" "$kani_log"
 }
 
 step_kani() {

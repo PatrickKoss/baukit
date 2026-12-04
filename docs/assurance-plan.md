@@ -684,7 +684,7 @@ then merges forward into `task/assurance`.
 - [x] PV-1 `Guards:` and `Mutant:` headers in baukit
 - [ ] PV-2 declared-mutant runner and `kani::cover!`
 - [ ] PV-3 skill `baukit-critical-proofs`
-- [ ] PV-4 `baukit check` rule `proofs`
+- [x] PV-4 `baukit check` rule `proofs`
 - [ ] PV-5 strict-profile `kani` lane and example harness
 - [ ] PV-6 Verus guidance in the skill
 - [ ] OB-L13 every emitted metric is used by a dashboard or an alert (rule and Baukit's own metrics done; products follow in the bump wave)

@@ -48,7 +48,9 @@ its equivalence tests catch them, not Verus.
 
 `python3 scripts/list-proofs.py --check` fails on a missing or malformed line, on a `Guards:` path
 that names no function, and on a mutant whose `old` text is gone or no longer unique.
-`scripts/proof_headers.py` is the parser.
+`scripts/proof_headers.py` is the parser. `baukit check proofs` applies the same grammar to products,
+where paths are relative to `backend/`. Both test suites read `fixtures/proof-headers/cases.json`, so
+add a case there when you change the grammar.
 
 ## Declared mutants
 

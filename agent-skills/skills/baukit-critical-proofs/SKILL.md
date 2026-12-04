@@ -13,27 +13,27 @@ Related skills:
 - `baukit-security-testing` has the fuzz target layout, proptest patterns and the cross-tenant tests.
 - `baukit-model` covers protocols that span transactions, processes or devices.
 
-Read `docs/threat-model.md`, the domain crate and the existing proofs first: `python3 "$BAUKIT_ROOT/scripts/list-proofs.py" --root backend`.
+Read `docs/threat-model.md`, the domain crate and the existing proofs first. `python3 "$BAUKIT_ROOT/scripts/list-proofs.py" --root backend` lists the Kani harnesses. Find the rest with `grep -rn "proptest!" backend` and in `backend/fuzz/fuzz_targets`.
 
 ## 1. Select candidates
 
 Apply these steps in order and write down why each candidate stays or goes.
 
 1. List code of these kinds only: money and quota arithmetic, authorization and tenant-isolation decisions, state machines and idempotency keys, parsers of untrusted bytes, token and signature handling, ordering across processes, and erasure completeness.
-2. Keep a candidate only if a wrong answer is silent and costly: lost money, a cross-tenant read, a double apply, a panic an attacker can trigger, data that survives erasure. Drop it if an ordinary test would catch the same bug loudly.
-3. Check that a pure kernel can be extracted: plain inputs, no clock read, no I/O, no lock. If not, do the refactor first.
-4. Pick the first tool in the table that fits.
+2. Keep a candidate only if a wrong answer is silent and costly: lost money, a cross-tenant read, a double apply, a panic an attacker can trigger, data that survives erasure. Drop it if a few example tests would cover every case. An existing property test is a reason to check or widen that test, not to drop the candidate.
+3. Check that a pure kernel can be extracted: plain inputs, no clock read, no I/O, no lock. Constants and embedded limits are fine. If not, do the refactor first.
+4. Pick the cheapest tool that covers the risk. A kernel can match two rows: proptest for the rule over a sequence of calls, Kani for overflow in one step.
 
 | Code | Tool |
 |---|---|
 | Rules, quotas, idempotency, state transitions | proptest on the kernel against an oracle or a round trip, with strategies that favor the edges |
-| Parsers of untrusted bytes, token decoding | cargo-fuzz target with a line in `backend/fuzz/budgets.txt` |
+| Parsers of untrusted bytes, token decoding | cargo-fuzz target in `backend/fuzz` |
 | Integer arithmetic on money or quotas, panic freedom within bounds | Kani harness with a `Bounds:` line |
 | Small loop-free kernel that must hold over traces of any length | Verus twin plus an equivalence crate, as a last resort |
 | Protocol across transactions, processes or devices | TLA+ model and trace validation, with `baukit-model` |
 | Tenant isolation in SQL | no proof; the second-principal denial test from `baukit-security-testing` covers it |
 
-Never on the list: CRUD handlers, DTO mapping, adapters, config loading, UI components, and code that only calls a Baukit kernel. Baukit already proves the kernels of `baukit-ratelimit`, `-sync`, `-auth`, `-jobs` and `-egress`.
+Never on the list: CRUD handlers, DTO mapping, adapters, config loading, UI components, and code that only calls a Baukit kernel. A parser of untrusted bytes counts as a parser wherever it lives, including in an adapter or in vendored code. Baukit already proves the kernels of `baukit-ratelimit`, `-sync`, `-auth`, `-jobs` and `-egress`.
 
 A product has at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models. `baukit check proofs` fails above that, and no product setting raises it. At the cap, replace the least valuable proof.
 
@@ -50,7 +50,7 @@ pub fn quota_after(used: u64, limit: u64, cost: u64) -> Option<u64> {
 
 ## 3. Write the property with its header
 
-State the property without repeating the implementation. Give every proof an id: `K-` for Kani, `P-` for a property test, `F-` for a fuzz target, `V-` for Verus. Ids are never reused.
+State the property without repeating the implementation. Give every proof an id: `K-` for Kani, `P-` for a property test, `F-` for a fuzz target, `V-` for Verus. Ids are never reused. A Kani harness always needs the header. Any other proof needs it once it claims an id, so existing property tests and fuzz targets without an id can stay as they are.
 
 ```rust
 #[cfg(kani)]
@@ -79,7 +79,7 @@ mod proofs {
 - A fuzz target puts the header in the `//!` docs of its file.
 - `docs/verification.md` in the Baukit checkout has the full grammar.
 
-Products from before the Kani scaffold add `unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }` to `[workspace.lints.rust]`.
+Products from before the Kani scaffold copy the `kani` step and `.github/workflows/nightly.yml` from a fresh strict render (see `baukit-upgrade`), and add `unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }` to `[workspace.lints.rust]`.
 
 ## 4. Show that the proof bites
 
@@ -88,9 +88,9 @@ Apply the `Mutant:` change by hand, run the proof, see it fail, and revert the c
 ## 5. Register it in the gate
 
 - Kani: the strict gate finds crates with `cfg(kani)` by itself. Each harness has 60 seconds, so shrink the input types or the bounds before you ask for more. A product without the strict profile adds `cargo kani` to its CI. `baukit check proofs` fails when there are harnesses and no such line.
-- Fuzz: add `<target> <seconds>` to `backend/fuzz/budgets.txt`, 20 to 30 seconds.
+- Fuzz: a target runs for 30 seconds. Add `<target> 20` to `backend/fuzz/budgets.txt` when it stops finding new coverage early.
 - Property tests run with `cargo test`.
-- Put the id in the "Proved by" column of its `docs/threat-model.md` row.
+- Put the id in the "Proved by" column of its `docs/threat-model.md` row. Add the column before "Status" if the table lacks it.
 
 Keep the proofs in the pull request gate under 5 minutes together. Longer runs belong in `.github/workflows/nightly.yml`.
 

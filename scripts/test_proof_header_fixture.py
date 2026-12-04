@@ -19,9 +19,7 @@ def parse(files):
             path.write_text(text)
         proofs, errors = proof_headers.collect(root)
         errors += [error for proof in proofs for error in proof_headers.header_errors(proof, root)]
-        names = [
-            f"{proof.plan_id or '-'} {proof.name} [{proof.bounds or '-'}]" for proof in proofs
-        ]
+        names = [f"{proof.plan_id or '-'} {proof.name} [{proof.bounds or '-'}]" for proof in proofs]
         return names, [error.removeprefix(f"{root}/") for error in errors]
 
 
