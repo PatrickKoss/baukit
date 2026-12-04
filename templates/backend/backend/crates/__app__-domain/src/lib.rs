@@ -11,6 +11,15 @@ pub const DEFAULT_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(99
 /// The largest page a client may ask for.
 pub const MAX_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(499);
 
+/// The page size of a sync pull, or `None` when the client asks for no rows or too many.
+#[must_use]
+pub fn pull_limit(requested: Option<usize>) -> Option<NonZeroUsize> {
+    let Some(requested) = requested else {
+        return Some(DEFAULT_PULL_LIMIT);
+    };
+    NonZeroUsize::new(requested).filter(|limit| *limit <= MAX_PULL_LIMIT)
+}
+
 /// The `(revision, id)` position a sync pull resumes after.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SyncCursor {
@@ -117,3 +126,26 @@ mod tests {
         Ok(())
     }
 }
+{% if context.quality_strict %}
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// K-01: a pull returns 1 to `MAX_PULL_LIMIT` rows, and exactly what the client asked for.
+    /// Bounds: none, loop-free code over every `Option<usize>`.
+    /// Guards: {{ context.app_crate }}_domain::pull_limit
+    /// Mutant: crates/{{ context.app_name }}-domain/src/lib.rs: `*limit <= MAX_PULL_LIMIT` -> `*limit < MAX_PULL_LIMIT`
+    #[kani::proof]
+    fn pull_limit_stays_in_range() {
+        let requested: Option<usize> = kani::any();
+        let limit = pull_limit(requested);
+        kani::cover!(requested.is_some() && limit.is_some());
+        kani::cover!(limit.is_none());
+        match (requested, limit) {
+            (None, limit) => assert!(limit == Some(DEFAULT_PULL_LIMIT)),
+            (Some(rows), Some(limit)) => assert!(rows == limit.get() && limit <= MAX_PULL_LIMIT),
+            (Some(rows), None) => assert!(rows == 0 || rows > MAX_PULL_LIMIT.get()),
+        }
+    }
+}
+{% endif %}

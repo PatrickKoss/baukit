@@ -340,6 +340,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             DEPLOY_VALUES_STEP,
             "fuzz",
             "images",
+            "kani",
         ]);
         if capabilities.components.mcp() {
             tokens.push("mcp-drift");
