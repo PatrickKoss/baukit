@@ -4,7 +4,7 @@
 
 - `OrganizationRole` implements `utoipa::ToSchema`.
 - With the `trace-validation` feature, `HubOrganizations` reads the hub's Lamport clock from the answer's `tracestate` in `subject_organizations_traced`. Other builds ignore the header.
-- With the `trace-validation` feature, the link service logs SuiteLink trace events through `SuiteLinkTrace`, set with `PostgresSuiteBuilder::link_trace`. Suite requests and answers then carry the Lamport clock in `tracestate`. Without the feature it does nothing.
+- With the `trace-validation` feature, the link service logs SuiteLink trace events through `SuiteLinkTrace`, set with `PostgresSuiteBuilder::link_trace`. Suite requests then carry the Lamport clock in `tracestate`, and answers carry it in `baukit-trace-clock`. Without the feature it does nothing.
 
 ## [0.37.0] - 2026-12-03
 

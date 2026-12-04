@@ -30,6 +30,10 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 const PEERS: &str = include_str!("../../../../fixtures/suite-events/v1/peers.json");
 const CATALOG: &str = include_str!("../../../../fixtures/suite-events/v1/catalog.json");
 const TRACESTATE: &str = "tracestate";
+const CLOCK_HEADER: &str = "baukit-trace-clock";
+const OTHER_APPROVALS: usize = 5;
+/// 32 zero bytes in base64url.
+const OTHER_STATE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 struct OwnerIsSubject;
 impl SuiteIdentitySource for OwnerIsSubject {
@@ -113,6 +117,8 @@ fn serve(
         display_name: None,
     };
     let app: Router = suite.router(suite.api()).layer(Extension(user));
+    // Its trace context headers replace the `tracestate` a handler sets.
+    let app = baukit_http::layers(app, baukit_http::HttpOptions::default());
     let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, service).await });
     Ok(())
@@ -125,10 +131,20 @@ struct Client {
 }
 
 impl Client {
+    fn new() -> TestResult<Self> {
+        let http = baukit_test::test_http_client()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            http,
+            clock: String::new(),
+        })
+    }
+
     async fn send(&mut self, request: reqwest::RequestBuilder) -> TestResult<reqwest::Response> {
         let response = request.header(TRACESTATE, &self.clock).send().await?;
         assert!(response.status().as_u16() < 400, "{}", response.status());
-        let clock = response.headers().get(TRACESTATE).ok_or("no clock")?;
+        let clock = response.headers().get(CLOCK_HEADER).ok_or("no clock")?;
         clock.to_str()?.clone_into(&mut self.clock);
         Ok(response)
     }
@@ -152,7 +168,8 @@ fn field(line: &Value, pointer: &str) -> Value {
     line.pointer(pointer).cloned().unwrap_or_default()
 }
 
-/// Both apps' lines in `seq` order. A `BAUKIT_TRACE_DIR` run also gets them as one trace.
+/// Both apps' lines for the request alpha started, in `seq` order. A `BAUKIT_TRACE_DIR` run also
+/// gets them as one trace.
 fn merged(dir: &Path) -> TestResult<Vec<Value>> {
     let mut lines: Vec<Value> = Vec::new();
     for app in ["alpha", "beta"] {
@@ -161,6 +178,8 @@ fn merged(dir: &Path) -> TestResult<Vec<Value>> {
             lines.push(serde_json::from_str(line)?);
         }
     }
+    let request = field(lines.first().ok_or("no lines")?, "/args/request");
+    lines.retain(|line| field(line, "/args/request") == request);
     lines.sort_by_key(|line| line["seq"].as_u64());
     if let Some(out) = std::env::var_os(TRACE_DIR_ENV).filter(|out| !out.is_empty()) {
         let out = Path::new(&out).join("SuiteLink");
@@ -171,9 +190,26 @@ fn merged(dir: &Path) -> TestResult<Vec<Value>> {
     Ok(lines)
 }
 
+/// Moves beta's clock past alpha's, so alpha can only order its lines after beta's answer by
+/// reading the clock in it. The client carries no clock.
+async fn approve_unrelated_links(
+    beta_url: &str,
+    authorize: &BTreeMap<String, String>,
+) -> TestResult {
+    for _ in 0..OTHER_APPROVALS {
+        let approve = json!({"client": "alpha", "state": OTHER_STATE, "codeChallenge": authorize["code_challenge"]});
+        let mut client = Client::new()?;
+        client
+            .post(format!("{beta_url}/suite/authorizations"), approve)
+            .await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn two_apps_write_one_ordered_link_trace() -> TestResult {
+    let _capture = baukit_telemetry::testing::TraceCapture::install();
     let dir = tempfile::tempdir()?;
     let (_alpha_container, alpha_pool) = database().await?;
     let (_beta_container, beta_pool) = database().await?;
@@ -188,12 +224,7 @@ async fn two_apps_write_one_ordered_link_trace() -> TestResult {
     serve(alpha_pool, alpha, ("beta", &beta_url), alpha_trace.clone())?;
     serve(beta_pool, beta, ("alpha", &alpha_url), beta_trace.clone())?;
 
-    let mut client = Client {
-        http: baukit_test::test_http_client()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?,
-        clock: String::new(),
-    };
+    let mut client = Client::new()?;
     let start = json!({"peerApp": "beta", "returnUrl": format!("{alpha_url}/suite/linked"), "stateNonce": "n"});
     let started = client
         .post(format!("{alpha_url}/suite/links"), start)
@@ -203,6 +234,7 @@ async fn two_apps_write_one_ordered_link_trace() -> TestResult {
     let approved = client
         .post(format!("{beta_url}/suite/authorizations"), approve)
         .await?;
+    approve_unrelated_links(&beta_url, &authorize).await?;
     let callback = client.http.get(text(&approved, "redirectUrl")?);
     let answer = client.send(callback).await?;
     let location = parameters(answer.headers()["location"].to_str()?)?;
