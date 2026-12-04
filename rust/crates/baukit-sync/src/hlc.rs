@@ -373,6 +373,8 @@ mod proofs {
     /// `max(physical, state.wall) + 1` (the +1 is counter rollover); Err never
     /// changes a value (the function is pure) and nothing panics.
     /// Bounds: components within 4 of zero or their maximum, no loops.
+    /// Guards: baukit_sync::hlc::now_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
     #[kani::proof]
     fn now_step_advances_within_bound() {
         let state = any_valid_step();
@@ -388,6 +390,8 @@ mod proofs {
     /// (the +1 is counter rollover). A remote beyond the drift bound is
     /// rejected. No panic. Bounds: components within 4 of zero or their
     /// maximum, drift below 4, no loops.
+    /// Guards: baukit_sync::hlc::observe_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `check_drift(remote_wall, physical, max_drift_ms)` -> `check_drift(physical, physical, max_drift_ms)`
     #[kani::proof]
     fn observe_step_respects_drift_bound() {
         let state = any_valid_step();
@@ -412,6 +416,10 @@ mod proofs {
     /// K-10: encode and decode round trip over all valid components, and
     /// `compare` orders valid timestamps exactly like their components.
     /// Bounds: components within 4 of zero or their maximum, no loops.
+    /// Guards: baukit_sync::hlc::encode
+    /// Guards: baukit_sync::hlc::decode
+    /// Guards: baukit_sync::hlc::compare
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `left.cmp(&right)` -> `right.cmp(&left)`
     #[kani::proof]
     fn encode_round_trips_and_compare_is_lexicographic() {
         let left = any_valid_step();

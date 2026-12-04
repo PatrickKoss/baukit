@@ -74,6 +74,8 @@ mod proofs {
 
     /// K-15
     /// Bounds: every `i64` timestamp and now, no loops.
+    /// Guards: baukit_suite::domain::signature_timestamp_valid
+    /// Mutant: crates/baukit-suite/src/domain/mod.rs: `<= SUITE_SIGNATURE_WINDOW_SECONDS` -> `< SUITE_SIGNATURE_WINDOW_SECONDS`
     #[kani::proof]
     fn signature_window_is_symmetric_without_overflow() {
         let timestamp: i64 = kani::any();
@@ -87,6 +89,8 @@ mod proofs {
 
     /// K-16
     /// Bounds: ASCII schemes of 0 to 7 bytes, own scheme of 0 to 3 bytes, unwind 8.
+    /// Guards: baukit_suite::domain::return_url::is_own_native_scheme
+    /// Mutant: crates/baukit-suite/src/domain/return_url.rs: `base == own_scheme` -> `base.starts_with(own_scheme)`
     #[kani::proof]
     #[kani::unwind(8)]
     fn native_scheme_is_own_or_opted_in_dev() {

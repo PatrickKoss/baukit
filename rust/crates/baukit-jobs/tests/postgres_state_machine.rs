@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! P-10: jobs lifecycle as a random state machine on PostgreSQL.
+//! The jobs lifecycle as a random state machine on PostgreSQL.
 //!
 //! `LIVE` jobs in the queue at once and three runner slots: two share worker id
 //! `w1`, one is `w2`, the slots of `models/JobLease`. Actions are claim,
@@ -42,6 +42,9 @@ impl Random {
     }
 }
 
+/// P-10: a job only reaches `succeeded` through a completion by its latest attempt.
+/// Guards: baukit_jobs::store::lease::finish_on
+/// Mutant: crates/baukit-jobs/src/store/lease.rs: `owned_lease_predicate!("$5")` -> `owned_lease_predicate!("GREATEST($5, attempts)")`
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), Box<dyn Error>> {

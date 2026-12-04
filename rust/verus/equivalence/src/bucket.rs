@@ -27,6 +27,10 @@ mod tests {
     }
 
     proptest! {
+        /// V-02: twin and production `refill` and `admit` agree on sampled inputs.
+        /// Guards: baukit_ratelimit::kernels::bucket::refill
+        /// Guards: baukit_ratelimit::kernels::bucket::admit
+        /// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `now_ms.saturating_sub(last_ms)` -> `now_ms.abs_diff(last_ms)`
         #[test]
         fn admit_matches_production(
             tokens in unit(),
@@ -67,6 +71,9 @@ mod proofs {
 
     /// V-02: twin and production `refill` and `admit` agree with a stopped refill.
     /// Bounds: rate 0; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`.
+    /// Guards: baukit_ratelimit::kernels::bucket::refill
+    /// Guards: baukit_ratelimit::kernels::bucket::admit
+    /// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `rate.max(1)` -> `rate.max(2)`
     #[kani::proof]
     fn admit_equivalent_rate_zero() {
         admit_matches_at_rate(0);
@@ -74,6 +81,9 @@ mod proofs {
 
     /// V-02: the same with the smallest non-zero rate.
     /// Bounds: rate 1; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`.
+    /// Guards: baukit_ratelimit::kernels::bucket::refill
+    /// Guards: baukit_ratelimit::kernels::bucket::admit
+    /// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `rate.max(1)` -> `rate.max(2)`
     #[kani::proof]
     fn admit_equivalent_rate_one() {
         admit_matches_at_rate(1);
@@ -81,6 +91,9 @@ mod proofs {
 
     /// V-02: the same with a rate that leaves a remainder in `retry_ms`.
     /// Bounds: rate 7; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`.
+    /// Guards: baukit_ratelimit::kernels::bucket::refill
+    /// Guards: baukit_ratelimit::kernels::bucket::admit
+    /// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `.div_ceil(rate.max(1))` -> ` / rate.max(1)`
     #[kani::proof]
     fn admit_equivalent_rate_seven() {
         admit_matches_at_rate(7);
@@ -88,6 +101,9 @@ mod proofs {
 
     /// V-02: the same with a rate whose refill saturates after one millisecond.
     /// Bounds: rate `u64::MAX`; tokens, elapsed time, capacity and cost each `<= 15` or `u64::MAX`.
+    /// Guards: baukit_ratelimit::kernels::bucket::refill
+    /// Guards: baukit_ratelimit::kernels::bucket::admit
+    /// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `elapsed.saturating_mul(rate)` -> `elapsed.wrapping_mul(rate)`
     #[kani::proof]
     fn admit_equivalent_rate_max() {
         admit_matches_at_rate(u64::MAX);

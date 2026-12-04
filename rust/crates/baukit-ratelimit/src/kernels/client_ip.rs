@@ -134,10 +134,6 @@ mod proofs {
         (entries, len)
     }
 
-    fn select(entries: &[Option<IpAddr>], peer: Option<IpAddr>, hops: usize) -> Option<IpAddr> {
-        select_forwarded_with(entries, peer, hops, |entry| *entry)
-    }
-
     /// K-01: two XFF lists that agree on their rightmost `hops` entries give equal results.
     ///
     /// Entries are modelled as already-parsed `Option<IpAddr>` (IPv4 only, `None` for an
@@ -145,6 +141,8 @@ mod proofs {
     /// parser is the only part of [`select_forwarded_ip`] this abstracts. Lists hold at
     /// most 6 entries and hops ranges over 0..=4. Unwind 8 covers the suffix comparison.
     /// Bounds: lists of 0 to 6 IPv4 or unparseable entries, hops 0 to 4, unwind 8.
+    /// Guards: baukit_ratelimit::kernels::client_ip::select_forwarded_with
+    /// Mutant: crates/baukit-ratelimit/src/kernels/client_ip.rs: `.checked_sub(hops)` -> `.checked_sub(entries.len())`
     #[kani::proof]
     #[kani::unwind(8)]
     fn forwarded_selection_ignores_client_controlled_entries() {
@@ -157,14 +155,16 @@ mod proofs {
         }
         let peer = any_ip();
         assert_eq!(
-            select(&left[..left_len], peer, hops),
-            select(&right[..right_len], peer, hops)
+            select_forwarded_with(&left[..left_len], peer, hops, |entry| *entry),
+            select_forwarded_with(&right[..right_len], peer, hops, |entry| *entry)
         );
     }
 
     /// K-02: the result is the peer or the entry at `len - hops`, never anything else.
     /// Same entry model and bounds as K-01.
     /// Bounds: lists of 0 to 6 IPv4 or unparseable entries, hops 0 to 4, unwind 8.
+    /// Guards: baukit_ratelimit::kernels::client_ip::select_forwarded_with
+    /// Mutant: crates/baukit-ratelimit/src/kernels/client_ip.rs: `.checked_sub(hops)` -> `.checked_sub(hops + 1)`
     #[kani::proof]
     #[kani::unwind(8)]
     fn forwarded_selection_is_peer_or_trusted_entry() {
@@ -172,7 +172,7 @@ mod proofs {
         let hops: usize = kani::any();
         kani::assume(hops <= MAX_HOPS);
         let peer = any_ip();
-        let result = select(&entries[..len], peer, hops);
+        let result = select_forwarded_with(&entries[..len], peer, hops, |entry| *entry);
         let trusted = len
             .checked_sub(hops)
             .filter(|_| hops > 0)
@@ -184,6 +184,8 @@ mod proofs {
     /// IPv4-mapped addresses bucket as their IPv4 address. Symbolic 128-bit addresses
     /// and prefixes 0..=128; no loops.
     /// Bounds: every pair of 128-bit addresses, prefix 0 to 128, no loops.
+    /// Guards: baukit_ratelimit::kernels::client_ip::ip_bucket
+    /// Mutant: crates/baukit-ratelimit/src/kernels/client_ip.rs: `ip.to_canonical()` -> `ip`
     #[kani::proof]
     fn ip_bucket_groups_exactly_by_prefix() {
         let prefix: u8 = kani::any();

@@ -509,6 +509,8 @@ mod proofs {
 
     /// K-13. Bounds: all `u64` triples, no loops. `Ok` implies
     /// `now < expires <= now + max_ahead` with the sum taken in `u128`.
+    /// Guards: baukit_core::media_grant::check_expiry
+    /// Mutant: crates/baukit-core/src/media_grant.rs: `expires <= now` -> `expires < now`
     #[kani::proof]
     fn check_expiry_bounds() {
         let (expires, now, max_ahead): (u64, u64, u64) = (kani::any(), kani::any(), kani::any());
@@ -520,6 +522,8 @@ mod proofs {
 
     /// K-14. Bounds: ASCII strings of 0 to 4 bytes, unwind 8. An accepted expiry is
     /// non-empty decimal digits without a leading zero whose value matches the text.
+    /// Guards: baukit_core::media_grant::parse_expires
+    /// Mutant: crates/baukit-core/src/media_grant.rs: `!text.starts_with('0')` -> `!text.ends_with('0')`
     #[kani::proof]
     #[kani::unwind(8)]
     fn parse_expires_accepts_only_canonical_text() {
@@ -542,6 +546,8 @@ mod proofs {
     /// K-14. Bounds: ASCII strings of 0 to 4 bytes, unwind 8. Every accepted string
     /// is non-empty and uses only the base64url alphabet, so `\n`, `=` and `+`
     /// never pass; the round-trip check itself runs in the unit tests.
+    /// Guards: baukit_core::media_grant::valid_key_id
+    /// Mutant: crates/baukit-core/src/media_grant.rs: `.all(is_base64url_byte)` -> `.any(is_base64url_byte)`
     #[kani::proof]
     #[kani::unwind(8)]
     fn base64url_anchor_rejects_foreign_bytes() {

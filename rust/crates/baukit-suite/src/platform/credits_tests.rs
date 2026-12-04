@@ -1,4 +1,4 @@
-//! P-16: the response checks against a scripted hub ledger.
+//! The response checks against a scripted hub ledger.
 
 use super::*;
 use proptest::prelude::*;
@@ -90,8 +90,10 @@ fn tamper() -> impl Strategy<Value = Tamper> {
 }
 
 proptest! {
-    /// Each accepted reservation is finished at most once, accepted charges
+    /// P-16: each accepted reservation is finished at most once, accepted charges
     /// never exceed accepted reservations, and a replay after settle is refused.
+    /// Guards: baukit_suite::platform::credits::checked_settlement
+    /// Mutant: crates/baukit-suite/src/platform/credits.rs: `charged <= reservation.amount && charged <= actual_amount` -> `charged <= reservation.amount`
     #[test]
     fn accepted_answers_follow_the_reservation_state_machine(
         steps in prop::collection::vec((op(), tamper()), 1..60)

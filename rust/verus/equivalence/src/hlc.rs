@@ -85,11 +85,17 @@ mod tests {
     }
 
     proptest! {
+        /// V-01: twin and production `now_step` agree on sampled inputs.
+        /// Guards: baukit_sync::hlc::now_step
+        /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
         #[test]
         fn now_step_matches(wall in component(), count in counter(), physical in component()) {
             prop_assert!(now_matches((wall, count), physical));
         }
 
+        /// V-01: twin and production `observe_step` agree on sampled inputs.
+        /// Guards: baukit_sync::hlc::observe_step
+        /// Mutant: crates/baukit-sync/src/hlc.rs: `check_drift(remote_wall, physical, max_drift_ms)` -> `check_drift(physical, physical, max_drift_ms)`
         #[test]
         fn observe_step_matches(
             wall in component(),
@@ -101,6 +107,10 @@ mod tests {
             prop_assert!(observe_matches((wall, count), physical, remote, drift));
         }
 
+        /// V-01: twin and production `encode` and `decode` agree on sampled inputs.
+        /// Guards: baukit_sync::hlc::encode
+        /// Guards: baukit_sync::hlc::decode
+        /// Mutant: crates/baukit-sync/src/hlc.rs: `timestamp - 1` -> `timestamp`
         #[test]
         fn codec_matches_production(wall in component(), count in counter(), timestamp in component()) {
             prop_assert!(codec_matches(wall, count, timestamp));
@@ -114,6 +124,8 @@ mod proofs {
 
     /// V-01: twin and production `now_step` agree on every input.
     /// Bounds: none, straight-line code over unconstrained `i64`.
+    /// Guards: baukit_sync::hlc::now_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
     #[kani::proof]
     fn now_step_equivalent() {
         assert!(now_matches((kani::any(), kani::any()), kani::any()));
@@ -121,6 +133,8 @@ mod proofs {
 
     /// V-01: twin and production `observe_step` agree on every input.
     /// Bounds: none, straight-line code over unconstrained `i64`.
+    /// Guards: baukit_sync::hlc::observe_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `state.1.max(remote_counter) + 1` -> `state.1 + 1`
     #[kani::proof]
     fn observe_step_equivalent() {
         assert!(observe_matches(
@@ -133,6 +147,9 @@ mod proofs {
 
     /// V-01: twin and production `encode` and `decode` agree on every input.
     /// Bounds: none, straight-line code over unconstrained `i64`.
+    /// Guards: baukit_sync::hlc::encode
+    /// Guards: baukit_sync::hlc::decode
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `encoded > MAX_ENCODED_TIMESTAMP` -> `encoded >= MAX_ENCODED_TIMESTAMP`
     #[kani::proof]
     fn codec_equivalent() {
         assert!(codec_matches(kani::any(), kani::any(), kani::any()));

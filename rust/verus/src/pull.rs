@@ -3,7 +3,7 @@
 //! same way. The twin keeps the merged rows in table order; production sorts
 //! them afterwards, which changes order but not membership.
 //!
-//! V-03. Every page either advances the cursor strictly or returns
+//! The V-03 property: every page either advances the cursor strictly or returns
 //! `more = false`, and no row with `(revision, id)` above the cursor and at or
 //! below `hi` is skipped.
 use vstd::prelude::*;
@@ -167,6 +167,8 @@ pub fn merge_pull_page(window: &PullWindow, tables: &Vec<Vec<Pos>>, limit: usize
 /// `LIMIT limit` with `limit >= 1`: the page advances the cursor strictly or
 /// reports `more = false`, and every row of every table inside the window is
 /// either in the page or above the returned cursor.
+/// Guards: baukit_sync::pull::merge_pull_page
+/// Mutant: crates/baukit-sync/src/pull.rs: `.min();` -> `.max();`
 pub proof fn page_progress_and_no_skip(
     window: PullWindow,
     all: Seq<Seq<Pos>>,

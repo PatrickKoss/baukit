@@ -133,6 +133,8 @@ mod proofs {
 
     /// K-23: every `u16` status, both body answers. No loops, so no unwind bound.
     /// Bounds: every `u16` status, both body answers, no loops.
+    /// Guards: baukit_erasure::kernel::deletion_status_outcome
+    /// Mutant: crates/baukit-erasure/src/kernel.rs: `status == NOT_FOUND && body_says_missing` -> `status == NOT_FOUND`
     #[kani::proof]
     fn deletion_outcome_ok_only_for_2xx_or_missing_404() {
         let status: u16 = kani::any();
@@ -147,6 +149,8 @@ mod proofs {
 
     /// K-22: every fence row and session time over the full `i64` range. No loops.
     /// Bounds: every fence row and `i64` login time, no loops.
+    /// Guards: baukit_erasure::kernel::fence_rejects
+    /// Mutant: crates/baukit-erasure/src/kernel.rs: `at <= fence.erased_at` -> `at < fence.erased_at`
     #[kani::proof]
     fn fence_matches_truth_table() {
         let present: bool = kani::any();
@@ -171,6 +175,8 @@ mod proofs {
 
     /// K-22: all four replay inputs. No loops.
     /// Bounds: all four boolean inputs, no loops.
+    /// Guards: baukit_erasure::kernel::replay_decision
+    /// Mutant: crates/baukit-erasure/src/kernel.rs: `if same_subject` -> `if !same_subject`
     #[kani::proof]
     fn replay_matches_truth_table() {
         let exists: bool = kani::any();

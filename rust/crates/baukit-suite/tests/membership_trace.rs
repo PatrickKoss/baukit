@@ -1,6 +1,6 @@
 #![cfg(test)]
 #![cfg(all(feature = "platform", feature = "trace-validation"))]
-//! P-15 in model shape: the MembershipCache trace test.
+//! The MembershipCache trace test.
 //!
 //! Two replicas, each a `HubAccountPlan` with its own membership cache, share
 //! one hub and one clock. The machine takes only the steps
@@ -169,6 +169,9 @@ fn model_answer(answer: Option<OrganizationRole>) -> Result<&'static str, TestEr
     answer.map_or(Ok("none"), model_role)
 }
 
+/// P-15: `models/trace-check.sh` accepts every trace of two replicas caching one membership.
+/// Guards: baukit_suite::platform::plan_organization::HubOrganizationPlans::store
+/// Mutant: crates/baukit-suite/src/platform/plan_organization.rs: `members.epoch(&key) != started` -> `false`
 #[tokio::test]
 async fn membership_cache_trace_matches_the_hub() -> Result<(), TestError> {
     for seed in 1..=SEEDS {

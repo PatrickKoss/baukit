@@ -75,6 +75,7 @@ migrations = 30
 "scripts/check-migrations.py" = ["migrations"]
 "scripts/migrations-old-binary.sh" = ["migrations"]
 "scripts/list-proofs.py" = ["kani"]
+"scripts/proof_headers.py" = ["kani"]
 "rust/verus/**" = ["verus"]
 # The CLI embeds models/ and the trace converter for `baukit models`.
 "models/**" = ["models", "model-traces", "cli", "fixtures", "mcp-fixture", "native-android"]

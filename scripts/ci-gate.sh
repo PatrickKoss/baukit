@@ -265,6 +265,7 @@ step_verus() {
     echo "verus: rust/verus does not exist yet"
     return 0
   fi
+  python3 scripts/list-proofs.py --check
   cargo verus verify --manifest-path rust/verus/Cargo.toml
   cargo clippy --locked --manifest-path rust/verus/Cargo.toml --all-targets -- -D warnings
   cargo clippy --locked --manifest-path rust/verus/equivalence/Cargo.toml --all-targets -- -D warnings

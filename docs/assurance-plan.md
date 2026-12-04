@@ -680,8 +680,8 @@ then merges forward into `task/assurance`.
 
 ### 0.39.0
 
-- [ ] PV-0 ADR 0027 for products
-- [ ] PV-1 `Guards:` and `Mutant:` headers in baukit
+- [x] PV-0 ADR 0027 for products
+- [x] PV-1 `Guards:` and `Mutant:` headers in baukit
 - [ ] PV-2 declared-mutant runner and `kani::cover!`
 - [ ] PV-3 skill `baukit-critical-proofs`
 - [ ] PV-4 `baukit check` rule `proofs`
