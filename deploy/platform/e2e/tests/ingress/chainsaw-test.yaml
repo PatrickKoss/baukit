@@ -110,6 +110,13 @@ spec:
               config=$(curl -ksSf --resolve "$web:$port:127.0.0.1" "https://$web:$port/runtime-config.json")
               [ "$config" = '{"apiUrl":"https://echo-ingress.localhost"}' ] || { echo "unexpected runtime config: $config" >&2; exit 1; }
               echo "traefik routed $web to the web app, which serves web.runtime.API_URL"
+              for name in "$host" "$web"; do
+                headers=$(curl -ksS -o /dev/null -D - --resolve "$name:$port:127.0.0.1" "https://$name:$port/" | tr -d '\r')
+                for header in 'strict-transport-security: max-age=31536000' 'x-content-type-options: nosniff' 'x-frame-options: DENY'; do
+                  printf '%s\n' "$headers" | grep -qi "^$header" || { echo "$name lacks $header: $headers" >&2; exit 1; }
+                done
+              done
+              echo 'the edge sets its security headers on both routes'
     - name: web-read-only-root
       try:
         - script:

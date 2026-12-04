@@ -20,13 +20,10 @@ migration:
 networkPolicy:
   dns:
     k3sCompatible: true
-ingress:
+route:
   enabled: true
   hosts:
     - host: echo-disruption.localhost
       paths:
         - path: /
           pathType: Prefix
-  # No secretName: Traefik serves its default certificate, and require-ingress-tls needs the host listed.
-  tls:
-    - hosts: [echo-disruption.localhost]

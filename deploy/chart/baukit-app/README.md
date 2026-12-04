@@ -73,7 +73,7 @@ Kubernetes metadata carries `app.kubernetes.io/part-of` and `baukit.dev/product`
 
 ## Networking and scraping
 
-Only the API Service is an Ingress backend. The private ops Service exposes the ops container port inside the cluster and is never referenced by an Ingress. Liveness uses `/healthz`, readiness uses `/readyz`, and Prometheus uses `/metrics`.
+Only the API and web Services are route backends. The private ops Service exposes the ops container port inside the cluster and no route references it. Liveness uses `/healthz`, readiness uses `/readyz`, and Prometheus uses `/metrics`.
 
 Annotation discovery is enabled on ops Services by default. Set `opsService.prometheusScrape.enabled=false` (and the worker equivalent) if the collector does not use annotations. `serviceMonitor.enabled=true` offers an alternative for Prometheus Operator installations; the template is emitted only when the cluster advertises `monitoring.coreos.com/v1/ServiceMonitor`. Those monitors attach the bounded `product`, `<product>-<process>` `service`, and `environment` discovery labels required by the shared dashboards. They set `honorLabels: false`, so an application label that clashes with a target label, such as `namespace`, arrives as `exported_<name>`; the platform's tenant policy refuses `honorLabels: true`. Worker metrics use `job_kind` for the handler type, separate from the Prometheus scrape `job`. The chart ships no CRDs.
 
@@ -246,13 +246,10 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `workerOpsService.type` / `workerOpsService.port` | `ClusterIP` / `9090` | Private worker ops Service settings. |
 | `workerOpsService.annotations` | `{}` | Extra worker ops Service annotations. |
 | `workerOpsService.prometheusScrape.enabled` / `path` | `true` / `/metrics` | Worker annotation-discovery settings. |
-| `ingress.enabled` / `ingress.className` | `false` / `traefik` | Create the API-only Ingress and choose its class. |
-| `ingress.annotations` | `{}` | Additional API Ingress annotations. |
-| `ingress.certManager.clusterIssuer` | `""` | Add the cert-manager cluster-issuer annotation when set. |
-| `ingress.rateLimitMiddleware` | `""` | Add Traefik's router middleware annotation when set; empty keeps the hook disabled. With `canary.enabled`, set the plain name of a Middleware in the release namespace, such as `ratelimit`: Traefik drops an `IngressRoute` that names `...@kubernetescrd`. |
-| `ingress.retry.enabled` / `attempts` / `initialInterval` | `true` / `2` / `100ms` | A Traefik retry `Middleware` on the API Ingress, after the rate limit. Traefik retries only when it cannot reach a pod and stops once a pod answers, whatever the status. Needs the Traefik CRDs; turn it off for another ingress controller. The web Ingress never retries. |
-| `ingress.hosts` | example host/path | Networking v1 host entries, each with `paths[].path` and `paths[].pathType`. |
-| `ingress.tls` | `[]` | Standard Ingress TLS entries with `secretName` and `hosts`. |
+| `route.enabled` | `false` | Create the API `HTTPRoute`. With `canary.enabled` Flagger creates it instead. |
+| `route.parentRef.name` / `namespace` / `sectionName` | `platform` / `traefik` / `https` | Gateway listener that the API and web routes attach to. |
+| `route.rateLimitMiddleware` | `""` | Name of a Traefik `Middleware` in the release namespace that runs on the API and web routes, after the limits of the platform entry point. Rendering fails with `canary.enabled`: Flagger writes that route and cannot attach a Middleware. |
+| `route.hosts` | example host/path | Hostnames, each with `paths[].path` and `paths[].pathType` (`Prefix` or `Exact`). One route serves every host, so all hosts list the same paths. |
 | `autoscaling.enabled` | `false` | Enable an autoscaling/v2 HPA for the API. |
 | `autoscaling.minReplicas` / `maxReplicas` | `2` / `4` | HPA replica range. Two keeps one pod serving through a node drain. |
 | `autoscaling.behavior` | scale down after 300 s stable, scale up at most 100% per 60 s | HPA `spec.behavior`, rendered as given. |
@@ -263,7 +260,7 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `serviceMonitor.labels` | `{}` | Extra labels used by the Prometheus Operator's monitor selector. |
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
 | `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. |
-| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its two `MetricTemplate`s and an `IngressRoute` to Flagger's `TraefikService` instead of the Ingress. See "Progressive delivery". |
+| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its two `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
 | `canary.prometheusAddress` | `""` | Prometheus API the `MetricTemplate`s query. Empty means `http://tenant-metrics-proxy.<namespace>.svc.cluster.local:8080`, which tenant namespaces require. |
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |
 | `canary.analysis.interval` / `threshold` / `stepWeight` / `maxWeight` | `1m` / `5` / `10` / `50` | Flagger analysis schedule; `threshold` failed checks roll back. |
@@ -289,10 +286,13 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 The API and worker Deployments select on `baukit.dev/workload: <fullname>-<process>`, the label the
 platform's Flagger base selects on. With `canary.enabled=true`, Flagger copies the API Deployment to
 `<fullname>-api-primary`, rewrites that label to `<fullname>-api-primary` there, scales the chart's
-Deployment to zero, and runs each new pod template as the canary. Traffic goes through the
-`TraefikService` named `<fullname>-api` that Flagger writes, which is why the chart renders an
-`IngressRoute` on `websecure` instead of the Ingress. Its TLS secret is `ingress.tls[0].secretName`, or
-Traefik's default certificate without one.
+Deployment to zero, and runs each new pod template as the canary. Flagger writes the `HTTPRoute`
+`<fullname>-api` from the Canary's `gatewayRefs`, `hosts` and `match`, which the chart fills from
+`route` and the MCP paths, so the chart renders no API route.
+
+Turning `canary.enabled` on for a running release makes Helm delete the chart's route at once, while
+Flagger creates its own only after the primary is ready. The API answers 404 in between. Enable the
+canary with the first install or in a maintenance window.
 
 The API ServiceMonitor sets `rollout="primary"` on series from pods whose workload label ends in
 `-primary` and `rollout="canary"` on the others. The two `MetricTemplate`s filter on
@@ -308,7 +308,7 @@ HPA to `<fullname>-api-primary`.
 
 ## Web app
 
-`web.enabled` adds a Deployment, Service, optional Ingress and NetworkPolicy for the product web
+`web.enabled` adds a Deployment, Service, optional `HTTPRoute` and NetworkPolicy for the product web
 image, which `baukit generate dockerfile` writes as `web/Dockerfile`. The image carries its own nginx
 config: it serves the build, `/healthz` and `/runtime-config.json`, and sends the CSP,
 `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`,
@@ -337,7 +337,7 @@ and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
 
 The root filesystem is read-only. The pod gets two `emptyDir` volumes, `/tmp` (`tmpVolume.sizeLimit`)
 for everything the image renders at start and `/var/cache/nginx` (`web.cacheSizeLimit`).
-`web.ingress` reuses the API ingress class, annotations and cert-manager issuer. Serve web and API
+`web.route` uses `route.parentRef` and `route.rateLimitMiddleware`. Serve web and API
 on one registrable domain (ADR 0006 section 8).
 
 | Value | Default | Description |
@@ -393,7 +393,7 @@ python3 -m unittest discover -s ../../../scripts -p 'test_chart_*.py'
 Set `mcp.enabled`, `mcp.resourceUrl`, `mcp.issuer`, and `mcp.allowedHosts` for a
 backend generated with `--mcp --backend --auth oidc`. The chart passes these values
 as product configuration and adds `/mcp` and the RFC 9728 metadata paths to
-each ingress host. `mcp.allowedOrigins` is an exact list and defaults to empty.
+the API route on every host. `mcp.allowedOrigins` is an exact list and defaults to empty.
 Set `mcp.jwksUri` to fetch signing keys through an internal endpoint, such as
 `http://identity-proxy.platform.svc.cluster.local/jwks`. The public
 issuer and discovery metadata still use `mcp.issuer`. An empty `mcp.jwksUri`

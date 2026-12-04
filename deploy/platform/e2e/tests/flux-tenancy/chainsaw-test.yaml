@@ -210,13 +210,15 @@ spec:
               metadata:
                 name: api
               spec:
-                provider: traefik
+                provider: gatewayapi:v1
                 targetRef:
                   apiVersion: apps/v1
                   kind: Deployment
                   name: api
                 service:
                   port: 80
+                  gatewayRefs:
+                    - {name: platform, namespace: traefik, sectionName: https}
                 analysis:
                   interval: 1m
                   threshold: 1
@@ -398,7 +400,7 @@ spec:
               metadata:
                 name: labelled
               spec:
-                provider: traefik
+                provider: gatewayapi:v1
                 targetRef:
                   apiVersion: apps/v1
                   kind: Deployment
@@ -406,6 +408,9 @@ spec:
                 service:
                   port: 80
                   targetPort: http
+                  gatewayRefs:
+                    - {name: platform, namespace: traefik, sectionName: https}
+                  hosts: [$NAMESPACE-canary.flux-tenancy.invalid]
                 analysis:
                   interval: 1m
                   threshold: 1
@@ -425,6 +430,17 @@ spec:
                 -o jsonpath='{.metadata.labels.app\.kubernetes\.io/name}/{.metadata.labels.app\.kubernetes\.io/part-of}/{.metadata.labels.baukit\.dev/process}'
             check:
               ($stdout): labelled/e2e-flux-tenancy/api
+        # restrict-tenant-http-routes admits the route Flagger writes.
+        - assert:
+            timeout: 4m
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: labelled
+                ownerReferences:
+                  - kind: Canary
+                    name: labelled
     - name: tenant-guards-deny-escapes
       try:
         - script:
@@ -546,13 +562,15 @@ spec:
               metadata:
                 name: platform-template
               spec:
-                provider: traefik
+                provider: gatewayapi:v1
                 targetRef:
                   apiVersion: apps/v1
                   kind: Deployment
                   name: api
                 service:
                   port: 80
+                  gatewayRefs:
+                    - {name: platform, namespace: traefik, sectionName: https}
                 analysis:
                   interval: 1m
                   threshold: 1

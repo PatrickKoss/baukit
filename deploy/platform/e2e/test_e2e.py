@@ -562,7 +562,7 @@ class IngressSuiteTests(unittest.TestCase):
     def test_echo_keeps_the_chart_default_ingress_controller_peer(self):
         values = (E2E / "tests/ingress/values.yaml").read_text()
         self.assertNotRegex(values, r"(?m)^\s*ingressController:")
-        self.assertRegex(values, r"(?m)^ingress:\n  enabled: true$")
+        self.assertRegex(values, r"(?m)^route:\n  enabled: true$")
 
 
 class ChartValuesSuiteTests(unittest.TestCase):
@@ -599,7 +599,7 @@ class ChartValuesSuiteTests(unittest.TestCase):
             ),
             2,
         )
-        self.assertIn("kind: IngressRoute", rendered)
+        self.assertNotIn("kind: HTTPRoute", rendered)
 
 
 class EchoImageTests(unittest.TestCase):

@@ -18,12 +18,12 @@ class McpChartTest(unittest.TestCase):
         return run_process(command, capture_output=True, text=True, check=False)
 
     def test_mcp_routes_and_configuration_are_opt_in(self) -> None:
-        disabled = self.render("ingress.enabled=true")
+        disabled = self.render("route.enabled=true")
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertNotIn("MCP__ENABLED", disabled.stdout)
         self.assertNotIn("oauth-protected-resource", disabled.stdout)
         enabled = self.render(
-            "ingress.enabled=true",
+            "route.enabled=true",
             "mcp.enabled=true",
             "mcp.resourceUrl=https://mcp.example/mcp",
             "mcp.issuer=https://identity.example/realms/product",
@@ -35,7 +35,7 @@ class McpChartTest(unittest.TestCase):
             "/.well-known/oauth-protected-resource",
             "/.well-known/oauth-protected-resource/mcp",
         ]:
-            self.assertIn(f"- path: {path}\n            pathType: Exact", enabled.stdout)
+            self.assertIn(f'type: Exact\n            value: "{path}"\n', enabled.stdout)
         self.assertIn('value: "https://mcp.example/mcp"', enabled.stdout)
         self.assertIn('value: "https://identity.example/realms/product"', enabled.stdout)
         self.assertIn("MCP__ALLOWED_HOSTS", enabled.stdout)

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Breaking: the API and web Ingress are Gateway API `HTTPRoute`s on the platform Gateway. `route.*` replaces `ingress.*` and `web.route` replaces `web.ingress`; the schema refuses the old keys. `className`, `annotations`, `certManager`, `retry` and `tls` are gone: the Gateway listener holds the certificate and the platform entry point retries. `paths` is required on API hosts, every API host lists the same paths, and `pathType` is `Prefix` or `Exact`.
+- Breaking: `route.rateLimitMiddleware` takes the plain name of a Middleware in the release namespace, not `...@kubernetescrd`.
+- Breaking: `canary.enabled` uses Flagger's `gatewayapi:v1` provider, so Flagger writes the API `HTTPRoute`. It needs `route.enabled` and refuses `route.rateLimitMiddleware`, because Flagger cannot attach a Middleware. A canary release keeps only the platform's rate limit. Enabling it on a running release interrupts the API until the primary is ready.
+
 ## [0.38.0] - 2026-12-04
 
 - The README says that `ingress.rateLimitMiddleware` takes the plain Middleware name with `canary.enabled`, not `...@kubernetescrd`.

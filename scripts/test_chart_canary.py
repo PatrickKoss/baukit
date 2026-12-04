@@ -15,7 +15,7 @@ API = f"{RELEASE}-baukit-app-api"
 SERVICE_MONITOR_API = "monitoring.coreos.com/v1/ServiceMonitor"
 CANARY = (
     "canary.enabled=true",
-    "ingress.enabled=true",
+    "route.enabled=true",
     "serviceMonitor.enabled=true",
     "product=shop",
     "deploymentEnvironment=production",
@@ -81,11 +81,10 @@ class WorkloadSelectorTest(unittest.TestCase):
 
 class CanaryTest(unittest.TestCase):
     def test_canary_is_opt_in(self) -> None:
-        docs = render("ingress.enabled=true", "serviceMonitor.enabled=true")
+        docs = render("route.enabled=true", "serviceMonitor.enabled=true")
         self.assertEqual(find(docs, "Canary"), [])
         self.assertEqual(find(docs, "MetricTemplate"), [])
-        self.assertEqual(find(docs, "IngressRoute"), [])
-        self.assertEqual(len(find(docs, "Ingress")), 1)
+        self.assertEqual(len(find(docs, "HTTPRoute")), 1)
         targets = [r["targetLabel"] for r in api_monitor_relabelings(docs)]
         self.assertNotIn("rollout", targets)
 
@@ -93,12 +92,15 @@ class CanaryTest(unittest.TestCase):
         docs = render(*CANARY)
         [canary] = find(docs, "Canary", API)
         spec = canary["spec"]
-        self.assertEqual(spec["provider"], "traefik")
+        self.assertEqual(spec["provider"], "gatewayapi:v1")
         self.assertEqual(
             spec["targetRef"], {"apiVersion": "apps/v1", "kind": "Deployment", "name": API}
         )
         self.assertNotIn("autoscalerRef", spec)
-        self.assertEqual(spec["service"], {"name": API, "port": 80, "targetPort": "http"})
+        service = spec["service"]
+        self.assertEqual(
+            (service["name"], service["port"], service["targetPort"]), (API, 80, "http")
+        )
         gates = {m["name"]: m for m in spec["analysis"]["metrics"]}
         self.assertEqual(set(gates), {"error-percent", "p95-seconds"})
         self.assertEqual(gates["error-percent"]["thresholdRange"], {"max": 1})
@@ -172,40 +174,47 @@ class CanaryTest(unittest.TestCase):
             [(source, ".+", "canary"), (source, ".+-primary", "primary")],
         )
 
-    def test_ingress_becomes_an_ingress_route_to_the_traefik_service(self) -> None:
+    def test_flagger_gets_the_route_and_the_chart_renders_none(self) -> None:
         docs = render(
             *CANARY,
-            "ingress.rateLimitMiddleware=ratelimit",
-            "ingress.tls[0].secretName=shop-tls",
-            "ingress.hosts[0].host=shop.example.com",
-            "ingress.hosts[0].paths[0].path=/",
-            "ingress.hosts[0].paths[0].pathType=Prefix",
-            "ingress.hosts[0].paths[1].path=/exact",
-            "ingress.hosts[0].paths[1].pathType=Exact",
+            "mcp.enabled=true",
+            "mcp.resourceUrl=https://shop.example.com/mcp",
+            "mcp.issuer=https://identity.example.com",
+            "mcp.allowedHosts[0]=shop.example.com",
+            "route.hosts[0].host=shop.example.com",
+            "route.hosts[0].paths[0].path=/",
+            "route.hosts[0].paths[0].pathType=Prefix",
+            "route.hosts[0].paths[1].path=/exact",
+            "route.hosts[0].paths[1].pathType=Exact",
         )
-        self.assertEqual(find(docs, "Ingress"), [])
-        [route] = find(docs, "IngressRoute")
-        self.assertEqual(route["spec"]["entryPoints"], ["websecure"])
-        self.assertEqual(route["spec"]["tls"], {"secretName": "shop-tls"})
-        routes = route["spec"]["routes"]
+        self.assertEqual(find(docs, "HTTPRoute"), [])
+        [canary] = find(docs, "Canary")
+        service = canary["spec"]["service"]
         self.assertEqual(
-            [r["match"] for r in routes],
+            service["gatewayRefs"],
+            [{"name": "platform", "namespace": "traefik", "sectionName": "https"}],
+        )
+        self.assertEqual(service["hosts"], ["shop.example.com"])
+        self.assertEqual(
+            [match["uri"] for match in service["match"]],
             [
-                "Host(`shop.example.com`) && PathPrefix(`/`)",
-                "Host(`shop.example.com`) && Path(`/exact`)",
+                {"exact": "/mcp"},
+                {"exact": "/.well-known/oauth-protected-resource"},
+                {"exact": "/.well-known/oauth-protected-resource/mcp"},
+                {"prefix": "/"},
+                {"exact": "/exact"},
             ],
         )
-        for entry in routes:
-            self.assertEqual(entry["services"], [{"kind": "TraefikService", "name": API}])
-            self.assertEqual(
-                entry["middlewares"],
-                [{"name": "ratelimit"}, {"name": f"{RELEASE}-baukit-app-retry"}],
-            )
 
-    def test_cert_manager_annotation_is_refused_with_a_canary(self) -> None:
-        result = render_raw(*CANARY, "ingress.certManager.clusterIssuer=letsencrypt")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("issue a Certificate", result.stderr)
+    def test_canary_refuses_values_flagger_cannot_apply(self) -> None:
+        for setting, message in [
+            ("route.enabled=false", "canary.enabled needs route.enabled=true"),
+            ("route.rateLimitMiddleware=limit", "cannot apply route.rateLimitMiddleware"),
+        ]:
+            with self.subTest(setting=setting):
+                result = render_raw(*CANARY, setting)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_schema_rejects_a_zero_step_weight(self) -> None:
         result = render_raw(*CANARY, "canary.analysis.stepWeight=0")

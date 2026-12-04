@@ -76,8 +76,5 @@ platform:
 # PLATFORM_CLIENT__API_URL in config.overrides and puts PLATFORM_CLIENT__TOKEN in
 # the runtime Secret with the product prefix.
 
-ingress:
-  enabled: false
-
 serviceMonitor:
   enabled: false
