@@ -239,6 +239,7 @@ mod proofs {
         let token = kani::any::<bool>().then(|| PlanOrganization(Uuid::from_u128(kani::any())));
         let named = kani::any::<bool>().then(|| Uuid::from_u128(kani::any()));
         if let Ok(FeatureSubject::Organization(id)) = resolve_subject(token, named, None) {
+            kani::cover!();
             assert_eq!(token, Some(PlanOrganization(id)));
         }
     }

@@ -85,6 +85,7 @@ mod proofs {
             signature_timestamp_valid(timestamp, now),
             (-300..=300).contains(&difference)
         );
+        kani::cover!(difference == -300);
     }
 
     /// K-16
@@ -110,5 +111,6 @@ mod proofs {
                     && scheme.starts_with(own)
                     && scheme.ends_with("-dev"));
         assert_eq!(is_own_native_scheme(scheme, own, allow_dev), expected);
+        kani::cover!(expected && scheme != own);
     }
 }

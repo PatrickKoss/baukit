@@ -191,5 +191,6 @@ mod proofs {
             return;
         };
         assert_eq!(has_token_length(raw), len == TOKEN_CHARS);
+        kani::cover!(len == TOKEN_CHARS);
     }
 }

@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+import proof_kani
+from process_runner import run_process
+from test_verification_scripts import load
+
+proof_mutants = load("proof-mutants")
+
+MANIFEST = '[package]\nname = "demo"\nedition = "2024"\n[workspace]\n'
+KERNEL = """
+pub fn admit(left: u64, cost: u64) -> bool {
+    cost <= left
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P-01: admission.
+    /// Guards: demo::admit
+    /// Mutant: crates/demo/src/lib.rs: `cost <= left` -> `MUTANT`
+    #[test]
+    fn admits() {
+        BODY
+    }
+}
+"""
+EXACT = "assert!(admit(1, 1));"
+TRACE = """
+        let dir = std::env::var("BAUKIT_TRACE_DIR").unwrap() + "/Demo";
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir + "/t.ndjson", admit(1, 1).to_string()).unwrap();
+"""
+TRACE_CHECK = """
+grep -q true "$1/t.ndjson" && exit 0
+echo "FAIL  Demo/t.ndjson: expected accepted, got rejected at line 1"
+exit 1
+"""
+
+
+class ProofMutantsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.write(".gitignore", "target\n")
+        self.write("rust/crates/demo/Cargo.toml", MANIFEST)
+        self.write("models/trace-check.sh", TRACE_CHECK)
+        self.git("init", "--quiet")
+
+    def git(self, *args: str) -> None:
+        run_process(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def run_main(self, *args: str) -> tuple[int, str]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = proof_mutants.main([*args, "--root", str(self.root)])
+        return status, output.getvalue()
+
+    def run_kernel(self, mutant: str, body: str, *args: str) -> tuple[int, str]:
+        source = KERNEL.replace("MUTANT", mutant).replace("BODY", body)
+        self.write("rust/crates/demo/src/lib.rs", source)
+        result = self.run_main(*args)
+        unchanged = (self.root / "rust/crates/demo/src/lib.rs").read_text(encoding="utf-8")
+        self.assertEqual(unchanged, source)
+        return result
+
+    def test_a_mutant_is_caught_and_a_weakened_proof_fails(self) -> None:
+        status, output = self.run_kernel("cost < left", EXACT)
+        self.assertEqual(status, 0, output)
+        self.assertIn("caught P-01 admits", output)
+
+        status, output = self.run_kernel("cost < left", "admit(1, 1);")
+        self.assertEqual(status, 1)
+        self.assertIn("SURVIVED P-01 admits", output)
+
+    def test_a_run_without_a_verdict_is_an_error(self) -> None:
+        cases = [
+            ("cost <= missing", EXACT, "does not compile"),
+            ("cost < left", "assert!(!admit(1, 1));", "fails without a mutant"),
+            ("cost < left", "if !admit(1, 1) { std::process::abort() }", "no test result"),
+            ("{ while cost == left {} true }", EXACT, "timed out"),
+        ]
+        for mutant, body, expected in cases:
+            with self.subTest(expected):
+                timeout = "5" if expected == "timed out" else "300"
+                status, output = self.run_kernel(mutant, body, "--timeout", timeout)
+                self.assertEqual(status, 1)
+                self.assertIn(expected, output)
+                self.assertNotIn("caught", output)
+
+    def test_a_rejected_trace_fails_the_proof(self) -> None:
+        status, output = self.run_kernel("cost < left", TRACE)
+
+        self.assertEqual(status, 0, output)
+        self.assertIn("got rejected at line 1", output)
+
+    def test_changed_since_selects_proofs_of_changed_files(self) -> None:
+        self.run_kernel("cost < left", EXACT, "P-01")
+        self.git("add", ".")
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+        self.git(*identity, "commit", "--quiet", "--no-gpg-sign", "-m", "base")
+
+        self.write("unrelated.txt", "")
+        self.assertIn("0 proofs", self.run_main("--changed-since", "HEAD")[1])
+        status, output = self.run_kernel("cost == 0", EXACT, "--changed-since", "HEAD")
+        self.assertEqual(status, 0, output)
+        self.assertIn("1 proofs", output)
+
+    def test_an_unknown_proof_name_is_refused(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):
+            self.run_main("K-99")
+
+
+class KaniLogTest(unittest.TestCase):
+    def test_only_a_failed_property_refutes_a_harness(self) -> None:
+        log = "Checking harness proofs::admit...\nFailed Checks: {}\nVERIFICATION:- FAILED\n"
+        cases = {"assertion failed: left": True, "unwinding assertion loop 0": False}
+        for check, refuted in cases.items():
+            with self.subTest(check):
+                (run,) = proof_kani.parse(log.format(check))
+                self.assertEqual((run.refuted, run.verified), (refuted, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

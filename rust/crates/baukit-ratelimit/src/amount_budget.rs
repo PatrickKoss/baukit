@@ -785,5 +785,6 @@ mod proofs {
         assert!(reset - duration <= now);
         assert!(now < reset);
         assert!(index * duration == reset - duration);
+        kani::cover!(now < 0);
     }
 }

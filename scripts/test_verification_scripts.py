@@ -160,6 +160,11 @@ GUARD = "/// Guards: baukit_ratelimit::bucket::admit"
 MUTANT = "/// Mutant: crates/baukit-ratelimit/src/bucket.rs: `cost <= left` -> `cost < left`"
 
 
+def kani_run(name: str, covers: str) -> str:
+    reached = f" ** {covers} cover properties satisfied\n" if covers else ""
+    return f"Checking harness proofs::{name}...\n{reached}\nVERIFICATION:- SUCCESSFUL\n"
+
+
 class ListProofsTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -225,12 +230,23 @@ class ListProofsTest(unittest.TestCase):
         self.assertIn("inline_bounds: no `Mutant:` doc line", output)
         self.assertIn("missing_bounds: no `Bounds:` doc line", output)
 
-    def test_counts_only_kani_harnesses_per_crate(self) -> None:
+    def test_kani_log_shows_every_harness_verified_and_reached(self) -> None:
         self.write("src/proofs.rs", HARNESSES)
         self.write("tests/property.rs", f"/// P-01: holds.\n{GUARD}\n{MUTANT}\nfn p() {{}}\n")
+        names = ("admit_bounded", "inline_bounds", "missing_bounds")
+        log = self.root / "kani.log"
 
-        self.assertEqual(self.run_main("--count", "baukit-ratelimit"), (0, "3\n"))
-        self.assertEqual(self.run_main("--count", "baukit-core"), (0, "0\n"))
+        def errors(*covers: str) -> tuple[int, str]:
+            runs = zip(names, covers, strict=False)
+            log.write_text("".join(kani_run(name, cover) for name, cover in runs), encoding="utf-8")
+            return self.run_main("--kani-log", "baukit-ratelimit", str(log))
+
+        self.assertEqual(errors("1 of 1", "2 of 2", "1 of 1"), (0, ""))
+        status, output = errors("0 of 1", "")
+        self.assertEqual(status, 1)
+        self.assertIn("admit_bounded: only 0 of 1 `kani::cover!` reached", output)
+        self.assertIn("inline_bounds: no `kani::cover!`", output)
+        self.assertIn("missing_bounds: Kani did not run it", output)
 
     def test_property_test_with_an_id_needs_a_header(self) -> None:
         self.assertIn("0 header errors", self.check_errors("/// P-01: holds.", GUARD, MUTANT))

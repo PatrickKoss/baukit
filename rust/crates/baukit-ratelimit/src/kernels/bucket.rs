@@ -130,5 +130,7 @@ mod proofs {
             assert!(cost > refilled);
             assert!(after == refilled);
         }
+        kani::cover!(allowed && cost > 0);
+        kani::cover!(!allowed);
     }
 }

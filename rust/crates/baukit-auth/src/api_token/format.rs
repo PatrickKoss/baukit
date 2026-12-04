@@ -197,5 +197,6 @@ mod proofs {
                 .skip(MARKER.len())
                 .all(|byte| byte.is_ascii_alphanumeric());
         assert_eq!(well_formed_bytes(MARKER, input, SHORT_SECRET), expected);
+        kani::cover!(expected);
     }
 }
