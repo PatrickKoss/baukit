@@ -12,7 +12,7 @@ export function repositoryRoot() {
 
 export function trackedFiles(root, paths) {
   const options = { cwd: root, encoding: 'utf8', maxBuffer: Infinity };
-  return execFileSync('git', ['ls-files', '-z', '--', ...paths], options)
+  return execFileSync('git', ['ls-files', '-z', '--error-unmatch', '--', ...paths], options)
     .split('\0')
     .filter((file) => file !== '' && existsSync(join(root, file)));
 }

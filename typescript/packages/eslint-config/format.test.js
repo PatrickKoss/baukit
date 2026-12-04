@@ -71,6 +71,10 @@ describe('unformatted', () => {
     assert.deepEqual(await found(files), ['web/src/a.ts']);
   });
 
+  it('fails for a path without tracked files', async () => {
+    await assert.rejects(unformatted(repository({}), ['wbe']), /did not match any file/);
+  });
+
   it('names a file prettier cannot parse', async () => {
     await assert.rejects(
       found({ 'web/src/a.ts': 'const = ;\n' }),
