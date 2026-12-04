@@ -24,7 +24,10 @@
 # round before an outage, and outage-seen fails unless a later round failed, so the traffic met the
 # outage. collect stops the workload and the product, exports the trace lines PostgreSQL committed,
 # copies the trace files out of the PVC into OUT, runs `baukit models trace --collect` and fails
-# unless it accepted a JobLease and a SyncPull trace and rejected none. Exit status 2 means usage
+# unless it accepted a JobLease and a SyncPull trace and rejected none. After evict it checks JobLease
+# on both sides of the eviction, but SyncPull only up to it: the replacement API process did not see
+# the owner's first writes, which SyncPullTrace needs. collect prints the SyncPull files it left out
+# and keeps them in OUT/left-out (trace_mid_history.py holds the rule). Exit status 2 means usage
 # errors.
 set -euo pipefail
 
@@ -44,7 +47,7 @@ database_timeout=8m
 mark_dir=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/traces
 
 usage() {
-  sed -n '5,28p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,31p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -163,6 +166,8 @@ config:
     # The workload calls the API directly, without an ingress hop.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: 0
     WORKER__POLL_INTERVAL_MILLISECONDS: 250
+    # JobLease.tla knows the workers w1 and w2.
+    WORKER__WORKER_ID: w1
 networkPolicy:
   dns:
     k3sCompatible: true
@@ -313,6 +318,7 @@ YAML
 
 install() {
   local namespace=$1 release=$2 database=$3
+  rm -f "$mark_dir/$release.evicted"
   kubectl -n "$namespace" create configmap "$release-workload" --from-file="$e2e_dir/trace_workload.py" \
     --dry-run=client -o yaml | kubectl -n "$namespace" apply -f - >/dev/null
   workload_volume "$release" | kubectl -n "$namespace" apply -f - >/dev/null
@@ -346,6 +352,8 @@ evict() {
   mapfile -t pods < <(kubectl -n "$namespace" get pods -o name \
     -l "app.kubernetes.io/instance=$release,app.kubernetes.io/component in (api,worker)")
   ((${#pods[@]})) || { printf 'no pods of %s to evict\n' "$release" >&2; return 1; }
+  mkdir -p "$mark_dir"
+  [[ -e $mark_dir/$release.evicted ]] || printf '%s\n' "${pods[@]#pod/}" >"$mark_dir/$release.evicted"
   for pod in "${pods[@]}"; do
     kubectl create --raw "/api/v1/namespaces/$namespace/pods/${pod#pod/}/eviction" -f - >/dev/null <<JSON
 {"apiVersion": "policy/v1", "kind": "Eviction", "metadata": {"name": "${pod#pod/}", "namespace": "$namespace"}}
@@ -429,16 +437,23 @@ check_collect() {
   return "$status"
 }
 
-collect() {
-  local namespace=$1 release=$2 database=$3 out=$4 status=0
+# Usage: check_traces RELEASE OUT. Validates the files in OUT/traces.
+check_traces() {
+  local release=$1 out=$2 status=0
   local baukit=${BAUKIT_E2E_BAUKIT_BIN:-$repo_root/cli/target/debug/baukit}
-  mkdir -p "$out"
-  stop_traffic "$namespace" "$release"
-  copy_traces "$namespace" "$release" "$database" "$out/traces"
+  python3 "$e2e_dir/trace_mid_history.py" "$out/traces" "$mark_dir/$release.evicted" "$out/left-out" || return 1
   (cd "$repo_root" && "$baukit" models trace --collect "$out/traces" --models models) >"$out/collect.log" 2>&1 ||
     status=$?
   check_collect "$out/collect.log" || status=1
   [[ $status == 0 ]] || { printf 'trace validation failed; see %s/collect.log\n' "$out" >&2; return 1; }
+}
+
+collect() {
+  local namespace=$1 release=$2 database=$3 out=$4
+  mkdir -p "$out"
+  stop_traffic "$namespace" "$release"
+  copy_traces "$namespace" "$release" "$database" "$out/traces"
+  check_traces "$release" "$out"
 }
 
 uninstall() {
@@ -468,6 +483,7 @@ main() {
     failed-after:1) failed_after "$@" ;;
     collect:4) collect "$@" ;;
     uninstall:3) uninstall "$@" ;;
+    check-traces:2) check_traces "$@" ;;
     check-collect:1) check_collect "$@" ;;
     workload:1) workload "$@" ;;
     workload-volume:1) workload_volume "$@" ;;

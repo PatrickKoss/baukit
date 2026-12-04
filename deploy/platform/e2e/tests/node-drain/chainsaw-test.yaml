@@ -15,8 +15,10 @@ spec:
     runs while that traffic flows. A dry run evicts nothing, so the suite then sends the API and
     worker pods through the Eviction API, as a real drain does, without cordoning the node the
     other suites share. It fails unless the workload keeps finishing rounds
-    against the replacement pods and `baukit models trace --collect` accepts the JobLease and SyncPull traces. The traces land in the artifacts under
-    traces/.
+    against the replacement pods and `baukit models trace --collect` accepts the JobLease and SyncPull
+    traces. JobLease covers both sides of the eviction. SyncPull covers only the evicted API pod,
+    because its replacement started mid-history, so the suite does not check SyncPull after the
+    eviction. The traces land in the artifacts under traces/.
   timeouts:
     exec: 20m
   steps:
