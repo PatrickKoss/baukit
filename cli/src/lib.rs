@@ -152,12 +152,14 @@ const EXPECTED_MOBILE_FILES: &[&str] = &[
     "mobile/src/localization/de.ts",
     "mobile/src/localization/en.ts",
     "mobile/src/localization/i18n.ts",
-    "mobile/src/limits.ts",
-    "mobile/src/limits.test.ts",
     "mobile/src/theme.ts",
     "mobile/src/tokens.ts",
     "mobile/src/record-store.ts",
 ];
+
+/// Only the items screen without sign-in checks a limit.
+const EXPECTED_MOBILE_NO_AUTH_FILES: &[&str] =
+    &["mobile/src/limits.ts", "mobile/src/limits.test.ts"];
 
 const EXPECTED_WEB_FILES: &[&str] = &[
     "scripts/with-loopback-network.sh",
@@ -171,8 +173,6 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/src/App.tsx",
     "web/src/api.ts",
     "web/src/runtime-config.ts",
-    "web/src/limits.ts",
-    "web/src/limits.test.ts",
     "web/src/tokens.css",
     "web/e2e/playwright.config.ts",
     "web/e2e/qa.config.ts",

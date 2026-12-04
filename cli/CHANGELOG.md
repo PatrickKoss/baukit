@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- New products with a web or mobile client run knip, which fails on unused exports and import cycles. Strict products also fail on new code clones. The steps are `ts-unused` and `ts-duplicates`.
+- `baukit doctor` no longer requires `web/src/limits.ts`, and requires `mobile/src/limits.ts` only in products without auth.
 - `baukit check suppressions` reports an ESLint rule level on a line below the rule name, as prettier formats long options.
 - `baukit doctor` requires the `maestro-lint` and `native-lint` steps in the gate of a strict mobile product.
 - `baukit generate openapi-client` writes `@generated` as the first line of each client.

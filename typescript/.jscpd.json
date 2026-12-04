@@ -1,0 +1,4 @@
+{
+  "format": ["typescript", "tsx", "javascript", "jsx"],
+  "ignore": ["**/*.test.*", "**/*.d.ts", "**/test-support/**", "**/dist/**"]
+}

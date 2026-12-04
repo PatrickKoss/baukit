@@ -113,7 +113,7 @@ fn waivers_cover_every_active_expected_file_group() -> Result<()> {
             "scripts/check-markdown-links.test.py",
             "Markdown link check",
         ),
-        ("mobile/src/limits.test.ts", "mobile"),
+        ("mobile/src/record-store.ts", "mobile"),
         ("mobile/src/analytics.ts", "mobile"),
         (CONSOLE_SPEC, "web"),
         ("web/src/analytics.ts", "web"),

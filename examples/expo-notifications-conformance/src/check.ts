@@ -13,12 +13,7 @@ export function canonical(value: unknown): string {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
       return entry;
     }
-    const record = entry as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.keys(record)
-        .sort()
-        .map((key) => [key, record[key]]),
-    );
+    return Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1)));
   });
 }
 

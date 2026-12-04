@@ -8,7 +8,7 @@ import type {
 } from '@baukit/auth-native';
 import type { PropsWithChildren, ReactNode } from 'react';
 
-export type { SignInOrganization, SignInSession, SignInUser } from '@baukit/api-runtime';
+export type { SignInSession } from '@baukit/api-runtime';
 
 /** The calls the app makes on a sign-in adapter, whichever provider sits behind it. */
 export interface SignInClient {

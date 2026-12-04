@@ -303,5 +303,21 @@ class RunBaukitCliTests(unittest.TestCase):
         self.assertEqual(target, "/logs/baukit-target")
 
 
+class BaseRevisionTests(unittest.TestCase):
+    def test_single_commit_is_its_own_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = f"""set -eu
+git init -q
+git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false \\
+  commit -q --allow-empty -m first
+unset BAUKIT_BASE_REVISION BAUKIT_GATE_BASE
+{gate_function("use_base_revision")}
+use_base_revision
+[ "$base_revision" = "$(git rev-parse HEAD)" ]
+"""
+            result = run_process(["sh", "-c", script], cwd=directory, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

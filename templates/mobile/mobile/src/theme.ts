@@ -55,42 +55,40 @@ export interface AppThemeProviderProps extends PropsWithChildren {
   readonly persistMode: (mode: ThemePreference) => Promise<void>;
 }
 
-const themeColors = {
-  background: {
-    primary: {
-      light: tokens.color.background.primary.light,
-      dark: tokens.color.background.primary.dark,
+export const themeTokenSource = {
+  color: {
+    background: {
+      primary: {
+        light: tokens.color.background.primary.light,
+        dark: tokens.color.background.primary.dark,
+      },
+      surface: { light: '#f4f6f8', dark: '#1c1f23' },
+      accent: {
+        light: tokens.color.background.accent.light,
+        dark: tokens.color.background.accent.dark,
+      },
     },
-    surface: { light: '#f4f6f8', dark: '#1c1f23' },
-    accent: {
-      light: tokens.color.background.accent.light,
-      dark: tokens.color.background.accent.dark,
+    text: {
+      primary: {
+        light: tokens.color.text.primary.light,
+        dark: tokens.color.text.primary.dark,
+      },
+      muted: { light: '#59636e', dark: '#b3bbc4' },
+      onAccent: {
+        light: tokens.color.text.onAccent.light,
+        dark: tokens.color.text.onAccent.dark,
+      },
+    },
+    border: {
+      default: { light: '#d8dde3', dark: '#46505a' },
+    },
+    feedback: {
+      error: { light: '#b42318', dark: '#ff8a80' },
+    },
+    focus: {
+      ring: { light: '#111111', dark: '#ffffff' },
     },
   },
-  text: {
-    primary: {
-      light: tokens.color.text.primary.light,
-      dark: tokens.color.text.primary.dark,
-    },
-    muted: { light: '#59636e', dark: '#b3bbc4' },
-    onAccent: {
-      light: tokens.color.text.onAccent.light,
-      dark: tokens.color.text.onAccent.dark,
-    },
-  },
-  border: {
-    default: { light: '#d8dde3', dark: '#46505a' },
-  },
-  feedback: {
-    error: { light: '#b42318', dark: '#ff8a80' },
-  },
-  focus: {
-    ring: { light: '#111111', dark: '#ffffff' },
-  },
-};
-
-export const themeTokenSource = parseTokens({
-  color: themeColors,
   typography: tokens.typography,
   space: tokens.space,
   radius: tokens.radius,
@@ -106,21 +104,24 @@ export const themeTokenSource = parseTokens({
       background: 'color.background.accent',
     },
   ],
-} satisfies DesignTokens);
+} satisfies DesignTokens;
+
+parseTokens(themeTokenSource);
 
 function createTheme(scheme: ResolvedThemeScheme): AppTheme {
+  const colors = themeTokenSource.color;
   return {
     scheme,
     color: {
-      background: themeColors.background.primary[scheme],
-      surface: themeColors.background.surface[scheme],
-      text: themeColors.text.primary[scheme],
-      muted: themeColors.text.muted[scheme],
-      accent: themeColors.background.accent[scheme],
-      onAccent: themeColors.text.onAccent[scheme],
-      border: themeColors.border.default[scheme],
-      error: themeColors.feedback.error[scheme],
-      focus: themeColors.focus.ring[scheme],
+      background: colors.background.primary[scheme],
+      surface: colors.background.surface[scheme],
+      text: colors.text.primary[scheme],
+      muted: colors.text.muted[scheme],
+      accent: colors.background.accent[scheme],
+      onAccent: colors.text.onAccent[scheme],
+      border: colors.border.default[scheme],
+      error: colors.feedback.error[scheme],
+      focus: colors.focus.ring[scheme],
     },
     space: {
       small: tokens.space.small,

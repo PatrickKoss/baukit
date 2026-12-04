@@ -8,8 +8,8 @@ use anyhow::{Context, Result};
 use crate::{
     AnalyticsAdapter, AuthProvider, ENV_RECONCILIATION_FILES, EXPECTED_AUTH_WEB_FILES,
     EXPECTED_BACKEND_FILES, EXPECTED_COMMON_FILES, EXPECTED_MOBILE_FILES,
-    EXPECTED_STRICT_BACKEND_FILES, EXPECTED_STRICT_FILES, EXPECTED_WEB_FILES,
-    MARKDOWN_LINK_CHECK_FILES, Manifest, QualityProfile,
+    EXPECTED_MOBILE_NO_AUTH_FILES, EXPECTED_STRICT_BACKEND_FILES, EXPECTED_STRICT_FILES,
+    EXPECTED_WEB_FILES, MARKDOWN_LINK_CHECK_FILES, Manifest, QualityProfile,
     doctor_frontend::{VITE_WEB_ONLY_FILES, web_renders_expo_routes},
     doctor_layout,
 };
@@ -89,6 +89,9 @@ fn expected_files(root: &Path, manifest: &Manifest) -> Result<ExpectedFiles> {
         if manifest.capabilities.analytics != AnalyticsAdapter::None {
             expected.insert(format!("{kind}/src/analytics.ts"), kind);
         }
+    }
+    if manifest.capabilities.components.mobile() && manifest.capabilities.auth.is_none() {
+        add_files(&mut expected, "mobile", EXPECTED_MOBILE_NO_AUTH_FILES);
     }
     if manifest.capabilities.components.web()
         && manifest.capabilities.auth == Some(AuthProvider::Oidc)

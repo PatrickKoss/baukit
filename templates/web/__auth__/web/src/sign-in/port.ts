@@ -1,7 +1,7 @@
 import type { SignInSession } from '@baukit/api-runtime';
 import type { ClearSessionOptions, SessionExpiredEvent } from '@baukit/auth-web';
 
-export type { SignInOrganization, SignInSession, SignInUser } from '@baukit/api-runtime';
+export type { SignInSession } from '@baukit/api-runtime';
 
 /** The only sign-in surface the app uses. `src/auth.ts` picks the adapter behind it. */
 export interface SignInPort {

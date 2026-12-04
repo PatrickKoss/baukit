@@ -12,6 +12,7 @@ import {
   createExpoOwnedNotificationScheduler,
   type ExpoNotificationContent,
 } from '@baukit/notifications-expo';
+import { isRecord } from '@baukit/type-guards';
 import * as Notifications from 'expo-notifications';
 
 import { assertEqual } from './check';
@@ -242,9 +243,8 @@ async function requestOf(
 }
 
 function pick(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (value === null || typeof value !== 'object') return {};
-  const record = value as Record<string, unknown>;
-  return Object.fromEntries(keys.map((key) => [key, record[key]]));
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(keys.map((key) => [key, value[key]]));
 }
 
 async function scheduleForeign(base: number): Promise<void> {
