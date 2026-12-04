@@ -15,7 +15,10 @@ metadata:
       whitespace or a trailing dot, and may not use HostRegexp, HostSNIRegexp or HostSNI(`*`),
       because a pattern's overlap with other hosts is not decidable here. No service reference in a
       route, TraefikService or Middleware may contain `@`, which names a service of another Traefik
-      provider: `api@internal` serves the routing config of every namespace.
+      provider: `api@internal` serves the routing config of every namespace. `respondingTimeouts` on an
+      IngressRoute or in an Ingress annotation is refused. It replaces the entrypoint's read and write
+      deadlines for the route, and zero removes them, so a slow client could hold its connection open
+      for longer.
 spec:
   validationActions:
     - Deny
@@ -28,6 +31,10 @@ spec:
         apiVersions: [v1alpha1]
         operations: [CREATE, UPDATE]
         resources: [middlewares, ingressroutes, ingressroutetcps, traefikservices]
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [ingresses]
     namespaceSelector:
       matchLabels:
         baukit.dev/tenant: "true"
@@ -127,3 +134,11 @@ spec:
       messageExpression: >-
         "Services " + variables.providerServices.join(", ") +
         " belong to another Traefik provider. Name a Service in namespace " + variables.namespace + "."
+    - expression: "!object.spec.?routes.orValue([]).exists(r, r.?respondingTimeouts.hasValue())"
+      message: respondingTimeouts replaces the entrypoint's read and write deadlines. Remove it.
+    - expression: >-
+        !object.metadata.?annotations.orValue({}).exists(k,
+          k.startsWith("traefik.ingress.kubernetes.io/") &&
+          k.lowerAscii().contains("respondingtimeouts"))
+      message: >-
+        A respondingTimeouts annotation replaces the entrypoint's read and write deadlines. Remove it.

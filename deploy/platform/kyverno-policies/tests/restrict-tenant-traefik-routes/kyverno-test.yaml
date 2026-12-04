@@ -19,7 +19,7 @@ results:
     kind: IngressRoute
     resources: [taken-route-host, taken-ingress-host, upper-case-host, spaced-host, quoted-host,
       trailing-dot-host, taken-tcp-host, v2-multi-host, host-header, lowercase-matcher, host-regexp,
-      internal-service, taken-http-route-host]
+      internal-service, taken-http-route-host, read-timeout, write-timeout]
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
@@ -67,4 +67,14 @@ results:
     kind: TraefikService
     resources: [weighted-internal, hashed-internal, mirroring-internal, mirror-internal,
       failover-internal, fallback-internal]
+    result: fail
+  - isValidatingPolicy: true
+    policy: restrict-tenant-traefik-routes
+    kind: Ingress
+    resources: [entrypoint-annotation]
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-traefik-routes
+    kind: Ingress
+    resources: [timeout-annotation, lowercase-timeout-annotation]
     result: fail

@@ -555,3 +555,102 @@ spec:
       services:
         - name: web
           port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: read-timeout
+  namespace: shop
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`shop.example.test`)
+      services:
+        - name: web
+          port: 80
+      respondingTimeouts: {readTimeout: 0s}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: write-timeout
+  namespace: shop
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`shop.example.test`)
+      services:
+        - name: web
+          port: 80
+      respondingTimeouts: {writeTimeout: 10m}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: entrypoint-annotation
+  namespace: shop
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [shop.example.test]
+      secretName: shop-tls
+  rules:
+    - host: shop.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port: {number: 80}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: timeout-annotation
+  namespace: shop
+  annotations:
+    traefik.ingress.kubernetes.io/router.respondingTimeouts.writeTimeout: 0s
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [shop.example.test]
+      secretName: shop-tls
+  rules:
+    - host: shop.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port: {number: 80}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: lowercase-timeout-annotation
+  namespace: shop
+  annotations:
+    traefik.ingress.kubernetes.io/router.respondingtimeouts.readtimeout: 10m
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [shop.example.test]
+      secretName: shop-tls
+  rules:
+    - host: shop.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port: {number: 80}
