@@ -6,6 +6,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [0.38.0] - 2026-12-04
 
+- The runner drops a handler when its lease expires while the store is unreachable. The handler used to keep running, so another slot could run the same job at the same time.
+
 ## [0.37.0] - 2026-12-03
 
 - The trace table and sequence code moved to `baukit_trace::database`; the `trace-validation` feature enables `baukit-trace/postgres`. JobLease lines and `database_trace_lines` are unchanged.

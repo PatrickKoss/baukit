@@ -117,6 +117,7 @@ The error you return decides what happens next:
 A claim gives the worker a lease of `WorkerConfig::lease_duration`, 60 s by default. The runner
 renews it every third of that while the attempt runs, so a long job keeps its lease. If the
 process dies, the lease expires and another worker reclaims the job, which consumes an attempt.
+If the database is unreachable until the lease expires, the runner drops the handler.
 A lost lease logs a warning and counts in `worker_lease_expired_total`. Handlers therefore run more than once in some cases.
 Send an idempotency key with every external side effect.
 

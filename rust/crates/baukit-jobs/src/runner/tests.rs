@@ -393,6 +393,8 @@ struct FakeStore {
     enqueue_during_claim: AtomicBool,
     failing_store_calls: AtomicUsize,
     heartbeats: AtomicUsize,
+    hang_heartbeats: AtomicBool,
+    fail_heartbeats: AtomicBool,
     lease_owned: AtomicBool,
     releases: Mutex<Vec<Release>>,
     sampled_job_types: Mutex<Vec<Vec<String>>>,
@@ -429,6 +431,8 @@ impl FakeStore {
             enqueue_during_claim: AtomicBool::new(false),
             failing_store_calls: AtomicUsize::new(0),
             heartbeats: AtomicUsize::new(0),
+            hang_heartbeats: AtomicBool::new(false),
+            fail_heartbeats: AtomicBool::new(false),
             lease_owned: AtomicBool::new(true),
             releases: Mutex::new(Vec::new()),
             sampled_job_types: Mutex::new(Vec::new()),
@@ -623,6 +627,12 @@ impl JobStore for FakeStore {
     ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         Box::pin(async move {
             self.heartbeats.fetch_add(1, Ordering::SeqCst);
+            if self.hang_heartbeats.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            if self.fail_heartbeats.load(Ordering::SeqCst) {
+                return Err(StoreError::Timeout(Duration::ZERO));
+            }
             Ok(self.lease_owned.load(Ordering::SeqCst))
         })
     }

@@ -435,14 +435,15 @@ with full-jitter exponential backoff that starts at `poll_interval` and stops
 growing at 30 s. Each claim and queue sample is bounded by
 `WorkerConfig::store_call_timeout` (default 5 s), so a database that hangs
 instead of failing also turns health red, as `StoreError::Timeout`. Running
-attempts keep going. An attempt that cannot record its
+attempts keep going until their lease expires. An attempt that cannot record its
 outcome because its lease is gone logs a warning and increments
 `worker_lease_expired_total{queue}`. Only invalid configuration and a panicking
 claim or attempt task end `run` with an error.
 
 Leases default to 60 s. While a handler runs, the runner renews the lease every
 `lease_duration / 3` with `JobStore::heartbeat`. If renewal finds the lease
-gone, the runner drops the handler and counts a lease expiry. `job_timeout`
+gone, or no renewal succeeds before it expires, the runner drops the handler and
+counts a lease expiry. `job_timeout`
 no longer has to be shorter than the lease.
 
 On shutdown the runner stops claiming and cancels every attempt's
