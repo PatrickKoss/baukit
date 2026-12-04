@@ -723,6 +723,9 @@ once by hand.
 - [ ] existing rules: EX-1, EX-2
 - [ ] own rules: BK-1 to BK-3
 - [ ] test rules, dead and copied code: TS-1, DC-1 to DC-4
+- [ ] React and React Native rules, typed routes: RN-1 to RN-3
+- [ ] checks for the running apps and the Maestro flows: UI-1 to UI-6
+- [ ] Kotlin linter: NA-1
 - [ ] trial: the packed lint config over every product, then two full product bumps on branches
 - [ ] release 0.41.0
 - [ ] product bumps
@@ -1071,6 +1074,7 @@ A finished plan leaves the repository (user, 2026-12-04).
   of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
   added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
 - 2026-12-04: The user added the TypeScript quality plan, as one release. It runs in parallel on its own branch.
+- 2026-12-04: The user extended that plan with React, React Native, running apps, Maestro and Android. iOS stays out of the release.
 - 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
   references. The e2e proof runs in the release gate.
 
