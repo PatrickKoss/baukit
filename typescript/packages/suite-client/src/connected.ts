@@ -1,5 +1,6 @@
-import { SuiteClient, suiteErrorCode, type SuiteLink, type SuitePeer } from './api.js';
-import { SuiteSession } from './session.js';
+import type { SuiteClient } from './api.js';
+import { suiteErrorCode, type SuiteLink, type SuitePeer } from './api.js';
+import type { SuiteSession } from './session.js';
 export type ConnectedAppsState =
   | { readonly type: 'loading' }
   | {

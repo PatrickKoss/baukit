@@ -82,10 +82,7 @@ impl BaukitPackages {
         }
         let mut mobile_packages = typescript_packages(mobile, mobile && auth_enabled, false);
         if mobile {
-            mobile_packages.extend([MOBILE_TELEMETRY_PACKAGE, ASYNC_PACKAGE]);
-        }
-        if mobile && auth_enabled {
-            mobile_packages.push(TYPE_GUARDS_PACKAGE);
+            mobile_packages.extend([MOBILE_TELEMETRY_PACKAGE, ASYNC_PACKAGE, TYPE_GUARDS_PACKAGE]);
         }
         if pwa && mobile && !web {
             mobile_packages.push("@baukit/pwa-web");

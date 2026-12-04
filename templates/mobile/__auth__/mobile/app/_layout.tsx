@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
 import { Stack } from 'expo-router';
+import type { SessionExpiredReason } from '@baukit/auth-native';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
@@ -28,22 +29,29 @@ function AuthGate() {
   const { profile, error } = useServerProfile(auth.accessToken, auth.subject);
   return (
     <AppShell preferenceSubjectId={profile?.id ?? null} telemetry={telemetry}>
-      <AppNavigator auth={auth} profileId={profile?.id} profileError={error} />
+      <AppNavigator
+        signedIn={auth.accessToken !== undefined}
+        sessionExpiredReason={auth.sessionExpiredReason}
+        profileId={profile?.id}
+        profileError={error}
+      />
     </AppShell>
   );
 }
 
 function AppNavigator({
-  auth,
+  signedIn,
+  sessionExpiredReason,
   profileId,
   profileError,
 }: {
-  readonly auth: ReturnType<typeof useAuth>;
+  readonly signedIn: boolean;
+  readonly sessionExpiredReason: SessionExpiredReason | undefined;
   readonly profileId: string | undefined;
   readonly profileError: Error | undefined;
 }) {
   const { theme } = useTheme();
-  useSignInReturn(auth.accessToken !== undefined);
+  useSignInReturn(signedIn);
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },
@@ -51,17 +59,17 @@ function AppNavigator({
   };
   return (
     <AuthenticatedLocalDataProvider
-      sessionExpiredReason={auth.sessionExpiredReason}
+      sessionExpiredReason={sessionExpiredReason}
       profileId={profileId}
     >
       {profileError === undefined ? null : (
         <Text accessibilityRole="alert">{profileError.message}</Text>
       )}
       <Stack screenOptions={screenOptions}>
-        <Stack.Protected guard={auth.accessToken === undefined}>
+        <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="(auth)" options={groupOptions} />
         </Stack.Protected>
-        <Stack.Protected guard={auth.accessToken !== undefined}>
+        <Stack.Protected guard={signedIn}>
           <Stack.Screen name="(tabs)" options={groupOptions} />
         </Stack.Protected>
       </Stack>

@@ -1,5 +1,5 @@
+import { retryableOnce } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
-import { SharedLoad } from './shared-load.js';
 import type {
   ClearSessionOptions,
   SessionExpiredEvent,
@@ -15,7 +15,7 @@ export interface ClerkWebConfig {
 /** Adapts Clerk's browser SDK to the product authentication contract. */
 export class ClerkWebClient {
   private readonly sdk: Clerk;
-  private readonly loaded = new SharedLoad(() => this.sdk.load());
+  private readonly loaded = retryableOnce(() => this.sdk.load());
   private cleared = false;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
@@ -28,12 +28,12 @@ export class ClerkWebClient {
   }
 
   public async handleCallback(): Promise<boolean> {
-    await this.loaded.get();
+    await this.loaded();
     return this.hasSession();
   }
 
   public async login(): Promise<void> {
-    await this.loaded.get();
+    await this.loaded();
     this.cleared = false;
     await this.sdk.redirectToSignIn({ signInForceRedirectUrl: this.config.redirectUri });
   }
@@ -41,7 +41,7 @@ export class ClerkWebClient {
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
-    await this.loaded.get();
+    await this.loaded();
     if (!this.hasSession()) return undefined;
     const token = await this.sdk.session?.getToken({
       skipCache: options.forceRefresh ?? false,
@@ -71,7 +71,7 @@ export class ClerkWebClient {
 
   public async logout(): Promise<boolean> {
     this.clearSession();
-    await this.loaded.get();
+    await this.loaded();
     await this.sdk.signOut({ redirectUrl: this.config.redirectUri });
     return true;
   }

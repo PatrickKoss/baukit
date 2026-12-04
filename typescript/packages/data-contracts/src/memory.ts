@@ -38,7 +38,8 @@ function clone<T>(value: T): T {
 }
 
 function compareIds(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
 }
 
 function pageLimit(options?: PageOptions): number {
@@ -59,8 +60,8 @@ function decodeCursor(cursor: string): string {
   }
   try {
     return decodeURIComponent(cursor.slice(CURSOR_PREFIX.length));
-  } catch {
-    throw new TypeError('Invalid record cursor.');
+  } catch (cause) {
+    throw new TypeError('Invalid record cursor.', { cause });
   }
 }
 

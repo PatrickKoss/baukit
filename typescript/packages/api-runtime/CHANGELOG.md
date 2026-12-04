@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Errors that replace a caught error keep it in `cause`.
 - `@baukit/api-runtime/build-variant` renames an Expo app for the dev and lab variants.
 - `trackNetworkConnectivity(Network, onReconnect)` follows `expo-network`, for the `isOffline` option of `OriginCooldown`.
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.

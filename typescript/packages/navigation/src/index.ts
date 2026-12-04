@@ -220,14 +220,10 @@ export function navigationReducer(
   }
   const open = state.openIds.includes(action.id);
   const collapsed = action.collapsed ?? state.collapsed;
+  if (!open) return { collapsed: false, openIds: [...state.openIds, action.id] };
   return {
     collapsed: false,
-    openIds:
-      open && !collapsed
-        ? state.openIds.filter((id) => id !== action.id)
-        : open
-          ? state.openIds
-          : [...state.openIds, action.id],
+    openIds: collapsed ? state.openIds : state.openIds.filter((id) => id !== action.id),
   };
 }
 

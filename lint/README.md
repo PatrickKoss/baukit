@@ -27,6 +27,31 @@ injection. baukit ships the same rules to every product.
 
 Each rule's `message` says what to do instead and its `note` says why.
 
+### ESLint rules
+
+ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ships them, and
+`baukit-lint-audit` fails when a package turns one off.
+
+| Rule | Flags |
+|---|---|
+| `baukit/no-deferred-set-state` | a state update that an effect puts in a microtask |
+| `baukit/no-discarded-error` | a `catch` that sets state or does nothing, without the error |
+| `baukit/no-error-message-text` | `error.message` as a text for users, in apps only |
+| `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
+| `baukit/no-local-type-guard` | a local copy of `isRecord` |
+| `baukit/no-number-fallback` | `Number(x) \|\| y`, which replaces a 0 |
+| `baukit/no-setter-bag` | a type with 3 or more `Dispatch` fields |
+| `baukit/no-sticky-rejection` | `this.loading ??= load()` that keeps a failed load |
+| `baukit/no-test-branch` | `NODE_ENV === 'test'` |
+| `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
+| `baukit/no-utc-day` | `created_at.slice(0, 10)` |
+| `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |
+| `baukit/stable-async-load` | a load function that is new on every render |
+| `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
+
+The [package README](../typescript/packages/eslint-config/README.md) names the helper each rule points
+to and lists the rules from ESLint plugins.
+
 ### Operability rules
 
 The `ob-` rules carry the operability contract (OB-L1 to OB-L12 in `docs/assurance-plan.md`).

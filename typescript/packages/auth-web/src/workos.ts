@@ -1,6 +1,6 @@
+import { retryableOnce } from '@baukit/async';
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
 import { OidcError } from './oidc-errors.js';
-import { SharedLoad } from './shared-load.js';
 import type {
   ClearSessionOptions,
   SessionExpiredEvent,
@@ -16,7 +16,7 @@ export interface WorkOsWebConfig {
 /** Adapts AuthKit's browser SDK, including its refresh failure notification. */
 export class WorkOsWebClient {
   private sdk: Awaited<ReturnType<typeof createClient>> | undefined;
-  private readonly loading = new SharedLoad(() => this.createSdk());
+  private readonly loading = retryableOnce(() => this.createSdk());
   private cleared = false;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
@@ -38,19 +38,19 @@ export class WorkOsWebClient {
   }
 
   public async handleCallback(): Promise<boolean> {
-    await this.loading.get();
+    await this.loading();
     return this.hasSession();
   }
 
   public async login(): Promise<void> {
     this.cleared = false;
-    await (await this.loading.get()).signIn();
+    await (await this.loading()).signIn();
   }
 
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
-    const sdk = await this.loading.get();
+    const sdk = await this.loading();
     if (!this.hasSession()) return undefined;
     try {
       return await sdk.getAccessToken(options);
@@ -83,9 +83,7 @@ export class WorkOsWebClient {
 
   public async logout(): Promise<boolean> {
     this.clearSession();
-    await (
-      await this.loading.get()
-    ).signOut({ returnTo: this.config.redirectUri, navigate: false });
+    await (await this.loading()).signOut({ returnTo: this.config.redirectUri, navigate: false });
     return true;
   }
 

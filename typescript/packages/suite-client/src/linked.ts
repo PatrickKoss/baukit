@@ -1,7 +1,7 @@
 import { ignoreFailure } from '@baukit/async';
 import { suiteErrorCode } from './api.js';
-import { SuiteSession } from './session.js';
-import { type SuiteNavigationStore } from './navigation.js';
+import type { SuiteSession } from './session.js';
+import type { SuiteNavigationStore } from './navigation.js';
 export type LinkedState =
   | { readonly type: 'restoring' | 'completing' }
   | { readonly type: 'login'; readonly returnPath: string }

@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import * as Network from 'expo-network';
 import { OriginCooldown, createApiRuntime, trackNetworkConnectivity } from '@baukit/api-runtime';
 import type { FetchImplementation } from '@baukit/api-runtime';
+import { isRecord } from '@baukit/type-guards';
 
 import { apiAvailability, trackApiAvailability } from './api-availability';
 import { createAppTelemetry } from './telemetry';
@@ -12,12 +13,8 @@ export interface Item {
 }
 
 const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
-const baseUrl =
-  typeof configuredBaseUrl === 'string'
-    ? configuredBaseUrl
-    : __DEV__
-      ? 'http://localhost:{{ context.api_host_port }}'
-      : '';
+const defaultBaseUrl = __DEV__ ? 'http://localhost:{{ context.api_host_port }}' : '';
+const baseUrl = typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
 /** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
 export const apiCooldown = new OriginCooldown(
@@ -51,10 +48,5 @@ function parseItems(value: unknown): readonly Item[] {
 }
 
 function isItem(value: unknown): value is Item {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)['id'] === 'string' &&
-    typeof (value as Record<string, unknown>)['name'] === 'string'
-  );
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }

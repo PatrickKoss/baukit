@@ -1,6 +1,6 @@
 {% raw %}import type { ReactElement } from 'react';
-import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useAsyncAction } from '@baukit/async/react';
 import { Link } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../src/auth';
@@ -10,11 +10,13 @@ import { useAppPreferences } from '../../src/app-shell';
 import { signOutWithPreferenceReset } from '../../src/preference-sign-out';
 
 export default function ProfileScreen(): ReactElement {
-  const [error, setError] = useState<string>();
   const auth = useAuth();
   const { t } = useTranslation('home');
   const { theme } = useTheme();
   const { resetPreferenceIdentity } = useAppPreferences();
+  const signOut = useAsyncAction(() =>
+    signOutWithPreferenceReset({ resetPreferenceIdentity, signOut: auth.signOut }),
+  );
   return (
     <View
       style={[
@@ -34,20 +36,15 @@ export default function ProfileScreen(): ReactElement {
           {auth.error}
         </Text>
       )}
-      {error === undefined ? null : (
+      {signOut.state.status === 'failed' ? (
         <Text accessibilityRole="alert" style={{ color: theme.color.error }}>
-          {error}
+          Could not sign out.
         </Text>
-      )}
+      ) : null}
       <ActionButton
         label="Sign out"
         onPress={() => {
-          void signOutWithPreferenceReset({
-            resetPreferenceIdentity,
-            signOut: auth.signOut,
-          }).catch((cause: unknown) => {
-            setError(cause instanceof Error ? cause.message : 'Could not sign out.');
-          });
+          signOut.run();
         }}
       />
       <Link href="/delete-profile" accessibilityRole="link" style={{ color: theme.color.text }}>

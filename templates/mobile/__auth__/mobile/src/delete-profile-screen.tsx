@@ -1,6 +1,7 @@
 import { type ReactElement, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { announce, focusAccessibilityElement } from '@baukit/a11y-core';
+import { useAsyncAction } from '@baukit/async/react';
 import type { ProductProfileErasureResult } from '@baukit/data-contracts';
 import { ApiError } from '@baukit/api-runtime';
 import type { ProfileErasureOperation } from '@baukit/api-runtime/erasure';
@@ -105,24 +106,24 @@ function useStatusPolling(
   };
 }
 
-function useErasure(
-  erase: DeleteProfileScreenProps['erase'],
-): [State, (state: State) => void, () => Promise<void>] {
-  const [state, setState] = useState<State>('idle');
-  const running = useRef(false);
-  async function submit(): Promise<void> {
-    if (running.current) return;
-    running.current = true;
-    setState('erasing');
-    try {
-      setState(await erase());
-    } catch {
-      setState('preparation-failure');
-    } finally {
-      running.current = false;
-    }
-  }
-  return [state, setState, submit];
+interface Erasure {
+  readonly state: State;
+  readonly setConfirming: (confirming: boolean) => void;
+  readonly submit: () => void;
+}
+
+function useErasure(erase: DeleteProfileScreenProps['erase']): Erasure {
+  const [confirming, setConfirming] = useState(false);
+  const { state, run } = useAsyncAction(erase);
+  const idle = confirming ? 'confirming' : 'idle';
+  const outcomes = { idle, running: 'erasing', failed: 'preparation-failure' } as const;
+  return {
+    state: state.status === 'done' ? state.value : outcomes[state.status],
+    setConfirming,
+    submit: () => {
+      run();
+    },
+  };
 }
 
 interface ErasureActionsProps {
@@ -130,8 +131,8 @@ interface ErasureActionsProps {
   readonly available: boolean;
   readonly canCheck: boolean;
   readonly polling: StatusPolling;
-  readonly setState: (state: State) => void;
-  readonly submit: () => Promise<void>;
+  readonly setConfirming: (confirming: boolean) => void;
+  readonly submit: () => void;
   readonly styles: Styles;
 }
 
@@ -140,7 +141,7 @@ function ErasureActions({
   available,
   canCheck,
   polling,
-  setState,
+  setConfirming,
   submit,
   styles,
 }: ErasureActionsProps): ReactElement {
@@ -152,7 +153,7 @@ function ErasureActions({
           disabled={!available}
           label={t('erasure.continue')}
           onPress={() => {
-            setState('confirming');
+            setConfirming(true);
           }}
           secondary
         />
@@ -162,14 +163,14 @@ function ErasureActions({
           <ActionButton
             label={t('erasure.cancel')}
             onPress={() => {
-              setState('idle');
+              setConfirming(false);
             }}
             secondary
           />
           <ActionButton
             label={t('erasure.confirm')}
             onPress={() => {
-              void submit();
+              submit();
             }}
           />
         </View>
@@ -178,7 +179,7 @@ function ErasureActions({
         <ActionButton
           label={t('erasure.retry')}
           onPress={() => {
-            void submit();
+            submit();
           }}
         />
       ) : null}
@@ -203,7 +204,7 @@ export function DeleteProfileScreen({
   const { t } = useTranslation('home');
   const { theme } = useTheme();
   const styles = createStyles(theme);
-  const [state, setState, submit] = useErasure(erase);
+  const { state, setConfirming, submit } = useErasure(erase);
   const heading = useRef<Text>(null);
   const status = useRef<Text>(null);
   const pendingId =
@@ -247,7 +248,7 @@ export function DeleteProfileScreen({
           available={available}
           canCheck={canCheck}
           polling={polling}
-          setState={setState}
+          setConfirming={setConfirming}
           submit={submit}
           styles={styles}
         />

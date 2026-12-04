@@ -1,15 +1,10 @@
-import {
-  zonedTimeVectorChecks,
-  type ZonedTimeVectorFixture,
-} from '@baukit/localization-core/vectors';
-import {
-  notificationPlanVectorChecks,
-  type NotificationPlanVectorFixture,
-} from '@baukit/notifications-core/vectors';
+import { zonedTimeVectorChecks } from '@baukit/localization-core/vectors';
+import { notificationPlanVectorChecks } from '@baukit/notifications-core/vectors';
 
 import planVectors from '../../../fixtures/notifications/plan-vectors-v1.json';
 import zonedVectors from '../../../fixtures/zoned-time/vectors-v1.json';
 import { mismatch, type Mismatch } from './check';
+import { isPlanFixture, isZonedTimeFixture } from './fixture-guards';
 
 interface VectorCheck {
   readonly label: string;
@@ -28,13 +23,14 @@ export interface VectorResults {
 }
 
 export function runVectors(): VectorResults {
-  const zoned = zonedTimeVectorChecks(zonedVectors as ZonedTimeVectorFixture);
+  if (!isZonedTimeFixture(zonedVectors) || !isPlanFixture(planVectors)) {
+    throw new Error('A shared vector file has a value this app does not know');
+  }
+  const zoned = zonedTimeVectorChecks(zonedVectors);
   assertParsedInstants(zoned);
   return {
     zonedTime: runChecks(zoned),
-    notificationPlan: runChecks(
-      notificationPlanVectorChecks(planVectors as NotificationPlanVectorFixture),
-    ),
+    notificationPlan: runChecks(notificationPlanVectorChecks(planVectors)),
   };
 }
 

@@ -281,8 +281,8 @@ function normalizeBaseUrl(baseUrl: string): string {
   let parsed: URL;
   try {
     parsed = new URL(baseUrl);
-  } catch {
-    throw new Error(`API base URL must be absolute: ${baseUrl}`);
+  } catch (cause) {
+    throw new Error(`API base URL must be absolute: ${baseUrl}`, { cause });
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`API base URL must use HTTP or HTTPS: ${baseUrl}`);

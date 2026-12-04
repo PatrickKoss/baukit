@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Errors that replace a caught error keep it in `cause`.
 - New dependency `@baukit/async`.
 - `useSessionPersistence` from `@baukit/data-contracts/react` opens, closes and erases the profile's partition as the session changes.
 - `WebStorageScopedPersistenceRegistryStore` and `SecureStoreScopedPersistenceRegistryStore` store the partition registry.

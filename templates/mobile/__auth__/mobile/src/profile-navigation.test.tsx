@@ -50,10 +50,11 @@ it('shows the profile identity and resets preferences before signing out', async
 });
 
 it('shows a preference reset failure and keeps the user signed in', async () => {
-  resetPreferenceIdentity.mockRejectedValueOnce(new Error('Could not reset preferences.'));
+  resetPreferenceIdentity.mockRejectedValueOnce(new Error('disk I/O error'));
   await render(<ProfileScreen />);
   await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
-  expect(await screen.findByText('Could not reset preferences.')).toBeOnTheScreen();
+  expect(await screen.findByText('Could not sign out.')).toBeOnTheScreen();
+  expect(screen.queryByText('disk I/O error')).toBeNull();
   expect(signOut).not.toHaveBeenCalled();
 });
 

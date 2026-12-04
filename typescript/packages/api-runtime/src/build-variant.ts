@@ -48,8 +48,8 @@ function httpsUrl(name: string, value: string): string {
   let url: URL;
   try {
     url = new URL(value);
-  } catch {
-    throw new Error(`${name} must be an https URL, got "${value}"`);
+  } catch (cause) {
+    throw new Error(`${name} must be an https URL, got "${value}"`, { cause });
   }
   if (url.protocol !== 'https:') throw new Error(`${name} must be an https URL, got "${value}"`);
   return value;
