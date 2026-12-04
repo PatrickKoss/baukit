@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Security: the new Deny policy `restrict-tenant-http-routes` limits tenant HTTPRoutes. The parent must be Gateway `traefik/platform` with a `sectionName`, hostnames must be set, without a wildcard and not served by another namespace, and backends and request mirrors must be Services in the same namespace. `timeouts.backendRequest` and extensions other than a Middleware are refused.
+
 ## [0.38.0] - 2026-12-04
 
 - Security: a tenant could create an IngressRoute to `api@internal` and publish the routing config of every namespace. Traefik now accepts references to other providers only from namespace `traefik` (`providers.kubernetesCRD.crossProviderNamespaces`), and `restrict-tenant-traefik-routes` denies a service name with `@` in a tenant's IngressRoute, IngressRouteTCP, TraefikService or Middleware. A platform IngressRoute outside namespace `traefik` that names such a service or middleware stops loading.

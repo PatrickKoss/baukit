@@ -1,0 +1,59 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: routes
+spec:
+  crds:
+    - crds/httproute.yaml
+    - ../restrict-tenant-traefik-routes/crds/ingressroute.yaml
+    - ../restrict-tenant-traefik-routes/crds/ingressroutetcp.yaml
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop
+        labels:
+          baukit.dev/tenant: "true"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: platform
+    - apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: gateway
+        namespace: other
+      spec:
+        hostnames: [gateway.example.test]
+    - apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: route
+        namespace: other
+      spec:
+        routes:
+          - match: Host(`Route.example.test.`) && PathPrefix(`/`)
+    - apiVersion: traefik.io/v1alpha1
+      kind: IngressRouteTCP
+      metadata:
+        name: tcp
+        namespace: other
+      spec:
+        routes:
+          - match: HostSNI(`tcp.example.test`)
+    - apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: ingress
+        namespace: other
+      spec:
+        rules:
+          - host: ingress.example.test
+    - apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: own
+        namespace: shop
+      spec:
+        rules:
+          - host: own.example.test

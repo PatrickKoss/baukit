@@ -1,0 +1,63 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: admission-taken-http-route
+  namespace: traefik
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: https
+  hostnames: ["admission-http-route.example.test"]
+  rules:
+    - backendRefs:
+        - {name: echo, port: 80}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: admission-taken
+  namespace: traefik
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`admission-ingress-route.example.test`)
+      services:
+        - name: echo
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: admission-taken
+  namespace: traefik
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: HostSNI(`admission-ingress-route-tcp.example.test`)
+      services:
+        - name: echo
+          port: 80
+  tls:
+    passthrough: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: admission-taken-host
+  namespace: traefik
+spec:
+  tls:
+    - hosts: [admission-ingress.example.test]
+  rules:
+    - host: admission-ingress.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: echo
+                port:
+                  number: 80

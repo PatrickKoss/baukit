@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,10 +9,12 @@ PLATFORM = E2E.parent
 POLICIES = PLATFORM / "kyverno-policies/policies"
 CASES = E2E / "tests/admission/cases"
 CASE_FILES = {"deny.yaml", "admit.yaml"}
+EXTRA_CASE_FILE = re.compile(r"(deny|admit)-[a-z0-9-]+\.yaml")
 OPTIONAL_FILES = {"setup.yaml", "as", "subresource"}
 VALIDATING_KINDS = {"ValidatingPolicy", "ImageValidatingPolicy"}
 IRREGULAR_PLURALS = {
     "Canary": "canaries",
+    "GatewayClass": "gatewayclasses",
     "Ingress": "ingresses",
     "NetworkPolicy": "networkpolicies",
 }
@@ -74,12 +77,13 @@ def case_problems(policies, cases_dir=CASES):
     problems += [f"case {name} names no Deny policy" for name in sorted(cases - set(policies))]
     for name in sorted(cases & set(policies)):
         files = {path.name for path in (cases_dir / name).iterdir()}
+        manifest_files = CASE_FILES | set(filter(EXTRA_CASE_FILE.fullmatch, files))
         problems += [f"case {name} lacks {file}" for file in sorted(CASE_FILES - files)]
         problems += [
             f"case {name} has unexpected {file}"
-            for file in sorted(files - CASE_FILES - OPTIONAL_FILES)
+            for file in sorted(files - manifest_files - OPTIONAL_FILES)
         ]
-        for file in sorted(CASE_FILES & files):
+        for file in sorted(manifest_files & files):
             manifests = parse_file(cases_dir / name / file)
             if len(manifests) != 1:
                 problems.append(f"case {name}/{file} holds {len(manifests)} manifests, not one")
@@ -110,6 +114,7 @@ class AdmissionCaseTest(unittest.TestCase):
             cases = Path(tmp)
             self.write(cases / "require-probes/deny.yaml", service)
             self.write(cases / "require-probes/notes.txt", "")
+            self.write(cases / "require-probes/deny-other.yaml", service)
             self.write(cases / "stale/deny.yaml", deployment)
             problems = case_problems({"require-probes": policy, "other": policy}, cases)
         self.assertEqual(
@@ -119,6 +124,7 @@ class AdmissionCaseTest(unittest.TestCase):
                 "case stale names no Deny policy",
                 "case require-probes lacks admit.yaml",
                 "case require-probes has unexpected notes.txt",
+                "case require-probes/deny-other.yaml is a Service the policy does not match",
                 "case require-probes/deny.yaml is a Service the policy does not match",
             ],
         )

@@ -1,0 +1,33 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-tenant-http-routes
+policies:
+  - ../../policies/restrict-tenant-http-routes.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: restrict-tenant-http-routes
+    kind: HTTPRoute
+    resources: [own-route, explicit-defaults, own-ingress-host, own-mirror, request-timeout,
+      own-middleware, redirect]
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-http-routes
+    kind: HTTPRoute
+    resources: [parent-name, parent-namespace, parent-section, parent-listenerset, parent-service,
+      parent-group, second-parent, no-hostnames, wildcard, taken-http-route-host,
+      taken-route-host, taken-tcp-host, taken-ingress-host, upper-case-host, spaced-host,
+      trailing-dot-host, foreign-backend, internal-backend, traefik-service-backend,
+      foreign-group-backend, second-backend, foreign-mirror, internal-mirror,
+      backend-filter-mirror, backend-timeout, service-extension, foreign-group-extension,
+      backend-filter-extension]
+    result: fail
+  - isValidatingPolicy: true
+    policy: restrict-tenant-http-routes
+    kind: HTTPRoute
+    resources: [platform-route]
+    result: skip
