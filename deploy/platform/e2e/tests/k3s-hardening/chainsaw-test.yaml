@@ -22,6 +22,19 @@ spec:
               case $charts in
                 *gateway-api-crd*) echo "k3s installs its own Gateway API CRDs: $charts" >&2; exit 1 ;;
               esac
+    - name: flux-installs-the-gateway-api-crds
+      try:
+        - script:
+            content: |
+              set -eu
+              want=$(sed -n 's/^ *tag: *//p' ../../../gateway-api/git-repository.yaml)
+              [ -n "$want" ]
+              for crd in backendtlspolicies gatewayclasses gateways grpcroutes httproutes listenersets \
+                referencegrants tcproutes tlsroutes udproutes; do
+                got=$(kubectl get crd "$crd.gateway.networking.k8s.io" \
+                  -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version}/{.metadata.labels.kustomize\.toolkit\.fluxcd\.io/name}')
+                [ "$got" = "$want/gateway-api-crds" ] || { echo "$crd: $got, want $want/gateway-api-crds" >&2; exit 1; }
+              done
     - name: secret-encrypted-at-rest
       try:
         - script:
