@@ -647,14 +647,14 @@ then merges forward into `task/assurance`.
 - [x] KY-5 chainsaw admission e2e
 - [ ] KY-6 Audit to Deny
 - [x] TV-8 TypeScript emitter
-- [ ] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
+- [x] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
 - [x] CP-9, CP-10, CP-11, CP-13
-- [ ] CP-12 mobile store requirements
+- [x] CP-12 mobile store requirements
 - [x] CP-16, CP-19
-- [ ] CP-17, CP-18, CP-20
-- [ ] web images of Clerk and WorkOS products sign in through the lab Keycloak (platform-infra request, 2026-12-03)
-- [ ] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
-- [ ] product `models` and `compliance` scaffolds
+- [x] CP-17, CP-18, CP-20
+- [ ] web images of Clerk and WorkOS products sign in through the lab Keycloak (platform-infra request, 2026-12-03); code merged, no production image has signed in against a real Keycloak yet
+- [x] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
+- [x] product `models` and `compliance` scaffolds
 - [ ] release 0.38.0
 
 ### 0.39.0
@@ -995,6 +995,16 @@ then merges forward into `task/assurance`.
   suites, and the membership-cache and suite-link trace scenarios with their reverts, which have never
   run. Still owed: the full platform-e2e, the platform fixture gate, the remaining fixture flavors and
   the native Android gate. KY-6 waits for all 13 products to pass `baukit policy check`.
+- 2026-12-04: 0.38.0 release commit prepared (8de4e63b3). Gate 1 found a rustdoc error, two dompurify
+  advisories, new image findings and a missing retry in the ingress suite; all fixed (2780bad4a). Gate
+  2 failed at load 139 on a test container startup timeout, falco and postgres-failover. Its migration
+  could not reach the database in three 60 s tries, also after the load dropped, and the artifacts do
+  not say why. The suite now prints the database log and the ipset check when it fails. Gate 3 on
+  3dce1edf8 passed with 21 steps from the cache and all 20 cluster suites, failover RTO 204 s of 240
+  s. Platform fixtures (platform-standalone, platform) passed on cfd9ddee6, as did the nine other
+  trace scenarios; membership-cache and suite-link passed on 0c95d9bce with both reverts rejected.
+  Open: KY-6 waits for 13 products passing `baukit policy check`; follow-ups are SyncPull row numbers
+  across processes and the hub clock in `HubOrganizations`.
 
 ## Sources
 
