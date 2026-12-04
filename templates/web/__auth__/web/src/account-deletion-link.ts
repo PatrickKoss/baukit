@@ -1,32 +1,33 @@
 import { PRODUCT_NAME } from './product';
+import { parseAppRoute, type AppRoute } from './routes';
 
 export const DELETE_PROFILE_PAGE = 'delete-profile';
 
 /** The public account deletion link for app store listings; it works without the mobile app. */
 export const DELETE_PROFILE_HREF = `/?page=${DELETE_PROFILE_PAGE}`;
 
-const RETURN_PAGE_KEY = `${PRODUCT_NAME}.return-page`;
+const RETURN_ROUTE_KEY = `${PRODUCT_NAME}.return-route`;
 
 type PageStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-/** Remembers the deletion page across the sign-in redirect, which always returns to `/`. */
-export function rememberDeletionReturn(storage: () => PageStorage): void {
+/** Remembers a route across the sign-in redirect, which always returns to `/`. */
+export function rememberSignInReturn(storage: () => PageStorage, route: AppRoute): void {
   try {
-    storage().setItem(RETURN_PAGE_KEY, DELETE_PROFILE_PAGE);
+    storage().setItem(RETURN_ROUTE_KEY, route);
   } catch {
     // Blocked storage only costs the return trip: the user lands on the home page signed in.
     return;
   }
 }
 
-/** Whether sign-in started on the deletion page; clears the marker either way. */
-export function takeDeletionReturn(storage: () => PageStorage): boolean {
+/** The route sign-in started on, if it is one of the app's. Clears it either way. */
+export function takeSignInReturn(storage: () => PageStorage): AppRoute | null {
   try {
     const target = storage();
-    const page = target.getItem(RETURN_PAGE_KEY);
-    target.removeItem(RETURN_PAGE_KEY);
-    return page === DELETE_PROFILE_PAGE;
+    const route = target.getItem(RETURN_ROUTE_KEY);
+    target.removeItem(RETURN_ROUTE_KEY);
+    return parseAppRoute(route);
   } catch {
-    return false;
+    return null;
   }
 }

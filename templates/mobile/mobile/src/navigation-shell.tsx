@@ -10,6 +10,7 @@ import {
 } from '@baukit/navigation/native';
 import type { NavigationItem, NavigationProfile } from '@baukit/navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { AppRoute } from './routes';
 import { useTheme } from './theme';
 import { useTranslation } from 'react-i18next';
 import { blendColors } from '@baukit/ui-tokens';
@@ -35,7 +36,7 @@ const homeIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="â
 const itemsIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="â˜·" />;
 function useNavigationItems() {
   const { t } = useTranslation('navigation');
-  const workspace: NavigationItem<NavigationIcon> = {
+  const workspace: NavigationItem<AppRoute, NavigationIcon> = {
     id: 'workspace',
     label: t('workspace'),
     href: '/workspace/items',
@@ -45,7 +46,7 @@ function useNavigationItems() {
       { id: 'privacy', label: t('privacy'), href: '/workspace/privacy' },
     ],
   };
-  const items: readonly NavigationItem<NavigationIcon>[] = [
+  const items: readonly NavigationItem<AppRoute, NavigationIcon>[] = [
     { id: 'home', label: t('today'), href: '/', icon: homeIcon },
     workspace,
   ];
@@ -74,7 +75,11 @@ function useNavigationTheme(): NavigationTheme {
     radius: theme.radius.button,
   };
 }
-export function NavigationBar({ profile }: { readonly profile?: NavigationProfile }): ReactElement {
+export function NavigationBar({
+  profile,
+}: {
+  readonly profile?: NavigationProfile<AppRoute>;
+}): ReactElement {
   const { items, labels } = useNavigationItems();
   const router = useRouter();
   const pathname = usePathname();

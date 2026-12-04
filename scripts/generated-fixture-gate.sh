@@ -100,7 +100,7 @@ for flavor in "${flavors[@]}"; do
         corepack pnpm --dir "$fixture/mobile" install --frozen-lockfile
         # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
         EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
-        corepack pnpm --dir "$fixture/mobile" exec tsc --noEmit
+        corepack pnpm --dir "$fixture/mobile" run typecheck
         corepack pnpm --dir "$fixture/mobile" lint
         corepack pnpm --dir "$fixture/mobile" run test:coverage
     fi

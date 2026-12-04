@@ -40,7 +40,7 @@ test-scripts:
 
 {% endif %}{% if context.mobile %}check-mobile: preflight
 	cd mobile && corepack pnpm install --frozen-lockfile
-	cd mobile && corepack pnpm exec tsc --noEmit
+	cd mobile && corepack pnpm run typecheck
 	cd mobile && corepack pnpm lint
 	cd mobile && corepack pnpm test
 

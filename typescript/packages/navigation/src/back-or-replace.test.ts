@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { backOrReplace, browserNavigation } from './index.js';
 
-type Route = '/items' | '/settings';
+type Route = '/workspace/items' | '/settings';
 
 function navigation(canGoBack?: boolean) {
   return {
@@ -15,7 +15,7 @@ function navigation(canGoBack?: boolean) {
 describe('backOrReplace', () => {
   it('uses available history', () => {
     const history = navigation(true);
-    backOrReplace(history, '/items');
+    backOrReplace(history, '/workspace/items');
 
     expect(history.back).toHaveBeenCalledOnce();
     expect(history.replace).not.toHaveBeenCalled();
@@ -23,10 +23,10 @@ describe('backOrReplace', () => {
 
   it.each([false, undefined])('replaces the route when canGoBack is %s', (canGoBack) => {
     const directLoad = navigation(canGoBack);
-    backOrReplace(directLoad, '/items');
+    backOrReplace(directLoad, '/workspace/items');
 
     expect(directLoad.back).not.toHaveBeenCalled();
-    expect(directLoad.replace).toHaveBeenCalledWith('/items');
+    expect(directLoad.replace).toHaveBeenCalledWith('/workspace/items');
   });
 
   it.each([

@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   DELETE_PROFILE_HREF,
-  rememberDeletionReturn,
-  takeDeletionReturn,
+  rememberSignInReturn,
+  takeSignInReturn,
 } from './account-deletion-link';
 
 function memoryStorage(): Storage {
@@ -37,19 +37,31 @@ describe('account deletion link', () => {
 
   it('returns to the deletion page once after sign-in', () => {
     const storage = memoryStorage();
-    rememberDeletionReturn(() => storage);
-    expect(takeDeletionReturn(() => storage)).toBe(true);
-    expect(takeDeletionReturn(() => storage)).toBe(false);
+    rememberSignInReturn(() => storage, DELETE_PROFILE_HREF);
+    expect(takeSignInReturn(() => storage)).toBe(DELETE_PROFILE_HREF);
+    expect(takeSignInReturn(() => storage)).toBeNull();
   });
 
   it('does not return anywhere when sign-in started elsewhere', () => {
-    expect(takeDeletionReturn(() => memoryStorage())).toBe(false);
+    expect(takeSignInReturn(() => memoryStorage())).toBeNull();
+  });
+
+  it.each([
+    'https://evil.example',
+    '//evil.example',
+    '/\\evil.example',
+    '/%2Fevil.example',
+    'javascript:alert(1)',
+  ])('does not return to the stored value %s', (stored) => {
+    const storage = memoryStorage();
+    vi.spyOn(storage, 'getItem').mockReturnValue(stored);
+    expect(takeSignInReturn(() => storage)).toBeNull();
   });
 
   it('tolerates blocked storage', () => {
     expect(() => {
-      rememberDeletionReturn(blockedStorage);
+      rememberSignInReturn(blockedStorage, DELETE_PROFILE_HREF);
     }).not.toThrow();
-    expect(takeDeletionReturn(blockedStorage)).toBe(false);
+    expect(takeSignInReturn(blockedStorage)).toBeNull();
   });
 });

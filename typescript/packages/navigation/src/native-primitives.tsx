@@ -107,7 +107,11 @@ export function webLink(
     ? { href, 'aria-current': active ? ('page' as const) : undefined }
     : {};
 }
-export function follow(href: string, event: GestureResponderEvent, onNavigate: Navigate): void {
+export function follow<Route extends string>(
+  href: Route,
+  event: GestureResponderEvent,
+  onNavigate: Navigate<Route>,
+): void {
   if (isModifiedPress(event)) return;
   event.preventDefault();
   onNavigate(href);
@@ -273,7 +277,7 @@ export function Avatar({
   theme,
   style,
 }: {
-  readonly profile: NavigationProfile;
+  readonly profile: NavigationProfile<string>;
   readonly active: boolean;
   readonly theme: NavigationTheme;
   readonly style?: StyleProp<ViewStyle>;
