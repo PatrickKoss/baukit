@@ -123,6 +123,8 @@ spec:
     providers:
       kubernetesCRD:
         allowCrossNamespace: false
+        # An empty list lets every namespace route to Traefik's own services, such as api@internal.
+        crossProviderNamespaces: [traefik]
         allowExternalNameServices: false
         allowEmptyServices: true
       kubernetesIngress:

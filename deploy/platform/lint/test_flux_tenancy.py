@@ -457,6 +457,7 @@ class TenantAggregatedRolesTest(unittest.TestCase):
         providers = release["spec"]["values"]["providers"]
         self.assertIs(providers["kubernetesCRD"]["allowCrossNamespace"], False)
         self.assertIs(providers["kubernetesCRD"]["allowExternalNameServices"], False)
+        self.assertEqual(providers["kubernetesCRD"]["crossProviderNamespaces"], ["traefik"])
         self.assertIs(providers["kubernetesIngress"]["allowExternalNameServices"], False)
 
     def test_only_kyverno_reads_ingressroutetcps(self) -> None:

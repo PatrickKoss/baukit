@@ -513,6 +513,17 @@ spec:
               YAML
               expect_denied restrict-tenant-traefik-routes <<YAML
               apiVersion: traefik.io/v1alpha1
+              kind: TraefikService
+              metadata:
+                name: internal-api
+              spec:
+                weighted:
+                  services:
+                    - kind: TraefikService
+                      name: api@internal
+              YAML
+              expect_denied restrict-tenant-traefik-routes <<YAML
+              apiVersion: traefik.io/v1alpha1
               kind: Middleware
               metadata:
                 name: foreign-auth

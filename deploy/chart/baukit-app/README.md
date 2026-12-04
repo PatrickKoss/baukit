@@ -249,7 +249,7 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `ingress.enabled` / `ingress.className` | `false` / `traefik` | Create the API-only Ingress and choose its class. |
 | `ingress.annotations` | `{}` | Additional API Ingress annotations. |
 | `ingress.certManager.clusterIssuer` | `""` | Add the cert-manager cluster-issuer annotation when set. |
-| `ingress.rateLimitMiddleware` | `""` | Add Traefik's router middleware annotation when set; empty keeps the hook disabled. |
+| `ingress.rateLimitMiddleware` | `""` | Add Traefik's router middleware annotation when set; empty keeps the hook disabled. With `canary.enabled`, set the plain name of a Middleware in the release namespace, such as `ratelimit`: Traefik drops an `IngressRoute` that names `...@kubernetescrd`. |
 | `ingress.retry.enabled` / `attempts` / `initialInterval` | `true` / `2` / `100ms` | A Traefik retry `Middleware` on the API Ingress, after the rate limit. Traefik retries only when it cannot reach a pod and stops once a pod answers, whatever the status. Needs the Traefik CRDs; turn it off for another ingress controller. The web Ingress never retries. |
 | `ingress.hosts` | example host/path | Networking v1 host entries, each with `paths[].path` and `paths[].pathType`. |
 | `ingress.tls` | `[]` | Standard Ingress TLS entries with `secretName` and `hosts`. |

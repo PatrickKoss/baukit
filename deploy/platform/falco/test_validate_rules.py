@@ -8,6 +8,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from typing import NamedTuple
 
 FALCO_DIR = Path(__file__).resolve().parent
 REPO_ROOT = FALCO_DIR.parents[2]
@@ -99,19 +100,25 @@ CNPG_OPERATOR = "system:serviceaccount:cnpg-system:cloudnative-pg"
 FLAGGER = "system:serviceaccount:flagger-system:flagger"
 
 
-def secret_event(
-    index: int, user: str, namespace: str, verb: str, name: str = "s", decision: str = "allow"
-) -> str:
-    event = json.loads(audit_event(index, user, namespace, "", verb))
-    event["requestURI"] = f"/api/v1/namespaces/{namespace}/secrets/{name}"
+class SecretRequest(NamedTuple):
+    user: str
+    namespace: str
+    verb: str
+    name: str = "s"
+    decision: str = "allow"
+
+
+def secret_event(index: int, request: SecretRequest) -> str:
+    event = json.loads(audit_event(index, request.user, request.namespace, "", request.verb))
+    event["requestURI"] = f"/api/v1/namespaces/{request.namespace}/secrets/{request.name}"
     event["objectRef"] = {
         "resource": "secrets",
-        "namespace": namespace,
-        "name": name,
+        "namespace": request.namespace,
+        "name": request.name,
         "apiVersion": "v1",
     }
     event["responseStatus"]["code"] = 200
-    event["annotations"]["authorization.k8s.io/decision"] = decision
+    event["annotations"]["authorization.k8s.io/decision"] = request.decision
     return json.dumps(event)
 
 
@@ -182,7 +189,10 @@ class K8sAuditReplayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             events_file = Path(directory) / "audit.jsonl"
             events_file.write_text(
-                "".join(secret_event(i, *event) + "\n" for i, event in enumerate(events, 1)),
+                "".join(
+                    secret_event(i, SecretRequest(*event)) + "\n"
+                    for i, event in enumerate(events, 1)
+                ),
                 encoding="utf-8",
             )
 
@@ -214,7 +224,7 @@ class K8sAuditReplayTest(unittest.TestCase):
             events_file = Path(directory) / "audit.jsonl"
             events_file.write_text(
                 "".join(
-                    secret_event(i, *event) + "\n"
+                    secret_event(i, SecretRequest(*event)) + "\n"
                     for i, event in enumerate(expected + unexpected, 1)
                 ),
                 encoding="utf-8",

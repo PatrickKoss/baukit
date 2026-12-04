@@ -13,7 +13,9 @@ metadata:
       refused. An IngressRoute or IngressRouteTCP may not claim a Host, HostHeader or HostSNI that a
       route or Ingress in another namespace already serves, compared without case, surrounding
       whitespace or a trailing dot, and may not use HostRegexp, HostSNIRegexp or HostSNI(`*`),
-      because a pattern's overlap with other hosts is not decidable here.
+      because a pattern's overlap with other hosts is not decidable here. No service reference in a
+      route, TraefikService or Middleware may contain `@`, which names a service of another Traefik
+      provider: `api@internal` serves the routing config of every namespace.
 spec:
   validationActions:
     - Deny
@@ -25,7 +27,7 @@ spec:
       - apiGroups: [traefik.io]
         apiVersions: [v1alpha1]
         operations: [CREATE, UPDATE]
-        resources: [middlewares, ingressroutes, ingressroutetcps]
+        resources: [middlewares, ingressroutes, ingressroutetcps, traefikservices]
     namespaceSelector:
       matchLabels:
         baukit.dev/tenant: "true"
@@ -84,6 +86,18 @@ spec:
       expression: >-
         variables.hosts.filter(h,
           h == "*" || h in variables.routeHosts || h in variables.ingressHosts)
+    - name: serviceRefs
+      expression: >-
+        object.spec.?routes.orValue([]).map(r, r.?services.orValue([])).flatten() +
+        object.spec.?weighted.services.orValue([]) +
+        object.spec.?highestRandomWeight.services.orValue([]) +
+        object.spec.?mirroring.mirrors.orValue([]) +
+        [?object.spec.?mirroring, ?object.spec.?failover.service, ?object.spec.?failover.fallback,
+         ?object.spec.?errors.service, ?object.spec.?tap.request.service,
+         ?object.spec.?tap.response.service]
+    - name: providerServices
+      expression: >-
+        variables.serviceRefs.map(s, s.?name.orValue("")).filter(n, n.contains("@"))
   validations:
     - expression: variables.forwardAuth == "" || variables.forwardAuth.matches(variables.ownService)
       messageExpression: >-
@@ -99,3 +113,7 @@ spec:
       messageExpression: >-
         "HostRegexp and HostSNIRegexp can match hosts of other namespaces. List each host with " +
         "Host(`...`) instead: " + variables.regexpRoutes.join(", ")
+    - expression: size(variables.providerServices) == 0
+      messageExpression: >-
+        "Services " + variables.providerServices.join(", ") +
+        " belong to another Traefik provider. Name a Service in namespace " + variables.namespace + "."
