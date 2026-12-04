@@ -177,7 +177,7 @@ class TraceE2eFixtureTest(unittest.TestCase):
         self.assertEqual(
             self.tools.calls(),
             [
-                f"cargo wrapper=sccache clean -p baukit-cli --manifest-path {manifest} {target}",
+                f"cargo wrapper= clean -p baukit-cli --manifest-path {manifest} {target}",
                 f"cargo wrapper= build --manifest-path {manifest} --bin baukit {target}",
                 f"baukit new tvx --backend --worker --web --auth oidc --dir {self.parent} "
                 f"--baukit-path {ROOT / 'rust'}",

@@ -124,7 +124,7 @@ apply_revert() {
 # The global cargo wrapper can keep serving a CLI whose include_dir! holds old templates, so the CLI
 # is rebuilt from clean without a wrapper.
 build_cli() {
-  RUSTC_WRAPPER=sccache cargo clean -p baukit-cli --manifest-path "$REPO/cli/Cargo.toml" --target-dir "$CLI_TARGET"
+  RUSTC_WRAPPER='' cargo clean -p baukit-cli --manifest-path "$REPO/cli/Cargo.toml" --target-dir "$CLI_TARGET"
   RUSTC_WRAPPER='' cargo build --manifest-path "$REPO/cli/Cargo.toml" --bin baukit --target-dir "$CLI_TARGET"
 }
 
@@ -573,7 +573,7 @@ suite_sql() { compose exec -T postgres psql -U postgres -d "$(suite_db)" -tAc "$
 suite_receipts() { suite_sql "SELECT count(*) FROM platform_inbound_receipts"; }
 
 build_stand_in() {
-  RUSTC_WRAPPER=${RUSTC_WRAPPER:-sccache} cargo build --manifest-path "$REPO/rust/Cargo.toml" -p baukit-suite \
+  RUSTC_WRAPPER=${RUSTC_WRAPPER-$(command -v sccache || true)} cargo build --manifest-path "$REPO/rust/Cargo.toml" -p baukit-suite \
     --example "$1" --features hub-stand-in,postgres,trace-validation >"$OUT/hub-build.log" 2>&1 \
     || { tail -20 "$OUT/hub-build.log" >&2; return 1; }
 }
