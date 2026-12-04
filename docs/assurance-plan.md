@@ -235,6 +235,23 @@ Products run the same rules in their gate.
 | OB-L10 | The domain crate has no `tracing` dependency; errors are logged once, at the HTTP or job boundary | Cargo manifest check in `operability` |
 | OB-L11 | Every alert in `deploy/observability*` has a `runbook_url` that resolves to a file, and every product metric in the allowlist is used by a dashboard or alert | extends `check-metric-names.py` |
 | OB-L12 | Debug-only fields (`error.message`, `owner_id`, `stack`, `provider_detail` and the rest of the `debug` row above) appear only in `debug!` and `trace!` macros on the server and only in the `debug` payload builder on the client; `ip`, `user_agent` and `device_id` appear nowhere | ast-grep for Rust and TypeScript, field list kept in `lint/log-fields.toml` |
+| OB-L13 | Every metric the application emits is used by a dashboard or an alert in the same repository | `observability` rule of `baukit check`, see below |
+
+OB-L13 (user, 2026-12-04) closes the gaps in today's `observability` rule. That rule fails a product
+metric that appears on no dashboard, but it ignores alerts, skips the check when `dashboards` is empty,
+misses metric names held in constants and exempts Baukit's own metrics.
+
+- A metric counts as used when a dashboard panel or an alert in the repository queries it. A recording
+  rule counts only if a dashboard or an alert uses its result.
+- Dashboards and alerts live in the application's repository, in the directories `[observability]` names.
+  An application that emits metrics without that table, or with no dashboards and no alerts, fails.
+- The scanner resolves metric names held in constants. A name it cannot resolve is a finding.
+- There is no exemption list. An unused metric gets a panel or an alert, or it is deleted.
+- Baukit checks its own metrics against the dashboards and alerts in `deploy/observability`, so products
+  do not repeat them. 32 of the 55 metrics in the catalog are unused there today.
+
+Done when the rule has a failing and a passing test for each point, Baukit's own metrics pass it, the
+generated fixtures pass it, and every product passes it in the bump wave.
 
 Static rules cannot prove that a span reaches the collector, so the runtime is checked as well.
 
@@ -531,7 +548,7 @@ Every workstream reaches products the same way, through a baukit release and the
 | 0.36.0 | KY-2, KY-3, KL-3, KL-5, TV-5, TV-6, TV-E1 to TV-E3, OB-2, OB-L1 to OB-L7, OB-6 to OB-10, CP-1, CP-6 |
 | 0.37.0 | OB-3 to OB-5, OB-L8 to OB-L12, TV-7, TV-9, TV-E4, TV-E5, CP-2, CP-4, CP-7, CP-8, CP-15 |
 | 0.38.0 | KY-4 to KY-6, TV-8, TV-E6, CP-9 to CP-13, CP-16 to CP-20, product `models` and `compliance` scaffolds |
-| 0.39.0 | PV-0 to PV-6, then PV-7 in the bump wave |
+| 0.39.0 | PV-0 to PV-6, OB-L13, then PV-7 in the bump wave |
 | later | TV-10, CP-14, product-specific models, Verus scaffold for products if one needs it |
 
 Each release goes through the full gate, the generated-fixture gate in all flavors, and the product bump
@@ -666,6 +683,7 @@ then merges forward into `task/assurance`.
 - [ ] PV-4 `baukit check` rule `proofs`
 - [ ] PV-5 strict-profile `kani` lane and example harness
 - [ ] PV-6 Verus guidance in the skill
+- [ ] OB-L13 every emitted metric is used by a dashboard or an alert
 - [ ] release 0.39.0
 - [ ] PV-7 product rollout
 
@@ -1005,6 +1023,8 @@ then merges forward into `task/assurance`.
   trace scenarios; membership-cache and suite-link passed on 0c95d9bce with both reverts rejected.
   Open: KY-6 waits for 13 products passing `baukit policy check`; follow-ups are SyncPull row numbers
   across processes and the hub clock in `HubOrganizations`.
+- 2026-12-04: User added OB-L13: the linter fails a metric that no dashboard or alert uses. Scheduled
+  for 0.39.0.
 
 ## Sources
 
