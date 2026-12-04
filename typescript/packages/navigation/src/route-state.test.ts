@@ -1,6 +1,6 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it } from 'vitest';
 
-import { deriveDetailRouteState } from './route-state';
+import { deriveDetailRouteState } from './index.js';
 
 const isItemId = (id: string) => /^[a-z]+-[0-9]+$/.test(id);
 
@@ -36,15 +36,16 @@ describe('deriveDetailRouteState', () => {
         value: undefined,
       }),
     ).toEqual({ status: 'not-found' });
+    const offline = new Error('offline');
     expect(
       deriveDetailRouteState({
         id: 'item-1',
         isValidId: isItemId,
         loading: false,
-        error: new Error('offline'),
+        error: offline,
         value: undefined,
       }),
-    ).toEqual({ status: 'error', message: 'offline' });
+    ).toEqual({ status: 'error', error: offline });
     expect(
       deriveDetailRouteState({
         id: 'item-1',

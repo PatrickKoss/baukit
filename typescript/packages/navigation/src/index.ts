@@ -1,7 +1,9 @@
 import { getLayoutMode } from '@baukit/ui-tokens';
 import type { ReactNode } from 'react';
 
+export * from './back-or-replace.js';
 export { createRouteGuard, type RouteOf } from './route-guard.js';
+export * from './route-state.js';
 
 export interface NavigationSubItem<Route extends string, Icon = unknown> {
   readonly id: string;

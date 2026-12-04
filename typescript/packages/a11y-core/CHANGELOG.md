@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `useRouteHeadingFocus(headingRef, ready)` moves focus to a heading when an Expo Router route gains focus. Pass its result to `useFocusEffect`.
+
 ## 0.38.0
 
 ### Minor Changes

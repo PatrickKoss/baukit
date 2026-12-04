@@ -41,6 +41,11 @@
       "types": "./dist/idempotency.d.ts",
       "import": "./dist/idempotency.js",
       "default": "./dist/idempotency.js"
+    },
+    "./build-variant": {
+      "types": "./dist/build-variant.d.ts",
+      "import": "./dist/build-variant.js",
+      "default": "./dist/build-variant.js"
     }
   },
   "files": [
@@ -52,7 +57,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepare": "pnpm run build",
-    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
+    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs --load ./build-variant",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },

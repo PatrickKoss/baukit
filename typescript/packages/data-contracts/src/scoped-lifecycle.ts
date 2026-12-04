@@ -72,14 +72,21 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     { readonly subject: string; cleanup: ProfileErasureCleanup; error: Error } | undefined;
   private transitionTail: Promise<void> = Promise.resolve();
   private revision = 0;
-  private lifecycleState: ScopedPersistenceLifecycleState<TPersistence> = {
-    status: 'signed-out',
-  };
+  private currentState: ScopedPersistenceLifecycleState<TPersistence> = { status: 'signed-out' };
+  private readonly listeners = new Set<() => void>();
 
   public constructor(private readonly options: ScopedPersistenceLifecycleOptions<TPersistence>) {}
 
   public get state(): ScopedPersistenceLifecycleState<TPersistence> {
-    return this.lifecycleState;
+    return this.currentState;
+  }
+
+  /** Calls `listener` after every state change. Returns a function that stops it. */
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /** Returns no persistence while a transition is pending or blocked. */
@@ -186,6 +193,15 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   /** Increments on every transition; a value captured before async work fences it. */
   public get transitionRevision(): number {
     return this.revision;
+  }
+
+  private get lifecycleState(): ScopedPersistenceLifecycleState<TPersistence> {
+    return this.currentState;
+  }
+
+  private set lifecycleState(next: ScopedPersistenceLifecycleState<TPersistence>) {
+    this.currentState = next;
+    for (const listener of this.listeners) listener();
   }
 
   private anotherSubjectSelected(subject: string): boolean {

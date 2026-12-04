@@ -620,7 +620,10 @@ pub(super) fn validate_mobile_auth_wiring(
         (
             "mobile_local_data",
             &sources,
-            &["ScopedPersistenceRegistryStore"][..],
+            &[
+                "SecureStoreScopedPersistenceRegistryStore",
+                "ScopedPersistenceRegistryStore",
+            ][..],
         ),
         (
             "mobile_persistence",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `readPurchasesConfig` and `createPurchasesPort` choose the store key and the port for the platform.
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
 
 ## 0.38.0

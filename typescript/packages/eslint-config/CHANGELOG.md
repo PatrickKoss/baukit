@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Breaking: `baukit-lint-audit` fails when the root of an app does not render `AppErrorBoundary` from `@baukit/telemetry-web` or `@baukit/telemetry-native`.
 - New `baukit` plugin with 14 rules about lost errors, stuck loads, React state, types and dates. The factories turn them on. The README lists them.
 - New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package. The existing exports keep working.
 - New `tsconfig/strict.json` holds the strict compiler flags.

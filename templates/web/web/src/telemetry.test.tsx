@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
 import { createApiRuntime, REQUEST_ID_HEADER } from '@baukit/api-runtime';
+import { AppErrorBoundary } from '@baukit/telemetry-web';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AppErrorBoundary } from './app-status';
+import { crashCopy } from './api-status';
 import { createAppTelemetry, TELEMETRY_PATH } from './telemetry';
 
 const API = 'https://api.example.test';
@@ -42,7 +43,7 @@ describe('client telemetry', () => {
     const { reports, fetch } = recorder();
 
     render(
-      <AppErrorBoundary telemetry={createAppTelemetry(`${API}/`, fetch)}>
+      <AppErrorBoundary telemetry={createAppTelemetry(`${API}/`, fetch)} copy={crashCopy()}>
         <Broken />
       </AppErrorBoundary>,
     );

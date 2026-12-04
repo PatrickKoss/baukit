@@ -1,7 +1,11 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import type { PurchasePackage, PurchasesPort } from '@baukit/purchases-core';
+import { describe, expect, it, vi } from 'vitest';
 
-import { createPurchasesPort, readPurchasesConfig } from './purchases-config';
+import {
+  createPurchasesPort,
+  readPurchasesConfig,
+  type PurchasePackage,
+  type PurchasesPort,
+} from './index.js';
 
 const monthly: PurchasePackage = {
   id: 'monthly',
@@ -36,7 +40,7 @@ describe('purchases configuration', () => {
   });
 
   it('uses the no-op port without a key', async () => {
-    const revenueCat = jest.fn<(apiKey: string) => PurchasesPort>();
+    const revenueCat = vi.fn<(apiKey: string) => PurchasesPort>();
 
     const port = createPurchasesPort({ apiKey: null, offeringId: null }, revenueCat);
 
@@ -54,7 +58,7 @@ describe('purchases configuration', () => {
       restore: () => Promise.resolve(),
       onCustomerUpdate: () => () => undefined,
     };
-    const revenueCat = jest.fn<(apiKey: string) => PurchasesPort>(() => configured);
+    const revenueCat = vi.fn<(apiKey: string) => PurchasesPort>(() => configured);
 
     expect(createPurchasesPort({ apiKey: 'goog_key', offeringId: null }, revenueCat)).toBe(
       configured,

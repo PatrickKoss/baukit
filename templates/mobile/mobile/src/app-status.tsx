@@ -1,15 +1,12 @@
 import { useEffect, type ReactElement, type ReactNode } from 'react';
-import { TelemetryErrorBoundary, type TelemetryClient } from '@baukit/telemetry-native';
+import { AppErrorBoundary, type TelemetryClient } from '@baukit/telemetry-native';
 import { announce } from '@baukit/a11y-core';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { ActionButton } from './action-button';
 import { apiAvailability, type ApiAvailabilityStore } from './api-availability';
 import { formatRetryTime, useApiAvailability } from './api-status';
 import { useTheme, type AppTheme } from './theme';
-
-const CRASHED_TITLE_FONT_SIZE = 20;
 
 /** Announces the API cooldown politely; renders nothing while the API is reachable. */
 export function ApiUnavailableBanner({
@@ -36,37 +33,21 @@ export function ApiUnavailableBanner({
   );
 }
 
-/** Root error boundary: reports a render error to the API relay, then offers a retry. */
-export function AppErrorBoundary({
+/** The root error boundary with the app's text and colors. */
+export function ThemedErrorBoundary({
   telemetry,
   children,
 }: {
   readonly telemetry: Pick<TelemetryClient, 'captureError'>;
   readonly children: ReactNode;
 }): ReactElement {
-  return (
-    <TelemetryErrorBoundary client={telemetry} fallback={(reset) => <AppCrashed onRetry={reset} />}>
-      {children}
-    </TelemetryErrorBoundary>
-  );
-}
-
-function AppCrashed({ onRetry }: { readonly onRetry: () => void }): ReactElement {
   const { t } = useTranslation('status');
   const { theme } = useTheme();
-  const title = t('crashed');
-  useEffect(() => {
-    announce(title, { assertive: true });
-  }, [title]);
-  const styles = createStyles(theme);
+  const copy = { title: t('crashed'), detail: t('crashedDetail'), retry: t('retry') };
   return (
-    <View style={styles.crashed}>
-      <Text accessibilityRole="header" style={styles.crashedTitle}>
-        {title}
-      </Text>
-      <Text style={styles.bannerText}>{t('crashedDetail')}</Text>
-      <ActionButton label={t('retry')} onPress={onRetry} />
-    </View>
+    <AppErrorBoundary telemetry={telemetry} copy={copy} colors={theme.color}>
+      {children}
+    </AppErrorBoundary>
   );
 }
 
@@ -81,18 +62,6 @@ function createStyles(theme: AppTheme) {
     },
     bannerText: {
       color: theme.color.text,
-    },
-    crashed: {
-      flex: 1,
-      gap: theme.space.medium,
-      justifyContent: 'center',
-      padding: theme.space.large,
-      backgroundColor: theme.color.background,
-    },
-    crashedTitle: {
-      color: theme.color.text,
-      fontSize: CRASHED_TITLE_FONT_SIZE,
-      fontWeight: '700',
     },
   });
 }
