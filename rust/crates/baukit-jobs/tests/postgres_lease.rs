@@ -76,6 +76,8 @@ async fn stale_attempt_of_the_same_worker_loses_the_lease() -> Result<(), Box<dy
 
 /// K-17 pairing: the SQL predicate and [`lease_predicate_holds`] agree on every
 /// generated row and caller.
+/// Guards: baukit_jobs::lease::lease_predicate_holds
+/// Mutant: crates/baukit-jobs/src/lease.rs: `row.attempts == attempt` -> `row.attempts >= attempt`
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn sql_lease_predicate_agrees_with_the_mirror() -> Result<(), Box<dyn Error>> {

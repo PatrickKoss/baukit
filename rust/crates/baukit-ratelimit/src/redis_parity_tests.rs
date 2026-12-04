@@ -46,6 +46,8 @@ async fn lua_step(
 }
 
 /// P-04: the Lua script and `bucket::admit` make the same decisions on the same trace.
+/// Guards: baukit_ratelimit::kernels::bucket::admit
+/// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `.div_ceil(rate.max(1))` -> ` / rate.max(1)`
 #[test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 fn lua_token_bucket_matches_the_rust_kernel() {

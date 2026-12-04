@@ -167,6 +167,8 @@ fn step() -> impl Strategy<Value = Step> {
 proptest! {
     /// P-03: fetches per cooldown window stay bounded for any kid stream, and
     /// the known kid verifies throughout cooldowns and outages within the grace.
+    /// Guards: baukit_auth::verifier::jwks::JwksCache::claim_refresh
+    /// Mutant: crates/baukit-auth/src/verifier/jwks.rs: `*last = Some(now);` -> `*last = last.or(Some(now));`
     #[test]
     fn fetches_are_bounded_and_known_kids_keep_verifying(steps in prop::collection::vec(step(), 1..200)) {
         let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");

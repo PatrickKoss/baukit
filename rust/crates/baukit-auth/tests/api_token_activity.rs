@@ -1,5 +1,3 @@
-//! P-06: `ApiToken::is_active_at` agrees with `ApiTokenService::verify_at`.
-
 use std::{collections::BTreeSet, sync::Arc};
 
 use baukit_auth::{
@@ -56,6 +54,9 @@ fn token(created: Timestamp, expires_in: Option<i64>, revoked_in: Option<i64>) -
 }
 
 proptest! {
+    /// P-06: `ApiToken::is_active_at` agrees with `ApiTokenService::verify_at`.
+    /// Guards: baukit_auth::api_token::ApiToken::is_active_at
+    /// Mutant: crates/baukit-auth/src/api_token.rs: `expires_at > now` -> `expires_at >= now`
     #[test]
     fn is_active_at_matches_verify_at(
         expires_in in proptest::option::of(-5_i64..5),
