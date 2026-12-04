@@ -551,6 +551,7 @@ Every workstream reaches products the same way, through a baukit release and the
 | 0.39.0 | PV-0 to PV-6, OB-L13, then PV-7 in the bump wave |
 | 0.40.0 | Gateway API plan, Phases 1 to 3, then Phase 4 in the repositories that consume baukit |
 | after 0.40.0 | Gateway API plan, Phase 5 |
+| 0.41.0 | TypeScript quality plan, all of it, then one bump per product |
 | later | TV-10, CP-14, product-specific models, Verus scaffold for products if one needs it |
 
 Each release goes through the full gate, the generated-fixture gate in all flavors, and the product bump
@@ -674,7 +675,7 @@ then merges forward into `task/assurance`.
 - [ ] web images of Clerk and WorkOS products sign in through the lab Keycloak (platform-infra request, 2026-12-03); code merged, no production image has signed in against a real Keycloak yet
 - [x] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
 - [x] product `models` and `compliance` scaffolds
-- [ ] SEC-1 to SEC-3 a tenant route cannot publish Traefik's internal API (Gateway API plan, Phase 0)
+- [x] SEC-1 to SEC-3 a tenant route cannot publish Traefik's internal API (Gateway API plan, Phase 0)
 - [ ] release 0.38.0
 
 ### 0.39.0
@@ -708,6 +709,23 @@ describes private repositories.
 - [ ] release 0.40.0
 - [ ] Phase 4 the repositories that consume baukit: INF-1 to INF-4, PRD-1 to PRD-3
 - [ ] Phase 5 remove Ingress: RM-1 to RM-4, and its release
+
+### TypeScript quality
+
+More linters for baukit and its adopters, shipped as one config, with new shared helpers. It runs in parallel on the branch
+`task/ts-quality`. The tasks and their acceptance checks are in `typescript-quality-plan.md`, a local file like the one above.
+
+Everything ships in one release, so each product bumps once. `@baukit/async` is a new npm package, so the user publishes it
+once by hand.
+
+- [ ] one config for every file, formatting: CF-1 to CF-6, FM-1 to FM-4
+- [ ] helpers: HP-1 to HP-3
+- [ ] existing rules: EX-1, EX-2
+- [ ] own rules: BK-1 to BK-3
+- [ ] test rules, dead and copied code: TS-1, DC-1 to DC-4
+- [ ] trial: the packed lint config over every product, then two full product bumps on branches
+- [ ] release 0.41.0
+- [ ] product bumps
 
 ### Close the plan
 
@@ -1052,6 +1070,9 @@ A finished plan leaves the repository (user, 2026-12-04).
 - 2026-12-04: The gate on 860152323 failed in `falco-audit`. CNPG instances of tenant clusters raised a ticket for each read
   of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
   added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
+- 2026-12-04: The user added the TypeScript quality plan, as one release. It runs in parallel on its own branch.
+- 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
+  references. The e2e proof runs in the release gate.
 
 ## Sources
 
