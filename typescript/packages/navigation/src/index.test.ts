@@ -14,7 +14,7 @@ import {
   type NavigationItem,
 } from './index.js';
 
-const items: readonly NavigationItem<string>[] = [
+const items: readonly NavigationItem<string, string>[] = [
   { id: 'home', label: 'Home', href: '/', icon: 'home' },
   {
     id: 'progress',

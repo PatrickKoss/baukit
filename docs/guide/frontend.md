@@ -39,6 +39,8 @@ The [accessibility contract](../platform/accessibility-contract.md) states what 
 
 Both templates wrap it in `src/navigation-shell.tsx`. Both also ship `src/back-or-replace.ts`, which goes back when `canGoBack()` is true and otherwise replaces the route with a fixed destination. A page opened from a deep link still has a working back button. ADR [0005](../adr/0005-shared-application-navigation.md) records why the shell is shared and the routing is not.
 
+`src/routes.ts` holds the app's route type and `parseAppRoute`. Sign-in return paths go through that guard, and a notification's route must too. In the mobile app `pnpm run typecheck` first generates the route types from `app/`, so a link to a missing screen fails without a build.
+
 ## Localization
 
 `@baukit/localization-core` resolves a locale from a preference and a supported list, compares catalog keys across languages, and builds `Intl` formatters with an explicit locale. It also handles civil dates and zoned local times. Products bring the catalogs and the copy.

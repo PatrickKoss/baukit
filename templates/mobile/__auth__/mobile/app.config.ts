@@ -37,6 +37,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   version: '0.1.0',
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
+  experiments: { typedRoutes: true },
   plugins: [
     ...(config.plugins ?? []),
 {% if context.auth_clerk %}    ['@clerk/expo', { appleSignIn: false }],

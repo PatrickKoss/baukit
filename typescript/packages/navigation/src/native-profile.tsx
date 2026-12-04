@@ -33,26 +33,26 @@ export interface CompactBarScroll {
   readonly itemLayout: (index: number) => (event: LayoutChangeEvent) => void;
 }
 
-interface ProfileProps {
+interface ProfileProps<Route extends string> {
   readonly open: boolean;
   readonly onOpen: () => void;
   readonly triggerRef: RefObject<View | null>;
   readonly id: string;
-  readonly profile: NavigationProfile;
+  readonly profile: NavigationProfile<Route>;
   readonly theme: NavigationTheme;
   readonly bar: boolean;
   readonly collapsed: boolean;
   readonly pathname: string;
-  readonly onNavigate: Navigate;
+  readonly onNavigate: Navigate<Route>;
   readonly roving: RovingItemProps;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }
-export function profileIsActive(profile: NavigationProfile, pathname: string): boolean {
+export function profileIsActive(profile: NavigationProfile<string>, pathname: string): boolean {
   return profile.href !== undefined
     ? navigationMatches({ id: 'profile', label: profile.label, href: profile.href }, pathname)
     : resolveActiveMenuEntry(profile.menu, pathname) !== null;
 }
-export function Profile({
+export function Profile<Route extends string>({
   profile,
   open,
   onOpen,
@@ -65,7 +65,7 @@ export function Profile({
   onNavigate,
   roving,
   onLayout,
-}: ProfileProps): ReactNode {
+}: ProfileProps<Route>): ReactNode {
   const { fontScale } = useWindowDimensions();
   const active = profileIsActive(profile, pathname);
   return (

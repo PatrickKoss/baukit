@@ -9,6 +9,7 @@ import type { NavigationItem, NavigationProfile } from '@baukit/navigation';
 import { englishCatalog } from './localization/en';
 import { germanCatalog } from './localization/de';
 import { createRouteFocusController } from '@baukit/a11y-core/web';
+import type { AppRoute } from './routes';
 
 const homeIcon: NavigationIcon = ({ size }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -21,7 +22,7 @@ const itemsIcon: NavigationIcon = ({ size }) => (
   </svg>
 );
 function navigationItems(copy: typeof englishCatalog.navigation | typeof germanCatalog.navigation) {
-  const section: NavigationItem<NavigationIcon> = {
+  const section: NavigationItem<AppRoute, NavigationIcon> = {
     id: 'workspace',
     label: copy.workspace,
     href: '/#items-title',
@@ -42,7 +43,7 @@ function navigationItems(copy: typeof englishCatalog.navigation | typeof germanC
       },
     ],
   };
-  const items: readonly NavigationItem<NavigationIcon>[] = [
+  const items: readonly NavigationItem<AppRoute, NavigationIcon>[] = [
     {
       id: 'home',
       label: copy.home,
@@ -59,7 +60,7 @@ export function NavigationShell({
   profile,
   onLocationChange,
 }: {
-  readonly profile?: NavigationProfile;
+  readonly profile?: NavigationProfile<AppRoute>;
   readonly onLocationChange?: () => void;
 }): ReactElement {
   const copy =
@@ -101,7 +102,7 @@ export function NavigationShell({
       }),
     [pathname],
   );
-  const navigate: Navigate = (href, _event, options) => {
+  const navigate: Navigate<AppRoute> = (href, _event, options) => {
     if (options?.replace === true) window.history.replaceState(null, '', href);
     else window.history.pushState(null, '', href);
     setPathname(window.location.pathname + window.location.hash);

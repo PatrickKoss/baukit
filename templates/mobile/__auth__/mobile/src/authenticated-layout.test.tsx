@@ -35,6 +35,7 @@ jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
   return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
 });
+jest.mock('./sign-in-return', () => ({ useSignInReturn: jest.fn() }));
 jest.mock('expo-router', () => ({
   Stack: Object.assign(({ children }: PropsWithChildren) => children, {
     Protected: ({ children }: PropsWithChildren) => children,

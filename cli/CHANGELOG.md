@@ -10,6 +10,7 @@
 - Strict backends get a `kani` gate step, one example harness (K-01 on `pull_limit`) and `.github/workflows/nightly.yml` with longer Kani and fuzz runs. The step only exists when a crate has `cfg(kani)` code, and installs the pinned Kani into `.tools/` on first use.
 - New agent skill `baukit-critical-proofs`. The threat model table in new products has a "Proved by" column.
 - Breaking for products: `baukit check observability` fails a metric that no dashboard panel and no alert uses (OB-L13). Alerts now count, and a recording rule counts only when a dashboard or an alert uses its result. The rule reads metric names from constants and fails a name it cannot resolve. It also fails a repository that emits metrics without an `[observability]` table. `baukit check operability` reads constants too, so `ob-metric-allowlist` can report metrics it used to miss.
+- New mobile products have typed routes. `pnpm run typecheck` generates them first and fails a link to a missing screen. Web and mobile products pass sign-in return paths through a route guard.
 
 ## [0.38.0] - 2026-12-04
 

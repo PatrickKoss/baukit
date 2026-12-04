@@ -6,5 +6,13 @@
     "types": ["jest", "node"],
     "noEmit": true
   },
-  "include": ["app/**/*.ts", "app/**/*.tsx", "app.config.ts", "src/**/*.ts", "src/**/*.tsx"]
+  "include": [
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "app.config.ts",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
+  ]
 }
