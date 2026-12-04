@@ -55,12 +55,26 @@ const productionFiles = {
 const ownRules = {
   ...productionFiles,
   rules: {
+    'baukit/no-deferred-set-state': 'error',
     'baukit/no-discarded-error': 'error',
+    'baukit/no-hook-result-prop': 'error',
+    'baukit/no-number-fallback': 'error',
+    'baukit/no-setter-bag': 'error',
     'baukit/no-sticky-rejection': 'error',
+    'baukit/no-test-branch': 'error',
+    'baukit/no-updater-side-effect': 'error',
+    'baukit/no-utc-day': 'error',
     'baukit/prefer-async-action': 'error',
     'baukit/stable-async-load': 'error',
     'baukit/typed-error-code': 'error',
   },
+};
+
+/** `@baukit/type-guards` declares the guards that the rule wants everyone to import. */
+const guardRules = {
+  ...productionFiles,
+  ignores: [...productionFiles.ignores, '**/packages/type-guards/**'],
+  rules: { 'baukit/no-local-type-guard': 'error' },
 };
 
 /** A tool may print the text of an exception, an app may not show it. */
@@ -73,6 +87,7 @@ function shared(options) {
     { ...reactHooks.configs.flat.recommended, files: sourceFiles, ignores: e2eFiles },
     { files: specFiles, rules: testRelaxedRules },
     ownRules,
+    guardRules,
     typed(options),
     ...scripts(),
     {
