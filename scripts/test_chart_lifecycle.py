@@ -151,9 +151,7 @@ class RouteTest(unittest.TestCase):
         for name, route in by_kind(docs, "HTTPRoute").items():
             with self.subTest(route=name):
                 [rule] = route["spec"]["rules"]
-                self.assertEqual(
-                    rule["filters"], [{"type": "ExtensionRef", "extensionRef": limit}]
-                )
+                self.assertEqual(rule["filters"], [{"type": "ExtensionRef", "extensionRef": limit}])
 
     def test_a_provider_qualified_middleware_name_is_refused(self) -> None:
         with self.assertRaisesRegex(AssertionError, "rateLimitMiddleware"):
