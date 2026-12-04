@@ -177,6 +177,7 @@ ts-browser-test: ts-install
 
 ts-check: ts-install
 	corepack pnpm --dir $(TS_DIR) run check
+	node $(TS_DIR)/packages/eslint-config/lint-audit.js $(TS_DIR) deploy
 
 # Verification lanes. Each target runs one ci-gate step, the same command CI runs.
 .PHONY: kani kani-full verus models model-traces fuzz fuzz-long migrations-check workflows-audit vectors vectors-check proofs-list verify

@@ -31,41 +31,43 @@
       "types": "./react-web.d.ts",
       "import": "./react-web.js",
       "default": "./react-web.js"
-    }
+    },
+    "./tsconfig/strict.json": "./tsconfig/strict.json"
+  },
+  "bin": {
+    "baukit-lint-audit": "./lint-audit.js"
   },
   "files": [
-    "index.js",
-    "index.d.ts",
-    "react-web.js",
-    "react-web.d.ts",
+    "*.js",
+    "*.d.ts",
+    "!*.test.js",
+    "tsconfig",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test index.test.js",
+    "test": "tsc -p tsconfig.json && node --test",
     "lint": "eslint . --max-warnings=0",
-    "format:check": "prettier --check *.js *.d.ts package.json README.md"
+    "format:check": "prettier --check *.js *.d.ts tsconfig *.json README.md"
   },
   "dependencies": {
+    "@baukit/ui-tokens": "^0.38.0",
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@eslint/compat": "2.1.1",
     "@eslint/js": "10.0.1",
+    "eslint-plugin-jsx-a11y": "6.10.2",
     "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-native-a11y": "3.5.1",
+    "eslint-plugin-react-refresh": "0.5.7",
     "globals": "17.13.0",
     "typescript-eslint": "8.71.0"
   },
   "peerDependencies": {
     "eslint": "^10.11.0",
-    "eslint-plugin-jsx-a11y": "^6.10.2",
     "typescript": "^6.0.3"
-  },
-  "peerDependenciesMeta": {
-    "eslint-plugin-jsx-a11y": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "eslint": "10.12.0",
-    "eslint-plugin-jsx-a11y": "6.10.2",
     "typescript": "6.0.3"
   }
 }

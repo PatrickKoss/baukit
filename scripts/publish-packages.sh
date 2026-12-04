@@ -12,9 +12,9 @@ cd "$repo_root"
 
 # Packages depending on another baukit package must follow it.
 ORDER=(
-  type-guards trace-validation eslint-config csp
+  type-guards trace-validation ui-tokens eslint-config csp
   a11y-core analytics-core api-runtime events localization-core
-  preferences-core ui-tokens navigation data-contracts auth-native auth-node auth-web
+  preferences-core navigation data-contracts auth-native auth-node auth-web
   pwa-web sync-client integrations-client suite-client
   analytics-posthog-native analytics-posthog-web
   data-contracts-dexie data-contracts-expo-sqlite

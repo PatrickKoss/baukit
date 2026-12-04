@@ -109,6 +109,14 @@ for flavor in "${flavors[@]}"; do
         (cd "$fixture/mobile" && node --test scripts/check-production-bundle.test.mjs)
         corepack pnpm --dir "$fixture/mobile" run check:bundle
     fi
+    if "$web" || "$mobile"; then
+        client=mobile
+        if "$web"; then client=web; fi
+        git -C "$fixture" init --quiet
+        git -C "$fixture" add --all
+        corepack pnpm --dir "$fixture/$client" exec baukit-lint-audit
+        rm -rf "$fixture/.git"
+    fi
     if [[ "$flavor" == mobile-pwa || "$flavor" == mobile-pwa-auth ]]; then
         corepack pnpm --dir "$fixture/mobile" exec expo export --platform web --max-workers 4
         corepack pnpm --dir "$fixture/mobile" run build:sw

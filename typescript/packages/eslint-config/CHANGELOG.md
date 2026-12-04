@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package. The existing exports keep working.
+- New `tsconfig/strict.json` holds the strict compiler flags.
+- New command `baukit-lint-audit` fails on tracked files without a lint config, with weaker rules or without the strict compiler flags.
+- The eslint plugins and `@baukit/ui-tokens` are dependencies now, so a package on a factory does not install them itself.
+
 ## 0.38.0
 
 ### Minor Changes

@@ -10,7 +10,7 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "lint": "turbo run lint && pnpm run lint:root",
-    "lint:root": "eslint eslint.config.js scripts vitest.config.ts --max-warnings=0",
+    "lint:root": "eslint . --ignore-pattern 'packages/**' --max-warnings=0",
     "format:check": "turbo run format:check",
     "check": "turbo run build lint test format:check && pnpm run lint:root",
     "changeset": "changeset",

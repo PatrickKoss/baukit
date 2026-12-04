@@ -57,8 +57,14 @@ pub fn generate_openapi_client(root: &Path) -> Result<()> {
             &mut command,
             &format!("TypeScript client generation for {consumer}"),
         )?;
+        mark_generated(&output)?;
     }
     Ok(())
+}
+
+fn mark_generated(output: &Path) -> Result<()> {
+    let client = fs::read_to_string(output)?;
+    Ok(fs::write(output, format!("/** @generated */\n{client}"))?)
 }
 
 pub(crate) fn command_exists(command: &str) -> bool {
@@ -78,5 +84,23 @@ pub(crate) fn run_checked(command: &mut Command, label: &str) -> Result<()> {
         Ok(())
     } else {
         bail!("{label} failed with {status}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mark_generated;
+
+    #[test]
+    fn the_client_starts_with_the_generated_marker() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let client = directory.path().join("openapi.d.ts");
+        std::fs::write(&client, "export {};\n")?;
+        mark_generated(&client)?;
+        assert_eq!(
+            std::fs::read_to_string(&client)?,
+            "/** @generated */\nexport {};\n"
+        );
+        Ok(())
     }
 }

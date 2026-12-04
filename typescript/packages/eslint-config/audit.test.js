@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { audit } from './audit.js';
+
+const here = import.meta.dirname;
+const roots = [];
+const LINT = 'eslint . --max-warnings=0';
+
+function config(kind, extra = '') {
+  return `import { ${kind} } from ${JSON.stringify(join(here, 'index.js'))};
+export default [...${kind}({ root: import.meta.dirname }), ${extra}];
+`;
+}
+
+function tsconfig(compilerOptions = {}) {
+  return JSON.stringify({
+    extends: join(here, 'tsconfig/strict.json'),
+    compilerOptions: { noEmit: true, ...compilerOptions },
+    include: ['src'],
+  });
+}
+
+const cleanPackage = {
+  'package.json': JSON.stringify({ type: 'module', scripts: { lint: LINT } }),
+  'eslint.config.js': config('library'),
+  'tsconfig.json': tsconfig(),
+  'src/a.ts': 'export const a = 1;\n',
+};
+
+function repository(changes) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'lint-audit-')));
+  roots.push(root);
+  for (const [file, content] of Object.entries({ ...cleanPackage, ...changes })) {
+    if (content === undefined) continue;
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  execFileSync('git', ['add', '-A'], { cwd: root });
+  return root;
+}
+
+async function problemsOf(changes) {
+  const findings = await audit(repository(changes), ['.']);
+  return findings.map(({ file, problem }) => `${file}: ${problem}`);
+}
+
+const uncovered = 'no lint config covers the file, or it is ignored';
+
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true });
+});
+
+describe('lint config', () => {
+  it('accepts a package on a factory', async () => {
+    assert.deepEqual(await problemsOf({}), []);
+  });
+
+  it('reports files without a lint config', async () => {
+    const found = await problemsOf({ 'eslint.config.js': undefined });
+    assert.deepEqual(found, [`src/a.ts: ${uncovered}`]);
+  });
+
+  it('reports an ignored file unless it is marked as generated', async () => {
+    const ignore = { 'eslint.config.js': config('library', "{ ignores: ['src/api.ts'] }") };
+    const source = 'export const api = 1;\n';
+    assert.deepEqual(await problemsOf({ ...ignore, 'src/api.ts': source }), [
+      `src/api.ts: ${uncovered}`,
+    ]);
+    const generated = `/** @generated */\n${source}`;
+    assert.deepEqual(await problemsOf({ ...ignore, 'src/api.ts': generated }), []);
+  });
+
+  it('reports a rule that is off, weaker, or has weaker options', async () => {
+    const rules = {
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-floating-promises': 'warn',
+      'max-params': ['error', 9],
+      'no-console': ['error', { allow: ['log'] }],
+    };
+    const weaker = `{ files: ['src/**'], rules: ${JSON.stringify(rules)} }`;
+    assert.deepEqual((await problemsOf({ 'eslint.config.js': config('library', weaker) })).sort(), [
+      'src/a.ts: lint rule @typescript-eslint/no-explicit-any is off or weaker than the shared config',
+      'src/a.ts: lint rule @typescript-eslint/no-floating-promises is off or weaker than the shared config',
+      'src/a.ts: lint rule max-params has weaker options than the shared config',
+      'src/a.ts: lint rule no-console has weaker options than the shared config',
+    ]);
+  });
+
+  it('accepts a stricter limit', async () => {
+    const stricter = "{ files: ['src/**'], rules: { 'max-params': ['error', 2] } }";
+    assert.deepEqual(await problemsOf({ 'eslint.config.js': config('library', stricter) }), []);
+  });
+
+  it('reports a web app and an extension without jsx-a11y', async () => {
+    const manifest = { type: 'module', scripts: { lint: LINT } };
+    const web = JSON.stringify({ ...manifest, dependencies: { 'react-dom': '19.0.0' } });
+    const component = { 'src/a.ts': undefined, 'src/A.tsx': 'export const a = 1;\n' };
+    const [webProblem] = await problemsOf({ ...component, 'package.json': web });
+    assert.match(webProblem, /rules are missing: .*jsx-a11y\/alt-text/);
+    const [extensionProblem] = await problemsOf({
+      ...component,
+      'manifest.json': '{"manifest_version":3}',
+    });
+    assert.match(extensionProblem, /rules are missing: .*jsx-a11y\/alt-text/);
+  });
+
+  it('reports a mobile app without react-native-a11y and no-raw-color', async () => {
+    const [problem] = await problemsOf({
+      'package.json': JSON.stringify({
+        type: 'module',
+        scripts: { lint: LINT },
+        dependencies: { expo: '57.0.0' },
+      }),
+      'src/a.ts': undefined,
+      'src/A.tsx': 'export const a = 1;\n',
+    });
+    assert.match(problem, /react-native-a11y\/.*@baukit\/ui-tokens\/no-raw-color/);
+  });
+
+  it('lets an app name its token files but not a glob of them', async () => {
+    const web = {
+      'package.json': JSON.stringify({
+        type: 'module',
+        scripts: { lint: LINT },
+        dependencies: { 'react-dom': '19.0.0' },
+      }),
+    };
+    const withTokens = (file) =>
+      config('webApp').replace('root:', `tokenFiles: ['${file}'], root:`);
+    const named = { ...web, 'eslint.config.js': withTokens('src/theme/tokens.css') };
+    assert.deepEqual(await problemsOf(named), []);
+    const [problem] = await problemsOf({ ...web, 'eslint.config.js': withTokens('src/**') });
+    assert.match(problem, /no-raw-color has weaker options/);
+  });
+});
+
+describe('exceptions to the shared config', () => {
+  it('reports unused disable directives that are not errors', async () => {
+    const lenient = "{ linterOptions: { reportUnusedDisableDirectives: 'off' } }";
+    const found = await problemsOf({ 'eslint.config.js': config('library', lenient) });
+    assert.ok(found.includes('src/a.ts: unused eslint-disable directives are not errors'));
+  });
+});
+
+describe('packages and compiler flags', () => {
+  it('reports missing compiler flags and files no tsconfig includes', async () => {
+    const flags = { noUnusedLocals: false, strictNullChecks: false };
+    assert.deepEqual(await problemsOf({ 'tsconfig.json': tsconfig(flags) }), [
+      'src/a.ts: tsconfig.json does not set noUnusedLocals, strictNullChecks',
+    ]);
+    assert.deepEqual(await problemsOf({ 'tool.ts': 'export const tool = 1;\n' }), [
+      'tool.ts: no tsconfig includes the file',
+    ]);
+  });
+
+  it('reports a package whose lint script skips files', async () => {
+    for (const lint of ['eslint src', "eslint . --ignore-pattern 'src/**' --max-warnings=0"]) {
+      const found = await problemsOf({
+        'eslint.config.js': undefined,
+        'package.json': JSON.stringify({ type: 'module', scripts: { lint } }),
+      });
+      assert.ok(
+        found.includes('src/a.ts: no script in package.json runs `eslint . --max-warnings=0`'),
+      );
+    }
+  });
+
+  it('lints files outside every package', async () => {
+    const found = await problemsOf({
+      'package.json': undefined,
+      'eslint.config.js': undefined,
+      'eslint.config.mjs': config('library'),
+      'tsconfig.json': undefined,
+      'src/a.ts': undefined,
+      'scripts/tool.mjs': 'missing();\n',
+    });
+    assert.deepEqual(found, ["scripts/tool.mjs: line 1: 'missing' is not defined. (no-undef)"]);
+  });
+
+  it('exits with 1 on findings and 0 without', () => {
+    const command = fileURLToPath(new URL('lint-audit.js', import.meta.url));
+    const run = (changes) =>
+      spawnSync(process.execPath, [command], { cwd: repository(changes), encoding: 'utf8' });
+    assert.equal(run({}).status, 0);
+    const failed = run({ 'tsconfig.json': tsconfig({ strict: false }) });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /tsconfig\.json does not set strict\n {2}src\/a\.ts/);
+  });
+});

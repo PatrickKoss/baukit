@@ -10,16 +10,10 @@ Every package here is a library, not a framework. Products keep their components
 
 The web template runs `pnpm run tokens` before every build. That script, `templates/web/web/scripts/generate-tokens.mjs`, calls `parseTokens`, `checkContrast` and `checkSemanticContrastMatrix` with `DEFAULT_SEMANTIC_CONTRAST_REQUIREMENTS`, then writes `src/tokens.css` with `toCssVariables`. A token pair below 4.5:1 for text fails the build.
 
-Colors stay out of components through the `no-raw-color` rule. This block is from `templates/web/web/eslint.config.js`:
+Colors stay out of components through the `no-raw-color` rule. `webApp` and `mobileApp` from `@baukit/eslint-config` turn it on. Name the files that may hold colors when they differ from the template's:
 
 ```js
-plugins: { '@baukit/ui-tokens': uiTokens },
-rules: {
-  '@baukit/ui-tokens/no-raw-color': [
-    'error',
-    { allowedFiles: ['src/tokens.css', 'src/styles.css'] },
-  ],
-},
+export default webApp({ root: import.meta.dirname, tokenFiles: ['src/theme/tokens.css'] });
 ```
 
 The rule reports hex, `rgb()` and `hsl()` values anywhere in app code. Put a new color in the token file, not in a component. The ui-tokens README lists the rule's options and the vertical layout helpers `getUsableContentHeight` and `isShortViewport`.
@@ -128,15 +122,20 @@ function subject(claims: unknown): string | undefined {
 
 ## Lint with `@baukit/eslint-config`
 
-`@baukit/eslint-config` exports flat-config functions that return arrays you spread into `defineConfig`:
+An `eslint.config.js` calls one factory for its package:
 
-- `base` is `@eslint/js` recommended plus typescript-eslint `strictTypeChecked` and `stylisticTypeChecked`, with limits of 80 lines per function, 500 lines per file, depth 4, 4 parameters and complexity 15.
-- `react` adds the React hooks rules.
-- `reactWeb`, from `@baukit/eslint-config/react-web`, adds `eslint-plugin-jsx-a11y` for DOM files.
-- `scripts` lints plain JavaScript with Node globals and no type information.
-- `testRelaxedRules` turns off the function length, file length and parameter limits for test files.
+```js
+import { mobileApp } from '@baukit/eslint-config';
 
-Both templates build their `eslint.config.js` from these. The web template spreads `react` over `src/`, `base` over `e2e/` with `testRelaxedRules` for specs, and `scripts` over `scripts/*.mjs`. Add your own rules after the spread. Do not turn a shared rule off: `baukit check` fails on an eslint rule set to `off` or `warn` outside this package.
+export default mobileApp({ root: import.meta.dirname });
+```
+
+- `webApp` is for a React app on Vite. It includes `eslint-plugin-jsx-a11y` and `no-raw-color`.
+- `mobileApp` is for an Expo app. It includes `eslint-plugin-react-native-a11y` and `no-raw-color`.
+- `extension` is for a browser extension and includes `eslint-plugin-jsx-a11y`.
+- `library` is for packages and tools without an app.
+
+Each one covers sources, tests, e2e specs, scripts and config files, so the lint script is `eslint . --max-warnings=0`. The tsconfig extends `@baukit/eslint-config/tsconfig/strict.json`. Add your own rules after the factory's. Do not turn a shared rule off: `baukit check` fails on it, and `baukit-lint-audit` compares the effective config of every tracked file with the factory's. The strict gate runs that audit as its `lint-audit` step.
 
 ## Multi-step onboarding
 

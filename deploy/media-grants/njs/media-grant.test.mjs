@@ -107,7 +107,7 @@ function fakeRequest(overrides) {
   return Object.assign(request, overrides);
 }
 
-describe("nginx adapter", () => {
+function useSigningEnvironment() {
   let savedEnv;
 
   beforeEach(() => {
@@ -128,6 +128,10 @@ describe("nginx adapter", () => {
       else process.env[name] = savedEnv[name];
     }
   });
+}
+
+describe("nginx adapter accepts", () => {
+  useSigningEnvironment();
 
   test("a valid grant passes and sets a private cache lifetime", async () => {
     const r = fakeRequest({});
@@ -149,6 +153,19 @@ describe("nginx adapter", () => {
     await grants.authorize(r);
     assert.equal(r.returned, null);
   });
+
+  test("an HTTP/2 request line passes", async () => {
+    const target = `${signed.path}?${signed.expected.query}`;
+    const r = fakeRequest({
+      variables: { request: `GET ${target} HTTP/2.0`, request_uri: target },
+    });
+    await grants.authorize(r);
+    assert.equal(r.returned, null);
+  });
+});
+
+describe("nginx adapter refuses", () => {
+  useSigningEnvironment();
 
   test("a raw path that nginx decoded differently is refused", async () => {
     const encoded = signed.path.replace("/media/", "/%6Dedia/");
@@ -175,15 +192,6 @@ describe("nginx adapter", () => {
     });
     await grants.authorize(r);
     assert.equal(r.returned, 403);
-  });
-
-  test("an HTTP/2 request line passes", async () => {
-    const target = `${signed.path}?${signed.expected.query}`;
-    const r = fakeRequest({
-      variables: { request: `GET ${target} HTTP/2.0`, request_uri: target },
-    });
-    await grants.authorize(r);
-    assert.equal(r.returned, null);
   });
 
   test("a request line without an HTTP version is refused", async () => {
@@ -218,7 +226,9 @@ describe("nginx adapter", () => {
     assert.equal(r.returned, 403);
     assert.deepEqual(r.errors, ["media grant keys are invalid: secret_too_short"]);
   });
+});
 
+describe("nginx adapter response headers", () => {
   test("success responses get the grant cache lifetime", () => {
     const r = fakeRequest({
       variables: { media_grant_cache_control: "private, max-age=10, must-revalidate" },

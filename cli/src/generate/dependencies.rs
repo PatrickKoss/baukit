@@ -24,7 +24,11 @@ const BASE_CRATES: [&str; 10] = [
 
 /// Unreleased `@baukit/*` packages that other Baukit packages depend on. A `file:` install
 /// resolves those dependencies from npm, so path mode pins them to the checkout with overrides.
-const LOCAL_TRANSITIVE_PACKAGES: [&str; 2] = ["@baukit/type-guards", "@baukit/telemetry-web"];
+const LOCAL_TRANSITIVE_PACKAGES: [&str; 3] = [
+    "@baukit/type-guards",
+    "@baukit/telemetry-web",
+    "@baukit/ui-tokens",
+];
 
 /// Client error reporting for each generated client.
 const WEB_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-web";

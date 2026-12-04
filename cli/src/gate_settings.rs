@@ -376,6 +376,9 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             tokens.push("mobile-service-worker");
         }
     }
+    if capabilities.components.web() || capabilities.components.mobile() {
+        tokens.push("lint-audit");
+    }
     if matches!(
         capabilities.auth,
         Some(AuthProvider::Clerk | AuthProvider::Workos)

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+{% if context.web or context.mobile %}- `eslint.config.js` calls one factory from `@baukit/eslint-config`, the lint script is `eslint . --max-warnings=0`, and `tsconfig.json` extends `@baukit/eslint-config/tsconfig/strict.json`. Copy these from a fresh render, delete the eslint plugins, `@eslint/*`, `globals` and `typescript-eslint` from `devDependencies`, and copy `eslint.config.mjs` to the repository root. Keep your own rules after the factory's, and pass `tokenFiles` when your colors live elsewhere.
+{% endif %}{% if context.quality_strict and (context.web or context.mobile) %}- Breaking: the strict gate has a `lint-audit` step. It fails on a tracked file without a lint config, with a weaker rule or without the strict compiler flags. If another package needs an install first, set `lint_audit_after` in `scripts/quality-gate.local.sh` to its install step.
+{% endif %}{% if context.backend %}- `scripts/openapi-client.sh` writes `@generated` as the first line of the client. Run it once and commit the result.
+{% endif %}
+
 ## [0.38.0] - 2026-12-04
 
 {% if context.web %}- The web build pins every script with `integrity`, fails for a script `web/csp/script-inventory.json` does not list, and can apply a strict payment page policy. The web image logs CSP violation reports from `/csp-reports`. Its access log no longer prints query strings or the `Referer`, which held sign-in codes. `web/nginx/*.conf` and `web/scripts/image-smoke.sh` are template-owned, so copy them from the template. Also copy `web/csp/` and the `scripts:inventory` script in `web/package.json` from a fresh render, keep your origins in `web/csp/origins.ts`, pass `payment: PAYMENT_PROVIDER` in `web/vite.config.ts`, run `pnpm run scripts:inventory` and fill in each empty purpose.

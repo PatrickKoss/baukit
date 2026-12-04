@@ -182,7 +182,8 @@ android-build mobile ios-check selected -
 android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -
 {% endif %}STEPS
-  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
+{% if context.web or context.mobile %}  echo "lint-audit lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }}${lint_audit_after:+,$lint_audit_after} always -"
+{% endif %}  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
     echo "full-stack-e2e stack - selected -"
   fi
   if command -v local_steps >/dev/null 2>&1; then
@@ -737,7 +738,12 @@ step_android_e2e() {
   return "$status"
 }
 {% endif %}
-if [ -f scripts/quality-gate.local.sh ]; then
+{% if context.web or context.mobile %}
+step_lint_audit() {
+  corepack "$pnpm_package" --dir {{ "web" if context.web else "mobile" }} exec baukit-lint-audit
+}
+
+{% endif %}if [ -f scripts/quality-gate.local.sh ]; then
   # shellcheck source=/dev/null
   . ./scripts/quality-gate.local.sh
 fi

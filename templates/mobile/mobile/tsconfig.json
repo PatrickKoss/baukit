@@ -1,21 +1,9 @@
 {
-  "extends": "expo/tsconfig.base",
+  "extends": ["expo/tsconfig.base", "@baukit/eslint-config/tsconfig/strict.json"],
   "compilerOptions": {
-    "strict": true,
     "allowImportingTsExtensions": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "noImplicitOverride": true,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true,
-    "noPropertyAccessFromIndexSignature": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "isolatedModules": true,
     "resolveJsonModule": true,
-    "verbatimModuleSyntax": true,
     "types": ["jest", "node"],
-    "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
   "include": ["app/**/*.ts", "app/**/*.tsx", "app.config.ts", "src/**/*.ts", "src/**/*.tsx"]

@@ -1,5 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["eslint.config.js", "tsconfig.base.json", "tsconfig.tools.json"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -10,6 +11,7 @@
       "outputs": []
     },
     "lint": {
+      "dependsOn": ["@baukit/ui-tokens#build"],
       "outputs": []
     },
     "format:check": {

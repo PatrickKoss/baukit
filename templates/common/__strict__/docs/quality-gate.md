@@ -12,7 +12,8 @@
 {% endif %}| images | images |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
 | mobile | mobile-install, mobile-typecheck, mobile-lint, expo-doctor, mobile-unit, mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
-| stack | full-stack-e2e, only when `quality.full_stack_e2e = true` |
+{% if context.web or context.mobile %}| lint-audit | lint-audit |
+{% endif %}| stack | full-stack-e2e, only when `quality.full_stack_e2e = true` |
 
 A product only gets the lanes and steps its capabilities need. Lanes run at the same time. Steps inside a lane run in order and stop at the first failure. Two steps also wait on a step in another lane: `web-build` and `mobile-typecheck` wait for `openapi`, because the OpenAPI step regenerates the client those builds import. `mcp-drift` waits for `openapi` too.
 
@@ -58,7 +59,9 @@ step_dashboard_coverage() {
 
 A product step that runs Node code from `web/` or `mobile/`, such as `node --test` inside an overridden `step_scripts_tests`, starts with `require_node_modules web web-install` (or `mobile mobile-install`). `--step` runs one step without its dependencies, and fast-lane steps cannot wait for the install steps, so on a fresh checkout the step otherwise fails with only `Cannot find module`. The helper exits 1 and names the install step to run first.
 
-The file can also redefine a template step function when a product has to replace it. CI runs the local steps as part of `sh scripts/quality-gate.sh`. A product on the standard profile has no gate, and its generated CI runs each `local_steps` row from the `Generated repository scripts` job instead.
+{% if context.web or context.mobile %}The `lint-audit` step runs `baukit-lint-audit` from `@baukit/eslint-config`. It fails when a tracked TypeScript or JavaScript file has no lint config, a rule weaker than the shared one, or a missing compiler flag. Only files with `@generated` in the first lines may be ignored. It loads the ESLint config of every package, so a product with another package, such as a browser extension, names the steps that install it: `lint_audit_after=extension-install`.
+
+{% endif %}The file can also redefine a template step function when a product has to replace it. CI runs the local steps as part of `sh scripts/quality-gate.sh`. A product on the standard profile has no gate, and its generated CI runs each `local_steps` row from the `Generated repository scripts` job instead.
 
 After a Baukit upgrade re-renders the template, review the changes to the owned files and run `baukit check template-files --update` to record the new hashes.
 

@@ -38,13 +38,17 @@ export function AccessibleDialog({
   }
 
   return createPortal(
-    <div className="dialog-backdrop" ref={backdropRef}>
+    <div
+      className="dialog-backdrop"
+      onKeyDown={onKeyDown}
+      ref={backdropRef}
+      role="presentation"
+    >
       <section
         className="dialog"
         ref={dialogRef}
         aria-labelledby={titleId}
         aria-modal="true"
-        onKeyDown={onKeyDown}
         role="dialog"
         tabIndex={-1}
       >

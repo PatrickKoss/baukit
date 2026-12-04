@@ -136,4 +136,5 @@ migrations = 30
 "deploy/platform/kyverno-policies/policies/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "deploy/platform/lint/ci-policies/bundle/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "deploy/platform/components/tenant/kustomization.yaml" = ["cli", "fixtures", "mcp-fixture", "native-android"]
-"deploy/media-grants/**" = []
+"deploy/media-grants/**" = ["ts"]
+"deploy/eslint.config.mjs" = ["ts"]

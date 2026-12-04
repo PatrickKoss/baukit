@@ -1,25 +1,43 @@
 # `@baukit/eslint-config`
 
-Shared ESLint flat configs for Baukit packages and products. Each export is a function that
-returns an array of config objects, so a consumer spreads it into `defineConfig` and adds its own
-parser options.
+Shared ESLint flat configs and compiler flags for Baukit packages and products.
 
 ```js
-import { defineConfig } from 'eslint/config';
-import { react, scripts } from '@baukit/eslint-config';
+import { mobileApp } from '@baukit/eslint-config';
 
-export default defineConfig(
-  { ignores: ['dist/**'] },
-  ...react({ files: ['src/**/*.{ts,tsx}'] }),
-  {
-    files: ['src/**/*.{ts,tsx}'],
-    languageOptions: {
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
-    },
-  },
-  ...scripts({ files: ['scripts/**/*.mjs'] }),
-);
+export default mobileApp({ root: import.meta.dirname, tokenFiles: ['src/theme/tokens.ts'] });
 ```
+
+| Factory     | For                               | Adds to the shared rules                                  |
+| ----------- | --------------------------------- | --------------------------------------------------------- |
+| `webApp`    | React apps on Vite                | jsx-a11y, react-refresh, `@baukit/ui-tokens/no-raw-color` |
+| `mobileApp` | Expo apps                         | react-native-a11y, `@baukit/ui-tokens/no-raw-color`       |
+| `extension` | Browser extensions                | jsx-a11y                                                  |
+| `library`   | Packages and tools without an app | nothing                                                   |
+
+A factory covers sources, tests, e2e specs, scripts and config files, so lint with
+`eslint . --max-warnings=0`. It ignores build output, `generated/` directories and what the
+`.gitignore` in `root` lists. Types come from the nearest `tsconfig.json` unless `tsconfigs` names
+others. `browserFiles` names plain JavaScript that runs in a browser.
+
+Extend the compiler flags in `tsconfig.json`:
+
+```json
+{ "extends": "@baukit/eslint-config/tsconfig/strict.json" }
+```
+
+## `baukit-lint-audit`
+
+`baukit-lint-audit [PATH...]` asks ESLint for the effective config of every tracked TypeScript and
+JavaScript file and exits with 1 when
+
+- no config covers the file, or the config ignores it and its first 5 lines lack `@generated`,
+- a rule is missing, weaker or has weaker options than in the factory for the package,
+- no tsconfig includes a TypeScript file, or one that does lacks a flag of `strict.json`,
+- no package script runs `eslint . --max-warnings=0`.
+
+Files outside every package, such as `scripts/*.mjs` at the repository root, have no lint script. The
+audit lints them itself. It loads every package's config, so install the packages first.
 
 ## Exports
 
@@ -40,7 +58,7 @@ export default defineConfig(
   `__tests__/`) drop the function, file and parameter limits.
 - `react` adds `eslint-plugin-react-hooks` recommended.
 - `reactWeb` from `@baukit/eslint-config/react-web` adds `eslint-plugin-jsx-a11y` recommended for
-  `domFiles`. Install `eslint-plugin-jsx-a11y` next to this package to use it.
+  `domFiles`.
 - `scripts` lints plain JavaScript without type information and with Node globals. It keeps the
   `baseRules` limits that are not typescript-eslint rules.
 - `base` sets `no-console` to `error`: app code reports through the telemetry packages, not the
