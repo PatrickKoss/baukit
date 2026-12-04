@@ -53,15 +53,21 @@ fn ignore_message(entry: &str) -> String {
 }
 
 /// Which block of the config the scan is inside.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Block {
     None,
-    /// A `rules: {` object; `depth` counts the braces opened since.
-    Rules {
-        depth: i32,
-    },
+    /// A `rules: {` object.
+    Rules(Rules),
     /// An `ignores: [` array.
     Ignores,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Rules {
+    /// Brackets open since `rules: `, 1 between two rules.
+    depth: i32,
+    /// A rule whose level is on a later line, such as `'no-console': [`.
+    unfinished: String,
 }
 
 fn config(source: &str) -> Vec<(usize, String)> {
@@ -75,7 +81,7 @@ fn config(source: &str) -> Vec<(usize, String)> {
         }
         block = match block {
             Block::None => open_block(line, line_number, &mut found),
-            Block::Rules { depth } => rules_line(line, line_number, depth, &mut found),
+            Block::Rules(rules) => rules.line(line, line_number, &mut found),
             Block::Ignores => ignores_line(line, line_number, &mut found),
         };
     }
@@ -86,13 +92,11 @@ fn open_block(line: &str, line_number: usize, found: &mut Vec<(usize, String)>) 
     if let Some(rest) = after_key(line, &["rules"])
         && let Some(body) = rest.strip_prefix('{')
     {
-        found.extend(rule_levels(body).map(|message| (line_number, message)));
-        let depth = 1 + brace_balance(body);
-        return if depth > 0 {
-            Block::Rules { depth }
-        } else {
-            Block::None
+        let rules = Rules {
+            depth: 1,
+            unfinished: String::new(),
         };
+        return rules.line(body, line_number, found);
     }
     let Some(rest) = after_key(line, IGNORE_KEYS) else {
         return Block::None;
@@ -108,20 +112,19 @@ fn open_block(line: &str, line_number: usize, found: &mut Vec<(usize, String)>) 
     }
 }
 
-fn rules_line(
-    line: &str,
-    line_number: usize,
-    depth: i32,
-    found: &mut Vec<(usize, String)>,
-) -> Block {
-    if depth == 1 {
-        found.extend(rule_levels(line).map(|message| (line_number, message)));
-    }
-    let depth = depth + brace_balance(line);
-    if depth > 0 {
-        Block::Rules { depth }
-    } else {
-        Block::None
+impl Rules {
+    fn line(mut self, line: &str, line_number: usize, found: &mut Vec<(usize, String)>) -> Block {
+        if self.depth == 1 || !self.unfinished.is_empty() {
+            let text = format!("{} {}", self.unfinished, line.trim());
+            found.extend(rule_levels(&text).map(|message| (line_number, message)));
+            self.unfinished = unfinished_rule(&text).unwrap_or_default().to_owned();
+        }
+        self.depth += bracket_balance(line);
+        if self.depth > 0 {
+            Block::Rules(self)
+        } else {
+            Block::None
+        }
     }
 }
 
@@ -158,20 +161,35 @@ fn value_after<'a>(line: &'a str, spelling: &str) -> Option<&'a str> {
 /// Rules on this line whose level is `off`, `warn`, `0` or `1`.
 fn rule_levels(line: &str) -> impl Iterator<Item = String> + '_ {
     top_level_parts(line).into_iter().filter_map(|part| {
-        let (rule, value) = part.split_once(':')?;
-        let level = value.trim().trim_start_matches('[');
-        let level = level
-            .split([',', ']', '}'])
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .trim_matches(['\'', '"', '`']);
+        let (rule, level) = rule_level(part)?;
         let weak = WEAK_LEVELS.contains(&level) || WEAK_NUMBERS.contains(&level);
         let rule = rule.trim().trim_matches(['\'', '"', '{', ' ']);
         weak.then(|| {
             format!("eslint rule `{rule}` set to `{level}`; fix the findings or move the setting into @baukit/eslint-config")
         })
     })
+}
+
+/// The rule name and level of `name: level` or `name: [level, options]`.
+fn rule_level(part: &str) -> Option<(&str, &str)> {
+    let (rule, value) = part.split_once(':')?;
+    let level = value
+        .trim()
+        .trim_start_matches('[')
+        .split([',', ']', '}'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['\'', '"', '`']);
+    Some((rule, level))
+}
+
+/// The last rule in `text` when its level is still to come on a later line.
+fn unfinished_rule(text: &str) -> Option<&str> {
+    let part = *top_level_parts(text).last()?;
+    rule_level(part)
+        .is_some_and(|(_, level)| level.is_empty())
+        .then_some(part)
 }
 
 /// Splits on the commas that are not nested inside brackets, braces or parentheses.
@@ -214,10 +232,10 @@ fn directive_option(line: &str) -> Option<String> {
     })
 }
 
-fn brace_balance(text: &str) -> i32 {
+fn bracket_balance(text: &str) -> i32 {
     text.chars().fold(0, |depth, character| match character {
-        '{' => depth + 1,
-        '}' => depth - 1,
+        '[' | '{' | '(' => depth + 1,
+        ']' | '}' | ')' => depth - 1,
         _ => depth,
     })
 }
@@ -270,6 +288,37 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(lines(File::Config, &source), vec![2, 6, 7, 9, 13]);
+    }
+
+    #[test]
+    fn weak_levels_below_the_rule_name_are_findings() {
+        let source = [
+            "export default [",
+            "  {",
+            "    rules: {",
+            "      'no-restricted-syntax': [",
+            "        'warn',",
+            "        { selector: 'WithStatement', message: 'off' },",
+            "      ],",
+            "      'max-params': [",
+            "        'error',",
+            "        { max: 1 },",
+            "      ],",
+            "      '@typescript-eslint/explicit-module-boundary-types':",
+            "        // a comment between the name and its level",
+            "        'off',",
+            "      complexity: [",
+            "        0,",
+            "      ],",
+            "    },",
+            "  },",
+            "  { rules: { 'no-console': [",
+            "    'off',",
+            "  ] } },",
+            "];",
+        ]
+        .join("\n");
+        assert_eq!(lines(File::Config, &source), vec![5, 14, 16, 21]);
     }
 
     #[test]
