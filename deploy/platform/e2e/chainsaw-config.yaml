@@ -5,6 +5,9 @@ kind: Configuration
 metadata:
   name: platform-e2e
 spec:
+  # chainsaw's default is the CPU count, which is 4 on a hosted CI runner.
+  execution:
+    parallel: 4
   namespace:
     template:
       metadata:
