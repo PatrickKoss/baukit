@@ -24,12 +24,12 @@ schema_template="$schema_dir/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json"
 
 # Core kinds come from the default kubernetes-json-schema location, cached offline.
 # Every custom resource kind needs a schema generated from its CRD, so a kind
-# without one is an error.
+# without one is an error. The generated schemas come first, because kubeconform caches no 404.
 run_kubeconform() {
   kubeconform -strict -summary \
     -cache "$cache_dir/kubeconform-schemas" \
-    -schema-location default \
     -schema-location "$schema_template" \
+    -schema-location default \
     "$@"
 }
 
