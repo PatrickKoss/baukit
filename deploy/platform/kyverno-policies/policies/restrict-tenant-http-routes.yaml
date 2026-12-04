@@ -15,7 +15,9 @@ metadata:
       the same namespace. That refuses a TraefikService such as `api@internal`, which serves the
       routing config of every namespace. An ExtensionRef names only a Traefik Middleware.
       `timeouts.backendRequest` is refused, because Traefik then drops the platform's dial and idle
-      timeouts for that backend.
+      timeouts for that backend. `timeouts.request` must be above zero and at most 60s. It replaces the
+      entrypoint's 60s read and write deadlines for the route, and zero removes them, so a slow client
+      could hold its connection open for longer.
 spec:
   validationActions:
     - Deny
@@ -119,6 +121,12 @@ spec:
     - expression: "!variables.rules.exists(r, r.?timeouts.backendRequest.hasValue())"
       message: >-
         timeouts.backendRequest drops the platform's dial and idle timeouts. Use timeouts.request.
+    - expression: >-
+        variables.rules.all(r, !r.?timeouts.request.hasValue() ||
+          (duration(r.timeouts.request) > duration("0s") &&
+           duration(r.timeouts.request) <= duration("60s")))
+      message: >-
+        timeouts.request replaces the entrypoint's 60s deadlines. Set it above 0s and at most 60s.
     - expression: size(variables.foreignExtensions) == 0
       messageExpression: >-
         "ExtensionRefs " + variables.foreignExtensions.map(e, e.kind + "/" + e.name).join(", ") +

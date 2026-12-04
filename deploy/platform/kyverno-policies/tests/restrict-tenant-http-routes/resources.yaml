@@ -73,6 +73,20 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
+  name: longest-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 60s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
   name: own-middleware
   namespace: shop
 spec:
@@ -431,6 +445,48 @@ spec:
     - backendRefs:
         - {name: web, port: 80}
       timeouts: {backendRequest: 10s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 0s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero-milliseconds-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 0ms}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: long-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 1m1s}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

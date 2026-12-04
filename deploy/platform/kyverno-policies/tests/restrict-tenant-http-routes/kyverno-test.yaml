@@ -13,7 +13,7 @@ results:
     policy: restrict-tenant-http-routes
     kind: HTTPRoute
     resources: [own-route, explicit-defaults, own-ingress-host, own-mirror, request-timeout,
-      own-middleware, redirect]
+      longest-request-timeout, own-middleware, redirect]
     result: pass
   - isValidatingPolicy: true
     policy: restrict-tenant-http-routes
@@ -23,8 +23,9 @@ results:
       taken-route-host, taken-tcp-host, taken-ingress-host, upper-case-host, spaced-host,
       trailing-dot-host, foreign-backend, internal-backend, traefik-service-backend,
       foreign-group-backend, second-backend, foreign-mirror, internal-mirror,
-      backend-filter-mirror, backend-timeout, service-extension, foreign-group-extension,
-      backend-filter-extension]
+      backend-filter-mirror, backend-timeout, zero-request-timeout,
+      zero-milliseconds-request-timeout, long-request-timeout, service-extension,
+      foreign-group-extension, backend-filter-extension]
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-http-routes
