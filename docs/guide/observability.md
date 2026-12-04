@@ -130,10 +130,11 @@ metric-prefix = "<app_crate>_"
 ```
 
 That block comes from `templates/common/baukit-check.toml`, rendered with the
-product's crate name. With it, `baukit check observability` finds every literal
-`counter!`, `gauge!` and `histogram!` name under `backend/crates`, and fails when
-a product metric is missing from every dashboard, breaks the suffix rules, or
-lacks the prefix.
+product's crate name. With it, `baukit check observability` finds the name in every
+`counter!`, `gauge!` and `histogram!` call under `backend/crates`. It fails when no
+dashboard panel and no alert uses a product metric, when the name breaks the suffix
+rules or lacks the prefix, and when the name is neither a string literal nor a
+string constant.
 
 ## Chart it and alert on it
 
@@ -145,7 +146,8 @@ A generated backend ships its own pack:
 - `docs/runbooks/api-high-error-ratio.md`, which that alert's `runbook_url`
   points to
 
-Add a panel for each new metric to the dashboard JSON. Name datasources through
+Add a panel or an alert for each new metric. A recording rule alone is not enough, a
+panel or an alert must query its result. Name datasources through
 a variable declared in `templating` or `__inputs`, or list a fixed uid in
 `datasource-uids`. Write rule expressions against the raw `status` code with
 `status=~"5.."`. Status classes such as `"5xx"` are not stored labels, and the
@@ -163,7 +165,7 @@ baukit check observability
 ```
 
 The rule reads `[observability]` from `baukit-check.toml`. Without the table it
-prints a note and passes. A metric counts as existing when it is in baukit's
+fails when the repository emits metrics, and otherwise prints a note and passes. A metric counts as existing when it is in baukit's
 catalog, in a recording rule, in a `metrics` allowlist file, or emitted under
 `sources`. For dashboards over third-party metrics, add an
 `[[observability.packs]]` entry with its own `metrics` lists and

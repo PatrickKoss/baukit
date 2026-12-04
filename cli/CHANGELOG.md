@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Breaking for products: `baukit check observability` fails a metric that no dashboard panel and no alert uses (OB-L13). Alerts now count, and a recording rule counts only when a dashboard or an alert uses its result. The rule reads metric names from constants and fails a name it cannot resolve. It also fails a repository that emits metrics without an `[observability]` table. `baukit check operability` reads constants too, so `ob-metric-allowlist` can report metrics it used to miss.
+
 ## [0.38.0] - 2026-12-04
 
 - `[gitops] released_by = "external"` in `baukit.toml` marks a product that another repository releases. The template then leaves out `deploy/gitops`, the release and promote workflows, their scripts and tests, and the CI lines that run those tests, so `baukit check template-files` no longer requires them. `baukit generate gitops` fails with the key set, and the strict gate's `deploy-values` step accepts a product without baukit-app overlays. Without the key nothing changes.

@@ -330,8 +330,8 @@ The rule runs the expression checks of `deploy/observability/lint/check-metric-n
 dashboard `expr` and every rule `expr:`: no `http_requests_duration_seconds`, no `service_name` in
 Loki selectors, no status classes like `"5xx"`, `job_kind` instead of `job` on worker metrics, and
 every referenced metric must exist. A metric exists when it is in Baukit's catalog, a recording rule,
-a `metrics` list, or a `counter!`, `gauge!` or `histogram!` call (or its `describe_` form) with a
-literal name under `sources`. The Python script stays the source of truth for Baukit's CI;
+a `metrics` list, or a `counter!`, `gauge!` or `histogram!` call (or its `describe_` form) under
+`sources`. The Python script stays the source of truth for Baukit's CI;
 `cli/tests/check_observability.rs` runs both on the same fixtures and on `deploy/observability`.
 LogQL pipeline stages (`json`, `logfmt`, `pattern`, `regexp`, `line_format`, `label_format`,
 `unwrap` and label filters after a parser) never count as metrics.
@@ -353,10 +353,18 @@ On top of that it checks what the product linters checked:
 
 - counters end in `_total`, gauges and histograms don't, and product
   metrics start with `metric-prefix` when it is set;
-- every emitted product metric appears on a dashboard;
+- a dashboard or an alert uses every metric that `sources` emit (OB-L13). A recording rule counts only
+  when a dashboard or an alert uses its result, and the files of every pack count. Add a panel or an
+  alert, or delete the metric; there is no exemption list;
+- a metric name is a string literal or a string constant defined in `sources`. Any other name is a
+  finding, because the rule cannot tell which metric it is;
 - every dashboard `datasource` names a datasource variable declared in `templating` or `__inputs`,
   a uid from `datasource-uids`, or a Grafana built-in;
 - a recording rule does not reuse the name of an emitted metric.
+
+Without `sources` the rule reads every Rust file of the repository except tests, benches and examples. A
+repository that emits metrics without an `[observability]` table fails. Baukit runs the rule on its own
+crates, so products do not chart the metrics those emit.
 
 `promtool check rules` and `promtool test rules` still run in the product gate; they need Docker.
 

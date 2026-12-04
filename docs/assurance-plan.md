@@ -175,7 +175,7 @@ on each span. These are the places where that path breaks today or can break lat
 | Job run and recurring jobs | start and end lines with `job_kind`, `job_id`, attempt, outcome | spec 2.4 (exists) | span `job {kind}` linked to the enqueuing trace | `baukit-jobs` (OB-1) |
 | Events, outbox, suite delivery | delivery outcome lines | spec 2.11 (exists) | `traceparent` in the event envelope, consumer span linked | `baukit-events`, `baukit-suite` (OB-1) |
 | Spawned tasks | inherited | none | the spawning span carried into the task | ast-grep rule OB-L4 |
-| Background loops | heartbeat line on failure | `<product>_loop_last_success_timestamp_seconds{loop}` | span per iteration | ast-grep rule OB-L5 |
+| Background loops | heartbeat line on failure | `background_loop_last_success_timestamp_seconds{loop}` | span per iteration | ast-grep rule OB-L5 |
 | Sync push and pull | conflict and rejection lines | `sync_pull_rows_total`, `sync_push_mutations_total{outcome}`, `sync_conflicts_total{table}` (new) | span per push and pull | `baukit-sync` (OB-2) |
 | Auth and admission decisions | denial lines with reason code, never the token | `auth_decisions_total{outcome,reason}` (new), rate limit metrics (exist) | span attributes `enduser.authenticated` and decision | `baukit-auth` (OB-2) |
 | Erasure and data subject requests | step lines with request id and table | `erasure_steps_total{step,outcome}`, `data_subject_requests_total{kind,outcome}` (new) | span per saga step | `baukit-erasure`, `baukit-data-subject` (OB-2); feeds the audit log (CP-4) |
@@ -686,7 +686,7 @@ then merges forward into `task/assurance`.
 - [ ] PV-4 `baukit check` rule `proofs`
 - [ ] PV-5 strict-profile `kani` lane and example harness
 - [ ] PV-6 Verus guidance in the skill
-- [ ] OB-L13 every emitted metric is used by a dashboard or an alert
+- [ ] OB-L13 every emitted metric is used by a dashboard or an alert (rule and Baukit's own metrics done; products follow in the bump wave)
 - [ ] release 0.39.0
 - [ ] PV-7 product rollout
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- `baukit check observability` fails a metric your backend emits that no dashboard panel and no alert in this repository uses, and a metric name that is neither a string literal nor a string constant. Add a panel or an alert for each reported metric, or delete the metric.
+- Baukit's service dashboard now charts every metric Baukit emits. If you run `deploy/smoke/k3d-smoke.sh` or `verify-observability.sh`, list the metrics of the Baukit crates you do not use in the known-gaps file.
+{% endif %}{% if context.platform and not context.auth_enabled %}- `baukit_runtime::LoopSpec::new` takes only the loop name and the interval. Drop the metric prefix argument in `backend/crates/<app>-bin/src/platform.rs`. The heartbeat is now `background_loop_last_success_timestamp_seconds{loop}`, so change queries on `{{ context.app_crate }}_loop_last_success_timestamp_seconds` and drop that name from `product-metrics.txt`.
+{% endif %}
 ## [0.38.0] - 2026-12-04
 
 {% if context.web %}- The web build pins every script with `integrity`, fails for a script `web/csp/script-inventory.json` does not list, and can apply a strict payment page policy. The web image logs CSP violation reports from `/csp-reports`. Its access log no longer prints query strings or the `Referer`, which held sign-in codes. `web/nginx/*.conf` and `web/scripts/image-smoke.sh` are template-owned, so copy them from the template. Also copy `web/csp/` and the `scripts:inventory` script in `web/package.json` from a fresh render, keep your origins in `web/csp/origins.ts`, pass `payment: PAYMENT_PROVIDER` in `web/vite.config.ts`, run `pnpm run scripts:inventory` and fill in each empty purpose.

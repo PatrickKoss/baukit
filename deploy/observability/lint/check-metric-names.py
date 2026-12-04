@@ -82,6 +82,7 @@ SPEC_METRICS = (
     "readiness_check_status",
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",
+    "background_loop_last_success_timestamp_seconds",
 )
 
 PROMETHEUS_BUILTINS = {"up"}

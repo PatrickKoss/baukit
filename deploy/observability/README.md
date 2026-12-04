@@ -33,7 +33,7 @@ providers:
       path: /var/lib/grafana/dashboards/baukit
 ```
 
-Mount the dashboard JSON below that path. Datasource UIDs are deliberately not fixed, so the same dashboard can be imported in local, testing, staging, and production Grafana instances.
+Mount the dashboard JSON below that path. The dashboard groups its panels in rows by subject and uses every metric the Baukit crates emit. The rows for MCP, sync, suite events, and privacy and audit start collapsed, because only some products use them. Datasource UIDs are deliberately not fixed, so the same dashboard can be imported in local, testing, staging, and production Grafana instances.
 
 ## Prometheus
 
@@ -92,7 +92,7 @@ python3 -m unittest discover -s deploy/observability/lint -p 'test_*.py'
 
 `verify/verify-observability.sh` checks a running product without embedding its build or startup logic. Its one argument is the product's normalized environment-variable prefix. Settings are then read as `<PREFIX>_VERIFY_*`, allowing the same script to be used unchanged by every product.
 
-Required settings are `LOG_FILES` (colon-delimited runtime log paths) and `FORBIDDEN_VALUES_FILE` (one non-empty secret or sensitive literal per line). The API defaults to `http://127.0.0.1:18080` with ops on `:19090`; set `WORKER_OPS_URL` when a worker is present. `KNOWN_GAPS_FILE` is optional and contains one unresolved metric per line with `#` comments allowed. It is an exact allowlist: verification fails for both a new gap and a fixed gap that was not removed from the file.
+Required settings are `LOG_FILES` (colon-delimited runtime log paths) and `FORBIDDEN_VALUES_FILE` (one non-empty secret or sensitive literal per line). The API defaults to `http://127.0.0.1:18080` with ops on `:19090`; set `WORKER_OPS_URL` when a worker is present. `KNOWN_GAPS_FILE` is optional and contains one unresolved metric per line with `#` comments allowed. It is an exact allowlist: verification fails for both a new gap and a fixed gap that was not removed from the file. The dashboard covers every Baukit crate, so list the metrics of the crates your product does not use, such as `mcp_tool_calls_total` without an MCP server.
 
 ```sh
 MY_PRODUCT_VERIFY_API_PUBLIC_URL=http://127.0.0.1:18080 \
