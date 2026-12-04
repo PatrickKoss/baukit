@@ -2,7 +2,7 @@
 
 Provider-neutral, privacy-first product analytics for Baukit TypeScript applications. The package
 defines the port and the safety policy; PostHog support belongs in the separate web and native
-adapter packages. Its one runtime dependency is `@baukit/type-guards`.
+adapter packages. Its runtime dependencies are `@baukit/async` and `@baukit/type-guards`.
 
 ## Why a port, not a provider wrapper
 

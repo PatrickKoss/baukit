@@ -292,7 +292,7 @@ interface MenuPanelProps {
   readonly containerRef: RefObject<View | null>;
   readonly closeRef: RefObject<View | null>;
   readonly containerProps: object;
-  readonly roving: ReturnType<typeof useRovingMenu>;
+  readonly itemProps: (index: number) => RovingItemProps;
   readonly activeEntry: NavigationProfileMenuEntry | null;
   readonly webPosition: ViewStyle | undefined;
   readonly onCloseAndRestore: () => void;
@@ -304,7 +304,7 @@ function MenuPanel({
   containerRef,
   closeRef,
   containerProps,
-  roving,
+  itemProps,
   activeEntry,
   webPosition,
   onCloseAndRestore,
@@ -350,7 +350,7 @@ function MenuPanel({
             key={entry.id}
             entry={entry}
             active={entry === activeEntry}
-            roving={roving.itemProps(index)}
+            roving={itemProps(index)}
             theme={theme}
             onSelect={onSelect}
           />
@@ -423,7 +423,7 @@ export function Menu(props: MenuProps): ReactNode {
             containerRef={containerRef}
             closeRef={closeRef}
             containerProps={containerProps}
-            roving={roving}
+            itemProps={roving.itemProps}
             activeEntry={activeEntry}
             webPosition={webPosition}
             onCloseAndRestore={closeAndRestore}

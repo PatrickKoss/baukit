@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import {
   InMemoryScopedPersistenceRegistryStore,
   ScopedPersistenceLifecycle,
@@ -47,7 +48,9 @@ async function writeAccountE(store: ExpoSqliteStore<ContractRecord>): Promise<vo
 
 async function deleteIdentityDatabases(names: ReadonlySet<string>): Promise<void> {
   await Promise.all(
-    [...names].map((name) => SQLite.deleteDatabaseAsync(`${name}.db`).catch(() => undefined)),
+    [...names].map((name) =>
+      ignoreFailure(SQLite.deleteDatabaseAsync(`${name}.db`), 'the database may not exist'),
+    ),
   );
 }
 

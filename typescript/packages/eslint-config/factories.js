@@ -7,7 +7,8 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import reactNativeA11y from 'eslint-plugin-react-native-a11y';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
-import { base, scripts, sourceFiles, testRelaxedRules } from './presets.js';
+import { baukitPlugin } from './plugin.js';
+import { base, scripts, sourceFiles, testFiles, testRelaxedRules } from './presets.js';
 
 const jsxFiles = ['**/*.tsx'];
 const e2eFiles = ['**/e2e/**'];
@@ -45,12 +46,48 @@ function typed({ root, tsconfigs, globals: sourceGlobals }) {
   };
 }
 
+const productionFiles = {
+  files: sourceFiles,
+  ignores: [...testFiles, ...specFiles, ...e2eFiles],
+  plugins: { baukit: baukitPlugin },
+};
+
+const ownRules = {
+  ...productionFiles,
+  rules: {
+    'baukit/no-deferred-set-state': 'error',
+    'baukit/no-discarded-error': 'error',
+    'baukit/no-hook-result-prop': 'error',
+    'baukit/no-number-fallback': 'error',
+    'baukit/no-setter-bag': 'error',
+    'baukit/no-sticky-rejection': 'error',
+    'baukit/no-test-branch': 'error',
+    'baukit/no-updater-side-effect': 'error',
+    'baukit/no-utc-day': 'error',
+    'baukit/prefer-async-action': 'error',
+    'baukit/stable-async-load': 'error',
+    'baukit/typed-error-code': 'error',
+  },
+};
+
+/** `@baukit/type-guards` declares the guards that the rule wants everyone to import. */
+const guardRules = {
+  ...productionFiles,
+  ignores: [...productionFiles.ignores, '**/packages/type-guards/**'],
+  rules: { 'baukit/no-local-type-guard': 'error' },
+};
+
+/** A tool may print the text of an exception, an app may not show it. */
+const appRules = { ...productionFiles, rules: { 'baukit/no-error-message-text': 'error' } };
+
 /** Rules for every TypeScript and JavaScript file. Playwright's `use` is not a React hook. */
 function shared(options) {
   return [
     ...base(),
     { ...reactHooks.configs.flat.recommended, files: sourceFiles, ignores: e2eFiles },
     { files: specFiles, rules: testRelaxedRules },
+    ownRules,
+    guardRules,
     typed(options),
     ...scripts(),
     {
@@ -81,12 +118,14 @@ const nativeAccessibility = {
 export const kinds = {
   webApp: ({ tokenFiles = WEB_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
+    appRules,
     domAccessibility,
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
     noRawColor(tokenFiles),
   ],
   mobileApp: ({ tokenFiles = MOBILE_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
+    appRules,
     nativeAccessibility,
     noRawColor(tokenFiles),
   ],
@@ -95,6 +134,7 @@ export const kinds = {
       ...options,
       globals: { ...globals.browser, ...globals.webextensions, ...globals.node },
     }),
+    appRules,
     domAccessibility,
     { files: servedFiles, languageOptions: { globals: globals.webextensions } },
   ],

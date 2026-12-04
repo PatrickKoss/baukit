@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A PostHog client that failed to start is started again on the next send. Before, every later send failed too.
+
 ## 0.38.0
 
 ### Minor Changes

@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 import * as SQLite from 'expo-sqlite';
 
@@ -51,7 +52,7 @@ async function runCase({ name, run }: Case, context: CaseContext): Promise<void>
 }
 
 export async function runConformance(): Promise<{ readonly passed: number }> {
-  await SQLite.deleteDatabaseAsync(DATABASE_NAME).catch(() => undefined);
+  await ignoreFailure(SQLite.deleteDatabaseAsync(DATABASE_NAME), 'the database may not exist');
   const database = await SQLite.openDatabaseAsync(DATABASE_NAME);
   const context = caseContext(database);
   try {

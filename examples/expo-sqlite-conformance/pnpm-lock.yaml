@@ -175,6 +175,9 @@ importers:
 
   .:
     dependencies:
+      '@baukit/async':
+        specifier: file:../../typescript/packages/async
+        version: file:../../typescript/packages/async(react@19.2.3)
       '@baukit/data-contracts':
         specifier: file:../../typescript/packages/data-contracts
         version: file:../../typescript/packages/data-contracts
@@ -560,6 +563,15 @@ packages:
   '@babel/types@7.29.8':
     resolution: {integrity: sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg==}
     engines: {node: '>=6.9.0'}
+
+  '@baukit/async@file:../../typescript/packages/async':
+    resolution: {directory: ../../typescript/packages/async, type: directory}
+    engines: {node: '>=24.0.0'}
+    peerDependencies:
+      react: ^19.2.0
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@baukit/data-contracts-expo-sqlite@file:../../typescript/packages/data-contracts-expo-sqlite':
     resolution: {directory: ../../typescript/packages/data-contracts-expo-sqlite, type: directory}
@@ -2972,6 +2984,10 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
+
+  '@baukit/async@file:../../typescript/packages/async(react@19.2.3)':
+    optionalDependencies:
+      react: 19.2.3
 
   '@baukit/data-contracts-expo-sqlite@file:../../typescript/packages/data-contracts-expo-sqlite(@baukit/data-contracts@file:../../typescript/packages/data-contracts)(expo-sqlite@57.0.5(expo@57.0.33(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))':
     dependencies:

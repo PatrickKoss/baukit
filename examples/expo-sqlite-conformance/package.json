@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@baukit/async": "file:../../typescript/packages/async",
     "@baukit/data-contracts": "file:../../typescript/packages/data-contracts",
     "@baukit/data-contracts-expo-sqlite": "file:../../typescript/packages/data-contracts-expo-sqlite",
     "expo": "57.0.33",

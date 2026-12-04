@@ -1,0 +1,35 @@
+import noDeferredSetState from './rules/no-deferred-set-state.js';
+import noDiscardedError from './rules/no-discarded-error.js';
+import noErrorMessageText from './rules/no-error-message-text.js';
+import noHookResultProp from './rules/no-hook-result-prop.js';
+import noLocalTypeGuard from './rules/no-local-type-guard.js';
+import noNumberFallback from './rules/no-number-fallback.js';
+import noSetterBag from './rules/no-setter-bag.js';
+import noStickyRejection from './rules/no-sticky-rejection.js';
+import noTestBranch from './rules/no-test-branch.js';
+import noUpdaterSideEffect from './rules/no-updater-side-effect.js';
+import noUtcDay from './rules/no-utc-day.js';
+import preferAsyncAction from './rules/prefer-async-action.js';
+import stableAsyncLoad from './rules/stable-async-load.js';
+import typedErrorCode from './rules/typed-error-code.js';
+
+/** The rules that point to the helpers in Baukit's own packages. */
+export const baukitPlugin = {
+  meta: { name: '@baukit/eslint-config' },
+  rules: {
+    'no-deferred-set-state': noDeferredSetState,
+    'no-discarded-error': noDiscardedError,
+    'no-error-message-text': noErrorMessageText,
+    'no-hook-result-prop': noHookResultProp,
+    'no-local-type-guard': noLocalTypeGuard,
+    'no-number-fallback': noNumberFallback,
+    'no-setter-bag': noSetterBag,
+    'no-sticky-rejection': noStickyRejection,
+    'no-test-branch': noTestBranch,
+    'no-updater-side-effect': noUpdaterSideEffect,
+    'no-utc-day': noUtcDay,
+    'prefer-async-action': preferAsyncAction,
+    'stable-async-load': stableAsyncLoad,
+    'typed-error-code': typedErrorCode,
+  },
+};

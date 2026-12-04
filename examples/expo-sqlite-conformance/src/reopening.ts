@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 import * as SQLite from 'expo-sqlite';
 
@@ -5,7 +6,7 @@ import { assertDeep, RECORDS, type ContractRecord } from './harness';
 
 export async function checkReopening(): Promise<void> {
   const reopenName = 'baukit-reopen.db';
-  await SQLite.deleteDatabaseAsync(reopenName).catch(() => undefined);
+  await ignoreFailure(SQLite.deleteDatabaseAsync(reopenName), 'the database may not exist');
   const firstConnection = await SQLite.openDatabaseAsync(reopenName);
   const firstStore = new ExpoSqliteStore<ContractRecord>(firstConnection, 'upgrade');
   await firstStore.initialize();
