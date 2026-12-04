@@ -551,6 +551,7 @@ Every workstream reaches products the same way, through a baukit release and the
 | 0.39.0 | PV-0 to PV-6, OB-L13, then PV-7 in the bump wave |
 | 0.40.0 | Gateway API plan, Phases 1 to 3, then Phase 4 in the repositories that consume baukit |
 | after 0.40.0 | Gateway API plan, Phase 5 |
+| 0.41.0 to 0.46.0 | TypeScript quality plan, one of its six groups per release |
 | later | TV-10, CP-14, product-specific models, Verus scaffold for products if one needs it |
 
 Each release goes through the full gate, the generated-fixture gate in all flavors, and the product bump
@@ -708,6 +709,18 @@ describes private repositories.
 - [ ] release 0.40.0
 - [ ] Phase 4 the repositories that consume baukit: INF-1 to INF-4, PRD-1 to PRD-3
 - [ ] Phase 5 remove Ingress: RM-1 to RM-4, and its release
+
+### TypeScript quality
+
+More linters for baukit and its adopters, shipped as one config, with new shared helpers. It runs in parallel on the branch
+`task/ts-quality`. The tasks and their acceptance checks are in `typescript-quality-plan.md`, a local file like the one above.
+
+- [ ] 0.41.0 one config for every file, formatting: CF-1 to CF-6, FM-1 to FM-4
+- [ ] 0.42.0 existing rules and the helpers: EX-1, EX-2, HP-1 to HP-3. `@baukit/async` is a new npm package, so the user publishes it once by hand
+- [ ] 0.43.0 own rules for async and errors: BK-1
+- [ ] 0.44.0 type assertions and the type rules of BK-2
+- [ ] 0.45.0 the React and date rules of BK-2, nested ternaries, BK-3
+- [ ] 0.46.0 test rules, dead and copied code: TS-1, DC-1 to DC-4
 
 ### Close the plan
 
@@ -1052,6 +1065,7 @@ A finished plan leaves the repository (user, 2026-12-04).
 - 2026-12-04: The gate on 860152323 failed in `falco-audit`. CNPG instances of tenant clusters raised a ticket for each read
   of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
   added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
+- 2026-12-04: The user added the TypeScript quality plan. It runs in parallel on its own branch.
 
 ## Sources
 
