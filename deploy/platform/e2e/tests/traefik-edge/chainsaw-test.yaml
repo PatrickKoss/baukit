@@ -12,6 +12,8 @@ spec:
     its sibling route on the same host answers. Two containers on the k3d network, so two source addresses, call
     the Traefik LoadBalancer address on the node, and whoami sees each container's own address in
     X-Forwarded-For, not a node address, with the client-sent X-Forwarded-For dropped.
+    Gateway `platform` is Programmed, and its listener connects with AES-GCM only: it refuses a CBC
+    cipher and TLS 1.1, which the same client arguments reach on a local OpenSSL server.
   namespaceTemplate:
     metadata:
       labels:
@@ -245,6 +247,77 @@ spec:
               code=$(internal /api/rawdata)
               [ "$code" = 404 ] || { echo "api@internal answered $code, want 404" >&2; head -c 500 "$dir/internal.out" >&2; exit 1; }
               echo 'api@internal refused outside namespace traefik'
+    - name: gateway-listener-tls
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              set -eu
+              kubectl wait --for=condition=Accepted gatewayclass/traefik --timeout=60s
+              kubectl -n traefik wait --for=condition=Programmed gateway/platform --timeout=60s
+              host=$NAMESPACE.localhost
+              kubectl -n "$NAMESPACE" apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: whoami
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [$host]
+                rules:
+                  - backendRefs:
+                      - name: whoami
+                        port: 80
+              YAML
+              dir=$(mktemp -d)
+              kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
+              pf=$!
+              control=
+              trap 'kill $pf $control 2>/dev/null; rm -rf "$dir"' EXIT
+              wait_until() {
+                what=$1; shift
+                deadline=$(($(date +%s) + 90))
+                until "$@" >/dev/null 2>&1; do
+                  [ "$(date +%s)" -lt "$deadline" ] || { echo "timed out: $what" >&2; exit 1; }
+                  sleep 1
+                done
+              }
+              forwarded() { port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log") && [ -n "$port" ]; }
+              wait_until 'port-forward to traefik' forwarded
+              served() { curl -ksSf --resolve "$host:$port:127.0.0.1" "https://$host:$port/"; }
+              wait_until "whoami through Gateway platform on $host" served
+
+              # BEGIN listener checks
+              # ECDSA like the listener's certificate, so a refusal is about the cipher and not the key type.
+              openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj "/CN=$host" \
+                -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
+              control_port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+              openssl s_server -accept "127.0.0.1:$control_port" -cert "$dir/cert.pem" -key "$dir/key.pem" \
+                -cipher 'ALL:@SECLEVEL=0' -quiet </dev/null >"$dir/control.log" 2>&1 &
+              control=$!
+              connect() {
+                to=$1; shift
+                openssl s_client -connect "127.0.0.1:$to" -servername "$host" "$@" </dev/null >"$dir/tls.out" 2>&1
+              }
+              cbc='-tls1_2 -cipher ECDHE-ECDSA-AES128-SHA'
+              tls11='-tls1_1 -cipher ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0'
+              gcm='-tls1_2 -cipher ECDHE-ECDSA-AES128-GCM-SHA256'
+              wait_until 'local OpenSSL server' connect "$control_port" $gcm
+              for offer in "$cbc" "$tls11"; do
+                connect "$control_port" $offer || { echo "this client cannot offer $offer" >&2; cat "$dir/tls.out" >&2; exit 1; }
+                if connect "$port" $offer; then
+                  echo "the Gateway listener accepted $offer" >&2; exit 1
+                fi
+                grep -Eq 'alert (handshake failure|protocol version)' "$dir/tls.out" ||
+                  { echo "the Gateway listener did not refuse $offer itself" >&2; cat "$dir/tls.out" >&2; exit 1; }
+                echo "refused: $offer"
+              done
+              connect "$port" $gcm || { echo 'the Gateway listener refused AES-GCM' >&2; cat "$dir/tls.out" >&2; exit 1; }
+              echo 'AES-GCM accepted'
+              # END listener checks
     - name: client-ip-preserved
       try:
         - script:

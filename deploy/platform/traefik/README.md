@@ -199,5 +199,6 @@ when it cannot reach a pod, stops once a pod answers whatever the status, and
 never retries `POST`, `PATCH` or `LOCK`. The `baukit-app` chart and the
 generated IngressRoute still attach a `retry` Middleware to the API route. Both
 apply, so a dead backend can see 4 attempts there.
+
 There is no circuit-breaker Middleware: with one or
 two API pods it would turn a partial failure into a full outage.
