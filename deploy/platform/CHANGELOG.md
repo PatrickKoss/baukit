@@ -6,6 +6,7 @@
 - New base `gateway-api`: Flux applies the Gateway API v1.7.0 CRDs from the upstream repository at a pinned commit and never deletes them. A consumer overlay adds the base after its baseline and makes `kyverno-policies`, `traefik` and `flagger` depend on it. `validate.sh` fetches the same commit once, and `validate.sh --kubeconform` then rejects a misspelled field in a Gateway API manifest.
 - Traefik chart 43.0.1 with the Gateway API provider on. The chart creates GatewayClass `traefik` and no Gateway, and only routes in namespace `traefik` may name a `TraefikService` backend.
 - Security: Traefik runs with `GODEBUG=fips140=on`, because it applies no TLSOption to Gateway listeners. The edge refuses a client that offers only ChaCha20-Poly1305 or only X25519. Traefik's own connections to TLS backends follow the same rules.
+- Gateway `platform` in namespace `traefik`, with one HTTPS listener for namespaces labelled `baukit.dev/ingress-backend: "true"`. `components/tenant` sets that label on tenant namespaces. Bare-metal and Hetzner consumers patch its hostname and create the Secret `platform-wildcard-tls`. Nothing routes through it yet. `HTTPRoute` traffic shares the per-client rate and connection limits across the whole listener.
 
 ## [0.38.0] - 2026-12-04
 

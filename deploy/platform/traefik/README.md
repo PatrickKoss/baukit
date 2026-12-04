@@ -73,6 +73,38 @@ Access logs are JSON, drop every request header and drop the query string from
 3.7.3 or newer), so OAuth codes and tokens in URLs never reach Loki.
 `global.checkNewVersion` and `global.sendAnonymousUsage` are off.
 
+### Gateway `platform`
+
+Gateway `platform` has one HTTPS listener, `https`. It accepts routes from
+namespaces labelled `baukit.dev/ingress-backend: "true"`, which
+`components/tenant` sets on tenant namespaces. A ListenerSet is refused.
+
+| Overlay | `hostname` | Certificate Secret in `traefik` |
+|---|---|---|
+| local, e2e | `*.localhost` | `local-default-tls` |
+| baremetal, hetzner | `*.example.com`, a placeholder | `platform-wildcard-tls`, which the consumer creates |
+
+On baremetal and hetzner the consumer replaces both values with a Flux
+`spec.patches` entry on its Traefik Kustomization:
+
+```yaml
+patches:
+  - target: {group: gateway.networking.k8s.io, kind: Gateway, name: platform}
+    patch: |-
+      - op: replace
+        path: /spec/listeners/0/hostname
+        value: "*.apps.example.org"
+```
+
+Keep a hostname on every HTTPS listener, because Traefik mishandles one without
+([traefik#14386](https://github.com/traefik/traefik/issues/14386)). Every
+`HTTPRoute` sets `sectionName: https`
+([traefik#14418](https://github.com/traefik/traefik/issues/14418)).
+
+All HTTPRoutes of a listener share one router, so a client IP has one budget of
+100 requests per second and 100 open requests across every product on that
+listener. An `IngressRoute` or `Ingress` router has a budget of its own.
+
 ### Client IP
 
 `default-rate-limit` and `default-connection-limit` key on the client IP with

@@ -30,3 +30,15 @@ patches:
               - secretName: local-default-tls
             defaultCertificate:
               secretName: local-default-tls
+  - target:
+      group: gateway.networking.k8s.io
+      version: v1
+      kind: Gateway
+      name: platform
+    patch: |-
+      - op: replace
+        path: /spec/listeners/0/hostname
+        value: "*.localhost"
+      - op: replace
+        path: /spec/listeners/0/tls/certificateRefs/0/name
+        value: local-default-tls

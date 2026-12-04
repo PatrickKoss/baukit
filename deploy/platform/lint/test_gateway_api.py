@@ -48,6 +48,11 @@ class GatewayApiTest(unittest.TestCase):
                     if f"{prefix}-{base}" in needs:
                         self.assertIn(crds, needs[f"{prefix}-{base}"])
 
+    def test_every_https_listener_has_a_hostname(self) -> None:
+        for listener in load(PLATFORM / "traefik/gateway.yaml")["spec"]["listeners"]:
+            with self.subTest(listener=listener["name"]):
+                self.assertRegex(listener.get("hostname", ""), r"^\*\.")
+
 
 if __name__ == "__main__":
     unittest.main()

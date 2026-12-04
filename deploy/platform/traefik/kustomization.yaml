@@ -4,6 +4,7 @@ resources:
   - namespace.yaml
   - oci-repository.yaml
   - helm-release.yaml
+  - gateway.yaml
   - network-policy.yaml
   - tenant-rbac.yaml
 namespace: traefik

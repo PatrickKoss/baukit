@@ -582,6 +582,65 @@ spec:
               printf denied
             check:
               ($stdout): denied
+    - name: gateway-refuses-unlabelled-namespace
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              set -eu
+              outside=$NAMESPACE-outside
+              kubectl create -f - >/dev/null <<YAML
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: $outside
+                labels:
+                  pod-security.kubernetes.io/enforce: restricted
+                  pod-security.kubernetes.io/enforce-version: v1.37
+                  pod-security.kubernetes.io/audit: restricted
+                  pod-security.kubernetes.io/warn: restricted
+              YAML
+              trap 'kubectl delete namespace "$outside" --wait=false >/dev/null' EXIT
+              route() {
+                kubectl -n "$1" apply -f - >/dev/null <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: gateway-attach
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [$1.localhost]
+                rules:
+                  - backendRefs:
+                      - name: tenant-metrics-proxy
+                        port: 8080
+              YAML
+              }
+              accepted() {
+                kubectl -n "$1" get httproute gateway-attach \
+                  -o jsonpath='{range .status.parents[*].conditions[?(@.type=="Accepted")]}{.status}/{.reason}{end}'
+              }
+              expect() {
+                deadline=$(($(date +%s) + 60))
+                until [ "$(accepted "$1")" = "$2" ]; do
+                  [ "$(date +%s)" -lt "$deadline" ] || {
+                    printf 'HTTPRoute in %s is "%s", want %s\n' "$1" "$(accepted "$1")" "$2" >&2
+                    exit 1
+                  }
+                  sleep 2
+                done
+              }
+              route "$NAMESPACE"
+              route "$outside"
+              expect "$NAMESPACE" True/Accepted
+              expect "$outside" False/NotAllowedByListeners
+              kubectl -n "$NAMESPACE" delete httproute gateway-attach >/dev/null
+              printf refused
+            check:
+              ($stdout): refused
     - name: namespace-label-is-enforced
       try:
         - script:

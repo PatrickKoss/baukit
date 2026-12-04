@@ -18,7 +18,7 @@ components:
 
 The component adds:
 
-- the PSA `restricted` labels and `baukit.dev/tenant: "true"`, which select the Kyverno tenant policies;
+- the PSA `restricted` labels, `baukit.dev/tenant: "true"`, which selects the Kyverno tenant policies, and `baukit.dev/ingress-backend: "true"`, which lets routes attach to Gateway `platform`;
 - ServiceAccount `flux-reconciler` (no token automount) and RoleBinding `flux-reconciler` to the
   `admin` ClusterRole in the tenant namespace only;
 - `spec.serviceAccountName: flux-reconciler` on every Kustomization and HelmRelease in the build;

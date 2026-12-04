@@ -1,0 +1,22 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: platform
+  namespace: traefik
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: https
+      protocol: HTTPS
+      # Traefik's container port, not the Service port.
+      port: 8443
+      hostname: "*.example.com"
+      tls:
+        certificateRefs:
+          - name: platform-wildcard-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              baukit.dev/ingress-backend: "true"
