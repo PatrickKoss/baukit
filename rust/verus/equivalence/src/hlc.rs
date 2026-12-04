@@ -92,6 +92,22 @@ mod tests {
         })
     }
 
+    /// Wall clock, physical clock and remote timestamp, with the remote at most
+    /// 2 ms from the wall clock in half the cases.
+    fn observed() -> impl Strategy<Value = (i64, i64, i64)> {
+        clocks().prop_flat_map(|(wall, physical)| {
+            let near = (-2_i64..=2, 0_i64..1_000).prop_map(move |(offset, count)| {
+                let remote_wall = wall.saturating_add(offset);
+                production::encode(remote_wall, count).unwrap_or(remote_wall)
+            });
+            (Just(wall), Just(physical), prop_oneof![component(), near])
+        })
+    }
+
+    fn drift() -> impl Strategy<Value = i64> {
+        prop_oneof![-1_i64..=2, component()]
+    }
+
     proptest! {
         /// V-01: twin and production `now_step` agree on sampled inputs.
         /// Guards: baukit_sync::hlc::now_step
@@ -106,11 +122,9 @@ mod tests {
         /// Mutant: crates/baukit-sync/src/hlc.rs: `check_drift(remote_wall, physical, max_drift_ms)` -> `check_drift(physical, physical, max_drift_ms)`
         #[test]
         fn observe_step_matches(
-            wall in component(),
+            (wall, physical, remote) in observed(),
             count in counter(),
-            physical in component(),
-            remote in component(),
-            drift in component(),
+            drift in drift(),
         ) {
             prop_assert!(observe_matches((wall, count), physical, remote, drift));
         }
