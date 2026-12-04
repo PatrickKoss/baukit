@@ -12,7 +12,7 @@
 {% endif %}| images | images |
 {% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
 {% endif %}| web | web-install, web-build, web-lint, web-unit, web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
-| mobile | mobile-install, mobile-typecheck, mobile-lint, expo-doctor, mobile-unit, mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
+| mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
 {% if context.web or context.mobile %}| lint-audit | ts-format, lint-audit |
 {% endif %}| stack | full-stack-e2e, only when `quality.full_stack_e2e = true` |
 
@@ -48,7 +48,13 @@ While it runs, the gate samples the host every 15 s and appends one line per sam
 `.github/workflows/nightly.yml` runs `kani` with 30 minutes per harness, `fuzz` with 10 minutes per target, and `--step proof-mutants`, which applies every `Mutant:` line and fails when the proof still passes.
 {% endif %}
 
-## Product extensions
+{% if context.mobile %}`maestro-lint` runs `mobile/scripts/qa/maestro-lint.sh` before the emulators boot. It checks every flow below `mobile/.maestro*` with `maestro check-syntax`, which takes about 2 seconds a flow, and runs `BAUKIT_GATE_WORKERS` of them at once. It rejects taps by coordinate (`point`) or `index`, `optional` and `waitForAnimationToEnd`. Wait for an element instead, and tap by `id` or text.
+
+`native-lint` runs ktlint and detekt with their default rules over the Kotlin files Git does not ignore, without `mobile/android/`, which `expo prebuild` generates. It installs both tools with the versions and digests from Baukit's `deploy/tools.toml` and needs Java. A product without its own Kotlin skips the tools. `~/.cache/baukit/tools/bin/ktlint --format` fixes most ktlint findings.
+
+After the flows, `run-maestro.sh` reads the logcat of each Android device that ran one. The run fails when a process of the app logged `FATAL EXCEPTION` or an error from `ReactNativeJS`, and when the log is empty or shows no process of the app. The log stays in `mobile/maestro-debug/`.
+
+{% endif %}## Product extensions
 
 Baukit owns `scripts/`, `web/scripts/`, `mobile/scripts/`, `.github/workflows/`, this document and a few other files. `.baukit/template-files.toml` lists each one with the SHA-256 of its rendered content, and `baukit check template-files` fails when one of them changes. Don't edit them. Put product steps in `scripts/quality-gate.local.sh` instead. The gate sources that file when it exists. A `local_steps` function prints extra rows for the step table, in the format of `sh scripts/quality-gate.sh --list-steps`, and a `step_<name>` function runs each one, with dashes in the name turned into underscores:
 

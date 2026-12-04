@@ -311,11 +311,13 @@ pub fn validate_template_steps(
     }
 }
 
-const MOBILE_TOKENS: [&str; 10] = [
+const MOBILE_TOKENS: [&str; 12] = [
     "mobile",
     "mobile-install",
     "mobile-typecheck",
     "mobile-lint",
+    "maestro-lint",
+    "native-lint",
     "expo-doctor",
     "mobile-unit",
     "ios-check",

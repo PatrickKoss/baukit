@@ -110,6 +110,19 @@ version = "1.7.4"
 url = "https://github.com/tlaplus/tlaplus/releases/download/v{version}/tla2tools.jar"
 sha256 = { linux-amd64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", linux-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88", darwin-arm64 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88" }
 
+# The native-lint step of generated mobile products runs ktlint and detekt on Kotlin sources. Both are
+# platform-independent jars: ktlint starts itself, detekt runs with `java -jar`.
+[tools.ktlint]
+version = "1.8.0"
+url = "https://github.com/pinterest/ktlint/releases/download/{version}/ktlint"
+version_args = ["--version"]
+sha256 = { linux-amd64 = "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75", linux-arm64 = "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75", darwin-arm64 = "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75" }
+
+[tools.detekt]
+version = "1.23.8"
+url = "https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/{version}/detekt-cli-{version}-all.jar"
+sha256 = { linux-amd64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", linux-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245", darwin-arm64 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245" }
+
 # Images run by validators, pinned by digest.
 [images]
 prometheus = "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"

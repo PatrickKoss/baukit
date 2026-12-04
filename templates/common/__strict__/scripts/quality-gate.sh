@@ -173,6 +173,8 @@ webkit-repeats web playwright selected -
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
 mobile-lint mobile mobile-typecheck always -
+maestro-lint mobile mobile-lint selected -
+native-lint mobile mobile-lint selected -
 expo-doctor mobile mobile-lint selected -
 mobile-unit mobile expo-doctor selected -
 {% if not context.web %}mobile-service-worker mobile mobile-unit selected -
@@ -743,6 +745,32 @@ step_mobile_typecheck() {
 
 step_mobile_lint() {
   corepack "$pnpm_package" --dir mobile lint
+}
+
+step_maestro_lint() {
+  bash mobile/scripts/qa/maestro-lint.sh
+}
+
+# Prints the product's own Kotlin files. `expo prebuild` generates mobile/android.
+kotlin_files() {
+  git ls-files --cached --others --exclude-standard -- '*.kt' '*.kts' ':!mobile/android/'
+}
+
+step_native_lint() {
+  kotlin_sources=$(kotlin_files)
+  if [ -z "$kotlin_sources" ]; then
+    echo "quality gate: no Kotlin sources outside mobile/android"
+    return
+  fi
+  use_baukit_root
+  native_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
+  BAUKIT_TOOLS_DIR=$native_tools "$baukit_root/scripts/install-deploy-tools.sh" --only ktlint,detekt
+  native_status=0
+  printf '%s\n' "$kotlin_sources" | tr '\n' '\0' \
+    | xargs -0 "$native_tools/bin/ktlint" --relative || native_status=1
+  java -jar "$native_tools/bin/detekt" --build-upon-default-config \
+    --input "$(printf '%s\n' "$kotlin_sources" | paste -s -d , -)" || native_status=1
+  return "$native_status"
 }
 
 step_expo_doctor() {

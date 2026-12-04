@@ -1121,7 +1121,7 @@ case "$*" in
   *get-state*) echo device ;;
   *"logcat -v threadtime"*)
     echo "$$" >> "$LOGCAT_PIDS"
-    echo "logcat line for $2"
+    echo "01-01 10:00:00.000  690  730 I ActivityManager: Start proc 1:$BAUKIT_QA_APP_ID/u0a1 for $2"
     exec sleep 60
     ;;
   *"dumpsys package com.android.chrome"*) echo "    versionName=130.0.6723.102" ;;
@@ -1142,6 +1142,7 @@ done
         self.executable(self.scripts / "android-env.sh", "exit 0\n")
         self.environment["PATH"] = f"{self.root / 'bin'}:{self.environment['PATH']}"
         self.environment["BAUKIT_QA_POLL_SECONDS"] = "0"
+        self.environment["BAUKIT_QA_APP_ID"] = "dev.baukit.app"
         self.environment["LOGCAT_PIDS"] = str(self.root / "logcat-pids")
         self.environment["ADB_SERIALS"] = " ".join(devices)
         mobile = self.root / "mobile"
@@ -1182,7 +1183,7 @@ done
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         debug = self.root / "mobile/maestro-debug"
         self.assertIn(
-            "logcat line for emulator-5556",
+            "Start proc 1:dev.baukit.app/u0a1 for emulator-5556",
             (debug / "logcat-emulator-5556.txt").read_text(),
         )
         self.assertIn(
