@@ -269,6 +269,8 @@ class ManifestTests(unittest.TestCase):
             container = pod["spec"]["containers"][0]
             env = {entry["name"]: entry.get("value") for entry in container["env"]}
             self.assertEqual(env["BAUKIT_TRACE_DIR"], "/traces")
+            worker_ids = [env[key] for key in env if key.endswith("__WORKER__WORKER_ID")]
+            self.assertEqual(worker_ids, ["w1"])
             claims = [
                 v["persistentVolumeClaim"]["claimName"]
                 for v in pod["spec"]["volumes"]

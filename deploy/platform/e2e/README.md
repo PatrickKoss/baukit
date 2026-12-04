@@ -154,7 +154,10 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   traffic runs while the primary is gone, and while the API and worker pods go through the Eviction
   API. The API and worker write traces to a PVC. Before the suite ends it copies them to
   `traces/<suite>/` in the artifacts directory, and `baukit models trace --collect` must accept the
-  JobLease and SyncPull traces. `run.sh` needs `cargo`, `java`, `rsync` and tla2tools
+  JobLease and SyncPull traces. `node-drain` checks JobLease on both sides of the eviction, but SyncPull
+  only for the evicted API pod: its replacement never saw the owner's first writes, which the model
+  starts from. The suite prints the replacement's trace file and keeps it in
+  `traces/node-drain/left-out/`. `run.sh` needs `cargo`, `java`, `rsync` and tla2tools
   (`scripts/install-deploy-tools.sh --only tla2tools`) when one of the two suites is selected.
 - The Flagger rollback is `tests/canary`: the `echo-faulty` image fails the error gate twice and
   Flagger leaves the primary on the healthy image.
