@@ -1071,7 +1071,7 @@ A finished plan leaves the repository (user, 2026-12-04).
   of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
   added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
 - 2026-12-04: The user added the TypeScript quality plan, as one release. It runs in parallel on its own branch.
-- - 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
+- 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
   references. The e2e proof runs in the release gate.
 
 ## Sources
