@@ -537,7 +537,7 @@ needed_models() {
     pg-restart) echo "JobLease SyncPull" ;;
     delete-during-sync) echo "ErasureSaga SyncPull JobLease" ;;
     suite-peer-leaves) echo SuiteInbox ;;
-    membership-cache) echo MembershipCache ;;
+    membership-cache) echo "MembershipCache SuiteInbox" ;;
     suite-link) echo SuiteLink ;;
     fixture-gate) if [ "$(workers)" = 0 ]; then echo SyncPull; else echo "SyncPull JobLease"; fi ;;
   esac
@@ -630,6 +630,7 @@ membership_hub_service() {
   printf '    network_mode: service:trace-net\n    entrypoint: [/hub]\n    environment:\n'
   printf '      HUB_LISTEN: 127.0.0.1:%s\n      HUB_API_URL: %s\n' "$MEMBERSHIP_HUB_PORT" "$API_URL"
   printf '      HUB_RECEIVER_SECRET: %s\n      HUB_SOURCE_APP: %s\n' "$SUITE_HUB_SECRET" "$SUITE_HUB_SOURCE"
+  printf '      HUB_DATABASE_URL: postgres://postgres:postgres@postgres:5432/%s\n' "$(suite_db)"
   printf '      HUB_USER_TOKEN:\n      BAUKIT_TRACE_DIR: /traces\n    volumes:\n'
   printf '      - %s/rust/target/debug/examples/membership_hub_stand_in:/hub:ro\n      - %s:/traces\n' "$REPO" "$TRACES"
 }
