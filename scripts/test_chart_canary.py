@@ -175,7 +175,7 @@ class CanaryTest(unittest.TestCase):
     def test_ingress_becomes_an_ingress_route_to_the_traefik_service(self) -> None:
         docs = render(
             *CANARY,
-            "ingress.rateLimitMiddleware=shop-ratelimit@kubernetescrd",
+            "ingress.rateLimitMiddleware=ratelimit",
             "ingress.tls[0].secretName=shop-tls",
             "ingress.hosts[0].host=shop.example.com",
             "ingress.hosts[0].paths[0].path=/",
@@ -199,7 +199,7 @@ class CanaryTest(unittest.TestCase):
             self.assertEqual(entry["services"], [{"kind": "TraefikService", "name": API}])
             self.assertEqual(
                 entry["middlewares"],
-                [{"name": "shop-ratelimit@kubernetescrd"}, {"name": f"{RELEASE}-baukit-app-retry"}],
+                [{"name": "ratelimit"}, {"name": f"{RELEASE}-baukit-app-retry"}],
             )
 
     def test_cert_manager_annotation_is_refused_with_a_canary(self) -> None:
