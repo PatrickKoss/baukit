@@ -1,14 +1,22 @@
 {% raw %}import type { PropsWithChildren } from 'react';
 import { Text } from 'react-native';
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
 
 import type { ProductAuth } from './auth';
 
 let mockAuth: ProductAuth;
+const mockAuthListeners = new Set<() => void>();
 jest.mock('./auth', () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
-  useAuth: () => mockAuth,
+  useAuth: () =>
+    jest.requireActual<typeof import('react')>('react').useSyncExternalStore(
+      (listener) => {
+        mockAuthListeners.add(listener);
+        return () => mockAuthListeners.delete(listener);
+      },
+      () => mockAuth,
+    ),
 }));
 jest.mock('./api', () => ({
   currentUser: jest.fn(() => Promise.resolve({ id: 'profile', subject: 'subject-123' })),
@@ -87,5 +95,27 @@ it('offers sign-in to a signed-out visitor of the deletion link', async () => {
   );
   expect(await screen.findByText('Sign-in screen')).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'Continue to confirmation' })).toBeNull();
+});
+
+it.each([
+  ['/delete-profile', 'Continue to confirmation', 'button'],
+  ['/profile', 'Sign out', 'button'],
+  ['//evil.example', 'Today screen', 'text'],
+  ['https://evil.example', 'Today screen', 'text'],
+  ['/%2Fevil.example', 'Today screen', 'text'],
+  ['javascript:alert(1)', 'Today screen', 'text'],
+])('after sign-in with returnTo=%s shows %s', async (returnTo, name, kind) => {
+  mockAuth = signedOut;
+  await openApp(`/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
+  expect(await screen.findByText('Sign-in screen')).toBeOnTheScreen();
+  await act(() => {
+    mockAuth = { ...signedOut, accessToken: 'token', subject: 'subject-123' };
+    mockAuthListeners.forEach((listener) => {
+      listener();
+    });
+  });
+  const target =
+    kind === 'button' ? await screen.findByRole('button', { name }) : await screen.findByText(name);
+  expect(target).toBeOnTheScreen();
 });
 {% endraw -%}

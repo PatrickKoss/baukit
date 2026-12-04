@@ -2,10 +2,10 @@ export type DetailRouteState<T> =
   | { readonly status: 'loading' }
   | { readonly status: 'invalid' }
   | { readonly status: 'not-found' }
-  | { readonly status: 'error'; readonly message: string }
+  | { readonly status: 'error'; readonly error: unknown }
   | { readonly status: 'ready'; readonly value: T };
 
-interface DetailRouteInput<T> {
+export interface DetailRouteInput<T> {
   readonly id: string | null;
   readonly isValidId: (id: string) => boolean;
   readonly loading: boolean;
@@ -13,6 +13,7 @@ interface DetailRouteInput<T> {
   readonly value: T | undefined;
 }
 
+/** An invalid id wins over everything, and a loaded value wins over a stale error. */
 export function deriveDetailRouteState<T>({
   id,
   isValidId,
@@ -27,10 +28,7 @@ export function deriveDetailRouteState<T>({
     return { status: 'ready', value };
   }
   if (error !== null && error !== undefined) {
-    return {
-      status: 'error',
-      message: error instanceof Error ? error.message : 'The detail could not be loaded.',
-    };
+    return { status: 'error', error };
   }
   if (loading) {
     return { status: 'loading' };

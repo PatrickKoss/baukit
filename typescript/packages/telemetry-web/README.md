@@ -12,11 +12,16 @@ pnpm add @baukit/telemetry-web @baukit/api-runtime
 ```tsx
 import { createApiRuntime } from '@baukit/api-runtime';
 import {
+  AppErrorBoundary,
   createTelemetryClient,
   installWebErrorHandlers,
-  TelemetryErrorBoundary,
 } from '@baukit/telemetry-web';
 
+const copy = {
+  title: 'Something went wrong',
+  detail: 'The error was reported. Reload the page to continue.',
+  reload: 'Reload',
+};
 const telemetry = createTelemetryClient({
   endpoint: `${apiBaseUrl}/telemetry/v1/logs`,
   appVersion: '1.4.0',
@@ -31,10 +36,24 @@ const api = createApiRuntime({
 });
 
 root.render(
-  <TelemetryErrorBoundary client={telemetry} fallback={<p>Something went wrong.</p>}>
+  <AppErrorBoundary telemetry={telemetry} copy={copy}>
     <App />
-  </TelemetryErrorBoundary>,
+  </AppErrorBoundary>,
 );
+```
+
+`TelemetryErrorBoundary` takes your own `fallback` instead.
+
+## Tests that log errors
+
+Call this once in the Vitest setup file. A test that logs an error or a warning then fails, unless
+it replaced the console method with a spy:
+
+```ts
+import { failOnUnexpectedConsole } from '@baukit/telemetry-web/testing';
+import { afterAll, afterEach } from 'vitest';
+
+failOnUnexpectedConsole({ afterEach, afterAll });
 ```
 
 ## What a report carries

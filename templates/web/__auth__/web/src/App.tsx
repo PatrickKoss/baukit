@@ -12,8 +12,8 @@ import { IdentityPanel } from './identity-panel';
 import {
   DELETE_PROFILE_HREF,
   DELETE_PROFILE_PAGE,
-  rememberDeletionReturn,
-  takeDeletionReturn,
+  rememberSignInReturn,
+  takeSignInReturn,
 } from './account-deletion-link';
 import { authClient } from './auth';
 import { DeleteProfileRoute } from './delete-profile-route';
@@ -86,14 +86,16 @@ function AccountNavigation({
 const browserSessionStorage = (): Storage => window.sessionStorage;
 
 function signInToDelete(): void {
-  rememberDeletionReturn(browserSessionStorage);
+  rememberSignInReturn(browserSessionStorage, DELETE_PROFILE_HREF);
   void authClient.signIn();
 }
 
-function useDeletionReturn(authenticated: boolean, refreshSearch: () => void): void {
+function useSignInReturn(authenticated: boolean, refreshSearch: () => void): void {
   useEffect(() => {
-    if (!authenticated || !takeDeletionReturn(browserSessionStorage)) return;
-    window.history.replaceState(null, '', DELETE_PROFILE_HREF);
+    if (!authenticated) return;
+    const route = takeSignInReturn(browserSessionStorage);
+    if (route === null) return;
+    window.history.replaceState(null, '', route);
     refreshSearch();
   }, [authenticated, refreshSearch]);
 }
@@ -113,7 +115,7 @@ export function App(): ReactElement {
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
-  useDeletionReturn(session.authenticated, refreshSearch);
+  useSignInReturn(session.authenticated, refreshSearch);
   useItemsViewedEvent(items.data, consent);
 
   return (

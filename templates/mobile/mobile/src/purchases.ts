@@ -1,10 +1,13 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import Purchases from 'react-native-purchases';
-import { PurchaseFlow, type EntitlementBackend } from '@baukit/purchases-core';
+import {
+  createPurchasesPort,
+  PurchaseFlow,
+  readPurchasesConfig,
+  type EntitlementBackend,
+} from '@baukit/purchases-core';
 import { createRevenueCatPurchasesPort } from '@baukit/purchases-revenuecat';
-
-import { createPurchasesPort, readPurchasesConfig } from './purchases-config';
 
 export const purchasesConfig = readPurchasesConfig(Constants.expoConfig?.extra, Platform.OS);
 

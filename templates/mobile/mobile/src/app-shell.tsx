@@ -17,7 +17,7 @@ import { PurchasesProvider } from '@baukit/purchases-core/react';
 import type { TelemetryClient } from '@baukit/telemetry-native';
 
 import { loadAnalytics } from './analytics';
-import { ApiUnavailableBanner, AppErrorBoundary } from './app-status';
+import { ApiUnavailableBanner, ThemedErrorBoundary } from './app-status';
 import type { ProductEvent } from './analytics-client';
 import {
   AppPreferenceRuntime,
@@ -245,10 +245,10 @@ export function AppShell({
     <AppPreferencesContext.Provider value={contextValue}>
       <AppThemeProvider mode={preferences.theme} persistMode={persistThemeMode}>
         <PurchasesProvider flow={purchases} productId={PRODUCT_NAME}>
-          <AppErrorBoundary telemetry={telemetry}>
+          <ThemedErrorBoundary telemetry={telemetry}>
             <ApiUnavailableBanner />
             {children}
-          </AppErrorBoundary>
+          </ThemedErrorBoundary>
         </PurchasesProvider>
       </AppThemeProvider>
     </AppPreferencesContext.Provider>

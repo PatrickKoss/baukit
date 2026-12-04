@@ -1,12 +1,12 @@
-import {
-  createRouteFocusController,
-  focusAccessibilityElement,
-  type RouteFocusController,
-  type RouteFocusTarget,
-} from '@baukit/a11y-core';
-import { useFocusEffect } from 'expo-router';
 import { useCallback, type RefObject } from 'react';
 import { Platform } from 'react-native';
+
+import { focusAccessibilityElement } from './native-focus.js';
+import {
+  createRouteFocusController,
+  type RouteFocusController,
+  type RouteFocusTarget,
+} from './route-focus.js';
 
 let sharedController: RouteFocusController | null | undefined;
 
@@ -39,11 +39,13 @@ export function createRouteHeadingFocusEffect(
   };
 }
 
-export function useRouteHeadingFocus(headingRef: RefObject<object | null>, ready = true): void {
-  useFocusEffect(
-    useCallback(
-      () => createRouteHeadingFocusEffect(routeFocusController(), headingRef, ready),
-      [headingRef, ready],
-    ),
+/** Pass the result to `useFocusEffect` from `expo-router`. Set `ready` once the heading is mounted. */
+export function useRouteHeadingFocus(
+  headingRef: RefObject<object | null>,
+  ready = true,
+): () => (() => void) | undefined {
+  return useCallback(
+    () => createRouteHeadingFocusEffect(routeFocusController(), headingRef, ready),
+    [headingRef, ready],
   );
 }

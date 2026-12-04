@@ -9,11 +9,7 @@ pnpm add @baukit/telemetry-native @baukit/api-runtime
 ```
 
 ```tsx
-import {
-  createTelemetryClient,
-  installNativeErrorHandlers,
-  TelemetryErrorBoundary,
-} from '@baukit/telemetry-native';
+import { createTelemetryClient, installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 const telemetry = createTelemetryClient({
   endpoint: `${apiBaseUrl}/telemetry/v1/logs`,
@@ -26,6 +22,12 @@ The handler reports the error, then calls the handler that was installed before,
 development and the crash in production behave as they did. Pass
 `telemetry.traceparentProvider` to `createApiRuntime` so a failed call is reported under the trace
 id it sent.
+
+Render `AppErrorBoundary` at the root of the app. It takes `telemetry`, the `copy` (`title`, `detail`
+and `retry`) and the `colors` of the screen it shows after a render error.
+
+`failOnUnexpectedConsole` from `@baukit/telemetry-native/testing` fails a Jest test that logs an
+error or a warning. Call it with `{ afterEach, afterAll }` in a `setupFilesAfterEnv` file.
 
 Hermes does not expose unhandled promise rejections through `ErrorUtils`. Catch rejected promises
 where you start them, or call `telemetry.captureError` yourself.

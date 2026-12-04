@@ -1,13 +1,14 @@
 import { type ReactElement, useRef } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouteHeadingFocus } from '@baukit/a11y-core';
 import { useAsyncData } from '@baukit/async/react';
+import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../../src/action-button';
 import { useAnalyticsConsent } from '../../src/app-shell';
 import { listItems, type Item } from '../../src/api';
 import { checkText } from '../../src/limits';
-import { useRouteHeadingFocus } from '../../src/route-heading-focus';
 import { useTheme, type AppTheme } from '../../src/theme';
 import { ThemeModeControl } from '../../src/theme-mode-control';
 import type { ConsentState } from '@baukit/analytics-core';
@@ -122,7 +123,7 @@ export default function TodayScreen(): ReactElement {
   const itemsState = useItems();
   const headingRef = useRef<Text>(null);
 
-  useRouteHeadingFocus(headingRef, !itemsState.loading);
+  useFocusEffect(useRouteHeadingFocus(headingRef, !itemsState.loading));
 
   return (
     <View style={styles.safeArea}>

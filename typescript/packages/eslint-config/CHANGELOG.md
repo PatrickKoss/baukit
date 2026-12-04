@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Breaking: `baukit-lint-audit` fails when the root of an app does not render `AppErrorBoundary` from `@baukit/telemetry-web` or `@baukit/telemetry-native`.
 - New `baukit` plugin with 14 rules about lost errors, stuck loads, React state, types and dates. The factories turn them on. The README lists them.
 - The factories turn on more rules from ESLint, typescript-eslint, `@eslint-react` and unicorn. Apps also get `no-unsafe-type-assertion`, and the `@tanstack/query` rules when they depend on React Query.
 - New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package. The existing exports keep working.

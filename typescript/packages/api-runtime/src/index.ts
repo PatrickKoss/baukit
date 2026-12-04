@@ -22,6 +22,12 @@ export {
 export { IDEMPOTENCY_KEY_HEADER, REQUEST_ID_HEADER } from './headers.js';
 export { OriginCooldown, type CooldownOptions } from './cooldown.js';
 export {
+  trackNetworkConnectivity,
+  type DeviceNetwork,
+  type DeviceNetworkState,
+  type NetworkConnectivity,
+} from './network-connectivity.js';
+export {
   ApiError,
   ApiUnavailableError,
   HttpError,

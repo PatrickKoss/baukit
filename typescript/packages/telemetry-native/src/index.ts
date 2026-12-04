@@ -1,5 +1,11 @@
 import type { TelemetryClient } from '@baukit/telemetry-web/core';
 
+export {
+  AppErrorBoundary,
+  type AppErrorBoundaryProps,
+  type FailureColors,
+  type FailureCopy,
+} from './app-error-boundary.js';
 export * from '@baukit/telemetry-web/core';
 
 /** React Native's global error handler signature. */

@@ -24,7 +24,7 @@ function Avatar({
   profile,
   active,
 }: {
-  readonly profile: NavigationProfile;
+  readonly profile: NavigationProfile<string>;
   readonly active: boolean;
 }): ReactNode {
   const [failedUrl, setFailedUrl] = useState<string>();
@@ -56,7 +56,7 @@ function ProfileContent({
   profile,
   active,
 }: {
-  readonly profile: NavigationProfile;
+  readonly profile: NavigationProfile<string>;
   readonly active: boolean;
 }): ReactNode {
   return (
@@ -72,7 +72,7 @@ function ProfileContent({
   );
 }
 
-function profileIsActive(profile: NavigationProfile, pathname: string): boolean {
+function profileIsActive(profile: NavigationProfile<string>, pathname: string): boolean {
   return profile.href !== undefined
     ? navigationMatches({ id: 'profile', label: profile.label, href: profile.href }, pathname)
     : resolveActiveMenuEntry(profile.menu, pathname) !== null;
@@ -123,16 +123,16 @@ function MenuTrigger({
   );
 }
 
-export interface ProfileProps {
+export interface ProfileProps<Route extends string> {
   readonly closeLabel: string;
-  readonly profile: NavigationProfile;
+  readonly profile: NavigationProfile<Route>;
   readonly pathname: string;
   readonly collapsed: boolean;
   readonly itemProps: RovingItemProps;
-  readonly onNavigate: Navigate | undefined;
-  readonly renderLink: NavigationLinkRenderer | undefined;
+  readonly onNavigate: Navigate<Route> | undefined;
+  readonly renderLink: NavigationLinkRenderer<Route> | undefined;
 }
-export function Profile({
+export function Profile<Route extends string>({
   closeLabel,
   profile,
   pathname,
@@ -140,7 +140,7 @@ export function Profile({
   itemProps,
   onNavigate,
   renderLink,
-}: ProfileProps): ReactNode {
+}: ProfileProps<Route>): ReactNode {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -156,7 +156,7 @@ export function Profile({
   const content = <ProfileContent profile={profile} active={active} />;
   return (
     <div className="bk-navigation-profile">
-      {profile.href !== undefined ? (
+      {profile.menu === undefined ? (
         <Link
           {...common}
           renderLink={renderLink}

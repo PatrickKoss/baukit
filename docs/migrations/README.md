@@ -125,7 +125,7 @@ There are no SQL migrations.
     and held the origin after reconnecting. `CooldownOptions` takes `isOffline`, which defaults to the
     `navigator.onLine` check. In the mobile app, pass an `isOffline` backed by `expo-network` and call
     `apiCooldown.reconnected()` when the device comes back online. Copy `mobile/src/network-connectivity.ts`
-    and its test from the mobile template, add `"expo-network": "57.0.3"` to `mobile/package.json`, and
+    and its test from the 0.34.0 mobile template, add `"expo-network": "57.0.3"` to `mobile/package.json`, and
     wire `apiCooldown` in `mobile/src/api.ts` the way the template does. Without auth, pass the same
     `apiCooldown` to `createApiRuntime` as `cooldown`.
 

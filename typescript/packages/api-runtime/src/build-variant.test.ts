@@ -1,25 +1,34 @@
-import type { ExpoConfig } from 'expo/config';
+import { describe, expect, it } from 'vitest';
 
-import { buildVariantFrom, DEFAULT_VERSION_CODE, withBuildVariant } from './build-variant';
-import { MOBILE_OIDC_CLIENT_ID } from './product';
+import {
+  buildVariantFrom,
+  DEFAULT_VERSION_CODE,
+  withBuildVariant,
+  type VariantConfig,
+} from './build-variant.js';
 
-const product = 'demo';
+const name = 'demo';
+const product = { productName: name, oidcClientId: 'demo-mobile' };
 const domain = 'lab.example.com';
-const labRealm = `https://id.${domain}/realms/${product}`;
+const labRealm = `https://id.${domain}/realms/${name}`;
 const dev = { APP_VARIANT: 'dev', BAUKIT_LAB_DOMAIN: domain };
 const lab = {
   APP_VARIANT: 'lab',
   BAUKIT_LAB_DOMAIN: domain,
   EXPO_PUBLIC_API_URL: 'https://demo.example.test',
 };
-const plain: ExpoConfig = {
-  name: product,
-  slug: product,
-  scheme: product,
+interface TestConfig extends VariantConfig {
+  readonly slug: string;
+}
+
+const plain: TestConfig = {
+  name,
+  slug: name,
+  scheme: name,
   plugins: ['expo-router'],
   extra: { revenueCat: {} },
-  ios: { bundleIdentifier: `dev.baukit.${product}`, supportsTablet: true },
-  android: { package: `dev.baukit.${product}` },
+  ios: { bundleIdentifier: `dev.baukit.${name}` },
+  android: { package: `dev.baukit.${name}` },
 };
 
 describe('build variant', () => {
@@ -68,10 +77,10 @@ describe('build variant', () => {
     ).toEqual({
       variant: 'dev',
       labDomain: domain,
-      apiUrl: `https://${product}-testing.${domain}`,
+      apiUrl: `https://${name}-testing.${domain}`,
       versionCode: DEFAULT_VERSION_CODE,
       oidcIssuer: labRealm,
-      oidcClientId: MOBILE_OIDC_CLIENT_ID,
+      oidcClientId: 'demo-mobile',
     });
   });
 
@@ -131,20 +140,19 @@ describe('build variant', () => {
     if (variant === undefined) throw new Error('expected a variant');
     expect(withBuildVariant(plain, variant, { labOidcIssuer: labRealm })).toEqual({
       ...plain,
-      name: `${product} Dev`,
-      scheme: `${product}-dev`,
+      name: `${name} Dev`,
+      scheme: `${name}-dev`,
       plugins: ['expo-router', './plugins/with-variant-badge.cjs'],
       extra: {
         revenueCat: {},
-        apiBaseUrl: `https://${product}-testing.${domain}`,
+        apiBaseUrl: `https://${name}-testing.${domain}`,
         labOidcIssuer: labRealm,
       },
       ios: {
-        bundleIdentifier: `dev.baukit.${product}.dev`,
-        supportsTablet: true,
+        bundleIdentifier: `dev.baukit.${name}.dev`,
         buildNumber: '12',
       },
-      android: { package: `dev.baukit.${product}.dev`, versionCode: 12 },
+      android: { package: `dev.baukit.${name}.dev`, versionCode: 12 },
     });
   });
 
@@ -152,15 +160,15 @@ describe('build variant', () => {
     const variant = buildVariantFrom(lab, product);
     if (variant === undefined) throw new Error('expected a variant');
     const built = withBuildVariant(plain, variant, {});
-    expect(built.name).toBe(product);
-    expect(built.scheme).toBe(product);
+    expect(built.name).toBe(name);
+    expect(built.scheme).toBe(name);
     expect(built.plugins).toEqual(['expo-router']);
     expect(built.android).toEqual({
-      package: `dev.baukit.${product}`,
+      package: `dev.baukit.${name}`,
       versionCode: DEFAULT_VERSION_CODE,
     });
-    expect(built.ios?.bundleIdentifier).toBe(`dev.baukit.${product}`);
-    const bare = withBuildVariant({ name: product, slug: product }, variant, {});
+    expect(built.ios?.bundleIdentifier).toBe(`dev.baukit.${name}`);
+    const bare = withBuildVariant<TestConfig>({ name, slug: name }, variant, {});
     expect(bare.android).toEqual({ versionCode: DEFAULT_VERSION_CODE });
     expect(bare.ios).toEqual({ buildNumber: String(DEFAULT_VERSION_CODE) });
     expect(bare.plugins).toEqual([]);

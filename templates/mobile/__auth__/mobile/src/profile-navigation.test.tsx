@@ -15,7 +15,8 @@ import { useAppPreferences } from './app-shell';
 
 const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
 const signOut = jest.fn(() => Promise.resolve({ providerLogout: 'completed' } as const));
-beforeEach(() => {
+beforeEach(async () => {
+  await initializeI18n('en');
   jest.clearAllMocks();
   jest.mocked(useAuth).mockReturnValue({
     providerLabel: 'local Keycloak',
@@ -58,7 +59,6 @@ it('shows a preference reset failure and keeps the user signed in', async () => 
 });
 
 it('links to profile deletion', async () => {
-  await initializeI18n('en');
   await render(<ProfileScreen />);
   expect(screen.getByRole('link', { name: 'Delete profile' })).toBeOnTheScreen();
 });

@@ -1,6 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-
-import type { DetailRouteState } from './route-state';
+import type { DetailRouteState } from '@baukit/navigation';
 
 interface DetailRouteStateViewProps<T> {
   readonly state: DetailRouteState<T>;
@@ -26,7 +25,7 @@ export function DetailRouteStateView<T>({
     loading: ['Loading detail', 'Please wait while the detail loads.'],
     invalid: ['Invalid link', 'This link does not contain a valid detail identifier.'],
     'not-found': ['Detail not found', 'The requested detail is no longer available.'],
-    error: ['Could not load detail', state.status === 'error' ? state.message : ''],
+    error: ['Could not load detail', 'Check your connection and try again.'],
   }[state.status];
 
   return (
