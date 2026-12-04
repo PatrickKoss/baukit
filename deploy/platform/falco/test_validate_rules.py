@@ -99,16 +99,19 @@ CNPG_OPERATOR = "system:serviceaccount:cnpg-system:cloudnative-pg"
 FLAGGER = "system:serviceaccount:flagger-system:flagger"
 
 
-def secret_event(index: int, user: str, namespace: str, verb: str) -> str:
+def secret_event(
+    index: int, user: str, namespace: str, verb: str, name: str = "s", decision: str = "allow"
+) -> str:
     event = json.loads(audit_event(index, user, namespace, "", verb))
-    event["requestURI"] = f"/api/v1/namespaces/{namespace}/secrets/s"
+    event["requestURI"] = f"/api/v1/namespaces/{namespace}/secrets/{name}"
     event["objectRef"] = {
         "resource": "secrets",
         "namespace": namespace,
-        "name": "s",
+        "name": name,
         "apiVersion": "v1",
     }
     event["responseStatus"]["code"] = 200
+    event["annotations"]["authorization.k8s.io/decision"] = decision
     return json.dumps(event)
 
 
@@ -192,6 +195,36 @@ class K8sAuditReplayTest(unittest.TestCase):
             fired,
             [(rule, user, namespace) for user, namespace, _ in events[2:]],
         )
+
+    def test_cnpg_instances_get_only_postgres_secrets_of_their_namespace(self) -> None:
+        tenant = "leitbild-production"
+        instance = f"system:serviceaccount:{tenant}:leitbild-postgres"
+        expected = [
+            (instance, tenant, "get", f"leitbild-postgres-{suffix}")
+            for suffix in ("ca", "server", "replication", "app", "superuser", "backup")
+        ]
+        unexpected = [
+            (instance, tenant, "get", "leitbild-config"),
+            (instance, tenant, "list", "leitbild-postgres-ca"),
+            (instance, "leitbild-testing", "get", "leitbild-postgres-ca"),
+            (instance, tenant, "get", "leitbild-postgres-ca", "forbid"),
+            (f"system:serviceaccount:{tenant}:leitbild", tenant, "get", "leitbild-postgres-app"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            events_file = Path(directory) / "audit.jsonl"
+            events_file.write_text(
+                "".join(
+                    secret_event(i, *event) + "\n"
+                    for i, event in enumerate(expected + unexpected, 1)
+                ),
+                encoding="utf-8",
+            )
+
+            result = validate(Path("--k8saudit-replay"), events_file)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        fired = [tuple(line.split("\t")[1:3]) for line in result.stdout.splitlines()]
+        self.assertEqual(fired, [event[:2] for event in unexpected])
 
 
 class ImagePinTest(unittest.TestCase):

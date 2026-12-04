@@ -29,7 +29,7 @@ spec:
             content: |
               set -eu
               ns=e2e-tenant
-              name=e2e-failover
+              name=e2e-failover-postgres
               client=e2e-failover-client
               as=system:serviceaccount:$ns:flux-reconciler
               recovery_seconds=240
@@ -179,13 +179,13 @@ spec:
         - script:
             content: |
               kubectl -n e2e-tenant get cluster,pods -o wide
-              kubectl -n e2e-tenant describe cluster e2e-failover | tail -40
+              kubectl -n e2e-tenant describe cluster e2e-failover-postgres | tail -40
               kubectl -n e2e-tenant logs job/e2e-failover-client --tail=60
               kubectl -n e2e-tenant get pods -l app.kubernetes.io/instance=trace-failover -o wide
               kubectl -n e2e-tenant logs job/trace-failover-workload --tail=40
               kubectl -n e2e-tenant logs deployment/trace-failover-worker --tail=40
               kubectl -n e2e-tenant logs job/trace-failover-migrate --tail=20
-              kubectl -n e2e-tenant logs e2e-failover-1 -c postgres --tail=60
+              kubectl -n e2e-tenant logs e2e-failover-postgres-1 -c postgres --tail=60
               docker exec "k3d-$BAUKIT_E2E_CLUSTER-server-0" ipset save >"$BAUKIT_E2E_ARTIFACTS/ipsets-postgres-failover.txt"
       finally:
         - script:
@@ -193,4 +193,4 @@ spec:
             content: |
               kubectl -n e2e-tenant delete job e2e-failover-client --ignore-not-found --wait=false --cascade=foreground
               kubectl -n e2e-tenant delete networkpolicy e2e-failover-client --ignore-not-found
-              ../../trace-fixture.sh uninstall e2e-tenant trace-failover e2e-failover
+              ../../trace-fixture.sh uninstall e2e-tenant trace-failover e2e-failover-postgres
