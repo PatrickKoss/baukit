@@ -698,8 +698,8 @@ then merges forward into `task/assurance`.
 
 ### Gateway API
 
-Replaces every `Ingress`, `IngressRoute` and `TraefikService` with Gateway API resources. It starts after 0.39.0. The
-tasks and their acceptance checks are in `gateway-api-plan.md`, a local file next to this one. It is not committed, because it
+Replaces every `Ingress`, `IngressRoute` and `TraefikService` with Gateway API resources. It runs in parallel to 0.39.0
+on the branch `task/gateway` and ships after it. The tasks and their acceptance checks are in `gateway-api-plan.md`, a local file next to this one. It is not committed, because it
 describes private repositories.
 
 - [ ] Phase 1 CRDs and Gateway: GW-1 to GW-6
@@ -1051,7 +1051,7 @@ A finished plan leaves the repository (user, 2026-12-04).
   for 0.39.0.
 - 2026-12-04: The gate on 860152323 failed in `falco-audit`. CNPG instances of tenant clusters raised a ticket for each read
   of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
-  added the Gateway API plan, to start after this plan; its Phase 0 went into 0.38.0.
+  added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
 
 ## Sources
 
