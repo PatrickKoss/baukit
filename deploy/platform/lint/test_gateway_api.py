@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+import helm_yaml
+from check_monitor_order import kustomizations
+
+PLATFORM = Path(__file__).resolve().parents[1]
+RECONCILIATIONS = {
+    "local": PLATFORM / "overlays/local/reconciliation.yaml",
+    "baremetal": PLATFORM / "overlays/baremetal/reconciliation.yaml",
+    "hetzner": PLATFORM / "overlays/hetzner/reconciliation.yaml",
+    "e2e": PLATFORM / "e2e/overlay/reconciliation.yaml",
+}
+NEEDS_GATEWAY_API = ("kyverno-policies", "traefik", "flagger")
+
+
+def load(path: Path) -> dict:
+    return helm_yaml.parse_documents([path.read_text()])[0]
+
+
+class GatewayApiTest(unittest.TestCase):
+    def test_crds_come_from_a_pinned_commit(self) -> None:
+        ref = load(PLATFORM / "gateway-api/git-repository.yaml")["spec"]["ref"]
+        self.assertRegex(ref["tag"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(ref["commit"], r"^[0-9a-f]{40}$")
+
+    def test_flux_never_deletes_the_crds(self) -> None:
+        spec = load(PLATFORM / "gateway-api/crds.yaml")["spec"]
+        self.assertEqual(spec["deletionPolicy"], "Orphan")
+        self.assertEqual(
+            spec["commonMetadata"]["annotations"],
+            {"kustomize.toolkit.fluxcd.io/prune": "disabled"},
+        )
+
+    def test_crds_apply_after_the_baseline_and_before_their_users(self) -> None:
+        for prefix, path in RECONCILIATIONS.items():
+            specs = kustomizations(path)
+            needs = {
+                name: [entry["name"] for entry in spec.get("dependsOn") or []]
+                for name, spec in specs.items()
+            }
+            crds = f"{prefix}-gateway-api"
+            with self.subTest(overlay=prefix):
+                self.assertEqual(needs[crds], [f"{prefix}-baseline"])
+                for base in NEEDS_GATEWAY_API:
+                    if f"{prefix}-{base}" in needs:
+                        self.assertIn(crds, needs[f"{prefix}-{base}"])
+
+
+if __name__ == "__main__":
+    unittest.main()

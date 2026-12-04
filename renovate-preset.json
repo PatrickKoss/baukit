@@ -160,6 +160,14 @@
       "groupSlug": "platform-flagger"
     },
     {
+      "description": "One PR per platform base: gateway-api",
+      "matchFileNames": [
+        "deploy/platform/gateway-api/**"
+      ],
+      "groupName": "platform gateway-api",
+      "groupSlug": "platform-gateway-api"
+    },
+    {
       "description": "One PR per platform base: hcloud",
       "matchFileNames": [
         "deploy/platform/hcloud/**"
@@ -296,6 +304,19 @@
       "groupSlug": "platform-traefik"
     },
     {
+      "description": "The flux manager follows the default branch of a GitRepository pinned by commit. The custom manager updates its tag and commit together",
+      "matchManagers": [
+        "flux"
+      ],
+      "matchDatasources": [
+        "git-refs"
+      ],
+      "matchFileNames": [
+        "deploy/platform/gateway-api/**"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Major upgrades stay isolated for explicit review",
       "matchUpdateTypes": [
         "major"
@@ -304,6 +325,18 @@
     }
   ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Flux GitRepository pinned by tag and commit",
+      "managerFilePatterns": [
+        "/^deploy/platform/gateway-api/git-repository\\.yaml$/"
+      ],
+      "matchStrings": [
+        "url: https://github\\.com/(?<packageName>[^\\s]+)\\n  ref:\\n    tag: (?<currentValue>\\S+)\\n    commit: (?<currentDigest>[a-f0-9]{40})"
+      ],
+      "depNameTemplate": "gateway-api",
+      "datasourceTemplate": "github-tags"
+    },
     {
       "customType": "regex",
       "description": "GitHub release tools pinned in deploy/tools.toml",

@@ -13,8 +13,9 @@ WORKLOADS = {"kured": "kind: DaemonSet\n", "tenant": "kind: HelmRelease\n"}
 E2E_RECONCILIATION = cao.PLATFORM / "e2e" / "overlay" / "reconciliation.yaml"
 
 
-def everything_but_baseline(path: Path) -> str:
-    return "kind: Namespace\n" if path.name == "cluster-baseline" else "kind: Deployment\n"
+def workloads_except_cluster_config(path: Path) -> str:
+    without_workloads = path.name in ("cluster-baseline", "gateway-api")
+    return "kind: Namespace\n" if without_workloads else "kind: Deployment\n"
 
 
 def render(path: Path) -> str:
@@ -74,7 +75,7 @@ class AdmissionOrderTest(unittest.TestCase):
         self.assertEqual(self.check(flux("local-kured", "kured")), [])
 
     def test_e2e_overlay_orders_every_workload_after_the_policies(self):
-        self.assertEqual(cao.violations(E2E_RECONCILIATION, everything_but_baseline), [])
+        self.assertEqual(cao.violations(E2E_RECONCILIATION, workloads_except_cluster_config), [])
 
     def test_e2e_overlay_with_observability_before_the_policies_fails(self):
         broken = E2E_RECONCILIATION.read_text().replace(
@@ -83,7 +84,7 @@ class AdmissionOrderTest(unittest.TestCase):
         )
         reconciliation = self.platform / "reconciliation.yaml"
         reconciliation.write_text(broken)
-        found = cao.violations(reconciliation, everything_but_baseline, cao.PLATFORM)
+        found = cao.violations(reconciliation, workloads_except_cluster_config, cao.PLATFORM)
         self.assertIn("e2e-observability", "\n".join(found))
         self.assertIn("e2e-kured", "\n".join(found))
 

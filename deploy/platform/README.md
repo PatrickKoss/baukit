@@ -150,6 +150,9 @@ before releases that create ServiceMonitor/PodMonitor objects, and reconcile
 cert-manager before applying Certificate or Issuer resources. Optional means
 the overlay omits a base; shared bases do not contain enable/disable switches.
 
+The `gateway-api` base comes right after the baseline, and `kyverno-policies`,
+`traefik` and `flagger` depend on it.
+
 An overlay that composes `kyverno-policies` orders it right after the
 foundation, `kyverno` and then `kyverno-policies`, and makes every other
 Kustomization that creates workloads depend on it. Otherwise Kyverno never
@@ -182,7 +185,7 @@ The script discovers every first-level directory containing
 `kustomization.yaml`, renders it, validates known Kubernetes resources, and
 renders each Flux HelmRelease from its pinned chart, then runs the Flux
 convention policies in `lint/ci-policies/` and prints a pass/fail table per
-policy. Charts and downloaded core
+policy. Charts, the Gateway API CRDs and downloaded core
 Kubernetes schemas are cached in `deploy/platform/.helm-cache/`; a warm cache
 makes validation offline friendly. `make ci` runs the same validation.
 

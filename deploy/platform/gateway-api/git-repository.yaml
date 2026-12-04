@@ -1,0 +1,15 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: gateway-api
+  namespace: flux-system
+spec:
+  interval: 24h
+  timeout: 5m
+  url: https://github.com/kubernetes-sigs/gateway-api
+  ref:
+    tag: v1.7.0
+    commit: e26d183dbbc1bb782b78addbd26faba03955c152
+  ignore: |
+    /*
+    !/config

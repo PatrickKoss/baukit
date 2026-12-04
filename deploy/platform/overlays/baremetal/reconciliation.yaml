@@ -19,6 +19,25 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: baremetal-gateway-api
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  dependsOn:
+    - name: baremetal-baseline
+  interval: 10m
+  retryInterval: 30s
+  timeout: 5m
+  path: ./deploy/platform/gateway-api
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: baukit
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: baremetal-kyverno
   namespace: flux-system
 spec:
@@ -43,6 +62,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
+    - name: baremetal-gateway-api
     - name: baremetal-kyverno
   interval: 10m
   retryInterval: 30s
@@ -166,6 +186,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
+    - name: baremetal-gateway-api
     - name: baremetal-cert-manager
     - name: baremetal-observability
   interval: 10m
@@ -186,6 +207,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
+    - name: baremetal-gateway-api
     - name: baremetal-traefik
     - name: baremetal-observability
   interval: 10m
