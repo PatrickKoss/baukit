@@ -53,6 +53,11 @@ class GatewayApiTest(unittest.TestCase):
             with self.subTest(listener=listener["name"]):
                 self.assertRegex(listener.get("hostname", ""), r"^\*\.")
 
+    def test_the_edge_retries_after_every_other_middleware(self) -> None:
+        values = load(PLATFORM / "traefik/helm-release.yaml")["spec"]["values"]
+        middlewares = values["ports"]["websecure"]["http"]["middlewares"]
+        self.assertEqual(middlewares[-1], "traefik-default-retry@kubernetescrd")
+
 
 if __name__ == "__main__":
     unittest.main()

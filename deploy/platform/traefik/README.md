@@ -192,9 +192,12 @@ had just closed and answer 502, even for a `POST` it must not retry. Chart `43.0
 its `serversTransport` value only to the v3.8 read and write timeouts, so these
 two go in through `additionalArguments`.
 
-Retries belong to the app, not the entrypoint. The `baukit-app` chart and the
-generated IngressRoute attach a `retry` Middleware (2 attempts, 100ms initial
-interval) to the API route only. Traefik `v3.8.0` retries only when it cannot
-reach a pod, stops once a pod answers whatever the status, and never retries
-`POST`, `PATCH` or `LOCK`. There is no circuit-breaker Middleware: with one or
+The `websecure` entrypoint retries every route through `default-retry` (2
+attempts, 100 ms initial interval). It is the last entrypoint middleware, so a
+retry costs no second token of the rate limit. Traefik `v3.8.0` retries only
+when it cannot reach a pod, stops once a pod answers whatever the status, and
+never retries `POST`, `PATCH` or `LOCK`. The `baukit-app` chart and the
+generated IngressRoute still attach a `retry` Middleware to the API route. Both
+apply, so a dead backend can see 4 attempts there.
+There is no circuit-breaker Middleware: with one or
 two API pods it would turn a partial failure into a full outage.

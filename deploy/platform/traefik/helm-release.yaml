@@ -109,6 +109,7 @@ spec:
             - traefik-default-rate-limit@kubernetescrd
             - traefik-default-connection-limit@kubernetescrd
             - traefik-default-security-headers@kubernetescrd
+            - traefik-default-retry@kubernetescrd
       metrics:
         port: 9100
         expose:
@@ -202,6 +203,14 @@ spec:
             contentTypeNosniff: true
             frameDeny: true
             referrerPolicy: strict-origin-when-cross-origin
+      - apiVersion: traefik.io/v1alpha1
+        kind: Middleware
+        metadata:
+          name: default-retry
+        spec:
+          retry:
+            attempts: 2
+            initialInterval: 100ms
   # The chart has no values key for unhealthyPodEvictionPolicy.
   postRenderers:
     - kustomize:

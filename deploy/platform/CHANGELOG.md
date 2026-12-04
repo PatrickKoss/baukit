@@ -7,6 +7,7 @@
 - Traefik chart 43.0.1 with the Gateway API provider on. The chart creates GatewayClass `traefik` and no Gateway, and only routes in namespace `traefik` may name a `TraefikService` backend.
 - Security: Traefik runs with `GODEBUG=fips140=on`, because it applies no TLSOption to Gateway listeners. The edge refuses a client that offers only ChaCha20-Poly1305 or only X25519. Traefik's own connections to TLS backends follow the same rules.
 - Gateway `platform` in namespace `traefik`, with one HTTPS listener for namespaces labelled `baukit.dev/ingress-backend: "true"`. `components/tenant` sets that label on tenant namespaces. Bare-metal and Hetzner consumers patch its hostname and create the Secret `platform-wildcard-tls`. Nothing routes through it yet. `HTTPRoute` traffic shares the per-client rate and connection limits across the whole listener.
+- The `websecure` entrypoint retries every route (`default-retry`, 2 attempts, 100 ms). A route that keeps its own retry Middleware can reach a dead backend 4 times.
 
 ## [0.38.0] - 2026-12-04
 
