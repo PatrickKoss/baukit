@@ -1,0 +1,17 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: admission-middleware
+  namespace: e2e-tenant
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: https
+  hostnames: ["admission-http.example.test"]
+  rules:
+    - filters:
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: admission-limit}
+      backendRefs:
+        - {name: echo, port: 80}

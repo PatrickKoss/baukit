@@ -31,8 +31,12 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [ingresses]
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: [v1, v1beta1]
+        operations: [CREATE, UPDATE]
+        resources: [httproutes]
   validations:
     - expression: object.metadata.?namespace.orValue("") != "default"
       message: >-
-        Workloads and Ingresses must not live in the default namespace. Create a namespace for the
+        Workloads, Ingresses and HTTPRoutes must not live in the default namespace. Create a namespace for the
         component and set metadata.namespace.

@@ -1,0 +1,14 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: admission-named-route
+  namespace: e2e-tenant
+spec:
+  parentRefs:
+    - name: platform
+      namespace: traefik
+      sectionName: https
+  hostnames: ["admission-http.example.test"]
+  rules:
+    - backendRefs:
+        - {name: echo, port: 80}

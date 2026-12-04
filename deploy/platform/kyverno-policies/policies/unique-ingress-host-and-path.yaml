@@ -7,6 +7,10 @@ metadata:
   annotations:
     policies.kyverno.io/title: Unique Ingress host and path
     policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      No two Ingresses serve the same host and path, and no Ingress takes a host that an HTTPRoute in
+      another namespace serves. Within one namespace both may serve a host, so a product can move from
+      Ingress to HTTPRoute.
 spec:
   validationActions:
     - Deny
@@ -38,8 +42,26 @@ spec:
           .flatten()).flatten()
     - name: clashes
       expression: variables.routes.filter(route, route in variables.taken)
+    - name: httpRouteHosts
+      expression: >-
+        dyn(resource.List("gateway.networking.k8s.io/v1", "httproutes", "").items)
+          .filter(i, i.metadata.namespace != variables.namespace)
+          .map(i, i.spec.?hostnames.orValue([]))
+          .flatten()
+          .map(h, h.trim().lowerAscii())
+          .map(h, h.endsWith(".") ? h.substring(0, size(h) - 1) : h)
+    - name: httpRouteClashes
+      expression: >-
+        object.spec.?rules.orValue([])
+          .map(r, r.?host.orValue("").trim().lowerAscii())
+          .map(h, h.endsWith(".") ? h.substring(0, size(h) - 1) : h)
+          .filter(h, h in variables.httpRouteHosts)
   validations:
     - expression: size(variables.clashes) == 0
       messageExpression: >-
         "Host and path " + variables.clashes.join(", ") +
         " already belong to another Ingress. Pick a different host or path, or delete the old Ingress."
+    - expression: size(variables.httpRouteClashes) == 0
+      messageExpression: >-
+        "Hosts " + variables.httpRouteClashes.join(", ") +
+        " already belong to an HTTPRoute in another namespace. Pick a different host."

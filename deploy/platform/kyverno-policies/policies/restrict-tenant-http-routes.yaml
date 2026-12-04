@@ -1,0 +1,133 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-tenant-http-routes
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    policies.kyverno.io/title: Keep tenant HTTPRoutes on the platform Gateway and in their namespace
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      A tenant HTTPRoute attaches only to a named listener of the Gateway traefik/platform. It lists
+      its hostnames without wildcards, and none may belong to an HTTPRoute, IngressRoute,
+      IngressRouteTCP or Ingress in another namespace, compared without case, surrounding whitespace
+      or a trailing dot. Backends and request mirrors, also those in backend filters, are Services in
+      the same namespace. That refuses a TraefikService such as `api@internal`, which serves the
+      routing config of every namespace. An ExtensionRef names only a Traefik Middleware.
+      `timeouts.backendRequest` is refused, because Traefik then drops the platform's dial and idle
+      timeouts for that backend. `timeouts.request` must be above zero and at most 60s. It replaces the
+      entrypoint's 60s read and write deadlines for the route, and zero removes them, so a slow client
+      could hold its connection open for longer.
+spec:
+  validationActions:
+    - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: [v1, v1beta1]
+        operations: [CREATE, UPDATE]
+        resources: [httproutes]
+    namespaceSelector:
+      matchLabels:
+        baukit.dev/tenant: "true"
+  variables:
+    - name: namespace
+      expression: object.metadata.?namespace.orValue("")
+    - name: rules
+      expression: object.spec.?rules.orValue([])
+    - name: foreignParents
+      expression: >-
+        object.spec.?parentRefs.orValue([]).filter(p, !(
+          p.?group.orValue("gateway.networking.k8s.io") == "gateway.networking.k8s.io" &&
+          p.?kind.orValue("Gateway") == "Gateway" &&
+          p.?namespace.orValue(variables.namespace) == "traefik" &&
+          p.name == "platform" &&
+          p.?sectionName.orValue("") != ""))
+    - name: hosts
+      expression: >-
+        object.spec.?hostnames.orValue([])
+          .map(h, h.trim().lowerAscii())
+          .map(h, h.endsWith(".") ? h.substring(0, size(h) - 1) : h)
+    - name: hostCall
+      expression: "'(?i)\\\\bHost(SNI|Header)?\\\\s*\\\\([^)]*\\\\)'"
+    - name: hostArg
+      expression: "'`[^`]*`|\"[^\"]*\"'"
+    - name: traefikHosts
+      expression: >-
+        (dyn(resource.List("traefik.io/v1alpha1", "ingressroutes", "").items) +
+         dyn(resource.List("traefik.io/v1alpha1", "ingressroutetcps", "").items))
+          .filter(i, i.metadata.namespace != variables.namespace)
+          .map(i, i.spec.?routes.orValue([])
+            .map(r, r.?match.orValue("").findAll(variables.hostCall)).flatten()
+            .map(c, c.findAll(variables.hostArg)).flatten())
+          .flatten()
+          .map(h, h.substring(1, size(h) - 1))
+    - name: ingressHosts
+      expression: >-
+        dyn(resource.List("networking.k8s.io/v1", "ingresses", "").items)
+          .filter(i, i.metadata.namespace != variables.namespace)
+          .map(i, i.spec.?rules.orValue([]).map(r, r.?host.orValue("")))
+          .flatten()
+    - name: httpRouteHosts
+      expression: >-
+        dyn(resource.List("gateway.networking.k8s.io/v1", "httproutes", "").items)
+          .filter(i, i.metadata.namespace != variables.namespace)
+          .map(i, i.spec.?hostnames.orValue([]))
+          .flatten()
+    - name: foreignHosts
+      expression: >-
+        (variables.traefikHosts + variables.ingressHosts + variables.httpRouteHosts)
+          .map(h, h.trim().lowerAscii())
+          .map(h, h.endsWith(".") ? h.substring(0, size(h) - 1) : h)
+    - name: clashes
+      expression: variables.hosts.filter(h, h in variables.foreignHosts)
+    - name: backendRefs
+      expression: variables.rules.map(r, r.?backendRefs.orValue([])).flatten()
+    - name: filters
+      expression: >-
+        variables.rules.map(r, r.?filters.orValue([])).flatten() +
+        variables.backendRefs.map(b, b.?filters.orValue([])).flatten()
+    - name: foreignBackends
+      expression: >-
+        (variables.backendRefs +
+         variables.filters.map(f, [?f.?requestMirror.backendRef]).flatten())
+          .filter(b, !(
+            b.?group.orValue("") == "" &&
+            b.?kind.orValue("Service") == "Service" &&
+            b.?namespace.orValue(variables.namespace) == variables.namespace))
+    - name: foreignExtensions
+      expression: >-
+        variables.filters.map(f, [?f.?extensionRef]).flatten()
+          .filter(e, !(e.group == "traefik.io" && e.kind == "Middleware"))
+  validations:
+    - expression: size(variables.foreignParents) == 0
+      messageExpression: >-
+        "Parents " + variables.foreignParents.map(p, p.name).join(", ") +
+        " are not a listener of the platform Gateway. Set name: platform, namespace: traefik and a" +
+        " sectionName."
+    - expression: size(variables.hosts) > 0 && !variables.hosts.exists(h, h.contains("*"))
+      message: Name each host the product serves under spec.hostnames, without wildcards.
+    - expression: size(variables.clashes) == 0
+      messageExpression: >-
+        "Hosts " + variables.clashes.join(", ") +
+        " already belong to another namespace. Pick a different host."
+    - expression: size(variables.foreignBackends) == 0
+      messageExpression: >-
+        "Backends " + variables.foreignBackends.map(b, b.name).join(", ") +
+        " are not Services in namespace " + variables.namespace + "."
+    - expression: "!variables.rules.exists(r, r.?timeouts.backendRequest.hasValue())"
+      message: >-
+        timeouts.backendRequest drops the platform's dial and idle timeouts. Use timeouts.request.
+    - expression: >-
+        variables.rules.all(r, !r.?timeouts.request.hasValue() ||
+          (duration(r.timeouts.request) > duration("0s") &&
+           duration(r.timeouts.request) <= duration("60s")))
+      message: >-
+        timeouts.request replaces the entrypoint's 60s deadlines. Set it above 0s and at most 60s.
+    - expression: size(variables.foreignExtensions) == 0
+      messageExpression: >-
+        "ExtensionRefs " + variables.foreignExtensions.map(e, e.kind + "/" + e.name).join(", ") +
+        " are not a Traefik Middleware."

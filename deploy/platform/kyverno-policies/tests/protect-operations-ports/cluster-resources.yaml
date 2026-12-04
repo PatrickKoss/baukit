@@ -1,0 +1,7 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: crds
+spec:
+  crds:
+    - ../restrict-tenant-http-routes/crds/httproute.yaml

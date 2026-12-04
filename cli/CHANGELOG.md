@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit policy check` evaluates a product that ships an HTTPRoute, and its policies may list Gateway API kinds the render lacks.
+
 ## [0.38.0] - 2026-12-04
 
 - `[gitops] released_by = "external"` in `baukit.toml` marks a product that another repository releases. The template then leaves out `deploy/gitops`, the release and promote workflows, their scripts and tests, and the CI lines that run those tests, so `baukit check template-files` no longer requires them. `baukit generate gitops` fails with the key set, and the strict gate's `deploy-values` step accepts a product without baukit-app overlays. Without the key nothing changes.

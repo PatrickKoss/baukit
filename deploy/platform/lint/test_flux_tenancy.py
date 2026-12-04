@@ -413,7 +413,10 @@ EDIT_VERBS = ["create", "delete", "deletecollection", "patch", "update"]
 VIEW_VERBS = ["get", "list", "watch"]
 TENANT_GRANTS = {
     "flagger": [("flagger.app", ["canaries", "metrictemplates"])],
-    "traefik": [("traefik.io", ["ingressroutes", "middlewares", "traefikservices"])],
+    "traefik": [
+        ("traefik.io", ["ingressroutes", "middlewares", "traefikservices"]),
+        ("gateway.networking.k8s.io", ["httproutes"]),
+    ],
     "observability-stack": [("monitoring.coreos.com", ["servicemonitors"])],
     "cnpg": [
         ("postgresql.cnpg.io", ["clusters", "imagecatalogs", "scheduledbackups"]),
@@ -473,6 +476,26 @@ class TenantAggregatedRolesTest(unittest.TestCase):
         self.assertEqual(
             role["rules"],
             [{"apiGroups": ["traefik.io"], "resources": ["ingressroutetcps"], "verbs": VIEW_VERBS}],
+        )
+
+    def test_kyverno_reads_httproutes_before_any_tenant_base_installs(self) -> None:
+        roles = {
+            doc["metadata"]["name"]: doc
+            for doc in by_kind(rendered(PLATFORM / "kyverno"), "ClusterRole")
+        }
+        role = roles["baukit-kyverno-httproute-view"]
+        for controller in ("admission", "background", "reports"):
+            label = f"rbac.kyverno.io/aggregate-to-{controller}-controller"
+            self.assertEqual(role["metadata"]["labels"][label], "true")
+        self.assertEqual(
+            role["rules"],
+            [
+                {
+                    "apiGroups": ["gateway.networking.k8s.io"],
+                    "resources": ["httproutes"],
+                    "verbs": VIEW_VERBS,
+                }
+            ],
         )
 
     def test_no_other_base_aggregates_into_admin(self) -> None:

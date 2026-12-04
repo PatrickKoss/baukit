@@ -53,19 +53,23 @@ CONTAINER_KEYS = ("containers", "initContainers")
 # cover the offline rules.
 REGISTRY_POLICIES = {"verify-baukit-images"}
 TENANT_COMPONENT = PLATFORM / "components/tenant/kustomization.yaml"
-ROUTE_KINDS = frozenset({"Ingress", "IngressRoute", "IngressRouteTCP"})
+# Flux installs the Gateway API CRDs from their own repository, so no render carries them. These
+# have no schema, and a rendered CRD of the same name replaces them.
+GATEWAY_CRDS = HERE / "gateway-api-crds.yaml"
+ROUTE_KINDS = frozenset({"HTTPRoute", "Ingress", "IngressRoute", "IngressRouteTCP"})
 # Offline, resource.List errors on a kind with no object in the context file, and a list over all
 # namespaces ("") returns only objects without a namespace (KY-0). route_context adds a route
-# without routes for each missing kind, and copies Traefik routes from namespaces that are not
-# tenants with an empty namespace, so restrict-tenant-traefik-routes sees them as foreign. Tenant
-# routes keep their namespace: an emptied copy would clash with its own original.
+# without routes for each missing kind, and copies HTTPRoutes and Traefik routes from namespaces
+# that are not tenants with an empty namespace, so the tenant route policies see them as foreign.
+# Tenant routes keep their namespace: an emptied copy would clash with its own original.
 # kind: (apiVersion, CRD that must be known, or None for a built-in kind)
 LISTED_ROUTE_KINDS = {
     "Ingress": ("networking.k8s.io/v1", None),
     "IngressRoute": ("traefik.io/v1alpha1", "ingressroutes.traefik.io"),
     "IngressRouteTCP": ("traefik.io/v1alpha1", "ingressroutetcps.traefik.io"),
+    "HTTPRoute": ("gateway.networking.k8s.io/v1", "httproutes.gateway.networking.k8s.io"),
 }
-TRAEFIK_ROUTE_KINDS = frozenset({"IngressRoute", "IngressRouteTCP"})
+COPIED_ROUTE_KINDS = ROUTE_KINDS - {"Ingress"}
 # Kinds the reliability policies list next to a workload (KY-3): its HPA, PDB and Services, and
 # the workloads a PDB selects. Every rendered object of these kinds goes into the context with its
 # namespace, plus an empty stand-in for a kind no render has, so a list never errors.
@@ -95,6 +99,7 @@ CLUSTER_SCOPED = {
     "ClusterRole",
     "ClusterRoleBinding",
     "CustomResourceDefinition",
+    "GatewayClass",
     "IngressClass",
     "MutatingWebhookConfiguration",
     "Namespace",
@@ -334,7 +339,7 @@ def collect_inputs(
     for profile, values in app_profiles.items():
         texts[f"app-{profile}"] = render_app(profile, values, run)
     crds, cluster_kinds = crd_documents(
-        [*texts.values(), *(path.read_text() for path in extra_crds)]
+        [*texts.values(), *(path.read_text() for path in [*extra_crds, GATEWAY_CRDS])]
     )
     cluster_kinds |= CLUSTER_SCOPED
     release_ns = release_namespaces(rendered)
@@ -414,7 +419,7 @@ def route_context(
     listed = [
         {**obj, "metadata": {**obj["metadata"], "namespace": ""}}
         for obj in routes
-        if obj.get("kind") in TRAEFIK_ROUTE_KINDS
+        if obj.get("kind") in COPIED_ROUTE_KINDS
         and not is_tenant(namespaces.get(namespace_of(obj)) or {})
     ]
     known = {match.group(1) for crd in crds if (match := CRD_NAME.search(crd))}
@@ -423,7 +428,7 @@ def route_context(
             "apiVersion": api_version,
             "kind": kind,
             "metadata": {"name": "empty-list", "namespace": ""},
-            "spec": {} if crd is None else {"routes": []},
+            "spec": {"routes": []} if api_version.startswith("traefik.io/") else {},
         }
         for kind, (api_version, crd) in LISTED_ROUTE_KINDS.items()
         if kind not in present and (crd is None or crd in known)

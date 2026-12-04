@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: admission-http-route-host
+  namespace: e2e-tenant
+spec:
+  tls:
+    - hosts: [admission-gateway-ingress.example.test]
+  rules:
+    - host: admission-gateway-ingress.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: echo
+                port:
+                  number: 80

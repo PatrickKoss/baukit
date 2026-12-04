@@ -8,6 +8,8 @@ from pathlib import Path
 import kyverno_suites as ks
 
 SUITE = "chart-source-interval"
+ROUTE_SUITE = "disallow-default-namespace"
+PLATFORM_POLICIES = ks.run_ci_policies.HERE.parents[1] / "kyverno-policies"
 FAIL_ROW = re.compile(
     r"^  - isValidatingPolicy: true\n(?:    .*\n)*?    result: fail\n", re.MULTILINE
 )
@@ -66,6 +68,26 @@ class ParseResultsTest(unittest.TestCase):
         self.assertIsNone(ks.parse_results('Checking\n[{"RESULT": \n'))
 
 
+class UnmatchedTest(unittest.TestCase):
+    ROUTE = "gateway.networking.k8s.io/v1/HTTPRoute/default/route"
+
+    def result(self, reason: str) -> dict:
+        return {"POLICY": "a", "RESOURCE": self.ROUTE, "REASON": reason, "RESULT": "Pass"}
+
+    def test_excluded_resource_with_an_expected_verdict_is_a_problem(self) -> None:
+        self.assertEqual(
+            ks.unmatched([self.result("Excluded")], set()),
+            [f"a never matched {self.ROUTE}, which expects a pass or fail"],
+        )
+
+    def test_expected_skip_may_be_excluded(self) -> None:
+        self.assertEqual(ks.unmatched([self.result("Excluded")], {("a", "route")}), [])
+
+    def test_autogen_verdict_next_to_an_excluded_row_counts(self) -> None:
+        rows = [self.result("Excluded"), self.result("Ok")]
+        self.assertEqual(ks.unmatched(rows, set()), [])
+
+
 class KyvernoSuiteTest(unittest.TestCase):
     """Runs the pinned kyverno and helm, as validate.sh and kyverno-policies.sh put them on PATH."""
 
@@ -93,6 +115,19 @@ class KyvernoSuiteTest(unittest.TestCase):
         problems = ks.check_suite(self.suite, ks.run_ci_policies.run_command)
         self.assertEqual(len(problems), 1)
         self.assertIn("no test row expects a fail", problems[0])
+
+    def test_unmatched_kind_fails_although_kyverno_passes_it(self) -> None:
+        root = Path(self.tmp.name) / "platform"
+        shutil.copytree(PLATFORM_POLICIES, root)
+        policy = root / "policies" / f"{ROUTE_SUITE}.yaml"
+        text = policy.read_text()
+        self.assertIn("resources: [httproutes]", text)
+        policy.write_text(text.replace("resources: [httproutes]", "resources: [grpcroutes]"))
+        suite = root / "tests" / ROUTE_SUITE
+        code, _ = ks.run_ci_policies.run_command(["kyverno", "test", str(suite)])
+        self.assertEqual(code, 0)
+        problems = ks.check_suite(suite, ks.run_ci_policies.run_command)
+        self.assertTrue(any("never matched" in problem for problem in problems), problems)
 
     def test_wrong_expectation_fails(self) -> None:
         test_file = self.suite / SUITE / ks.TEST_FILE
