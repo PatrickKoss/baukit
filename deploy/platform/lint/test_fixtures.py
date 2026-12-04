@@ -14,6 +14,7 @@ EXPECTED = {
     "helmrelease": "retires",
     "servicemonitor": "scrapeTimout",
     "cnpg-cluster": "enableSuperUserAccess",
+    "httproute": "sectionNaem",
 }
 
 
