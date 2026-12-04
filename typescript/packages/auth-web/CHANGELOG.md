@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Retry OIDC discovery and the Clerk and WorkOS SDK load after a failed attempt. Sign-in stayed broken until a page reload.
+
 ## 0.38.0
 
 ### Minor Changes

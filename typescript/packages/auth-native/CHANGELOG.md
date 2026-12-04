@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Retry OIDC discovery and the first secure storage read after a failed attempt. Sign-in stayed broken until an app restart.
+
 ## 0.38.0
 
 ### Minor Changes

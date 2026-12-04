@@ -1,5 +1,6 @@
 import { createClient, LoginRequiredError, RefreshError } from '@workos-inc/authkit-js';
 import { OidcError } from './oidc-errors.js';
+import { SharedLoad } from './shared-load.js';
 import type {
   ClearSessionOptions,
   SessionExpiredEvent,
@@ -15,24 +16,21 @@ export interface WorkOsWebConfig {
 /** Adapts AuthKit's browser SDK, including its refresh failure notification. */
 export class WorkOsWebClient {
   private sdk: Awaited<ReturnType<typeof createClient>> | undefined;
-  private loading: Promise<Awaited<ReturnType<typeof createClient>>> | undefined;
+  private readonly loading = new SharedLoad(() => this.createSdk());
   private cleared = false;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
   public constructor(private readonly config: WorkOsWebConfig) {}
 
-  private load(): Promise<Awaited<ReturnType<typeof createClient>>> {
-    this.loading ??= createClient(this.config.clientId, {
+  private async createSdk(): Promise<Awaited<ReturnType<typeof createClient>>> {
+    this.sdk = await createClient(this.config.clientId, {
       redirectUri: this.config.redirectUri,
       ...(this.config.apiHostname === undefined ? {} : { apiHostname: this.config.apiHostname }),
       onRefreshFailure: () => {
         this.expireSession('refresh_rejected');
       },
-    }).then((sdk) => {
-      this.sdk = sdk;
-      return sdk;
     });
-    return this.loading;
+    return this.sdk;
   }
 
   public hasSession(): boolean {
@@ -40,19 +38,19 @@ export class WorkOsWebClient {
   }
 
   public async handleCallback(): Promise<boolean> {
-    await this.load();
+    await this.loading.get();
     return this.hasSession();
   }
 
   public async login(): Promise<void> {
     this.cleared = false;
-    await (await this.load()).signIn();
+    await (await this.loading.get()).signIn();
   }
 
   public async accessToken(
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
-    const sdk = await this.load();
+    const sdk = await this.loading.get();
     if (!this.hasSession()) return undefined;
     try {
       return await sdk.getAccessToken(options);
@@ -85,7 +83,9 @@ export class WorkOsWebClient {
 
   public async logout(): Promise<boolean> {
     this.clearSession();
-    await (await this.load()).signOut({ returnTo: this.config.redirectUri, navigate: false });
+    await (
+      await this.loading.get()
+    ).signOut({ returnTo: this.config.redirectUri, navigate: false });
     return true;
   }
 
