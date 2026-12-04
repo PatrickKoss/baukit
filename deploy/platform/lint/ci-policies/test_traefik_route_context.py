@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 from run_ci_policies import run_command
-from run_cluster_policies import route_context
+from run_cluster_policies import GATEWAY_CRDS, crd_documents, route_context
 
 POLICY = (
     Path(__file__).resolve().parents[2]
@@ -52,7 +52,11 @@ def crd(kind: str, plural: str) -> str:
     )
 
 
-CRDS = [crd("IngressRoute", "ingressroutes"), crd("IngressRouteTCP", "ingressroutetcps")]
+CRDS = [
+    crd("IngressRoute", "ingressroutes"),
+    crd("IngressRouteTCP", "ingressroutetcps"),
+    *crd_documents([GATEWAY_CRDS.read_text()])[0],
+]
 
 
 def route(kind: str, namespace: str, match: str) -> dict:
@@ -66,6 +70,12 @@ def route(kind: str, namespace: str, match: str) -> dict:
 
 APP_ROUTE = route("IngressRoute", "product", f"Host(`{HOST}`)")
 PLATFORM_TCP = route("IngressRouteTCP", "platform", f"HostSNI(`{HOST}`)")
+PLATFORM_HTTP = {
+    "apiVersion": "gateway.networking.k8s.io/v1",
+    "kind": "HTTPRoute",
+    "metadata": {"name": "httproute", "namespace": "platform"},
+    "spec": {"hostnames": [HOST]},
+}
 NAMESPACES = {"product": TENANT, "platform": {}}
 
 
@@ -131,6 +141,14 @@ class TraefikRouteContextTest(unittest.TestCase):
         self.assertEqual(outcome, "fail")
         self.assertIn(f"Hosts {HOST} already belong to another namespace", message)
 
+    def test_platform_httproute_is_listed_as_foreign(self) -> None:
+        namespaces = [
+            obj["metadata"]["namespace"]
+            for obj in context(PLATFORM_HTTP)
+            if obj["kind"] == "HTTPRoute"
+        ]
+        self.assertEqual(namespaces, ["platform", ""])
+
     def test_tenant_routes_keep_their_namespace(self) -> None:
         listed = [
             obj
@@ -145,7 +163,7 @@ class TraefikRouteContextTest(unittest.TestCase):
             for obj in context(APP_ROUTE, PLATFORM_TCP)
             if obj["metadata"]["name"] == "empty-list"
         ]
-        self.assertEqual(stand_ins, ["Ingress"])
+        self.assertEqual(stand_ins, ["Ingress", "HTTPRoute"])
 
     def test_no_traefik_stand_in_without_the_crd(self) -> None:
         kinds = [obj["kind"] for obj in route_context([], [], NAMESPACES)]
