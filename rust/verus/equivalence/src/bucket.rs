@@ -58,8 +58,8 @@ mod proofs {
     }
 
     fn admit_matches_at_rate(rate: u64) {
-        let (tokens, last, capacity, cost) =
-            (small_or_max(), kani::any(), small_or_max(), small_or_max());
+        let last: u64 = kani::any();
+        let (tokens, capacity, cost) = (small_or_max(), small_or_max(), small_or_max());
         let now = last.saturating_add(small_or_max());
         assert!(admit_matches(tokens, last, now, rate, capacity, cost));
         let (allowed, ..) = production::admit(tokens, last, now, rate, capacity, cost);
