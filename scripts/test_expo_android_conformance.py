@@ -249,12 +249,13 @@ adb() {
   shift 2
   case "$*" in
     *"run-as dev.baukit.conformance "*) ${RUN_AS:-run_as} "${@:4}" ;;
-    "shell monkey"*) launch_app > "$device/$RESULT_FILE.new"
-      [[ ! -s "$device/$RESULT_FILE.new" ]] || mv "$device/$RESULT_FILE.new" "$device/$RESULT_FILE" ;;
+    "shell monkey"*) launch_app ;;
   esac
 }
 run_as() { (cd "$device" && "$@"); }
-launch_app() { printf '%s' "$APP_RESULT"; }
+launch_app() {
+  [[ -z "$APP_RESULT" ]] || printf '%s' "$APP_RESULT" > "$device/$RESULT_FILE"
+}
 expo_android_launch
 expo_android_await_markers FAIL PASS GRANTED
 """
