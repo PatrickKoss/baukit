@@ -20,9 +20,10 @@ shared = [
 
 # gate.py skips a step that passed on the same inputs. These steps read data that changes
 # without a commit: advisory databases (cargo-deny, osv, trivy in platform-images), the
-# git history (secret-scan) and the last release tag (migrations), so they always run.
+# git history (secret-scan, ts-duplicates) and the last release tag (migrations), so they
+# always run.
 [quality.cache]
-never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations"]
+never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates"]
 
 # Counted machine-wide resources from gate_locks.py, leased per step under
 # BAUKIT_HEAVY_SLOT_DIR. The template defaults already put rust-tests on docker-heavy.

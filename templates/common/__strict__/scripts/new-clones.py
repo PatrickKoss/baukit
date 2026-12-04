@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Fail on code clones the branch added: new-clones.py BASE JSCPD [JSCPD_OPTION...]
+
+jscpd reports a clone as new when its text is not in the base, so editing an old clone makes it new.
+This check also requires that the branch added at least half of the lines of one copy.
+"""
+
+import json
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+from process_runner import run_process
+
+ADDED_SHARE = 0.5
+HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+
+
+def git(*arguments):
+    command = ["git", "-c", "core.quotepath=off", *arguments]
+    return run_process(command, check=True, capture_output=True, text=True).stdout
+
+
+def added_lines(base, root):
+    added = {}
+    path = None
+    diff = git(
+        "-C",
+        str(root),
+        "diff",
+        "-M",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base,
+    )
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = root / line.removeprefix("+++ b/").rstrip("\t")
+        elif match := HUNK.match(line):
+            start, count = int(match[1]), int(match[2] or 1)
+            added.setdefault(path, set()).update(range(start, start + count))
+    for name in git("-C", str(root), "ls-files", "--others", "--exclude-standard").splitlines():
+        path = root / name
+        added[path] = set(range(1, len(path.read_bytes().splitlines()) + 1))
+    return added
+
+
+def scan(base, jscpd, options):
+    with tempfile.TemporaryDirectory() as output:
+        command = [
+            jscpd,
+            ".",
+            "--no-tips",
+            "--absolute",
+            "--fail-on-empty",
+            "--reporters",
+            "json",
+            "--output",
+            output,
+        ]
+        command += ["--baseline-from-ref", base, *options]
+        result = run_process(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            sys.exit(f"new-clones: jscpd failed\n{result.stdout}{result.stderr}")
+        return json.loads((Path(output) / "jscpd-report.json").read_text())["duplicates"]
+
+
+def text(clone):
+    return "".join(clone["fragment"].split())
+
+
+def is_added(side, added):
+    lines = range(side["start"], side["end"] + 1)
+    changed = added.get(Path(side["name"]).resolve(), set())
+    return sum(line in changed for line in lines) >= ADDED_SHARE * len(lines)
+
+
+def new_clones(clones, added):
+    # With a third copy of an old clone, jscpd may mark either pair as the new one.
+    new_texts = {text(clone) for clone in clones if clone["isNew"]}
+    for clone in clones:
+        sides = clone["firstFile"], clone["secondFile"]
+        if text(clone) in new_texts and any(is_added(side, added) for side in sides):
+            yield sides
+
+
+def main():
+    base, jscpd, *options = sys.argv[1:]
+    root = Path(git("rev-parse", "--show-toplevel").strip()).resolve()
+    found = list(new_clones(scan(base, jscpd, options), added_lines(base, root)))
+    for sides in found:
+        places = (
+            f"{Path(side['name']).resolve().relative_to(root)}:{side['start']}-{side['end']}"
+            for side in sides
+        )
+        print("new clone: " + " and ".join(places))
+    if found:
+        sys.exit(
+            f"new-clones: the branch adds {len(found)} clones. Move the shared code into one place."
+        )
+
+
+if __name__ == "__main__":
+    main()

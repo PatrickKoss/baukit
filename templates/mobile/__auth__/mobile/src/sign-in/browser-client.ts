@@ -1,4 +1,4 @@
-import type { OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
+{% if context.pwa and not context.web %}import type { OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
 
 import type { SignInClient } from './port';
@@ -99,3 +99,4 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     },
   };
 }
+{% endif %}

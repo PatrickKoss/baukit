@@ -1,0 +1,5 @@
+{% if context.web or context.mobile %}{
+  "format": ["typescript", "tsx", "javascript", "jsx"],
+  "ignore": ["**/*.test.*", "**/*.d.ts", "**/e2e/**"]
+}
+{% endif %}

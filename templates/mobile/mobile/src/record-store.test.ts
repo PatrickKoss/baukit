@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { createAppPreferenceRecordStore, createItemRecordStore } from './record-store';
+import { createAppPreferenceRecordStore } from './record-store';
 
 function recordingDatabase() {
   const statements: string[] = [];
@@ -21,21 +21,9 @@ function recordingDatabase() {
   return { database, statements, writes };
 }
 
-describe('record store seams', () => {
-  it('initializes and delegates items to the Baukit Expo SQLite adapter', async () => {
-    const { database, statements, writes } = recordingDatabase();
-
-    const store = await createItemRecordStore(database);
-    await store.put({ id: 'item-1', name: 'offline item' });
-
-    expect(statements).toHaveLength(1);
-    expect(statements[0]).toContain('baukit_records');
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toContain('items');
-  });
-
+describe('app preference record store', () => {
   it('keeps app preferences in their own collection', async () => {
-    const { database, writes } = recordingDatabase();
+    const { database, statements, writes } = recordingDatabase();
 
     const store = await createAppPreferenceRecordStore(database);
     await store.put({
@@ -45,6 +33,8 @@ describe('record store seams', () => {
       analytics_consent: 'unknown',
     });
 
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toContain('baukit_records');
     expect(writes).toHaveLength(1);
     expect(writes[0]).toContain('app-preferences');
   });

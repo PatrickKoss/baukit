@@ -12,7 +12,6 @@ import * as SQLite from 'expo-sqlite';
 import { ignoreFailure } from '@baukit/async';
 import {
   type OpenScopedPersistenceContext,
-  type ScopedPersistenceLifecycleState,
   SecureStoreScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
 import { type SessionPersistence, useSessionPersistence } from '@baukit/data-contracts/react';
@@ -62,8 +61,6 @@ const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Ite
     analytics.reset();
   },
 });
-
-export type LocalDataState = ScopedPersistenceLifecycleState<ExpoSqliteStore<Item>>;
 
 export type AuthenticatedLocalData = SessionPersistence<ExpoSqliteStore<Item>>;
 

@@ -13,7 +13,7 @@
 {% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
 {% endif %}| web | web-install, web-build, web-lint, web-unit, web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
 | mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, mobile-service-worker, {% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
-{% if context.web or context.mobile %}| lint-audit | ts-format, lint-audit |
+{% if context.web or context.mobile %}| lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 {% endif %}| stack | full-stack-e2e, only when `quality.full_stack_e2e = true` |
 
 A product only gets the lanes and steps its capabilities need. Lanes run at the same time. Steps inside a lane run in order and stop at the first failure. Two steps also wait on a step in another lane: `web-build` and `mobile-typecheck` wait for `openapi`, because the OpenAPI step regenerates the client those builds import. `mcp-drift` waits for `openapi` too.
@@ -71,6 +71,10 @@ step_dashboard_coverage() {
 A product step that runs Node code from `web/` or `mobile/`, such as `node --test` inside an overridden `step_scripts_tests`, starts with `require_node_modules web web-install` (or `mobile mobile-install`). `--step` runs one step without its dependencies, and fast-lane steps cannot wait for the install steps, so on a fresh checkout the step otherwise fails with only `Cannot find module`. The helper exits 1 and names the install step to run first.
 
 {% if context.web or context.mobile %}The `ts-format` step runs `baukit-format` from `@baukit/eslint-config`. It fails when a tracked file of an app, or a TypeScript or JavaScript file elsewhere, differs from the prettier format of `@baukit/eslint-config/prettier`. It skips files with `@generated` in the first lines, `pnpm-lock.yaml` and `privacy-manifest.json`. `corepack pnpm --dir {{ "web" if context.web else "mobile" }} exec baukit-format --write` formats the rest.
+
+The `ts-unused` step runs `knip --production` in each app. It fails on a file, export or type that only tests use, and on an import cycle. When a tool loads a file that no other file imports, add the file to `entry` in the app's `knip.json`.
+
+The `ts-duplicates` step runs jscpd through `scripts/new-clones.py`. It fails when the branch adds a copy of existing code. Clones that the merge base already has pass, also when you edit them.{% if context.web and context.mobile %} It does not compare `web/` with `mobile/`, because the two apps share no package.{% endif %} List generated files under `ignore` in `.jscpd.json`.
 
 The `lint-audit` step runs `baukit-lint-audit` from `@baukit/eslint-config`. It fails when a tracked TypeScript or JavaScript file has no lint config, a rule weaker than the shared one, or a missing compiler flag. Only files with `@generated` in the first lines may be ignored. It loads the ESLint config of every package, so a product with another package, such as a browser extension, names the steps that install it: `lint_audit_after=extension-install`.
 
@@ -233,7 +237,7 @@ On a clean tree the gate skips a step that already passed on the same inputs. A 
 
 `--plan` marks a cached step with the commit and age of its pass, and the run prints `cached (passed at <sha>, <age>)`. A cached step counts as passed and takes no cores, locks or disk floor. A step that really runs still runs the steps it lists as `after`, because a cached step installs and builds nothing. Each pass is stored as one JSON file in `${XDG_CACHE_HOME:-$HOME/.cache}/baukit/gate-results/<repo id>/`, keyed by the origin URL or the git common directory, so all worktrees of one repository share it. The gate stores passes only, and only when the tree is still clean and on the same commit after the step. With uncommitted or untracked files it neither reads nor writes the cache and says why.
 
-A cached pass means the step passed on identical inputs, not that it ran now. Tools on the host can change without a commit, so `[quality.cache] max_age_days`, 7 by default, expires passes. `[quality.cache] never` lists steps that read data outside the tree: new products list `secret-scan` (git history), `osv` and `cargo-deny` (advisory databases) and `migrations` (the base revision). The cache is off when `CI` is set, with `sh scripts/quality-gate.sh --no-cache`, with `BAUKIT_GATE_CACHE=off`, and when `dependencies.baukit` is a path source, because the gate cannot see that checkout.
+A cached pass means the step passed on identical inputs, not that it ran now. Tools on the host can change without a commit, so `[quality.cache] max_age_days`, 7 by default, expires passes. `[quality.cache] never` lists steps that read data outside the tree: new products list `secret-scan` (git history), `osv` and `cargo-deny` (advisory databases) and `migrations` and `ts-duplicates` (the base revision). The cache is off when `CI` is set, with `sh scripts/quality-gate.sh --no-cache`, with `BAUKIT_GATE_CACHE=off`, and when `dependencies.baukit` is a path source, because the gate cannot see that checkout.
 
 ## Related settings
 

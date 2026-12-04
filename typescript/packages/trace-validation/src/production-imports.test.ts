@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { isRecord } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
-import { type PackageSources, productionImports } from './production-imports.js';
+import { type PackageSources, productionImports } from './test-support/production-imports.js';
 
 const packagesDir = fileURLToPath(new URL('../../', import.meta.url));
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;

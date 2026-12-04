@@ -218,6 +218,9 @@ pub(crate) fn render_product(
     if components.web() {
         renderer.component(&WEB_TEMPLATE)?;
     }
+    if !components.web() && !components.mobile() {
+        renderer.rendered.remove(Path::new("scripts/new-clones.py"));
+    }
     if context.components.mcp() {
         renderer.directory(&MCP_REMOTE_TEMPLATE)?;
     }
