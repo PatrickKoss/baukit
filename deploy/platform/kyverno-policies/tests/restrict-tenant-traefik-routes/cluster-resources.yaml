@@ -7,6 +7,7 @@ spec:
     - crds/ingressroute.yaml
     - crds/middleware.yaml
     - crds/ingressroutetcp.yaml
+    - crds/traefikservice.yaml
   resources:
     - apiVersion: v1
       kind: Namespace
