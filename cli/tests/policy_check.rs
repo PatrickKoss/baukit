@@ -378,7 +378,7 @@ fn policy_check_resources_list_dump_passes() -> Result<()> {
     Ok(())
 }
 
-fn http_route(backend: serde_json::Value) -> serde_json::Value {
+fn http_route(backend: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "apiVersion": "gateway.networking.k8s.io/v1",
         "kind": "HTTPRoute",
@@ -396,17 +396,17 @@ fn policy_check_evaluates_an_http_route() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let product = platform_product(parent.path())?;
     let dump = parent.path().join("live.yaml");
-    let check = |backend| -> Result<(Option<i32>, String)> {
+    let check = |backend: &serde_json::Value| -> Result<(Option<i32>, String)> {
         let mut objects = live_objects(&product)?;
         objects.push(http_route(backend));
         let list = serde_json::json!({"apiVersion": "v1", "kind": "List", "items": objects});
         fs::write(&dump, serde_yaml_ng::to_string(&list)?)?;
         check_dump(&dump)
     };
-    let (code, output) = check(serde_json::json!({"name": "web", "port": 80}))?;
+    let (code, output) = check(&serde_json::json!({"name": "web", "port": 80}))?;
     assert_eq!(code, Some(0), "{output}");
     let (code, output) = check(
-        serde_json::json!({"group": "traefik.io", "kind": "TraefikService", "name": "api@internal"}),
+        &serde_json::json!({"group": "traefik.io", "kind": "TraefikService", "name": "api@internal"}),
     )?;
     assert_eq!(code, Some(1), "{output}");
     assert!(

@@ -53,15 +53,15 @@ CONTAINER_KEYS = ("containers", "initContainers")
 # cover the offline rules.
 REGISTRY_POLICIES = {"verify-baukit-images"}
 TENANT_COMPONENT = PLATFORM / "components/tenant/kustomization.yaml"
-# Flux installs the Gateway API CRDs from their own repository, so no render carries them. These have
-# no schema, and a rendered CRD of the same name replaces them.
+# Flux installs the Gateway API CRDs from their own repository, so no render carries them. These
+# have no schema, and a rendered CRD of the same name replaces them.
 GATEWAY_CRDS = HERE / "gateway-api-crds.yaml"
 ROUTE_KINDS = frozenset({"HTTPRoute", "Ingress", "IngressRoute", "IngressRouteTCP"})
 # Offline, resource.List errors on a kind with no object in the context file, and a list over all
 # namespaces ("") returns only objects without a namespace (KY-0). route_context adds a route
-# without routes for each missing kind, and copies HTTPRoutes and Traefik routes from namespaces that are not
-# tenants with an empty namespace, so the tenant route policies see them as foreign. Tenant
-# routes keep their namespace: an emptied copy would clash with its own original.
+# without routes for each missing kind, and copies HTTPRoutes and Traefik routes from namespaces
+# that are not tenants with an empty namespace, so the tenant route policies see them as foreign.
+# Tenant routes keep their namespace: an emptied copy would clash with its own original.
 # kind: (apiVersion, CRD that must be known, or None for a built-in kind)
 LISTED_ROUTE_KINDS = {
     "Ingress": ("networking.k8s.io/v1", None),
