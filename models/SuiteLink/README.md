@@ -79,9 +79,10 @@ logs `Authorize`, `complete` logs `CompletePrepare` and `Persist`, and the autho
 it handles the exchange. Without the feature every method does nothing.
 
 Each app ticks a Lamport clock inside the transaction, under the row lock, and writes the line at
-`seq = clock` after the commit. The clock travels in `tracestate` (`baukit=lc:N`) on suite requests and
-answers. An exchange also carries `baukitlink=<state hash>-<completer>`, so the authorizer's line names the
-request and completer it serves. A client that copies `tracestate` from each answer into its next request
+`seq = clock` after the commit. The clock travels as `baukit=lc:N`, in `tracestate` on a suite request
+and in `baukit-trace-clock` on the answer, because `baukit_http::layers` replaces an answer's `tracestate`
+with the span's own. An exchange also carries `baukitlink=<state hash>-<completer>`, so the authorizer's line names the
+request and completer it serves. A client that copies the answer's clock into its next request's `tracestate`
 orders the lines of both apps.
 
 Every line carries `args.request`, and `SuiteLinkTrace.project` names that key, so `trace-check.sh` checks

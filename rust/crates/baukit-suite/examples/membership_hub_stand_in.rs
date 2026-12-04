@@ -4,11 +4,12 @@
 //! two organizations, and calls the product's membership route with the caller's token. In the first
 //! organization it removes the member and delivers the event while the product's hub read is in
 //! flight. In the second it changes a cached member to Billing. The read answers and the deliveries
-//! carry the hub's trace clock in `tracestate`. It writes the hub's trace before it compares the
+//! carry the hub's trace clock in `tracestate`. Before each delivery the hub logs the SuiteInbox `Send`
+//! into the product database. It writes the hub's trace before it compares the
 //! answers, so a reverted bug also leaves a trace.
 //!
-//! Settings: `HUB_LISTEN`, `HUB_API_URL`, `HUB_RECEIVER_SECRET`, `HUB_SOURCE_APP`, `HUB_USER_TOKEN`
-//! and `BAUKIT_TRACE_DIR`.
+//! Settings: `HUB_LISTEN`, `HUB_API_URL`, `HUB_RECEIVER_SECRET`, `HUB_SOURCE_APP`, `HUB_USER_TOKEN`,
+//! `HUB_DATABASE_URL` and `BAUKIT_TRACE_DIR`.
 
 use std::{
     collections::HashMap,
@@ -16,7 +17,7 @@ use std::{
     io::Write as _,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -29,9 +30,13 @@ use axum::{
     routing::get,
 };
 use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient};
-use baukit_suite::platform::{MembershipHubTrace, hub_stand_in::SignedDelivery};
+use baukit_suite::platform::{
+    MembershipHubTrace,
+    hub_stand_in::{InboxSendTrace, SignedDelivery},
+};
 use baukit_trace::tracestate_with_clock;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use tokio::sync::Notify;
 use url::Url;
 use uuid::Uuid;
@@ -105,6 +110,24 @@ async fn organizations(State(hub): State<Arc<Hub>>, Path(subject): Path<String>)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+/// The SuiteInbox `Send` lines. An organization event has no revision of its own, so each one takes
+/// its place in the delivery order.
+struct Sends {
+    pool: PgPool,
+    trace: InboxSendTrace,
+    revision: AtomicU32,
+}
+
+impl Sends {
+    async fn log(&self, event_id: &str) -> Result<(), HubError> {
+        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        self.trace
+            .send(&self.pool, event_id, event_id, revision, false)
+            .await?;
+        Ok(())
+    }
+}
+
 /// The product under test, as the hub and the member reach it.
 #[derive(Clone)]
 struct Product {
@@ -113,6 +136,7 @@ struct Product {
     secret: String,
     source: String,
     token: HeaderValue,
+    sends: Arc<Sends>,
 }
 
 impl Product {
@@ -162,6 +186,7 @@ impl Product {
             tracestate: tracestate.as_deref(),
         }
         .headers(self.secret.as_bytes())?;
+        self.sends.log(&event_id).await?;
         let request = EgressRequest::post(self.api.join("/platform/inbound")?)
             .with_headers(headers)
             .with_body(body);
@@ -252,6 +277,11 @@ async fn main() -> Result<(), HubError> {
         secret: setting("HUB_RECEIVER_SECRET")?,
         source: setting("HUB_SOURCE_APP")?,
         token,
+        sends: Arc::new(Sends {
+            pool: PgPool::connect(&setting("HUB_DATABASE_URL")?).await?,
+            trace: InboxSendTrace::from_env("suite-hub")?,
+            revision: AtomicU32::new(0),
+        }),
     };
     let listener = tokio::net::TcpListener::bind(setting("HUB_LISTEN")?).await?;
     let app = Router::new()

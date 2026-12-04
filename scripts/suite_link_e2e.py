@@ -6,7 +6,7 @@ authorize STATE           starts a link at alpha, approves it at beta, follows t
 complete STATE            completes that link twice at once and expects one link
 
 authorize and complete read ALPHA_URL, BETA_URL, ALPHA_TOKEN and BETA_TOKEN. The client copies the
-Lamport clock of each answer's tracestate into its next request.
+Lamport clock of each answer's baukit-trace-clock header into the tracestate of its next request.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ VECTORS = REPO / "fixtures/suite-events/v1"
 PLATFORM_MIGRATION = "004_platform.sql"
 REQUEST_TIMEOUT_SECONDS = 30
 COMPLETERS = 2
+CLOCK_HEADER = "baukit-trace-clock"
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -83,7 +84,10 @@ class Client:
             content = answer.read()
         if answer.status >= HTTPStatus.BAD_REQUEST:
             raise SystemExit(f"{url}: {answer.status} {content.decode()}")
-        self.clock = answer.getheader("tracestate") or self.clock
+        clock = answer.getheader(CLOCK_HEADER)
+        if clock is None and parts.path.startswith("/suite/"):
+            raise SystemExit(f"{url}: the answer has no {CLOCK_HEADER}")
+        self.clock = clock or self.clock
         return content, answer.getheader("location") or ""
 
 

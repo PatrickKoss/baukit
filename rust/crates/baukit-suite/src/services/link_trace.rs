@@ -2,13 +2,15 @@
 //!
 //! [`SuiteLinkTrace`] is one app's side of the link protocol. The initiator logs
 //! `Start`, `CompletePrepare` and `Persist`, the authorizer logs `Authorize` and
-//! `ExchangeAtA`. Without the `trace-validation` feature it holds nothing and
-//! every method is a no-op.
+//! `ExchangeAtA`. It needs the features
+//! `trace-validation`, `http` and `delivery`; without one of them it holds nothing
+//! and every method is a no-op.
 //!
 //! Each app keeps a Lamport clock and writes a line at `seq = clock`. The clock
-//! travels in `tracestate` (`baukit=lc:<n>`) on every suite request and response,
-//! so a client that copies the header from one answer into its next request
-//! orders two apps that never call each other. A step takes its `seq` inside the
+//! travels as `baukit=lc:<n>`, in `tracestate` on a suite request and in
+//! `baukit-trace-clock` on the answer, because `baukit_http::layers` replaces the
+//! answer's `tracestate`. A client that copies it from one answer into its next
+//! request orders two apps that never call each other. A step takes its `seq` inside the
 //! transaction that holds the request or code row lock and is written after the
 //! commit, so concurrent steps keep their commit order.
 //!
@@ -124,25 +126,29 @@ impl SuiteLinkTrace {
     }
 }
 
+/// The answer header with the app's clock.
+#[cfg(feature = "delivery")]
+pub(crate) const CLOCK_HEADER: &str = "baukit-trace-clock";
+
 /// The `tracestate` an outgoing exchange carries.
 #[cfg(feature = "delivery")]
 pub(crate) fn outgoing_tracestate() -> Option<String> {
     imp::outgoing()
 }
 
-/// Reads the peer's clock from the `tracestate` of its answer.
+/// Reads the peer's clock from the [`CLOCK_HEADER`] of its answer.
 #[cfg(feature = "delivery")]
-pub(crate) fn observe_tracestate(tracestate: &str) {
-    imp::observe(tracestate);
+pub(crate) fn observe_clock(clock: &str) {
+    imp::observe(clock);
 }
 
 /// Reads `tracestate` from each request and answers with the app's clock.
-#[cfg(feature = "http")]
+#[cfg(all(feature = "http", feature = "delivery"))]
 pub(crate) fn propagate(router: axum::Router) -> axum::Router {
     imp::propagate(router)
 }
 
-#[cfg(not(feature = "trace-validation"))]
+#[cfg(not(all(feature = "trace-validation", feature = "delivery", feature = "http")))]
 mod imp {
     use std::{
         ffi::{OsStr, OsString},
@@ -167,7 +173,7 @@ mod imp {
     }
     #[cfg(feature = "delivery")]
     pub(super) const fn observe(_: &str) {}
-    #[cfg(feature = "http")]
+    #[cfg(all(feature = "http", feature = "delivery"))]
     pub(super) fn propagate(router: axum::Router) -> axum::Router {
         router
     }
@@ -230,7 +236,7 @@ mod imp {
     }
 }
 
-#[cfg(feature = "trace-validation")]
+#[cfg(all(feature = "trace-validation", feature = "delivery", feature = "http"))]
 mod imp {
     use std::{
         collections::HashMap,
@@ -310,7 +316,6 @@ mod imp {
         std::env::var_os(TRACE_DIR_ENV)
     }
 
-    #[cfg(feature = "delivery")]
     pub(super) fn outgoing() -> Option<String> {
         with_hop(|hop| {
             let member = hop.completer.as_ref().map(Completer::member);
@@ -318,18 +323,15 @@ mod imp {
         })
     }
 
-    #[cfg(feature = "delivery")]
-    pub(super) fn observe(tracestate: &str) {
-        let seen = tracestate_clock(tracestate).unwrap_or_default();
+    pub(super) fn observe(clock: &str) {
+        let seen = tracestate_clock(clock).unwrap_or_default();
         with_hop(|hop| hop.clock = hop.clock.max(seen));
     }
 
-    #[cfg(feature = "http")]
     pub(super) fn propagate(router: axum::Router) -> axum::Router {
         router.layer(axum::middleware::from_fn(serve_hop))
     }
 
-    #[cfg(feature = "http")]
     async fn serve_hop(
         request: axum::extract::Request,
         next: axum::middleware::Next,
@@ -344,7 +346,7 @@ mod imp {
         let mut response = HOP.scope(Arc::clone(&hop), next.run(request)).await;
         let clock = hop.lock().map(|hop| hop.clock).unwrap_or_default();
         if let Ok(value) = tracestate_with_clock(None, clock).parse() {
-            response.headers_mut().insert(TRACESTATE, value);
+            response.headers_mut().insert(super::CLOCK_HEADER, value);
         }
         response
     }

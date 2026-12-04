@@ -1,6 +1,8 @@
 import shutil
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import suite_link_e2e as link
@@ -50,6 +52,44 @@ class OverlayTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as stopped:
             link.overlay(self.product)
         self.assertIn("the template moved", str(stopped.exception))
+
+
+class SuiteAnswer(BaseHTTPRequestHandler):
+    """Answers with the span's own tracestate, as baukit-http does, and a clock on /suite/clock."""
+
+    asked: list[str | None] = []
+
+    def do_GET(self) -> None:
+        self.asked.append(self.headers["tracestate"])
+        self.send_response(200)
+        self.send_header("tracestate", "")
+        if self.path.startswith("/suite/clock"):
+            self.send_header("baukit-trace-clock", "baukit=lc:3")
+        self.end_headers()
+
+    def log_message(self, *_: object) -> None:
+        """Keeps the test output quiet."""
+
+
+class ClientTest(unittest.TestCase):
+    def setUp(self) -> None:
+        SuiteAnswer.asked = []
+        server = HTTPServer(("127.0.0.1", 0), SuiteAnswer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+
+    def test_client_sends_the_clock_of_the_last_suite_answer(self) -> None:
+        client = link.Client()
+        for path in ("/suite/clock", "/me", "/suite/clock"):
+            client.send(self.url + path)
+        self.assertEqual(SuiteAnswer.asked, ["", "baukit=lc:3", "baukit=lc:3"])
+
+    def test_a_suite_answer_without_a_clock_stops_the_run(self) -> None:
+        with self.assertRaises(SystemExit) as stopped:
+            link.Client().send(f"{self.url}/suite/plain")
+        self.assertIn("baukit-trace-clock", str(stopped.exception))
 
 
 if __name__ == "__main__":
