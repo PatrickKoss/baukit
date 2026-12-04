@@ -179,6 +179,8 @@ mod proofs {
     /// accepts iff the length, marker prefix and alphanumeric body all match.
     /// The kernel is generic in the secret length. Unwind 9.
     /// Bounds: inputs of 0 to 8 bytes, a 4-byte secret, unwind 9.
+    /// Guards: baukit_auth::api_token::format::well_formed_bytes
+    /// Mutant: crates/baukit-auth/src/api_token/format.rs: `bytes.len() == marker.len()` -> `bytes.len() >= marker.len()`
     #[kani::proof]
     #[kani::unwind(9)]
     fn well_formed_bytes_matches_the_token_shape() {
@@ -195,5 +197,6 @@ mod proofs {
                 .skip(MARKER.len())
                 .all(|byte| byte.is_ascii_alphanumeric());
         assert_eq!(well_formed_bytes(MARKER, input, SHORT_SECRET), expected);
+        kani::cover!(expected);
     }
 }

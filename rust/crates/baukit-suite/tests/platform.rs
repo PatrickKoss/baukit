@@ -811,6 +811,8 @@ mod postgres {
     }
     /// P-08: random store sequences leave memory and PostgreSQL with the same
     /// snapshot, and neither revision ever decreases.
+    /// Guards: baukit_suite::platform::postgres::PostgresEntitlementCache::store_in_transaction
+    /// Mutant: crates/baukit-suite/src/platform/postgres.rs: `platform_entitlement_cache.revision < EXCLUDED.revision` -> `platform_entitlement_cache.revision <> EXCLUDED.revision`
     #[tokio::test]
     #[ignore = "requires Docker PostgreSQL"]
     async fn memory_and_postgres_caches_agree_and_never_lower_the_revision()

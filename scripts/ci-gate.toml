@@ -69,13 +69,16 @@ migrations = 30
 "zizmor.yml" = ["workflows"]
 # vectors runs generators in workspace crates; verus/equivalence path-depends on baukit-sync and
 # baukit-ratelimit, whose normal dependencies reach most crates.
-"rust/crates/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus"]
+"rust/crates/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/migrations/**" = ["migrations"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]
 "scripts/migrations-old-binary.sh" = ["migrations"]
-"scripts/list-proofs.py" = ["kani"]
-"rust/verus/**" = ["verus"]
+"scripts/list-proofs.py" = ["kani", "verus"]
+"scripts/proof_headers.py" = ["kani", "verus", "proof-mutants"]
+"scripts/proof_kani.py" = ["kani", "verus", "proof-mutants"]
+"scripts/proof-mutants.py" = ["proof-mutants"]
+"rust/verus/**" = ["verus", "proof-mutants"]
 # The CLI embeds models/ and the trace converter for `baukit models`.
 "models/**" = ["models", "model-traces", "cli", "fixtures", "mcp-fixture", "native-android"]
 # Code each TLA+ model describes; a change there re-checks the models and the
@@ -95,9 +98,9 @@ migrations = 30
 "cli/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "templates/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
-"templates/backend/**/openapi.json" = ["rust", "model-traces"]
+"templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants"]
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
-"docs/guide/tr-03161.md" = ["rust", "model-traces"]
+"docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.

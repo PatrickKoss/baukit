@@ -72,7 +72,7 @@ EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
 # android-broker.sh keeps device leases while this PID lives, so they outlast the boot step.
 DEVICE_OWNER_VARIABLE = "BAUKIT_QA_DEVICE_OWNER_PID"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
-EMULATOR_WAITS = ("backend", "fuzz", "images")
+EMULATOR_WAITS = ("backend", "fuzz", "images", "kani")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
 INTERRUPTED_EXIT = 130
 # Starting step -> (step that stops the resource itself, unlisted step that stops it otherwise).

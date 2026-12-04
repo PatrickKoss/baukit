@@ -43,7 +43,8 @@ KEYCLOAK_URL=http://localhost:8081
 SYNC_PAGE=1
 ADMIN_PROXY_PORT=8099
 PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
-CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target}
+# Not cli/target: build_cli cleans it, and the gate's other lanes run the CLI from cli/target meanwhile.
+CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target/trace-e2e}
 
 usage() {
   sed -n '4,/^set /p' "$0" | sed -n 's/^# \{0,1\}//p' >&2
@@ -227,7 +228,7 @@ contains "$SCENARIOS" "$SCENARIO" || { echo "unknown scenario $SCENARIO (one of:
 
 APP=$(basename "$FIXTURE")
 PROJECT=${TRACE_E2E_PROJECT:-trace-e2e-$APP}
-BAUKIT_BIN=${BAUKIT_BIN:-$REPO/cli/target/debug/baukit}
+BAUKIT_BIN=${BAUKIT_BIN:-$CLI_TARGET/debug/baukit}
 TRACES=$OUT/traces
 OVERRIDE=$OUT/compose.override.yaml
 export BAUKIT_TRACE_USER BAUKIT_TRACE_HOST_DIR=$TRACES COMPOSE_PROJECT_NAME=$PROJECT

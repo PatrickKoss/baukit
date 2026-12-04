@@ -46,6 +46,8 @@ mod proofs {
     /// K-08: for byte strings up to 8 bytes each, `constant_time_eq` equals `==`.
     /// Unwind 9.
     /// Bounds: two byte strings of 0 to 8 bytes, unwind 9.
+    /// Guards: baukit_auth::secret::constant_time_eq
+    /// Mutant: crates/baukit-auth/src/secret.rs: `left.ct_eq(right)` -> `left.ct_eq(&right[..left.len().min(right.len())])`
     #[kani::proof]
     #[kani::unwind(9)]
     fn constant_time_eq_matches_equality() {
@@ -58,5 +60,6 @@ mod proofs {
             return;
         };
         assert_eq!(constant_time_eq(left, right), left == right);
+        kani::cover!(left == right && left_len > 0);
     }
 }

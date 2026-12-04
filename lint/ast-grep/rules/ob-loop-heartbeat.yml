@@ -2,7 +2,7 @@ id: ob-loop-heartbeat
 language: rust
 severity: error
 message: "Hand-rolled background loop. Run periodic work as a baukit-jobs recurring job or through baukit_runtime::supervised_loop."
-note: "OB-L5. A loop that sleeps or waits on interval.tick() fails silently: nothing records when it last succeeded, so no alert fires when it stops. supervised_loop records <product>_loop_last_success_timestamp_seconds{loop} and opens a span per iteration."
+note: "OB-L5. A loop that sleeps or waits on interval.tick() fails silently: nothing records when it last succeeded, so no alert fires when it stops. supervised_loop records background_loop_last_success_timestamp_seconds{loop} and opens a span per iteration."
 ignores:
   - "**/baukit-*/**"
   - "**/baukit-test/**"

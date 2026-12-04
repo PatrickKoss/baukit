@@ -97,6 +97,8 @@ mod proofs {
     /// each allowed attempt therefore spaces allowed refetches at least one
     /// cooldown apart, which bounds them to `1 + span / cooldown` over any span.
     /// Bounds: every non-zero `u64` cooldown, optional `u64` last attempt and `u64` now, no loops.
+    /// Guards: baukit_auth::kernels::jwks_refresh_allowed
+    /// Mutant: crates/baukit-auth/src/kernels.rs: `>= cooldown` -> `> cooldown`
     #[kani::proof]
     fn refresh_allowed_spaces_attempts_by_the_cooldown() {
         let cooldown_secs: u64 = kani::any();
@@ -110,11 +112,15 @@ mod proofs {
         );
         let expected = last.is_none_or(|last| now.saturating_sub(last) >= cooldown_secs);
         assert_eq!(allowed, expected);
+        kani::cover!(allowed && last.is_some());
+        kani::cover!(!allowed);
     }
 
     /// K-06: for every `i64` input the kernel never overflows, and it accepts
     /// iff `nbf - skew <= now <= exp + skew` in exact integer arithmetic.
     /// Bounds: every `i64` exp, nbf, now and skew, no loops.
+    /// Guards: baukit_auth::kernels::claims_time_valid
+    /// Mutant: crates/baukit-auth/src/kernels.rs: `now > i128::from(exp) + skew` -> `now >= i128::from(exp) + skew`
     #[kani::proof]
     fn claims_time_valid_matches_exact_window() {
         let exp: i64 = kani::any();
@@ -129,5 +135,6 @@ mod proofs {
         if !not_expired {
             assert_eq!(result, Err(TimeError::Expired));
         }
+        kani::cover!(result.is_ok() && nbf.is_some());
     }
 }

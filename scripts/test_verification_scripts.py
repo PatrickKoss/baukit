@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import proof_headers
 import yaml
 from process_runner import run_process
 
@@ -107,12 +108,41 @@ class ReleaseShapeTest(unittest.TestCase):
         self.assertEqual(release_shape.main([str(ROOT / ".github" / "workflows")]), 0)
 
 
+KERNEL = """
+/// `cost <= left` in a comment does not count.
+pub fn admit(left: u64, cost: u64) -> bool {
+    cost <= left
+}
+
+pub struct Bucket;
+
+impl Clone for Bucket {
+    fn clone(&self) -> Self {
+        let brace = '{';
+        Self
+    }
+}
+
+impl Bucket {
+    pub async fn take(&self, cost: u64) -> [u8; 2] {
+        // a stray } brace
+        query("SELECT '}' WHERE owner = $1", cost <= 1)
+    }
+}
+
+mod tests {
+    fn hidden() {}
+}
+"""
+
 HARNESSES = """
 #[cfg(kani)]
 mod proofs {
     /// K-11: admission never exceeds capacity.
     ///
     /// Bounds: unwind 4, cost <= 8.
+    /// Guards: baukit_ratelimit::bucket::admit
+    /// Mutant: crates/baukit-ratelimit/src/bucket.rs: `cost <= left` -> `cost < left`
     #[kani::proof]
     #[kani::unwind(4)]
     fn admit_bounded() {}
@@ -126,44 +156,167 @@ mod proofs {
 }
 """
 
+GUARD = "/// Guards: baukit_ratelimit::bucket::admit"
+MUTANT = "/// Mutant: crates/baukit-ratelimit/src/bucket.rs: `cost <= left` -> `cost < left`"
+
+
+def kani_run(name: str, covers: str) -> str:
+    reached = f" ** {covers} cover properties satisfied\n" if covers else ""
+    return f"Checking harness proofs::{name}...\n{reached}\nVERIFICATION:- SUCCESSFUL\n"
+
 
 class ListProofsTest(unittest.TestCase):
-    def test_reads_plan_ids_and_bounds_and_flags_missing_ones(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / "crates" / "baukit-ratelimit" / "src" / "bucket.rs"
-            source.parent.mkdir(parents=True)
-            source.write_text(HARNESSES, encoding="utf-8")
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.crate = self.root / "crates" / "baukit-ratelimit"
+        self.write("Cargo.toml", '[package]\nname = "baukit-ratelimit"\n')
+        self.write("src/bucket.rs", KERNEL)
 
-            harnesses = list_proofs.collect(root)
+    def write(self, name: str, text: str) -> None:
+        path = self.crate / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
-            self.assertEqual(
-                [(h.crate, h.name, h.plan_id, h.bounds) for h in harnesses],
-                [
-                    ("baukit-ratelimit", "admit_bounded", "K-11", "unwind 4, cost <= 8."),
-                    ("baukit-ratelimit", "inline_bounds", None, "every `u64`, no loops."),
-                    ("baukit-ratelimit", "missing_bounds", None, None),
-                ],
-            )
-            table = list_proofs.table(harnesses)
-            admit_row = "| K-11 | baukit-ratelimit | `admit_bounded` | unwind 4, cost <= 8. |"
-            self.assertIn(admit_row, table)
-            self.assertIn("| - | baukit-ratelimit | `missing_bounds` | missing |", table)
-            self.assertEqual(list_proofs.main(["--check", "--root", str(root)]), 1)
+    def run_main(self, *args: str) -> tuple[int, str]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            status = list_proofs.main([*args, "--root", str(self.root)])
+        return status, output.getvalue()
 
-    def test_counts_harnesses_per_crate(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / "crates" / "baukit-ratelimit" / "src" / "bucket.rs"
-            source.parent.mkdir(parents=True)
-            source.write_text(HARNESSES, encoding="utf-8")
-            output = io.StringIO()
+    def check_errors(self, *doc: str, item: str = "fn property() {}") -> str:
+        self.write("tests/property.rs", "\n".join([*doc, "#[test]", item, ""]))
+        status, output = self.run_main("--check")
+        self.assertEqual(status, int("ERROR" in output), output)
+        return output
 
-            with contextlib.redirect_stdout(output):
-                list_proofs.main(["--count", "baukit-ratelimit", "--root", str(root)])
-                list_proofs.main(["--count", "baukit-core", "--root", str(root)])
+    def test_reads_headers_and_bounds(self) -> None:
+        self.write("src/proofs.rs", HARNESSES)
 
-            self.assertEqual(output.getvalue().split(), ["3", "0"])
+        proofs, errors = proof_headers.collect(self.root)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            [(p.crate, p.name, p.plan_id, p.bounds) for p in proofs],
+            [
+                ("baukit-ratelimit", "admit_bounded", "K-11", "unwind 4, cost <= 8."),
+                ("baukit-ratelimit", "inline_bounds", None, "every `u64`, no loops."),
+                ("baukit-ratelimit", "missing_bounds", None, None),
+            ],
+        )
+        self.assertEqual(proofs[0].guards, ("baukit_ratelimit::bucket::admit",))
+        self.assertEqual(
+            proofs[0].mutants,
+            (
+                proof_headers.Mutant(
+                    "crates/baukit-ratelimit/src/bucket.rs", "cost <= left", "cost < left"
+                ),
+            ),
+        )
+        table = list_proofs.table(proofs)
+        admit_row = "| K-11 | baukit-ratelimit | `admit_bounded` | unwind 4, cost <= 8. |"
+        self.assertIn(admit_row, table)
+        self.assertIn("| - | baukit-ratelimit | `missing_bounds` | missing |", table)
+
+    def test_check_names_each_missing_line(self) -> None:
+        self.write("src/proofs.rs", HARNESSES)
+
+        status, output = self.run_main("--check")
+
+        self.assertEqual(status, 1)
+        self.assertNotIn("admit_bounded", output)
+        self.assertIn("inline_bounds: no `Guards:` doc line", output)
+        self.assertIn("inline_bounds: no `Mutant:` doc line", output)
+        self.assertIn("missing_bounds: no `Bounds:` doc line", output)
+
+    def test_kani_log_shows_every_harness_verified_and_reached(self) -> None:
+        self.write("src/proofs.rs", HARNESSES)
+        self.write("tests/property.rs", f"/// P-01: holds.\n{GUARD}\n{MUTANT}\nfn p() {{}}\n")
+        names = ("admit_bounded", "inline_bounds", "missing_bounds")
+        log = self.root / "kani.log"
+
+        def errors(*covers: str) -> tuple[int, str]:
+            runs = zip(names, covers, strict=False)
+            log.write_text("".join(kani_run(name, cover) for name, cover in runs), encoding="utf-8")
+            return self.run_main("--kani-log", "baukit-ratelimit", str(log))
+
+        self.assertEqual(errors("1 of 1", "2 of 2", "1 of 1"), (0, ""))
+        status, output = errors("0 of 1", "")
+        self.assertEqual(status, 1)
+        self.assertIn("admit_bounded: only 0 of 1 `kani::cover!` reached", output)
+        self.assertIn("inline_bounds: no `kani::cover!`", output)
+        self.assertIn("missing_bounds: Kani did not run it", output)
+
+    def test_property_test_with_an_id_needs_a_header(self) -> None:
+        self.assertIn("0 header errors", self.check_errors("/// P-01: holds.", GUARD, MUTANT))
+        self.assertIn("0 header errors", self.check_errors("/// Not a proof, unlike P-01."))
+        self.assertIn("no `Guards:` doc line", self.check_errors("/// P-01: holds.", MUTANT))
+        self.assertIn("no `Mutant:` doc line", self.check_errors("/// P-01: holds.", GUARD))
+        self.assertIn(
+            "no `Guards:` doc line",
+            self.check_errors(
+                "/// Twin.", "///", "/// V-01: holds.", item="pub proof fn replay() {}"
+            ),
+        )
+
+    def test_a_header_survives_a_multi_line_attribute(self) -> None:
+        output = self.check_errors("/// P-01: holds.", "#[cfg(", '    feature = "x]"', ")]")
+
+        self.assertIn("property: no `Guards:` doc line", output)
+
+    def test_header_that_belongs_to_no_proof_fails(self) -> None:
+        self.assertIn("put it on the test", self.check_errors("//! P-01: holds."))
+        self.assertIn("without a plan id", self.check_errors("/// Holds.", GUARD, MUTANT))
+        self.assertIn(
+            "an item that is no function", self.check_errors("/// P-01: holds.", item="struct P;")
+        )
+
+    def test_fuzz_target_carries_the_header_in_its_module_docs(self) -> None:
+        target = "fuzz_target!(|data: &[u8]| {});"
+
+        output = self.check_errors("//! P-01: never panics.", item=target)
+
+        self.assertIn("property: no `Guards:` doc line", output)
+
+    def test_guards_must_name_a_function_with_a_body(self) -> None:
+        for path in (
+            "baukit_core::bucket::admit",
+            "baukit_ratelimit::bucket::refill",
+            "baukit_ratelimit::bucket::hidden",
+            "baukit_ratelimit::bucket::Other::take",
+        ):
+            with self.subTest(path):
+                output = self.check_errors("/// P-01: holds.", f"/// Guards: {path}", MUTANT)
+                self.assertIn(f"`Guards: {path}` names no function", output)
+
+    def test_mutant_text_occurs_once_in_the_guarded_function(self) -> None:
+        take = "/// Guards: baukit_ratelimit::bucket::Bucket::take"
+        mutant = "/// Mutant: crates/baukit-ratelimit/src/bucket.rs: "
+        cases = [
+            (GUARD, "`cost < left` -> `true`", "occurs 0 times"),
+            (GUARD, "`left` -> `cost`", "occurs 2 times"),
+            (take, "`cost <= left` -> `true`", "occurs 0 times"),
+            (take, "`stray` -> `lost`", "occurs 0 times"),
+            (GUARD, "`cost <= left` -> `cost <= left`", "changes nothing"),
+            (take, "`owner = $1` -> `true`", "0 header errors"),
+        ]
+        for guard, change, expected in cases:
+            with self.subTest(change):
+                self.assertIn(
+                    expected, self.check_errors("/// P-01: holds.", guard, mutant + change)
+                )
+
+    def test_malformed_lines_fail(self) -> None:
+        for line in (
+            "/// Guards: `baukit_ratelimit::bucket::admit`",
+            "/// Guards: admit",
+            "/// Mutant: crates/baukit-ratelimit/src/bucket.rs: `cost <= left` becomes `true`",
+            "/// See Mutant: above",
+        ):
+            with self.subTest(line):
+                output = self.check_errors("/// P-01: holds.", GUARD, MUTANT, line)
+                self.assertIn(f"malformed header line `{line[4:]}`", output)
 
 
 class MigrationOrderTest(unittest.TestCase):

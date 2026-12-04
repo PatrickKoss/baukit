@@ -64,6 +64,9 @@ mod tests {
         // sort even for two one-row tables, so this test carries the equivalence.
         #![proptest_config(ProptestConfig::with_cases(4_096))]
 
+        /// V-03: twin and production `merge_pull_page` return the same page.
+        /// Guards: baukit_sync::pull::merge_pull_page
+        /// Mutant: crates/baukit-sync/src/pull.rs: `.min();` -> `.max();`
         #[test]
         fn merge_matches_production(
             hi in 0_i64..6,

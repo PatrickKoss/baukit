@@ -88,6 +88,8 @@ mod proofs {
     /// below 2^20 bytes. No loops. Whatever the placement, the closed part stays within
     /// `limit`, and a record is too large only when it cannot fit in an empty part.
     /// Bounds: part, record and limit below 2^20 bytes, no loops.
+    /// Guards: baukit_data_subject::server::export::placement
+    /// Mutant: crates/baukit-data-subject/src/server/export.rs: `.saturating_add(separator)` -> `.saturating_add(0)`
     #[kani::proof]
     fn placement_keeps_every_part_within_the_limit() {
         const BOUND: usize = 1 << 20;
@@ -101,10 +103,12 @@ mod proofs {
         match placement(current, prefix, record, limit) {
             Placement::TooLarge => assert!(closed(prefix + record) > limit),
             Placement::NewPart => {
+                kani::cover!();
                 assert!(closed(prefix + record) <= limit);
                 assert!(current > prefix);
             }
             Placement::Append => {
+                kani::cover!();
                 assert!(closed(current + usize::from(current > prefix) + record) <= limit);
             }
         }

@@ -105,6 +105,8 @@ mod proofs {
     /// K-11: one `admit` step never exceeds capacity or underflows, and admission
     /// implies `cost <= refilled tokens`. Inputs are unbounded `u64`; no loops, no unwind.
     /// Bounds: every `u64` input, no loops.
+    /// Guards: baukit_ratelimit::kernels::bucket::admit
+    /// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `(true, left, 0)` -> `(true, refilled, 0)`
     #[kani::proof]
     fn admit_keeps_tokens_in_bounds() {
         let (tokens, last, now, rate, capacity, cost): (u64, u64, u64, u64, u64, u64) = (
@@ -128,5 +130,7 @@ mod proofs {
             assert!(cost > refilled);
             assert!(after == refilled);
         }
+        kani::cover!(allowed && cost > 0);
+        kani::cover!(!allowed);
     }
 }

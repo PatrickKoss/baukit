@@ -31,6 +31,8 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
 - `observability`: dashboards, alerts and recording rules use only catalog metric names.
 - `template-files`: template-owned files match their hashes.
 - `fuzz-lockfile`: a strict product does not commit `backend/fuzz/Cargo.lock`.
+- `proofs`: proof headers match the code, Kani harnesses call the function they guard, and products
+  stay within the proof caps of [ADR 0027](0027-verification-strategy.md).
 - `security`: `axum::serve` gets connect info, bin crate merges sit inside the rate limiter, the ops
   service is `ClusterIP`, and CORS origins are https outside local config and never `null`.
 

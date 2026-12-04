@@ -373,11 +373,14 @@ mod proofs {
     /// `max(physical, state.wall) + 1` (the +1 is counter rollover); Err never
     /// changes a value (the function is pure) and nothing panics.
     /// Bounds: components within 4 of zero or their maximum, no loops.
+    /// Guards: baukit_sync::hlc::now_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
     #[kani::proof]
     fn now_step_advances_within_bound() {
         let state = any_valid_step();
         let physical = any_physical();
         if let Ok(next) = now_step(state, physical) {
+            kani::cover!();
             assert!(encoded(next) > encoded(state));
             assert!(next.0 <= physical.max(state.0) + 1);
         }
@@ -388,6 +391,8 @@ mod proofs {
     /// (the +1 is counter rollover). A remote beyond the drift bound is
     /// rejected. No panic. Bounds: components within 4 of zero or their
     /// maximum, drift below 4, no loops.
+    /// Guards: baukit_sync::hlc::observe_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `check_drift(remote_wall, physical, max_drift_ms)` -> `check_drift(physical, physical, max_drift_ms)`
     #[kani::proof]
     fn observe_step_respects_drift_bound() {
         let state = any_valid_step();
@@ -400,9 +405,11 @@ mod proofs {
             && check_physical(physical).is_ok()
             && remote_wall > physical.saturating_add(max_drift)
         {
+            kani::cover!();
             assert!(result == Err(HlcError::RemoteTooFarAhead));
         }
         if let Ok(next) = result {
+            kani::cover!();
             assert!(encoded(next) > encoded(state));
             assert!(encoded(next) > remote);
             assert!(next.0 <= physical.saturating_add(max_drift).max(state.0) + 1);
@@ -412,6 +419,10 @@ mod proofs {
     /// K-10: encode and decode round trip over all valid components, and
     /// `compare` orders valid timestamps exactly like their components.
     /// Bounds: components within 4 of zero or their maximum, no loops.
+    /// Guards: baukit_sync::hlc::encode
+    /// Guards: baukit_sync::hlc::decode
+    /// Guards: baukit_sync::hlc::compare
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `left.cmp(&right)` -> `right.cmp(&left)`
     #[kani::proof]
     fn encode_round_trips_and_compare_is_lexicographic() {
         let left = any_valid_step();
@@ -419,6 +430,7 @@ mod proofs {
         let (left_encoded, right_encoded) = (encoded(left), encoded(right));
         assert!(decode(left_encoded) == Ok(left));
         assert!(compare(left_encoded, right_encoded) == Some(left.cmp(&right)));
+        kani::cover!(left < right);
     }
 }
 

@@ -636,6 +636,8 @@ mod tests {
     proptest! {
         /// P-07: the idle expiry never passes the absolute expiry, and the
         /// cookie max-age never exceeds the configured idle timeout.
+        /// Guards: baukit_auth::browser_session::service::session_lifetimes
+        /// Mutant: crates/baukit-auth/src/browser_session/service.rs: `idle.min(remaining)` -> `idle`
         #[test]
         fn idle_window_stays_inside_absolute_and_idle_limits(
             now in -YEAR_SECONDS..YEAR_SECONDS,

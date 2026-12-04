@@ -13,6 +13,7 @@ import {
   requiredText,
   requiredUrl,
 } from './oidc-helpers.js';
+import { SharedLoad } from './shared-load.js';
 import { discoverProvider, readTransaction } from './oidc-validation.js';
 
 export interface OidcClientConfig {
@@ -89,7 +90,9 @@ export class OidcClient {
   private readonly environment: OidcClientEnvironment;
   private readonly transactionStorageKey: string;
   private readonly forceLoginStorageKey: string;
-  private metadataPromise: Promise<OidcProviderMetadata> | undefined;
+  private readonly metadata = new SharedLoad(() =>
+    discoverProvider(this.config.issuer, this.environment.fetch),
+  );
 
   public constructor(
     config: OidcClientConfig,
@@ -103,8 +106,7 @@ export class OidcClient {
   }
 
   public discover(): Promise<OidcProviderMetadata> {
-    this.metadataPromise ??= discoverProvider(this.config.issuer, this.environment.fetch);
-    return this.metadataPromise;
+    return this.metadata.get();
   }
 
   /** Stores the PKCE transaction in sessionStorage and navigates to the provider. */

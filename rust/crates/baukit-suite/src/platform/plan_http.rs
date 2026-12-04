@@ -232,11 +232,14 @@ mod proofs {
 
     /// K-20
     /// Bounds: every optional token organization and named `u128` UUID, no loops.
+    /// Guards: baukit_suite::platform::plan_http::resolve_subject
+    /// Mutant: crates/baukit-suite/src/platform/plan_http.rs: `Ok(FeatureSubject::Organization(owner))` -> `Ok(FeatureSubject::Organization(named.unwrap_or_default()))`
     #[kani::proof]
     fn an_organization_subject_is_always_the_token_organization() {
         let token = kani::any::<bool>().then(|| PlanOrganization(Uuid::from_u128(kani::any())));
         let named = kani::any::<bool>().then(|| Uuid::from_u128(kani::any()));
         if let Ok(FeatureSubject::Organization(id)) = resolve_subject(token, named, None) {
+            kani::cover!();
             assert_eq!(token, Some(PlanOrganization(id)));
         }
     }
