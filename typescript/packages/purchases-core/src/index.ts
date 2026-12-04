@@ -1,5 +1,6 @@
 export * from './access.js';
 export * from './account-plan.js';
+export * from './config.js';
 export * from './entitlement.js';
 export * from './errors.js';
 export * from './flow.js';

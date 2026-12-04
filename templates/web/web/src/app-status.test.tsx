@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
+import { AppErrorBoundary } from '@baukit/telemetry-web';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApiAvailabilityStore } from './api-availability';
-import { unavailableMessage } from './api-status';
-import { ApiUnavailableBanner, AppErrorBoundary, RuntimeConfigFailure } from './app-status';
+import { crashCopy, unavailableMessage } from './api-status';
+import { ApiUnavailableBanner, RuntimeConfigFailure } from './app-status';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
 import { createAppQueryClient } from './query-client';
@@ -69,7 +70,7 @@ describe('app error boundary', () => {
     const captureError = vi.fn(() => Promise.resolve());
     const telemetry = { captureError };
     const result = render(
-      <AppErrorBoundary telemetry={telemetry}>
+      <AppErrorBoundary telemetry={telemetry} copy={crashCopy()}>
         <Broken />
       </AppErrorBoundary>,
     );

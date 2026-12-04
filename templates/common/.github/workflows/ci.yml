@@ -397,7 +397,7 @@ jobs:
       - name: Install Corepack
         run: npm install --global corepack@0.36.0
       - run: corepack pnpm install --frozen-lockfile
-      - run: corepack pnpm exec tsc --noEmit
+      - run: corepack pnpm run typecheck
 {% if not context.web %}      - run: corepack pnpm exec baukit-format
 {% endif %}{% if not context.quality_strict %}      - run: corepack pnpm exec knip --production --no-progress
 {% endif %}      - run: corepack pnpm lint

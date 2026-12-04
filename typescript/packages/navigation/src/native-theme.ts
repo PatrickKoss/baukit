@@ -44,7 +44,10 @@ export interface NavigationInsets {
   readonly left?: number;
   readonly right?: number;
 }
-export type Navigate = (href: string, options?: { readonly replace: boolean }) => void;
+export type Navigate<Route extends string> = (
+  href: Route,
+  options?: { readonly replace: boolean },
+) => void;
 
 const DEFAULT_FONT_SIZE = 14;
 const DEFAULT_SUBTITLE_FONT_SIZE = 12;

@@ -1,6 +1,7 @@
 module.exports = {
   preset: 'jest-expo',
   setupFiles: ['<rootDir>/src/test/native-runtime.ts'],
+  setupFilesAfterEnv: ['<rootDir>/src/test/console.ts'],
   testMatch: ['<rootDir>/src/**/*.test.ts', '<rootDir>/src/**/*.test.tsx'],
   clearMocks: true,
   // Composition and generated constants are excluded: wiring a client or

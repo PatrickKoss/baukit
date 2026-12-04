@@ -1,12 +1,15 @@
+import { buildVariantFrom, withBuildVariant } from '@baukit/api-runtime/build-variant';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import privacyManifest from './privacy-manifest.json';
-import { buildVariantFrom, withBuildVariant } from './src/build-variant.ts';
-import { PRODUCT_NAME } from './src/product.ts';
+import { MOBILE_OIDC_CLIENT_ID, PRODUCT_NAME } from './src/product.ts';
 
 const configuredApiUrl: unknown = process.env['EXPO_PUBLIC_API_URL'];
 const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
-const buildVariant = buildVariantFrom(process.env, PRODUCT_NAME);
+const buildVariant = buildVariantFrom(process.env, {
+  productName: PRODUCT_NAME,
+  oidcClientId: MOBILE_OIDC_CLIENT_ID,
+});
 
 function environmentText(name: string): string {
   const value: unknown = process.env[name];
@@ -27,6 +30,7 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   version: '0.1.0',
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
+  experiments: { typedRoutes: true },
   plugins: [
     ...(config.plugins ?? []),
     ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),

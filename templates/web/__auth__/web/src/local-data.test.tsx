@@ -285,7 +285,7 @@ describe('useAuthenticatedLocalData', () => {
     await waitFor(() => {
       expect(setItem).toHaveBeenCalled();
     });
-    expect(result.current.state.status).toBe('signed-out');
+    expect(result.current.state.status).toBe('initializing');
   });
 });
 

@@ -51,6 +51,26 @@ The module is passed in, and the package imports only types from `expo-notificat
 package itself loads in Node and in tests. The tests run the core conformance suite against a
 mocked module.
 
+## Opening a tapped notification
+
+Put the route into `content.data.route` when you schedule. `openNotificationTaps` opens it on a tap,
+also when the tap started the app. Anyone who can send a push decides what `data` holds, so the
+route must pass `parseRoute` first. Build that function with `createRouteGuard` from
+`@baukit/navigation`. A value the guard rejects opens nothing.
+
+```ts
+import { createRouteGuard } from '@baukit/navigation';
+import { openNotificationTaps } from '@baukit/notifications-expo';
+
+const parseRoute = createRouteGuard(['/plan', '/items/[id]']);
+
+useEffect(
+  () =>
+    openNotificationTaps(Notifications, { parseRoute, open: (route) => router.navigate(route) }),
+  [router],
+);
+```
+
 ## Boundaries
 
 The package does not request permission, create Android channels, set a notification handler, or

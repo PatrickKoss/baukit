@@ -29,7 +29,7 @@ The app lists the backend template's `/items` resource through `@baukit/api-runt
 
 `src/localization/i18n.ts` composes `@baukit/localization-core`, i18next, react-i18next, and Expo Localization. It normalizes the identity-scoped preference from `src/app-preferences.ts`, checks the full ordered device-locale list, and registers every bundled catalog through literal imports. The app waits for preference hydration and localization before rendering product UI.
 
-`useSingleFlight` from `@baukit/a11y-core` is a synchronous same-tick mutex for async mutations; pair it with server-side idempotency when network retries can repeat a consequence. `src/route-state.ts` derives one mutually exclusive `loading | invalid | not-found | error | ready` detail-route state, including invalid deep links, and has Jest tests.
+`useSingleFlight` from `@baukit/a11y-core` is a synchronous same-tick mutex for async mutations; pair it with server-side idempotency when network retries can repeat a consequence. `deriveDetailRouteState` from `@baukit/navigation` derives one `loading | invalid | not-found | error | ready` state for a detail route, including invalid deep links.
 
 Expo Router owns the mobile entry point and screen tree:
 
@@ -42,10 +42,9 @@ app/
 src/
   app-shell.tsx        shared startup and analytics consent state
   app-preferences.ts  typed preferences over the SQLite record store
-  back-or-replace.ts   safe direct-load recovery adapter
 ```
 
-To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. For any screen that can open from a deep link, call `useBackOrReplace()` with that screen's semantic parent. It goes back when Router has usable history and replaces the direct load otherwise.
+To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. For any screen that can open from a deep link, call `backOrReplace(router, parent)` from `@baukit/navigation`, with the router from `useRouter()` and that screen's semantic parent. It goes back when Router has usable history and replaces the direct load otherwise.
 
 ## Accessibility reference
 
@@ -53,7 +52,7 @@ Overlay focus, announcements, and reduced motion come from `@baukit/a11y-core`, 
 
 Call `announce(message)` only for important state changes that focus does not already communicate, and read `useReducedMotion()` before non-essential animation. `src/accessibility.test.ts` proves the wiring through the Jest seam that switches `Platform.OS`. ESLint applies the React Native accessibility rules through `@eslint/compat` so the maintained rule set works with this template's flat ESLint 9 config, and lint fails on warnings.
 
-`src/route-heading-focus.ts` connects Expo Router's active-route lifecycle to route heading focus. On Expo web it hands the heading to the DOM route focus controller. On native it calls `focusAccessibilityElement` from `@baukit/a11y-core` one frame after the route gains focus, which moves VoiceOver or TalkBack to the heading, and cancels that frame if the route loses focus first. A generated screen supplies its heading ref and waits until route content is ready.
+`useFocusEffect(useRouteHeadingFocus(headingRef, ready))` moves focus to the heading when a route gains focus. `useRouteHeadingFocus` comes from `@baukit/a11y-core`. On Expo web it hands the heading to the DOM route focus controller. On native it calls `focusAccessibilityElement` from `@baukit/a11y-core` one frame after the route gains focus, which moves VoiceOver or TalkBack to the heading, and cancels that frame if the route loses focus first. A generated screen supplies its heading ref and waits until route content is ready.
 
 The product-root `limits.json` is the resource policy that backend and client checks share. `metro.config.js` watches the product root so Expo can bundle the policy, while its block list keeps Metro out of sibling directories. Read `docs/resource-budgets.md` before replacing its example values.
 

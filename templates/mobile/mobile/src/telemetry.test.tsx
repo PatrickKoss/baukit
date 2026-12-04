@@ -2,7 +2,7 @@ import { render, waitFor } from '@testing-library/react-native';
 import { createApiRuntime, REQUEST_ID_HEADER } from '@baukit/api-runtime';
 import { installNativeErrorHandlers, type GlobalErrorHandler } from '@baukit/telemetry-native';
 
-import { AppErrorBoundary } from './app-status';
+import { ThemedErrorBoundary } from './app-status';
 import { initializeI18n } from './localization/i18n';
 import { createAppTelemetry, TELEMETRY_PATH } from './telemetry';
 
@@ -55,9 +55,9 @@ describe('client telemetry', () => {
     const { reports, fetch } = recorder();
 
     await render(
-      <AppErrorBoundary telemetry={createAppTelemetry(`${API}/`, { fetch, randomBytes })}>
+      <ThemedErrorBoundary telemetry={createAppTelemetry(`${API}/`, { fetch, randomBytes })}>
         <Broken />
-      </AppErrorBoundary>,
+      </ThemedErrorBoundary>,
     );
     await waitFor(() => {
       expect(reports).toHaveLength(1);

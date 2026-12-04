@@ -1,6 +1,7 @@
 import { dirname, join, relative } from 'node:path';
 import { ESLint } from 'eslint';
 import { compilerProblems } from './compiler-flags.js';
+import { errorBoundaryProblems } from './error-boundary.js';
 import { kinds } from './factories.js';
 import { CODE_FILE, findPackage, isGenerated, readJson, trackedFiles } from './repository.js';
 import { weakness } from './rule-strength.js';
@@ -121,5 +122,6 @@ export async function audit(root, paths) {
     if (owner.manifest === undefined && problems.length === 0) unowned.push(path);
   }
   findings.push(...(await lintUnowned(eslint, unowned)));
+  findings.push(...errorBoundaryProblems(root, tracked, packageKind));
   return findings.map(({ path, problem }) => ({ file: relative(root, path), problem }));
 }

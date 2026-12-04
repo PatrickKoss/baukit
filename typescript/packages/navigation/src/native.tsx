@@ -56,11 +56,11 @@ export type {
 // A local binding keeps the export a plain property, so Jest can spy on it like before the split.
 export const useNavigationBarHeight: typeof profileBarHeight = profileBarHeight;
 
-export interface AppNavigationProps extends CollapseProps, NavigationSlots {
-  readonly items: readonly NavigationItem<NavigationIcon>[];
-  readonly profile?: NavigationProfile;
+export interface AppNavigationProps<Route extends string> extends CollapseProps, NavigationSlots {
+  readonly items: readonly NavigationItem<Route, NavigationIcon>[];
+  readonly profile?: NavigationProfile<Route>;
   readonly pathname: string;
-  readonly onNavigate: Navigate;
+  readonly onNavigate: Navigate<Route>;
   readonly theme: NavigationTheme;
   readonly width?: number;
   readonly insets?: NavigationInsets;
@@ -84,7 +84,11 @@ function rendersSomething(node: ReactNode): boolean {
   return node !== null && node !== undefined && typeof node !== 'boolean';
 }
 
-function useSlotContent(props: AppNavigationProps, bar: boolean, collapsed: boolean): SlotContent {
+function useSlotContent<Route extends string>(
+  props: AppNavigationProps<Route>,
+  bar: boolean,
+  collapsed: boolean,
+): SlotContent {
   const slotState = { layout: bar ? ('bar' as const) : ('rail' as const), collapsed };
   const brand = props.renderBrand?.(slotState);
   const accessory = props.renderAccessory?.(slotState);
@@ -106,16 +110,18 @@ function useBarHeightReport(
   }, [bar, barHeight, onBarHeightChange]);
 }
 
-interface NavigationModel {
-  readonly props: AppNavigationProps;
+interface NavigationModel<Route extends string> {
+  readonly props: AppNavigationProps<Route>;
   readonly insets: NavigationInsets;
   readonly bar: boolean;
   readonly collapsed: boolean;
   readonly fontScale: number;
   readonly barHeight: number;
-  readonly state: NavigationStateHandle<NavigationIcon>;
+  readonly state: NavigationStateHandle<Route, NavigationIcon>;
   readonly id: string;
-  readonly visible: readonly (NavigationItem<NavigationIcon> | NavigationSubItem<NavigationIcon>)[];
+  readonly visible: readonly (
+    NavigationItem<Route, NavigationIcon> | NavigationSubItem<Route, NavigationIcon>
+  )[];
   readonly roving: ReturnType<typeof useRovingMenu>;
   readonly compactScroll: CompactBarScroll;
   readonly slots: SlotContent;
@@ -126,25 +132,27 @@ interface NavigationModel {
   readonly profileMenuId: string;
 }
 
-function visibleItems(
-  items: readonly NavigationItem<NavigationIcon>[],
+function visibleItems<Route extends string>(
+  items: readonly NavigationItem<Route, NavigationIcon>[],
   expanded: boolean,
   openIds: readonly string[],
-): (NavigationItem<NavigationIcon> | NavigationSubItem<NavigationIcon>)[] {
+): (NavigationItem<Route, NavigationIcon> | NavigationSubItem<Route, NavigationIcon>)[] {
   return items.flatMap((item) =>
     expanded && openIds.includes(item.id) ? [item, ...(item.children ?? [])] : [item],
   );
 }
 
 function compactSelectedIndex(
-  items: readonly NavigationItem<NavigationIcon>[],
+  items: readonly NavigationItem<string, NavigationIcon>[],
   activeId: string | undefined,
   profileActive: boolean,
 ): number {
   return profileActive ? items.length : items.findIndex((item) => item.id === activeId);
 }
 
-function useAppNavigationModel(props: AppNavigationProps): NavigationModel {
+function useAppNavigationModel<Route extends string>(
+  props: AppNavigationProps<Route>,
+): NavigationModel<Route> {
   const { items, profile, pathname, theme, insets = {} } = props;
   const [slotHeight, setSlotHeight] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -199,7 +207,11 @@ function useAppNavigationModel(props: AppNavigationProps): NavigationModel {
   };
 }
 
-function SlotsView({ model }: { readonly model: NavigationModel }): ReactNode {
+function SlotsView<Route extends string>({
+  model,
+}: {
+  readonly model: NavigationModel<Route>;
+}): ReactNode {
   const { bar, slots, props } = model;
   return (
     <View
@@ -227,7 +239,11 @@ function SlotsView({ model }: { readonly model: NavigationModel }): ReactNode {
   );
 }
 
-function CollapseToggle({ model }: { readonly model: NavigationModel }): ReactNode {
+function CollapseToggle<Route extends string>({
+  model,
+}: {
+  readonly model: NavigationModel<Route>;
+}): ReactNode {
   const { collapsed, props } = model;
   return (
     <Target
@@ -248,13 +264,13 @@ function CollapseToggle({ model }: { readonly model: NavigationModel }): ReactNo
   );
 }
 
-function SectionChildren({
+function SectionChildren<Route extends string>({
   model,
   item,
   groupId,
 }: {
-  readonly model: NavigationModel;
-  readonly item: NavigationItem<NavigationIcon>;
+  readonly model: NavigationModel<Route>;
+  readonly item: NavigationItem<Route, NavigationIcon>;
   readonly groupId: string;
 }): ReactNode {
   const { state, roving, visible, props } = model;
@@ -289,21 +305,21 @@ function SectionChildren({
   );
 }
 
-function sectionHref(
-  item: NavigationItem<NavigationIcon>,
+function sectionHref<Route extends string>(
+  item: NavigationItem<Route, NavigationIcon>,
   cycle: boolean,
   pathname: string,
-): string {
+): Route {
   return cycle ? nextSectionHref(item, pathname) : item.href;
 }
 
-function NavigationSection({
+function NavigationSection<Route extends string>({
   model,
   item,
   index,
 }: {
-  readonly model: NavigationModel;
-  readonly item: NavigationItem<NavigationIcon>;
+  readonly model: NavigationModel<Route>;
+  readonly item: NavigationItem<Route, NavigationIcon>;
   readonly index: number;
 }): ReactNode {
   const { bar, collapsed, state, props } = model;
@@ -341,12 +357,12 @@ function NavigationSection({
   );
 }
 
-function ProfileTarget({
+function ProfileTarget<Route extends string>({
   model,
   profile,
 }: {
-  readonly model: NavigationModel;
-  readonly profile: NavigationProfile;
+  readonly model: NavigationModel<Route>;
+  readonly profile: NavigationProfile<Route>;
 }): ReactNode {
   const { bar, props } = model;
   return (
@@ -369,7 +385,7 @@ function ProfileTarget({
   );
 }
 
-function surfaceStyle(model: NavigationModel): ViewStyle {
+function surfaceStyle<Route extends string>(model: NavigationModel<Route>): ViewStyle {
   const { bar, collapsed, insets, props } = model;
   return {
     backgroundColor: props.theme.background,
@@ -387,7 +403,7 @@ function surfaceStyle(model: NavigationModel): ViewStyle {
   };
 }
 
-function itemsStyle(model: NavigationModel): StyleProp<ViewStyle> {
+function itemsStyle<Route extends string>(model: NavigationModel<Route>): StyleProp<ViewStyle> {
   if (!model.bar) return styles.railItems;
   const height =
     getNavigationBarHeight(model.fontScale, 0, barMetrics(model.props.theme)) -
@@ -395,11 +411,11 @@ function itemsStyle(model: NavigationModel): StyleProp<ViewStyle> {
   return [styles.barItems, { height }];
 }
 
-function NavigationSurface({
+function NavigationSurface<Route extends string>({
   model,
   backgroundProps,
 }: {
-  readonly model: NavigationModel;
+  readonly model: NavigationModel<Route>;
   readonly backgroundProps: OverlayBackgroundProps;
 }): ReactNode {
   const { bar, collapsed, props, slots } = model;
@@ -434,7 +450,7 @@ function NavigationSurface({
   );
 }
 
-export function AppNavigation(props: AppNavigationProps): ReactNode {
+export function AppNavigation<Route extends string>(props: AppNavigationProps<Route>): ReactNode {
   const model = useAppNavigationModel(props);
   const renderBackground = (backgroundProps: OverlayBackgroundProps = {}): ReactNode => (
     <NavigationSurface model={model} backgroundProps={backgroundProps} />

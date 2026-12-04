@@ -1,5 +1,11 @@
 import type { TelemetryClient } from './client.js';
 
+export {
+  AppErrorBoundary,
+  FailureScreen,
+  type AppErrorBoundaryProps,
+  type FailureScreenProps,
+} from './app-error-boundary.js';
 export * from './core.js';
 
 /** The part of `window` the handlers attach to. */

@@ -35,7 +35,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 it('rotates the current compact section and keeps the profile last', async () => {
-  await render(<NavigationBar profile={{ label: 'Profile', initials: 'A', href: '/profile' }} />);
+  await render(<NavigationBar profile={{ label: 'Profile', initials: 'A', href: '/' }} />);
   expect(screen.getByText('☷', { includeHiddenElements: true })).toHaveStyle({
     color: lightTheme.color.accent,
   });

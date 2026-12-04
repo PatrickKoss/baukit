@@ -19,6 +19,13 @@ import type {
   NotificationRequest,
 } from 'expo-notifications';
 
+export {
+  NOTIFICATION_ROUTE_DATA_KEY,
+  openNotificationTaps,
+  type ExpoNotificationTapsApi,
+  type NotificationTapOptions,
+} from './taps.js';
+
 export const IOS_PENDING_NOTIFICATION_LIMIT = 64;
 
 export type ExpoNotificationsApi = Pick<
