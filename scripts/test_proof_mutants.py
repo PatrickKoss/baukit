@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,9 +49,9 @@ class ProofMutantsTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
+        self.workspace = "rust"
         self.write(".gitignore", "target\n")
-        self.write("rust/crates/demo/Cargo.toml", MANIFEST)
         self.write("models/trace-check.sh", TRACE_CHECK)
         self.git("init", "--quiet")
 
@@ -65,14 +66,16 @@ class ProofMutantsTest(unittest.TestCase):
     def run_main(self, *args: str) -> tuple[int, str]:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            status = proof_mutants.main([*args, "--root", str(self.root)])
+            status = proof_mutants.main([*args, "--root", str(self.root / self.workspace)])
         return status, output.getvalue()
 
     def run_kernel(self, mutant: str, body: str, *args: str) -> tuple[int, str]:
         source = KERNEL.replace("MUTANT", mutant).replace("BODY", body)
-        self.write("rust/crates/demo/src/lib.rs", source)
+        crate = f"{self.workspace}/crates/demo"
+        self.write(f"{crate}/Cargo.toml", MANIFEST)
+        self.write(f"{crate}/src/lib.rs", source)
         result = self.run_main(*args)
-        unchanged = (self.root / "rust/crates/demo/src/lib.rs").read_text(encoding="utf-8")
+        unchanged = (self.root / crate / "src/lib.rs").read_text(encoding="utf-8")
         self.assertEqual(unchanged, source)
         return result
 
@@ -118,7 +121,18 @@ class ProofMutantsTest(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("1 proofs", output)
 
+    def test_the_workspace_can_be_any_directory(self) -> None:
+        for workspace in ("backend", "."):
+            with self.subTest(workspace):
+                self.workspace = workspace
+                status, output = self.run_kernel("cost < left", EXACT)
+                self.assertEqual(status, 0, output)
+                self.assertIn("caught P-01 admits", output)
+                self.assertTrue((self.root / workspace / "target/proof-mutants").is_dir())
+                shutil.rmtree(self.root / workspace / "crates")
+
     def test_an_unknown_proof_name_is_refused(self) -> None:
+        self.write("rust/Cargo.toml", "[workspace]\n")
         with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):
             self.run_main("K-99")
 

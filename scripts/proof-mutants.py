@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Apply each declared `Mutant:` and check that its proof fails.
 
-The proofs run in a copy of the repository under rust/target/proof-mutants, so the worktree never
-changes. Every selected proof first runs on unchanged code and must hold. Then each of its mutants
-must make it fail. A mutant that does not compile, a proof that matches no test and a run that times
-out are errors, and so is a Kani harness with a `kani::cover!` that is missing or not reached.
+The proofs run in a copy of the repository under target/proof-mutants of the Cargo workspace, so the
+worktree never changes. Every selected proof first runs on unchanged code and must hold. Then each
+of its mutants must make it fail. A mutant that does not compile, a proof that matches no test and a
+run that times out are errors, and so is a Kani harness with a `kani::cover!` that is missing or not
+reached.
 
 A test proof that writes traces runs models/trace-check.sh on them, as the model-traces step does. A
 rejected trace is a failed proof. The equivalence tests check the mutants of a Verus twin.
@@ -33,8 +34,9 @@ from proof_headers import Mutant, Proof
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TIMEOUT_SECONDS = 1800
-TWINS = Path("rust/verus/src")
-EQUIVALENCE = Path("rust/verus/equivalence")
+# Relative to the Cargo workspace.
+TWINS = Path("verus/src")
+EQUIVALENCE = Path("verus/equivalence")
 TEST_RESULT = re.compile(
     r"^test (?P<path>\S+)(?: - should panic)? \.\.\. (?P<result>ok|FAILED)$", re.MULTILINE
 )
@@ -75,11 +77,18 @@ def git(root: Path, *args: str) -> list[str]:
     return [line for line in result.stdout.split("\0") if line]
 
 
+def repository(workspace: Path) -> Path:
+    command = ["git", "-C", str(workspace), "rev-parse", "--show-toplevel"]
+    return Path(run_process(command, capture_output=True, text=True, check=True).stdout.strip())
+
+
 class ScratchCopy:
     """A copy of the repository whose files return to their snapshot before each run."""
 
-    def __init__(self, root: Path, work: Path):
+    def __init__(self, workspace: Path, work: Path):
+        root = repository(workspace)
         self.path = work / "copy"
+        self.workspace = self.path / workspace.relative_to(root)
         names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
         self.snapshot = {
             name: (root / name).read_bytes() for name in names if (root / name).is_file()
@@ -97,7 +106,7 @@ class ScratchCopy:
             path.write_bytes(content)
 
     def apply(self, mutant: Mutant, offset: int) -> None:
-        path = self.path / "rust" / mutant.file
+        path = self.workspace / mutant.file
         text = path.read_text(encoding="utf-8")
         path.write_text(
             text[:offset] + mutant.new + text[offset + len(mutant.old) :], encoding="utf-8"
@@ -175,9 +184,9 @@ class Runner:
         return Outcome(Verdict.HOLDS), output
 
     def test(self, proof: Proof) -> tuple[Outcome, Output]:
-        relative = proof.path.relative_to(self.copy.path)
-        is_twin = relative.is_relative_to(TWINS)
-        directory = self.copy.path / EQUIVALENCE if is_twin else package_directory(proof.path)
+        workspace = self.copy.workspace
+        is_twin = proof.path.is_relative_to(workspace / TWINS)
+        directory = workspace / EQUIVALENCE if is_twin else package_directory(proof.path)
         is_integration = proof.path.parent == directory / "tests"
         target = ["--test", proof.path.stem] if is_integration else ["--lib"]
         test_filter = f"{proof.path.stem}::" if is_twin else proof.name
@@ -207,21 +216,23 @@ class Runner:
 
     def mutated(self, proof: Proof, mutant: Mutant) -> Outcome:
         self.copy.restore()
-        rust = self.copy.path / "rust"
-        offsets = proof_headers.locate(mutant, proof.guards, rust)
+        workspace = self.copy.workspace
+        offsets = proof_headers.locate(mutant, proof.guards, workspace)
         if len(offsets) != 1:
             return Outcome(Verdict.ERROR, f"mutant text occurs {len(offsets)} times")
         self.copy.apply(mutant, offsets[0])
         outcome, output = self.prove(proof)
-        package = package_name(rust / mutant.file)
+        package = package_name(workspace / mutant.file)
         if outcome.verdict is not Verdict.ERROR and f"Compiling {package} " not in output.stderr:
             return Outcome(Verdict.ERROR, f"cargo did not rebuild {package} with the mutant")
         return outcome
 
 
-def touched(proof: Proof, rust: Path, changed: set[str]) -> bool:
-    spans = [span.path for guard in proof.guards for span in proof_headers.resolve(guard, rust)]
-    return any(path.relative_to(rust.parent).as_posix() in changed for path in [proof.path, *spans])
+def touched(proof: Proof, copy: ScratchCopy, changed: set[str]) -> bool:
+    spans = [
+        span.path for guard in proof.guards for span in proof_headers.resolve(guard, copy.workspace)
+    ]
+    return any(path.relative_to(copy.path).as_posix() in changed for path in [proof.path, *spans])
 
 
 def changed_files(root: Path, base: str) -> set[str]:
@@ -263,10 +274,10 @@ def run_proofs(runner: Runner, proofs: list[Proof]) -> int:
     return failures
 
 
-def select(arguments: argparse.Namespace, proofs: list[Proof], rust: Path) -> list[Proof]:
+def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy) -> list[Proof]:
     if arguments.changed_since:
-        changed = changed_files(arguments.root, arguments.changed_since)
-        return [proof for proof in proofs if touched(proof, rust, changed)]
+        changed = changed_files(repository(arguments.root), arguments.changed_since)
+        return [proof for proof in proofs if touched(proof, copy, changed)]
     wanted = set(arguments.proofs)
     unknown = wanted - {proof.name for proof in proofs} - {proof.plan_id for proof in proofs}
     if unknown:
@@ -283,18 +294,20 @@ def main(argv: list[str] | None = None) -> int:
         help="only proofs whose file or guarded files differ from the merge base with BASE",
     )
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS, help="per run")
-    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument(
+        "--root", type=Path, default=ROOT / "rust", help="the Cargo workspace directory"
+    )
     arguments = parser.parse_args(argv)
     if arguments.proofs and arguments.changed_since:
         parser.error("name proofs or pass --changed-since, not both")
-    work = arguments.root / "rust" / "target" / "proof-mutants"
+    arguments.root = arguments.root.resolve()
+    work = arguments.root / "target" / "proof-mutants"
     work.mkdir(parents=True, exist_ok=True)
     with (work / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         copy = ScratchCopy(arguments.root, work)
         copy.restore()
-        rust = copy.path / "rust"
-        proofs = select(arguments, proof_headers.collect(rust)[0], rust)
+        proofs = select(arguments, proof_headers.collect(copy.workspace)[0], copy)
         failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
         copy.restore()
     print(f"proof-mutants: {len(proofs)} proofs, {failures} failures")
