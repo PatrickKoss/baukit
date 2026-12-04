@@ -1,5 +1,10 @@
 import Constants from 'expo-constants';
-import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
+import * as Network from 'expo-network';
+import {
+  OriginCooldown,
+  trackNetworkConnectivity,
+  type FetchImplementation,
+} from '@baukit/api-runtime';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
 import {
@@ -12,7 +17,6 @@ import {
 import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
-import { trackNetworkConnectivity } from './network-connectivity';
 import { createAppTelemetry } from './telemetry';
 
 export interface Item {
@@ -37,7 +41,7 @@ export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
   Date.now,
 );
-const connectivity = trackNetworkConnectivity(() => {
+const connectivity = trackNetworkConnectivity(Network, () => {
   apiCooldown.reconnected();
 });
 

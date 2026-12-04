@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `AppErrorBoundary` reports a render error and shows a screen with a retry button. New peer dependency `react-native`.
+- `failOnUnexpectedConsole` from `@baukit/telemetry-native/testing` fails a Jest test that logs an error or a warning.
+
 ## 0.38.0
 
 ### Minor Changes

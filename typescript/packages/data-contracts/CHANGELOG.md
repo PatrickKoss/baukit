@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- New dependency `@baukit/async`.
+- `useSessionPersistence` from `@baukit/data-contracts/react` opens, closes and erases the profile's partition as the session changes.
+- `WebStorageScopedPersistenceRegistryStore` and `SecureStoreScopedPersistenceRegistryStore` store the partition registry.
+- `ScopedPersistenceLifecycle.subscribe(listener)` reports state changes.
+
 ## 0.38.0
 
 ### Minor Changes

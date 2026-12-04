@@ -1,7 +1,3 @@
-import type { ExpoConfig } from 'expo/config';
-
-import { MOBILE_OIDC_CLIENT_ID } from './product.ts';
-
 export const DEFAULT_VERSION_CODE = 1;
 const MAX_VERSION_CODE = 2_100_000_000;
 const VARIANTS = ['dev', 'lab'] as const;
@@ -14,6 +10,22 @@ const DEV_BADGE_PLUGIN = './plugins/with-variant-badge.cjs';
 export type AppVariant = (typeof VARIANTS)[number];
 
 type BuildEnvironment = Readonly<Record<string, string | undefined>>;
+
+export interface BuildVariantProduct {
+  readonly productName: string;
+  /** The client a variant signs in with unless `EXPO_PUBLIC_LAB_OIDC_CLIENT_ID` is set. */
+  readonly oidcClientId: string;
+}
+
+/** The fields of an `ExpoConfig` that a variant changes. */
+export interface VariantConfig {
+  readonly name: string;
+  readonly scheme?: string | string[];
+  readonly plugins?: readonly unknown[];
+  readonly extra?: Readonly<Record<string, unknown>>;
+  readonly ios?: { readonly bundleIdentifier?: string };
+  readonly android?: { readonly package?: string };
+}
 
 export interface BuildVariant {
   readonly variant: AppVariant;
@@ -90,7 +102,7 @@ function versionCodeFrom(environment: BuildEnvironment): number {
 /** Reads `APP_VARIANT` and the settings that go with it; `undefined` means a plain build. */
 export function buildVariantFrom(
   environment: BuildEnvironment,
-  productName: string,
+  { productName, oidcClientId }: BuildVariantProduct,
 ): BuildVariant | undefined {
   const variant = text(environment, 'APP_VARIANT');
   if (variant === '') return undefined;
@@ -112,20 +124,20 @@ export function buildVariantFrom(
       text(environment, 'EXPO_PUBLIC_LAB_OIDC_ISSUER') ||
         `https://id.${labDomain}/realms/${productName}`,
     ),
-    oidcClientId: text(environment, 'EXPO_PUBLIC_LAB_OIDC_CLIENT_ID') || MOBILE_OIDC_CLIENT_ID,
+    oidcClientId: text(environment, 'EXPO_PUBLIC_LAB_OIDC_CLIENT_ID') || oidcClientId,
   };
 }
 
 /** Applies a variant's identity, deep-link scheme, version code and API URL; `signIn` lands in `extra`. */
-export function withBuildVariant(
-  config: ExpoConfig,
+export function withBuildVariant<Config extends VariantConfig>(
+  config: Config,
   build: BuildVariant,
   signIn: Readonly<Record<string, unknown>>,
-): ExpoConfig {
+): Config {
   const dev = build.variant === 'dev';
   const suffix = dev ? '.dev' : '';
-  const android = config.android ?? {};
-  const ios = config.ios ?? {};
+  const android: VariantConfig['android'] = config.android ?? {};
+  const ios: VariantConfig['ios'] = config.ios ?? {};
   return {
     ...config,
     name: dev ? `${config.name} Dev` : config.name,

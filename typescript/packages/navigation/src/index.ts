@@ -1,6 +1,9 @@
 import { getLayoutMode } from '@baukit/ui-tokens';
 import type { ReactNode } from 'react';
 
+export * from './back-or-replace.js';
+export * from './route-state.js';
+
 export interface NavigationSubItem<Icon = unknown> {
   readonly id: string;
   readonly label: string;

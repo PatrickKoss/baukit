@@ -4,7 +4,7 @@ import { AccessibilityInfo, Text } from 'react-native';
 
 import { createApiAvailabilityStore } from './api-availability';
 import { formatRetryTime } from './api-status';
-import { ApiUnavailableBanner, AppErrorBoundary } from './app-status';
+import { ApiUnavailableBanner, ThemedErrorBoundary } from './app-status';
 import { initializeI18n } from './localization/i18n';
 
 jest.mock('./theme', () => {
@@ -53,7 +53,9 @@ describe('ApiUnavailableBanner', () => {
         `Der Dienst ist nicht erreichbar. Neuer Versuch um ${formatRetryTime(RETRY_AT, 'de')}.`,
       ),
     ).toBeOnTheScreen();
-    store.markAvailable();
+    await act(() => {
+      store.markAvailable();
+    });
   });
 });
 
@@ -62,7 +64,7 @@ function Flaky({ crash }: { readonly crash: () => boolean }): ReactElement {
   return <Text>Recovered</Text>;
 }
 
-describe('AppErrorBoundary', () => {
+describe('ThemedErrorBoundary', () => {
   it('announces the crash and recovers on retry', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
@@ -70,9 +72,9 @@ describe('AppErrorBoundary', () => {
     const captureError = jest.fn(() => Promise.resolve());
     const telemetry = { captureError };
     await render(
-      <AppErrorBoundary telemetry={telemetry}>
+      <ThemedErrorBoundary telemetry={telemetry}>
         <Flaky crash={() => broken} />
-      </AppErrorBoundary>,
+      </ThemedErrorBoundary>,
     );
 
     expect(spoken).toHaveBeenCalledWith('Something went wrong');

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `backOrReplace`, `browserNavigation` and `deriveDetailRouteState` for deep-linkable screens.
+
 ## 0.38.0
 
 ### Minor Changes

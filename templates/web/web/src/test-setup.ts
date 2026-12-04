@@ -1,4 +1,7 @@
-import { vi } from 'vitest';
+import { failOnUnexpectedConsole } from '@baukit/telemetry-web/testing';
+import { afterAll, afterEach, vi } from 'vitest';
+
+failOnUnexpectedConsole({ afterEach, afterAll });
 
 // main.tsx loads the config before any app module runs. Tests import app modules directly, so
 // every fresh copy of the module starts with the test config, also after vi.resetModules().

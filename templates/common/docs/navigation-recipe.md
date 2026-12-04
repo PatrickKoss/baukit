@@ -33,7 +33,7 @@ A screen reached by a deep link has no history behind it. If its back control on
 
 The fallback is the screen's semantic parent. A detail screen falls back to its list, a nested form to the flow that owns it. Give each call site its own fallback.
 
-The generated web app has `web/src/back-or-replace.ts`. Its `canGoBack` is required, and `browserNavigation()` reads `history.length > 1`, calls `history.back()` and calls `location.replace()`. The generated mobile app has `mobile/src/back-or-replace.ts`. Its `canGoBack` is optional, and a missing `canGoBack` falls through to `replace`. `useBackOrReplace()` passes Expo Router's router. The `back-or-replace.test.ts` files next to them cover each branch. `e2e/tests/qa-route-state.spec.ts` loads deep links cold and requires a recovery control on screen.
+`backOrReplace(navigation, fallback)` from `@baukit/navigation` does both. On the web, pass `browserNavigation()`, which reads `history.length > 1`, calls `history.back()` and calls `location.replace()`. On mobile, pass the result of Expo Router's `useRouter()`. `e2e/tests/qa-route-state.spec.ts` loads deep links cold and requires a recovery control on screen.
 
 ## Reduced motion
 

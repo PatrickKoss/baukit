@@ -1,3 +1,4 @@
+import type { FailureScreenProps } from '@baukit/telemetry-web';
 import { useSyncExternalStore } from 'react';
 
 import {
@@ -16,6 +17,12 @@ function currentLocale(): string {
 
 export function statusCopy(locale: string = currentLocale()): StatusCopy {
   return locale.toLowerCase().split('-')[0] === 'de' ? germanCatalog.status : englishCatalog.status;
+}
+
+/** Text of the root error boundary. */
+export function crashCopy(): FailureScreenProps {
+  const copy = statusCopy();
+  return { title: copy.crashed, detail: copy.crashedDetail, reload: copy.reload };
 }
 
 export function unavailableMessage(retryAt: number, locale: string = currentLocale()): string {

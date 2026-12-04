@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `AppErrorBoundary` reports a render error and shows `FailureScreen`.
+- `failOnUnexpectedConsole` from `@baukit/telemetry-web/testing` fails a test that logs an error or a warning.
+
 ## 0.38.0
 
 ### Minor Changes

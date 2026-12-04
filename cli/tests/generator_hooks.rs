@@ -106,8 +106,8 @@ fn mobile_client_and_redirect_path_come_from_the_manifest() -> anyhow::Result<()
         assert!(source.contains("path: OIDC_REDIRECT_PATH"), "{path}");
         assert!(!source.contains("'oauth'"), "{path}");
     }
-    let variant = fs::read_to_string(root.join("mobile/src/build-variant.ts"))?;
-    assert!(variant.contains("|| MOBILE_OIDC_CLIENT_ID"));
+    let app_config = fs::read_to_string(root.join("mobile/app.config.ts"))?;
+    assert!(app_config.contains("oidcClientId: MOBILE_OIDC_CLIENT_ID,"));
     let realm = fs::read_to_string(root.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"clientId\": \"hero-native\""));
     assert!(realm.contains(

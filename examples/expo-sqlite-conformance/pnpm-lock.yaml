@@ -163,6 +163,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@baukit/async': file:../../typescript/packages/async
   glob@^13: ^14.0.7
   minimatch@^10: ^11.0.9
   minimatch@^11: ^11.0.9
@@ -180,10 +181,10 @@ importers:
         version: file:../../typescript/packages/async(react@19.2.3)
       '@baukit/data-contracts':
         specifier: file:../../typescript/packages/data-contracts
-        version: file:../../typescript/packages/data-contracts
+        version: file:../../typescript/packages/data-contracts(react@19.2.3)
       '@baukit/data-contracts-expo-sqlite':
         specifier: file:../../typescript/packages/data-contracts-expo-sqlite
-        version: file:../../typescript/packages/data-contracts-expo-sqlite(@baukit/data-contracts@file:../../typescript/packages/data-contracts)(expo-sqlite@57.0.5(expo@57.0.33(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))
+        version: file:../../typescript/packages/data-contracts-expo-sqlite(@baukit/data-contracts@file:../../typescript/packages/data-contracts(react@19.2.3))(expo-sqlite@57.0.5(expo@57.0.33(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))
       expo:
         specifier: 57.0.33
         version: 57.0.33(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@6.0.3)
@@ -583,6 +584,11 @@ packages:
   '@baukit/data-contracts@file:../../typescript/packages/data-contracts':
     resolution: {directory: ../../typescript/packages/data-contracts, type: directory}
     engines: {node: '>=24.0.0'}
+    peerDependencies:
+      react: ^19.2.0
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@cacheable/memory@2.2.0':
     resolution: {integrity: sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ==}
@@ -2989,12 +2995,16 @@ snapshots:
     optionalDependencies:
       react: 19.2.3
 
-  '@baukit/data-contracts-expo-sqlite@file:../../typescript/packages/data-contracts-expo-sqlite(@baukit/data-contracts@file:../../typescript/packages/data-contracts)(expo-sqlite@57.0.5(expo@57.0.33(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))':
+  '@baukit/data-contracts-expo-sqlite@file:../../typescript/packages/data-contracts-expo-sqlite(@baukit/data-contracts@file:../../typescript/packages/data-contracts(react@19.2.3))(expo-sqlite@57.0.5(expo@57.0.33(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))':
     dependencies:
-      '@baukit/data-contracts': file:../../typescript/packages/data-contracts
+      '@baukit/data-contracts': file:../../typescript/packages/data-contracts(react@19.2.3)
       expo-sqlite: 57.0.5(expo@57.0.33(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@6.0.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
 
-  '@baukit/data-contracts@file:../../typescript/packages/data-contracts': {}
+  '@baukit/data-contracts@file:../../typescript/packages/data-contracts(react@19.2.3)':
+    dependencies:
+      '@baukit/async': file:../../typescript/packages/async(react@19.2.3)
+    optionalDependencies:
+      react: 19.2.3
 
   '@cacheable/memory@2.2.0':
     dependencies:
