@@ -52,7 +52,7 @@ that names no function, and on a mutant whose `old` text is gone or no longer un
 
 ## Declared mutants
 
-`scripts/proof-mutants.py` copies the repository to `rust/target/proof-mutants`. It runs each
+`scripts/proof-mutants.py` copies the repository to `rust/target/proof-mutants`. `--root DIR` names another Cargo workspace. It runs each
 proof there on unchanged code, then once per `Mutant:` with that change applied. The run fails when
 a proof still passes with its mutant. It also fails when the proof doesn't hold without one, when a
 mutant doesn't compile, when no test matches the proof, and when a run times out.
