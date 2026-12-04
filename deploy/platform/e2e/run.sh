@@ -506,6 +506,13 @@ memory_peaks() {
     "max by (namespace, pod, container) (max_over_time(container_memory_working_set_bytes{container!=\"\",container!=\"POD\"}[3h]))"
 }
 
+# Shows where the Flux workers wait when reconciliation stalls.
+flux_goroutines() {
+  local pod
+  pod=$(kubectl -n flux-system get pods -l app=kustomize-controller -o jsonpath='{.items[0].metadata.name}')
+  kubectl get --raw "/api/v1/namespaces/flux-system/pods/$pod:8080/proxy/debug/pprof/goroutine?debug=2"
+}
+
 collect_artifacts() {
   printf 'Collecting artifacts into %s\n' "$artifacts_dir"
   kubectl get events -A --sort-by=.lastTimestamp >"$artifacts_dir/events.txt" 2>&1 || true
@@ -519,6 +526,8 @@ collect_artifacts() {
   mkdir -p "$artifacts_dir/logs"
   local server=k3d-$cluster_name-server-0 namespace pod
   docker logs --timestamps "$server" >"$artifacts_dir/logs/$server.log" 2>&1 || true
+  docker exec "$server" ipset save >"$artifacts_dir/ipsets.txt" 2>&1 || true
+  flux_goroutines >"$artifacts_dir/kustomize-controller-goroutines.txt" 2>&1 || true
   docker inspect --format '{{.RestartCount}}' "$server" >"$artifacts_dir/logs/$server.restart-count" 2>&1 || true
   while read -r namespace pod; do
     kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=2000 \
