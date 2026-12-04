@@ -1,7 +1,7 @@
 // njs 1.0.1 (native engine and QuickJS) and Node 24. The native engine has no
 // destructuring, for...of, classes, or named exports, so this file uses none.
 
-const MEDIA_GRANT_MODE = "playback";
+const MEDIA_GRANT_MODE = 'playback';
 const MAX_GRANT_LIFETIME_SECONDS = 3600;
 const MAX_CLOCK_SKEW_SECONDS = 60;
 const MIN_SECRET_BYTES = 32;
@@ -10,27 +10,31 @@ const MAX_PATH_BYTES = 512;
 const MAX_EXPIRES_DIGITS = 10;
 const SIGNATURE_BYTES = 32;
 const SIGNATURE_BASE64URL_LENGTH = 43;
-const QUERY_NAMES = ["expires", "keyId", "mode", "signature"];
+const QUERY_NAMES = ['expires', 'keyId', 'mode', 'signature'];
 const QUERY_SEPARATOR_BYTES = QUERY_NAMES.length * 2 - 1;
-const MAX_QUERY_BYTES = QUERY_NAMES.join("").length + QUERY_SEPARATOR_BYTES +
-  MAX_EXPIRES_DIGITS + MAX_KEY_ID_BYTES + MEDIA_GRANT_MODE.length +
+const MAX_QUERY_BYTES =
+  QUERY_NAMES.join('').length +
+  QUERY_SEPARATOR_BYTES +
+  MAX_EXPIRES_DIGITS +
+  MAX_KEY_ID_BYTES +
+  MEDIA_GRANT_MODE.length +
   SIGNATURE_BASE64URL_LENGTH;
-const METHODS = ["GET", "HEAD"];
+const METHODS = ['GET', 'HEAD'];
 const KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const EXPIRES_PATTERN = /^[1-9][0-9]*$/;
 const PATH_SEGMENT_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 const KEY_ENV = {
-  currentKeyId: "MEDIA_GRANT_KEY_ID",
-  currentSecret: "MEDIA_GRANT_SIGNING_KEY",
-  previousKeyId: "MEDIA_GRANT_PREVIOUS_KEY_ID",
-  previousSecret: "MEDIA_GRANT_PREVIOUS_SIGNING_KEY",
+  currentKeyId: 'MEDIA_GRANT_KEY_ID',
+  currentSecret: 'MEDIA_GRANT_SIGNING_KEY',
+  previousKeyId: 'MEDIA_GRANT_PREVIOUS_KEY_ID',
+  previousSecret: 'MEDIA_GRANT_PREVIOUS_SIGNING_KEY',
 };
-const CACHE_CONTROL_VARIABLE = "media_grant_cache_control";
+const CACHE_CONTROL_VARIABLE = 'media_grant_cache_control';
 const FORBIDDEN = 403;
 const FIRST_ERROR_STATUS = 400;
 const MILLISECONDS_PER_SECOND = 1000;
-const HTTP_VERSION_SEPARATOR = " HTTP/";
+const HTTP_VERSION_SEPARATOR = ' HTTP/';
 
 function configurationError(code) {
   const error = new Error(code);
@@ -42,7 +46,7 @@ function configurationError(code) {
 // None of the accepted alphabets contain "\n", so rejecting it restores an
 // end-of-input anchor in every engine.
 function matchesWhole(pattern, text) {
-  return text.indexOf("\n") === -1 && pattern.test(text);
+  return text.indexOf('\n') === -1 && pattern.test(text);
 }
 
 function rejected(code) {
@@ -50,25 +54,28 @@ function rejected(code) {
 }
 
 function decodeCanonical(text) {
-  if (typeof text !== "string" || !matchesWhole(BASE64URL_PATTERN, text)) return null;
-  const bytes = Buffer.from(text, "base64url");
-  return bytes.toString("base64url") === text ? bytes : null;
+  if (typeof text !== 'string' || !matchesWhole(BASE64URL_PATTERN, text)) return null;
+  const bytes = Buffer.from(text, 'base64url');
+  return bytes.toString('base64url') === text ? bytes : null;
 }
 
 function validKeyId(keyId) {
-  return typeof keyId === "string" && keyId.length <= MAX_KEY_ID_BYTES &&
-    matchesWhole(KEY_ID_PATTERN, keyId);
+  return (
+    typeof keyId === 'string' &&
+    keyId.length <= MAX_KEY_ID_BYTES &&
+    matchesWhole(KEY_ID_PATTERN, keyId)
+  );
 }
 
 async function hmacSha256(secret, input) {
   const key = await crypto.subtle.importKey(
-    "raw",
+    'raw',
     secret,
-    { name: "HMAC", hash: "SHA-256" },
+    { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ["sign"],
+    ['sign'],
   );
-  const tag = await crypto.subtle.sign("HMAC", key, Buffer.from(input, "utf8"));
+  const tag = await crypto.subtle.sign('HMAC', key, Buffer.from(input, 'utf8'));
   return new Uint8Array(tag);
 }
 
@@ -86,20 +93,21 @@ function signingInput(path, expires, keyId) {
 }
 
 function validMediaPath(path) {
-  if (typeof path !== "string" || path.charAt(0) !== "/") return false;
-  if (Buffer.byteLength(path, "utf8") > MAX_PATH_BYTES) return false;
-  return path.slice(1).split("/").every((segment) =>
-    matchesWhole(PATH_SEGMENT_PATTERN, segment)
-  );
+  if (typeof path !== 'string' || path.charAt(0) !== '/') return false;
+  if (Buffer.byteLength(path, 'utf8') > MAX_PATH_BYTES) return false;
+  return path
+    .slice(1)
+    .split('/')
+    .every((segment) => matchesWhole(PATH_SEGMENT_PATTERN, segment));
 }
 
 // The secret stays in a closure so JSON.stringify and logging never see it.
 function loadMediaGrantKey(keyId, secretBase64url) {
-  if (!validKeyId(keyId)) throw configurationError("invalid_key_id");
+  if (!validKeyId(keyId)) throw configurationError('invalid_key_id');
   const secret = decodeCanonical(secretBase64url);
-  if (secret === null) throw configurationError("invalid_secret_encoding");
+  if (secret === null) throw configurationError('invalid_secret_encoding');
   if (secret.length < MIN_SECRET_BYTES) {
-    throw configurationError("secret_too_short");
+    throw configurationError('secret_too_short');
   }
   return Object.freeze({
     keyId: keyId,
@@ -110,34 +118,32 @@ function loadMediaGrantKey(keyId, secretBase64url) {
 function loadMediaGrantKeyRing(current, previous) {
   const retiring = previous || null;
   if (retiring !== null && retiring.keyId === current.keyId) {
-    throw configurationError("duplicate_key_id");
+    throw configurationError('duplicate_key_id');
   }
   return Object.freeze({ current: current, previous: retiring });
 }
 
 function loadMediaGrantKeyRingFromEnv(env) {
-  const current = loadMediaGrantKey(
-    env[KEY_ENV.currentKeyId],
-    env[KEY_ENV.currentSecret],
-  );
-  const previousKeyId = env[KEY_ENV.previousKeyId] || "";
-  const previousSecret = env[KEY_ENV.previousSecret] || "";
-  const previous = previousKeyId === "" && previousSecret === ""
-    ? null
-    : loadMediaGrantKey(previousKeyId, previousSecret);
+  const current = loadMediaGrantKey(env[KEY_ENV.currentKeyId], env[KEY_ENV.currentSecret]);
+  const previousKeyId = env[KEY_ENV.previousKeyId] || '';
+  const previousSecret = env[KEY_ENV.previousSecret] || '';
+  const previous =
+    previousKeyId === '' && previousSecret === ''
+      ? null
+      : loadMediaGrantKey(previousKeyId, previousSecret);
   return loadMediaGrantKeyRing(current, previous);
 }
 
 function parseQuery(query) {
-  if (typeof query !== "string") return null;
-  if (Buffer.byteLength(query, "utf8") > MAX_QUERY_BYTES) return null;
-  const parts = query.split("&");
+  if (typeof query !== 'string') return null;
+  if (Buffer.byteLength(query, 'utf8') > MAX_QUERY_BYTES) return null;
+  const parts = query.split('&');
   if (parts.length !== QUERY_NAMES.length) return null;
   const values = [];
   for (let index = 0; index < parts.length; index++) {
     const prefix = `${QUERY_NAMES[index]}=`;
     const value = parts[index].slice(prefix.length);
-    if (!parts[index].startsWith(prefix) || value === "") return null;
+    if (!parts[index].startsWith(prefix) || value === '') return null;
     values.push(value);
   }
   const expires = values[0];
@@ -160,9 +166,9 @@ function parseQuery(query) {
 }
 
 function expiryError(expires, now) {
-  if (expires <= now) return "expired";
+  if (expires <= now) return 'expired';
   if (expires - now > MAX_GRANT_LIFETIME_SECONDS + MAX_CLOCK_SKEW_SECONDS) {
-    return "expiry_too_far";
+    return 'expiry_too_far';
   }
   return null;
 }
@@ -177,21 +183,19 @@ function selectKey(ring, keyId) {
 
 // request: { method, path (raw, before decoding), query, now (Unix seconds) }.
 async function verifyMediaGrant(ring, request) {
-  if (METHODS.indexOf(request.method) === -1) return rejected("invalid_method");
-  if (!validMediaPath(request.path)) return rejected("invalid_path");
+  if (METHODS.indexOf(request.method) === -1) return rejected('invalid_method');
+  if (!validMediaPath(request.path)) return rejected('invalid_path');
   const grant = parseQuery(request.query);
   if (grant === null || !Number.isSafeInteger(request.now)) {
-    return rejected("invalid_query");
+    return rejected('invalid_query');
   }
   const expiry = expiryError(grant.expires, request.now);
   if (expiry !== null) return rejected(expiry);
   const key = selectKey(ring, grant.keyId);
-  if (key === null) return rejected("unknown_key");
-  const expected = await key.mac(
-    signingInput(request.path, grant.expires, key.keyId),
-  );
+  if (key === null) return rejected('unknown_key');
+  const expected = await key.mac(signingInput(request.path, grant.expires, key.keyId));
   if (!constantTimeEqual(expected, grant.signature)) {
-    return rejected("invalid_signature");
+    return rejected('invalid_signature');
   }
   return { ok: true, keyId: key.keyId, expires: grant.expires };
 }
@@ -201,16 +205,14 @@ async function verifyMediaGrant(ring, request) {
 function requestTarget(r) {
   const line = r.variables.request;
   const prefix = `${r.method} `;
-  if (typeof line !== "string" || !line.startsWith(prefix)) return null;
+  if (typeof line !== 'string' || !line.startsWith(prefix)) return null;
   const versionStart = line.indexOf(HTTP_VERSION_SEPARATOR, prefix.length);
   if (versionStart === -1) return null;
   return line.slice(prefix.length, versionStart);
 }
 
 function splitRequestUri(requestUri) {
-  const queryStart = typeof requestUri === "string"
-    ? requestUri.indexOf("?")
-    : -1;
+  const queryStart = typeof requestUri === 'string' ? requestUri.indexOf('?') : -1;
   if (queryStart <= 0) return null;
   return {
     path: requestUri.slice(0, queryStart),
@@ -237,10 +239,12 @@ async function authorize(r) {
       return;
     }
     const now = nowSeconds();
-    const result = await verifyMediaGrant(
-      loadMediaGrantKeyRingFromEnv(process.env),
-      { method: r.method, path: target.path, query: target.query, now: now },
-    );
+    const result = await verifyMediaGrant(loadMediaGrantKeyRingFromEnv(process.env), {
+      method: r.method,
+      path: target.path,
+      query: target.query,
+      now: now,
+    });
     if (!result.ok) {
       r.return(FORBIDDEN);
       return;
@@ -257,10 +261,10 @@ async function authorize(r) {
 // response into a 416, so error responses drop the grant's Cache-Control.
 function responseHeaders(r) {
   if (r.status >= FIRST_ERROR_STATUS) {
-    delete r.headersOut["Cache-Control"];
+    delete r.headersOut['Cache-Control'];
     return;
   }
-  r.headersOut["Cache-Control"] = r.variables[CACHE_CONTROL_VARIABLE];
+  r.headersOut['Cache-Control'] = r.variables[CACHE_CONTROL_VARIABLE];
 }
 
 const protocol = Object.freeze({

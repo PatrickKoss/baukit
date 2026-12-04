@@ -35,7 +35,10 @@ function parseKind(name: string, kind: string): RuntimeValueKind {
   throw new Error(`runtime value ${name} has unknown kind ${kind}`);
 }
 
-function parseRequirement(name: string, text: string): Pick<RuntimeValueSpec, 'required' | 'requiredUnless'> {
+function parseRequirement(
+  name: string,
+  text: string,
+): Pick<RuntimeValueSpec, 'required' | 'requiredUnless'> {
   if (text.startsWith(REQUIRED_UNLESS) && text.length > REQUIRED_UNLESS.length) {
     return { required: false, requiredUnless: text.slice(REQUIRED_UNLESS.length) };
   }
@@ -162,6 +165,9 @@ function slotValue(spec: RuntimeValueSpec, value: string | undefined): string | 
 }
 
 /** Policy slot values: the origin of a URL, the frontend API origin of a Clerk key. */
-export function policySlotValues(specs: readonly RuntimeValueSpec[], values: RuntimeEnv): SlotValues {
+export function policySlotValues(
+  specs: readonly RuntimeValueSpec[],
+  values: RuntimeEnv,
+): SlotValues {
   return Object.fromEntries(specs.map((spec) => [spec.name, slotValue(spec, values[spec.name])]));
 }

@@ -41,7 +41,10 @@ describe('browserSignInClient', () => {
     client.subscribe((session) => sessions.push(session?.subject));
 
     expect(create).not.toHaveBeenCalled();
-    await expect(client.initialize()).resolves.toMatchObject({ subject: 'user_1', accessToken: token });
+    await expect(client.initialize()).resolves.toMatchObject({
+      subject: 'user_1',
+      accessToken: token,
+    });
     await expect(client.accessToken({ forceRefresh: true })).resolves.toBe(token);
 
     expect(create).toHaveBeenCalledTimes(1);

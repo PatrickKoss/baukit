@@ -20,7 +20,11 @@ export interface RunResult {
   readonly error?: Error;
 }
 
-export type Run = (command: string, args: readonly string[], env?: Readonly<Record<string, string>>) => RunResult;
+export type Run = (
+  command: string,
+  args: readonly string[],
+  env?: Readonly<Record<string, string>>,
+) => RunResult;
 
 function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value === '' ? undefined : value;
@@ -63,12 +67,21 @@ function exportDatabaseEvents(check: TraceCheck, run: Run): void {
 /** Throws with collect's report, which names the first unmatched line and its action, unless every trace is accepted. */
 export function checkTraces(check: TraceCheck, run: Run): string {
   exportDatabaseEvents(check, run);
-  const result = run(check.baukit, ['models', 'trace', '--collect', check.dir, '--models', check.models]);
+  const result = run(check.baukit, [
+    'models',
+    'trace',
+    '--collect',
+    check.dir,
+    '--models',
+    check.models,
+  ]);
   if (result.error !== undefined) {
     throw new Error(`Could not run ${check.baukit}: ${result.error.message}`);
   }
   if (result.status !== 0) {
-    throw new Error(`Trace validation failed with exit ${String(result.status)}:\n${report(result)}`);
+    throw new Error(
+      `Trace validation failed with exit ${String(result.status)}:\n${report(result)}`,
+    );
   }
   return report(result);
 }

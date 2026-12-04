@@ -4,6 +4,7 @@
 
 {% if context.web or context.mobile %}- `eslint.config.js` calls one factory from `@baukit/eslint-config`, the lint script is `eslint . --max-warnings=0`, and `tsconfig.json` extends `@baukit/eslint-config/tsconfig/strict.json`. Copy these from a fresh render, delete the eslint plugins, `@eslint/*`, `globals` and `typescript-eslint` from `devDependencies`, and copy `eslint.config.mjs` to the repository root. Keep your own rules after the factory's, and pass `tokenFiles` when your colors live elsewhere.
 {% endif %}{% if context.quality_strict and (context.web or context.mobile) %}- Breaking: the strict gate has a `lint-audit` step. It fails on a tracked file without a lint config, with a weaker rule or without the strict compiler flags. If another package needs an install first, set `lint_audit_after` in `scripts/quality-gate.local.sh` to its install step.
+{% endif %}{% if context.web or context.mobile %}- Breaking: {{ "the strict gate has a `ts-format` step, which" if context.quality_strict else "CI" }} runs `baukit-format` and fails on files prettier would change. Run `corepack pnpm --dir {{ "web" if context.web else "mobile" }} exec baukit-format --write`, commit the result alone and list that commit in `.git-blame-ignore-revs`. Delete your own prettier config and set `"prettier": "@baukit/eslint-config/prettier"` in each `package.json` for your editor.
 {% endif %}{% if context.backend %}- `scripts/openapi-client.sh` writes `@generated` as the first line of the client. Run it once and commit the result.
 {% endif %}
 

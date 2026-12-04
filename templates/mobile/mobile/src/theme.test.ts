@@ -23,17 +23,12 @@ describe('theme resolution', () => {
   it.each([
     ['light', lightTheme],
     ['dark', darkTheme],
-  ] as const)(
-    'provides a validated %s semantic token tree',
-    (scheme, theme) => {
-      expect(validateTokens(themeTokenSource)).toEqual([]);
-      expect(checkContrast(themeTokenSource)).toEqual([]);
-      expect(theme.scheme).toBe(scheme);
-      expect(
-        Object.values(theme.color).every((color) => color.length > 0),
-      ).toBe(true);
-    },
-  );
+  ] as const)('provides a validated %s semantic token tree', (scheme, theme) => {
+    expect(validateTokens(themeTokenSource)).toEqual([]);
+    expect(checkContrast(themeTokenSource)).toEqual([]);
+    expect(theme.scheme).toBe(scheme);
+    expect(Object.values(theme.color).every((color) => color.length > 0)).toBe(true);
+  });
 
   it('maps semantic colors into the navigation theme', () => {
     const navigationTheme = createNavigationTheme(darkTheme);
@@ -52,10 +47,7 @@ describe('theme resolution', () => {
     const root = { style: { setProperty } };
 
     applyWebFocusColor(lightTheme.color.focus, 'web', root);
-    expect(setProperty).toHaveBeenCalledWith(
-      '--app-focus-color',
-      lightTheme.color.focus,
-    );
+    expect(setProperty).toHaveBeenCalledWith('--app-focus-color', lightTheme.color.focus);
 
     applyWebFocusColor(darkTheme.color.focus, 'ios', root);
     expect(setProperty).toHaveBeenCalledTimes(1);

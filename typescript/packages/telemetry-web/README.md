@@ -42,13 +42,13 @@ root.render(
 The client starts at the `error` level. A report then holds only these attributes, and the relay
 drops any other key it receives:
 
-| Attribute | Source |
-|---|---|
-| `exception.type` | the error's `name`, or the JavaScript type of a thrown non-error |
-| `component.name` | the boundary's `component` prop (`root` by default) |
-| `http.route` | your `routeTemplate()` callback. Return a template like `/items/:id`, never a concrete path |
-| `app.version`, `app.build` | the options you pass |
-| `request_id` | the `requestId` of an `@baukit/api-runtime` error, taken from the failed response |
+| Attribute                  | Source                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `exception.type`           | the error's `name`, or the JavaScript type of a thrown non-error                            |
+| `component.name`           | the boundary's `component` prop (`root` by default)                                         |
+| `http.route`               | your `routeTemplate()` callback. Return a template like `/items/:id`, never a concrete path |
+| `app.version`, `app.build` | the options you pass                                                                        |
+| `request_id`               | the `requestId` of an `@baukit/api-runtime` error, taken from the failed response           |
 
 The record's `traceId` is the trace id the failed API call sent in `traceparent`. An error without
 a request gets a fresh trace id.

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.9.1",
+  "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },

@@ -52,7 +52,9 @@ function AppNavigator({
       sessionExpiredReason={auth.sessionExpiredReason}
       profileId={profileId}
     >
-      {profileError === undefined ? null : <Text accessibilityRole="alert">{profileError.message}</Text>}
+      {profileError === undefined ? null : (
+        <Text accessibilityRole="alert">{profileError.message}</Text>
+      )}
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={auth.accessToken === undefined}>
           <Stack.Screen name="(auth)" options={groupOptions} />

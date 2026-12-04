@@ -4,6 +4,7 @@
 
 - `baukit check suppressions` reports an ESLint rule level on a line below the rule name, as prettier formats long options.
 - `baukit generate openapi-client` writes `@generated` as the first line of each client.
+- New web and mobile products are formatted with prettier. The strict gate checks it in its `ts-format` step, other products in CI.
 
 ## [0.38.0] - 2026-12-04
 

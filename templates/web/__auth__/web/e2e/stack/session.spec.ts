@@ -27,7 +27,9 @@ test('a reload restores the session from the HttpOnly cookie and storage holds n
   const tokens = await issuedTokens();
   expect(tokens.length).toBeGreaterThanOrEqual(2);
   expectNoToken(await persistedBrowserState(page), tokens);
-  const sessionCookies = (await context.cookies(apiUrl)).filter((cookie) => cookie.name.endsWith('-session'));
+  const sessionCookies = (await context.cookies(apiUrl)).filter((cookie) =>
+    cookie.name.endsWith('-session'),
+  );
   expect(sessionCookies).toHaveLength(1);
   expect(sessionCookies[0]).toMatchObject({ httpOnly: true, sameSite: 'Strict' });
 });
@@ -60,7 +62,10 @@ test('two tabs that reload together refresh once', async ({ context, page }) => 
   expect(refreshes).toBe(1);
 });
 
-test('a reload while the API is unreachable keeps the account until it returns', async ({ context, page }) => {
+test('a reload while the API is unreachable keeps the account until it returns', async ({
+  context,
+  page,
+}) => {
   const user = await signInNewUser(page);
   await context.route(`${apiUrl}/**`, (route) => route.abort('internetdisconnected'));
 
@@ -87,7 +92,10 @@ test('signing out in one tab signs out the other', async ({ context, page }) => 
   await expect(signInButton(second)).toBeVisible();
 });
 
-test('a foreign origin cannot obtain a token from the session cookie', async ({ context, page }) => {
+test('a foreign origin cannot obtain a token from the session cookie', async ({
+  context,
+  page,
+}) => {
   await signInNewUser(page);
   const foreign = await context.newPage();
   await foreign.route(`${FOREIGN_ORIGIN}/**`, (route) =>
@@ -128,7 +136,10 @@ test('a foreign origin cannot obtain a token from the session cookie', async ({ 
   expect(await forged.text()).not.toContain('accessToken');
 });
 
-test('API responses are not sniffed and session responses are not cached', async ({ context, page }) => {
+test('API responses are not sniffed and session responses are not cached', async ({
+  context,
+  page,
+}) => {
   await signInNewUser(page);
   const response = await context.request.post(refreshUrl, {
     headers: { Origin: new URL(page.url()).origin, 'X-Baukit-Session': '1' },

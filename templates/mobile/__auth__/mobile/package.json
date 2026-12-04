@@ -65,6 +65,7 @@
     "jest-expo": "57.0.6",
     "test-renderer": "1.2.0"
   },
+  "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },

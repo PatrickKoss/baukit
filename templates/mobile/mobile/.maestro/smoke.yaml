@@ -28,4 +28,4 @@ appId: ${APP_ID}
     direction: DOWN
     timeout: 30000
 - tapOn: Allow
-- assertVisible: "Current consent: granted.*"
+- assertVisible: 'Current consent: granted.*'

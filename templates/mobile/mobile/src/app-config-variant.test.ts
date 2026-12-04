@@ -33,7 +33,12 @@ function configFor(environment: Record<string, string>): ExpoConfig {
       appConfig = jest.requireActual<{ default: AppConfig }>('../app.config').default;
     });
     if (appConfig === undefined) throw new Error('app.config.ts has no default export');
-    return appConfig({ projectRoot: process.cwd(), staticConfigPath: null, packageJsonPath: null, config: {} });
+    return appConfig({
+      projectRoot: process.cwd(),
+      staticConfigPath: null,
+      packageJsonPath: null,
+      config: {},
+    });
   } finally {
     process.env = saved;
   }
@@ -54,7 +59,10 @@ describe('app config variants', () => {
       plugin,
       { cleartextTraffic: false },
     ]);
-    expect(configFor({ BAUKIT_QA_BUILD: '1' }).plugins).toContainEqual([plugin, { cleartextTraffic: true }]);
+    expect(configFor({ BAUKIT_QA_BUILD: '1' }).plugins).toContainEqual([
+      plugin,
+      { cleartextTraffic: true },
+    ]);
   });
 
   it('builds dev against the testing tenant and the lab realm', () => {
@@ -69,9 +77,17 @@ describe('app config variants', () => {
     expect(config.scheme).toBe(`${PRODUCT_NAME}-dev`);
     expect(config.android).toEqual({ package: `${androidPackage}.dev`, versionCode: 31 });
     expect(config.plugins).toContain('./plugins/with-variant-badge.cjs');
-    expect(config.extra).toMatchObject({ apiBaseUrl: `https://${PRODUCT_NAME}-testing.${labDomain}` });
-{% if context.auth_oidc %}    expect(config.extra).toMatchObject({ oidcIssuer: labRealm, oidcClientId: MOBILE_OIDC_CLIENT_ID });
-{% elif context.auth_enabled %}    expect(config.extra).toMatchObject({ labOidcIssuer: labRealm, labOidcClientId: MOBILE_OIDC_CLIENT_ID });
+    expect(config.extra).toMatchObject({
+      apiBaseUrl: `https://${PRODUCT_NAME}-testing.${labDomain}`,
+    });
+{% if context.auth_oidc %}    expect(config.extra).toMatchObject({
+      oidcIssuer: labRealm,
+      oidcClientId: MOBILE_OIDC_CLIENT_ID,
+    });
+{% elif context.auth_enabled %}    expect(config.extra).toMatchObject({
+      labOidcIssuer: labRealm,
+      labOidcClientId: MOBILE_OIDC_CLIENT_ID,
+    });
     expect(config.extra?.['localOidcIssuer']).toBeUndefined();
 {% endif %}  });
 
@@ -94,6 +110,8 @@ describe('app config variants', () => {
   });
 
   it('refuses a variant build without the lab domain', () => {
-    expect(() => configFor({ APP_VARIANT: 'dev' })).toThrow('APP_VARIANT builds need BAUKIT_LAB_DOMAIN');
+    expect(() => configFor({ APP_VARIANT: 'dev' })).toThrow(
+      'APP_VARIANT builds need BAUKIT_LAB_DOMAIN',
+    );
   });
 });

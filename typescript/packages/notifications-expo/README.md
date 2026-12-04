@@ -16,7 +16,14 @@ const scheduler = createExpoOwnedNotificationScheduler(Notifications, {
   pendingLimit: IOS_PENDING_NOTIFICATION_LIMIT,
 });
 
-const { desired } = resolveNotificationOccurrences({ occurrences, timeZone, gap, fold, clock, horizonDays });
+const { desired } = resolveNotificationOccurrences({
+  occurrences,
+  timeZone,
+  gap,
+  fold,
+  clock,
+  horizonDays,
+});
 const outcome = await scheduler.replaceOwned(
   { namespace: 'reminders' },
   desired.map((entry) => ({

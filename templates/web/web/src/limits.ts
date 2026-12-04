@@ -67,7 +67,12 @@ export function checkBatch(field: string, count: number): void {
   checkCount(field, count, LIMITS_POLICY.batch.max_items, 'batch_too_large');
 }
 
-export function checkRange(field: string, measured: number, minimum: number, maximum: number): void {
+export function checkRange(
+  field: string,
+  measured: number,
+  minimum: number,
+  maximum: number,
+): void {
   enforceLimit(field, 'out_of_range', () => checkRangeMeasurement(measured, minimum, maximum));
 }
 

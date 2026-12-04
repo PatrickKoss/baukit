@@ -46,7 +46,10 @@ describe('api availability', () => {
     await expect(failing('/items')).rejects.toBeInstanceOf(NetworkError);
     expect(store.retryAt()).toBe(NOW + COOLDOWN_MS);
 
-    const answering = trackApiAvailability(() => Promise.resolve(new Response(null, { status: 500 })), store);
+    const answering = trackApiAvailability(
+      () => Promise.resolve(new Response(null, { status: 500 })),
+      store,
+    );
     await answering('/items');
     expect(store.retryAt()).toBeUndefined();
   });

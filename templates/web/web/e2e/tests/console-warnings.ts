@@ -52,8 +52,9 @@ export async function collectContentSecurityPolicyViolations(page: Page): Promis
   });
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (event) => {
-      const report = (window as unknown as { reportCspViolation: (violation: CspViolation) => void })
-        .reportCspViolation;
+      const report = (
+        window as unknown as { reportCspViolation: (violation: CspViolation) => void }
+      ).reportCspViolation;
       report({
         directive: event.effectiveDirective,
         blockedUri: event.blockedURI,

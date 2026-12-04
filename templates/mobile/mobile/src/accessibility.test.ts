@@ -23,9 +23,7 @@ describe('announcements through @baukit/a11y-core', () => {
     'speaks a meaningful update on %s and drops a blank one',
     (platform) => {
       usePlatform(platform);
-      const spoken = jest
-        .spyOn(AccessibilityInfo, 'announceForAccessibility')
-        .mockImplementation();
+      const spoken = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation();
 
       announce('Saved');
       announce('   ');

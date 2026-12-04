@@ -1,6 +1,6 @@
-import type { JsonValue, StoredRecord } from "@baukit/data-contracts";
-import type { ExpoSqliteStore } from "@baukit/data-contracts-expo-sqlite";
-import type * as SQLite from "expo-sqlite";
+import type { JsonValue, StoredRecord } from '@baukit/data-contracts';
+import type { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
 
 export interface ContractRecord extends StoredRecord {
   readonly label: string;
@@ -18,21 +18,17 @@ export interface Case {
 }
 
 export const RECORDS = {
-  first: { id: "b", label: "second", payload: { position: 2 } },
-  before: { id: "a", label: "inserted before cursor", payload: null },
-  second: { id: "c", label: "third", payload: [3] },
-  third: { id: "d", label: "fourth", payload: true },
+  first: { id: 'b', label: 'second', payload: { position: 2 } },
+  before: { id: 'a', label: 'inserted before cursor', payload: null },
+  second: { id: 'c', label: 'third', payload: [3] },
+  third: { id: 'd', label: 'fourth', payload: true },
 } as const satisfies Record<string, ContractRecord>;
 
 export function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-export function assertDeep(
-  actual: unknown,
-  expected: unknown,
-  message: string,
-): void {
+export function assertDeep(actual: unknown, expected: unknown, message: string): void {
   const actualJson = JSON.stringify(actual);
   const expectedJson = JSON.stringify(expected);
   assert(
@@ -41,10 +37,7 @@ export function assertDeep(
   );
 }
 
-export async function expectReject(
-  operation: Promise<unknown>,
-  message: string,
-): Promise<unknown> {
+export async function expectReject(operation: Promise<unknown>, message: string): Promise<unknown> {
   try {
     await operation;
   } catch (cause) {
@@ -54,9 +47,7 @@ export async function expectReject(
 }
 
 export function errorCode(cause: unknown): unknown {
-  return typeof cause === "object" && cause !== null
-    ? Reflect.get(cause, "code")
-    : undefined;
+  return typeof cause === 'object' && cause !== null ? Reflect.get(cause, 'code') : undefined;
 }
 
 export const TRANSACTION_HOLD_MS = 50;

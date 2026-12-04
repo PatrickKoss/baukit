@@ -5,7 +5,15 @@ import { PAYMENT_PROVIDER, policyOrigins, RUNTIME_DEFAULTS } from './csp/origins
 import { contentSecurityPolicyPlugin } from './csp/vite-plugin.ts';
 
 export default defineConfig({
-  plugins: [react(), contentSecurityPolicyPlugin({ styles: 'files', origins: policyOrigins, payment: PAYMENT_PROVIDER, runtimeDefaults: RUNTIME_DEFAULTS })],
+  plugins: [
+    react(),
+    contentSecurityPolicyPlugin({
+      styles: 'files',
+      origins: policyOrigins,
+      payment: PAYMENT_PROVIDER,
+      runtimeDefaults: RUNTIME_DEFAULTS,
+    }),
+  ],
   server: {
     port: {{ context.web_port }},
   },

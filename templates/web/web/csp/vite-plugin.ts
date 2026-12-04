@@ -96,11 +96,18 @@ export function builtPolicyTemplate(
 ): string {
   const origins = options.origins(mode);
   if (options.payment === undefined) {
-    return contentSecurityPolicyTemplate({ styles: options.styles, origins, scriptHashes, reporting: CSP_REPORTING });
+    return contentSecurityPolicyTemplate({
+      styles: options.styles,
+      origins,
+      scriptHashes,
+      reporting: CSP_REPORTING,
+    });
   }
   return paymentPageContentSecurityPolicyTemplate({
     ...options.payment,
-    connect: [origins.api, origins.issuer, ...(origins.vendorConnect ?? [])].filter((origin) => origin !== undefined),
+    connect: [origins.api, origins.issuer, ...(origins.vendorConnect ?? [])].filter(
+      (origin) => origin !== undefined,
+    ),
     scriptHashes,
     scriptIntegrity: Object.values(integrity),
     reporting: CSP_REPORTING,
@@ -110,7 +117,9 @@ export function builtPolicyTemplate(
 /** Pins every first-party script of a page: `integrity` on its tags, an import map for `import()`. */
 export function pinScripts(html: string, integrity: Readonly<Record<string, string>>): string {
   const pinned = addScriptIntegrity(html, (url) => integrity[url]);
-  return Object.keys(integrity).length === 0 ? pinned : insertImportMap(pinned, integrityImportMap(integrity));
+  return Object.keys(integrity).length === 0
+    ? pinned
+    : insertImportMap(pinned, integrityImportMap(integrity));
 }
 
 type NextHandler = (error?: unknown) => void;
@@ -126,7 +135,11 @@ function developmentMiddleware(policyFor: (html: string) => string) {
     const end = response.end.bind(response) as (...args: unknown[]) => ServerResponse;
     response.end = ((...args: unknown[]) => {
       const [chunk] = args;
-      if (!response.headersSent && isHtml(response) && (typeof chunk === 'string' || chunk instanceof Buffer)) {
+      if (
+        !response.headersSent &&
+        isHtml(response) &&
+        (typeof chunk === 'string' || chunk instanceof Buffer)
+      ) {
         response.setHeader(CSP_HEADER, policyFor(chunk.toString()));
       }
       return end(...args);

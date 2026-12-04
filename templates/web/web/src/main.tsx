@@ -12,7 +12,10 @@ if (element === null) {
 
 async function start(root: Root): Promise<void> {
   try {
-    const sameOrigin = createApiFetch({ baseUrl: window.location.origin, environment: import.meta.env.MODE });
+    const sameOrigin = createApiFetch({
+      baseUrl: window.location.origin,
+      environment: import.meta.env.MODE,
+    });
     setRuntimeConfig(await loadRuntimeConfig(sameOrigin));
   } catch {
     root.render(<RuntimeConfigFailure />);

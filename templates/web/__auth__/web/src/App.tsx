@@ -33,12 +33,18 @@ function ItemsPanel({
     <section className="panel" aria-labelledby="items-title">
       <h2 id="items-title">Items</h2>
       {session.localData.state.status === 'initializing' ? (
-        <p className="muted" role="status">Preparing local account data…</p>
+        <p className="muted" role="status">
+          Preparing local account data…
+        </p>
       ) : null}
       {partition !== undefined && items.isPending ? <p className="muted">Loading items…</p> : null}
       {items.error === null ? null : <p className="error">{items.error.message}</p>}
-      {!session.authenticated ? <p className="muted">Sign in to open your local data partition.</p> : null}
-      {partition !== undefined && items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
+      {!session.authenticated ? (
+        <p className="muted">Sign in to open your local data partition.</p>
+      ) : null}
+      {partition !== undefined && items.data?.length === 0 ? (
+        <p className="muted">No items yet.</p>
+      ) : null}
       <ItemList items={items.data} />
     </section>
   );
@@ -52,8 +58,7 @@ function AccountNavigation({
   readonly onLocationChange: () => void;
 }): ReactElement {
   return (
-{% raw %}
-    <NavigationShell
+{% raw %}    <NavigationShell
       onLocationChange={onLocationChange}
       profile={{
         label: 'Account',
@@ -75,8 +80,7 @@ function AccountNavigation({
         ],
       }}
     />
-{% endraw %}
-  );
+{% endraw %}  );
 }
 
 const browserSessionStorage = (): Storage => window.sessionStorage;

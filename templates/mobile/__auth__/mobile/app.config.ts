@@ -15,7 +15,8 @@ const configuredScopes: unknown = process.env['EXPO_PUBLIC_OIDC_SCOPES'];
 {% endif %}
 const isQaBuild = process.env['BAUKIT_QA_BUILD'] === '1';
 const buildVariant = buildVariantFrom(process.env, PRODUCT_NAME);
-{% if not context.auth_oidc %}const localSignInBuild = buildVariant === undefined && (process.env.NODE_ENV !== 'production' || isQaBuild);
+{% if not context.auth_oidc %}const localSignInBuild =
+  buildVariant === undefined && (process.env.NODE_ENV !== 'production' || isQaBuild);
 {% endif %}
 function environmentText(name: string): string {
   const value: unknown = process.env[name];
@@ -39,19 +40,19 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     ...(config.plugins ?? []),
 {% if context.auth_clerk %}    ['@clerk/expo', { appleSignIn: false }],
-{% endif %}
-    ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
+{% endif %}    ...(isQaBuild ? ['./plugins/with-qa-local-network.cjs'] : []),
     ['./plugins/with-data-protection.cjs', { cleartextTraffic: isQaBuild }],
   ],
   extra: {
     ...(typeof configuredApiUrl === 'string' ? { apiBaseUrl: configuredApiUrl } : {}),
     revenueCat,
     clerkPublishableKey: typeof configuredKey === 'string' ? configuredKey : '',
-{% if not context.auth_oidc %}    ...(localSignInBuild && typeof configuredLocalIssuer === 'string' && configuredLocalIssuer !== ''
+{% if not context.auth_oidc %}    ...(localSignInBuild &&
+    typeof configuredLocalIssuer === 'string' &&
+    configuredLocalIssuer !== ''
       ? { localOidcIssuer: configuredLocalIssuer }
       : {}),
-{% endif %}
-{% if context.auth_oidc %}    oidcIssuer:
+{% endif %}{% if context.auth_oidc %}    oidcIssuer:
       typeof configuredIssuer === 'string'
         ? configuredIssuer
         : `http://localhost:{{ context.keycloak_host_port }}/realms/${PRODUCT_NAME}`,
@@ -60,13 +61,14 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
 {% if context.pwa and not context.web %}    oidcWebClientId: environmentText('EXPO_PUBLIC_OIDC_WEB_CLIENT_ID') || `${PRODUCT_NAME}-web`,
 {% endif %}{% elif context.auth_workos %}    workosClientId: environmentText('EXPO_PUBLIC_WORKOS_CLIENT_ID'),
     workosApiHostname: environmentText('EXPO_PUBLIC_WORKOS_API_HOSTNAME') || 'api.workos.com',
-    workosRedirectUri: environmentText('EXPO_PUBLIC_WORKOS_REDIRECT_URI') || `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}`,
+    workosRedirectUri:
+      environmentText('EXPO_PUBLIC_WORKOS_REDIRECT_URI') ||
+      `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}`,
 {% endif %}{% if context.auth_oidc %}    oidcAudience: typeof configuredAudience === 'string' ? configuredAudience : undefined,
     oidcResource: typeof configuredResource === 'string' ? configuredResource : undefined,
     oidcScopes: typeof configuredScopes === 'string' ? configuredScopes : undefined,
     oidcOfflineAccess: process.env['EXPO_PUBLIC_OIDC_OFFLINE_ACCESS'] !== 'false',
-{% endif %}
-  },
+{% endif %}  },
   ios: {
     bundleIdentifier: `dev.baukit.${PRODUCT_NAME}`,
     supportsTablet: true,

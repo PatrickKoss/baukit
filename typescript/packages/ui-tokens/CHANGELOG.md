@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `toCssVariables` and `toReactNative` start with a `@generated` comment, so `baukit-format` skips their output.
+
 ## 0.38.0
 
 ### Minor Changes

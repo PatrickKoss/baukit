@@ -48,17 +48,17 @@ describe('generated accessibility scan', () => {
       </QueryClientProvider>,
     );
 
-{% if context.auth_enabled %}    expect(screen.getByRole('button', {
-      name: 'Sign in with local Keycloak',
-    })).toBeDefined();
+{% if context.auth_enabled %}    expect(
+      screen.getByRole('button', {
+        name: 'Sign in with local Keycloak',
+      }),
+    ).toBeDefined();
 {% endif %}    await expectNoHighImpactViolations(result.container);
   });
 
   it('has no serious or critical axe violations in the open dialog', async () => {
     render(<AccessibleDialogExample />);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Open dialog example' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open dialog example' }));
 
     await expectNoHighImpactViolations(document.body);
   });

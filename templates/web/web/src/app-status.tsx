@@ -13,7 +13,9 @@ export function ApiUnavailableBanner({
   const retryAt = useApiAvailability(store);
   return (
     <div role="status">
-      {retryAt === undefined ? null : <p className="status-banner">{unavailableMessage(retryAt)}</p>}
+      {retryAt === undefined ? null : (
+        <p className="status-banner">{unavailableMessage(retryAt)}</p>
+      )}
     </div>
   );
 }
@@ -42,7 +44,11 @@ function AppCrashed(): ReactElement {
 export function RuntimeConfigFailure(): ReactElement {
   const copy = statusCopy();
   return (
-    <FailurePanel id="config-unavailable-title" title={copy.configUnavailable} detail={copy.configUnavailableDetail} />
+    <FailurePanel
+      id="config-unavailable-title"
+      title={copy.configUnavailable}
+      detail={copy.configUnavailableDetail}
+    />
   );
 }
 

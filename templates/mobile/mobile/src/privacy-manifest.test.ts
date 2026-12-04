@@ -9,9 +9,13 @@ const MOBILE_ROOT = join(__dirname, '..');
 function declaredReasons(plist: string): string[] {
   return plist.split('<dict>').flatMap((entry) => {
     const category = /<key>NSPrivacyAccessedAPIType<\/key>\s*<string>([^<]+)/u.exec(entry)?.[1];
-    const reasons = /<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>([^]*?)<\/array>/u.exec(entry)?.[1];
+    const reasons = /<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>([^]*?)<\/array>/u.exec(
+      entry,
+    )?.[1];
     if (category === undefined || reasons === undefined) return [];
-    return [...reasons.matchAll(/<string>([^<]+)/gu)].map((match) => `${category} ${match[1] ?? ''}`);
+    return [...reasons.matchAll(/<string>([^<]+)/gu)].map(
+      (match) => `${category} ${match[1] ?? ''}`,
+    );
   });
 }
 
@@ -29,7 +33,9 @@ it('declares every required-reason API the installed SDKs declare', () => {
     manifests.flatMap((path) => declaredReasons(readFileSync(join(MOBILE_ROOT, path), 'utf8'))),
   );
   const appReasons: readonly string[] = privacyManifest.NSPrivacyAccessedAPITypes.flatMap((api) =>
-    api.NSPrivacyAccessedAPITypeReasons.map((reason) => `${api.NSPrivacyAccessedAPIType} ${reason}`),
+    api.NSPrivacyAccessedAPITypeReasons.map(
+      (reason) => `${api.NSPrivacyAccessedAPIType} ${reason}`,
+    ),
   );
   expect([...sdkReasons].filter((reason) => !appReasons.includes(reason))).toEqual([]);
 });

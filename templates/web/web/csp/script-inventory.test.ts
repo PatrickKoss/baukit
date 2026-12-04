@@ -6,8 +6,21 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { contentSecurityPolicyTemplate, policySlot } from '@baukit/csp';
 import { checkBuild } from './check-build.ts';
-import { BUILT_INVENTORY_FILE, emittedScripts, generateInventory, inventoryText, parseInventory, stableName } from './script-inventory.ts';
-import { builtPolicyTemplate, pinScripts, POLICY_TEMPLATE_FILE, scriptHashSources, scriptIntegrity } from './vite-plugin.ts';
+import {
+  BUILT_INVENTORY_FILE,
+  emittedScripts,
+  generateInventory,
+  inventoryText,
+  parseInventory,
+  stableName,
+} from './script-inventory.ts';
+import {
+  builtPolicyTemplate,
+  pinScripts,
+  POLICY_TEMPLATE_FILE,
+  scriptHashSources,
+  scriptIntegrity,
+} from './vite-plugin.ts';
 
 const directories: string[] = [];
 const ENTRY = 'assets/index-Ab3_x-9Z.js';
@@ -104,13 +117,18 @@ describe('script inventory', () => {
 
     const { findings } = await checkBuild(outDir, INVENTORY);
 
-    expect(findings).toEqual([`no purpose in csp/script-inventory.json: assets/index.js#2 (${second})`]);
+    expect(findings).toEqual([
+      `no purpose in csp/script-inventory.json: assets/index.js#2 (${second})`,
+    ]);
   });
 
   it('reports inventory entries the build did not emit without failing', async () => {
     const outDir = await pinnedBuild();
     const inventory = JSON.stringify({
-      scripts: { ...parseInventory(INVENTORY), 'baukit-pwa-worker.js': { purpose: 'Service worker.' } },
+      scripts: {
+        ...parseInventory(INVENTORY),
+        'baukit-pwa-worker.js': { purpose: 'Service worker.' },
+      },
     });
 
     await expect(checkBuild(outDir, inventory)).resolves.toMatchObject({
@@ -123,7 +141,9 @@ describe('script inventory', () => {
     const unpinned = await builtApp({ 'index.html': PAGE, [ENTRY]: ENTRY_CODE });
     const tampered = await pinnedBuild({ [ENTRY]: 'skim()' });
 
-    expect((await checkBuild(unpinned, INVENTORY)).findings).toEqual([`index.html: /${ENTRY} has no integrity attribute`]);
+    expect((await checkBuild(unpinned, INVENTORY)).findings).toEqual([
+      `index.html: /${ENTRY} has no integrity attribute`,
+    ]);
     expect((await checkBuild(tampered, INVENTORY)).findings).toEqual([
       `index.html: /${ENTRY} integrity ${scriptIntegrity(ENTRY_CODE)} does not match the file (${scriptIntegrity('skim()')})`,
     ]);
@@ -152,7 +172,10 @@ describe('script inventory', () => {
 
     const generated = generateInventory(await emittedScripts(outDir), parseInventory(INVENTORY));
 
-    expect(generated['assets/index.js']).toEqual({ purpose: 'Entry module.', integrity: scriptIntegrity(ENTRY_CODE) });
+    expect(generated['assets/index.js']).toEqual({
+      purpose: 'Entry module.',
+      integrity: scriptIntegrity(ENTRY_CODE),
+    });
     expect(generated['extra.js']).toEqual({ purpose: '', integrity: scriptIntegrity('x') });
     const { findings, changed } = await checkBuild(outDir, inventoryText(generated));
     expect(findings).toEqual(['no purpose in csp/script-inventory.json: extra.js (extra.js)']);
@@ -171,7 +194,9 @@ describe('script inventory', () => {
   });
 
   it('refuses a malformed inventory', () => {
-    expect(() => parseInventory(JSON.stringify({ scripts: { 'assets/index.js': 'text' } }))).toThrow('its purpose');
+    expect(() =>
+      parseInventory(JSON.stringify({ scripts: { 'assets/index.js': 'text' } })),
+    ).toThrow('its purpose');
     expect(() => parseInventory('[]')).toThrow('its purpose');
   });
 });
@@ -185,18 +210,33 @@ describe('built policy', () => {
   it('uses the payment page policy when the app embeds payment fields', () => {
     const payment = { providerFrames: ['https://fields.payments.example.test'] };
 
-    const lines = builtPolicyTemplate({ ...options, payment }, 'production', [], integrityMap()).split('\n');
+    const lines = builtPolicyTemplate(
+      { ...options, payment },
+      'production',
+      [],
+      integrityMap(),
+    ).split('\n');
 
     expect(lines).toContain('frame-src https://fields.payments.example.test');
     expect(lines).toContain("connect-src 'self' @API_URL@");
-    expect(lines.find((line) => line.startsWith('script-src'))).toContain(`'${scriptIntegrity(LAZY_CODE)}'`);
+    expect(lines.find((line) => line.startsWith('script-src'))).toContain(
+      `'${scriptIntegrity(LAZY_CODE)}'`,
+    );
   });
 
   it('lets a payment page reach the sign-in vendor', () => {
-    const vendor = () => ({ api: policySlot('API_URL'), vendorConnect: ['https://api.vendor.example.test'] });
+    const vendor = () => ({
+      api: policySlot('API_URL'),
+      vendorConnect: ['https://api.vendor.example.test'],
+    });
     const payment = { providerFrames: ['https://fields.payments.example.test'] };
 
-    const template = builtPolicyTemplate({ styles: 'files', origins: vendor, payment }, 'production', [], integrityMap());
+    const template = builtPolicyTemplate(
+      { styles: 'files', origins: vendor, payment },
+      'production',
+      [],
+      integrityMap(),
+    );
 
     expect(template).toContain("connect-src 'self' @API_URL@ https://api.vendor.example.test");
   });

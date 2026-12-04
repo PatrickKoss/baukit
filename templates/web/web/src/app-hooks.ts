@@ -22,7 +22,10 @@ export function useConsent(): Consent {
 }
 
 /** Records `items_viewed` once items load, if the user allowed analytics. */
-export function useItemsViewedEvent(items: readonly Item[] | undefined, consent: ConsentState): void {
+export function useItemsViewedEvent(
+  items: readonly Item[] | undefined,
+  consent: ConsentState,
+): void {
   useEffect(() => {
     if (items !== undefined && consent === 'granted') {
       analytics.capture({ name: 'items_viewed', properties: { count: items.length } });

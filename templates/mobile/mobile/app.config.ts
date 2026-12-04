@@ -48,4 +48,6 @@ const baseConfig = ({ config }: ConfigContext): ExpoConfig => ({
 {% endif %}});
 
 export default (context: ConfigContext): ExpoConfig =>
-  buildVariant === undefined ? baseConfig(context) : withBuildVariant(baseConfig(context), buildVariant, {});
+  buildVariant === undefined
+    ? baseConfig(context)
+    : withBuildVariant(baseConfig(context), buildVariant, {});

@@ -65,13 +65,13 @@ docker build -f web/Dockerfile .
 
 The image is the same in every environment. nginx serves `dist/` as uid 101 on port 8080 with a read-only root; only `/tmp` and `/var/cache/nginx` need to be writable. `nginx/30-baukit-runtime.sh` runs before nginx starts. It checks every value listed in `nginx/runtime-values.conf`, then writes `/runtime-config.json` and the CSP header. A missing required value or one that is not a plain absolute URL stops the start with the variable's name in the log. Values must use https unless `BAUKIT_WEB_ALLOW_HTTP=true`.
 
-| Variable | Required | JSON key |
-| --- | --- | --- |
-| `BAUKIT_WEB_API_URL` | yes | `apiUrl` |
-| `BAUKIT_WEB_ENVIRONMENT` | no, the chart sets it to `deploymentEnvironment` | `environment` |
-| `BAUKIT_WEB_POSTHOG_HOST` | no | `posthogHost` |
-| `BAUKIT_WEB_MEDIA_ORIGIN` | no | `mediaOrigin` |
-| `BAUKIT_WEB_SUITE_HUB_API_URL` | no | `suiteHubApiUrl` |
+| Variable                       | Required                                         | JSON key         |
+| ------------------------------ | ------------------------------------------------ | ---------------- |
+| `BAUKIT_WEB_API_URL`           | yes                                              | `apiUrl`         |
+| `BAUKIT_WEB_ENVIRONMENT`       | no, the chart sets it to `deploymentEnvironment` | `environment`    |
+| `BAUKIT_WEB_POSTHOG_HOST`      | no                                               | `posthogHost`    |
+| `BAUKIT_WEB_MEDIA_ORIGIN`      | no                                               | `mediaOrigin`    |
+| `BAUKIT_WEB_SUITE_HUB_API_URL` | no                                               | `suiteHubApiUrl` |
 {% if context.auth_oidc %}| `BAUKIT_WEB_OIDC_ISSUER` | yes | `oidcIssuer` |
 | `BAUKIT_WEB_OIDC_CLIENT_ID` | no | `oidcClientId` |
 | `BAUKIT_WEB_OIDC_AUDIENCE` | no | `oidcAudience` |

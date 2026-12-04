@@ -198,9 +198,11 @@ function useAuthenticatedLocalDataState(
     setState(localDataLifecycle.state);
   }, []);
 
-  const visibleState: LocalDataState = state.status === 'ready' &&
+  const visibleState: LocalDataState =
+    state.status === 'ready' &&
     (state.partition.subject !== profileId || sessionExpiredReason !== undefined)
-      ? { status: 'signed-out' } : state;
+      ? { status: 'signed-out' }
+      : state;
   return { state: visibleState, erase, blockIdentityMismatch };
 }
 

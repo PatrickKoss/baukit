@@ -8,7 +8,11 @@ const BADGE_SIZE_DP = 18;
 const BADGE_STROKE_DP = 2;
 const ICONS = [
   { attribute: 'android:icon', source: 'ic_launcher', badged: 'ic_launcher_variant' },
-  { attribute: 'android:roundIcon', source: 'ic_launcher_round', badged: 'ic_launcher_round_variant' },
+  {
+    attribute: 'android:roundIcon',
+    source: 'ic_launcher_round',
+    badged: 'ic_launcher_round_variant',
+  },
 ];
 
 function badgedIcon(source) {
@@ -30,7 +34,14 @@ function withVariantBadge(config) {
   const withDrawables = withDangerousMod(config, [
     'android',
     (mod) => {
-      const drawables = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'drawable');
+      const drawables = path.join(
+        mod.modRequest.platformProjectRoot,
+        'app',
+        'src',
+        'main',
+        'res',
+        'drawable',
+      );
       fs.mkdirSync(drawables, { recursive: true });
       for (const { source, badged } of ICONS) {
         fs.writeFileSync(path.join(drawables, `${badged}.xml`), badgedIcon(source));

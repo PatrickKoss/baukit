@@ -114,6 +114,7 @@ for flavor in "${flavors[@]}"; do
         if "$web"; then client=web; fi
         git -C "$fixture" init --quiet
         git -C "$fixture" add --all
+        corepack pnpm --dir "$fixture/$client" exec baukit-format
         corepack pnpm --dir "$fixture/$client" exec baukit-lint-audit
         rm -rf "$fixture/.git"
     fi

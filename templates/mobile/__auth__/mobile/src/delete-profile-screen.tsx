@@ -48,7 +48,9 @@ function messageKey(
 
 function isRetryable(state: State): boolean {
   if (state === 'preparation-failure') return true;
-  return typeof state !== 'string' && (state.status === 'server-failure' || state.status === 'ambiguous');
+  return (
+    typeof state !== 'string' && (state.status === 'server-failure' || state.status === 'ambiguous')
+  );
 }
 
 interface StatusPolling {

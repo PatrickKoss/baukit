@@ -14,8 +14,7 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs{% if context.auth_enabled and not context.auth_oidc %} scripts/check-production-bundle.test.mjs{% endif %}",
 {% if context.auth_enabled and not context.auth_oidc %}    "check:bundle": "node scripts/check-production-bundle.mjs",
-{% endif %}
-    "test:coverage": "vitest run --coverage",
+{% endif %}    "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
   },
@@ -44,6 +43,7 @@
     "vite": "8.3.3",
     "vitest": "5.0.3"
   },
+  "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },

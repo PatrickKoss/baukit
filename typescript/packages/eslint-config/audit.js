@@ -1,35 +1,15 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { ESLint } from 'eslint';
 import { compilerProblems } from './compiler-flags.js';
 import { kinds } from './factories.js';
+import { CODE_FILE, findPackage, isGenerated, readJson, trackedFiles } from './repository.js';
 import { weakness } from './rule-strength.js';
 
-const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const TYPESCRIPT_FILE = /\.[cm]?tsx?$/;
 const TSCONFIG_FILE = /(^|\/)tsconfig[^/]*\.json$/;
-const GENERATED_MARKER = /@generated\b/;
-const MARKER_LINES = 5;
 const UNUSED_DIRECTIVE_LEVEL = 2;
 /** A workspace root may leave its packages to their own scripts. Other flags could hide files. */
 const LINTS_EVERYTHING = /\beslint \.( --ignore-pattern 'packages\/\*\*')? --max-warnings=0($| &&)/;
-
-function trackedFiles(root, paths) {
-  const options = { cwd: root, encoding: 'utf8', maxBuffer: Infinity };
-  return execFileSync('git', ['ls-files', '-z', '--', ...paths], options)
-    .split('\0')
-    .filter((file) => file !== '' && existsSync(join(root, file)));
-}
-
-function isGenerated(path) {
-  const head = readFileSync(path, 'utf8').split('\n', MARKER_LINES).join('\n');
-  return GENERATED_MARKER.test(head);
-}
-
-function readJson(path) {
-  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined;
-}
 
 /** Which factory the package in `directory` should use. */
 function packageKind(directory, { dependencies = {} }) {
@@ -37,15 +17,6 @@ function packageKind(directory, { dependencies = {} }) {
     return 'extension';
   if ('expo' in dependencies || 'react-native' in dependencies) return 'mobileApp';
   return 'react-dom' in dependencies ? 'webApp' : 'library';
-}
-
-/** The nearest package of a file. A manifest without scripts only sets the module type. */
-function findPackage(root, directory) {
-  const manifest = readJson(join(directory, 'package.json'));
-  if (manifest?.scripts !== undefined) return { directory, manifest };
-  return directory === root
-    ? { directory, manifest: undefined }
-    : findPackage(root, dirname(directory));
 }
 
 /** The shared config a file must match, computed where the file's own config lives. */

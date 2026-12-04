@@ -86,7 +86,9 @@ function harness(): Harness {
     }
     if (url.endsWith('/auth/session/logout')) {
       return Promise.resolve(
-        Response.json({ endSessionUrl: 'http://localhost:8080/realms/product/protocol/openid-connect/logout' }),
+        Response.json({
+          endSessionUrl: 'http://localhost:8080/realms/product/protocol/openid-connect/logout',
+        }),
       );
     }
     return Promise.resolve(new Response(null, { status: 404 }));
@@ -99,7 +101,10 @@ function harness(): Harness {
     currentUrl: `${ORIGIN}/`,
     environment: {
       fetch: (input, init) =>
-        fetch(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init),
+        fetch(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+          init,
+        ),
       crypto: globalThis.crypto,
       localStorage,
       sessionStorage: memoryStorage(),
@@ -160,7 +165,10 @@ describe('local Keycloak sign-in adapter', () => {
     const rawBody = exchange?.[1]?.body;
     expect(typeof rawBody).toBe('string');
     const body: unknown = JSON.parse(typeof rawBody === 'string' ? rawBody : '');
-    expect(body).toMatchObject({ code: 'local-code', codeVerifier: expect.stringMatching(/^[\w-]{43,}$/u) as unknown });
+    expect(body).toMatchObject({
+      code: 'local-code',
+      codeVerifier: expect.stringMatching(/^[\w-]{43,}$/u) as unknown,
+    });
     expect(run.fetch.mock.calls.some(([url]) => url.endsWith('/token'))).toBe(false);
     const stored = Array.from({ length: run.localStorage.length }, (_, index) =>
       run.localStorage.getItem(run.localStorage.key(index) ?? ''),
@@ -177,7 +185,9 @@ describe('local Keycloak sign-in adapter', () => {
     await expect(signIn.signOut()).resolves.toBe(true);
 
     expect(run.fetch.mock.calls.some(([url]) => url.endsWith('/auth/session/logout'))).toBe(true);
-    expect(new URL(run.navigations[0] ?? '').pathname).toMatch(/\/protocol\/openid-connect\/logout$/u);
+    expect(new URL(run.navigations[0] ?? '').pathname).toMatch(
+      /\/protocol\/openid-connect\/logout$/u,
+    );
     expect(signIn.hasSession()).toBe(false);
   });
 

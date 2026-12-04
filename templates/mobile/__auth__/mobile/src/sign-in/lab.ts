@@ -17,7 +17,8 @@ completeExpoAuthSession();
 
 function setting(name: string): string {
   const value: unknown = Constants.expoConfig?.extra?.[name];
-  if (typeof value !== 'string' || value === '') throw new Error(`APP_VARIANT builds need extra.${name} in the Expo config`);
+  if (typeof value !== 'string' || value === '')
+    throw new Error(`APP_VARIANT builds need extra.${name} in the Expo config`);
   return value;
 }
 

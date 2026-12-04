@@ -70,7 +70,7 @@ with a backend and web app:
 | fuzz | the fuzz targets |
 | images | the production image builds |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |
-| lint-audit | lint-audit |
+| lint-audit | ts-format, lint-audit |
 
 A mobile product adds the mobile and Android lanes. `--list-steps` on your product is the real
 list. `baukit doctor` fails when it lacks a template step for a declared capability.

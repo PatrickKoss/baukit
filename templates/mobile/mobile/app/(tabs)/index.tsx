@@ -112,8 +112,7 @@ function AnalyticsPrivacy({
     <View style={styles.settings}>
       <Text style={styles.sectionTitle}>Analytics privacy</Text>
       <Text style={styles.muted}>
-        Current consent: {consent}. Analytics uses a no-op transport until you configure a
-        provider.
+        Current consent: {consent}. Analytics uses a no-op transport until you configure a provider.
       </Text>
       <View style={styles.actions}>
         <ActionButton

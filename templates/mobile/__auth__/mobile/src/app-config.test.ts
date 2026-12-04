@@ -1,7 +1,12 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 const localIssuer = 'http://localhost:{{ context.keycloak_host_port }}/realms/{{ context.app_name }}';
-const variables = ['NODE_ENV', 'BAUKIT_QA_BUILD', 'EXPO_PUBLIC_LOCAL_OIDC_ISSUER', 'EXPO_PUBLIC_API_URL'];
+const variables = [
+  'NODE_ENV',
+  'BAUKIT_QA_BUILD',
+  'EXPO_PUBLIC_LOCAL_OIDC_ISSUER',
+  'EXPO_PUBLIC_API_URL',
+];
 
 type AppConfig = (context: ConfigContext) => ExpoConfig;
 
@@ -48,14 +53,20 @@ const cases: readonly [string, BuildEnvironment, boolean][] = [
 ];
 
 describe('app config', () => {
-  it.each(cases)('a %s build carries the local realm only when local sign-in is on', (_name, environment, local) => {
-    const extra = extraFor(environment);
-    expect(extra['localOidcIssuer']).toBe(local ? localIssuer : undefined);
-    expect(extra['apiBaseUrl']).toBeUndefined();
-  });
+  it.each(cases)(
+    'a %s build carries the local realm only when local sign-in is on',
+    (_name, environment, local) => {
+      const extra = extraFor(environment);
+      expect(extra['localOidcIssuer']).toBe(local ? localIssuer : undefined);
+      expect(extra['apiBaseUrl']).toBeUndefined();
+    },
+  );
 
   it('passes a configured API URL through', () => {
-    const extra = extraFor({ NODE_ENV: 'production', EXPO_PUBLIC_API_URL: 'https://api.example.test' });
+    const extra = extraFor({
+      NODE_ENV: 'production',
+      EXPO_PUBLIC_API_URL: 'https://api.example.test',
+    });
     expect(extra['apiBaseUrl']).toBe('https://api.example.test');
   });
 });

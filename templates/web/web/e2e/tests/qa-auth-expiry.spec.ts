@@ -1,12 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
-import {
-  expireAuthenticatedSession,
-  openRoute,
-  restoreAuthenticatedSession,
-  stubApi,
-} from './qa';
+import { expireAuthenticatedSession, openRoute, restoreAuthenticatedSession, stubApi } from './qa';
 
 /**
  * When the session ends, private data must leave the screen and the app must
