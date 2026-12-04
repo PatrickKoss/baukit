@@ -184,6 +184,12 @@ spec:
               kubectl -n e2e-tenant get pods -l app.kubernetes.io/instance=trace-failover -o wide
               kubectl -n e2e-tenant logs job/trace-failover-workload --tail=40
               kubectl -n e2e-tenant logs deployment/trace-failover-worker --tail=40
+              kubectl -n e2e-tenant logs job/trace-failover-migrate --tail=20
+              kubectl -n e2e-tenant logs e2e-failover-1 -c postgres --tail=60
+              kubectl -n observability-agents create job --from=cronjob/netpol-ipset-check netpol-ipset-check-failover
+              kubectl -n observability-agents wait job/netpol-ipset-check-failover --for=condition=Complete --timeout=60s
+              kubectl -n observability-agents logs job/netpol-ipset-check-failover --tail=40
+              kubectl -n observability-agents delete job netpol-ipset-check-failover --ignore-not-found --wait=false
       finally:
         - script:
             timeout: 8m
