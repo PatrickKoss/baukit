@@ -1,4 +1,3 @@
-import Constants from 'expo-constants';
 import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
@@ -9,6 +8,7 @@ import {
   type ConsentRecord,
   type ConsentState,
 } from './consent';
+import { apiBaseUrl } from './api-base-url';
 import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
@@ -25,13 +25,6 @@ export interface CurrentUser {
   readonly subject: string;
 }
 
-const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
-const baseUrl =
-  typeof configuredBaseUrl === 'string'
-    ? configuredBaseUrl
-    : __DEV__
-      ? 'http://localhost:{{ context.api_host_port }}'
-      : '';
 /** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
 export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
@@ -41,13 +34,13 @@ const connectivity = trackNetworkConnectivity(() => {
   apiCooldown.reconnected();
 });
 
-export const telemetry = createAppTelemetry(baseUrl);
+export const telemetry = createAppTelemetry(apiBaseUrl);
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
   traceparentProvider: telemetry.traceparentProvider,
   sessionSubject: apiSessionSubject,
-  baseUrl,
+  baseUrl: apiBaseUrl,
   environment: __DEV__ ? 'development' : 'production',
   cooldown: apiCooldown,
 });

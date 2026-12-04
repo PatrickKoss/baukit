@@ -150,6 +150,10 @@ Each one covers sources, tests, e2e specs, scripts and config files, so the lint
 
 `baukit-format` checks every tracked file prettier formats in an app against `@baukit/eslint-config/prettier`, and `baukit-format --write` rewrites them. The strict gate runs it as its `ts-format` step. Generated files need `@generated` in their first 5 lines.
 
+## Find unused code and clones
+
+Each app has a `knip.json`. `corepack pnpm exec knip --production` fails on files, exports and types that only tests use, and on import cycles. The strict gate runs it as `ts-unused`, other products in CI. The strict gate's `ts-duplicates` step fails when a branch adds a copy of existing code, and passes for clones the merge base already has.
+
 ## Multi-step onboarding
 
 Baukit ships no onboarding flow engine. Two pieces of shared code apply when you build one:

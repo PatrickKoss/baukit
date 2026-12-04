@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+{% if context.pwa and not context.web %}import { describe, expect, it } from '@jest/globals';
 
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
 
@@ -114,3 +114,4 @@ describe('browserSignInClient', () => {
     expect(sessions).toEqual(['user_1', undefined]);
   });
 });
+{% endif %}

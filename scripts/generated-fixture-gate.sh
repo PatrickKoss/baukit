@@ -84,6 +84,7 @@ for flavor in "${flavors[@]}"; do
     fi
     if "$web"; then
         corepack pnpm --dir "$fixture/web" install --frozen-lockfile
+        corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
         corepack pnpm --dir "$fixture/web" build
         corepack pnpm --dir "$fixture/web" lint
         corepack pnpm --dir "$fixture/web" test
@@ -98,6 +99,7 @@ for flavor in "${flavors[@]}"; do
     fi
     if "$mobile"; then
         corepack pnpm --dir "$fixture/mobile" install --frozen-lockfile
+        corepack pnpm --dir "$fixture/mobile" exec knip --production --no-progress
         # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
         EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
         corepack pnpm --dir "$fixture/mobile" exec tsc --noEmit

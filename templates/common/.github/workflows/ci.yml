@@ -301,7 +301,8 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build
       - run: corepack pnpm exec baukit-format
-      - run: corepack pnpm lint
+{% if not context.quality_strict %}      - run: corepack pnpm exec knip --production --no-progress
+{% endif %}      - run: corepack pnpm lint
       - run: corepack pnpm test
 
   web-coverage:
@@ -398,6 +399,7 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm exec tsc --noEmit
 {% if not context.web %}      - run: corepack pnpm exec baukit-format
+{% endif %}{% if not context.quality_strict %}      - run: corepack pnpm exec knip --production --no-progress
 {% endif %}      - run: corepack pnpm lint
       - run: corepack pnpm test
 {% if context.auth_enabled and not context.auth_oidc and not context.quality_strict %}      - name: Check that production bundles carry no local sign-in

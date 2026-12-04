@@ -133,6 +133,6 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-geometry`        | No horizontal overflow, fixed-navigation overlap, scroll-container clipping, or undersized targets at 320, 1023, and 1024 CSS pixels |
 | `qa-console`         | Every console warning matches an exact allowlist entry that records why the warning is safe                                          |
 
-The product-root `limits.json` is the resource policy shared by backend, web, and mobile validation helpers. Read `docs/resource-budgets.md` before replacing its example values.
+The product-root `limits.json` is the resource policy that backend and client checks share. Read `docs/resource-budgets.md` before replacing its example values.
 
 Install the browsers once with `pnpm exec playwright install --with-deps chromium webkit`. Narrow a run with `pnpm exec playwright test --config e2e/playwright.config.ts --project=desktop-chromium`.

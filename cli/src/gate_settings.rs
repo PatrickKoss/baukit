@@ -382,7 +382,7 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
         }
     }
     if capabilities.components.web() || capabilities.components.mobile() {
-        tokens.extend(["ts-format", "lint-audit"]);
+        tokens.extend(["ts-format", "ts-unused", "ts-duplicates", "lint-audit"]);
     }
     if matches!(
         capabilities.auth,
@@ -717,7 +717,13 @@ mod tests {
         assert_eq!(quality.gate_budget_minutes.affected, 5);
         assert_eq!(
             quality.cache.never,
-            ["secret-scan", "osv", "cargo-deny", "migrations"]
+            [
+                "secret-scan",
+                "osv",
+                "cargo-deny",
+                "migrations",
+                "ts-duplicates"
+            ]
         );
         let mut failures = Vec::new();
         validate(&quality, &caps, None, &mut failures);
