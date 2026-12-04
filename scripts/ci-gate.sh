@@ -63,6 +63,7 @@ models models - selected -
 model-traces model-traces - selected -
 kani kani - selected -
 verus verus - selected -
+proof-mutants proof-mutants - selected -
 migrations migrations - selected -
 vectors vectors - selected -
 platform-e2e platform-e2e - selected -
@@ -185,7 +186,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full and fuzz-nightly are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full and fuzz-nightly are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -198,24 +199,19 @@ kani_features() {
     baukit-suite) echo platform ;;
   esac
 }
-kani_verified_total() {
-  sed -n 's/^Complete - [0-9]* successfully verified harnesses, [0-9]* failures, \([0-9]*\) total\.$/\1/p' "$1" | tail -n 1
-}
-run_kani_crate() {
+# Runs `cargo kani ARGS` in DIRECTORY, then checks that it verified and reached every harness of CRATE.
+run_kani_harnesses() {
   crate=$1
-  log=$2
-  features=$(kani_features "$crate")
-  expected=$(python3 scripts/list-proofs.py --count "$crate")
+  directory=$2
+  shift 2
+  kani_log=$(mktemp)
   # Kani 0.68 has no timeout flag; bound each crate's harness run instead.
   status=0
-  (cd rust && timeout "${BAUKIT_KANI_TIMEOUT_SECONDS:-1800}" cargo kani -p "$crate" ${features:+--features "$features"}) >"$log" 2>&1 || status=$?
-  cat "$log"
-  [ "$status" -eq 0 ] || return "$status"
-  verified=$(kani_verified_total "$log")
-  if [ "${verified:-0}" -ne "$expected" ]; then
-    echo "kani: $crate verified ${verified:-0} of its $expected listed harnesses; add its harness feature to kani_features" >&2
-    return 1
-  fi
+  (cd "$directory" && timeout "${BAUKIT_KANI_TIMEOUT_SECONDS:-1800}" cargo kani "$@") >"$kani_log" 2>&1 || status=$?
+  cat "$kani_log"
+  [ "$status" -ne 0 ] || python3 scripts/list-proofs.py --kani-log "$crate" "$kani_log" || status=$?
+  rm -f "$kani_log"
+  return "$status"
 }
 # The kani and verus lanes share ~/.kani. `cargo kani setup` reinstalls even when Kani is present,
 # so two lanes overwrite each other's bundle. Any other cargo kani call installs only when it is
@@ -232,11 +228,10 @@ run_kani() {
   fi
   # Idempotent; also installs the nightly toolchain Kani pins, which runner caches miss.
   kani_setup
-  kani_log=$(mktemp)
   for crate in "$@"; do
-    run_kani_crate "$crate" "$kani_log" || { rm -f "$kani_log"; return 1; }
+    features=$(kani_features "$crate")
+    run_kani_harnesses "$crate" rust -p "$crate" ${features:+--features "$features"}
   done
-  rm -f "$kani_log"
 }
 step_kani() {
   python3 scripts/list-proofs.py --check
@@ -265,12 +260,28 @@ step_verus() {
     echo "verus: rust/verus does not exist yet"
     return 0
   fi
+  python3 scripts/list-proofs.py --check
   cargo verus verify --manifest-path rust/verus/Cargo.toml
   cargo clippy --locked --manifest-path rust/verus/Cargo.toml --all-targets -- -D warnings
   cargo clippy --locked --manifest-path rust/verus/equivalence/Cargo.toml --all-targets -- -D warnings
   cargo test --locked --manifest-path rust/verus/equivalence/Cargo.toml
   kani_setup
-  (cd rust/verus/equivalence && timeout "${BAUKIT_KANI_TIMEOUT_SECONDS:-1800}" cargo kani)
+  run_kani_harnesses verus rust/verus/equivalence
+}
+# Kills the declared mutants of every proof the branch touches. Without a base to compare with there
+# is nothing to select, and proof-mutants-full, which takes too long for the gate, runs nightly.
+step_proof_mutants() {
+  if [ -z "${BAUKIT_GATE_BASE:-}" ]; then
+    echo "proof-mutants: no BAUKIT_GATE_BASE, so no proof is selected; the nightly proof-mutants-full runs all"
+    return 0
+  fi
+  run_proof_mutants --changed-since "$BAUKIT_GATE_BASE"
+}
+step_proof_mutants_full() { run_proof_mutants; }
+run_proof_mutants() {
+  kani_setup
+  jar=$(tla2tools_jar)
+  TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
 }
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {
@@ -413,6 +424,7 @@ step_target_dirs() {
     cli-* | baukit-check) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
+    proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;
     verus) echo rust/verus/target rust/verus/equivalence/target ;;
   esac
 }

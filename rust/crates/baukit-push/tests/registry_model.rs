@@ -272,6 +272,8 @@ impl Registries {
 
 /// P-13: the PostgreSQL registry and the memory registry agree step by step, and the
 /// shared invariants hold after every action.
+/// Guards: baukit_push::postgres::evict_over_cap
+/// Mutant: crates/baukit-push/src/postgres.rs: `i64::from(devices_per_owner.get()) - 1` -> `i64::from(devices_per_owner.get())`
 #[test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 fn postgres_registry_matches_the_memory_registry() -> Result<(), TestError> {
@@ -368,6 +370,8 @@ async fn drain(
 }
 
 /// P-17: concurrent pollers draining one window take every ticket exactly once.
+/// Guards: baukit_push::postgres::PostgresPendingReceiptStore::take_due_receipts
+/// Mutant: crates/baukit-push/src/postgres.rs: `FOR UPDATE SKIP LOCKED` -> `FOR KEY SHARE`
 #[test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 fn concurrent_pollers_take_every_ticket_once() -> Result<(), TestError> {

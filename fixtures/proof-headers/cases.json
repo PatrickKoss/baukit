@@ -1,0 +1,399 @@
+[
+  {
+    "name": "a complete Kani header",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a guarded method and two mutants in one impl block",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::Bucket::admit\n    /// Mutant: crates/shop-domain/src/lib.rs: `cost <= 10` -> `cost < 10`\n    /// Mutant: crates/shop-domain/src/lib.rs: `10` -> `11`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a Kani harness needs no plan id",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// The page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "- bounded [none.]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a harness without a header",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "- bounded [-]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: no `Bounds:` doc line",
+      "crates/shop-domain/src/proofs.rs: bounded: no `Guards:` doc line",
+      "crates/shop-domain/src/proofs.rs: bounded: no `Mutant:` doc line"
+    ]
+  },
+  {
+    "name": "no bounds",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [-]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: no `Bounds:` doc line"
+    ]
+  },
+  {
+    "name": "a stale guard",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::renamed\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: `Guards: shop_domain::limits::renamed` names no function",
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `.max(1)` occurs 0 times in the guarded code of crates/shop-domain/src/limits.rs"
+    ]
+  },
+  {
+    "name": "a guard in an unknown crate",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: other::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: `Guards: other::limits::page` names no function",
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `.max(1)` occurs 0 times in the guarded code of crates/shop-domain/src/limits.rs"
+    ]
+  },
+  {
+    "name": "a guard without a module path",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: malformed header line `Guards: page`",
+      "crates/shop-domain/src/proofs.rs: bounded: no `Guards:` doc line",
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `.max(1)` occurs 0 times in the guarded code of crates/shop-domain/src/limits.rs"
+    ]
+  },
+  {
+    "name": "a guard with trailing prose",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page and more\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: malformed header line `Guards: shop_domain::limits::page and more`",
+      "crates/shop-domain/src/proofs.rs: bounded: no `Guards:` doc line",
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `.max(1)` occurs 0 times in the guarded code of crates/shop-domain/src/limits.rs"
+    ]
+  },
+  {
+    "name": "a singular directive",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guard: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: malformed header line `Guard: shop_domain::limits::page`",
+      "crates/shop-domain/src/proofs.rs: bounded: no `Guards:` doc line",
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `.max(1)` occurs 0 times in the guarded code of crates/shop-domain/src/limits.rs"
+    ]
+  },
+  {
+    "name": "a mutant that changes nothing",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(1)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: mutant `.max(1)` changes nothing"
+    ]
+  },
+  {
+    "name": "a mutant that occurs in a string and in code",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `requested.min(50)` -> `50`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `requested.min(50)` occurs 2 times in the guarded code of crates/shop-domain/src/limits.rs"
+    ]
+  },
+  {
+    "name": "a mutant that occurs nowhere",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(9)` -> `.max(1)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `.max(9)` occurs 0 times in the guarded code of crates/shop-domain/src/limits.rs"
+    ]
+  },
+  {
+    "name": "a mutant outside the guarded function",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/lib.rs: `cost <= 10` -> `cost < 10`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: mutant text `cost <= 10` occurs 0 times in the guarded code of crates/shop-domain/src/lib.rs"
+    ]
+  },
+  {
+    "name": "a mutant over two lines",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs:\n    /// `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none. `.max(1)` -> `.max(0)`]"
+    ],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: bounded: malformed header line `Mutant: crates/shop-domain/src/limits.rs:`",
+      "crates/shop-domain/src/proofs.rs: bounded: no `Mutant:` doc line"
+    ]
+  },
+  {
+    "name": "a plan id in the middle of a paragraph is prose",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// This repeats\n    /// K-01 over two lines.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "- bounded [none.]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a multi-line attribute below the docs",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[expect(\n        dead_code,\n        reason = \"]\"\n    )]\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a contract proof",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof_for_contract(page)]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a commented-out harness",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    // #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a harness inside a raw string",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "const TEXT: &str = r#\"\n#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n\"#;\n"
+    },
+    "proofs": [],
+    "errors": []
+  },
+  {
+    "name": "a harness inside a nested block comment",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "/* outer /* inner */\n#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n*/\n"
+    },
+    "proofs": [],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs:12: proof header without a plan id on a function"
+    ]
+  },
+  {
+    "name": "a header on a struct",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "/// K-02: a struct.\npub struct Page;\n"
+    },
+    "proofs": [],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs:2: K-02 is claimed on an item that is no function"
+    ]
+  },
+  {
+    "name": "a header line without a plan id",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "/// Guards: shop_domain::limits::page\npub fn page() {}\n"
+    },
+    "proofs": [],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs:2: proof header without a plan id on a function"
+    ]
+  },
+  {
+    "name": "a property test",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "/// P-01: the page is bounded.\n/// Guards: shop_domain::limits::page\n/// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n#[test]\nfn page_is_bounded() {}\n"
+    },
+    "proofs": [
+      "P-01 page_is_bounded [-]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a plan id in module docs",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "crates/shop-domain/src/proofs.rs": "//! P-01: the page is bounded.\npub fn page() {}\n"
+    },
+    "proofs": [],
+    "errors": [
+      "crates/shop-domain/src/proofs.rs: P-01 is claimed in `//!` docs, put it on the test"
+    ]
+  },
+  {
+    "name": "a fuzz target",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "fuzz/fuzz_targets/page.rs": "#![no_main]\n//! P-02: no panic.\n//! Guards: shop_domain::limits::page\n//! Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\nlibfuzzer_sys::fuzz_target!(|data: &[u8]| {});\n"
+    },
+    "proofs": [
+      "P-02 page [-]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a proof in a Verus block",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let label = \"requested.min(50)\";\n    requested.min(50).max(1) + label.len()\n}\n",
+      "verus/src/limits.rs": "verus! {\n/// V-01: the page is bounded.\n/// Guards: shop_domain::limits::page\n/// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\npub open spec fn page(n: int) -> int { n }\n}\n"
+    },
+    "proofs": [
+      "V-01 page [-]"
+    ],
+    "errors": []
+  },
+  {
+    "name": "a char literal brace does not end the guarded function",
+    "files": {
+      "crates/shop-domain/Cargo.toml": "[package]\nname = \"shop-domain\"\nversion = \"0.1.0\"\n",
+      "crates/shop-domain/src/lib.rs": "pub mod limits;\npub struct Bucket;\nimpl Bucket {\n    /// Not a proof.\n    pub fn admit(&self, cost: u64) -> bool {\n        cost <= 10 // cost <= 10\n    }\n}\n",
+      "crates/shop-domain/src/limits.rs": "pub fn page(requested: usize) -> usize {\n    let close = '}';\n    let quote = '\\'';\n    requested.max(1)\n}\npub fn other(n: usize) -> usize { n.max(1) }\n",
+      "crates/shop-domain/src/proofs.rs": "#[cfg(kani)]\nmod proofs {\n    /// K-01: the page is bounded.\n    /// Bounds: none.\n    /// Guards: shop_domain::limits::page\n    /// Mutant: crates/shop-domain/src/limits.rs: `.max(1)` -> `.max(0)`\n    #[kani::proof]\n    fn bounded() {}\n}\n"
+    },
+    "proofs": [
+      "K-01 bounded [none.]"
+    ],
+    "errors": []
+  }
+]

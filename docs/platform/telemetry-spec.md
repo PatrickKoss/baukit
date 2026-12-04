@@ -228,12 +228,12 @@ A check appears after the first `/readyz` run.
 
 | Metric | Type | Labels |
 |---|---|---|
-| `<prefix>_loop_last_success_timestamp_seconds` | gauge | `loop` |
+| `background_loop_last_success_timestamp_seconds` | gauge | `loop` |
 
 `baukit_runtime::supervised_loop` sets this gauge to the Unix time of each successful
-iteration. `<prefix>` is the product prefix, so the name goes into the product metric
-allowlist like other product metrics. Alert on `time() - <prefix>_loop_last_success_timestamp_seconds`
-exceeding a few intervals. A failed iteration logs `background loop iteration failed` at
+iteration. The service dashboard shows its age per loop. Alert on
+`time() - background_loop_last_success_timestamp_seconds` exceeding a few intervals of
+your loop. A failed iteration logs `background loop iteration failed` at
 `warn` with `loop_name`, and its error text at `debug`.
 
 ### 2.18 Audit log (owned by `baukit-audit`)

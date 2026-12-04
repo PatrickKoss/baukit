@@ -42,8 +42,8 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 use {{ context.app_crate }}_domain::{
-    DEFAULT_PULL_LIMIT, DomainError, Item, ItemChange, ItemPull, ItemPullPage, MAX_PULL_LIMIT,
-    SyncCursor, limits::LimitError,
+    DomainError, Item, ItemChange, ItemPull, ItemPullPage, SyncCursor, limits::LimitError,
+    pull_limit,
 };
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
@@ -276,12 +276,8 @@ impl From<ItemPullPage> for ItemPullPageDto {
 
 impl PullItemsQuery {
     fn pull(self) -> Result<ItemPull, ApiError> {
-        let limit = match self.limit {
-            None => DEFAULT_PULL_LIMIT,
-            Some(limit) => std::num::NonZeroUsize::new(limit)
-                .filter(|limit| *limit <= MAX_PULL_LIMIT)
-                .ok_or_else(|| ApiError::validation_field("limit", "must be between 1 and 500"))?,
-        };
+        let limit = pull_limit(self.limit)
+            .ok_or_else(|| ApiError::validation_field("limit", "must be between 1 and 500"))?;
         let after = match self.after_id {
             Some(id) => SyncCursor {
                 revision: self.after_revision,
@@ -754,7 +750,7 @@ struct ApiDoc;
 
 #[cfg(test)]
 mod tests {
-    use {{ context.app_crate }}_domain::limits::check_range;
+    use {{ context.app_crate }}_domain::{MAX_PULL_LIMIT, limits::check_range};
 
     use super::*;
 

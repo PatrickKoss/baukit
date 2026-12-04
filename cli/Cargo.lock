@@ -104,6 +104,7 @@ dependencies = [
  "include_dir",
  "jsonschema",
  "minijinja",
+ "proc-macro2",
  "regex",
  "serde",
  "serde_json",

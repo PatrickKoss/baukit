@@ -78,6 +78,8 @@ mod proofs {
     /// predicate is generic over the instant type, so this covers ordering
     /// without jiff's internals). Worker ids are 8 bytes, so the string
     /// compare unwinds at most 9 times.
+    /// Guards: baukit_jobs::lease::lease_predicate_holds
+    /// Mutant: crates/baukit-jobs/src/lease.rs: `row.attempts == attempt` -> `row.attempts >= attempt`
     #[kani::proof]
     #[kani::unwind(9)]
     fn stale_attempt_never_holds_the_lease() {
@@ -103,6 +105,7 @@ mod proofs {
             now,
             kani::any(),
         ));
+        kani::cover!(row_worker == caller_worker && now < until);
     }
 }
 

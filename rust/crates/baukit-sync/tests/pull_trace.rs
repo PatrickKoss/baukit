@@ -1,6 +1,6 @@
 #![cfg(test)]
 #![cfg(feature = "trace-validation")]
-//! P-11 in model shape: the SyncPull trace test.
+//! The SyncPull trace test. `pull_window.rs` holds P-11 itself.
 //!
 //! The machine takes only the steps `models/SyncPull` has: one-row writes,
 //! two live rows stamped with one revision, tombstone purges, and pulls with a

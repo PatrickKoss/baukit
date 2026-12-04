@@ -185,7 +185,10 @@ android-e2e mobile android-boot selected -
   if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
     echo "full-stack-e2e stack - selected -"
   fi
-  if command -v local_steps >/dev/null 2>&1; then
+{% if context.backend %}  if [ -n "$(kani_crates)" ]; then
+    echo "kani kani - always -"
+  fi
+{% endif %}  if command -v local_steps >/dev/null 2>&1; then
     local_steps
   fi
 }
@@ -234,7 +237,7 @@ step_baukit_check() {
     BAUKIT_TOOLS_DIR=$deploy_tools "$baukit_root/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
   fi
   PATH="$deploy_tools/bin:$PATH" BAUKIT_ROOT=$baukit_root run_baukit_cli \
-    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build data-inventory compliance --root .
+    check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance --root .
 }
 
 step_models() {
@@ -472,6 +475,73 @@ step_fuzz() {
       exit 1
     fi
   )
+}
+
+kani_version=0.68.0
+
+# Installs the pinned Kani into .tools/ on first use. Worktrees share ~/.kani, so the lock keeps two installs apart.
+use_kani() {
+  kani_root=$repository_root/.tools/kani-$kani_version
+  kani_lock=${XDG_CACHE_HOME:-$HOME/.cache}/baukit/kani-setup.lock
+  mkdir -p "$kani_root" "${kani_lock%/*}"
+  echo '*' >"$repository_root/.tools/.gitignore"
+  if [ ! -x "$kani_root/bin/cargo-kani" ]; then
+    flock "$kani_lock" cargo install --locked --root "$kani_root" --version "$kani_version" kani-verifier
+  fi
+  PATH=$kani_root/bin:$PATH
+  export PATH
+  flock "$kani_lock" cargo kani --version
+}
+
+kani_crates() {
+  grep -rl --include='*.rs' 'cfg(kani)' backend/crates 2>/dev/null | cut -d/ -f3 | sort -u
+}
+
+# Runs every harness of crate $1 and fails when Kani verified fewer than the source declares.
+verify_kani_crate() {
+  kani_log=${BAUKIT_GATE_LOG_DIR:-$repository_root/.quality-gate}/kani-$1.log
+  mkdir -p "${kani_log%/*}"
+  status=0
+  (
+    cd backend
+    cargo kani -p "$1" -Z unstable-options --harness-timeout "${BAUKIT_KANI_HARNESS_SECONDS:-60}s"
+  ) >"$kani_log" 2>&1 || status=$?
+  cat "$kani_log"
+  [ "$status" -eq 0 ] || return "$status"
+  python3 "$baukit_root/scripts/list-proofs.py" --root backend --kani-log "$1" "$kani_log"
+}
+
+step_kani() {
+  set --
+  for crate in $(kani_crates); do
+    if [ "$gate_mode" = affected ]; then
+      case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
+        *" $crate "*) ;;
+        *) continue ;;
+      esac
+    fi
+    set -- "$@" "$crate"
+  done
+  if [ "$#" -eq 0 ]; then
+    echo "quality gate: no crate to verify with kani"
+    return 0
+  fi
+  use_baukit_root
+  use_kani
+  for crate in "$@"; do
+    verify_kani_crate "$crate"
+  done
+}
+
+# Not in --list-steps: the nightly workflow runs it.
+step_proof_mutants() {
+  if [ -z "$(kani_crates)" ]; then
+    echo "quality gate: no proof to mutate"
+    return 0
+  fi
+  use_baukit_root
+  use_kani
+  python3 "$baukit_root/scripts/proof-mutants.py" --root backend
 }
 {% if context.mcp %}
 step_mcp_drift() {

@@ -440,7 +440,7 @@ check_collect() {
 # Usage: check_traces RELEASE OUT. Validates the files in OUT/traces.
 check_traces() {
   local release=$1 out=$2 status=0
-  local baukit=${BAUKIT_E2E_BAUKIT_BIN:-$repo_root/cli/target/debug/baukit}
+  local baukit=${BAUKIT_E2E_BAUKIT_BIN:-$repo_root/cli/target/trace-e2e/debug/baukit}
   python3 "$e2e_dir/trace_mid_history.py" "$out/traces" "$mark_dir/$release.evicted" "$out/left-out" || return 1
   (cd "$repo_root" && "$baukit" models trace --collect "$out/traces" --models models) >"$out/collect.log" 2>&1 ||
     status=$?

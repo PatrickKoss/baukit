@@ -1,13 +1,20 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use anyhow::Result;
-use regex::Regex;
 
-use super::promql::{CATALOG_METRICS, is_metric_name};
+use super::{
+    super::{relative, walk},
+    has_extension,
+    promql::{CATALOG_METRICS, is_metric_name},
+    tokens::{self, MetricCall, MetricName},
+};
 
 const HISTOGRAM_MARKER: &str = "histogram";
 const COUNTER_SUFFIX: &str = "_total";
-const TEST_MODULE_MARKER: &str = "#[cfg(test)]";
+const SOURCE_EXTENSIONS: &[&str] = &["rs"];
 const TEST_DIRECTORIES: &[&str] = &["tests", "benches", "examples"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,59 +32,130 @@ pub struct EmittedMetric {
     pub line: usize,
 }
 
-/// Finds `counter!`, `gauge!` and `histogram!` calls (and their `describe_` forms) with a literal name.
-pub struct MetricScanner {
-    call: Regex,
+/// A place in the sources whose metric name the scan could not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceProblem {
+    pub path: String,
+    pub line: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Default)]
+pub struct SourceScan {
+    pub metrics: BTreeMap<String, EmittedMetric>,
+    pub problems: Vec<SourceProblem>,
+}
+
+/// Metrics that the production Rust files under `directories` emit.
+pub fn scan_directories(root: &Path, directories: &[impl AsRef<Path>]) -> Result<SourceScan> {
+    let mut scanner = MetricScanner::default();
+    for directory in directories {
+        let files = walk::files_under(root, directory.as_ref(), |path| {
+            has_extension(path, SOURCE_EXTENSIONS)
+        })?;
+        for file in files {
+            let display = relative(root, &file);
+            if is_test_file(&display) {
+                continue;
+            }
+            if let Some(text) = walk::read_text(&file)? {
+                scanner.add(&display, &text);
+            }
+        }
+    }
+    Ok(scanner.finish())
+}
+
+/// Collects `counter!`, `gauge!` and `histogram!` calls (and their `describe_` forms) and the
+/// string constants that may name their metrics.
+#[derive(Default)]
+struct MetricScanner {
+    calls: Vec<(String, MetricCall)>,
+    /// Values of each constant name, per file.
+    constants: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    problems: Vec<SourceProblem>,
 }
 
 impl MetricScanner {
-    pub fn new() -> Result<Self> {
-        Ok(Self {
-            call: Regex::new(
-                r#"\b(?:describe_)?(counter|gauge|histogram)!\(\s*"([A-Za-z_:][A-Za-z0-9_:]*)""#,
-            )?,
-        })
+    fn add(&mut self, path: &str, text: &str) {
+        let source = match tokens::read(text) {
+            Ok(source) => source,
+            Err(error) => {
+                self.problems.push(SourceProblem {
+                    path: path.to_owned(),
+                    line: error.span().start().line,
+                    message: format!("cannot read metrics from this file: {error}"),
+                });
+                return;
+            }
+        };
+        for (name, value) in source.constants {
+            self.constants
+                .entry(name)
+                .or_default()
+                .entry(path.to_owned())
+                .or_default()
+                .insert(value);
+        }
+        self.calls
+            .extend(source.calls.into_iter().map(|call| (path.to_owned(), call)));
     }
 
-    /// Scans production code: comment lines and everything from the first `#[cfg(test)]` are skipped.
-    pub fn scan(&self, path: &str, text: &str, metrics: &mut BTreeMap<String, EmittedMetric>) {
-        let text = production_code(text);
-        for captures in self.call.captures_iter(&text) {
-            let (Some(kind), Some(name)) = (captures.get(1), captures.get(2)) else {
-                continue;
-            };
-            let kind = match kind.as_str() {
-                "counter" => MetricKind::Counter,
-                "gauge" => MetricKind::Gauge,
-                _ => MetricKind::Histogram,
-            };
-            let line = text
-                .get(..name.start())
-                .map_or(1, |before| before.matches('\n').count() + 1);
-            metrics
-                .entry(name.as_str().to_owned())
-                .or_insert_with(|| EmittedMetric {
-                    kind,
-                    path: path.to_owned(),
-                    line,
-                });
+    fn finish(mut self) -> SourceScan {
+        let mut metrics = BTreeMap::new();
+        for (path, call) in std::mem::take(&mut self.calls) {
+            match self.resolve(&path, &call.name) {
+                Ok(name) => {
+                    metrics.entry(name).or_insert(EmittedMetric {
+                        kind: call.kind,
+                        path,
+                        line: call.line,
+                    });
+                }
+                Err(message) => self.problems.push(SourceProblem {
+                    path,
+                    line: call.line,
+                    message,
+                }),
+            }
+        }
+        SourceScan {
+            metrics,
+            problems: self.problems,
         }
     }
-}
 
-/// The lines before the first `#[cfg(test)]`, with comment lines blanked so line numbers stay.
-fn production_code(text: &str) -> String {
-    text.lines()
-        .take_while(|line| line.trim() != TEST_MODULE_MARKER)
-        .map(|line| {
-            if line.trim_start().starts_with("//") {
-                ""
-            } else {
-                line
+    /// A constant of the same file wins; otherwise all files must agree on its value.
+    fn resolve(&self, path: &str, name: &MetricName) -> std::result::Result<String, String> {
+        let constant = match name {
+            MetricName::Literal(name) => return Ok(name.clone()),
+            MetricName::Constant(constant) => constant,
+            MetricName::Dynamic(expression) => {
+                return Err(format!(
+                    "cannot resolve metric name `{expression}`; use a string literal or a constant"
+                ));
             }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+        };
+        let files = self.constants.get(constant);
+        let values: BTreeSet<&String> = match files.and_then(|files| files.get(path)) {
+            Some(local) => local.iter().collect(),
+            None => files
+                .into_iter()
+                .flat_map(BTreeMap::values)
+                .flatten()
+                .collect(),
+        };
+        let mut values = values.into_iter();
+        match (values.next(), values.next()) {
+            (Some(value), None) => Ok(value.clone()),
+            (Some(_), Some(_)) => Err(format!(
+                "cannot resolve metric name `{constant}`; several constants have this name"
+            )),
+            (None, _) => Err(format!(
+                "cannot resolve metric name `{constant}`; no string constant in the sources has this name"
+            )),
+        }
+    }
 }
 
 /// Whether a Rust file holds only tests, by the usual file and directory names.
@@ -173,13 +251,26 @@ pub fn parse_metric_list(text: &str) -> MetricList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::Context;
+
+    fn scan(files: &[(&str, &str)]) -> SourceScan {
+        let mut scanner = MetricScanner::default();
+        for (path, text) in files {
+            scanner.add(path, text);
+        }
+        scanner.finish()
+    }
+
+    fn names(scan: &SourceScan) -> Vec<&str> {
+        scan.metrics.keys().map(String::as_str).collect()
+    }
 
     #[test]
-    fn scanner_finds_multiline_macro_calls() -> Result<()> {
-        let source = "fn f() {\n    metrics::counter!(\n        \"shop_orders_total\",\n    ).increment(1);\n    describe_histogram!(\"shop_latency_seconds\", \"x\");\n    counter!(NAME);\n}\n";
-        let mut metrics = BTreeMap::new();
-        MetricScanner::new()?.scan("src/lib.rs", source, &mut metrics);
-        let found: Vec<(&str, MetricKind, usize)> = metrics
+    fn scanner_finds_multiline_macro_calls() {
+        let source = "fn f() {\n    metrics::counter!(\n        \"shop_orders_total\",\n    ).increment(1);\n    describe_histogram!(\"shop_latency_seconds\", \"x\");\n    gauge!(target: \"t\", level: L, \"shop_open\", \"a\" => b);\n}\n";
+        let scan = scan(&[("src/lib.rs", source)]);
+        let found: Vec<(&str, MetricKind, usize)> = scan
+            .metrics
             .iter()
             .map(|(name, metric)| (name.as_str(), metric.kind, metric.line))
             .collect();
@@ -187,21 +278,76 @@ mod tests {
             found,
             vec![
                 ("shop_latency_seconds", MetricKind::Histogram, 5),
-                ("shop_orders_total", MetricKind::Counter, 3),
+                ("shop_open", MetricKind::Gauge, 6),
+                ("shop_orders_total", MetricKind::Counter, 2),
             ]
         );
-        Ok(())
+        assert_eq!(scan.problems, vec![]);
     }
 
     #[test]
-    fn scanner_skips_comments_and_tests() -> Result<()> {
-        let source = "// counter!(\"commented_total\")\nfn f() { counter!(\"live_total\"); }\n#[cfg(test)]\nmod tests { fn t() { counter!(\"test_total\"); } }\n";
-        let mut metrics = BTreeMap::new();
-        MetricScanner::new()?.scan("src/lib.rs", source, &mut metrics);
-        assert_eq!(metrics.keys().collect::<Vec<_>>(), vec!["live_total"]);
+    fn scanner_skips_comments_and_tests_but_reads_what_follows_them() {
+        let source = "// counter!(\"commented_total\")\n#[cfg(test)]\nmod fixtures;\n#[cfg(test)]\n#[allow(x)]\nmod tests { fn t() { counter!(\"test_total\"); } }\nfn f() { let s = r#\"counter!(\"quoted_total\")\"#; counter!(\"live_total\"); }\n#[cfg(not(test))]\nfn g() { counter!(\"release_total\"); }\n";
+        assert_eq!(
+            names(&scan(&[("src/lib.rs", source)])),
+            vec!["live_total", "release_total"]
+        );
         assert!(is_test_file("backend/tests/a.rs"));
         assert!(is_test_file("src/foo_tests.rs"));
         assert!(!is_test_file("src/testsuite.rs"));
+    }
+
+    #[test]
+    fn scanner_resolves_constants_in_the_file_and_across_files() {
+        let scan = scan(&[
+            (
+                "a.rs",
+                "pub const ORDERS: &str = \"shop_orders_total\";\nconst LOCAL: &'static str = \"shop_a_total\";\nfn f() { counter!(LOCAL); }",
+            ),
+            (
+                "b.rs",
+                "const LOCAL: &str = \"shop_b_total\";\nfn f() { counter!(LOCAL); counter!(crate::a::ORDERS, \"k\" => v); }",
+            ),
+        ]);
+        assert_eq!(
+            names(&scan),
+            vec!["shop_a_total", "shop_b_total", "shop_orders_total"]
+        );
+        assert_eq!(scan.problems, vec![]);
+    }
+
+    #[test]
+    fn scanner_reports_names_it_cannot_resolve() {
+        let scan = scan(&[
+            ("a.rs", "const TWICE: &str = \"a_total\";"),
+            ("b.rs", "const TWICE: &str = \"b_total\";"),
+            (
+                "c.rs",
+                "fn f(name: &str) {\n counter!(name);\n counter!(format!(\"{name}_total\"));\n counter!(TWICE);\n}",
+            ),
+            ("d.rs", "fn f() { ("),
+        ]);
+        let found: Vec<(&str, usize)> = scan
+            .problems
+            .iter()
+            .map(|problem| (problem.path.as_str(), problem.line))
+            .collect();
+        assert_eq!(
+            found,
+            vec![("d.rs", 1), ("c.rs", 2), ("c.rs", 3), ("c.rs", 4)]
+        );
+        assert!(scan.metrics.is_empty());
+    }
+
+    #[test]
+    fn baukits_crates_emit_exactly_the_catalog() -> Result<()> {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .context("cli has a parent directory")?;
+        let scan = scan_directories(repository, &[repository.join("rust/crates")])?;
+        assert_eq!(scan.problems, vec![]);
+        let catalog: BTreeSet<&str> = CATALOG_METRICS.iter().copied().collect();
+        assert_eq!(names(&scan).into_iter().collect::<BTreeSet<_>>(), catalog);
         Ok(())
     }
 

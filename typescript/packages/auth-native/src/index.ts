@@ -14,6 +14,7 @@ import {
   type NormalizedConfig,
   type ReceivedTokenResponse,
 } from './oidc-support.js';
+import { SharedLoad } from './shared-load.js';
 
 export {
   AUTHORIZATION_STATE_ENTROPY_BYTES,
@@ -72,8 +73,12 @@ export class NativeOidcClient {
   private readonly sessionExpiredListeners = new Set<SessionExpiredListener>();
   private currentSession: OidcSession | undefined;
   private initialized = false;
-  private initializePromise: Promise<OidcSession | undefined> | undefined;
-  private metadataPromise: Promise<OidcProviderMetadata> | undefined;
+  private readonly initialization = new SharedLoad(() => this.initializeOnce());
+  private readonly metadata = new SharedLoad(
+    () =>
+      this.environment.protocol?.discover() ??
+      discoverProvider(this.config.issuer, this.environment.fetch),
+  );
   private refreshPromise: Promise<string | undefined> | undefined;
 
   public constructor(config: NativeOidcConfig, environment: NativeOidcEnvironment) {
@@ -88,8 +93,7 @@ export class NativeOidcClient {
     if (this.initialized) {
       return Promise.resolve(this.currentSession);
     }
-    this.initializePromise ??= this.initializeOnce();
-    return this.initializePromise;
+    return this.initialization.get();
   }
 
   /** Returns the last initialized session without performing I/O. */
@@ -113,10 +117,7 @@ export class NativeOidcClient {
   }
 
   public discover(): Promise<OidcProviderMetadata> {
-    this.metadataPromise ??=
-      this.environment.protocol?.discover() ??
-      discoverProvider(this.config.issuer, this.environment.fetch);
-    return this.metadataPromise;
+    return this.metadata.get();
   }
 
   public async signIn(options: SignInOptions = {}): Promise<SignInResult> {

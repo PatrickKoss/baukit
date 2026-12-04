@@ -220,7 +220,8 @@ fn product_checks_cover_emitted_metrics_naming_and_datasources() -> Result<()> {
     ensure!(code == PYTHON_FINDINGS_EXIT, "baukit exited {code}");
     let mut expected = vec![
         "backend/src/metrics.rs:3: gauge `shop_backlog_total` must not end with `_total`",
-        "backend/src/metrics.rs:3: emitted metric `shop_backlog_total` appears on no dashboard",
+        "backend/src/metrics.rs:3: no dashboard or alert uses emitted metric `shop_backlog_total`; add a panel or an alert, or delete the metric",
+        "backend/src/metrics.rs:5: no dashboard or alert uses emitted metric `http_requests_total`; add a panel or an alert, or delete the metric",
         "backend/src/metrics.rs:4: product metric `orders_latency` must start with `shop_`",
         "ops/dashboards/shop.json.panels[1].datasource: datasource variable `DS_PROMETHEUS` is not declared in templating or __inputs",
         "ops/dashboards/shop.json.panels[2].datasource: datasource uid `grafanacloud-prom` is neither a datasource variable nor in observability.datasource-uids",
@@ -229,5 +230,84 @@ fn product_checks_cover_emitted_metrics_naming_and_datasources() -> Result<()> {
     ];
     expected.sort_unstable();
     assert_eq!(problems, expected);
+    Ok(())
+}
+
+const USED: &str = "counter!(\"shop_orders_total\")";
+const DASHBOARD: &str = r#"{"panels": [{"targets": [{"expr": "shop:orders:rate5m"}]}]}"#;
+const CONFIG: &str = "[observability]\ndashboards = [\"ops/dashboards\"]\nrules = [\"ops/rules\"]\nsources = [\"backend\"]\n";
+
+fn unused(name: &str) -> String {
+    format!(
+        "backend/metrics.rs:1: no dashboard or alert uses emitted metric `{name}`; add a panel or an alert, or delete the metric"
+    )
+}
+
+fn problems_of(config: &str, source: &str, dashboard: &str, rules: &str) -> Result<Vec<String>> {
+    let root = tempfile::tempdir()?;
+    write(root.path(), "baukit-check.toml", config)?;
+    write(
+        root.path(),
+        "backend/metrics.rs",
+        &format!("fn record() {{ {source}; }}"),
+    )?;
+    write(root.path(), "ops/dashboards/shop.json", dashboard)?;
+    write(
+        root.path(),
+        "ops/rules/shop.yml",
+        &format!("groups:\n  - name: shop\n    rules:\n{rules}"),
+    )?;
+    Ok(rust_problems(root.path())?.1)
+}
+
+#[test]
+fn a_metric_is_used_by_an_alert_or_through_a_queried_recording() -> Result<()> {
+    let alert = "      - alert: A\n        expr: rate(shop_orders_total[5m]) > 1\n";
+    let recording =
+        "      - record: shop:orders:rate5m\n        expr: rate(shop_orders_total[5m])\n";
+    let none = Vec::<String>::new();
+    assert_eq!(problems_of(CONFIG, USED, "{}", alert)?, none);
+    assert_eq!(problems_of(CONFIG, USED, DASHBOARD, recording)?, none);
+    assert_eq!(
+        problems_of(CONFIG, USED, "{}", recording)?,
+        vec![unused("shop_orders_total")]
+    );
+    Ok(())
+}
+
+#[test]
+fn emitting_metrics_needs_the_table_and_a_dashboard_or_alert() -> Result<()> {
+    assert_eq!(
+        problems_of("", USED, "{}", "")?,
+        vec![
+            "backend/metrics.rs:1: the repository emits metrics, but baukit-check.toml has no [observability] table that names its dashboards and alerts"
+        ]
+    );
+    assert_eq!(
+        problems_of("[observability]\n", USED, DASHBOARD, "")?,
+        vec![unused("shop_orders_total")]
+    );
+    Ok(())
+}
+
+#[test]
+fn names_come_from_constants_and_an_unresolvable_name_fails() -> Result<()> {
+    let constant = "const ORDERS: &str = \"shop_orders_total\"; counter!(ORDERS)";
+    assert_eq!(
+        problems_of(CONFIG, constant, "{}", "")?,
+        vec![unused("shop_orders_total")]
+    );
+    assert_eq!(
+        problems_of(CONFIG, "counter!(name())", "{}", "")?,
+        vec![
+            "backend/metrics.rs:1: cannot resolve metric name `name ()`; use a string literal or a constant"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn baukits_dashboards_and_alerts_use_every_metric_its_crates_emit() -> Result<()> {
+    assert_eq!(rust_problems(&repository_root()?)?, (0, Vec::new()));
     Ok(())
 }

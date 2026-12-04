@@ -128,6 +128,8 @@ fn party() -> impl Strategy<Value = Value> {
 proptest! {
     /// P-05: `validate_token_profile` equals the reference table for every
     /// combination of audience shape, `azp`, `client_id` and profile.
+    /// Guards: baukit_auth::verifier::claims::validate_token_profile
+    /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `*allow_missing_azp` -> `true`
     #[test]
     fn profile_validation_matches_reference_table(
         profile in profile(),

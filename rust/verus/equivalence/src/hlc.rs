@@ -84,23 +84,55 @@ mod tests {
         prop_oneof![-1_i64..=1_000, any::<i64>()]
     }
 
+    /// A wall clock and a physical clock, at most 1 ms apart in half the cases.
+    fn clocks() -> impl Strategy<Value = (i64, i64)> {
+        component().prop_flat_map(|wall| {
+            let near = wall.saturating_sub(1)..=wall.saturating_add(1);
+            (Just(wall), prop_oneof![component(), near])
+        })
+    }
+
+    /// Wall clock, physical clock and remote timestamp, with the remote at most
+    /// 2 ms from the wall clock in half the cases.
+    fn observed() -> impl Strategy<Value = (i64, i64, i64)> {
+        clocks().prop_flat_map(|(wall, physical)| {
+            let near = (-2_i64..=2, 0_i64..1_000).prop_map(move |(offset, count)| {
+                let remote_wall = wall.saturating_add(offset);
+                production::encode(remote_wall, count).unwrap_or(remote_wall)
+            });
+            (Just(wall), Just(physical), prop_oneof![component(), near])
+        })
+    }
+
+    fn drift() -> impl Strategy<Value = i64> {
+        prop_oneof![-1_i64..=2, component()]
+    }
+
     proptest! {
+        /// V-01: twin and production `now_step` agree on sampled inputs.
+        /// Guards: baukit_sync::hlc::now_step
+        /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
         #[test]
-        fn now_step_matches(wall in component(), count in counter(), physical in component()) {
+        fn now_step_matches((wall, physical) in clocks(), count in counter()) {
             prop_assert!(now_matches((wall, count), physical));
         }
 
+        /// V-01: twin and production `observe_step` agree on sampled inputs.
+        /// Guards: baukit_sync::hlc::observe_step
+        /// Mutant: crates/baukit-sync/src/hlc.rs: `check_drift(remote_wall, physical, max_drift_ms)` -> `check_drift(physical, physical, max_drift_ms)`
         #[test]
         fn observe_step_matches(
-            wall in component(),
+            (wall, physical, remote) in observed(),
             count in counter(),
-            physical in component(),
-            remote in component(),
-            drift in component(),
+            drift in drift(),
         ) {
             prop_assert!(observe_matches((wall, count), physical, remote, drift));
         }
 
+        /// V-01: twin and production `encode` and `decode` agree on sampled inputs.
+        /// Guards: baukit_sync::hlc::encode
+        /// Guards: baukit_sync::hlc::decode
+        /// Mutant: crates/baukit-sync/src/hlc.rs: `timestamp - 1` -> `timestamp`
         #[test]
         fn codec_matches_production(wall in component(), count in counter(), timestamp in component()) {
             prop_assert!(codec_matches(wall, count, timestamp));
@@ -114,27 +146,37 @@ mod proofs {
 
     /// V-01: twin and production `now_step` agree on every input.
     /// Bounds: none, straight-line code over unconstrained `i64`.
+    /// Guards: baukit_sync::hlc::now_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
     #[kani::proof]
     fn now_step_equivalent() {
-        assert!(now_matches((kani::any(), kani::any()), kani::any()));
+        let (state, physical) = ((kani::any(), kani::any()), kani::any());
+        assert!(now_matches(state, physical));
+        kani::cover!(production::now_step(state, physical).is_ok());
     }
 
     /// V-01: twin and production `observe_step` agree on every input.
     /// Bounds: none, straight-line code over unconstrained `i64`.
+    /// Guards: baukit_sync::hlc::observe_step
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `state.1.max(remote_counter) + 1` -> `state.1 + 1`
     #[kani::proof]
     fn observe_step_equivalent() {
-        assert!(observe_matches(
-            (kani::any(), kani::any()),
-            kani::any(),
-            kani::any(),
-            kani::any(),
-        ));
+        let (state, physical) = ((kani::any(), kani::any()), kani::any());
+        let (remote, max_drift) = (kani::any(), kani::any());
+        assert!(observe_matches(state, physical, remote, max_drift));
+        kani::cover!(production::observe_step(state, physical, remote, max_drift).is_ok());
     }
 
     /// V-01: twin and production `encode` and `decode` agree on every input.
     /// Bounds: none, straight-line code over unconstrained `i64`.
+    /// Guards: baukit_sync::hlc::encode
+    /// Guards: baukit_sync::hlc::decode
+    /// Mutant: crates/baukit-sync/src/hlc.rs: `encoded > MAX_ENCODED_TIMESTAMP` -> `encoded >= MAX_ENCODED_TIMESTAMP`
     #[kani::proof]
     fn codec_equivalent() {
-        assert!(codec_matches(kani::any(), kani::any(), kani::any()));
+        let (wall, counter, timestamp) = (kani::any(), kani::any(), kani::any());
+        assert!(codec_matches(wall, counter, timestamp));
+        kani::cover!(production::encode(wall, counter).is_ok());
+        kani::cover!(production::decode(timestamp).is_ok());
     }
 }

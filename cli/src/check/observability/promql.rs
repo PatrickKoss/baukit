@@ -63,6 +63,7 @@ pub const CATALOG_METRICS: &[&str] = &[
     "readiness_check_status",
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",
+    "background_loop_last_success_timestamp_seconds",
 ];
 
 /// `HISTOGRAM_METRICS` in check-metric-names.py.

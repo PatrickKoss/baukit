@@ -177,11 +177,7 @@ pub fn spawn_erasure_reports(
     }
     let completions = HubErasureCompletions::new(&config.platform, &config.platform_hub)?;
     let erasures = PostgresPlatformErasures::new(pool);
-    let spec = baukit_runtime::LoopSpec::new(
-        "{{ context.app_crate }}",
-        "platform_erasure_reports",
-        ERASURE_REPORT_INTERVAL,
-    )?;
+    let spec = baukit_runtime::LoopSpec::new("platform_erasure_reports", ERASURE_REPORT_INTERVAL)?;
     let reports = async move {
         baukit_runtime::supervised_loop(spec, &shutdown, || async {
             report_erasures(&erasures, &completions).await?;

@@ -164,7 +164,7 @@ configuration through its `Debug` output, so keep every secret in a
 ## Supervised loops
 
 `supervised_loop` runs a loop body on an interval until shutdown and records
-`<prefix>_loop_last_success_timestamp_seconds{loop}` after each success. A
+`background_loop_last_success_timestamp_seconds{loop}` after each success. A
 failed iteration logs a `warn` line with the loop name and its error text at
 `debug`. An iteration that is running when shutdown begins finishes first.
 
@@ -174,11 +174,11 @@ use baukit_runtime::{LoopSpec, ShutdownToken, supervised_loop};
 
 # async fn sweep() -> Result<(), std::io::Error> { Ok(()) }
 # async fn run(shutdown: ShutdownToken) -> Result<(), Box<dyn std::error::Error>> {
-let spec = LoopSpec::new("orders", "sweep", Duration::from_secs(60))?;
+let spec = LoopSpec::new("sweep", Duration::from_secs(60))?;
 supervised_loop(spec, &shutdown, sweep).await;
 # Ok(())
 # }
 ```
 
-Put `orders_loop_last_success_timestamp_seconds` in the product metric
-allowlist and alert when it is older than a few intervals.
+The shared service dashboard shows the age of each loop's last success. Alert
+when it is older than a few intervals.

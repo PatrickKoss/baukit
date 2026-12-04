@@ -29,10 +29,12 @@ nosec = 0
 shellcheck-disable = 4
 nolint = 0
 
-# `baukit check observability`: baukit's own dashboards and rules use only catalog metrics.
+# `baukit check observability`: baukit's own dashboards and rules use only catalog metrics, and
+# use every metric its crates emit.
 [observability]
 dashboards = ["deploy/observability/dashboards"]
 rules = ["deploy/observability/alerts", "deploy/observability/recording-rules"]
+sources = ["rust/crates"]
 
 # The platform pack queries third-party metrics only, from its exact allowlist.
 [[observability.packs]]

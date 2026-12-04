@@ -169,11 +169,11 @@ fn encode_segment_bytes(segment: &[u8]) -> Option<String> {
     if matches!(segment, b"." | b"..") {
         return None;
     }
-    Some(
-        url::form_urlencoded::byte_serialize(segment)
-            .map(|part| if part == "+" { "%20" } else { part })
-            .collect(),
-    )
+    Some(encoded_parts(segment).collect())
+}
+
+fn encoded_parts(segment: &[u8]) -> impl Iterator<Item = &str> {
+    url::form_urlencoded::byte_serialize(segment).map(|part| if part == "+" { "%20" } else { part })
 }
 
 struct CachedToken {
@@ -756,17 +756,14 @@ mod tests {
 /// The K-21 property, shared by the Kani proofs and the proptest.
 #[cfg(test)]
 fn segment_stays_in_its_slot(segment: &[u8]) -> bool {
-    if encode_segment_bytes(segment).is_none() {
+    let Some(encoded) = encode_segment_bytes(segment) else {
         return true;
-    }
+    };
     let mut dots = 0_usize;
     let mut only_dots = true;
     let mut escape = [0_u8; 3];
     let mut escape_len = 0;
-    for byte in url::form_urlencoded::byte_serialize(segment)
-        .map(|part| if part == "+" { "%20" } else { part })
-        .flat_map(str::bytes)
-    {
+    for byte in encoded.bytes() {
         if matches!(byte, b'/' | b'?' | b'#' | b'\\') {
             return false;
         }
@@ -797,14 +794,18 @@ mod segment_tests {
 
     proptest! {
         /// K-21 beyond the Kani bound: up to 16 arbitrary chars.
+        /// Guards: baukit_suite::platform::hub::encode_segment_bytes
+        /// Mutant: crates/baukit-suite/src/platform/hub.rs: `encoded_parts(segment).collect()` -> `String::from_utf8_lossy(segment).into_owned()`
         #[test]
-        fn any_segment_stays_in_its_slot(segment in "\\PC{0,16}") {
+        fn any_segment_stays_in_its_slot(segment in "([ -~]|\\PC){0,16}") {
             prop_assert!(segment_stays_in_its_slot(segment.as_bytes()));
         }
 
         #[test]
         fn every_byte_encodes_inside_its_slot(byte in any::<u8>()) {
-            prop_assert!(super::encoded_byte_stays_in_its_slot(byte));
+            let input = [byte];
+            let encoded = super::encoded_parts(&input).next();
+            prop_assert!(super::encoded_byte_stays_in_its_slot(byte, encoded));
         }
 
         #[test]
@@ -814,17 +815,14 @@ mod segment_tests {
     }
 }
 
-/// Encodes one byte the way `encode_segment` does. `byte_serialize` maps each byte on its own,
-/// so a segment stays in its slot when every byte does and the only dot-only inputs, `.` and
-/// `..`, are refused.
+/// Checks the `encoded_parts` of one byte. They map each byte on its own, so a segment stays in
+/// its slot when every byte does and the only dot-only inputs, `.` and `..`, are refused.
 #[cfg(any(kani, test))]
-fn encoded_byte_stays_in_its_slot(byte: u8) -> bool {
+fn encoded_byte_stays_in_its_slot(byte: u8, encoded: Option<&str>) -> bool {
     const ENCODED_DOT: &[u8] = b"%2e";
-    let input = [byte];
-    let Some(part) = url::form_urlencoded::byte_serialize(&input).next() else {
+    let Some(part) = encoded.map(str::as_bytes) else {
         return false;
     };
-    let part = if part == "+" { "%20" } else { part }.as_bytes();
     let forbidden = part
         .iter()
         .any(|encoded| matches!(encoded, b'/' | b'?' | b'#' | b'\\'));
@@ -834,30 +832,44 @@ fn encoded_byte_stays_in_its_slot(byte: u8) -> bool {
 
 #[cfg(kani)]
 mod proofs {
-    use super::{encode_segment_bytes, encoded_byte_stays_in_its_slot};
+    use super::{encode_segment_bytes, encoded_byte_stays_in_its_slot, encoded_parts};
 
     /// K-21 over every byte string of up to 3 bytes, a superset of every string of up to 3
     /// bytes. The encoder maps bytes one by one, so the proof checks each byte's encoding and
     /// that the dot-only segments are refused. Bounds: 3 bytes, unwind 12.
+    /// Guards: baukit_suite::platform::hub::encoded_parts
+    /// Guards: baukit_suite::platform::hub::encode_segment_bytes
+    /// Mutant: crates/baukit-suite/src/platform/hub.rs: `"%20"` -> `"/"`
+    /// Mutant: crates/baukit-suite/src/platform/hub.rs: `b"." | b".."` -> `b"."`
     #[kani::proof]
     #[kani::unwind(12)]
     fn an_encoded_segment_cannot_leave_its_slot() {
         let bytes: [u8; 3] = kani::any();
         for byte in bytes {
-            assert!(encoded_byte_stays_in_its_slot(byte));
+            assert!(encoded_byte_stays_in_its_slot(
+                byte,
+                encoded_parts(&[byte]).next()
+            ));
         }
         assert!(encode_segment_bytes(b".").is_none());
         assert!(encode_segment_bytes(b"..").is_none());
+        kani::cover!(bytes[0] == b'/');
     }
 
     /// K-21 for any single `char`, 1 to 4 bytes. Bounds: one char, unwind 12.
+    /// Guards: baukit_suite::platform::hub::encoded_parts
+    /// Mutant: crates/baukit-suite/src/platform/hub.rs: `"%20"` -> `"/"`
     #[kani::proof]
     #[kani::unwind(12)]
     fn any_single_char_segment_stays_in_its_slot() {
         let c: char = kani::any();
         let mut buffer = [0_u8; 4];
         for byte in c.encode_utf8(&mut buffer).bytes() {
-            assert!(encoded_byte_stays_in_its_slot(byte));
+            assert!(encoded_byte_stays_in_its_slot(
+                byte,
+                encoded_parts(&[byte]).next()
+            ));
         }
+        kani::cover!(c.len_utf8() == 4);
     }
 }

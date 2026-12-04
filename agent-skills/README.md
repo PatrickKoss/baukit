@@ -29,6 +29,7 @@ create.
 | [`baukit-threat-model`](skills/baukit-threat-model/SKILL.md) | starting a product or adding a route group, integration, webhook or data class |
 | [`baukit-model`](skills/baukit-model/SKILL.md) | a protocol spans transactions, processes or devices and needs a TLA+ model |
 | [`baukit-security-testing`](skills/baukit-security-testing/SKILL.md) | a threat-model row needs a test: fuzz, proptest, cross-tenant, SSRF or limits |
+| [`baukit-critical-proofs`](skills/baukit-critical-proofs/SKILL.md) | money, authorization, idempotency, parser or erasure code may need a proof, or `baukit check proofs` fails |
 | [`qa`](skills/qa/SKILL.md) | auditing a running app through its UI before a release |
 
 Every skill lives in `skills/<name>/SKILL.md`. Add a row here when you add one.

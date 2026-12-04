@@ -175,7 +175,7 @@ on each span. These are the places where that path breaks today or can break lat
 | Job run and recurring jobs | start and end lines with `job_kind`, `job_id`, attempt, outcome | spec 2.4 (exists) | span `job {kind}` linked to the enqueuing trace | `baukit-jobs` (OB-1) |
 | Events, outbox, suite delivery | delivery outcome lines | spec 2.11 (exists) | `traceparent` in the event envelope, consumer span linked | `baukit-events`, `baukit-suite` (OB-1) |
 | Spawned tasks | inherited | none | the spawning span carried into the task | ast-grep rule OB-L4 |
-| Background loops | heartbeat line on failure | `<product>_loop_last_success_timestamp_seconds{loop}` | span per iteration | ast-grep rule OB-L5 |
+| Background loops | heartbeat line on failure | `background_loop_last_success_timestamp_seconds{loop}` | span per iteration | ast-grep rule OB-L5 |
 | Sync push and pull | conflict and rejection lines | `sync_pull_rows_total`, `sync_push_mutations_total{outcome}`, `sync_conflicts_total{table}` (new) | span per push and pull | `baukit-sync` (OB-2) |
 | Auth and admission decisions | denial lines with reason code, never the token | `auth_decisions_total{outcome,reason}` (new), rate limit metrics (exist) | span attributes `enduser.authenticated` and decision | `baukit-auth` (OB-2) |
 | Erasure and data subject requests | step lines with request id and table | `erasure_steps_total{step,outcome}`, `data_subject_requests_total{kind,outcome}` (new) | span per saga step | `baukit-erasure`, `baukit-data-subject` (OB-2); feeds the audit log (CP-4) |
@@ -680,14 +680,14 @@ then merges forward into `task/assurance`.
 
 ### 0.39.0
 
-- [ ] PV-0 ADR 0027 for products
-- [ ] PV-1 `Guards:` and `Mutant:` headers in baukit
+- [x] PV-0 ADR 0027 for products
+- [x] PV-1 `Guards:` and `Mutant:` headers in baukit
 - [ ] PV-2 declared-mutant runner and `kani::cover!`
-- [ ] PV-3 skill `baukit-critical-proofs`
-- [ ] PV-4 `baukit check` rule `proofs`
+- [x] PV-3 skill `baukit-critical-proofs`
+- [x] PV-4 `baukit check` rule `proofs`
 - [ ] PV-5 strict-profile `kani` lane and example harness
-- [ ] PV-6 Verus guidance in the skill
-- [ ] OB-L13 every emitted metric is used by a dashboard or an alert
+- [x] PV-6 Verus guidance in the skill
+- [ ] OB-L13 every emitted metric is used by a dashboard or an alert (rule and Baukit's own metrics done; products follow in the bump wave)
 - [ ] release 0.39.0
 - [ ] PV-7 product rollout
 
@@ -723,6 +723,9 @@ once by hand.
 - [ ] existing rules: EX-1, EX-2
 - [ ] own rules: BK-1 to BK-3
 - [ ] test rules, dead and copied code: TS-1, DC-1 to DC-4
+- [ ] React and React Native rules, typed routes: RN-1 to RN-3
+- [ ] checks for the running apps and the Maestro flows: UI-1 to UI-6
+- [ ] Kotlin linter: NA-1
 - [ ] trial: the packed lint config over every product, then two full product bumps on branches
 - [ ] release 0.41.0
 - [ ] product bumps
@@ -1071,6 +1074,7 @@ A finished plan leaves the repository (user, 2026-12-04).
   of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
   added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
 - 2026-12-04: The user added the TypeScript quality plan, as one release. It runs in parallel on its own branch.
+- 2026-12-04: The user extended that plan with React, React Native, running apps, Maestro and Android. iOS stays out of the release.
 - 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
   references. The e2e proof runs in the release gate.
 

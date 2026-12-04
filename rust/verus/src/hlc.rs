@@ -1,7 +1,7 @@
 //! Twin of `baukit_sync::hlc` (`now_step`, `observe_step`, `encode`, `decode`)
 //! and of `HybridLogicalClock::{now, observe, commit}`.
 //!
-//! V-01. For every sequence of `now` and `observe` calls, outputs strictly
+//! The V-01 property: for every sequence of `now` and `observe` calls, outputs strictly
 //! increase, and the clock never runs ahead of the largest physical time seen
 //! plus `max_drift` by more than one millisecond per 1000 ticks.
 use vstd::prelude::*;
@@ -198,6 +198,10 @@ proof fn max_physical_grows(calls: Seq<ClockCall>, n: int, floor: int)
 /// state, if later) plus the number of calls. The wall clock passes
 /// `max_physical + max_drift` only by counter roll-over, one millisecond per
 /// 1000 calls.
+/// Guards: baukit_sync::hlc::now_step
+/// Guards: baukit_sync::hlc::observe_step
+/// Mutant: crates/baukit-sync/src/hlc.rs: `physical > state.0` -> `physical >= state.0`
+/// Mutant: crates/baukit-sync/src/hlc.rs: `state.1.max(remote_counter) + 1` -> `state.1 + 1`
 pub fn replay(initial: HlcStep, calls: &Vec<ClockCall>, max_drift_ms: i64) -> (out: (Vec<i64>, HlcStep))
     requires valid(initial), 0 <= max_drift_ms,
     ensures
