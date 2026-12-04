@@ -137,6 +137,14 @@ class ProofMutantsTest(unittest.TestCase):
             with self.subTest(args), self.assertRaisesRegex(SystemExit, "git ignores"):
                 self.run_kernel("cost < left", EXACT, *args)
 
+    def test_an_ignored_proof_next_to_a_tracked_one_is_refused(self) -> None:
+        self.write(".gitignore", "target\nhidden\n")
+        hidden = KERNEL.replace("fn admits", "fn hidden_admits")
+        self.write("rust/crates/hidden/src/lib.rs", hidden)
+        with self.assertRaisesRegex(SystemExit, "crates/hidden/src/lib.rs hidden_admits") as error:
+            self.run_kernel("cost < left", EXACT)
+        self.assertNotIn("crates/demo", str(error.exception))
+
     def test_an_unknown_proof_name_is_refused(self) -> None:
         self.write("rust/Cargo.toml", "[workspace]\n")
         with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):

@@ -274,6 +274,13 @@ def run_proofs(runner: Runner, proofs: list[Proof]) -> int:
     return failures
 
 
+def proof_labels(workspace: Path) -> set[str]:
+    return {
+        f"{proof.path.relative_to(workspace)} {proof.name}"
+        for proof in proof_headers.collect(workspace)[0]
+    }
+
+
 def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy) -> list[Proof]:
     if arguments.changed_since:
         changed = changed_files(repository(arguments.root), arguments.changed_since)
@@ -308,8 +315,9 @@ def main(argv: list[str] | None = None) -> int:
         copy = ScratchCopy(arguments.root, work)
         copy.restore()
         copied = proof_headers.collect(copy.workspace)[0]
-        if not copied and proof_headers.collect(arguments.root)[0]:
-            raise SystemExit(f"proof-mutants: git ignores every proof in {arguments.root}")
+        if missing := proof_labels(arguments.root) - proof_labels(copy.workspace):
+            names = "\n".join(sorted(missing))
+            raise SystemExit(f"proof-mutants: git ignores these proofs:\n{names}")
         proofs = select(arguments, copied, copy)
         failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
         copy.restore()
