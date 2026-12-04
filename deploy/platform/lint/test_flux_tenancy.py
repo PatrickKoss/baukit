@@ -480,7 +480,7 @@ class TenantAggregatedRolesTest(unittest.TestCase):
     def test_kyverno_reads_httproutes_before_any_tenant_base_installs(self) -> None:
         roles = {
             doc["metadata"]["name"]: doc
-            for doc in by_kind(rendered(PLATFORM / "kyverno-policies"), "ClusterRole")
+            for doc in by_kind(rendered(PLATFORM / "kyverno"), "ClusterRole")
         }
         role = roles["baukit-kyverno-httproute-view"]
         for controller in ("admission", "background", "reports"):
