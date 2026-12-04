@@ -1,8 +1,7 @@
 {
-  "extends": "expo/tsconfig.base",
-  "compilerOptions": {
-    "noUncheckedIndexedAccess": true,
-    "strict": true
-  },
+  "extends": [
+    "expo/tsconfig.base",
+    "../../typescript/packages/eslint-config/tsconfig/strict.json"
+  ],
   "include": ["App.tsx", "app.config.ts", "src/**/*.ts"]
 }

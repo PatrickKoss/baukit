@@ -78,19 +78,7 @@ export async function runGranted(): Promise<GrantedResult> {
       ["c", 4],
     ]),
   );
-  const request = await requestOf(
-    ownedNotificationIdentifier(OWNER.namespace, "a"),
-  );
-  const trigger: unknown = request?.trigger ?? null;
-  assertEqual("date trigger of a", pick(trigger, ["type", "value"]), {
-    type: "date",
-    value: base + 2 * MILLISECONDS_PER_HOUR,
-  });
-  assertEqual(
-    "content of a",
-    { title: request?.content.title, route: request?.content.data?.route },
-    { title: "Reminder a", route: "/today" },
-  );
+  const trigger = await checkRequestOfA(base);
 
   const next: Spec[] = [
     ["a", 2],
@@ -135,6 +123,23 @@ export async function runGranted(): Promise<GrantedResult> {
 
   await Notifications.cancelAllScheduledNotificationsAsync();
   return { permission, trigger };
+}
+
+async function checkRequestOfA(base: number): Promise<unknown> {
+  const request = await requestOf(
+    ownedNotificationIdentifier(OWNER.namespace, "a"),
+  );
+  const trigger: unknown = request?.trigger ?? null;
+  assertEqual("date trigger of a", pick(trigger, ["type", "value"]), {
+    type: "date",
+    value: base + 2 * MILLISECONDS_PER_HOUR,
+  });
+  assertEqual(
+    "content of a",
+    { title: request?.content.title, route: request?.content.data?.["route"] },
+    { title: "Reminder a", route: "/today" },
+  );
+  return trigger;
 }
 
 export async function runDenied(): Promise<DeniedResult> {
@@ -327,7 +332,9 @@ function withTimeout<T>(
   message: string,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    const timer = setTimeout(() => {
+      reject(new Error(message));
+    }, milliseconds);
     promise.then(
       (value) => {
         clearTimeout(timer);

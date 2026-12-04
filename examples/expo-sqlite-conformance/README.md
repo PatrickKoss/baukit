@@ -30,8 +30,9 @@ make expo-sqlite-conformance
 
 The target installs the pinned Android API 36 command-line tools and emulator
 under `$HOME/Android/Sdk`, boots an ephemeral headless emulator, builds and installs
-the debug app, starts Metro, and fails unless logcat contains
-`BAUKIT_SQLITE_CONFORMANCE_PASS`. Diagnostics are retained in `artifacts/`.
+the debug app, starts Metro, and fails unless the app writes
+`BAUKIT_SQLITE_CONFORMANCE_PASS` to `files/conformance-result.txt` in its data
+directory. The script deletes that file before it starts the app. Diagnostics are retained in `artifacts/`.
 Set `METRO_PORT` to run Metro on a host port other than 8081. The script maps the device's fixed
 `localhost:8081` debug endpoint to that host port with `adb reverse`.
 

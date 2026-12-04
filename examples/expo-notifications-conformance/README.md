@@ -6,7 +6,7 @@ This Expo SDK 57 app runs two checks inside Hermes on an Android emulator.
   `zonedTimeVectorChecks` from `@baukit/localization-core/vectors`, and
   `fixtures/notifications/plan-vectors-v1.json` through `notificationPlanVectorChecks` from
   `@baukit/notifications-core/vectors`. These are the same checks the packages' Vitest suites run
-  on Node, so a mismatch here is a disagreement between Hermes and Node. Each mismatch is logged
+  on Node, so a mismatch here is a disagreement between Hermes and Node. The result lists each mismatch
   as `BAUKIT_HERMES_VECTOR_MISMATCH` with its label, actual, and expected value.
 - `@baukit/notifications-expo` against real `expo-notifications`. With `POST_NOTIFICATIONS`
   granted, the app schedules owned requests, reruns the replacement with one kept, one changed,
@@ -21,7 +21,8 @@ On Linux with Temurin 25.0.4.1+1 and KVM available:
 make expo-notifications-conformance
 ```
 
-The run script launches the app twice. It grants `POST_NOTIFICATIONS` with `adb shell pm grant`
+The run script launches the app twice. Each launch writes its result to `files/conformance-result.txt`
+in the app's data directory, and the script deletes that file before it starts the app. It grants `POST_NOTIFICATIONS` with `adb shell pm grant`
 and waits for `BAUKIT_HERMES_VECTORS_PASS` and `BAUKIT_NOTIFICATIONS_GRANTED_PASS`. Then it
 revokes the permission, marks it `user-fixed` so the runtime request answers without a prompt, and
 waits for `BAUKIT_NOTIFICATIONS_DENIED_PASS`. Any `BAUKIT_NOTIFICATIONS_CONFORMANCE_FAIL` fails the

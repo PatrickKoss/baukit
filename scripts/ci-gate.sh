@@ -355,7 +355,8 @@ step_ts_check() {
   corepack pnpm --dir typescript run test:source-maps
   corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers"
   corepack pnpm --dir typescript run lint:root
-  node typescript/packages/eslint-config/lint-audit.js typescript deploy
+  scripts/check-expo-examples.sh
+  node typescript/packages/eslint-config/lint-audit.js typescript deploy examples
 }
 step_package_dependencies() { python3 scripts/check-package-dependencies.py; }
 step_ts_browser() {

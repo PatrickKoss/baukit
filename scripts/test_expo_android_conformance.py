@@ -232,5 +232,77 @@ class ExpoAndroidSerialTest(unittest.TestCase):
         self.assertLess(int(result.stdout.strip()), 10)
 
 
+class ExpoAndroidResultTest(unittest.TestCase):
+    """The fake device keeps the app's data in a directory, and launching runs `launch_app`."""
+
+    DRIVER = r"""
+set -euo pipefail
+source "$1"
+expo_android_init "$2" dev.baukit.conformance
+trap - EXIT
+RESULT_SECONDS=1
+android_serial=emulator-5554
+device="$2/device"
+mkdir -p "$device/files"
+printf 'PASS GRANTED earlier run\n' > "$device/$RESULT_FILE"
+adb() {
+  shift 2
+  case "$*" in
+    *"run-as dev.baukit.conformance "*) ${RUN_AS:-run_as} "${@:4}" ;;
+    "shell monkey"*) launch_app > "$device/$RESULT_FILE.new"
+      [[ ! -s "$device/$RESULT_FILE.new" ]] || mv "$device/$RESULT_FILE.new" "$device/$RESULT_FILE" ;;
+  esac
+}
+run_as() { (cd "$device" && "$@"); }
+launch_app() { printf '%s' "$APP_RESULT"; }
+expo_android_launch
+expo_android_await_markers FAIL PASS GRANTED
+"""
+
+    def run_app(self, result: str, run_as: str = "run_as") -> subprocess.CompletedProcess[str]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        example = Path(directory.name) / "examples/conformance"
+        example.mkdir(parents=True)
+        return run_process(
+            ["bash", "-c", self.DRIVER, "test", str(SCRIPT), str(example)],
+            env={**os.environ, "APP_RESULT": result, "RUN_AS": run_as},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def test_every_marker_passes(self) -> None:
+        result = self.run_app("PASS 33\nGRANTED\n")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "PASS 33\nGRANTED\n")
+
+    def test_failure_marker_fails_with_the_whole_result(self) -> None:
+        result = self.run_app("PASS\nGRANTED\nFAIL record CRUD\n")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL record CRUD", result.stderr)
+
+    def test_missing_marker_times_out(self) -> None:
+        result = self.run_app("PASS\n")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Timed out waiting for: PASS GRANTED", result.stderr)
+
+    def test_no_result_times_out_and_an_earlier_one_does_not_count(self) -> None:
+        result = self.run_app("")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Timed out waiting for: PASS GRANTED", result.stderr)
+        self.assertNotIn("earlier run", result.stdout + result.stderr)
+
+    def test_launch_fails_when_the_earlier_result_stays(self) -> None:
+        result = self.run_app("PASS\nGRANTED\n", run_as="false")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("GRANTED", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
