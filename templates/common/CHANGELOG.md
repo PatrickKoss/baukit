@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-{% if context.backend %}- `baukit check observability` fails a metric your backend emits that no dashboard panel and no alert in this repository uses, and a metric name that is neither a string literal nor a string constant. Add a panel or an alert for each reported metric, or delete the metric.
+{% if context.backend %}- Breaking: `baukit check proofs` checks Kani, Verus and property test headers, that each harness calls the function it guards, and the caps of 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models. Add `Guards:` and `Mutant:` lines to existing harnesses, and add `proofs` to the `baukit check` line in `.github/workflows/ci.yml`. The first harness also needs `unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }` under `[workspace.lints.rust]` in `backend/Cargo.toml`.
+{% endif %}{% if context.backend and context.quality_strict %}- The gate runs a `kani` step once a crate under `backend/crates` has `cfg(kani)` code. Copy `scripts/quality-gate.sh`, `scripts/gate.py` and `.github/workflows/nightly.yml`, which runs longer Kani and fuzz budgets every night.
+{% endif %}{% if context.backend %}- `baukit check observability` fails a metric your backend emits that no dashboard panel and no alert in this repository uses, and a metric name that is neither a string literal nor a string constant. Add a panel or an alert for each reported metric, or delete the metric.
 - Baukit's service dashboard now charts every metric Baukit emits. If you run `deploy/smoke/k3d-smoke.sh` or `verify-observability.sh`, list the metrics of the Baukit crates you do not use in the known-gaps file.
 {% endif %}{% if context.platform and not context.auth_enabled %}- `baukit_runtime::LoopSpec::new` takes only the loop name and the interval. Drop the metric prefix argument in `backend/crates/<app>-bin/src/platform.rs`. The heartbeat is now `background_loop_last_success_timestamp_seconds{loop}`, so change queries on `{{ context.app_crate }}_loop_last_success_timestamp_seconds` and drop that name from `product-metrics.txt`.
 {% endif %}

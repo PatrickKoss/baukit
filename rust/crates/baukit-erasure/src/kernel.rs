@@ -145,6 +145,7 @@ mod proofs {
         if status == 404 && !missing {
             assert_eq!(outcome, Err(IdentityDeletionError::Permanent));
         }
+        kani::cover!(status == 404 && deleted);
     }
 
     /// K-22: every fence row and session time over the full `i64` range. No loops.
@@ -171,6 +172,7 @@ mod proofs {
             }
             (Some(row), Some(at)) => assert_eq!(rejected, at <= row.erased_at),
         }
+        kani::cover!(fence.is_some() && !rejected);
     }
 
     /// K-22: all four replay inputs. No loops.
@@ -184,6 +186,7 @@ mod proofs {
         let decision = replay_decision(exists, same);
         assert_eq!(decision == ReplayDecision::Fresh, !exists);
         assert_eq!(decision == ReplayDecision::Conflict, exists && !same);
+        kani::cover!(exists && !same);
     }
 }
 

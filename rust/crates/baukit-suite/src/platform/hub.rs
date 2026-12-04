@@ -853,6 +853,7 @@ mod proofs {
         }
         assert!(encode_segment_bytes(b".").is_none());
         assert!(encode_segment_bytes(b"..").is_none());
+        kani::cover!(bytes[0] == b'/');
     }
 
     /// K-21 for any single `char`, 1 to 4 bytes. Bounds: one char, unwind 12.
@@ -869,5 +870,6 @@ mod proofs {
                 encoded_parts(&[byte]).next()
             ));
         }
+        kani::cover!(c.len_utf8() == 4);
     }
 }

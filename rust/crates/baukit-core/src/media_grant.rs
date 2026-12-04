@@ -515,6 +515,7 @@ mod proofs {
     fn check_expiry_bounds() {
         let (expires, now, max_ahead): (u64, u64, u64) = (kani::any(), kani::any(), kani::any());
         if check_expiry(expires, now, max_ahead).is_ok() {
+            kani::cover!();
             assert!(now < expires);
             assert!(u128::from(expires) <= u128::from(now) + u128::from(max_ahead));
         }
@@ -541,6 +542,7 @@ mod proofs {
             expected = expected * 10 + u64::from(byte - b'0');
         }
         assert_eq!(value, expected);
+        kani::cover!(length > 1);
     }
 
     /// K-14. Bounds: ASCII strings of 0 to 4 bytes, unwind 8. Every accepted string
@@ -556,6 +558,7 @@ mod proofs {
             return;
         };
         if valid_key_id(text) {
+            kani::cover!();
             assert!(length > 0 && bytes[0].is_ascii_alphanumeric());
             assert!(
                 bytes[..length]

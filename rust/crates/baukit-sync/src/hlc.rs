@@ -380,6 +380,7 @@ mod proofs {
         let state = any_valid_step();
         let physical = any_physical();
         if let Ok(next) = now_step(state, physical) {
+            kani::cover!();
             assert!(encoded(next) > encoded(state));
             assert!(next.0 <= physical.max(state.0) + 1);
         }
@@ -404,9 +405,11 @@ mod proofs {
             && check_physical(physical).is_ok()
             && remote_wall > physical.saturating_add(max_drift)
         {
+            kani::cover!();
             assert!(result == Err(HlcError::RemoteTooFarAhead));
         }
         if let Ok(next) = result {
+            kani::cover!();
             assert!(encoded(next) > encoded(state));
             assert!(encoded(next) > remote);
             assert!(next.0 <= physical.saturating_add(max_drift).max(state.0) + 1);
@@ -427,6 +430,7 @@ mod proofs {
         let (left_encoded, right_encoded) = (encoded(left), encoded(right));
         assert!(decode(left_encoded) == Ok(left));
         assert!(compare(left_encoded, right_encoded) == Some(left.cmp(&right)));
+        kani::cover!(left < right);
     }
 }
 

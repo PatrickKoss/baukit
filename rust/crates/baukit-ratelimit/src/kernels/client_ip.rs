@@ -158,6 +158,7 @@ mod proofs {
             select_forwarded_with(&left[..left_len], peer, hops, |entry| *entry),
             select_forwarded_with(&right[..right_len], peer, hops, |entry| *entry)
         );
+        kani::cover!(hops > 0 && left_len > hops);
     }
 
     /// K-02: the result is the peer or the entry at `len - hops`, never anything else.
@@ -178,6 +179,7 @@ mod proofs {
             .filter(|_| hops > 0)
             .map(|index| entries[index]);
         assert!(result == peer || trusted.is_some_and(|entry| entry == result));
+        kani::cover!(result != peer);
     }
 
     /// K-19: two IPv6 addresses share a bucket iff they share the first `prefix` bits;
@@ -204,5 +206,6 @@ mod proofs {
             ip_bucket(IpAddr::V6(v4.to_ipv6_mapped()), prefix),
             IpAddr::V4(v4)
         );
+        kani::cover!(same_bucket && left != right);
     }
 }

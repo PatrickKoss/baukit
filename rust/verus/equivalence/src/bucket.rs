@@ -59,14 +59,12 @@ mod proofs {
 
     fn admit_matches_at_rate(rate: u64) {
         let last: u64 = kani::any();
-        assert!(admit_matches(
-            small_or_max(),
-            last,
-            last.saturating_add(small_or_max()),
-            rate,
-            small_or_max(),
-            small_or_max(),
-        ));
+        let (tokens, capacity, cost) = (small_or_max(), small_or_max(), small_or_max());
+        let now = last.saturating_add(small_or_max());
+        assert!(admit_matches(tokens, last, now, rate, capacity, cost));
+        let (allowed, ..) = production::admit(tokens, last, now, rate, capacity, cost);
+        kani::cover!(allowed && cost > 0);
+        kani::cover!(!allowed);
     }
 
     /// V-02: twin and production `refill` and `admit` agree with a stopped refill.

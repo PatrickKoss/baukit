@@ -84,9 +84,9 @@ needed, because ..." in the product's threat model is a valid answer.
 - The `fuzz` step runs every target through `scripts/fuzz.sh` for 30
   seconds, or for its seconds in `rust/fuzz/budgets.txt`: 20 for targets that
   plateau early.
-
-Nothing enforces the product caps yet. PV-4 in the
-[assurance plan](../assurance-plan.md) adds the `baukit check` rule for them.
+- `baukit check proofs` enforces the product caps, the headers, and that each
+  Kani harness calls the function it guards. Baukit and every product run it.
+- The `kani` step in a strict product's gate stops a harness after 60 seconds.
 
 Nothing checks that a new kernel, protocol or decoder gets the tool its class
 calls for. Review catches that, or nobody does.

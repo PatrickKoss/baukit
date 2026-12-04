@@ -436,6 +436,7 @@ mod proofs {
             is_public_address(IpAddr::V4(address)),
             spec_ipv4_public(address.octets())
         );
+        kani::cover!(spec_ipv4_public(address.octets()));
     }
 
     /// K-03: every `u128`: `is_public_address` equals the IANA spec, which covers each
@@ -452,6 +453,7 @@ mod proofs {
             is_public_address(IpAddr::V6(Ipv6Addr::from_bits(bits))),
             spec_ipv6_public(bits)
         );
+        kani::cover!(spec_ipv6_public(bits));
     }
 
     /// K-03: every `u32` under `PublicOnly`: `permits` equals the spec, so metadata
@@ -470,6 +472,7 @@ mod proofs {
             AddressPolicy::PublicOnly.permits(IpAddr::V4(address)),
             !metadata && spec_ipv4_public(address.octets())
         );
+        kani::cover!(!metadata && spec_ipv4_public(address.octets()));
     }
 
     /// K-04: prefix 0 to 32: no panic and exactly `prefix` leading ones.
@@ -483,6 +486,7 @@ mod proofs {
         let mask = ipv4_mask(prefix);
         assert_eq!(mask.leading_ones(), prefix);
         assert_eq!(mask.count_ones(), prefix);
+        kani::cover!(prefix == u32::BITS);
     }
 
     /// K-04: prefix 0 to 128: no panic and exactly `prefix` leading ones.
@@ -496,6 +500,7 @@ mod proofs {
         let mask = ipv6_mask(prefix);
         assert_eq!(mask.leading_ones(), prefix);
         assert_eq!(mask.count_ones(), prefix);
+        kani::cover!(prefix == u128::BITS);
     }
 }
 
