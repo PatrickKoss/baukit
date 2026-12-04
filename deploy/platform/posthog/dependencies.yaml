@@ -519,7 +519,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: redpanda
-          image: redpandadata/redpanda:v26.2.7@sha256:43545ee03966431f5451e0b3c1e651b39fbe3eb383360220311021f50133b649
+          image: redpandadata/redpanda:v26.2.8@sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d
           imagePullPolicy: IfNotPresent
           args:
             - redpanda

@@ -382,7 +382,7 @@ ids = [
 
 [images."posthog/posthog:release-1.43.1@sha256:36c2712b569ca5693d88117a20a588cc03f52f4e5962967f7c6781ed29e5ec84"]
 expires = 2027-01-16
-reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). CVE-2026-137199 is in the bundled Node.js cross-spawn 7.0.3, fixed in 7.1.0; as of 2026-12-01 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. CVE-2026-140230 and CVE-2026-140231 are two more node-tar archive parsing flaws in tar 6.1.12 (plugin server) and tar 6.1.13 (npm), fixed in tar 8.0.0; as of 2026-12-03 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. The same reachability holds as for the tar entries above: npm's copy runs only when someone runs npm in the container, and the plugin server's copy only unpacks plugin archives an admin installs. Follow-up RF29. CVE-2026-85393 is in the bundled node-forge, fixed after 1.4.0; OSV widened the record on 2026-12-01 and release-1.43.1 still ships the old node-forge, so no fixed image exists. CVE-2026-140009 is the ws 7.4.6 memory exhaustion through unbounded automatic Pong replies, fixed in ws 7.5.14. ws comes in through ethers 5.7.2 (@ethersproject/providers 5.7.2) in the plugin server, which uses it only as the outbound client of ethers' WebSocketProvider; as of 2026-12-02 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. A hostile peer needs a plugin that opens a wss connection to it, the plugin server reaches only public addresses on 443, and the worst case is an out-of-memory restart of the plugin server pod. CVE-2026-140234, CVE-2026-140236, CVE-2026-140238, CVE-2026-140239, CVE-2026-140240, CVE-2026-140244, CVE-2026-140246 and CVE-2026-140247 are node-tar archive parsing and symlink escape flaws in tar 6.1.12 (plugin server) and tar 6.1.13 (npm), fixed in tar 8.0.0 (8.0.2 for CVE-2026-140240); as of 2026-12-02 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists (check the registry today). npm's copy runs only when someone runs npm inside the container, and the plugin server's copy only unpacks plugin archives an admin installs; the worst case is a file written inside the plugin server pod's own filesystem."
+reason = "posthog/posthog:release-1.43.1: no fixed upstream release exists as of 2026-11-19. release-1.43.1 is the newest PostHog release and the last self-hosted line (chart 30.46.0, Kubernetes support ended 2023); no fixed build exists, revisit when PostHog leaves the platform (SC2 follow-up). CVE-2026-137199 is in the bundled Node.js cross-spawn 7.0.3, fixed in 7.1.0; as of 2026-12-01 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. CVE-2026-140230 and CVE-2026-140231 are two more node-tar archive parsing flaws in tar 6.1.12 (plugin server) and tar 6.1.13 (npm), fixed in tar 8.0.0; as of 2026-12-03 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. The same reachability holds as for the tar entries above: npm's copy runs only when someone runs npm in the container, and the plugin server's copy only unpacks plugin archives an admin installs. Follow-up RF29. CVE-2026-85393 is in the bundled node-forge, fixed after 1.4.0; OSV widened the record on 2026-12-01 and release-1.43.1 still ships the old node-forge, so no fixed image exists. CVE-2026-140009 is the ws 7.4.6 memory exhaustion through unbounded automatic Pong replies, fixed in ws 7.5.14. ws comes in through ethers 5.7.2 (@ethersproject/providers 5.7.2) in the plugin server, which uses it only as the outbound client of ethers' WebSocketProvider; as of 2026-12-02 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. A hostile peer needs a plugin that opens a wss connection to it, the plugin server reaches only public addresses on 443, and the worst case is an out-of-memory restart of the plugin server pod. CVE-2026-140234, CVE-2026-140236, CVE-2026-140238, CVE-2026-140239, CVE-2026-140240, CVE-2026-140244, CVE-2026-140246 and CVE-2026-140247 are node-tar archive parsing and symlink escape flaws in tar 6.1.12 (plugin server) and tar 6.1.13 (npm), fixed in tar 8.0.0 (8.0.2 for CVE-2026-140240); as of 2026-12-02 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists (check the registry today). npm's copy runs only when someone runs npm inside the container, and the plugin server's copy only unpacks plugin archives an admin installs; the worst case is a file written inside the plugin server pod's own filesystem. CVE-2026-144304 is the bundled Python certifi 2019.11.28 still trusting emSign roots whose intermediates were revoked after a key compromise, fixed in 2026.10.18; as of 2026-12-04 release-1.43.1 is still the newest posthog/posthog release tag, so no fixed image exists. An attacker must intercept an outbound HTTPS connection of a Python process. The web and events pods have no egress to the internet. The plugin server pod has it, but runs Python only in its init container, which checks the PostgreSQL and ClickHouse migrations."
 ids = [
   "CVE-2015-20107",
   "CVE-2020-10735",
@@ -1506,6 +1506,7 @@ ids = [
   "CVE-2026-140246",
   "CVE-2026-140247",
   "CVE-2026-14257",
+  "CVE-2026-144304",
   "CVE-2026-1526",
   "CVE-2026-15307",
   "CVE-2026-2004",
@@ -1915,7 +1916,6 @@ ids = [
   "CVE-2026-97689",
   "GHSA-537c-gmf6-5ccf",
   "GHSA-5p4m-2wfm-xmqj",
-  "GHSA-6q48-6c7w-9gw2",
   "GHSA-m5w8-4gq2-6f8x",
   "GHSA-pxh4-856f-4h89",
   "GHSA-v836-6xw4-9cx3",
@@ -1933,9 +1933,10 @@ ids = [
 
 [images."ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0"]
 expires = 2027-01-13
-reason = "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0: no fixed upstream release exists as of 2026-11-23. v0.16.0 is the newest plugin-barman-cloud release and its digest has not been rebuilt, so it still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.6, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-107364, CVE-2026-112315 to CVE-2026-112323, CVE-2026-118380, CVE-2026-119079, CVE-2026-71199 and CVE-2026-71200 are Debian trixie krb5 1.21.3-5+deb13u1 (libkrb5-3, libgssapi-krb5-2, libk5crypto3, libkrb5support0), fixed in 1.21.3-5+deb13u2. Every one of these advisories attacks the KDC or kadmind, which the image does not ship; it carries only the client libraries, and the sidecar authenticates to the object store with S3 keys and to Postgres over its local socket, never with Kerberos. CVE-2026-124851 is Debian trixie libzstd1 1.5.7+dfsg-1 reading an uninitialized buffer, fixed in 1.5.7+dfsg-1+deb13u1; no rebuild of this tag with the fix exists as of 2026-11-25. Follow-up RF29."
+reason = "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0: no fixed upstream release exists as of 2026-11-23. v0.16.0 is the newest plugin-barman-cloud release and its digest has not been rebuilt, so it still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.6, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-107364, CVE-2026-112315 to CVE-2026-112323, CVE-2026-118380, CVE-2026-119079, CVE-2026-71199 and CVE-2026-71200 are Debian trixie krb5 1.21.3-5+deb13u1 (libkrb5-3, libgssapi-krb5-2, libk5crypto3, libkrb5support0), fixed in 1.21.3-5+deb13u2. Every one of these advisories attacks the KDC or kadmind, which the image does not ship; it carries only the client libraries, and the sidecar authenticates to the object store with S3 keys and to Postgres over its local socket, never with Kerberos. CVE-2026-124851 is Debian trixie libzstd1 1.5.7+dfsg-1 reading an uninitialized buffer, fixed in 1.5.7+dfsg-1+deb13u1; no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64 3.5.7-1~deb13u3), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 v0.16.0 is still the newest release and resolves to the pinned digest, so no upstream image ships the fix. The sidecar talks to Postgres and the object store over TCP and never opens a QUIC connection. Follow-up RF29."
 ids = [
   "CVE-2026-107364",
+  "CVE-2026-107494",
   "CVE-2026-111943",
   "CVE-2026-112315",
   "CVE-2026-112316",
@@ -1948,6 +1949,7 @@ ids = [
   "CVE-2026-112323",
   "CVE-2026-118380",
   "CVE-2026-119079",
+  "CVE-2026-124709",
   "CVE-2026-124851",
   "CVE-2026-71199",
   "CVE-2026-71200",
@@ -1958,11 +1960,20 @@ ids = [
   "CVE-2026-97054",
 ]
 
-[images."ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c437b7c6c00aa7e66f5d6de1dd83602391fdebd4ff776ffb1ab7aaba5e7351ad"]
+[images."ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b"]
 expires = 2027-01-13
-reason = "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie: no fixed upstream release exists as of 2026-11-25. The pinned digest is the newest 18.7 trixie build (18.7-202611230809-system-trixie) and the tag still resolves to it. CVE-2026-124851 is Debian trixie libzstd1 1.5.7+dfsg-1 reading an uninitialized buffer, fixed in 1.5.7+dfsg-1+deb13u1, which this build does not ship yet. Follow-up RF29."
+reason = "ghcr.io/cloudnative-pg/pgbouncer:1.26.1: no fixed upstream release exists as of 2026-12-04. 1.26.1 is the newest PgBouncer image and still resolves to the pinned digest (1.26.1-202611251233-trixie). CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PgBouncer uses OpenSSL only for TLS over TCP and never opens a QUIC connection. Follow-up RF29."
 ids = [
-  "CVE-2026-124851",
+  "CVE-2026-107494",
+  "CVE-2026-124709",
+]
+
+[images."ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f"]
+expires = 2027-01-13
+reason = "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie: no fixed upstream release exists as of 2026-12-04. The pinned digest is the newest 18.7 trixie build (18.7-202611300810-system-trixie) and the tag still resolves to it. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PostgreSQL uses OpenSSL only for TLS over TCP and never opens a QUIC connection. Follow-up RF29."
+ids = [
+  "CVE-2026-107494",
+  "CVE-2026-124709",
 ]
 
 [images."python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd"]
@@ -2120,25 +2131,12 @@ ids = [
   "CVE-2026-140044",
 ]
 
-[images."redpandadata/redpanda:v26.2.7@sha256:43545ee03966431f5451e0b3c1e651b39fbe3eb383360220311021f50133b649"]
+[images."redpandadata/redpanda:v26.2.8@sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d"]
 expires = 2027-01-13
-reason = "redpandadata/redpanda:v26.2.7: no fixed upstream release exists as of 2026-11-23. v26.2.7 is the newest 26.2 patch and its digest has not been rebuilt; v26.3.1, the next feature release, ships the same packages. The findings are Debian trixie krb5 1.21.3-5+deb13u1 (libkrb5-3, libgssapi-krb5-2, libk5crypto3, libkrb5support0, krb5-locales), fixed in 1.21.3-5+deb13u2, which the image's curl pulls in. Every one of these advisories attacks the KDC or kadmind, which the image does not ship. PostHog's broker enables no SASL on its in-cluster Kafka listener, so it never negotiates GSSAPI. CVE-2026-124851 is Debian trixie libzstd1 1.5.7+dfsg-1 reading an uninitialized buffer, fixed in 1.5.7+dfsg-1+deb13u1; no rebuild of this tag with the fix exists as of 2026-11-25. Follow-up RF29."
+reason = "redpandadata/redpanda:v26.2.8: no fixed upstream release exists as of 2026-12-04. v26.2.8 is the newest 26.2 patch; v26.3.1, the next feature release, ships an older OpenSSL with the same findings. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PostHog's broker listens on plaintext TCP inside the cluster and never opens a QUIC connection. Follow-up RF29."
 ids = [
-  "CVE-2026-107364",
-  "CVE-2026-112315",
-  "CVE-2026-112316",
-  "CVE-2026-112317",
-  "CVE-2026-112318",
-  "CVE-2026-112319",
-  "CVE-2026-112320",
-  "CVE-2026-112321",
-  "CVE-2026-112322",
-  "CVE-2026-112323",
-  "CVE-2026-118380",
-  "CVE-2026-119079",
-  "CVE-2026-124851",
-  "CVE-2026-71199",
-  "CVE-2026-71200",
+  "CVE-2026-107494",
+  "CVE-2026-124709",
 ]
 
 [images."reg.kyverno.io/kyverno/background-controller:v1.20.0@sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7"]

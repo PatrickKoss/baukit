@@ -61,12 +61,12 @@ line. The chart's own ClickHouse default, 23.9.2.56, is outside the range as
 well. PostgreSQL stays on 14.25, the newest 14 patch; a new major would need a
 dump and restore for a release that refuses anything above 14.1.
 
-Redpanda runs v26.2.7. PostHog only uses its Kafka API, and the 26.1 and 26.2
+Redpanda runs v26.2.8. PostHog only uses its Kafka API, and the 26.1 and 26.2
 notes list no change to the Kafka API, `--mode=dev-container`, `--smp`,
 `--memory`, `--reserve-memory` or `--overprovisioned`. Redpanda upgrades one
 feature release at a time, so a running cluster with a 25.3 data volume must
-start once on v26.1.17 before it moves to v26.2.7. A fresh install starts on
-v26.2.7 directly.
+start once on v26.1.17 before it moves to v26.2.8. A fresh install starts on
+v26.2.8 directly.
 
 ## Network fence
 
