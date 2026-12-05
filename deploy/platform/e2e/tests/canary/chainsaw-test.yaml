@@ -93,6 +93,11 @@ spec:
                 code=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port$2")
                 [ "$code" = "$1" ] || { echo "$2 got $code, not $1" >&2; exit 1; }
               }
+              deadline=$(($(date +%s) + 60))
+              until [ "$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")" = 200 ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "Traefik never served $host" >&2; exit 1; }
+                sleep 1
+              done
               for path in / /mcp /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp; do
                 expect 200 "$path"
               done
