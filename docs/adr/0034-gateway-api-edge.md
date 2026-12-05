@@ -28,8 +28,10 @@ Traefik stays as the proxy and reads Gateway API resources.
   `web` name the product's two hosts and admit routes only from that
   namespace. Tenants may write `HTTPRoute` and `Middleware`, and no other
   Gateway API kind.
-- The Gateway `platform` keeps its wildcard listener `https` for platform
-  hosts. Kyverno keeps tenant routes off it.
+- The Gateway `platform` keeps one listener, `https`, on one named platform
+  host, never a wildcard. A wildcard listener next to product listeners
+  answers 421 for every `IngressRoute` and `Ingress` under it (see the Traefik
+  README). Kyverno keeps tenant routes off `platform`.
 - A route names its product Gateway, sets `sectionName` `api` or `web` and its
   hostnames, and sends traffic to Services in its own namespace.
 - Traefik applies the entrypoint middlewares once per root router, and the
@@ -62,7 +64,8 @@ Traefik stays as the proxy and reads Gateway API resources.
 ## Consequences
 
 A product ships one short `HTTPRoute` per Service and no certificate. A new
-hostname outside the wildcard needs a platform change. FIPS mode refuses
+product host needs a platform change, because it is a listener on the
+product's Gateway. FIPS mode refuses
 clients that offer only ChaCha20-Poly1305 or only X25519, and it covers
 Traefik's outgoing TLS too. Path prefixes match whole segments, so `/api` does
 not match `/apifoo`.

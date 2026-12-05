@@ -10,7 +10,7 @@ spec:
       protocol: HTTPS
       # Traefik's container port, not the Service port.
       port: 8443
-      hostname: "*.example.com"
+      hostname: platform.example.com
       tls:
         certificateRefs:
           - name: platform-wildcard-tls

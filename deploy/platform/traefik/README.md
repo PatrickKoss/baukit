@@ -75,14 +75,15 @@ Access logs are JSON, drop every request header and drop the query string from
 
 ### Gateway `platform`
 
-Gateway `platform` has one HTTPS listener, `https`. It accepts routes from
+Gateway `platform` has one HTTPS listener, `https`, on one named platform host,
+never a wildcard. It accepts routes from
 namespaces labelled `baukit.dev/ingress-backend: "true"`, which
 `components/tenant` sets on tenant namespaces. A ListenerSet is refused.
 
 | Overlay | `hostname` | Certificate Secret in `traefik` |
 |---|---|---|
-| local, e2e | `*.localhost` | `local-default-tls` |
-| baremetal, hetzner | `*.example.com`, a placeholder | `platform-wildcard-tls`, which the consumer creates |
+| local, e2e | `platform.localhost` | `local-default-tls` |
+| baremetal, hetzner | `platform.example.com`, a placeholder | `platform-wildcard-tls`, which the consumer creates |
 
 On baremetal and hetzner the consumer replaces both values with a Flux
 `spec.patches` entry on its Traefik Kustomization:
@@ -93,8 +94,22 @@ patches:
     patch: |-
       - op: replace
         path: /spec/listeners/0/hostname
-        value: "*.apps.example.org"
+        value: platform.apps.example.org
 ```
+
+The listener names one host because a wildcard listener breaks every
+`IngressRoute` and `Ingress` under it once product Gateways exist. Traefik's
+Gateway provider (`buildListenerRule` in `pkg/provider/kubernetes/gateway`)
+turns `*.example.org` into a root router `Host("**.example.org") &&
+!(Host(<product host>) || ...)`, with one exclusion per product listener, and
+gives it TLS options of its own. A router's priority is the length of its rule,
+so with a few product listeners that router outranks an `IngressRoute` rule like
+``Host(`shop.example.org`)`` and takes its requests. The TLS handshake for that
+host still picks the `default` options, because the `IngressRoute`'s exact SNI
+entry wins over the wildcard one. The `snicheck` middleware on the listener
+router then sees different TLS options and answers 421 Misdirected Request.
+With only `platform` the rule stayed shorter than any host rule, so nothing broke
+until the second Gateway.
 
 Keep a hostname on every HTTPS listener, because Traefik mishandles one without
 ([traefik#14386](https://github.com/traefik/traefik/issues/14386)). Every

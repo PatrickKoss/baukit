@@ -49,10 +49,24 @@ class GatewayApiTest(unittest.TestCase):
                     if f"{prefix}-{base}" in needs:
                         self.assertIn(crds, needs[f"{prefix}-{base}"])
 
-    def test_every_https_listener_has_a_hostname(self) -> None:
-        for listener in load(PLATFORM / "traefik/gateway.yaml")["spec"]["listeners"]:
-            with self.subTest(listener=listener["name"]):
-                self.assertRegex(listener.get("hostname", ""), r"^\*\.")
+    def test_platform_listeners_name_one_host(self) -> None:
+        # A wildcard listener becomes a Host(**.domain) root router whose rule grows with every
+        # product listener it excludes. Once longer than an IngressRoute rule, it takes that host
+        # and answers 421.
+        hostnames = [
+            listener.get("hostname", "")
+            for listener in load(PLATFORM / "traefik/gateway.yaml")["spec"]["listeners"]
+        ]
+        local = PLATFORM / "overlays/local/components/traefik/kustomization.yaml"
+        for patch in load(local)["patches"]:
+            if patch["target"].get("kind") == "Gateway":
+                hostnames += re.findall(
+                    r"path: /spec/listeners/\d+/hostname\s+value: (\S+)", patch["patch"]
+                )
+        self.assertGreater(len(hostnames), 1)
+        for hostname in hostnames:
+            with self.subTest(hostname=hostname):
+                self.assertRegex(hostname, r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 
     def test_the_edge_retries_after_every_other_middleware(self) -> None:
         values = load(PLATFORM / "traefik/helm-release.yaml")["spec"]["values"]

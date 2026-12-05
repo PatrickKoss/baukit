@@ -38,7 +38,7 @@ patches:
     patch: |-
       - op: replace
         path: /spec/listeners/0/hostname
-        value: "*.localhost"
+        value: platform.localhost
       - op: replace
         path: /spec/listeners/0/tls/certificateRefs/0/name
         value: local-default-tls

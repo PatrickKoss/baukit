@@ -121,15 +121,18 @@ spec:
                   - name: platform
                     namespace: traefik
                     sectionName: https
-                hostnames: [canary-platform-$NAMESPACE.localhost]
+                hostnames: [platform.localhost]
                 rules:
-                  - backendRefs:
+                  - matches:
+                      - path: {type: PathPrefix, value: /canary-$NAMESPACE}
+                    backendRefs:
                       - name: echo-api-primary
                         port: 80
               YAML
-              other=canary-platform-$NAMESPACE.localhost
+              other=platform.localhost
+              other_path=/canary-$NAMESPACE
               deadline=$(($(date +%s) + 60))
-              until [ "$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port/")" = 200 ]; do
+              until [ "$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port$other_path")" = 200 ]; do
                 [ "$(date +%s)" -lt "$deadline" ] || { echo "Traefik never served $other" >&2; exit 1; }
                 sleep 1
               done
@@ -141,7 +144,7 @@ spec:
               for _ in 1 2 3 4 5 6 7 8 9 10; do
                 kill -0 "$burst" 2>/dev/null || break
                 same=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")
-                sibling=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port/")
+                sibling=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port$other_path")
                 samples="$samples $same/$sibling"
                 sleep 0.2
               done

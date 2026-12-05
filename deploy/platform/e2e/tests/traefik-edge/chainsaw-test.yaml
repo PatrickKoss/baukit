@@ -259,7 +259,7 @@ spec:
               set -eu
               kubectl wait --for=condition=Accepted gatewayclass/traefik --timeout=60s
               kubectl -n traefik wait --for=condition=Programmed gateway/platform --timeout=60s
-              host=$NAMESPACE.localhost
+              host=platform.localhost
               kubectl -n "$NAMESPACE" apply -f - <<YAML
               apiVersion: gateway.networking.k8s.io/v1
               kind: HTTPRoute
@@ -452,8 +452,8 @@ spec:
                 tls: {}
               YAML
               done
-              # A route on the platform wildcard listener, one on the platform listener for a host product A's Gateway
-              # names, and one from namespace A that names product B's Gateway.
+              # A route on the platform listener's own host, one on the platform listener for a host product A's Gateway
+              # names, which the platform listener does not cover, and one from namespace A that names product B's Gateway.
               kubectl -n "$other" apply -f - <<YAML
               apiVersion: gateway.networking.k8s.io/v1
               kind: HTTPRoute
@@ -464,9 +464,11 @@ spec:
                   - name: platform
                     namespace: traefik
                     sectionName: https
-                hostnames: [budget-platform-$NAMESPACE.localhost]
+                hostnames: [platform.localhost]
                 rules:
-                  - backendRefs:
+                  - matches:
+                      - path: {type: PathPrefix, value: /budget-$NAMESPACE}
+                    backendRefs:
                       - name: whoami
                         port: 80
               ---
@@ -531,12 +533,45 @@ spec:
               status() { curl -ks -o /dev/null -w '%{http_code}' --resolve "$1:$port:127.0.0.1" "https://$1:$port${2:-/}"; }
               # Prints the pod that answered, so a namespace's whoami can be told apart from the other's.
               served_by() { curl -ks --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" | tr -d '\r' | sed -n 's/^Hostname: //p'; }
-              for host in "budget-$NAMESPACE.localhost" "budget-$other.localhost" "budget-platform-$NAMESPACE.localhost" \
-                "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"; do
+              # Diagnostics only: the routers' TLS options, Traefik's errors and the handshake for an IngressRoute host.
+              kubectl -n traefik apply -f - <<YAML >/dev/null
+              apiVersion: traefik.io/v1alpha1
+              kind: IngressRoute
+              metadata:
+                name: diag-rawdata-$NAMESPACE
+              spec:
+                entryPoints: [traefik]
+                routes:
+                  - kind: Rule
+                    match: PathPrefix(\`/api\`)
+                    services:
+                      - name: api@internal
+                        kind: TraefikService
+              YAML
+              api_port=$(kubectl -n traefik get deploy traefik -o json | jq -r '[.spec.template.spec.containers[].ports[]? | select(.name == "traefik") | .containerPort] | first')
+              kubectl -n traefik port-forward deploy/traefik ":$api_port" >"$dir/api-pf.log" 2>&1 &
+              api_pf=$!
+              sleep 8
+              api_local=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/api-pf.log" | head -n 1)
+              echo "=== diag: routers with tls on websecure"
+              curl -sS "http://127.0.0.1:$api_local/api/rawdata" |
+                jq -c '.routers | to_entries[] | select(.value.tls != null) | {name: .key, rule: .value.rule, options: .value.tls.options, status: .value.status, err: .value.error}' || true
+              echo "=== diag: tls options"
+              curl -sS "http://127.0.0.1:$api_local/api/rawdata" | jq -c '.tls.options // {} | keys' || true
+              curl -sS "http://127.0.0.1:$api_local/api/rawdata" | jq -c '.tlsOptions // empty' 2>/dev/null || true
+              kill "$api_pf" 2>/dev/null || true
+              kubectl -n traefik delete ingressroute "diag-rawdata-$NAMESPACE" --wait=false >/dev/null
+              echo "=== diag: traefik errors"
+              kubectl -n traefik logs deploy/traefik --since=10m | grep -i -E 'conflict|tls option|misdirect' | tail -n 20 || true
+              for target in "budget-$NAMESPACE.localhost/" "budget-$other.localhost/" "platform.localhost/budget-$NAMESPACE" \
+                "budget-old-$NAMESPACE.localhost/" "budget-old-$other.localhost/"; do
+                host=${target%%/*}
+                path=/${target#*/}
                 deadline=$(($(date +%s) + 90))
                 until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log") &&
-                  [ -n "$port" ] && [ "$(status "$host")" = 200 ]; do
-                  [ "$(date +%s)" -lt "$deadline" ] || { echo "$host never served whoami, last status $(status "$host")" >&2; kubectl get ingressroute -A >&2; exit 1; }
+                  [ -n "$port" ] && [ "$(status "$host" "$path")" = 200 ]; do
+                  [ "$(date +%s)" -lt "$deadline" ] || { echo "$host$path never served whoami, last status $(status "$host" "$path")" >&2; kubectl get ingressroute -A >&2
+                    curl -kv -o /dev/null --resolve "$host:$port:127.0.0.1" "https://$host:$port/" 2>&1 | grep -E '^[*<>] ' | head -n 40 >&2; exit 1; }
                   sleep 1
                 done
               done
@@ -545,8 +580,13 @@ spec:
               cross=$(served_by "budget-$other.localhost" /cross)
               [ "$cross" = "$pod_b" ] || { echo "/cross on product B's host reached $cross, want B's $pod_b" >&2; exit 1; }
               echo "/cross on product B's host reached B's whoami, not A's"
-              overlap="$(status "budget-$NAMESPACE.localhost" /overlap) $(served_by "budget-$NAMESPACE.localhost" /overlap)"
-              echo "overlap: /overlap on A's host, routed by the platform listener to B: $overlap (A's pod $pod_a, B's pod $pod_b)"
+              overlap=$(kubectl -n "$other" get httproute overlap -o json |
+                jq -c '[.status.parents[]? | .conditions[] | select(.type == "Accepted") | {status, reason}]')
+              [ "$(printf '%s' "$overlap" | jq -r '.[0].status // ""')" = False ] ||
+                { echo "the platform listener accepted a route for product A's host: $overlap" >&2; exit 1; }
+              overlap_pod=$(served_by "budget-$NAMESPACE.localhost" /overlap)
+              [ "$overlap_pod" = "$pod_a" ] || { echo "/overlap on A's host reached $overlap_pod, want A's $pod_a" >&2; exit 1; }
+              echo "overlap: route on the platform listener for A's host $overlap, /overlap on A's host reached A's whoami"
 
               # Holds the 100 requests one client may have open on route $1, then asks $1 and $2 for one more.
               measure() {
@@ -556,7 +596,7 @@ spec:
                 sleep 6
                 same=$(status "$1")
                 sibling=$(status "$2")
-                platform=$(status "budget-platform-$NAMESPACE.localhost")
+                platform=$(status platform.localhost "/budget-$NAMESPACE")
                 overlap_held=$(status "budget-$NAMESPACE.localhost" /overlap)
                 wait "$held" || true
                 echo "$1 held: $(sort "$dir/held" | uniq -c | tr -s ' \n' ' '), one more: $same, $2: $sibling, platform listener: $platform, A's host /overlap: $overlap_held"
