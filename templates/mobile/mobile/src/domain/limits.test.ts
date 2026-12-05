@@ -1,4 +1,4 @@
-{% if not context.auth_enabled %}import limitsFixture from '../../limits.json';
+{% if not context.auth_enabled %}import limitsFixture from '../../../limits.json';
 import { LimitError, ResourceMeasurementError } from '@baukit/data-contracts/limits';
 
 import { LIMITS_POLICY, checkText } from './limits';

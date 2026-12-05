@@ -83,6 +83,18 @@ to production TypeScript.
 | `dom-no-missing-button-type`, `jsx-no-key-after-spread`, `no-forward-ref` of `@eslint-react`, `react-hooks/no-deriving-state-in-effects`                                                 | `webApp` and `mobileApp`                                    |
 | `no-deep-imports`, `platform-colors` of `@react-native`, `expo/prefer-box-shadow` outside `tokenFiles`                                                                                   | `mobileApp`                                                 |
 
+### Domain layer
+
+`webApp` and `mobileApp` apply two more rules to `**/src/domain/**` and `**/packages/*domain*/**`,
+tests included. `no-restricted-imports` rejects `react`, `react-*`, `@tanstack/react-*`,
+`@react-native/*`, `@react-native-*/*`, `expo`, `expo-*`, `@expo/*`, `dexie`,
+`@baukit/data-contracts-dexie`, `@baukit/api-runtime`, `axios`, `ky`, `got`, `ofetch`,
+`openapi-fetch`, `node-fetch`, `cross-fetch` and `undici`, with their subpaths. A type-only import
+counts too, because a domain type built on `ReactNode` still ties the domain to React.
+`no-restricted-globals` rejects `fetch`, `window`, `document`, `localStorage` and `sessionStorage`; a
+local variable with one of these names is fine. Pass the domain plain data, or a port that an
+adapter implements.
+
 ## `baukit-lint-audit`
 
 `baukit-lint-audit [PATH...]` asks ESLint for the effective config of every tracked TypeScript and

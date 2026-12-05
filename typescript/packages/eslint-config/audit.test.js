@@ -80,6 +80,38 @@ describe('rules for tests and apps', () => {
     }
   });
 
+  it('reports an app that turns the domain layer rules off or narrows them', async () => {
+    const app = JSON.stringify({
+      type: 'module',
+      scripts: { lint: LINT },
+      dependencies: { 'react-dom': '19.2.0' },
+    });
+    const domain = {
+      'package.json': app,
+      'src/domain/a.ts': 'export const a = 1;\n',
+      'src/domain/legacy/b.ts': 'export const b = 1;\n',
+    };
+    const domainProblems = async (extra) =>
+      (await problemsOf({ ...domain, 'eslint.config.js': config('webApp', extra) }))
+        .filter((line) => line.includes('no-restricted-'))
+        .sort();
+    assert.deepEqual(await domainProblems(), []);
+    const off = "{ files: ['src/domain/legacy/**'], rules: { 'no-restricted-imports': 'off' } }";
+    assert.deepEqual(await domainProblems(off), [
+      'src/domain/legacy/b.ts: lint rule no-restricted-imports is off or weaker than the shared config',
+    ]);
+    const narrowed = `{ files: ['**/src/domain/**'], rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['react'] }] }],
+      'no-restricted-globals': ['error', 'fetch'],
+    } }`;
+    assert.deepEqual(await domainProblems(narrowed), [
+      'src/domain/a.ts: lint rule no-restricted-globals has weaker options than the shared config',
+      'src/domain/a.ts: lint rule no-restricted-imports has weaker options than the shared config',
+      'src/domain/legacy/b.ts: lint rule no-restricted-globals has weaker options than the shared config',
+      'src/domain/legacy/b.ts: lint rule no-restricted-imports has weaker options than the shared config',
+    ]);
+  });
+
   it('reports every test rule that a package turns off', async () => {
     const names = testRules.flatMap(({ rules }) => Object.keys(rules));
     const rules = Object.fromEntries(names.map((name) => [name, 'off']));

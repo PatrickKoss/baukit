@@ -42,7 +42,10 @@ app/
 src/
   app-shell.tsx        shared startup and analytics consent state
   app-preferences.ts  typed preferences over the SQLite record store
+  domain/             pure product rules, such as the item name limit without sign-in
 ```
+
+`src/domain/` holds rules that need no UI, platform, storage or network. The `mobileApp` lint config rejects imports of React, React Native, Expo, Dexie, `@baukit/api-runtime` and HTTP clients there, type-only imports included, and the globals `fetch`, `window`, `document`, `localStorage` and `sessionStorage`. Screens and adapters call into the domain with plain data.
 
 To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. For any screen that can open from a deep link, call `backOrReplace(router, parent)` from `@baukit/navigation`, with the router from `useRouter()` and that screen's semantic parent. It goes back when Router has usable history and replaces the direct load otherwise.
 

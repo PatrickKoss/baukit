@@ -58,6 +58,13 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 The [package README](../typescript/packages/eslint-config/README.md) names the helper each rule points
 to and lists the rules from ESLint plugins.
 
+`webApp` and `mobileApp` also keep the domain layer pure. In `**/src/domain/**` and
+`**/packages/*domain*/**`, `no-restricted-imports` rejects React, React Native, Expo, Dexie,
+`@baukit/api-runtime` and HTTP clients, type-only imports and subpaths included, and
+`no-restricted-globals` rejects `fetch`, `window`, `document`, `localStorage` and `sessionStorage`.
+Domain code gets plain data or a port from an adapter. The audit reports an app that turns either
+rule off or weakens it for any domain file.
+
 ### Operability rules
 
 The `ob-` rules carry the operability contract (OB-L1 to OB-L12 in `docs/assurance-plan.md`).

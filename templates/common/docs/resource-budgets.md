@@ -6,10 +6,10 @@ Backend code embeds the file at compile time through the domain `limits` module.
 
 ## Add a check in a client
 
-The generated web app checks no limit. The generated mobile app checks the length of item names, and only without sign-in. Put the policy and the checks your screens use in `src/limits.ts`:
+The generated web app checks no limit. The generated mobile app checks the length of item names, and only without sign-in. Put the policy and the checks your screens use in `src/domain/limits.ts`. The lint config keeps React, Expo, Dexie, HTTP clients and browser globals out of `src/domain/`:
 
 ```ts
-import limitsFixture from '../../limits.json';
+import limitsFixture from '../../../limits.json';
 import {
   checkRange,
   checkTrimmedUnicodeScalars,

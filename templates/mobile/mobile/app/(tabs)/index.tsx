@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { ActionButton } from '../../src/action-button';
 import { useAnalyticsConsent } from '../../src/app-shell';
 import { listItems, type Item } from '../../src/api';
-import { checkText } from '../../src/limits';
+import { checkText } from '../../src/domain/limits';
 import { useTheme, type AppTheme } from '../../src/theme';
 import { ThemeModeControl } from '../../src/theme-mode-control';
 import type { ConsentState } from '@baukit/analytics-core';

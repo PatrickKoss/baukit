@@ -8,6 +8,7 @@ import reactNativeA11y from 'eslint-plugin-react-native-a11y';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
 import { adoptedRules, reactQueryRules } from './adopted-rules.js';
+import { domainLayerRules } from './domain-rules.js';
 import { baukitPlugin } from './plugin.js';
 import { base, scripts, sourceFiles, testFiles, testRelaxedRules } from './presets.js';
 import { boxShadowRules, reactAppRules, reactNativeRules } from './react-rules.js';
@@ -139,6 +140,7 @@ export const kinds = {
     domAccessibility,
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
     noRawColor(tokenFiles),
+    domainLayerRules,
   ],
   mobileApp: ({ tokenFiles = MOBILE_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
@@ -153,6 +155,7 @@ export const kinds = {
     },
     nativeAccessibility,
     noRawColor(tokenFiles),
+    domainLayerRules,
   ],
   extension: (options) => [
     ...shared({
