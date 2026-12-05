@@ -676,7 +676,7 @@ then merges forward into `task/assurance`.
 - [x] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
 - [x] product `models` and `compliance` scaffolds
 - [x] SEC-1 to SEC-3 a tenant route cannot publish Traefik's internal API (Gateway API plan, Phase 0)
-- [ ] release 0.38.0
+- [x] release 0.38.0
 
 ### 0.39.0
 
@@ -1077,6 +1077,16 @@ A finished plan leaves the repository (user, 2026-12-04).
 - 2026-12-04: The user extended that plan with React, React Native, running apps, Maestro and Android. iOS stays out of the release.
 - 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
   references. The e2e proof runs in the release gate.
+- 2026-12-05: Released 0.38.0 (PR #57, merge 025ab5530, tag v0.38.0). Hosted `Platform e2e` failed
+  twice on 8e9c328fc: only the Falco DaemonSet never became ready. 3db287b94 gives Falco its
+  production memory (1Gi, `falco-k8saudit` 256Mi) and Grafana 512Mi in the e2e cluster, and `run.sh`
+  now prints the reason and logs of every pod that is not ready. Why the old limits failed on the
+  hosted runners is not proven. The local `--affected 8e9c328fc` gate passed in 1111 s with no failed,
+  skipped or cached steps, and hosted CI passed on the PR head and on main. Not run for 0.38.0: the
+  `fixture-gate` trace scenario and the reverts `joblease-attempt`, `bff-inline-refresh`,
+  `erasure-any-not-found` and `erasure-lock-free-guard`. Open from the 0.38.0 list: KY-6 waits for all
+  13 products passing `baukit policy check`; no Clerk or WorkOS production image has signed in against
+  the lab Keycloak yet.
 
 ## Sources
 
