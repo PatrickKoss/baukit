@@ -410,13 +410,21 @@ render_overlay() {
 }
 
 report_not_ready() {
+  local unready namespace pod
   printf 'Flux objects that are not Ready:\n' >&2
   kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A --no-headers \
     -o 'custom-columns=KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,MESSAGE:.status.conditions[?(@.type=="Ready")].message' |
     awk '$4 != "True"' >&2 || true
-  printf 'Pods that are Pending:\n' >&2
-  kubectl get pods -A --field-selector=status.phase=Pending --no-headers \
-    -o 'custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,MESSAGE:.status.conditions[?(@.type=="PodScheduled")].message' >&2 || true
+  printf 'Pods that are not ready:\n' >&2
+  unready=$(kubectl get pods -A --field-selector=status.phase!=Succeeded --no-headers \
+    -o 'custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,WAITING:.status.containerStatuses[*].state.waiting.reason,LAST_EXIT:.status.containerStatuses[*].lastState.terminated.reason,MESSAGE:.status.conditions[?(@.type=="PodScheduled")].message' |
+    awk '$3 != "True"') || true
+  printf '%s\n' "$unready" >&2
+  while read -r namespace pod _; do
+    [ -n "$pod" ] || continue
+    kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=20 </dev/null >&2 || true
+    kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=20 --previous </dev/null >&2 || true
+  done <<<"$unready"
 }
 
 # Usage: flux_items_json <resource>. Prints the list as JSON, or nothing while the API server is
