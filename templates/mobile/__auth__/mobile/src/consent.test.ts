@@ -10,6 +10,7 @@ jest.mock('./analytics', () => {
   const analytics = {
     consent: 'unknown',
     identify: jest.fn(),
+    reset: jest.fn(),
     setConsent: (consent: string) => {
       analytics.consent = consent;
     },

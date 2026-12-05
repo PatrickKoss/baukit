@@ -16,4 +16,4 @@ If logout changes to `delete`, close first, delete the database and active regis
 
 `src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle wipes the partition on the next start instead of opening it. Pass `profileId` to `deleteProfile` so the marker is set.
 
-`src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased.
+`src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased. A refusal made before the profile is confirmed has no profile ID. It survives sign-out, and the next confirmed profile on this device gets it.

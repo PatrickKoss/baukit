@@ -6,7 +6,7 @@
 - `@baukit/api-runtime/build-variant` renames an Expo app for the dev and lab variants.
 - `trackNetworkConnectivity(Network, onReconnect)` follows `expo-network`, for the `isOffline` option of `OriginCooldown`.
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
-- `@baukit/api-runtime/consent` stores the signed-in account's analytics choice at `/me/consents` and applies choices from other devices.
+- `@baukit/api-runtime/consent` stores the signed-in account's analytics choice at `/me/consents` and applies choices from other devices. A refusal that no account has taken yet survives reload and sign-out.
 
 ## 0.38.0
 

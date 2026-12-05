@@ -314,7 +314,7 @@ const { consent: state, notice } = consent.getSnapshot();
 
 - Analytics runs for an account only after the API confirmed its grant in this session.
 - A refusal applies at once. The device keeps it for that account until the API has it.
-- A refusal made before sign-in becomes the account's refusal. A grant made before sign-in is not sent, so the app asks again.
+- A refusal made before sign-in, or before the API confirmed the account, stays on the device through reload and sign-out. The next confirmed account gets it. A grant made before sign-in is not sent, so the app asks again.
 - After a policy change the app asks again and never resends the old answer.
 
 `notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.

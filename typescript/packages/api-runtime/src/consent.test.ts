@@ -75,6 +75,7 @@ class FakeAnalytics {
   consent: AnalyticsConsent = 'unknown';
   readonly history: AnalyticsConsent[] = [];
   readonly identify = vi.fn();
+  readonly reset = vi.fn();
 
   setConsent(consent: AnalyticsConsent): void {
     this.consent = consent;
@@ -348,15 +349,14 @@ describe('another account on the same device', () => {
     expect(analytics.consent).toBe('unknown');
   });
 
-  it('drops a refusal from a session whose account was never confirmed', async () => {
+  it('clears a grant on sign-out after another tab released the account', async () => {
     const consent = start();
-    await consent.follow(CONFIRMING);
-    await consent.choose('denied');
+    await consent.follow(ALICE);
+    await consent.choose('granted');
+    stored.clear();
     await consent.follow(VISITOR);
-    api.account = 'bob';
-    await consent.follow(BOB);
 
-    expect(api.sent).toEqual([]);
+    expect(analytics.consent).toBe('unknown');
   });
 
   it('forgets an erased account', async () => {
@@ -381,6 +381,61 @@ describe('a session whose account is not confirmed yet', () => {
     await consent.choose('denied');
     await start().follow(ALICE);
     expect(api.records.get('alice')?.decision).toBe('withdrawn');
+  });
+});
+
+describe('a reload that looks signed out until the session has loaded', () => {
+  it('keeps a refusal that no account has taken', async () => {
+    api.record('granted');
+    const beforeReload = start();
+    await beforeReload.follow(CONFIRMING);
+    await beforeReload.choose('denied');
+
+    const consent = start();
+    await consent.follow(VISITOR);
+    expect(analytics.consent).toBe('denied');
+    await consent.follow(CONFIRMING);
+    await consent.follow(ALICE);
+
+    expect(analytics.history).not.toContain('granted');
+    expect(api.records.get('alice')?.decision).toBe('withdrawn');
+  });
+
+  it('keeps the refusal when the analytics client does not store consent', async () => {
+    api.record('granted');
+    const beforeReload = start();
+    await beforeReload.choose('denied');
+    analytics = new FakeAnalytics();
+
+    const consent = start();
+    await consent.follow(VISITOR);
+    expect(analytics.consent).toBe('denied');
+    await consent.follow(ALICE);
+    expect(analytics.history).not.toContain('granted');
+  });
+
+  it('does not run analytics on the stored grant of an account', async () => {
+    const beforeReload = start();
+    await beforeReload.follow(ALICE);
+    await beforeReload.choose('granted');
+
+    const consent = start();
+    expect(analytics.consent).toBe('unknown');
+    await consent.follow(VISITOR);
+    expect(analytics.reset).toHaveBeenCalledOnce();
+  });
+
+  it('neither sends a grant made meanwhile nor identifies the account', async () => {
+    const consent = start();
+    await consent.follow(VISITOR);
+    await consent.choose('granted');
+    await consent.follow(CONFIRMING);
+    expect(analytics.consent).toBe('unknown');
+    await consent.follow(ALICE);
+
+    expect(api.sent).toEqual([]);
+    expect(analytics.identify).not.toHaveBeenCalled();
+    expect(analytics.consent).toBe('unknown');
   });
 });
 

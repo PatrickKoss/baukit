@@ -13,6 +13,7 @@ export interface ConsentedAnalytics {
   readonly consent: AnalyticsConsent;
   setConsent(consent: AnalyticsConsent): void;
   identify(userId: string): void;
+  reset(): void;
 }
 
 /**
@@ -48,7 +49,7 @@ export interface AccountConsentOptions {
   readonly purpose?: string;
 }
 
-/** Holds a choice made after sign-in, before the API confirmed the account. */
+/** Holds a refusal that no account has taken yet. The next confirmed account gets it. */
 const UNCONFIRMED_ACCOUNT = '';
 
 interface AccountSession {
@@ -81,6 +82,9 @@ export class AccountConsent {
     this.#purpose = options.purpose ?? 'analytics';
     this.#ledger = new ConsentLedger(options.storage, options.storageKey);
     this.#snapshot = { consent: options.analytics.consent, notice: undefined };
+    if (this.#ledger.owner !== null && options.analytics.consent === 'granted') {
+      this.#apply('unknown');
+    }
   }
 
   /** For `useSyncExternalStore`. */
@@ -99,13 +103,15 @@ export class AccountConsent {
     if (subject.status === 'account' && this.#session?.account === subject.id) {
       return this.#session.queue;
     }
+    const heldByVisitor = this.#subject.status === 'visitor' && this.#ledger.owner === null;
     this.#session?.abort.abort();
     this.#session = undefined;
     this.#subject = subject;
     if (subject.status === 'visitor') {
-      this.#releaseAccountConsent();
+      this.#releaseAccountConsent(heldByVisitor);
       return Promise.resolve();
     }
+    if (heldByVisitor) this.#keepVisitorRefusal();
     this.#claimConsent(subject.status === 'account' ? subject.id : UNCONFIRMED_ACCOUNT);
     return subject.status === 'account' ? this.#startSession(subject.id) : Promise.resolve();
   }
@@ -143,22 +149,23 @@ export class AccountConsent {
     this.#ledger.removeWithdrawal(account);
   }
 
-  /** Clears what an account left behind, so only a visitor's own choice remains. */
-  #releaseAccountConsent(): void {
-    this.#ledger.removeWithdrawal(UNCONFIRMED_ACCOUNT);
-    if (this.#ledger.owner === null) {
-      this.#apply(this.#analytics.consent);
-      return;
-    }
-    this.#apply('unknown');
+  /** Clears an account's grant and identity. A refusal that no account has taken stays. */
+  #releaseAccountConsent(heldByVisitor: boolean): void {
+    const refused = this.#ledger.withdrawal(UNCONFIRMED_ACCOUNT) !== undefined;
+    const visitorConsent = heldByVisitor ? this.#analytics.consent : 'unknown';
+    this.#apply(refused ? 'denied' : visitorConsent);
+    if (heldByVisitor) return;
+    this.#analytics.reset();
     this.#ledger.setOwner(null);
   }
 
-  /** Stops analytics until the API confirms a grant, and carries over a visitor's refusal. */
+  #keepVisitorRefusal(): void {
+    if (this.#analytics.consent !== 'denied') return;
+    this.#ledger.addWithdrawal({ account: UNCONFIRMED_ACCOUNT, policyVersion: null });
+  }
+
+  /** Stops analytics until the API confirms a grant, and takes over an open refusal. */
   #claimConsent(account: string): void {
-    if (this.#ledger.owner === null && this.#analytics.consent === 'denied') {
-      this.#ledger.addWithdrawal({ account, policyVersion: null });
-    }
     this.#ledger.moveWithdrawal(UNCONFIRMED_ACCOUNT, account);
     this.#ledger.setOwner(account);
     this.#apply(this.#ledger.withdrawal(account) === undefined ? 'unknown' : 'denied');
@@ -176,13 +183,14 @@ export class AccountConsent {
   }
 
   #chooseWithoutAccount(choice: AnalyticsConsent): void {
-    if (this.#subject.status === 'visitor') {
-      this.#apply(choice);
-    } else if (choice === 'granted') {
-      this.#apply(this.#snapshot.consent, 'not_saved');
-    } else {
+    if (choice !== 'granted') {
       this.#ledger.addWithdrawal({ account: UNCONFIRMED_ACCOUNT, policyVersion: null });
       this.#apply('denied');
+    } else if (this.#subject.status === 'visitor') {
+      this.#ledger.removeWithdrawal(UNCONFIRMED_ACCOUNT);
+      this.#apply('granted');
+    } else {
+      this.#apply(this.#snapshot.consent, 'not_saved');
     }
   }
 
