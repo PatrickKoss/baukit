@@ -150,6 +150,17 @@ class ProofMutantsTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):
             self.run_main("K-99")
 
+    def test_cargo_can_clean_the_target_dir_proof_mutants_created(self) -> None:
+        self.write("rust/crates/demo/Cargo.toml", MANIFEST)
+        self.write("rust/crates/demo/src/lib.rs", "")
+        with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):
+            self.run_main("K-99")
+        manifest = self.root / "rust/crates/demo/Cargo.toml"
+        command = ["cargo", "clean", "--manifest-path", str(manifest), "-p", "demo"]
+        target = ["--target-dir", str(self.root / "rust/target")]
+        result = run_process([*command, *target], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 class KaniLogTest(unittest.TestCase):
     def test_only_a_failed_property_refutes_a_harness(self) -> None:

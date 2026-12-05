@@ -71,6 +71,13 @@ class Output:
         return Outcome(Verdict.ERROR, "\n".join([reason, *lines]))
 
 
+CARGO_CACHEDIR_TAG = (
+    "Signature: 8a477f597d28d172789f06886806bc55\n"
+    "# This file is a cache directory tag created by cargo.\n"
+    "# For information about cache directory tags see https://bford.info/cachedir/\n"
+)
+
+
 def git(root: Path, *args: str) -> list[str]:
     command = ["git", "-C", str(root), *args]
     result = run_process(command, capture_output=True, text=True, check=True)
@@ -292,6 +299,16 @@ def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy
     return [proof for proof in proofs if not wanted or wanted & {proof.name, proof.plan_id}]
 
 
+def cargo_target_dir(workspace: Path) -> Path:
+    """Create the workspace's target dir as cargo would, so `cargo clean` still accepts it."""
+    target = workspace / "target"
+    target.mkdir(parents=True, exist_ok=True)
+    tag = target / "CACHEDIR.TAG"
+    if not tag.exists():
+        tag.write_text(CARGO_CACHEDIR_TAG, encoding="utf-8")
+    return target
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("proofs", nargs="*", help="proof names or plan ids, default every proof")
@@ -308,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.proofs and arguments.changed_since:
         parser.error("name proofs or pass --changed-since, not both")
     arguments.root = arguments.root.resolve()
-    work = arguments.root / "target" / "proof-mutants"
+    work = cargo_target_dir(arguments.root) / "proof-mutants"
     work.mkdir(parents=True, exist_ok=True)
     with (work / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
