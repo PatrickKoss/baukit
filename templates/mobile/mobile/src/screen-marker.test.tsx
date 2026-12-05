@@ -1,0 +1,58 @@
+import { Text } from 'react-native';
+import { Redirect, Slot } from 'expo-router';
+import { renderRouter, screen } from 'expo-router/testing-library';
+
+import { ThemedErrorBoundary } from './app-status';
+import { initializeI18n } from './localization/i18n';
+import { ScreenMarker } from './screen-marker';
+
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+});
+
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+
+beforeEach(async () => {
+  await initializeI18n('en');
+});
+
+function Root() {
+  return (
+    <ThemedErrorBoundary telemetry={telemetry}>
+      <Slot />
+      <ScreenMarker />
+    </ThemedErrorBoundary>
+  );
+}
+
+function Broken(): never {
+  throw new Error('broken screen');
+}
+
+const routes = {
+  _layout: Root,
+  index: () => <Text>Home</Text>,
+  'workspace/items': () => <Text>Items</Text>,
+  moved: () => <Redirect href="/" />,
+  broken: Broken,
+};
+
+it('names the open route', async () => {
+  await renderRouter(routes, { initialUrl: '/workspace/items' });
+  expect(screen.getByTestId('screen:/workspace/items')).toBeTruthy();
+});
+
+it('names the target of a redirect', async () => {
+  await renderRouter(routes, { initialUrl: '/moved' });
+  expect(await screen.findByTestId('screen:/')).toBeTruthy();
+  expect(screen.queryByTestId('screen:/moved')).toBeNull();
+});
+
+it('is gone when the screen throws', async () => {
+  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  await renderRouter(routes, { initialUrl: '/broken' });
+  consoleError.mockRestore();
+  expect(await screen.findByText('Something went wrong')).toBeTruthy();
+  expect(screen.queryByTestId('screen:/broken')).toBeNull();
+});

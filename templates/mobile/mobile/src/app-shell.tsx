@@ -32,6 +32,7 @@ import { purchaseFlow } from './purchases';
 import { createAppPreferenceRecordStore } from './record-store';
 import { AppThemeProvider, lightTheme } from './theme';
 import { PRODUCT_NAME } from './product';
+import { ScreenMarker } from './screen-marker';
 
 const DEVICE_PREFERENCE_SUBJECT = 'device';
 
@@ -262,6 +263,7 @@ export function AppShell({
           <ThemedErrorBoundary telemetry={telemetry}>
             <ApiUnavailableBanner />
             {children}
+            <ScreenMarker />
           </ThemedErrorBoundary>
         </PurchasesProvider>
       </AppThemeProvider>
