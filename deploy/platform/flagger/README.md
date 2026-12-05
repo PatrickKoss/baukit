@@ -1,7 +1,7 @@
 # Flagger progressive-delivery base
 
-This base installs Flagger 1.45.0 in `flagger-system` with the direct Traefik
-provider, the shared kube-prometheus-stack server, and
+This base installs Flagger 1.45.0 in `flagger-system` with the Gateway API
+provider (`gatewayapi:v1`), the shared kube-prometheus-stack server, and
 `baukit.dev/workload` as the only rollout selector. The Flagger chart installs
 its CRDs through Helm. Six reusable Baukit MetricTemplates live beside the
 controller; products supply only `product`, `environment`, intervals, and
@@ -12,15 +12,14 @@ threshold ranges on their Canary resources.
 Compose this base only after Traefik and kube-prometheus-stack are available.
 The target cluster must provide:
 
-- the `traefik.io/v1alpha1` CRDs and a Traefik controller watching the app
-  namespaces;
+- the Gateway API CRDs and the Gateway `platform` in namespace `traefik`;
 - Prometheus at
   `kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090`,
   selecting ServiceMonitors from the app and `flagger-system` namespaces;
 - API Deployments whose immutable selector and pod template both carry a
   unique `baukit.dev/workload=<product>-api` label;
-- an IngressRoute that points to a same-name TraefikService which Flagger may
-  adopt, plus clone-safe Services, ServiceMonitors, and NetworkPolicies;
+- no HTTPRoute for the API, because Flagger creates it from the Canary's
+  `gatewayRefs` and `hosts`, plus clone-safe Services, ServiceMonitors, and NetworkPolicies;
 - one product-owned Canary in each environment. Outside tenant namespaces,
   reference the shared MetricTemplates in `flagger-system`; API error
   percentage and HTTP p95 are the normal blocking metrics. A tenant Canary
@@ -31,8 +30,8 @@ The target cluster must provide:
   building blocks unless the product explicitly makes workers promotable.
 
 Overlay the HelmRelease only when the Prometheus address or resource sizing
-differs. Do not change `meshProvider` or add Gateway API resources without a
-separate platform decision.
+differs. `meshProvider` follows
+[ADR 0034](../../../docs/adr/0034-gateway-api-edge.md).
 
 ## Per-app loadtester pattern
 

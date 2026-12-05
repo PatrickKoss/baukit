@@ -171,8 +171,13 @@ The chart emits a ServiceMonitor. The observability stack must install the
 Prometheus Operator CRDs before the HelmRelease reconciles (typically by a Flux
 `dependsOn` in the consuming overlay). The API check is disabled only so Helm
 can render before that CRD exists; Kubernetes still requires the CRD at apply
-time. The overlay supplies Ingresses, domains, TLS references, trusted proxy
+time. The overlay supplies domains, the wildcard certificate, trusted proxy
 CIDRs if a proxy is later introduced (see Client IP), and the replica count.
+
+The ServiceMonitor adds a `backend` label, `<namespace>-<service>` for an
+HTTPRoute. Traefik's service name contains a hash of the match rule, so a route
+edit renames it. Prometheus stores that name as `exported_service`, because
+`service` is the scraped Service. Group by `backend`.
 
 No dashboard route, ops route, Certificate, domain, credential, or Secret is
 created here.
@@ -196,9 +201,7 @@ The `websecure` entrypoint retries every route through `default-retry` (2
 attempts, 100 ms initial interval). It is the last entrypoint middleware, so a
 retry costs no second token of the rate limit. Traefik `v3.8.0` retries only
 when it cannot reach a pod, stops once a pod answers whatever the status, and
-never retries `POST`, `PATCH` or `LOCK`. The `baukit-app` chart and the
-generated IngressRoute still attach a `retry` Middleware to the API route. Both
-apply, so a dead backend can see 4 attempts there.
+never retries `POST`, `PATCH` or `LOCK`.
 
 There is no circuit-breaker Middleware: with one or
 two API pods it would turn a partial failure into a full outage.
