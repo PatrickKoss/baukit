@@ -5,7 +5,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -20,9 +20,9 @@ spec:
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
-      name: platform
+      name: shop
       namespace: traefik
-      sectionName: https
+      sectionName: api
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -35,7 +35,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {group: gateway.networking.k8s.io, kind: Gateway, name: platform, namespace: traefik, sectionName: https}
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - matches:
@@ -52,7 +52,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [own.example.test]
   rules:
     - backendRefs:
@@ -65,7 +65,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - filters:
@@ -80,7 +80,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -94,7 +94,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -108,7 +108,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - filters:
@@ -123,7 +123,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - filters:
@@ -149,7 +149,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, sectionName: https}
+    - {name: shop, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -162,7 +162,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik}
+    - {name: shop, namespace: traefik}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -175,7 +175,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {kind: ListenerSet, name: platform, namespace: traefik, sectionName: https}
+    - {kind: ListenerSet, name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -188,7 +188,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {group: "", kind: Service, name: platform, namespace: traefik, sectionName: https}
+    - {group: "", kind: Service, name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -201,7 +201,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {group: example.test, name: platform, namespace: traefik, sectionName: https}
+    - {group: example.test, name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -214,7 +214,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
     - {name: private, namespace: traefik, sectionName: https}
   hostnames: [shop.example.test]
   rules:
@@ -228,7 +228,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   rules:
     - backendRefs:
         - {name: web, port: 80}
@@ -240,7 +240,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: ["*.example.test"]
   rules:
     - backendRefs:
@@ -253,7 +253,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test, gateway.example.test]
   rules:
     - backendRefs:
@@ -266,7 +266,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [route.example.test]
   rules:
     - backendRefs:
@@ -279,7 +279,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [tcp.example.test]
   rules:
     - backendRefs:
@@ -292,7 +292,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [ingress.example.test]
   rules:
     - backendRefs:
@@ -305,7 +305,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [GATEWAY.Example.Test]
   rules:
     - backendRefs:
@@ -318,7 +318,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [" gateway.example.test "]
   rules:
     - backendRefs:
@@ -331,7 +331,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [gateway.example.test.]
   rules:
     - backendRefs:
@@ -344,7 +344,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -357,7 +357,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -370,7 +370,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -383,7 +383,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -396,7 +396,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -410,7 +410,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - filters:
@@ -425,7 +425,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - filters:
@@ -440,7 +440,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -456,7 +456,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -470,7 +470,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -484,7 +484,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -498,7 +498,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -512,7 +512,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - filters:
@@ -527,7 +527,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - filters:
@@ -542,7 +542,7 @@ metadata:
   namespace: shop
 spec:
   parentRefs:
-    - {name: platform, namespace: traefik, sectionName: https}
+    - {name: shop, namespace: traefik, sectionName: api}
   hostnames: [shop.example.test]
   rules:
     - backendRefs:
@@ -563,3 +563,16 @@ spec:
   rules:
     - backendRefs:
         - {group: traefik.io, kind: TraefikService, name: api@internal}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-platform
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}

@@ -12,7 +12,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: e2e-tenant, namespace: traefik, sectionName: api}
   analysis:
     interval: 1m
     threshold: 1

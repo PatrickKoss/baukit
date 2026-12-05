@@ -364,11 +364,12 @@ workerOpsService:
 # HTTPRoute to the API.
 route:
   enabled: false
-  # The platform Gateway's HTTPS listener, which holds the certificate.
+  # The product Gateway's API listener (deploy/platform/components/product-gateway). An empty name
+  # means the Gateway named after the release namespace.
   parentRef:
-    name: platform
+    name: ""
     namespace: traefik
-    sectionName: https
+    sectionName: api
   # Traefik Middleware in the release namespace, for the API and web routes.
   rateLimitMiddleware: ""
   # Every host needs the same paths.
@@ -544,6 +545,8 @@ web:
     port: 80
   route:
     enabled: false
+    # Listener of the route.parentRef Gateway that serves the web hosts.
+    sectionName: web
     hosts:
       - host: minimal-web.example.com
 

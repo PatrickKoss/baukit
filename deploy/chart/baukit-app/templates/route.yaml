@@ -8,7 +8,7 @@ metadata:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "api") | nindent 4 }}
 spec:
   parentRefs:
-    - {{ include "baukit-app.parentRef" . | nindent 6 | trim }}
+    - {{ include "baukit-app.parentRef" (dict "root" . "sectionName" .Values.route.parentRef.sectionName) | nindent 6 | trim }}
   hostnames:
     {{- range .Values.route.hosts }}
     - {{ .host | quote }}

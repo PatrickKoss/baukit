@@ -29,6 +29,7 @@ results:
       - gateway-without-section
       - service-parent
       - second-gateway
+      - platform-gateway
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-canaries

@@ -20,6 +20,14 @@ components: []
       group: gateway.networking.k8s.io
       version: v1
       kind: HTTPRoute
+    patch: |-
+      - op: replace
+        path: /spec/parentRefs/0/name
+        value: {{ context.app_name }}-testing
+  - target:
+      group: gateway.networking.k8s.io
+      version: v1
+      kind: HTTPRoute
       name: {{ context.app_name }}
     patch: |-
       - op: replace

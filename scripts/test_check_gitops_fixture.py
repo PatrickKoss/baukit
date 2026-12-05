@@ -30,7 +30,7 @@ def web_route(host: str = "demo-web-testing.lab.example.com") -> dict:
     return {
         "metadata": {"name": "demo-web"},
         "spec": {
-            "parentRefs": [{"name": "platform", "namespace": "traefik", "sectionName": "https"}],
+            "parentRefs": [{"name": "demo-testing", "namespace": "traefik", "sectionName": "web"}],
             "hostnames": [host],
             "rules": [{"backendRefs": [{"name": "demo-web", "port": 80}]}],
         },
@@ -137,12 +137,21 @@ class CheckWebTest(unittest.TestCase):
             ],
         )
 
-    def test_a_route_must_name_the_https_listener_of_the_platform_gateway(self) -> None:
+    def test_a_route_must_name_the_web_listener_of_the_product_gateway(self) -> None:
         route = web_route()
         del route["spec"]["parentRefs"][0]["sectionName"]
         errors = self.run_check(manifest(), {"demo-web": route}, [web_deployment(WEB_ENV)])
         self.assertEqual(len(errors), 1)
         self.assertIn("demo-web route attaches to", errors[0])
+
+    def test_a_route_on_the_platform_gateway_is_refused(self) -> None:
+        route = web_route()
+        route["spec"]["parentRefs"] = [
+            {"name": "platform", "namespace": "traefik", "sectionName": "https"}
+        ]
+        errors = self.run_check(manifest(), {"demo-web": route}, [web_deployment(WEB_ENV)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("want {'name': 'demo-testing'", errors[0])
 
     def test_every_backend_must_be_a_rendered_service(self) -> None:
         route = web_route()

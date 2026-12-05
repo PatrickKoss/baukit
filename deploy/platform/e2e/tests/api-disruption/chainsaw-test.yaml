@@ -22,11 +22,15 @@ spec:
     exec: 5m
   steps:
     - name: install-two-replicas
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
       try:
         - script:
             timeout: 5m
             content: |
               set -eu
+              bash ../../product-gateway.sh "$NAMESPACE" echo-disruption.localhost echo-disruption-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --wait --timeout 4m
         - assert:

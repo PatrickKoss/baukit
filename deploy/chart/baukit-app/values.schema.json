@@ -985,8 +985,7 @@
           "type": "object",
           "properties": {
             "name": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             },
             "namespace": {
               "type": "string",
@@ -1400,6 +1399,10 @@
           "properties": {
             "enabled": {
               "type": "boolean"
+            },
+            "sectionName": {
+              "type": "string",
+              "minLength": 1
             },
             "hosts": {
               "type": "array",

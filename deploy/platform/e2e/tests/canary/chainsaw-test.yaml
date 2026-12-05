@@ -23,41 +23,17 @@ spec:
     exec: 5m
   steps:
     - name: install-and-initialize
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
       try:
         - script:
             timeout: 8m
             content: |
               set -eu
-              certificate=$(kubectl -n traefik get gateway platform -o jsonpath='{.spec.listeners[0].tls.certificateRefs[0].name}')
-              kubectl apply -f - <<YAML
-              apiVersion: gateway.networking.k8s.io/v1
-              kind: Gateway
-              metadata:
-                name: $NAMESPACE
-                namespace: traefik
-              spec:
-                gatewayClassName: traefik
-                listeners:
-                  - name: api
-                    protocol: HTTPS
-                    port: 8443
-                    hostname: echo-canary.localhost
-                    tls:
-                      certificateRefs:
-                        - name: $certificate
-                    allowedRoutes:
-                      namespaces:
-                        from: Selector
-                        selector:
-                          matchLabels:
-                            kubernetes.io/metadata.name: $NAMESPACE
-              YAML
-              kubectl -n traefik wait --for=condition=Programmed "gateway/$NAMESPACE" --timeout=60s
+              bash ../../product-gateway.sh "$NAMESPACE" echo-canary.localhost echo-canary-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set route.parentRef.name="$NAMESPACE" --wait --timeout 4m
-      cleanup:
-        - script:
-            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
+                --values values.yaml --wait --timeout 4m
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -199,7 +175,7 @@ spec:
               set -eu
               bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 200
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set route.parentRef.name="$NAMESPACE" --set podAnnotations.revision=healthy --wait --timeout 4m
+                --values values.yaml --set podAnnotations.revision=healthy --wait --timeout 4m
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -245,7 +221,7 @@ spec:
             content: |
               set -eu
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set route.parentRef.name="$NAMESPACE" --set podAnnotations.revision=healthy \
+                --values values.yaml --set podAnnotations.revision=healthy \
                 --set api.image.repository=localhost/baukit-e2e/echo-faulty --wait --timeout 4m
         - assert:
             resource:

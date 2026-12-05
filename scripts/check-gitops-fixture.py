@@ -27,7 +27,6 @@ ENVIRONMENTS = ("testing", "production")
 SCALED_PROCESSES = ("api", "worker", "web")
 SCALED_REPLICAS = {"testing": 1, "production": 2}
 PLACEHOLDER = "REPLACE_ME"
-PLATFORM_LISTENER = {"name": "platform", "namespace": "traefik", "sectionName": "https"}
 # The vendor keys the web image accepts; the template ships PLACEHOLDER in their place.
 VENDOR_KEYS = {
     "clerk": ("CLERK_PUBLISHABLE_KEY", re.compile(r"pk_(live|test)_[A-Za-z0-9+/=_-]+")),
@@ -61,7 +60,12 @@ def web_host(app: str, environment: str, domain: str) -> str:
     return f"{app}-web-testing.{domain}" if environment == "testing" else f"{app}-web.{domain}"
 
 
-def check_route(route: dict, environment: str, expected_host: str) -> list[str]:
+def product_listener(app: str, environment: str, section: str) -> dict:
+    """The listener of the product Gateway, named after the environment's namespace."""
+    return {"name": f"{app}-{environment}", "namespace": "traefik", "sectionName": section}
+
+
+def check_route(route: dict, environment: str, expected_host: str, listener: dict) -> list[str]:
     name = route["metadata"]["name"]
     spec = route["spec"]
     errors = []
@@ -69,10 +73,10 @@ def check_route(route: dict, environment: str, expected_host: str) -> list[str]:
         errors.append(
             f"{environment}: {name} route serves {spec.get('hostnames')}, want {expected_host}"
         )
-    if spec.get("parentRefs") != [PLATFORM_LISTENER]:
+    if spec.get("parentRefs") != [listener]:
         errors.append(
             f"{environment}: {name} route attaches to {spec.get('parentRefs')}, "
-            f"want {PLATFORM_LISTENER}"
+            f"want {listener}"
         )
     return errors
 
@@ -214,7 +218,12 @@ def check_web(
         return [
             f"{environment}: capabilities.web is set but the web route or Deployment is missing"
         ]
-    errors = check_route(route, environment, web_host(app, environment, domain))
+    errors = check_route(
+        route,
+        environment,
+        web_host(app, environment, domain),
+        product_listener(app, environment, "web"),
+    )
     env = {item["name"]: item.get("value", "") for item in container_env(deployment)}
     expected = expected_web_env(manifest, values, environment)
     if not env_matches(env, expected):
@@ -308,7 +317,7 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
     kinds = {document["kind"] for document in documents}
     errors: list[str] = []
     if "Certificate" in kinds:
-        errors.append(f"{environment}: renders a Certificate; the platform Gateway holds it")
+        errors.append(f"{environment}: renders a Certificate; the product Gateway holds it")
     for document in documents:
         if document["metadata"].get("namespace") != f"{app}-{environment}":
             errors.append(f"{environment}: {document['kind']} is outside {app}-{environment}")
@@ -318,7 +327,9 @@ def check_environment(root: Path, manifest: dict, environment: str) -> tuple[lis
         if document["kind"] == "HTTPRoute"
     }
     route = routes[app]
-    errors.extend(check_route(route, environment, expected_host))
+    errors.extend(
+        check_route(route, environment, expected_host, product_listener(app, environment, "api"))
+    )
     release = next(document for document in documents if document["kind"] == "HelmRelease")
     values = release["spec"]["values"]
     if values["deploymentEnvironment"] != environment:

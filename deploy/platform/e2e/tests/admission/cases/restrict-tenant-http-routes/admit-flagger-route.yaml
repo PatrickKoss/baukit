@@ -5,7 +5,7 @@ metadata:
   namespace: e2e-tenant
 spec:
   parentRefs:
-    - {group: gateway.networking.k8s.io, kind: Gateway, name: platform, namespace: traefik, sectionName: https}
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: e2e-tenant, namespace: traefik, sectionName: api}
   hostnames: [admission-http.example.test]
   rules:
     - matches:

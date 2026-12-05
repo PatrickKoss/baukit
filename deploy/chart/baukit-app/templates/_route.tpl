@@ -1,8 +1,8 @@
-{{/* Gateway listener that every route in this release attaches to. */}}
+{{/* Listener of the product Gateway, by default the one named after the release namespace. Takes (dict "root" $ "sectionName" name). */}}
 {{- define "baukit-app.parentRef" -}}
-name: {{ .Values.route.parentRef.name }}
-namespace: {{ .Values.route.parentRef.namespace }}
-sectionName: {{ .Values.route.parentRef.sectionName }}
+name: {{ .root.Values.route.parentRef.name | default .root.Release.Namespace }}
+namespace: {{ .root.Values.route.parentRef.namespace }}
+sectionName: {{ .sectionName }}
 {{- end }}
 
 {{/* The paths of the API route as a JSON list of {path, pathType}. One route serves every host, so all hosts need the same paths. */}}

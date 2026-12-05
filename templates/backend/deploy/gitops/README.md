@@ -3,10 +3,11 @@
 Flux applies `testing/` and `production/` as the tenant's `flux-reconciler`, which holds `admin` in
 the tenant namespace only. Both overlays share `base/`, which holds the HelmRelease of the baukit
 chart, its tenant-local `GitRepository/baukit` source and one HTTPRoute per Service. Each route attaches
-to the `https` listener of the platform Gateway `traefik/platform`, which holds the certificate for
-`*.{{ context.gitops.domain }}`. The Gateway accepts routes only from namespaces labelled
-`baukit.dev/ingress-backend: "true"`. The tenant itself (namespace, Flux registration, database, age identity) lives in the
-platform repository.
+to its listener (`api`{% if context.web %} or `web`{% endif %}) of the product Gateway named after the environment's namespace, in namespace
+`traefik`. The platform creates that Gateway with `deploy/platform/components/product-gateway`, with the
+hosts below and the certificate for `*.{{ context.gitops.domain }}`, and it accepts routes only from that
+namespace. Each Gateway has its own Traefik rate and connection budget per client. The tenant itself
+(namespace, product Gateway, Flux registration, database, age identity) lives in the platform repository.
 
 | Environment | Namespace | Host |{% if context.web %} Web host |{% endif %}
 |---|---|---|{% if context.web %}---|{% endif %}

@@ -59,7 +59,7 @@ spec:
     port: {{ .Values.service.port }}
     targetPort: http
     gatewayRefs:
-      - {{ include "baukit-app.parentRef" . | nindent 8 | trim }}
+      - {{ include "baukit-app.parentRef" (dict "root" . "sectionName" .Values.route.parentRef.sectionName) | nindent 8 | trim }}
     hosts:
       {{- range .Values.route.hosts }}
       - {{ .host | quote }}

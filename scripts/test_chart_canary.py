@@ -192,7 +192,7 @@ class CanaryTest(unittest.TestCase):
         service = canary["spec"]["service"]
         self.assertEqual(
             service["gatewayRefs"],
-            [{"name": "platform", "namespace": "traefik", "sectionName": "https"}],
+            [{"name": NAMESPACE, "namespace": "traefik", "sectionName": "api"}],
         )
         self.assertEqual(service["hosts"], ["shop.example.com"])
         self.assertEqual(

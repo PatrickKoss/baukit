@@ -18,7 +18,7 @@ results:
   - isValidatingPolicy: true
     policy: restrict-tenant-http-routes
     kind: HTTPRoute
-    resources: [parent-name, parent-namespace, parent-section, parent-listenerset, parent-service,
+    resources: [parent-name, parent-platform, parent-namespace, parent-section, parent-listenerset, parent-service,
       parent-group, second-parent, no-hostnames, wildcard, taken-http-route-host,
       taken-route-host, taken-tcp-host, taken-ingress-host, upper-case-host, spaced-host,
       trailing-dot-host, foreign-backend, internal-backend, traefik-service-backend,

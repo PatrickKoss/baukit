@@ -5,9 +5,9 @@ metadata:
   namespace: e2e-tenant
 spec:
   parentRefs:
-    - name: platform
+    - name: e2e-tenant
       namespace: traefik
-      sectionName: https
+      sectionName: api
   hostnames: ["admission-ingress.example.test"]
   rules:
     - backendRefs:

@@ -26,6 +26,9 @@ spec:
     exec: 4m
   steps:
     - name: create-tenant-from-component
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
       try:
         - script:
             content: |
@@ -96,6 +99,7 @@ spec:
               YAML
               done
               kubectl kustomize "$dir" | kubectl apply -f -
+              bash ../../product-gateway.sh "$NAMESPACE" "$NAMESPACE.localhost" "$NAMESPACE-web.localhost"
               kubectl apply -f - <<YAML
               apiVersion: kustomize.toolkit.fluxcd.io/v1
               kind: Kustomization
@@ -218,7 +222,7 @@ spec:
                 service:
                   port: 80
                   gatewayRefs:
-                    - {name: platform, namespace: traefik, sectionName: https}
+                    - {name: $NAMESPACE, namespace: traefik, sectionName: api}
                 analysis:
                   interval: 1m
                   threshold: 1
@@ -271,9 +275,9 @@ spec:
                 name: api
               spec:
                 parentRefs:
-                  - name: platform
+                  - name: $NAMESPACE
                     namespace: traefik
-                    sectionName: https
+                    sectionName: api
                 hostnames: [$NAMESPACE-http.flux-tenancy.invalid]
                 rules:
                   - backendRefs:
@@ -409,7 +413,7 @@ spec:
                   port: 80
                   targetPort: http
                   gatewayRefs:
-                    - {name: platform, namespace: traefik, sectionName: https}
+                    - {name: $NAMESPACE, namespace: traefik, sectionName: api}
                   hosts: [$NAMESPACE-canary.flux-tenancy.invalid]
                 analysis:
                   interval: 1m
@@ -465,9 +469,9 @@ spec:
                 name: internal-api
               spec:
                 parentRefs:
-                  - name: platform
+                  - name: $NAMESPACE
                     namespace: traefik
-                    sectionName: https
+                    sectionName: api
                 hostnames: [internal-api.flux-tenancy.invalid]
                 rules:
                   - backendRefs:
@@ -570,7 +574,7 @@ spec:
                 service:
                   port: 80
                   gatewayRefs:
-                    - {name: platform, namespace: traefik, sectionName: https}
+                    - {name: $NAMESPACE, namespace: traefik, sectionName: api}
                 analysis:
                   interval: 1m
                   threshold: 1
@@ -669,7 +673,7 @@ spec:
               printf denied
             check:
               ($stdout): denied
-    - name: gateway-refuses-unlabelled-namespace
+    - name: product-gateway-refuses-other-namespaces
       try:
         - script:
             timeout: 3m
@@ -696,10 +700,10 @@ spec:
                 name: gateway-attach
               spec:
                 parentRefs:
-                  - name: platform
+                  - name: $NAMESPACE
                     namespace: traefik
-                    sectionName: https
-                hostnames: [$1.localhost]
+                    sectionName: api
+                hostnames: [$NAMESPACE.localhost]
                 rules:
                   - backendRefs:
                       - name: tenant-metrics-proxy

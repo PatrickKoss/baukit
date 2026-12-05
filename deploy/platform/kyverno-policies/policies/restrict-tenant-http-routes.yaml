@@ -5,10 +5,12 @@ metadata:
   labels:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
-    policies.kyverno.io/title: Keep tenant HTTPRoutes on the platform Gateway and in their namespace
+    policies.kyverno.io/title: Keep tenant HTTPRoutes on their product Gateway and in their namespace
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
-      A tenant HTTPRoute attaches only to a named listener of the Gateway traefik/platform. It lists
+      A tenant HTTPRoute attaches only to a named listener of its product Gateway, the Gateway in
+      namespace traefik named after the tenant namespace (components/product-gateway). Each product
+      Gateway has its own Traefik root router, so its own entrypoint rate and connection budget. It lists
       its hostnames without wildcards, and none may belong to an HTTPRoute, IngressRoute,
       IngressRouteTCP or Ingress in another namespace, compared without case, surrounding whitespace
       or a trailing dot. Backends and request mirrors, also those in backend filters, are Services in
@@ -44,7 +46,7 @@ spec:
           p.?group.orValue("gateway.networking.k8s.io") == "gateway.networking.k8s.io" &&
           p.?kind.orValue("Gateway") == "Gateway" &&
           p.?namespace.orValue(variables.namespace) == "traefik" &&
-          p.name == "platform" &&
+          p.name == variables.namespace &&
           p.?sectionName.orValue("") != ""))
     - name: hosts
       expression: >-
@@ -106,8 +108,8 @@ spec:
     - expression: size(variables.foreignParents) == 0
       messageExpression: >-
         "Parents " + variables.foreignParents.map(p, p.name).join(", ") +
-        " are not a listener of the platform Gateway. Set name: platform, namespace: traefik and a" +
-        " sectionName."
+        " are not a listener of the product Gateway. Set name: " + variables.namespace +
+        ", namespace: traefik and a sectionName."
     - expression: size(variables.hosts) > 0 && !variables.hosts.exists(h, h.contains("*"))
       message: Name each host the product serves under spec.hostnames, without wildcards.
     - expression: size(variables.clashes) == 0

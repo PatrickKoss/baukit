@@ -247,7 +247,7 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `workerOpsService.annotations` | `{}` | Extra worker ops Service annotations. |
 | `workerOpsService.prometheusScrape.enabled` / `path` | `true` / `/metrics` | Worker annotation-discovery settings. |
 | `route.enabled` | `false` | Create the API `HTTPRoute`. With `canary.enabled` Flagger creates it instead. |
-| `route.parentRef.name` / `namespace` / `sectionName` | `platform` / `traefik` / `https` | Gateway listener that the API and web routes attach to. |
+| `route.parentRef.name` / `namespace` / `sectionName` | `""` / `traefik` / `api` | Product Gateway and its API listener. An empty name means the Gateway named after the release namespace, which `deploy/platform/components/product-gateway` creates. Each product Gateway has its own entry-point rate and connection budget. |
 | `route.rateLimitMiddleware` | `""` | Name of a Traefik `Middleware` in the release namespace that runs on the API and web routes, after the limits of the platform entry point. Rendering fails with `canary.enabled`: Flagger writes that route and cannot attach a Middleware. |
 | `route.hosts` | example host/path | Hostnames, each with `paths[].path` and `paths[].pathType` (`Prefix` or `Exact`). One route serves every host, so all hosts list the same paths. |
 | `autoscaling.enabled` | `false` | Enable an autoscaling/v2 HPA for the API. |
@@ -337,7 +337,7 @@ and `CLERK_PUBLISHABLE_KEY`; a product adds its own the same way.
 
 The root filesystem is read-only. The pod gets two `emptyDir` volumes, `/tmp` (`tmpVolume.sizeLimit`)
 for everything the image renders at start and `/var/cache/nginx` (`web.cacheSizeLimit`).
-`web.route` uses `route.parentRef` and `route.rateLimitMiddleware`. Serve web and API
+`web.route` uses the Gateway of `route.parentRef`, its listener `web.route.sectionName` (default `web`), and `route.rateLimitMiddleware`. Serve web and API
 on one registrable domain (ADR 0006 section 8).
 
 | Value | Default | Description |

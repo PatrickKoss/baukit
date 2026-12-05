@@ -1,4 +1,5 @@
-# The platform Gateway holds the certificate and sets the security headers, limits and retry.
+# The product Gateway traefik/<namespace> holds the certificate; Traefik's entrypoint adds the security
+# headers, limits and retry. Each overlay names its environment's Gateway.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -8,9 +9,9 @@ metadata:
     baukit.dev/product: {{ context.app_name }}
 spec:
   parentRefs:
-    - name: platform
+    - name: {{ context.app_name }}
       namespace: traefik
-      sectionName: https
+      sectionName: api
   hostnames:
     - {{ context.app_name }}.invalid
   rules:
@@ -27,9 +28,9 @@ metadata:
     baukit.dev/product: {{ context.app_name }}
 spec:
   parentRefs:
-    - name: platform
+    - name: {{ context.app_name }}
       namespace: traefik
-      sectionName: https
+      sectionName: web
   hostnames:
     - {{ context.app_name }}-web.invalid
   rules:

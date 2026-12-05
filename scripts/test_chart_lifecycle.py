@@ -126,17 +126,39 @@ class AutoscalingTest(unittest.TestCase):
 
 
 class RouteTest(unittest.TestCase):
-    def test_routes_attach_to_the_platform_listener_without_a_middleware(self) -> None:
+    def test_a_named_gateway_and_listeners_replace_the_defaults(self) -> None:
+        docs = render(
+            "route.enabled=true",
+            "web.route.enabled=true",
+            "route.parentRef.name=shop-gateway",
+            "route.parentRef.sectionName=shop-api",
+            "web.route.sectionName=shop-web",
+        )
+        routes = by_kind(docs, "HTTPRoute")
+        self.assertEqual(
+            {name: route["spec"]["parentRefs"] for name, route in routes.items()},
+            {
+                FULLNAME: [{"name": "shop-gateway", "namespace": "traefik", "sectionName": "shop-api"}],
+                f"{FULLNAME}-web": [
+                    {"name": "shop-gateway", "namespace": "traefik", "sectionName": "shop-web"}
+                ],
+            },
+        )
+
+    def test_routes_attach_to_their_listener_of_the_product_gateway_without_a_middleware(
+        self,
+    ) -> None:
         docs = render("route.enabled=true", "web.route.enabled=true")
         self.assertEqual(by_kind(docs, "Middleware"), {})
         routes = by_kind(docs, "HTTPRoute")
-        self.assertEqual(set(routes), {FULLNAME, f"{FULLNAME}-web"})
+        listeners = {FULLNAME: "api", f"{FULLNAME}-web": "web"}
+        self.assertEqual(set(routes), set(listeners))
         for name, route in routes.items():
             with self.subTest(route=name):
                 spec = route["spec"]
                 self.assertEqual(
                     spec["parentRefs"],
-                    [{"name": "platform", "namespace": "traefik", "sectionName": "https"}],
+                    [{"name": NAMESPACE, "namespace": "traefik", "sectionName": listeners[name]}],
                 )
                 [rule] = spec["rules"]
                 self.assertNotIn("filters", rule)

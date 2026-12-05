@@ -1,0 +1,45 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# One Gateway per tenant namespace, so each product host gets its own Traefik root router and its own
+# entrypoint rate and connection budget. Use it in a kustomization without `namespace:`; see README.md.
+resources:
+  - gateway.yaml
+replacements:
+  - source:
+      kind: ConfigMap
+      name: baukit-product-gateway
+      fieldPath: data.namespace
+    targets:
+      - select:
+          kind: Gateway
+          name: product
+        fieldPaths:
+          - spec.listeners.*.allowedRoutes.namespaces.selector.matchLabels.[kubernetes.io/metadata.name]
+          - metadata.name
+  - source:
+      kind: ConfigMap
+      name: baukit-product-gateway
+      fieldPath: data.apiHost
+    targets:
+      - select:
+          kind: Gateway
+        fieldPaths:
+          - spec.listeners.[name=api].hostname
+  - source:
+      kind: ConfigMap
+      name: baukit-product-gateway
+      fieldPath: data.webHost
+    targets:
+      - select:
+          kind: Gateway
+        fieldPaths:
+          - spec.listeners.[name=web].hostname
+  - source:
+      kind: ConfigMap
+      name: baukit-product-gateway
+      fieldPath: data.certificateSecret
+    targets:
+      - select:
+          kind: Gateway
+        fieldPaths:
+          - spec.listeners.*.tls.certificateRefs.0.name

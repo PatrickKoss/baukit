@@ -535,6 +535,14 @@ else
   status=1
 fi
 
+# The product Gateway a platform repository stamps per tenant namespace.
+printf '==> product gateway universe: kustomize build\n'
+if kustomize build "$platform_dir/lint/product-gateway-universe" >"$rendered_dir/overlay-product-gateway-universe.yaml"; then
+  ((rendered_overlays += 1))
+else
+  status=1
+fi
+
 # The image scan and the image-digest convention rule read the Flux install platform-up applies.
 # shellcheck source=deploy/platform/flux-lockdown.sh
 . "$platform_dir/flux-lockdown.sh"

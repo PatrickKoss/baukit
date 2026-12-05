@@ -12,7 +12,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
   analysis:
     metrics:
       - name: errors
@@ -32,7 +32,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
   analysis:
     metrics:
       - name: errors
@@ -53,7 +53,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
   analysis:
     metrics:
       - name: request-success-rate
@@ -73,7 +73,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
 ---
 apiVersion: flagger.app/v1beta1
 kind: Canary
@@ -88,7 +88,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
   analysis:
     metrics:
       - name: errors
@@ -112,7 +112,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
   analysis:
     metrics:
       - name: own
@@ -136,7 +136,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
   analysis:
     metrics:
       - name: everything
@@ -155,7 +155,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
   analysis:
     metrics:
       - name: everything
@@ -175,7 +175,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
 ---
 apiVersion: flagger.app/v1beta1
 kind: Canary
@@ -191,7 +191,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
 ---
 apiVersion: flagger.app/v1beta1
 kind: Canary
@@ -234,7 +234,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, sectionName: https}
+      - {name: shop, sectionName: api}
 ---
 apiVersion: flagger.app/v1beta1
 kind: Canary
@@ -249,7 +249,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik}
+      - {name: shop, namespace: traefik}
 ---
 apiVersion: flagger.app/v1beta1
 kind: Canary
@@ -264,7 +264,7 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {kind: Service, group: "", name: platform, namespace: traefik, sectionName: https}
+      - {kind: Service, group: "", name: shop, namespace: traefik, sectionName: api}
 ---
 apiVersion: flagger.app/v1beta1
 kind: Canary
@@ -279,5 +279,20 @@ spec:
   service:
     port: 80
     gatewayRefs:
-      - {name: platform, namespace: traefik, sectionName: https}
+      - {name: shop, namespace: traefik, sectionName: api}
       - {name: own, sectionName: https}
+---
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: platform-gateway
+  namespace: shop
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: platform, namespace: traefik, sectionName: https}
