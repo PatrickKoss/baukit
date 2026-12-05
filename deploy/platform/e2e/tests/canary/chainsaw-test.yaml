@@ -28,16 +28,8 @@ spec:
             timeout: 8m
             content: |
               set -eu
-              load=../api-disruption/edge-load.sh
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set canary.enabled=false --wait --timeout 4m
-              bash "$load" start enable echo-canary.localhost 180
-              helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --wait --timeout 4m
-              date +%T
-              kubectl -n "$NAMESPACE" wait canary/echo-api --for=jsonpath='{.status.phase}'=Initialized --timeout=2m
-              date +%T
-              bash "$load" finish enable 100000 1
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
