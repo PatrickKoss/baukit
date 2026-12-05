@@ -531,12 +531,12 @@ spec:
               status() { curl -ks -o /dev/null -w '%{http_code}' --resolve "$1:$port:127.0.0.1" "https://$1:$port${2:-/}"; }
               # Prints the pod that answered, so a namespace's whoami can be told apart from the other's.
               served_by() { curl -ks --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" | tr -d '\r' | sed -n 's/^Hostname: //p'; }
-              deadline=$(($(date +%s) + 90))
               for host in "budget-$NAMESPACE.localhost" "budget-$other.localhost" "budget-platform-$NAMESPACE.localhost" \
                 "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"; do
+                deadline=$(($(date +%s) + 90))
                 until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log") &&
                   [ -n "$port" ] && [ "$(status "$host")" = 200 ]; do
-                  [ "$(date +%s)" -lt "$deadline" ] || { echo "$host never served whoami" >&2; exit 1; }
+                  [ "$(date +%s)" -lt "$deadline" ] || { echo "$host never served whoami, last status $(status "$host")" >&2; kubectl get ingressroute -A >&2; exit 1; }
                   sleep 1
                 done
               done

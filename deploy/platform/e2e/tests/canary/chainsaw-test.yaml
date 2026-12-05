@@ -135,16 +135,15 @@ spec:
               done
               # While one client floods $host past the entrypoint rate limit, it asks $host and $other for one more.
               curl -ks --parallel --parallel-max 200 --resolve "$host:$port:127.0.0.1" -o /dev/null \
-                -w '%{http_code}\n' "https://$host:$port/?n=[1-6000]" >"$dir/burst" &
+                -w '%{http_code}\n' "https://$host:$port/?n=[1-30000]" >"$dir/burst" &
               burst=$!
-              sleep 1
               samples=
-              for _ in 1 2 3 4 5; do
+              for _ in 1 2 3 4 5 6 7 8 9 10; do
                 kill -0 "$burst" 2>/dev/null || break
                 same=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")
                 sibling=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port/")
                 samples="$samples $same/$sibling"
-                sleep 0.3
+                sleep 0.2
               done
               wait "$burst" || true
               echo "burst on $host: $(sort "$dir/burst" | uniq -c | tr -s ' \n' ' '), samples $host/$other:$samples"
