@@ -389,6 +389,9 @@ spec:
               kubectl get namespace "$NAMESPACE" -o json |
                 jq --arg name "$other" '{apiVersion, kind, metadata: {name: $name, labels: (.metadata.labels | del(.["kubernetes.io/metadata.name"]))}}' |
                 kubectl apply -f -
+              # kube-bench 5.1.5 runs after the suites and fails on a default ServiceAccount that mounts its token.
+              kubectl -n "$other" patch serviceaccount default --type merge -p '{"automountServiceAccountToken": false}' ||
+                { sleep 2; kubectl -n "$other" patch serviceaccount default --type merge -p '{"automountServiceAccountToken": false}'; }
               for object in deployment/whoami service/whoami; do
                 kubectl -n "$NAMESPACE" get "$object" -o json |
                   jq 'del(.metadata.namespace, .metadata.uid, .metadata.resourceVersion, .metadata.ownerReferences, .metadata.annotations, .status, .spec.clusterIP, .spec.clusterIPs)' |
@@ -555,7 +558,7 @@ spec:
               api_local=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/api-pf.log" | head -n 1)
               echo "=== diag: routers with tls on websecure"
               curl -sS "http://127.0.0.1:$api_local/api/rawdata" |
-                jq -c '.routers | to_entries[] | select(.value.tls != null) | {name: .key, rule: .value.rule, options: .value.tls.options, status: .value.status, err: .value.error}' || true
+                jq -c '.routers | to_entries[] | select(.value.tls != null) | {name: .key, rule: .value.rule, options: .value.tls.options, middlewares: .value.middlewares, status: .value.status, err: .value.error}' || true
               echo "=== diag: tls options"
               curl -sS "http://127.0.0.1:$api_local/api/rawdata" | jq -c '.tls.options // {} | keys' || true
               curl -sS "http://127.0.0.1:$api_local/api/rawdata" | jq -c '.tlsOptions // empty' 2>/dev/null || true
@@ -591,7 +594,7 @@ spec:
               # Holds the 100 requests one client may have open on route $1, then asks $1 and $2 for one more.
               measure() {
                 curl -ks --parallel --parallel-max 100 --resolve "$1:$port:127.0.0.1" -o /dev/null \
-                  -w '%{http_code}\n' "https://$1:$port/?wait=15s&n=[1-100]" >"$dir/held" &
+                  -w '%{http_code} %{http_version} %{time_total}\n' "https://$1:$port/?wait=15s&n=[1-100]" >"$dir/held" &
                 held=$!
                 sleep 6
                 same=$(status "$1")
@@ -599,7 +602,7 @@ spec:
                 platform=$(status platform.localhost "/budget-$NAMESPACE")
                 overlap_held=$(status "budget-$NAMESPACE.localhost" /overlap)
                 wait "$held" || true
-                echo "$1 held: $(sort "$dir/held" | uniq -c | tr -s ' \n' ' '), one more: $same, $2: $sibling, platform listener: $platform, A's host /overlap: $overlap_held"
+                echo "$1 held: $(cut -d' ' -f1,2 "$dir/held" | sort | uniq -c | tr -s ' \n' ' '), seconds $(cut -d' ' -f3 "$dir/held" | sort -n | sed -n '1p;$p' | tr '\n' ' '), one more: $same, $2: $sibling, platform listener: $platform, A's host /overlap: $overlap_held"
               }
               sleep 3
               measure "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"
