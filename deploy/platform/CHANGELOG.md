@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
 - The `rustfs-create-bucket` Job's aws-cli moves from 2.40.4 to 2.43.3, which clears 16 CVEs trivy reported on 2026-12-05 in the 2.40.4 image.
 
 ## [0.38.0] - 2026-12-04

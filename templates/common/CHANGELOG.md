@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
 {% if context.web or context.mobile %}- `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml` move the `minimatch@10` and `minimatch@11` overrides to 11.0.10 (GHSA-3924-r96c-gp9w). Change both lines in a forked workspace file and run `corepack pnpm install`.
 {% endif %}{% if context.mobile %}- `osv-scanner.toml` ignores GHSA-c6wh-w8c3-cv3g until 2027-03-05: jest 29, which jest-expo 57 needs, loads glob 7, and the only fixed glob (14.0.6) breaks jest's coverage. Copy the entry.
 {% endif %}{% if context.backend %}- Breaking: `baukit check proofs` checks Kani, Verus and property test headers, that each harness calls the function it guards, and the caps of 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models. Add `Guards:` and `Mutant:` lines to existing harnesses, and add `proofs` to the `baukit check` line in `.github/workflows/ci.yml`. The first harness also needs `unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }` under `[workspace.lints.rust]` in `backend/Cargo.toml`.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
 - Breaking for products: new `baukit check` rule `proofs`. It fails a Kani harness without a `Bounds:`, `Guards:` and `Mutant:` header, a header that no longer matches the code, a harness that does not call the function it guards, a Verus twin without an equivalence proof, and harnesses no script or workflow runs. A product may have at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models, and no setting raises that.
 - Strict backends get a `kani` gate step, one example harness (K-01 on `pull_limit`) and `.github/workflows/nightly.yml` with longer Kani and fuzz runs. The step only exists when a crate has `cfg(kani)` code, and installs the pinned Kani into `.tools/` on first use.
 - New agent skill `baukit-critical-proofs`. The threat model table in new products has a "Proved by" column.

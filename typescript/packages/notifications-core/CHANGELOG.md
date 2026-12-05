@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/localization-core@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes
