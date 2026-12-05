@@ -46,8 +46,8 @@ The keys you are most likely to set:
 | `PLATFORM_AGE_KEY_FILE` | required for `up` | installed as Secret `flux-system/sops-age` |
 | `PLATFORM_BAUKIT_SOURCE_MODE` | `github-tag` | `github-tag`, or `local-snapshot` with `PLATFORM_BAUKIT_CHECKOUT` |
 | `PLATFORM_API_PORT` | `random` | Kubernetes API port on `127.0.0.1` |
-| `PLATFORM_HTTP_PORT` | `80` | HTTP ingress port on `127.0.0.1` |
-| `PLATFORM_HTTPS_PORT` | `443` | HTTPS ingress port on `127.0.0.1` |
+| `PLATFORM_HTTP_PORT` | `80` | Traefik's HTTP port on `127.0.0.1` |
+| `PLATFORM_HTTPS_PORT` | `443` | Traefik's HTTPS port on `127.0.0.1` |
 | `PLATFORM_SUBNET` | `10.89.1.0/24` | Docker network of a new cluster |
 
 The defaults are read in `deploy/platform/platform-lifecycle.sh`. The [configuration contract](../../deploy/platform/README.md#configuration-contract) lists the rest, including the snapshot port, state directory and extra registry mirrors.
@@ -95,9 +95,9 @@ Two more targets remove state:
 
 ## What runs
 
-The cluster runs whatever your GitOps entrypoint composes from the bases in `deploy/platform/`. A typical local composition, as in `deploy/platform/overlays/local`, has the cluster baseline, cert-manager with a self-signed issuer, Traefik, CloudNativePG with one PostgreSQL cluster, the observability stack, and RustFS for Loki logs and PostgreSQL backups. It runs no Keycloak. Products verify tokens against their own compose Keycloak on the host.
+The cluster runs whatever your GitOps entrypoint composes from the bases in `deploy/platform/`. A typical local composition, as in `deploy/platform/overlays/local`, has the cluster baseline, cert-manager with a self-signed issuer, Traefik with a Gateway on `*.localhost`, CloudNativePG with one PostgreSQL cluster, the observability stack, and RustFS for Loki logs and PostgreSQL backups. It runs no Keycloak. Products verify tokens against their own compose Keycloak on the host.
 
-Ingress, the API server and the snapshot server bind to loopback or the k3d network gateway, never to every interface.
+Traefik, the API server and the snapshot server bind to loopback or the k3d network gateway, never to every interface.
 
 ## Footprint
 

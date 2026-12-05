@@ -286,7 +286,7 @@ At least one of `identity.enabled` and `ip.enabled` must stay true outside
 `local`. The identity default sits far below the IP default on purpose: one
 NAT address can carry many signed-in users.
 
-The chart also offers `ingress.rateLimitMiddleware`, which attaches a Traefik
+The chart also offers `route.rateLimitMiddleware`, which attaches a Traefik
 middleware in front of the service. It is coarse edge protection and does not
 replace the in-process limiter.
 

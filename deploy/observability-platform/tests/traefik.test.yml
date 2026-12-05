@@ -8,9 +8,9 @@ tests:
   - name: 10% 5xx on a service fires BaukitTraefikServiceHighErrorRatio
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="echo-echo-80@kubernetes",code="500",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="500",method="GET",protocol="http"}'
         values: '0+6x30'
-      - series: 'traefik_service_requests_total{service="echo-echo-80@kubernetes",code="200",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="200",method="GET",protocol="http"}'
         values: '0+54x30'
     alert_rule_test:
       - eval_time: 20m
@@ -19,21 +19,46 @@ tests:
           - exp_labels:
               severity: warning
               component: traefik
-              service: echo-echo-80@kubernetes
+              backend: echo-echo
             exp_annotations:
-              summary: Traefik service echo-echo-80@kubernetes answers over 5% of requests with 5xx
+              summary: Traefik service echo-echo answers over 5% of requests with 5xx
               description: >-
-                10% of the requests Traefik routed to echo-echo-80@kubernetes
+                10% of the requests Traefik routed to echo-echo
+                returned 5xx for 10 minutes.
+              runbook_url: RUNBOOK_BASE_URL/traefik-service-high-error-ratio
+  - name: a route edit at minute 15 renames the Traefik service and BaukitTraefikServiceHighErrorRatio keeps firing
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="500",method="GET",protocol="http"}'
+        values: '0+6x15 _x15'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="200",method="GET",protocol="http"}'
+        values: '0+54x15 _x15'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-6bf410c47a90e258b1eb-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="500",method="GET",protocol="http"}'
+        values: '_x15 0+6x15'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-6bf410c47a90e258b1eb-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="200",method="GET",protocol="http"}'
+        values: '_x15 0+54x15'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: BaukitTraefikServiceHighErrorRatio
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: traefik
+              backend: echo-echo
+            exp_annotations:
+              summary: Traefik service echo-echo answers over 5% of requests with 5xx
+              description: >-
+                10% of the requests Traefik routed to echo-echo
                 returned 5xx for 10 minutes.
               runbook_url: RUNBOOK_BASE_URL/traefik-service-high-error-ratio
   - name: 1% 5xx and an idle failing service stay quiet
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="echo-echo-80@kubernetes",code="500",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="500",method="GET",protocol="http"}'
         values: '0+1x30'
-      - series: 'traefik_service_requests_total{service="echo-echo-80@kubernetes",code="200",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-echo-echo-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-echo-echo-0@kubernetesgateway",backend="echo-echo",code="200",method="GET",protocol="http"}'
         values: '0+99x30'
-      - series: 'traefik_service_requests_total{service="idle-idle-80@kubernetes",code="502",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-idle-idle-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-idle-idle-0@kubernetesgateway",backend="idle-idle",code="502",method="GET",protocol="http"}'
         values: '0+1x30'
     alert_rule_test:
       - eval_time: 25m
@@ -72,9 +97,9 @@ tests:
   - name: every pod down turns all requests into 503 and fires BaukitTraefikServiceErrorBudgetBurnFast
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="shop-shop-api-80@kubernetes",code="200",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-shop-shop-api-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-shop-shop-api-0@kubernetesgateway",backend="shop-shop-api",code="200",method="GET",protocol="http"}'
         values: '0+60x60 3600x30'
-      - series: 'traefik_service_requests_total{service="shop-shop-api-80@kubernetes",code="503",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-shop-shop-api-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-shop-shop-api-0@kubernetesgateway",backend="shop-shop-api",code="503",method="GET",protocol="http"}'
         values: '0x60 0+60x30'
     alert_rule_test:
       - eval_time: 61m
@@ -86,11 +111,11 @@ tests:
           - exp_labels:
               severity: critical
               component: traefik
-              service: shop-shop-api-80@kubernetes
+              backend: shop-shop-api
             exp_annotations:
-              summary: Traefik service shop-shop-api-80@kubernetes burns its edge error budget fast
+              summary: Traefik service shop-shop-api burns its edge error budget fast
               description: >-
-                More than 1.44% of the requests Traefik routed to shop-shop-api-80@kubernetes returned 5xx
+                More than 1.44% of the requests Traefik routed to shop-shop-api returned 5xx
                 in both the 5m and the 1h window. This includes the 502 and 503 answers Traefik sends
                 when no pod behind the service answers.
               runbook_url: RUNBOOK_BASE_URL/traefik-service-error-budget-burn-fast
@@ -98,11 +123,11 @@ tests:
   - name: 1% edge 5xx and a failing service under the 100-request floor stay quiet
     interval: 1m
     input_series:
-      - series: 'traefik_service_requests_total{service="shop-shop-api-80@kubernetes",code="200",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-shop-shop-api-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-shop-shop-api-0@kubernetesgateway",backend="shop-shop-api",code="200",method="GET",protocol="http"}'
         values: '0+99x90'
-      - series: 'traefik_service_requests_total{service="shop-shop-api-80@kubernetes",code="502",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-shop-shop-api-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-shop-shop-api-0@kubernetesgateway",backend="shop-shop-api",code="502",method="GET",protocol="http"}'
         values: '0+1x90'
-      - series: 'traefik_service_requests_total{service="idle-idle-80@kubernetes",code="503",method="GET",protocol="http"}'
+      - series: 'traefik_service_requests_total{service="traefik-metrics",exported_service="httproute-idle-idle-gw-traefik-platform-ep-websecure-0-799bcbf0c2317c5d1c93-svc-idle-idle-0@kubernetesgateway",backend="idle-idle",code="503",method="GET",protocol="http"}'
         values: '0+1x90'
     alert_rule_test:
       - eval_time: 80m

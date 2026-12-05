@@ -71,9 +71,8 @@ call path picks one layer that retries, and every layer below it fails fast with
 `GuardedClient` has no retry loop on purpose. It returns `EgressError` with a `retry_class()`, and the
 caller decides. Inside an inbound request, that decision is almost always to return `503`.
 
-The Traefik `retry` middleware on the API route (2 attempts, 100 ms initial interval, in the
-`baukit-app` chart values `ingress.retry`) only fires when no pod accepted the connection, so it does
-not add a layer on top of the app. There is no edge circuit breaker (D8).
+The platform's Traefik retries every HTTPS route (`default-retry`, 2 attempts, 100 ms initial interval).
+It retries only when no pod accepted the connection, so it does not add a layer on top of the app. There is no edge circuit breaker (D8).
 
 ## Default policies
 

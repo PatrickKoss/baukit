@@ -3,7 +3,8 @@
 ## Meaning
 
 More than 5% of the requests Traefik sent to one service returned 5xx for 10 minutes, with at least
-one request every 10 seconds. The `service` label is Traefik's name, `<namespace>-<name>-<port>@kubernetes`.
+one request every 10 seconds. The `backend` label is `<namespace>-<service>` for
+an HTTPRoute. `exported_service` has Traefik's full name, which changes when the route's match changes.
 
 ## Impact
 
@@ -15,15 +16,15 @@ come from the application.
 ```bash
 kubectl -n <namespace> get pods,endpoints <name>
 kubectl -n <namespace> logs deploy/<name> --since=15m
-kubectl -n traefik logs deploy/traefik --since=15m | grep '<service>'
+kubectl -n traefik logs deploy/traefik --since=15m | grep '<backend>'
 ```
 
 ```promql
-sum by (code) (rate(traefik_service_requests_total{service="<service>"}[5m]))
+sum by (code) (rate(traefik_service_requests_total{backend="<backend>"}[5m]))
 ```
 
 ```logql
-{namespace="traefik"} | json | ServiceName="<service>" | DownstreamStatus >= 500
+{namespace="traefik"} | json | ServiceName=~".*-svc-<backend>-[0-9]+@kubernetesgateway" | DownstreamStatus >= 500
 ```
 
 ## Fix

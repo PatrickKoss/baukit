@@ -32,7 +32,8 @@ The target cluster must provide:
 
 Overlay the HelmRelease only when the Prometheus address or resource sizing
 differs. A tenant Canary may use only `gatewayapi:v1` and the platform Gateway
-(`restrict-tenant-canaries`).
+(`restrict-tenant-canaries`), as
+[ADR 0034](../../../docs/adr/0034-gateway-api-edge.md) describes.
 
 ## Per-app loadtester pattern
 

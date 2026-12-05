@@ -318,6 +318,26 @@ spec:
               connect "$port" $gcm || { echo 'the Gateway listener refused AES-GCM' >&2; cat "$dir/tls.out" >&2; exit 1; }
               echo 'AES-GCM accepted'
               # END listener checks
+    - name: gateway-metrics-backend
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              set -eu
+              query() {
+                kubectl -n observability exec prometheus-kube-prometheus-stack-prometheus-0 -c prometheus -- \
+                  promtool query instant http://127.0.0.1:9090 "$1"
+              }
+              deadline=$(($(date +%s) + 150))
+              until series=$(query "traefik_service_requests_total{backend=\"$NAMESPACE-whoami\"}") && [ -n "$series" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || {
+                  echo "Prometheus has no Traefik series with backend $NAMESPACE-whoami" >&2
+                  query 'count by (service, exported_service, backend) (traefik_service_requests_total)' >&2
+                  exit 1
+                }
+                sleep 5
+              done
+              printf '%s\n' "$series"
     - name: client-ip-preserved
       try:
         - script:
@@ -352,3 +372,85 @@ spec:
               distinct=$(printf '%s' "$seen" | tr ' ' '\n' | sed '/^$/d' | sort -u | wc -l)
               [ "$distinct" -eq 2 ] || { echo "backend saw$seen, want two distinct client addresses" >&2; exit 1; }
               echo "backend saw two distinct client addresses:$seen"
+    - name: route-budgets
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              set -eu
+              other=$NAMESPACE-b
+              dir=$(mktemp -d)
+              pf=
+              trap 'kill $pf 2>/dev/null; kubectl delete namespace "$other" --wait=false >/dev/null 2>&1; rm -rf "$dir"' EXIT
+              kubectl get namespace "$NAMESPACE" -o json |
+                jq --arg name "$other" '{apiVersion, kind, metadata: {name: $name, labels: (.metadata.labels | del(.["kubernetes.io/metadata.name"]))}}' |
+                kubectl apply -f -
+              for object in deployment/whoami service/whoami; do
+                kubectl -n "$NAMESPACE" get "$object" -o json |
+                  jq 'del(.metadata.namespace, .metadata.uid, .metadata.resourceVersion, .metadata.ownerReferences, .metadata.annotations, .status, .spec.clusterIP, .spec.clusterIPs)' |
+                  kubectl -n "$other" apply -f -
+              done
+              kubectl -n "$other" rollout status deployment/whoami --timeout=90s
+              for ns in "$NAMESPACE" "$other"; do
+                kubectl -n "$ns" apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: budget
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [budget-$ns.localhost]
+                rules:
+                  - backendRefs:
+                      - name: whoami
+                        port: 80
+              ---
+              apiVersion: traefik.io/v1alpha1
+              kind: IngressRoute
+              metadata:
+                name: budget
+              spec:
+                entryPoints: [websecure]
+                routes:
+                  - kind: Rule
+                    match: Host(\`budget-old-$ns.localhost\`)
+                    services:
+                      - name: whoami
+                        port: 80
+                tls: {}
+              YAML
+              done
+              kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
+              pf=$!
+              port=
+              status() { curl -ks -o /dev/null -w '%{http_code}' --resolve "$1:$port:127.0.0.1" "https://$1:$port/"; }
+              deadline=$(($(date +%s) + 90))
+              for host in "budget-$NAMESPACE.localhost" "budget-$other.localhost" \
+                "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"; do
+                until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log") &&
+                  [ -n "$port" ] && [ "$(status "$host")" = 200 ]; do
+                  [ "$(date +%s)" -lt "$deadline" ] || { echo "$host never served whoami" >&2; exit 1; }
+                  sleep 1
+                done
+              done
+              # Holds the 100 requests one client may have open on route $1, then asks $1 and $2 for one more.
+              measure() {
+                curl -ks --parallel --parallel-max 100 --resolve "$1:$port:127.0.0.1" -o /dev/null \
+                  -w '%{http_code}\n' "https://$1:$port/?wait=15s&n=[1-100]" >"$dir/held" &
+                held=$!
+                sleep 6
+                same=$(status "$1")
+                sibling=$(status "$2")
+                wait "$held" || true
+                echo "$1 held: $(sort "$dir/held" | uniq -c | tr -s ' \n' ' '), one more: $same, $2: $sibling"
+              }
+              sleep 3
+              measure "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"
+              old="$same $sibling"
+              sleep 3
+              measure "budget-$NAMESPACE.localhost" "budget-$other.localhost"
+              [ "$old" = '429 200' ] || { echo "IngressRoutes answered $old, want 429 200" >&2; exit 1; }
+              [ "$same $sibling" = '429 200' ] || { echo "HTTPRoutes answered $same $sibling, want 429 200" >&2; exit 1; }
