@@ -2,6 +2,7 @@
 
 import { act, cleanup, renderHook, type RenderHookResult } from '@testing-library/react';
 import { ApiError } from '@baukit/api-runtime';
+import { isRecord, isString, parseJson } from '@baukit/type-guards';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { apiFetch } from './api';
@@ -15,6 +16,14 @@ const BOB = '5b0c1c1e-0000-4000-8000-00000000000b';
 interface Decision {
   readonly decision: string;
   readonly policyVersion: string;
+}
+
+function isDecision(value: unknown): value is Decision {
+  return isRecord(value) && isString(value['decision']) && isString(value['policyVersion']);
+}
+
+function sentDecision(init: RequestInit | undefined): Decision | undefined {
+  return parseJson(typeof init?.body === 'string' ? init.body : null, isDecision);
 }
 
 const mockFetch = vi.mocked(apiFetch);
@@ -31,7 +40,9 @@ function resetServer(): void {
 function respond(init?: RequestInit): Promise<Response> {
   if (mockServer.offline) return Promise.reject(new Error('offline'));
   if (init?.method === 'PUT') {
-    const { decision, policyVersion } = JSON.parse(init.body as string) as Decision;
+    const sent = sentDecision(init);
+    if (sent === undefined) throw new Error('PUT without a consent decision');
+    const { decision, policyVersion } = sent;
     if (policyVersion !== mockServer.policyVersion) {
       const error = {
         code: 'consent_policy_version_stale',
@@ -56,9 +67,10 @@ function serverRecord(decision: string, source = 'user'): void {
 }
 
 function sentDecisions(): readonly Decision[] {
-  return mockFetch.mock.calls.flatMap(([, init]) =>
-    init?.method === 'PUT' ? [JSON.parse(init.body as string) as Decision] : [],
-  );
+  return mockFetch.mock.calls.flatMap(([, init]) => {
+    const sent = init?.method === 'PUT' ? sentDecision(init) : undefined;
+    return sent === undefined ? [] : [sent];
+  });
 }
 
 /** The fake API answers in microtasks, so one timer turn is enough. */
