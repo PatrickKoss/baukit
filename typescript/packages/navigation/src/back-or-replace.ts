@@ -16,7 +16,15 @@ export function backOrReplace<Route extends string>(
   navigation.replace(fallback);
 }
 
-export function browserNavigation(browser: Window = window): BackOrReplaceNavigation<string> {
+/** The parts of `window` that `browserNavigation` uses. */
+export interface BrowserHistoryWindow {
+  readonly history: Pick<History, 'back' | 'length'>;
+  readonly location: Pick<Location, 'replace'>;
+}
+
+export function browserNavigation(
+  browser: BrowserHistoryWindow = window,
+): BackOrReplaceNavigation<string> {
   return {
     canGoBack: () => browser.history.length > 1,
     back: () => {

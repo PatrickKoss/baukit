@@ -1,26 +1,23 @@
-import { createElement, isValidElement, type PropsWithChildren, type ReactNode } from 'react';
+// @vitest-environment jsdom
+import { render } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { createClerkExpoClient } from './clerk-expo.js';
 import type { SecureStoragePort } from './index.js';
 
 const sdk = vi.hoisted(() => ({
+  provider: vi.fn<(props: ProviderProps) => void>(),
   loaded: true,
   user: { id: 'user_123' },
   getToken: vi.fn<() => Promise<string | null>>(),
   signOut: vi.fn<() => Promise<void>>(),
   hosted: vi.fn<() => Promise<{ createdSessionId: string | null }>>(),
 }));
-vi.mock('react', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('react')>();
-  return {
-    ...actual,
-    useEffect: (effect: () => void) => {
-      effect();
-    },
-  };
-});
 vi.mock('@clerk/expo', () => ({
-  ClerkProvider: ({ children }: PropsWithChildren) => children,
+  ClerkProvider: (props: ProviderProps) => {
+    sdk.provider(props);
+    return props.children;
+  },
   useAuth: () => ({ isLoaded: sdk.loaded }),
   useClerk: () => ({ user: sdk.user, session: { getToken: sdk.getToken }, signOut: sdk.signOut }),
 }));
@@ -36,9 +33,6 @@ interface ProviderProps {
     clearToken(key: string): Promise<void>;
   };
   children: ReactNode;
-}
-function functionComponent(value: unknown): value is (props: PropsWithChildren) => ReactNode {
-  return typeof value === 'function';
 }
 
 it('binds hosted Clerk auth only after loading and delegates the SDK cache to secure storage', async () => {
@@ -56,22 +50,20 @@ it('binds hosted Clerk auth only after loading and delegates the SDK cache to se
   };
   const { client, Provider } = createClerkExpoClient('pk_test', storage);
   const bind = vi.spyOn(client, 'bind');
-  const tree = Provider({ children: createElement('div', {}, 'content') });
-  if (!isValidElement<ProviderProps>(tree)) throw new Error('Expected Clerk provider');
-  expect(tree.props.publishableKey).toBe('pk_test');
-  const cache = tree.props.tokenCache;
+  sdk.loaded = false;
+  const view = render(createElement(Provider, {}, 'content'));
+  expect(view.container.textContent).toBe('content');
+  const props = sdk.provider.mock.calls[0]?.[0];
+  if (props === undefined) throw new Error('Expected Clerk provider');
+  expect(props.publishableKey).toBe('pk_test');
+  const cache = props.tokenCache;
   await cache.saveToken('session', 'secret');
   expect(await cache.getToken('session')).toBe('secret');
   await cache.clearToken('session');
   expect(await cache.getToken('session')).toBeNull();
-  const bridge = tree.props.children;
-  if (!isValidElement<PropsWithChildren>(bridge) || !functionComponent(bridge.type))
-    throw new Error('Expected auth bridge');
-  sdk.loaded = false;
-  await bridge.type(bridge.props);
   expect(bind).not.toHaveBeenCalled();
   sdk.loaded = true;
-  await bridge.type(bridge.props);
+  view.rerender(createElement(Provider, {}, 'content'));
   const port = bind.mock.calls[0]?.[0];
   if (port === undefined) throw new Error('SDK port was not bound');
   expect(port.subject()).toBe('user_123');

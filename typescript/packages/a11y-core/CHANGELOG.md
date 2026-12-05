@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The refs of `useOverlayA11y` accept any host component that `react-native` can focus, so a test needs no cast.
 - `useRouteHeadingFocus(headingRef, ready)` moves focus to a heading when an Expo Router route gains focus. Pass its result to `useFocusEffect`.
 
 ## 0.38.0

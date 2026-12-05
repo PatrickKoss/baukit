@@ -34,15 +34,21 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 
 | Rule | Flags |
 |---|---|
+| `baukit/no-cast-env` | `(process.env as Env).EXPO_PUBLIC_X`, in mobile apps only |
+| `baukit/no-catch-only-expect` | a test whose `expect` only runs when the code throws |
 | `baukit/no-deferred-set-state` | a state update that an effect puts in a microtask |
 | `baukit/no-discarded-error` | a `catch` that sets state or does nothing, without the error |
+| `baukit/no-empty-expect` | `expect(x)` without a matcher |
 | `baukit/no-error-message-text` | `error.message` as a text for users, in apps only |
 | `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
 | `baukit/no-local-type-guard` | a local copy of `isRecord` |
 | `baukit/no-number-fallback` | `Number(x) \|\| y`, which replaces a 0 |
+| `baukit/no-partial-fake` | `as unknown as T` in tests |
+| `baukit/no-react-mock` | a test that mocks `react` |
 | `baukit/no-setter-bag` | a type with 3 or more `Dispatch` fields |
 | `baukit/no-sticky-rejection` | `this.loading ??= load()` that keeps a failed load |
 | `baukit/no-test-branch` | `NODE_ENV === 'test'` |
+| `baukit/no-unchecked-fixture` | `JSON.parse(...) as T` in tests |
 | `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
 | `baukit/no-utc-day` | `created_at.slice(0, 10)` |
 | `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |

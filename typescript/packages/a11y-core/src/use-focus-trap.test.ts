@@ -29,8 +29,8 @@ function containerRef(element: HTMLElement | null): HostRef {
   return { current: element };
 }
 
-function ids(elements: readonly FocusTarget[]): string[] {
-  return (elements as unknown as HTMLElement[]).map((element) => element.id);
+function ids(elements: readonly FocusTarget[]): (string | undefined)[] {
+  return elements.map((element) => (element instanceof HTMLElement ? element.id : undefined));
 }
 
 function keyEvent(key: string, extras: { shiftKey?: boolean; target?: unknown } = {}) {
@@ -150,7 +150,7 @@ describe('focusOverlayEntry', () => {
     const host = mount(
       '<button id="child">child</button><button id="requested">requested</button>',
     );
-    const requested = host.querySelector('#requested') as unknown as FocusTarget;
+    const requested = host.querySelector<HTMLElement>('#requested');
 
     focusOverlayEntry(asContainer(host), requested);
 

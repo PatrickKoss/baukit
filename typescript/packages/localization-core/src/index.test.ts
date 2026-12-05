@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { isRecord, isString, parseJson } from '@baukit/type-guards';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -25,8 +26,10 @@ const fixtureUrl = new URL(
   '../../../../fixtures/product-experience/locale-resolution.json',
   import.meta.url,
 );
-const readUtf8File = readFileSync as unknown as (path: URL, encoding: 'utf8') => string;
-const localeCases = JSON.parse(readUtf8File(fixtureUrl, 'utf8')) as readonly LocaleResolutionCase[];
+const isLocaleCases = (value: unknown): value is LocaleResolutionCase[] =>
+  Array.isArray(value) && value.every((entry) => isRecord(entry) && isString(entry['expected']));
+const localeCases = parseJson(readFileSync(fixtureUrl, 'utf8'), isLocaleCases);
+if (localeCases === undefined) throw new Error('localeCases has an unexpected shape');
 
 describe('locale preference normalization', () => {
   const options = { supported: ['en', 'de', 'de-AT'] as const, fallback: 'en' as const };

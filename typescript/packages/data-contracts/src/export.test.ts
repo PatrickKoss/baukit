@@ -125,7 +125,7 @@ describe('encodeCsv', () => {
   it.each([undefined, true, {}, { numeric: 5 }])(
     'rejects the unsupported runtime cell %s',
     (value) => {
-      expect(rejection([[value as unknown as CsvCell]])).toMatchObject({
+      expect(rejection([Object.assign<CsvCell[], unknown[]>([], [value])])).toMatchObject({
         code: 'unsupported_cell',
       });
     },

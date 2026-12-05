@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -11,8 +12,10 @@ const fixtureUrl = new URL(
   '../../../../fixtures/notifications/plan-vectors-v1.json',
   import.meta.url,
 );
-const readUtf8File = readFileSync as unknown as (path: URL, encoding: 'utf8') => string;
-const fixture = JSON.parse(readUtf8File(fixtureUrl, 'utf8')) as NotificationPlanVectorFixture;
+const isNotificationPlanVectorFixture = (value: unknown): value is NotificationPlanVectorFixture =>
+  isRecord(value) && Array.isArray(value['cases']);
+const fixture = parseJson(readFileSync(fixtureUrl, 'utf8'), isNotificationPlanVectorFixture);
+if (fixture === undefined) throw new Error('fixture has an unexpected shape');
 
 describe('notification plan vectors', () => {
   it('reads version 1 of the shared vectors', () => {

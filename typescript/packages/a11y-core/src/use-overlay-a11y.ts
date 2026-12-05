@@ -1,11 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import {
-  AccessibilityInfo,
-  InteractionManager,
-  Platform,
-  type View,
-  type ViewProps,
-} from 'react-native';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { AccessibilityInfo, InteractionManager, Platform, type ViewProps } from 'react-native';
 
 import type { HostRef } from './dom-boundary.js';
 import { nativeNodeHandle } from './native-focus.js';
@@ -20,16 +14,16 @@ export type DeferFocus = (task: () => void) => { cancel: () => void };
 
 export interface OverlayA11yOptions extends Pick<FocusTrapOptions, 'restoreFocus' | 'returnFocus'> {
   active: boolean;
-  containerRef: RefObject<View | null>;
+  containerRef: HostRef;
   /** Overrides how the native focus request waits for layout. */
   deferFocus?: DeferFocus | undefined;
   /** Container whose outside siblings go inert. Defaults to `containerRef`. */
-  inertContainerRef?: RefObject<View | null> | undefined;
+  inertContainerRef?: HostRef | undefined;
   initialFocusRef?: HostRef | undefined;
   onEscape?: (() => void) | undefined;
   /** Native tag of the opener, when the caller already resolved it. */
   triggerHandle?: number | null | undefined;
-  triggerRef?: RefObject<View | null> | undefined;
+  triggerRef?: HostRef | undefined;
 }
 
 export type OverlayBackgroundProps = Pick<

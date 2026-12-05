@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { isRecord, isSafeInteger, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -23,11 +24,16 @@ interface VectorTrace {
   steps: VectorStep[];
 }
 
-const fixtureUrl = new URL('../../../../fixtures/sync/hlc-generated-v1.json', import.meta.url);
-const fixture = JSON.parse(readFileSync(fixtureUrl, 'utf8')) as {
+interface GeneratedVectors {
   maxDriftMs: number;
   traces: VectorTrace[];
-};
+}
+
+const fixtureUrl = new URL('../../../../fixtures/sync/hlc-generated-v1.json', import.meta.url);
+const isGeneratedVectors = (value: unknown): value is GeneratedVectors =>
+  isRecord(value) && Array.isArray(value['traces']) && isSafeInteger(value['maxDriftMs']);
+const fixture = parseJson(readFileSync(fixtureUrl, 'utf8'), isGeneratedVectors);
+if (fixture === undefined) throw new Error('fixture has an unexpected shape');
 
 function run(state: HlcStep, step: VectorStep, maxDriftMs: number): VectorStep['expect'] {
   try {

@@ -34,7 +34,7 @@ describe('backOrReplace', () => {
     { length: 2, back: 1, replaced: 0 },
   ])('reads a browser history of length $length', ({ length, back, replaced }) => {
     const browser = { history: { length, back: vi.fn() }, location: { replace: vi.fn() } };
-    backOrReplace(browserNavigation(browser as unknown as Window), '/');
+    backOrReplace(browserNavigation(browser), '/');
 
     expect(browser.history.back).toHaveBeenCalledTimes(back);
     expect(browser.location.replace).toHaveBeenCalledTimes(replaced);

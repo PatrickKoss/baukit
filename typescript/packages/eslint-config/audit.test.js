@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { audit } from './audit.js';
+import { boxShadowRules, reactAppRules, reactNativeRules } from './react-rules.js';
+import { testRules } from './rules-for-tests.js';
 
 const here = import.meta.dirname;
 const roots = [];
@@ -54,6 +56,44 @@ const uncovered = 'no lint config covers the file, or it is ignored';
 
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true });
+});
+
+describe('rules for tests and apps', () => {
+  it('reports every React rule that an app turns off', async () => {
+    const names = [reactAppRules, reactNativeRules, boxShadowRules].flatMap(({ rules }) =>
+      Object.keys(rules),
+    );
+    const rules = Object.fromEntries(names.map((name) => [name, 'off']));
+    const found = await problemsOf({
+      'eslint.config.js': config('mobileApp', `{ rules: ${JSON.stringify(rules)} }`),
+      'package.json': JSON.stringify({
+        type: 'module',
+        scripts: { lint: LINT },
+        dependencies: { 'react-native': '0.86.0' },
+      }),
+    });
+    for (const name of names) {
+      assert.ok(
+        found.includes(`src/a.ts: lint rule ${name} is off or weaker than the shared config`),
+        name,
+      );
+    }
+  });
+
+  it('reports every test rule that a package turns off', async () => {
+    const names = testRules.flatMap(({ rules }) => Object.keys(rules));
+    const rules = Object.fromEntries(names.map((name) => [name, 'off']));
+    const found = await problemsOf({
+      'eslint.config.js': config('library', `{ rules: ${JSON.stringify(rules)} }`),
+      'src/a.spec.ts': 'export const spec = 1;\n',
+    });
+    assert.deepEqual(
+      found.sort(),
+      names
+        .map((name) => `src/a.spec.ts: lint rule ${name} is off or weaker than the shared config`)
+        .sort(),
+    );
+  });
 });
 
 describe('lint config', () => {

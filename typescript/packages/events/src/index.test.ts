@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -36,8 +37,13 @@ interface FixtureDocument {
 }
 
 const fixtureUrl = new URL('../../../../fixtures/events/event-envelope-v1.json', import.meta.url);
-const readUtf8File = readFileSync as unknown as (path: URL, encoding: 'utf8') => string;
-const fixtures = JSON.parse(readUtf8File(fixtureUrl, 'utf8')) as FixtureDocument;
+const isFixtureDocument = (value: unknown): value is FixtureDocument =>
+  isRecord(value) &&
+  Array.isArray(value['cases']) &&
+  isRecord(value['constants']) &&
+  isRecord(value['representation']);
+const fixtures = parseJson(readFileSync(fixtureUrl, 'utf8'), isFixtureDocument);
+if (fixtures === undefined) throw new Error('fixtures has an unexpected shape');
 
 describe('event envelope fixtures', () => {
   it('pins the contract representation and constants', () => {
@@ -121,7 +127,10 @@ interface GeneratedDocument {
 }
 
 const generatedUrl = new URL('../../../../fixtures/events/generated-v1.json', import.meta.url);
-const generated = JSON.parse(readUtf8File(generatedUrl, 'utf8')) as GeneratedDocument;
+const isGeneratedDocument = (value: unknown): value is GeneratedDocument =>
+  isRecord(value) && Array.isArray(value['cases']);
+const generated = parseJson(readFileSync(generatedUrl, 'utf8'), isGeneratedDocument);
+if (generated === undefined) throw new Error('generated has an unexpected shape');
 
 describe('Rust-generated envelope corpus', () => {
   it.each(generated.cases)('$name', ({ envelope, expected }) => {

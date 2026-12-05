@@ -1,29 +1,32 @@
-import type { NotificationResponse } from 'expo-notifications';
 import { describe, expect, it, vi } from 'vitest';
 
-import { openNotificationTaps, type ExpoNotificationTapsApi } from './index.js';
+import {
+  openNotificationTaps,
+  type ExpoNotificationTap,
+  type ExpoNotificationTapsApi,
+} from './index.js';
 
 const DEFAULT_ACTION = 'expo.modules.notifications.actions.DEFAULT';
 
 function tap(
   data: Record<string, unknown> | null,
   overrides: { date?: number; action?: string } = {},
-) {
+): ExpoNotificationTap {
   return {
     actionIdentifier: overrides.action ?? DEFAULT_ACTION,
     notification: {
       date: overrides.date ?? 1,
-      request: { identifier: 'reminder', content: { data }, trigger: null },
+      request: { identifier: 'reminder', content: { data } },
     },
-  } as unknown as NotificationResponse;
+  };
 }
 
 function parseRoute(value: unknown): '/plan' | null {
   return value === '/plan' ? value : null;
 }
 
-function setup(startedBy: NotificationResponse | null = null) {
-  const listeners = new Set<(response: NotificationResponse) => void>();
+function setup(startedBy: ExpoNotificationTap | null = null) {
+  const listeners = new Set<(response: ExpoNotificationTap) => void>();
   const open = vi.fn<(route: '/plan') => void>();
   const clearLastNotificationResponse = vi.fn();
   const api: ExpoNotificationTapsApi = {
@@ -36,7 +39,7 @@ function setup(startedBy: NotificationResponse | null = null) {
     },
   };
   const stop = openNotificationTaps(api, { parseRoute, open });
-  const emit = (response: NotificationResponse): void => {
+  const emit = (response: ExpoNotificationTap): void => {
     listeners.forEach((listener) => {
       listener(response);
     });
