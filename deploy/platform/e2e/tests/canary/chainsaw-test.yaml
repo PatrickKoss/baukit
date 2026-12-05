@@ -28,8 +28,36 @@ spec:
             timeout: 8m
             content: |
               set -eu
+              certificate=$(kubectl -n traefik get gateway platform -o jsonpath='{.spec.listeners[0].tls.certificateRefs[0].name}')
+              kubectl apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: Gateway
+              metadata:
+                name: $NAMESPACE
+                namespace: traefik
+              spec:
+                gatewayClassName: traefik
+                listeners:
+                  - name: api
+                    protocol: HTTPS
+                    port: 8443
+                    hostname: echo-canary.localhost
+                    tls:
+                      certificateRefs:
+                        - name: $certificate
+                    allowedRoutes:
+                      namespaces:
+                        from: Selector
+                        selector:
+                          matchLabels:
+                            kubernetes.io/metadata.name: $NAMESPACE
+              YAML
+              kubectl -n traefik wait --for=condition=Programmed "gateway/$NAMESPACE" --timeout=60s
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --wait --timeout 4m
+                --values values.yaml --set route.parentRef.name="$NAMESPACE" --wait --timeout 4m
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -62,9 +90,9 @@ spec:
                 name: echo-api
               spec:
                 parentRefs:
-                  - name: platform
+                  - name: ($namespace)
                     namespace: traefik
-                    sectionName: https
+                    sectionName: api
                 hostnames: [echo-canary.localhost]
                 rules:
                   - matches:
@@ -105,6 +133,46 @@ spec:
                 expect 404 "$path"
               done
               echo 'the generated route serves the three MCP paths exactly'
+              kubectl -n "$NAMESPACE" apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: platform
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [canary-platform-$NAMESPACE.localhost]
+                rules:
+                  - backendRefs:
+                      - name: echo-api-primary
+                        port: 80
+              YAML
+              other=canary-platform-$NAMESPACE.localhost
+              deadline=$(($(date +%s) + 60))
+              until [ "$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port/")" = 200 ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "Traefik never served $other" >&2; exit 1; }
+                sleep 1
+              done
+              # While one client floods $host past the entrypoint rate limit, it asks $host and $other for one more.
+              curl -ks --parallel --parallel-max 200 --resolve "$host:$port:127.0.0.1" -o /dev/null \
+                -w '%{http_code}\n' "https://$host:$port/?n=[1-6000]" >"$dir/burst" &
+              burst=$!
+              sleep 1
+              samples=
+              for _ in 1 2 3 4 5; do
+                kill -0 "$burst" 2>/dev/null || break
+                same=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")
+                sibling=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port/")
+                samples="$samples $same/$sibling"
+                sleep 0.3
+              done
+              wait "$burst" || true
+              echo "burst on $host: $(sort "$dir/burst" | uniq -c | tr -s ' \n' ' '), samples $host/$other:$samples"
+              case "$samples" in *' 429/'*) ;; *) echo "$host never answered 429 during the burst" >&2; exit 1 ;; esac
+              case "$samples" in *'/429'*|*'/0'*|'') echo "$other was limited or unsampled while $host was over its budget" >&2; exit 1 ;; esac
+              kubectl -n "$NAMESPACE" delete httproute platform
     - name: rollout-label
       try:
         - script:
@@ -131,7 +199,7 @@ spec:
               set -eu
               bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 200
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set podAnnotations.revision=healthy --wait --timeout 4m
+                --values values.yaml --set route.parentRef.name="$NAMESPACE" --set podAnnotations.revision=healthy --wait --timeout 4m
         - assert:
             resource:
               apiVersion: flagger.app/v1beta1
@@ -151,6 +219,17 @@ spec:
                   metadata:
                     annotations:
                       revision: healthy
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: echo-api
+              spec:
+                parentRefs:
+                  - name: ($namespace)
+                    namespace: traefik
+                    sectionName: api
         - script:
             timeout: 6m
             content: bash ../api-disruption/edge-load.sh finish promote 0 100
@@ -166,7 +245,7 @@ spec:
             content: |
               set -eu
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
-                --values values.yaml --set podAnnotations.revision=healthy \
+                --values values.yaml --set route.parentRef.name="$NAMESPACE" --set podAnnotations.revision=healthy \
                 --set api.image.repository=localhost/baukit-e2e/echo-faulty --wait --timeout 4m
         - assert:
             resource:

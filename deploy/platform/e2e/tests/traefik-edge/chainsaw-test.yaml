@@ -375,13 +375,13 @@ spec:
     - name: route-budgets
       try:
         - script:
-            timeout: 4m
+            timeout: 5m
             content: |
               set -eu
               other=$NAMESPACE-b
               dir=$(mktemp -d)
               pf=
-              trap 'kill $pf 2>/dev/null; kubectl delete namespace "$other" --wait=false >/dev/null 2>&1; rm -rf "$dir"' EXIT
+              trap 'kill $pf 2>/dev/null; kubectl -n traefik delete gateway "$NAMESPACE" "$other" --wait=false >/dev/null 2>&1; kubectl delete namespace "$other" --wait=false >/dev/null 2>&1; rm -rf "$dir"' EXIT
               kubectl get namespace "$NAMESPACE" -o json |
                 jq --arg name "$other" '{apiVersion, kind, metadata: {name: $name, labels: (.metadata.labels | del(.["kubernetes.io/metadata.name"]))}}' |
                 kubectl apply -f -
@@ -391,7 +391,32 @@ spec:
                   kubectl -n "$other" apply -f -
               done
               kubectl -n "$other" rollout status deployment/whoami --timeout=90s
+              certificate=$(kubectl -n traefik get gateway platform -o jsonpath='{.spec.listeners[0].tls.certificateRefs[0].name}')
+              # One Gateway per product, each listener only for its own host and namespace, all on the platform certificate.
               for ns in "$NAMESPACE" "$other"; do
+                kubectl apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: Gateway
+              metadata:
+                name: $ns
+                namespace: traefik
+              spec:
+                gatewayClassName: traefik
+                listeners:
+                  - name: api
+                    protocol: HTTPS
+                    port: 8443
+                    hostname: budget-$ns.localhost
+                    tls:
+                      certificateRefs:
+                        - name: $certificate
+                    allowedRoutes:
+                      namespaces:
+                        from: Selector
+                        selector:
+                          matchLabels:
+                            kubernetes.io/metadata.name: $ns
+              YAML
                 kubectl -n "$ns" apply -f - <<YAML
               apiVersion: gateway.networking.k8s.io/v1
               kind: HTTPRoute
@@ -399,9 +424,9 @@ spec:
                 name: budget
               spec:
                 parentRefs:
-                  - name: platform
+                  - name: $ns
                     namespace: traefik
-                    sectionName: https
+                    sectionName: api
                 hostnames: [budget-$ns.localhost]
                 rules:
                   - backendRefs:
@@ -423,12 +448,87 @@ spec:
                 tls: {}
               YAML
               done
+              # A route on the platform wildcard listener, one on the platform listener for a host product A's Gateway
+              # names, and one from namespace A that names product B's Gateway.
+              kubectl -n "$other" apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: platform
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [budget-platform-$NAMESPACE.localhost]
+                rules:
+                  - backendRefs:
+                      - name: whoami
+                        port: 80
+              ---
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: overlap
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [budget-$NAMESPACE.localhost]
+                rules:
+                  - matches:
+                      - path: {type: PathPrefix, value: /overlap}
+                    backendRefs:
+                      - name: whoami
+                        port: 80
+              YAML
+              kubectl -n "$NAMESPACE" apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: cross
+              spec:
+                parentRefs:
+                  - name: $other
+                    namespace: traefik
+                    sectionName: api
+                hostnames: [budget-$other.localhost]
+                rules:
+                  - matches:
+                      - path: {type: PathPrefix, value: /cross}
+                    backendRefs:
+                      - name: whoami
+                        port: 80
+              YAML
+              for gateway in "$NAMESPACE" "$other"; do
+                kubectl -n traefik wait --for=condition=Accepted "gateway/$gateway" --timeout=60s
+                kubectl -n traefik wait --for=condition=Programmed "gateway/$gateway" --timeout=60s
+              done
+              accepted() {
+                kubectl -n "$1" get httproute "$2" -o json |
+                  jq -r --arg gw "$3" '[.status.parents[]? | select(.parentRef.name == $gw) | .conditions[] | select(.type == "Accepted") | .status] | first // ""'
+              }
+              deadline=$(($(date +%s) + 60))
+              until [ -n "$(accepted "$NAMESPACE" cross "$other")" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'route cross never got a status' >&2; kubectl -n "$NAMESPACE" get httproute cross -o yaml >&2; exit 1; }
+                sleep 1
+              done
+              [ "$(accepted "$NAMESPACE" cross "$other")" = False ] ||
+                { echo "Gateway $other accepted a route from $NAMESPACE" >&2; kubectl -n "$NAMESPACE" get httproute cross -o yaml >&2; exit 1; }
+              echo "route cross from $NAMESPACE: $(kubectl -n "$NAMESPACE" get httproute cross -o json | jq -c '[.status.parents[].conditions[] | select(.type == "Accepted") | {status, reason}]')"
+              for ns in "$NAMESPACE" "$other"; do
+                [ "$(accepted "$ns" budget "$ns")" = True ] || { echo "route budget in $ns is not accepted" >&2; exit 1; }
+              done
+
               kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
               pf=$!
               port=
-              status() { curl -ks -o /dev/null -w '%{http_code}' --resolve "$1:$port:127.0.0.1" "https://$1:$port/"; }
+              status() { curl -ks -o /dev/null -w '%{http_code}' --resolve "$1:$port:127.0.0.1" "https://$1:$port${2:-/}"; }
+              # Prints the pod that answered, so a namespace's whoami can be told apart from the other's.
+              served_by() { curl -ks --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" | tr -d '\r' | sed -n 's/^Hostname: //p'; }
               deadline=$(($(date +%s) + 90))
-              for host in "budget-$NAMESPACE.localhost" "budget-$other.localhost" \
+              for host in "budget-$NAMESPACE.localhost" "budget-$other.localhost" "budget-platform-$NAMESPACE.localhost" \
                 "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"; do
                 until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log") &&
                   [ -n "$port" ] && [ "$(status "$host")" = 200 ]; do
@@ -436,6 +536,14 @@ spec:
                   sleep 1
                 done
               done
+              pod_a=$(kubectl -n "$NAMESPACE" get pod -l app=whoami -o jsonpath='{.items[0].metadata.name}')
+              pod_b=$(kubectl -n "$other" get pod -l app=whoami -o jsonpath='{.items[0].metadata.name}')
+              cross=$(served_by "budget-$other.localhost" /cross)
+              [ "$cross" = "$pod_b" ] || { echo "/cross on product B's host reached $cross, want B's $pod_b" >&2; exit 1; }
+              echo "/cross on product B's host reached B's whoami, not A's"
+              overlap="$(status "budget-$NAMESPACE.localhost" /overlap) $(served_by "budget-$NAMESPACE.localhost" /overlap)"
+              echo "overlap: /overlap on A's host, routed by the platform listener to B: $overlap (A's pod $pod_a, B's pod $pod_b)"
+
               # Holds the 100 requests one client may have open on route $1, then asks $1 and $2 for one more.
               measure() {
                 curl -ks --parallel --parallel-max 100 --resolve "$1:$port:127.0.0.1" -o /dev/null \
@@ -444,8 +552,10 @@ spec:
                 sleep 6
                 same=$(status "$1")
                 sibling=$(status "$2")
+                platform=$(status "budget-platform-$NAMESPACE.localhost")
+                overlap_held=$(status "budget-$NAMESPACE.localhost" /overlap)
                 wait "$held" || true
-                echo "$1 held: $(sort "$dir/held" | uniq -c | tr -s ' \n' ' '), one more: $same, $2: $sibling"
+                echo "$1 held: $(sort "$dir/held" | uniq -c | tr -s ' \n' ' '), one more: $same, $2: $sibling, platform listener: $platform, A's host /overlap: $overlap_held"
               }
               sleep 3
               measure "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"
@@ -453,4 +563,24 @@ spec:
               sleep 3
               measure "budget-$NAMESPACE.localhost" "budget-$other.localhost"
               [ "$old" = '429 200' ] || { echo "IngressRoutes answered $old, want 429 200" >&2; exit 1; }
-              [ "$same $sibling" = '429 200' ] || { echo "HTTPRoutes answered $same $sibling, want 429 200" >&2; exit 1; }
+              [ "$same $sibling $platform" = '429 200 200' ] ||
+                { echo "product Gateways answered $same $sibling, platform listener $platform, want 429 200 200" >&2; exit 1; }
+
+              host=budget-$NAMESPACE.localhost
+              connect() { openssl s_client -connect "127.0.0.1:$port" -servername "$1" "$2" -cipher "$3" </dev/null >"$dir/tls.out" 2>&1; }
+              if connect "$host" -tls1_2 ECDHE-ECDSA-AES128-SHA; then
+                echo "the listener of Gateway $NAMESPACE accepted a CBC cipher" >&2; exit 1
+              fi
+              grep -q 'alert handshake failure' "$dir/tls.out" || { echo 'the product listener did not refuse CBC itself' >&2; cat "$dir/tls.out" >&2; exit 1; }
+              connect "$host" -tls1_2 ECDHE-ECDSA-AES128-GCM-SHA256 || { echo 'the product listener refused AES-GCM' >&2; cat "$dir/tls.out" >&2; exit 1; }
+              echo "Gateway $NAMESPACE: CBC refused, AES-GCM accepted"
+              if connect other.example -tls1_2 ECDHE-ECDSA-AES128-GCM-SHA256; then
+                echo 'handshake for other.example succeeded next to the product Gateways' >&2; exit 1
+              fi
+              grep -q 'alert' "$dir/tls.out" || { echo 'other.example was not refused by the server' >&2; cat "$dir/tls.out" >&2; exit 1; }
+              echo 'SNI other.example refused'
+      catch:
+        - script:
+            content: |
+              kubectl -n traefik get gateway -o yaml
+              kubectl get httproute -A -o yaml
