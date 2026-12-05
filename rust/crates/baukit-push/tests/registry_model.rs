@@ -12,7 +12,7 @@ use proptest::{
     prelude::*,
     test_runner::{Config, TestCaseError, TestRunner},
 };
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgConnectOptions};
 use uuid::Uuid;
 
 type TestError = Box<dyn Error + Send + Sync>;
@@ -278,7 +278,8 @@ impl Registries {
 #[ignore = "requires Docker; mandatory in the full local gate"]
 fn postgres_registry_matches_the_memory_registry() -> Result<(), TestError> {
     let runtime = tokio::runtime::Runtime::new()?;
-    let (container, pool, owners) = runtime.block_on(fixture())?;
+    let _context = runtime.enter();
+    let (_container, pool, owners) = runtime.block_on(fixture())?;
     let registries = Registries {
         postgres: PostgresDeviceRegistry::new(pool.clone()).with_devices_per_owner(CAP),
         owners,
@@ -338,7 +339,6 @@ fn postgres_registry_matches_the_memory_registry() -> Result<(), TestError> {
             Ok(())
         })
     })?;
-    runtime.block_on(async move { drop(container) });
     Ok(())
 }
 
@@ -369,6 +369,37 @@ async fn drain(
     }
 }
 
+/// A poller whose take is not committed holds the first tickets. Another poller must
+/// return the next ones without waiting for its locks.
+async fn take_next_to_an_open_take(url: &str, owner_id: Uuid) -> Result<(), TestError> {
+    let options = url
+        .parse::<PgConnectOptions>()?
+        .options([("lock_timeout", "5s")]);
+    let pool = PgPool::connect_with(options).await?;
+    let store = PostgresPendingReceiptStore::new(pool.clone());
+    let receipts = (0..4).map(|index| pending(owner_id, index)).collect();
+    store.record(receipts, at(0)).await?;
+
+    let mut open_take = pool.begin().await?;
+    sqlx::query(
+        "UPDATE push_pending_receipts SET due_at = due_at + interval '1 hour'
+         WHERE ticket_id IN ('ticket-0000', 'ticket-0001')",
+    )
+    .execute(&mut *open_take)
+    .await?;
+    let batch = NonZeroU32::new(2).ok_or("zero batch")?;
+    let taken = store.take_due(at(1), at(30), batch).await?;
+    open_take.commit().await?;
+
+    let mut tickets: Vec<_> = taken
+        .iter()
+        .map(|receipt| receipt.ticket.as_str())
+        .collect();
+    tickets.sort_unstable();
+    assert_eq!(tickets, ["ticket-0002", "ticket-0003"]);
+    Ok(())
+}
+
 /// P-17: concurrent pollers draining one window take every ticket exactly once.
 /// Guards: baukit_push::postgres::PostgresPendingReceiptStore::take_due_receipts
 /// Mutant: crates/baukit-push/src/postgres.rs: `FOR UPDATE SKIP LOCKED` -> `FOR KEY SHARE`
@@ -376,7 +407,12 @@ async fn drain(
 #[ignore = "requires Docker; mandatory in the full local gate"]
 fn concurrent_pollers_take_every_ticket_once() -> Result<(), TestError> {
     let runtime = tokio::runtime::Runtime::new()?;
+    let _context = runtime.enter();
     let (container, pool, owners) = runtime.block_on(fixture())?;
+    runtime.block_on(take_next_to_an_open_take(
+        container.connection_url(),
+        owners[0],
+    ))?;
     let store = PostgresPendingReceiptStore::new(pool.clone());
     let mut runner = TestRunner::new(Config {
         failure_persistence: None,
@@ -420,6 +456,5 @@ fn concurrent_pollers_take_every_ticket_once() -> Result<(), TestError> {
             })
         },
     )?;
-    runtime.block_on(async move { drop(container) });
     Ok(())
 }
