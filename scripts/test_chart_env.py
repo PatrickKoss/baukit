@@ -10,7 +10,7 @@ CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
 IMAGES = CHART / "tests/images-values.yaml"
 
 
-def containers(*settings: str) -> dict[str, dict]:
+def pods(*settings: str) -> dict[str, dict]:
     command = ["helm", "template", "env-test", str(CHART), "-f", str(IMAGES)]
     for setting in ["worker.enabled=true", "seed.enabled=true", *settings]:
         command.extend(["--set", setting])
@@ -20,13 +20,94 @@ def containers(*settings: str) -> dict[str, dict]:
     found = {}
     for doc in yaml.safe_load_all(result.stdout):
         if doc and doc["kind"] in {"Deployment", "Job"}:
-            for container in doc["spec"]["template"]["spec"]["containers"]:
-                found[container["name"]] = container
+            spec = doc["spec"]["template"]["spec"]
+            for container in spec["containers"]:
+                found[container["name"]] = spec
     return found
+
+
+def containers(*settings: str) -> dict[str, dict]:
+    return {name: own(spec, name) for name, spec in pods(*settings).items()}
+
+
+def own(spec: dict, name: str) -> dict:
+    return next(c for c in spec["containers"] if c["name"] == name)
+
+
+def secret_sources(spec: dict) -> list[dict]:
+    volumes = [v for v in spec["volumes"] if v["name"] == "baukit-secrets"]
+    return [source["secret"] for v in volumes for source in v["projected"]["sources"]]
 
 
 def env(container: dict) -> dict[str, object]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
+
+
+FILES = "config.secretDelivery=files"
+SECRETS_DIR = "/etc/baukit/secrets"
+
+
+class SecretFilesTest(unittest.TestCase):
+    SETTINGS = (
+        FILES,
+        "config.existingSecretRefs[0].name=runtime",
+        "config.existingSecretRefs[1].name=extra",
+        "config.existingSecretRefs[1].optional=true",
+        "backing.postgres.mode=dedicated",
+        "platform.receiverSecretRef.name=receiver",
+        "platform.receiverSecretRef.previousKey=old",
+    )
+
+    @staticmethod
+    def mapped(secret: str, key: str, name: str) -> dict:
+        return {"name": secret, "items": [{"key": key, "path": f"MINIMAL_API__{name}"}]}
+
+    def test_every_process_mounts_its_secrets_and_gets_none_through_env(self) -> None:
+        found = pods(*self.SETTINGS)
+        self.assertEqual(set(found), {"api", "worker", "migrate", "seed"})
+        for process, spec in found.items():
+            with self.subTest(process=process):
+                container = own(spec, process)
+                self.assertNotIn("envFrom", container)
+                self.assertFalse([e for e in container["env"] if "valueFrom" in e])
+                self.assertEqual(env(container)["MINIMAL_API_SECRETS_DIR"], SECRETS_DIR)
+                self.assertIn(
+                    {"name": "baukit-secrets", "mountPath": SECRETS_DIR, "readOnly": True},
+                    container["volumeMounts"],
+                )
+                self.assertEqual(
+                    secret_sources(spec),
+                    [
+                        {"name": "runtime"},
+                        {"name": "extra", "optional": True},
+                        self.mapped("env-test-postgres-app", "uri", "DATABASE__URL"),
+                        self.mapped("receiver", "receiver-secret", "PLATFORM__RECEIVER_SECRET"),
+                        self.mapped("receiver", "old", "PLATFORM__PREVIOUS_RECEIVER_SECRET"),
+                    ],
+                )
+
+    def test_only_the_api_mounts_the_session_keyring(self) -> None:
+        found = pods(
+            FILES,
+            "browserSession.enabled=true",
+            "browserSession.allowedOrigins={https://a.example}",
+            "browserSession.redirectUris={https://a.example/}",
+            "browserSession.publicApiOrigin=https://api.example",
+            "browserSession.credentialKeysSecretRef.name=session",
+        )
+        keyring = self.mapped("session", "keys", "AUTH__BROWSER_SESSION__CREDENTIAL_KEYS")
+        self.assertEqual(secret_sources(found["api"]), [keyring])
+        self.assertEqual(secret_sources(found["worker"]), [])
+
+    def test_a_process_without_secrets_mounts_nothing(self) -> None:
+        for process, spec in pods(FILES).items():
+            with self.subTest(process=process):
+                self.assertEqual([v["name"] for v in spec["volumes"]], ["tmp"])
+                self.assertNotIn("MINIMAL_API_SECRETS_DIR", env(own(spec, process)))
+
+    def test_an_unknown_delivery_fails(self) -> None:
+        with self.assertRaises(AssertionError):
+            containers("config.secretDelivery=vault")
 
 
 class EnvContractTest(unittest.TestCase):

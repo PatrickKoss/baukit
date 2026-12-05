@@ -116,7 +116,11 @@ class BucketBootstrapTest(unittest.TestCase):
     ) -> subprocess.CompletedProcess[str]:
         manifest = (PLATFORM / "overlays/local/components/foundation/rustfs.yaml").read_text()
         body = manifest.split("            - |\n", 1)[1].split("          env:\n", 1)[0]
-        commands = textwrap.dedent(body)
+        credentials = directory / "credentials"
+        credentials.mkdir()
+        credentials.joinpath("username").write_text("storage-access")
+        credentials.joinpath("password").write_text("storage-secret")
+        commands = textwrap.dedent(body).replace("/credentials/", f"{credentials}/")
         directory.joinpath("aws").write_text("""#!/bin/sh
 set -eu
 printf '%s\\n' "$*" >> "$AWS_CALLS"
@@ -135,6 +139,7 @@ esac
                 "PATH": str(directory) + os.pathsep + os.environ["PATH"],
                 "AWS_CALLS": str(directory / "calls"),
                 "AWS_ENDPOINT_URL": "http://rustfs:9000",
+                "AWS_SHARED_CREDENTIALS_FILE": str(directory / "aws-credentials"),
                 "EXISTING_BUCKET": existing,
                 "CREATE_STATUS": str(create_status),
             },
@@ -152,6 +157,11 @@ esac
             self.assertIn("configure set default.s3.addressing_style path", calls)
             self.assertNotIn("s3api create-bucket --bucket baukit-local", calls)
             self.assertIn("s3api create-bucket --bucket posthog", calls)
+            self.assertEqual(
+                path.joinpath("aws-credentials").read_text(),
+                "[default]\naws_access_key_id = storage-access\n"
+                "aws_secret_access_key = storage-secret\n",
+            )
 
     def test_bucket_creation_failure_stops_bootstrap(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

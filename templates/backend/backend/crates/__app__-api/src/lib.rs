@@ -1,7 +1,12 @@
 {% if context.platform %}mod platform;
 pub use platform::*;
+{% if context.auth_enabled %}mod organizations;
+pub use organizations::*;
+{% endif %}
+{% endif %}{% if context.auth_enabled %}mod export;
+pub use export::EXPORT_CATEGORIES;
 
-{% endif %}{% if context.auth_enabled %}use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -127,16 +132,11 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
                 .delete(delete_item::<P>),
         )
         .route("/sync/items", get(pull_items::<P>));
-{% if context.auth_enabled %}    let fence = middleware::from_fn_with_state(state.clone(), erasure_fence::<P>);
-    let privacy_signal = middleware::from_fn_with_state(
-        state.consent.clone(),
-        record_global_privacy_control::<P::Consent>,
-    );
-    let protected = protected
+{% if context.auth_enabled %}    let protected = protected
         .route("/me", get(current_user::<P>))
-        .merge(consent_routes::<ApiState<P>, P::Consent>())
-        .route_layer(privacy_signal)
-        .route_layer(fence);
+        .route("/me/export", get(export::export_current_user::<P>))
+        .merge(consent_routes::<ApiState<P>, P::Consent>());
+    let protected = account_layers(protected, &state);
     let reconciliation = Router::new()
         .route("/me", delete(erase_current_user::<P>))
         .route("/me/erasures/{operationId}", get(erasure_status::<P>));
@@ -144,7 +144,21 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
 {% else %}    protected.with_state(state)
 {% endif %}}
 
-/// Applies the Baukit HTTP layers last, so CORS, request IDs, and the cache
+{% if context.auth_enabled %}/// Records the privacy signal and rejects erased accounts. Every route that serves an account
+/// needs these layers, including routes merged outside `routes`.
+pub fn account_layers<P: ApiPorts, S: Clone + Send + Sync + 'static>(
+    router: Router<S>,
+    state: &ApiState<P>,
+) -> Router<S> {
+    let fence = middleware::from_fn_with_state(state.clone(), erasure_fence::<P>);
+    let privacy_signal = middleware::from_fn_with_state(
+        state.consent.clone(),
+        record_global_privacy_control::<P::Consent>,
+    );
+    router.route_layer(privacy_signal).route_layer(fence)
+}
+
+{% endif %}/// Applies the Baukit HTTP layers last, so CORS, request IDs, and the cache
 /// policy also cover responses from authentication and rate-limit layers.
 pub fn finalize_api(
     router: Router,
@@ -676,6 +690,7 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% endif %}    );
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
     document.merge(ConsentOpenApi::openapi());
+{% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
     error_response_rules().apply(&mut document);
 {% if context.platform %}    document.merge(baukit_suite::platform::PlatformOpenApi::openapi());
@@ -728,7 +743,7 @@ fn error_response_rules() -> ErrorResponseRules {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(list_items, get_item, create_item, update_item, delete_item, pull_items{% if context.auth_enabled %}, current_user, erase_current_user, erasure_status{% endif %}),
+    paths(list_items, get_item, create_item, update_item, delete_item, pull_items{% if context.auth_enabled %}, current_user, export::export_current_user, erase_current_user, erasure_status{% endif %}),
     components(schemas(ItemDto, SaveItemRequest, ItemChangeDto, ItemPullPageDto, ErrorEnvelope, ErrorBody{% if context.auth_enabled %}, CurrentUserDto, ErasureDto{% endif %})),
     tags(
         (name = "items", description = "Example item operations"){% if context.auth_enabled %},

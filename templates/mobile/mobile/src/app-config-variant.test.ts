@@ -47,6 +47,16 @@ describe('app config variants', () => {
     expect(config.plugins).not.toContain('./plugins/with-variant-badge.cjs');
   });
 
+  it('protects backups and transport in every build, with cleartext only for QA', () => {
+    const plugin = './plugins/with-data-protection.cjs';
+    expect(configFor({}).plugins).toContainEqual([plugin, { cleartextTraffic: false }]);
+    expect(configFor({ APP_VARIANT: 'dev', BAUKIT_LAB_DOMAIN: labDomain }).plugins).toContainEqual([
+      plugin,
+      { cleartextTraffic: false },
+    ]);
+    expect(configFor({ BAUKIT_QA_BUILD: '1' }).plugins).toContainEqual([plugin, { cleartextTraffic: true }]);
+  });
+
   it('builds dev against the testing tenant and the lab realm', () => {
     const config = configFor({
       APP_VARIANT: 'dev',

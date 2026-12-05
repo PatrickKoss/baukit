@@ -67,10 +67,28 @@ class WebChartTest(unittest.TestCase):
         self.assertEqual(
             pod["spec"]["containers"][0]["env"],
             [
+                {"name": "BAUKIT_WEB_ENVIRONMENT", "value": "local"},
                 {"name": "BAUKIT_WEB_API_URL", "value": API_URL},
                 {"name": "BAUKIT_WEB_OIDC_ISSUER", "value": ISSUER},
             ],
         )
+
+    def test_the_image_gets_the_deployment_environment(self) -> None:
+        for environment in ["testing", "staging", "production"]:
+            with self.subTest(environment=environment):
+                pod = web_pod("--set", f"deploymentEnvironment={environment}")
+                marker = {"name": "BAUKIT_WEB_ENVIRONMENT", "value": environment}
+                self.assertIn(marker, pod["spec"]["containers"][0]["env"])
+
+    def test_runtime_values_cannot_override_the_environment(self) -> None:
+        result = render(
+            "--set-string",
+            f"web.runtime.API_URL={API_URL}",
+            "--set-string",
+            "web.runtime.ENVIRONMENT=testing",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("web.runtime.ENVIRONMENT is not a setting", result.stderr)
 
     def test_a_missing_api_url_fails_the_render(self) -> None:
         for settings in [[], ["--set-string", f"web.runtime.OIDC_ISSUER={ISSUER}"]]:

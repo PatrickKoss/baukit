@@ -16,6 +16,7 @@ use crate::{
         WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, render_dockerfile, render_web_image,
     },
     generate::NewOptions,
+    generate::gitops::remove_release_files,
     generate::manifest_source::render_manifest,
     generate::template_files::add_template_files_manifest,
     manifest::AuthProvider,
@@ -140,6 +141,8 @@ pub(crate) struct GitopsContext {
     pub(crate) ghcr_pull_secret: bool,
     pub(crate) identity_url: String,
     pub(crate) realm: String,
+    /// `[gitops] released_by = "external"`: another repository releases the product.
+    pub(crate) external_release: bool,
 }
 
 pub(crate) type RenderedFiles = BTreeMap<PathBuf, Vec<u8>>;
@@ -239,6 +242,9 @@ pub(crate) fn render_product(
         }
     }
     rendered.insert(PathBuf::from("baukit.toml"), source.into_bytes());
+    if context.gitops.external_release {
+        remove_release_files(&mut rendered)?;
+    }
     add_template_files_manifest(&mut rendered)?;
     Ok(rendered)
 }
@@ -340,6 +346,22 @@ fn add_mobile_worker_scripts(rendered: &mut RenderedFiles) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct OpenApiFragment {
+    paths: serde_json::Map<String, serde_json::Value>,
+    schemas: serde_json::Map<String, serde_json::Value>,
+}
+
+fn schema_object<'a>(
+    schema: &'a mut serde_json::Value,
+    pointer: &str,
+) -> Result<&'a mut serde_json::Map<String, serde_json::Value>> {
+    schema
+        .pointer_mut(pointer)
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| anyhow!("backend OpenAPI schema has no {pointer} object"))
+}
+
 fn add_platform_files(context: &TemplateContext, rendered: &mut RenderedFiles) -> Result<()> {
     if context.components.worker() {
         rendered.remove(Path::new(&format!(
@@ -353,14 +375,17 @@ fn add_platform_files(context: &TemplateContext, rendered: &mut RenderedFiles) -
             .get(schema_path)
             .ok_or_else(|| anyhow!("backend OpenAPI schema is missing"))?,
     )?;
-    schema
-        .get_mut("paths")
-        .and_then(serde_json::Value::as_object_mut)
-        .ok_or_else(|| anyhow!("backend OpenAPI schema has no paths object"))?
-        .insert(
-            "/platform/inbound".to_owned(),
-            serde_json::from_str(include_str!("../../resources/platform-openapi.json"))?,
-        );
+    schema_object(&mut schema, "/paths")?.insert(
+        "/platform/inbound".to_owned(),
+        serde_json::from_str(include_str!("../../resources/platform-openapi.json"))?,
+    );
+    if context.auth.enabled() {
+        let organizations: OpenApiFragment = serde_json::from_str(include_str!(
+            "../../resources/platform-organizations-openapi.json"
+        ))?;
+        schema_object(&mut schema, "/paths")?.extend(organizations.paths);
+        schema_object(&mut schema, "/components/schemas")?.extend(organizations.schemas);
+    }
     rendered.insert(
         schema_path.to_path_buf(),
         format!("{}\n", serde_json::to_string_pretty(&schema)?).into_bytes(),
@@ -654,6 +679,7 @@ mod generator_tests {
                 ghcr_pull_secret: true,
                 identity_url: "https://id.lab.example.com".to_owned(),
                 realm: "cache-test".to_owned(),
+                external_release: false,
             },
             postgres_owner_create_role: false,
             security_txt_expires: "2027-01-01T00:00:00Z".to_owned(),

@@ -9,4 +9,13 @@
 #     require-emptydir-sizelimit; plugin 0.16.0 has no sizeLimit setting for it.
 # 18: cnpg-tenant-roles lets the CNPG operator and plugin-barman-cloud create each Cluster's Role,
 #     which reads that Cluster's Secrets by resourceNames (CNPG roles.go, plugin specs/role.go).
-policy_exceptions = 18
+# 19-22: restrict-secret-list-rbac. Each operator reconciles Secrets named by user objects at
+#     runtime, so resourceNames cannot list them: cert-manager-secret-rbac (Certificate TLS, ACME
+#     and CA keys; cainjector CA sources), cnpg-operator-secret-rbac (Cluster credentials,
+#     ObjectStore keys), traefik-secret-rbac (route TLS in every namespace), tailscale-secret-rbac
+#     (per-proxy state Secrets in the tailscale namespace).
+# 23: posthog-env-secrets. posthog/posthog release-1.43.1 and clickhouse-server 22.8 read their
+#     credentials from env only (SECRET_KEY, POSTHOG_DB_PASSWORD, CLICKHOUSE_PASSWORD, ...).
+# 24: falcosidekick-env-config. falcosidekick chart 0.14.1 loads its config Secret via envFrom
+#     and has no file option; the Secret holds no credential.
+policy_exceptions = 24

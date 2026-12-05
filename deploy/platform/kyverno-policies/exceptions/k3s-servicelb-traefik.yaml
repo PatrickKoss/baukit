@@ -7,9 +7,11 @@ metadata:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
     baukit.dev/reason: >-
-      k3s ServiceLB runs one klipper-lb pod per node for the traefik LoadBalancer Service. It binds the host ports and needs NET_ADMIN and ip_forward to forward them; k3s names the DaemonSet after the Service UID, so it is matched by its svccontroller labels.
+      k3s ServiceLB runs one klipper-lb pod per node for the traefik LoadBalancer Service. It binds the host ports and needs NET_ADMIN and ip_forward to forward them; k3s names the DaemonSet after the Service UID, so it is matched by its svccontroller labels. Its memory and CPU limits come from those manifests too.
 spec:
   policyRefs:
+    - kind: ValidatingPolicy
+      name: require-memory-limit-equals-request
     - kind: ValidatingPolicy
       name: disallow-capabilities
     - kind: ValidatingPolicy

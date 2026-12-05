@@ -51,8 +51,13 @@ An overlay must:
   origin, for example `https://id.lab.example.com`. Tokens carry this issuer;
 - route the public host to `Service/keycloak` port 8080 through Traefik, and keep `/admin` behind an
   allowlist. The base ships no route;
-- optionally create `keycloak-realm-secrets` in `keycloak`. The import Job loads it as environment
-  variables, so a realm file can reference a value as `$(env:NAME)`.
+- optionally create `keycloak-realm-secrets` in `keycloak`. The import Job mounts it at
+  `/realm-secrets`, so a realm file reads a key as `$(file:UTF-8:/realm-secrets/NAME)`.
+
+No credential reaches a container through its environment (`disallow-secrets-in-env`). The
+`wait-for-database` init container writes the database and bootstrap admin credentials from the
+mounted Secrets into `keycloak.conf` on a memory volume, which Keycloak reads as
+`/opt/keycloak/conf/keycloak.conf`. The import Job reads the admin login as a Spring config tree.
 
 Products that call Keycloak in cluster (JWKS, token exchange) label both their namespace and their
 pods `baukit.dev/keycloak-client: "true"`. Everything else reaches it through Traefik.
@@ -84,7 +89,7 @@ python3 scripts/keycloak_policy.py --realm keycloak/realm.lab.json \
   --policy keycloak/realm-policy.lab.json --environment-class lab
 ```
 
-The `lab` class rejects default, known and literal passwords (use `$(env:NAME)`), loopback and
+The `lab` class rejects default, known and literal passwords (use `$(file:UTF-8:/realm-secrets/NAME)`), loopback and
 plain-HTTP redirect URIs, public clients without PKCE S256, and an MCP audience mapper that does not
 name the policy's `mcpResourceUrl`.
 

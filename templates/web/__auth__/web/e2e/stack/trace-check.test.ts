@@ -27,8 +27,8 @@ describe('traceCheckFromEnv', () => {
     expect(traceCheckFromEnv({ E2E_TRACE_DIR: '' })).toBeUndefined();
   });
 
-  it('requires the models directory once traces are asked for', () => {
-    expect(() => traceCheckFromEnv({ E2E_TRACE_DIR: '/traces' })).toThrow(/BAUKIT_MODELS_DIR/);
+  it('defaults the models directory to the product root', () => {
+    expect(traceCheckFromEnv({ E2E_TRACE_DIR: '/traces' })?.models).toBe(resolve('../models'));
   });
 
   it('defaults the binary to baukit and the compose file to the product root', () => {

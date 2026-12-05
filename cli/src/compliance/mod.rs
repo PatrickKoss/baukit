@@ -178,7 +178,7 @@ pub fn write_oscal(root: &Path, check: bool) -> Result<String> {
     Ok(format!("generated {OSCAL_PATH}"))
 }
 
-fn render_catalog(root: &Path) -> Result<Catalog> {
+pub(crate) fn render_catalog(root: &Path) -> Result<Catalog> {
     let Some(repository) = read_repository_catalog(root)? else {
         return baukit_catalog();
     };

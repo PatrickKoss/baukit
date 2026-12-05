@@ -95,3 +95,54 @@ test("text assets are scanned and source maps ignore loopback URLs", () => {
     "index.html: index.html: loopback URL",
   ]);
 });
+
+const localAdapterId = "/repo/web/src/sign-in/local.ts";
+
+test("only the local sign-in adapter may name Keycloak", () => {
+  const code = 'createSignInPort("local Keycloak")';
+  assert.deepEqual(
+    findBundleFindings({ "a.js": chunk({ [localAdapterId]: code }) }),
+    [],
+  );
+  for (const id of [
+    "/repo/web/src/sign-in/local.tsx",
+    "/repo/web/src/sign-in/production.ts",
+    "/repo/web/node_modules/vendor/src/sign-in/local.ts",
+  ]) {
+    assert.deepEqual(findBundleFindings({ "a.js": chunk({ [id]: code }) }), [
+      `a.js: ${id}: Keycloak adapter`,
+    ]);
+  }
+});
+
+test("the local sign-in adapter still fails on a realm, a loopback URL and the canary", () => {
+  const code = 'fetch("http://localhost:8081/realms/product", "canary-1")';
+  assert.deepEqual(
+    findBundleFindings(
+      { "a.js": chunk({ [localAdapterId]: code }) },
+      "canary-1",
+    ),
+    ["local realm URL", "loopback URL", "inlined Vite env object"].map(
+      (marker) => `a.js: ${localAdapterId}: ${marker}`,
+    ),
+  );
+});
+
+test("a source map may carry the local adapter and no other Keycloak source", () => {
+  const map = (source) => ({
+    "a.js.map": {
+      type: "asset",
+      source: JSON.stringify({
+        sources: [source],
+        sourcesContent: ["// local Keycloak"],
+      }),
+    },
+  });
+  assert.deepEqual(
+    findBundleFindings(map("../../src/sign-in/local.ts")),
+    [],
+  );
+  assert.deepEqual(findBundleFindings(map("../../src/other.ts")), [
+    "a.js.map: a.js.map: Keycloak adapter",
+  ]);
+});

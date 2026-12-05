@@ -23,6 +23,7 @@ mod doctor_screens;
 #[cfg(test)]
 mod doctor_tests;
 mod doctor_walk;
+pub mod evidence;
 mod gate_settings;
 mod gate_worker_caps;
 mod generate;
@@ -47,7 +48,7 @@ pub use dockerfile::{
 };
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
-pub use generate::{NewOptions, generate_gitops, generate_new};
+pub use generate::{NewOptions, generate_gitops, generate_new, generate_scaffolds};
 pub use manifest::{
     AnalyticsAdapter, AppManifest, AuthProvider, BaukitDependency, Capabilities, Dependencies,
     MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths, PlatformManifest,

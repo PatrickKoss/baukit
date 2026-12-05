@@ -51,6 +51,8 @@ the check verifies that no copied artifact is present.
 
 `vite build` writes `dist/csp-template.txt` with `@baukit/csp` from `csp/origins.ts`. It holds a `'sha256-...'` source for every inline script and an `@NAME@` slot for every runtime origin, such as `@API_URL@`. `node csp/check-build.ts dist` then fails the build if any inline script lacks its hash. Scripts never get `'unsafe-inline'`. CSS ships as files, so `style-src` is `'self'`. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
+The build pins every script with `integrity` and fails when `csp/script-inventory.json` does not list a script with its purpose. Run `pnpm run scripts:inventory` to add new scripts and refresh the hashes, fill in each empty purpose, and commit the file. Chunks that share a name are numbered in file name order (`assets/index.js`, `assets/index.js#2`), so rebuilds can swap their entries. Browsers post policy violations to `/csp-reports`, and nginx logs each one as a JSON line. Set `PAYMENT_PROVIDER` in `csp/origins.ts` when the app embeds payment fields.
+
 The image fills the slots at start from the same `BAUKIT_WEB_*` values it writes to `/runtime-config.json`. A URL fills its slot with its origin, an unset value drops out, and a directive left empty becomes `'none'`. `vite preview` fills the template the same way and sends it with COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. COEP stays unset because `require-corp` blocks third-party images and analytics that do not opt in. Only `vite` dev sends the relaxed variant with inline styles and the HMR socket.
 
 ## Image
@@ -66,6 +68,7 @@ The image is the same in every environment. nginx serves `dist/` as uid 101 on p
 | Variable | Required | JSON key |
 | --- | --- | --- |
 | `BAUKIT_WEB_API_URL` | yes | `apiUrl` |
+| `BAUKIT_WEB_ENVIRONMENT` | no, the chart sets it to `deploymentEnvironment` | `environment` |
 | `BAUKIT_WEB_POSTHOG_HOST` | no | `posthogHost` |
 | `BAUKIT_WEB_MEDIA_ORIGIN` | no | `mediaOrigin` |
 | `BAUKIT_WEB_SUITE_HUB_API_URL` | no | `suiteHubApiUrl` |
@@ -75,10 +78,10 @@ The image is the same in every environment. nginx serves `dist/` as uid 101 on p
 | `BAUKIT_WEB_OIDC_RESOURCE` | no | `oidcResource` |
 | `BAUKIT_WEB_OIDC_SCOPES` | no | `oidcScopes` |
 | `BAUKIT_WEB_OIDC_OFFLINE_ACCESS` | no | `oidcOfflineAccess` |
-{% elif context.auth_clerk %}| `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` | yes, `pk_live_...` or `pk_test_...` | `clerkPublishableKey` |
-| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, non-production only | `localOidcIssuer` |
-{% elif context.auth_workos %}| `BAUKIT_WEB_WORKOS_CLIENT_ID` | yes | `workosClientId` |
-| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, non-production only | `localOidcIssuer` |
+{% elif context.auth_clerk %}| `BAUKIT_WEB_CLERK_PUBLISHABLE_KEY` | unless `BAUKIT_WEB_LOCAL_OIDC_ISSUER` is set, `pk_live_...` or `pk_test_...` | `clerkPublishableKey` |
+| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, refused unless the environment is `local` or `testing` | `localOidcIssuer` |
+{% elif context.auth_workos %}| `BAUKIT_WEB_WORKOS_CLIENT_ID` | unless `BAUKIT_WEB_LOCAL_OIDC_ISSUER` is set | `workosClientId` |
+| `BAUKIT_WEB_LOCAL_OIDC_ISSUER` | no, refused unless the environment is `local` or `testing` | `localOidcIssuer` |
 {% endif %}
 `/healthz` answers 200, `/runtime-config.json` is `no-store`, `/assets/*` is `public, max-age=31536000, immutable`, and every other path falls back to `index.html` with `no-cache`. Every response carries the CSP and the headers above. Custom routes and headers go in `nginx/product.d/*.conf`, which nginx includes inside the server block. Product runtime values go in `nginx/product.d/*.values`, in the `runtime-values.conf` format. The chart's `web` component sets the variables from `web.runtime`.
 
@@ -119,7 +122,7 @@ When updating QA files generated before this template version, replace `field` a
 
 | Spec                 | What it proves                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `qa-axe`             | No serious or critical axe violations on any route, overlay, or route state                                                          |
+| `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, on any route, overlay, or route state                                              |
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |

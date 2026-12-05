@@ -221,7 +221,7 @@ spec:
             content: |
               set -eu
               ns=e2e-tenant
-              name=e2e-dedicated
+              name=e2e-dedicated-postgres
               as=system:serviceaccount:$ns:flux-reconciler
               image="$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.spec.imageName}')"
               endpoint="$(kubectl -n postgres get objectstore postgres-backups -o jsonpath='{.spec.configuration.endpointURL}')"
@@ -419,19 +419,19 @@ spec:
         - script:
             content: |
               kubectl -n e2e-tenant get cluster,pods,jobs -o wide
-              kubectl -n e2e-tenant describe cluster e2e-dedicated | tail -40
+              kubectl -n e2e-tenant describe cluster e2e-dedicated-postgres | tail -40
               kubectl -n e2e-tenant get events --sort-by=.lastTimestamp | tail -40
-              kubectl -n e2e-tenant get pods -l cnpg.io/cluster=e2e-dedicated -o name |
+              kubectl -n e2e-tenant get pods -l cnpg.io/cluster=e2e-dedicated-postgres -o name |
                 xargs -r -n1 kubectl -n e2e-tenant logs --all-containers --prefix --tail=40
       finally:
         - script:
             timeout: 5m
             content: |
-              kubectl -n e2e-tenant delete scheduledbackup e2e-dedicated --ignore-not-found
-              kubectl -n e2e-tenant delete backup -l cnpg.io/scheduled-backup=e2e-dedicated --ignore-not-found
-              kubectl -n e2e-tenant delete cluster e2e-dedicated --ignore-not-found --wait=true --timeout=4m
-              kubectl -n e2e-tenant delete objectstore e2e-dedicated-backups --ignore-not-found
-              kubectl -n e2e-tenant delete imagecatalog e2e-dedicated --ignore-not-found
-              kubectl -n e2e-tenant delete networkpolicy e2e-dedicated --ignore-not-found
-              kubectl -n e2e-tenant delete secret e2e-dedicated-backup --ignore-not-found
+              kubectl -n e2e-tenant delete scheduledbackup e2e-dedicated-postgres --ignore-not-found
+              kubectl -n e2e-tenant delete backup -l cnpg.io/scheduled-backup=e2e-dedicated-postgres --ignore-not-found
+              kubectl -n e2e-tenant delete cluster e2e-dedicated-postgres --ignore-not-found --wait=true --timeout=4m
+              kubectl -n e2e-tenant delete objectstore e2e-dedicated-postgres-backups --ignore-not-found
+              kubectl -n e2e-tenant delete imagecatalog e2e-dedicated-postgres --ignore-not-found
+              kubectl -n e2e-tenant delete networkpolicy e2e-dedicated-postgres --ignore-not-found
+              kubectl -n e2e-tenant delete secret e2e-dedicated-postgres-backup --ignore-not-found
               kubectl -n postgres delete networkpolicy e2e-tenant-postgres-to-rustfs --ignore-not-found

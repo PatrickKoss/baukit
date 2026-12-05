@@ -1,5 +1,6 @@
 use crate::domain::*;
 use crate::ports::*;
+use crate::services::link_trace::{CLOCK_HEADER, observe_clock, outgoing_tracestate};
 use baukit_core::webhook_signature::sign_webhook_hmac_sha256;
 use baukit_egress::{
     AddressPolicy, EgressClientError, EgressError, EgressOptions, EgressRequest, GuardedClient,
@@ -90,6 +91,9 @@ impl SuitePeerClient for ReqwestSuitePeerClient {
     ) -> Result<ExchangeResponse, SuitePeerError> {
         let mut headers = HeaderMap::new();
         headers.insert("content-type", HeaderValue::from_static("application/json"));
+        if let Some(value) = outgoing_tracestate().and_then(|state| state.parse().ok()) {
+            headers.insert("tracestate", value);
+        }
         let response = self
             .client
             .execute(
@@ -101,6 +105,9 @@ impl SuitePeerClient for ReqwestSuitePeerClient {
             )
             .await
             .map_err(|e| peer_error(&e))?;
+        if let Some(Ok(clock)) = response.headers().get(CLOCK_HEADER).map(|v| v.to_str()) {
+            observe_clock(clock);
+        }
         if response.status().as_u16() != 201 {
             return Err(SuitePeerError::InvalidResponse);
         }

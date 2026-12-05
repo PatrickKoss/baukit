@@ -3,7 +3,8 @@
 Trace validation checks that a run of the real code is a behavior of a TLA+ model. The code writes
 one JSON object per line (NDJSON) and TLC reads the file through the `Json` community module.
 `schema-v1.json` describes one line. `generated-v1.json` holds the vectors every emitter must
-reproduce byte for byte: the Rust crate `baukit-trace` today, a TypeScript emitter later.
+reproduce byte for byte: the Rust crate `baukit-trace` and the TypeScript package
+`@baukit/trace-validation`. Both replay every vector in their tests.
 
 `generate.py` writes `generated-v1.json` with its own encoder, so the vectors do not come from the
 code they test. `make vectors-check` reruns it and fails when the committed file differs.

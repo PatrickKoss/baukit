@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
+- `[gitops] released_by = "external"` in `baukit.toml` marks a product that another repository releases. The template then leaves out `deploy/gitops`, the release and promote workflows, their scripts and tests, and the CI lines that run those tests, so `baukit check template-files` no longer requires them. `baukit generate gitops` fails with the key set, and the strict gate's `deploy-values` step accepts a product without baukit-app overlays. Without the key nothing changes.
+- `data-inventory.toml` columns take `class = "confidential-prototype"`. Their table then needs `read_audit`, which names the backend code that loads the column as `baukit_audit::Confidential<...>`. `baukit check data-inventory` fails without it and on an unknown class.
+- The control matrix lists the VDA ISA 6 (TISAX) chapters with their ISO 27001 controls.
+- `GET /me/export` in products with auth writes a `data_exported` audit entry.
+- New products mount their secrets as files (`config.secretDelivery: files` in `deploy/values.yaml` and `deploy/gitops/base/helmrelease.yaml`), so `baukit policy check` reports no `disallow-secrets-in-env` finding for them.
+- `baukit check data-inventory` also checks the iOS privacy manifest wiring in `mobile/app.config.ts`, Apple's required-reason API codes and the account deletion URL of an app with accounts. Auth flavors now pass the manifest to Expo; they left it out before. The new guide page `docs/guide/store-readiness.md` lists what Apple and Google ask for.
+- `compliance/controls.toml` takes `[[crypto]]` entries: one per use of cryptography, with its algorithm, the calling file, a post-quantum rating (`resistant`, `hybrid` or `vulnerable`) and a plan. `baukit check compliance` fails on a missing file, an unknown control, a repeated name or an unknown rating. The baukit catalog lists twelve uses; token verification, suite tickets, data subject receipts and image signing are rated `vulnerable` with a migration plan.
+- New `docs/compliance/c5-customer-criteria.md` answers the 60 BSI C5:2026 complementary customer criteria with the baukit controls that cover them and the operator's share.
+- New contract templates in `docs/compliance/contracts/`: a GDPR Art. 28 data processing agreement with the generated TOM document as annex, a DORA Art. 28 to 30 exit and audit-rights annex and a HIPAA business associate agreement, with marked product and customer fields.
+- New `baukit evidence --release TAG` writes `baukit-evidence-TAG.tar` with the release's SBOMs, VEX and provenance (GitHub release assets and `--attestations` directories), the gate's `timings.txt`, JSON policy reports, the signed restore drill records and the control matrix, plus a `manifest.json` with each file's SHA-256. cosign signs the archive with the product key and verifies the signature. A missing category fails unless `--allow-missing` names it, and a restore drill record without a valid signature always fails.
+- `baukit evidence --release TAG` refuses to run when the tag is missing from the checkout or HEAD is not the commit it points to.
+- Products generated with `--auth` serve `GET /me/export`, a data portability export in the baukit data subject export format version 1, with a test that validates it against the schema. The data inventory points the account tables at that route.
+- The web template's `qa-axe` Playwright spec runs axe with the WCAG 2.2 level A and AA tags and fails on any violation in them, whatever its impact. It used to fail only on serious and critical ones. Products with auth also scan the delete-profile page (`/?page=delete-profile`), so the browser gate covers every page the template ships. Fix any new moderate or minor finding in your own pages, or the e2e run fails.
+- Products with a web or mobile client get `docs/accessibility-statement.md`: the fields a product fills in for the statement BFSG section 14 and the European Accessibility Act require, a German and an English statement with `TODO(owner)` markers, and the generated checks that back the assessment.
+
 ## [0.37.0] - 2026-12-03
 
 - Breaking for products: the `ob-adapter-span` and `ob-service-span` rules of `baukit check` require `err(level = "warn")` where they required `err`, and fail on bare `err` and `err(level = "error")`. Replace `err` with `err(level = "warn")` in each `#[tracing::instrument(...)]` they report. The level may be written `"warn"`, `"WARN"`, `Level::WARN` or `tracing::Level::WARN`. Inner spans then log the error at WARN and the HTTP response writes the one ERROR line per failed request.

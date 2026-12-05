@@ -316,6 +316,38 @@ async fn a_lost_lease_stops_the_handler_and_counts_an_expiry() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_unreachable_store_stops_the_handler_when_its_lease_expires() {
+    let lease_duration = Duration::from_secs(3);
+    for hanging in [false, true] {
+        let store = Arc::new(FakeStore::with_jobs(0));
+        store.hang_heartbeats.store(hanging, Ordering::SeqCst);
+        store.fail_heartbeats.store(!hanging, Ordering::SeqCst);
+        let handler = Arc::new(BlockingHandler::default());
+        let config = WorkerConfig {
+            lease_duration,
+            ..test_config()
+        };
+        let started = Instant::now();
+
+        process_claimed_job(
+            attempt_context(
+                Arc::clone(&store),
+                Arc::<BlockingHandler>::clone(&handler),
+                config,
+            ),
+            fake_job(0),
+        )
+        .await
+        .expect("an expired lease does not fail the runner");
+
+        assert!(started.elapsed() <= lease_duration + Duration::from_millis(10));
+        assert_eq!(handler.active.load(Ordering::SeqCst), 0, "handler dropped");
+        assert_eq!(store.completed.load(Ordering::SeqCst), 0);
+        assert_eq!(store.retried.load(Ordering::SeqCst), 0);
+    }
+}
+
 #[tokio::test]
 async fn deferrals_keep_the_attempt_until_the_cap_and_are_counted() {
     let recorder = DebuggingRecorder::new();

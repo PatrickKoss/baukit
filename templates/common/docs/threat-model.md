@@ -26,12 +26,12 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 | API to PostgreSQL | `backend/crates/{{ context.app_name }}-postgres` | database role from configuration |
 {% endif %}{% if context.backend and context.auth_enabled %}| IdP to API | discovery and JWKS fetch | issuer URL |
 | browser to session backend-for-frontend | `/auth/session` routes | sealed session cookie |
-{% endif %}{% if context.web %}| browser to web app | static bundle and its Content Security Policy | none |
+{% endif %}{% if context.web %}| browser to web app | static bundle and its Content Security Policy, `POST /csp-reports` (violation reports, no credentials) in `web/nginx/default.conf` | none |
 {% endif %}{% if context.mobile %}| device to native app | deep links and the local store | device owner |
 {% endif %}{% if context.mcp %}| MCP client to MCP endpoint | `/mcp` and `/.well-known/oauth-protected-resource/mcp` | bearer token for the MCP resource audience |
 {% endif %}{% if context.worker %}| API to worker queue | `job_outbox` rows consumed by the worker | database role |
 {% endif %}{% if context.platform %}| platform hub to API | `POST /platform/inbound` | HMAC signature with the receiver secret |
-| API to platform hub | entitlement ticket pull{% if not context.auth_enabled %}, erasure completion report{% endif %} | service token out, ticket signed with the hub JWKS in |
+| API to platform hub | entitlement ticket pull{% if context.auth_enabled %}, organization membership read{% endif %}{% if not context.auth_enabled %}, erasure completion report{% endif %} | service token out, ticket signed with the hub JWKS in |
 {% endif %}| API to third parties | TODO(owner) | TODO(owner) |
 
 ## Threats
@@ -53,9 +53,14 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 | A-06 | browser to session backend-for-frontend | D | Session endpoint floods | per-IP and per-session buckets | `backend/crates/{{ context.app_name }}-bin/src/browser_session.rs::rate_limits_default_to_the_adr_values` | covered |
 | A-07 | client to API | I, T | A second account reads or changes another account's consent | `/me/consents` routes take the account from the verified principal, and SQL puts `account` in the WHERE clause | `backend/tests/consent_conformance.rs::consent_routes_are_scoped_to_the_caller` | covered |
 | A-08 | client to API | R, E | A `Sec-GPC: 1` opt-out is ignored, or a grant overrides it | the `record_global_privacy_control` layer withdraws the covered purposes before the handler runs and refuses grants for them; every change is audited | `backend/tests/consent_conformance.rs::sec_gpc_withdraws_sale_share_and_analytics` | covered |
+| A-09 | client to API | I | `GET /me/export` returns another account's data | the export reads the profile, items and consents of the verified principal only, through owner-scoped queries | `backend/tests/consent_conformance.rs::export_returns_only_the_callers_data_in_the_documented_format` | covered |
 {% endif %}{% if context.web %}| W-01 | browser to web app | T | Injected inline script runs | Content Security Policy hashes every inline script, the build check fails otherwise | `web/csp/check-build.test.ts` | covered |
 | W-02 | browser to web app | I | Token written to `localStorage`, `sessionStorage` or IndexedDB | `ts-token-web-storage` ast-grep rule{% if context.backend and context.auth_enabled %}; the web client keeps the refresh token behind the session backend-for-frontend{% endif %} | `baukit check patterns` | covered |
+| W-05 | browser to web app | T | A changed or added script skims the page | `integrity` on every script tag and an import map for `import()`; the build fails for a script `web/csp/script-inventory.json` does not list | `web/csp/script-inventory.test.ts` | covered |
+| W-06 | browser to web app | D, T | Anonymous callers flood `/csp-reports` or forge log lines | rate limit, 16 KiB body cap, content type allowlist, JSON-escaped log line | `web/scripts/image-smoke.sh`, which the product gate does not run | untested |
+| W-07 | browser to web app | I | An access log line or violation report logs a sign-in code or reset token from a URL's query string | nginx logs only named fields and cuts URLs at the query string | `web/scripts/image-smoke.sh`, which the product gate does not run | untested |
 {% endif %}{% if context.web and context.auth_enabled %}| W-03 | browser to web app | I | A second user on the same browser sees the first user's cached data | cache closes and resets before another subject becomes ready | `web/src/persistence-lifecycle.test.ts` | covered |
+{% endif %}{% if context.web and context.auth_enabled and not context.auth_oidc %}| W-08 | browser to web app | S, E | `BAUKIT_WEB_LOCAL_OIDC_ISSUER` switches a staging or production web app to a Keycloak realm, where a test account or a hostile realm signs users in | the image exits at start and the app refuses its runtime config unless the environment is `local` or `testing`; an unset environment counts as production; the chart sets it from `deploymentEnvironment` and refuses an override | `scripts/web-image-entrypoint.test.py::test_a_local_issuer_is_refused_unless_the_environment_allows_it`, `web/src/runtime-config.test.ts` | covered |
 {% endif %}{% if context.web and context.auth_oidc %}| W-04 | IdP to API | S | Authorization code intercepted | authorization code flow with S256 PKCE | `web/src/auth.test.ts` | covered |
 {% endif %}{% if context.mobile %}| M-01 | device to native app | I | Local data read by the next user of the device | TODO(owner) | TODO(owner) | open |
 {% endif %}{% if context.mobile and context.auth_enabled %}| M-02 | device to native app | I | Session tokens stored outside the secure store | `mobile/src/auth-storage.ts` refuses web storage | `mobile/src/auth-storage.test.ts`{% if context.auth_oidc %}, `mobile/src/oidc-auth.test.tsx`{% endif %} | covered |
@@ -69,5 +74,19 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 {% if context.platform %}| P-01 | platform hub to API | S, R | Forged or replayed hub delivery | HMAC signature with the receiver secret, receipts deduplicate deliveries | `backend/tests/platform_integration.rs::signed_fixture_event_reads_entitlements_and_retains_receipts` | covered |
 | P-02 | API to platform hub | S | Entitlement ticket for another subject accepted | ticket verified against the hub JWKS and bound to the subject | `backend/tests/platform_integration.rs::ticket_source_rejects_a_signed_ticket_for_another_subject` | covered |
 | P-03 | platform hub to API | D | `/platform/*` routes skip the rate limiter | platform routes merged inside the limiter | `backend/tests/platform_integration.rs::platform_routes_sit_inside_the_rate_limiter`, `baukit check security` | covered |
-{% if not context.auth_enabled %}| P-04 | platform hub to API | I, R | A hub erasure request leaves the subject's entitlement rows, a late `entitlements.changed` stores them again, or the hub never learns the erasure finished | the erasure handler deletes the rows and records the erasure in the receipt transaction; an erased-subject fence acknowledges later entitlement events without a pull; a reporter posts each committed erasure to the hub until it answers 2xx | `backend/tests/platform_integration.rs::signed_erasure_event_forgets_only_that_subject_and_reports_completion` | covered |
+{% if context.auth_enabled %}| P-05 | client to API | I, E | A caller reads a membership of an organization they do not belong to, or keeps a removed role | the route takes the subject from the verified principal and requires the member role; a hub membership event evicts the cached role, and an entry expires after `ORGANIZATION_CACHE_TTL_SECONDS` | `backend/tests/organization_membership.rs::only_members_of_the_organization_read_their_role`, `backend/tests/organization_membership.rs::a_hub_event_evicts_only_the_cached_membership_it_names` | covered |
+{% endif %}{% if not context.auth_enabled %}| P-04 | platform hub to API | I, R | A hub erasure request leaves the subject's entitlement rows, a late `entitlements.changed` stores them again, or the hub never learns the erasure finished | the erasure handler deletes the rows and records the erasure in the receipt transaction; an erased-subject fence acknowledges later entitlement events without a pull; a reporter posts each committed erasure to the hub until it answers 2xx | `backend/tests/platform_integration.rs::signed_erasure_event_forgets_only_that_subject_and_reports_completion` | covered |
 {% endif %}{% endif %}| T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | open |
+
+## Protocols to model
+
+A flow that spans transactions, processes or devices and retries can lose or double work in an interleaving no unit test reaches. List each such flow the product adds here, and write a TLA+ model in `models/` for it with the `baukit-model` skill. Baukit's gate already checks the protocols of its own crates (job leases, sync pull, erasure, suite delivery), so list only what the product builds on top of them. Typical candidates:
+
+| Protocol | Why it needs a model | Model | Status |
+|---|---|---|---|
+| Purchase reconciliation with RevenueCat or a store | a webhook, a client restore and a periodic sync can each grant or revoke the same entitlement in any order | TODO(owner) | candidate |
+| Inbound webhook handling with retries | the provider redelivers after a timeout while the first delivery still runs, so the side effect must happen once | TODO(owner) | candidate |
+{% if context.backend and (context.web or context.mobile) %}| Multi-device sync conflict rules | two devices push edits to the same row offline, and every device must converge on the same value after pulling | TODO(owner) | candidate |
+{% endif %}{% if context.platform %}| Suite delivery handlers | the hub redelivers an event the product already committed, or delivers a later event first | TODO(owner) | candidate |
+{% endif %}
+Mark a row `modelled` once `models/README.md` lists its model, or `not needed` with the reason.

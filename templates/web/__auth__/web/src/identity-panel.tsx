@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 
+import { DELETE_PROFILE_HREF } from './account-deletion-link';
 import { authClient } from './auth';
 import type { AuthSession } from './auth-session';
 import { deleteProfileCopy } from './delete-profile-copy';
@@ -24,7 +25,7 @@ function SignedInIdentity({ session }: { readonly session: AuthSession }): React
       >
         Sign out
       </button>
-      <a className="action secondary" href="/?page=delete-profile">
+      <a className="action secondary" href={DELETE_PROFILE_HREF}>
         {deleteProfileCopy(navigator.language).title}
       </a>
     </>

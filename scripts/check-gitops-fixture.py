@@ -77,14 +77,27 @@ def api_setting(values: dict, suffix: str) -> str | None:
 ExpectedValue = str | re.Pattern[str] | None
 
 
-def expected_web_env(manifest: dict, api_host: str, values: dict) -> dict[str, ExpectedValue]:
+def signs_in_locally(values: dict, manifest: dict, environment: str) -> bool:
+    """A Clerk or WorkOS product may use the lab realm in testing, and nowhere else."""
+    vendor = manifest["capabilities"].get("auth") in VENDOR_KEYS
+    runtime = values.get("web", {}).get("runtime", {})
+    return vendor and environment == "testing" and "LOCAL_OIDC_ISSUER" in runtime
+
+
+def expected_web_env(manifest: dict, values: dict, environment: str) -> dict[str, ExpectedValue]:
     """The web app calls its environment's API host and signs in the way the API expects."""
-    env: dict[str, ExpectedValue] = {"BAUKIT_WEB_API_URL": f"https://{api_host}"}
+    api_host = host(manifest["app"]["name"], environment, manifest["gitops"]["domain"])
+    env: dict[str, ExpectedValue] = {
+        "BAUKIT_WEB_ENVIRONMENT": environment,
+        "BAUKIT_WEB_API_URL": f"https://{api_host}",
+    }
     auth = manifest["capabilities"].get("auth")
     if auth == "oidc":
         env["BAUKIT_WEB_OIDC_ISSUER"] = api_setting(values, "AUTH__ISSUER")
         env["BAUKIT_WEB_OIDC_CLIENT_ID"] = api_setting(values, "AUTH__BROWSER_SESSION__CLIENT_ID")
         env["BAUKIT_WEB_OIDC_AUDIENCE"] = api_setting(values, "AUTH__AUDIENCE")
+    elif signs_in_locally(values, manifest, environment):
+        env["BAUKIT_WEB_LOCAL_OIDC_ISSUER"] = api_setting(values, "AUTH__ISSUER")
     elif auth in VENDOR_KEYS:
         name, shape = VENDOR_KEYS[auth]
         env[f"BAUKIT_WEB_{name}"] = shape
@@ -117,11 +130,28 @@ def lab_identity_url(manifest: dict) -> str:
     return gitops.get("identity_url", f"https://id.{gitops['domain']}").rstrip("/")
 
 
+def check_local_auth(values: dict, manifest: dict, environment: str) -> list[str]:
+    """With local sign-in the API verifies the lab realm's vendor-shaped tokens."""
+    realms = f"{lab_identity_url(manifest)}/realms/"
+    issuer = api_setting(values, "AUTH__ISSUER")
+    if issuer is None or not issuer.startswith(realms):
+        return [f"{environment}: API issuer is {issuer}, want a realm under {realms}"]
+    errors = []
+    jwks = api_setting(values, "AUTH__JWKS_URI")
+    if jwks != f"{issuer}/protocol/openid-connect/certs":
+        errors.append(f"{environment}: API JWKS URI is {jwks}, want the keys of {issuer}")
+    if manifest["capabilities"]["auth"] == "workos" and not api_setting(values, "AUTH__CLIENT_ID"):
+        errors.append(f"{environment}: API client ID is unset")
+    return errors
+
+
 def check_vendor_auth(values: dict, manifest: dict, environment: str) -> list[str]:
-    """Clerk and WorkOS tokens come from the vendor, so the API must not trust the lab realm."""
+    """The API trusts the vendor, or the lab realm when the web app signs in there."""
     auth = manifest["capabilities"].get("auth")
     if auth not in VENDOR_KEYS:
         return []
+    if signs_in_locally(values, manifest, environment):
+        return check_local_auth(values, manifest, environment)
     errors = []
     issuer = api_setting(values, "AUTH__ISSUER")
     lab = lab_identity_url(manifest)
@@ -165,21 +195,27 @@ def check_web(
         ]
     errors = check_route(route, environment, domain, web_host(app, environment, domain))
     env = {item["name"]: item.get("value", "") for item in container_env(deployment)}
-    expected = expected_web_env(manifest, host(app, environment, domain), values)
+    expected = expected_web_env(manifest, values, environment)
     if not env_matches(env, expected):
         errors.append(f"{environment}: web env is {env}, want {expected}")
     return errors
 
 
-def expected_api_settings(manifest: dict, environment: str) -> dict[str, object]:
-    """The API trusts its environment's web origin for CORS and, with OIDC, for browser sessions."""
+def uses_browser_sessions(values: dict, manifest: dict, environment: str) -> bool:
+    oidc = manifest["capabilities"].get("auth") == "oidc"
+    return oidc or signs_in_locally(values, manifest, environment)
+
+
+def expected_api_settings(manifest: dict, values: dict, environment: str) -> dict[str, object]:
+    """The API trusts its environment's web origin for CORS and for any browser sessions."""
     app = manifest["app"]["name"]
     domain = manifest["gitops"]["domain"]
     origin = f"https://{web_host(app, environment, domain)}"
     settings: dict[str, object] = {"HTTP__CORS_ALLOWED_ORIGINS": [origin]}
     if manifest["capabilities"].get("auth") == "clerk":
-        settings["AUTH__AUTHORIZED_PARTIES"] = [origin]
-    if manifest["capabilities"].get("auth") == "oidc":
+        local = signs_in_locally(values, manifest, environment)
+        settings["AUTH__AUTHORIZED_PARTIES"] = [f"{app}-web" if local else origin]
+    if uses_browser_sessions(values, manifest, environment):
         settings |= {
             "AUTH__BROWSER_SESSION__ENABLED": "true",
             "AUTH__BROWSER_SESSION__REDIRECT_URIS": [f"{origin}/"],
@@ -196,21 +232,24 @@ def rendered_setting(env: list[dict], suffix: str, want: object) -> object:
     return value
 
 
-def credential_keys_source(env: list[dict]) -> dict | None:
-    entry = next(
-        (item for item in env if item["name"].endswith("__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS")),
-        None,
-    )
-    return entry.get("valueFrom", {}).get("secretKeyRef") if entry else None
+def credential_keys_source(deployment: dict) -> dict | None:
+    """The Secret name and key behind the mounted browser-session keyring file."""
+    for volume in deployment["spec"]["template"]["spec"].get("volumes", []):
+        for source in volume.get("projected", {}).get("sources", []):
+            secret = source.get("secret", {})
+            for item in secret.get("items", []):
+                if item["path"].endswith("__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS"):
+                    return {"name": secret["name"], "key": item["key"]}
+    return None
 
 
 def check_browser_session(
-    env: list[dict], values: dict, documents: list[dict], environment: str
+    api: dict, values: dict, documents: list[dict], environment: str
 ) -> list[str]:
     errors = []
     if not values.get("backing", {}).get("redis", {}).get("mode"):
         errors.append(f"{environment}: browser sessions need Redis, backing.redis.mode is unset")
-    source = credential_keys_source(env)
+    source = credential_keys_source(api)
     secret = source and find(documents, "Secret", source["name"])
     if not secret or source["key"] not in secret.get("stringData", {}):
         errors.append(
@@ -231,11 +270,11 @@ def check_api_origins(
     env = container_env(api)
     errors = [
         f"{environment}: API {suffix} is {actual}, want {want}"
-        for suffix, want in expected_api_settings(manifest, environment).items()
+        for suffix, want in expected_api_settings(manifest, values, environment).items()
         if (actual := rendered_setting(env, suffix, want)) != want
     ]
-    if manifest["capabilities"].get("auth") == "oidc":
-        errors.extend(check_browser_session(env, values, documents, environment))
+    if uses_browser_sessions(values, manifest, environment):
+        errors.extend(check_browser_session(api, values, documents, environment))
     return errors
 
 

@@ -117,6 +117,7 @@ The error you return decides what happens next:
 A claim gives the worker a lease of `WorkerConfig::lease_duration`, 60 s by default. The runner
 renews it every third of that while the attempt runs, so a long job keeps its lease. If the
 process dies, the lease expires and another worker reclaims the job, which consumes an attempt.
+If the database is unreachable until the lease expires, the runner drops the handler.
 A lost lease logs a warning and counts in `worker_lease_expired_total`. Handlers therefore run more than once in some cases.
 Send an idempotency key with every external side effect.
 
@@ -370,21 +371,44 @@ build and each revert compile in their own image target cache (`CARGO_TARGET_CAC
 judges freshness by file mtime, and the copy keeps the checkout's mtimes, so a fixed build sharing the
 cache a revert just used would ship the reverted crates.
 
-`scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform`
-added. With `--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the
-`PostgresPlatformInbox` writes SuiteInbox lines (`PreRead`, `Commit`, `Cancel`, `Purge`) into
-`baukit_trace_events`. Only the `suite-peer-leaves` scenario runs against it. The API starts in hub
-mode, and the baukit-suite example `suite_hub_stand_in` plays the hub on the host. It delivers six
-signed `family.membership_changed` events with revisions 1 to 6 to `/platform/inbound`, one at a
-time 1.5 s apart, and logs each `Send` into the product database before it posts. Once two events
-are acknowledged the scenario kills the API and starts it again, and it fails unless at least one
-delivery failed while the API was gone. The hub retries every 300 ms with a new
-delivery ID until each event has a receipt, then resends the first event once, which the inbox
-answers as a duplicate. The scenario then backdates the receipts by 31 days and queues a
-`retention.purge` job, and the worker deletes them. Collect must accept a SuiteInbox trace. There is
-no revert for this scenario, because no released inbox had a bug to put back. The golden
-`models/SuiteInbox/traces/second_claim_applies_rejected_at_11.ndjson` covers the inbox without its
-duplicate branch, and `model-traces` checks that it stays rejected.
+`scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform` added. With
+`--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the `PostgresPlatformInbox`
+writes SuiteInbox lines (`PreRead`, `Commit`, `Cancel`, `Purge`) into `baukit_trace_events`. The
+`suite-peer-leaves` and `membership-cache` scenarios run against it. In `suite-peer-leaves` the API starts
+in hub mode, and the baukit-suite example `suite_hub_stand_in` plays the hub on the host. It delivers six
+signed `family.membership_changed` events with revisions 1 to 6 to `/platform/inbound`, one at a time 1.5 s
+apart, and logs each `Send` into the product database before it posts. Once two events are acknowledged the
+scenario kills the API and starts it again, and it fails unless at least one delivery failed while the API
+was gone. The hub retries every 300 ms with a new delivery ID until each event has a receipt, then resends
+the first event once, which the inbox answers as a duplicate. The scenario then backdates the receipts by 31
+days and queues a `retention.purge` job, and the worker deletes them. Collect must accept a SuiteInbox
+trace. There is no revert for this scenario, because no released inbox had a bug to put back. The golden
+`models/SuiteInbox/traces/second_claim_applies_rejected_at_11.ndjson` covers the inbox without its duplicate
+branch, and `model-traces` checks that it stays rejected.
+
+`membership-cache` runs the baukit-suite example `membership_hub_stand_in` as both the hub and the
+signed-in member. It removes the member while the API's hub read is in flight and delivers the signed
+event before the read ends, so the API must not cache the stale role. Its revert is `membership-no-epoch`,
+which stores the role without comparing the eviction epoch.
+
+`scripts/trace-e2e.sh suite-link-fixture PARENT NAME` generates two platform products, `NAME` and
+`NAME-peer`, and `scripts/suite_link_e2e.py overlay` adds suite linking to both. The `suite-link` scenario
+runs them side by side, links the `test` user of one to the `test` user of the other, and sends two
+completes for that one link at the same time. It locks the peer's code table until both completes wait
+there, so both prepared before the peer answers either. Collect must accept a SuiteLink trace. Its revert
+is `suitelink-fresh-prepare`, where every complete prepares its own link id.
+
+The `fixture-gate` scenario runs against any backend fixture, with or without auth and workers. One
+device pulls while the owner creates, renames and deletes items, and each create queues a job.
+Collect must accept a SyncPull trace, and a JobLease trace when the product has workers.
+`make platform-fixture-gate` runs it for both platform flavors and fails on a rejected trace, with
+the first unmatched line in its output. It needs Java and the host ports the product's Compose file
+binds (5432, 8080 and 8081).
+
+`scripts/trace-e2e.sh backend-fixture PARENT NAME` generates a product with `--backend --worker`
+only, and `scripts/trace-e2e.sh images FIXTURE REPOSITORY TAG` builds its images with the trace
+feature. `make platform-e2e` deploys those images in the `postgres-failover` and `node-drain` suites
+(`deploy/platform/e2e/README.md`).
 
 A binary built with the arg refuses to start in staging and production, and `baukit check trace-build`
 fails a Dockerfile or GitHub workflow that sets it to `1`.

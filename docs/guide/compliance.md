@@ -70,9 +70,15 @@ fails when:
 - a column a migration creates is not classified, or a classified column no migration creates;
 - a migration uses a statement the reader does not follow;
 - a personal table lacks erasure or export, or names a delete text or route the product lacks;
+- a column has an unknown `class`, or a `confidential-prototype` column has no `read_audit`;
 - the backend or a baukit crate it depends on opens an egress destination `[egress]` does not
   list, or `[egress]` lists one nothing opens;
-- `mobile/privacy-manifest.json` differs from what the inventory produces.
+- `mobile/privacy-manifest.json` differs from what the inventory produces, or
+  `mobile/app.config.ts` does not pass it to Expo;
+- `[store].accessed_apis` names a category or reason code Apple does not define;
+- a mobile app with an `account-management` purpose has no `https://` `account_deletion_url`.
+
+[Store readiness](store-readiness.md) covers the rest of an app store submission.
 
 The migration reader understands `CREATE TABLE`, `ALTER TABLE` with `ADD COLUMN`, `DROP COLUMN`,
 `RENAME COLUMN` and `RENAME TO`, and `DROP TABLE`. It ignores indexes, constraints, comments,
@@ -87,6 +93,27 @@ Baukit crates open some destinations on the product's behalf: `oidc` and `idp` (
 (baukit-mcp), `expo` (baukit-push) and `suite-peer` (baukit-suite with `delivery`). The check
 adds them when the backend depends on the crate with the needed feature.
 
+## Prototype data and TISAX
+
+Class a column that holds a customer's prototype data:
+
+```toml
+[tables.prototypes]
+read_audit = "drawing: Confidential<String>"
+
+[tables.prototypes.columns]
+drawing = { category = "operational", personal = false, class = "confidential-prototype" }
+```
+
+`read_audit` names the backend code that loads the column as `baukit_audit::Confidential<T>`. That
+type returns the value only after it has written an audit entry with the actor, record id and
+purpose. The check finds the text in the code, but it cannot see a second query that loads the same
+column as a plain `String`. Look for that in review.
+
+The VDA ISA workbook refers chapters 1 to 7 to ISO 27001 controls, and `control-matrix.md` lists
+them. Chapter 8 (prototypes) covers buildings, transport, test drives and events, and chapter 9
+covers data protection. Neither has an ISO 27001 reference, so the operator answers them.
+
 ## Render the documents
 
 ```bash
@@ -99,7 +126,7 @@ The render merges the product controls into the baukit catalog and writes:
 | File | Content |
 |---|---|
 | `tom.md` | The Article 32 TOM document (Technische und organisatorische Maßnahmen) with German headings per Art. 32(1)(a) to (d) and Art. 25. |
-| `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it. |
+| `control-matrix.md` | Every SOC 2 Trust Services Criterion and every ISO/IEC 27001:2022 Annex A control with the controls that map to it, and the VDA ISA (TISAX) chapters by their ISO 27001 controls. |
 | `asvs-l2-checklist.md` | Every ASVS 5.0 level 1 and level 2 requirement, checked when a control maps to it. |
 | `component-definition.json` | The merged catalog as an OSCAL 1.1.3 component definition. |
 | `record-of-processing.md` | The GDPR Art. 30(1) record: purposes, personal columns, recipients, transfers, erasure and export. |
@@ -117,8 +144,102 @@ ISO 27001, SOC 2 or ASVS clause the CLI does not list fail the render.
 The clause lists live in `compliance/frameworks/` in baukit. They hold identifiers and short
 self-written names only. Read each clause's text at the `source` URL in that file.
 
+## Customer criteria and contracts
+
+[`docs/compliance/c5-customer-criteria.md`](../compliance/c5-customer-criteria.md) answers the
+BSI C5:2026 complementary customer criteria once for every product: which `BK-nn` control covers
+each one and what the operator still has to do. Its last section summarizes post-quantum
+readiness.
+
+That readiness lives in the catalog. Each `[[crypto]]` entry in `compliance/controls.toml` names a
+use of cryptography, its algorithm, the file that calls it, a `quantum` rating (`resistant`,
+`hybrid` or `vulnerable`), a plan and optionally the controls that rely on it:
+
+```toml
+[[crypto]]
+name = "Outbound webhook signatures"
+algorithm = "HMAC-SHA256 with a per-subscription secret"
+file = "rust/crates/baukit-core/src/webhook_signature.rs"
+quantum = "resistant"
+plan = "A symmetric MAC with a 256-bit key. No change needed."
+```
+
+`baukit check compliance` fails when the file does not exist, a control id is unknown, a name
+repeats, or the rating is not one of the three. Only a full catalog (with `[catalog]`) holds
+crypto entries.
+
+[`docs/compliance/contracts/`](../compliance/contracts/README.md) holds templates for a data
+processing agreement with the rendered TOM document as its annex, a DORA exit and audit-rights
+annex and a HIPAA business associate agreement. Copy them into the product, fill the
+`{{product.*}}` fields once, and fill `{{customer.*}}` per signed copy. They are templates, not
+legal advice.
+
+## Collect the evidence of a release
+
+An auditor for SOC 2 Type II or ISO 27001 asks for the same files every release. `baukit evidence`
+puts them into one tar archive and signs it with the product cosign key:
+
+```bash
+baukit evidence --release v1.4.0
+baukit evidence --release v1.4.0 --attestations build/attestations --allow-missing policy-report
+```
+
+| Directory in the archive | Taken from | Default flag value |
+|---|---|---|
+| `sbom/` | `*.cdx.json` and `*.spdx.json` release assets and `--attestations` directories | |
+| `vex/` | `*.openvex.json` and `*.vex.json`, same sources | |
+| `provenance/` | `*.slsa.json`, `*.provenance.json` and `*.intoto.jsonl`, same sources | |
+| `gate/` | `timings.txt` of the last gate run | `--gate-dir`, else `.quality-gate` when it holds `timings.txt`, else `.ci-gate` |
+| `policy-reports/` | every `*.json` file | `--policy-reports .ci-gate/policy-reports` |
+| `restore-drills/` | each continuity record and its `.sigstore.json` signature | `--restore-drills .ci-gate/platform-e2e/continuity` |
+| `controls/` | `control-matrix.md` and `component-definition.json`, rendered from the catalog at that moment | |
+
+Release assets come from the GitHub release named by `--release`, through `gh release download`
+(`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so the
+command refuses to run unless HEAD is the commit the tag points to. Run it after that commit's gate and
+platform e2e run.
+
+The archive lands at `<out>/baukit-evidence-<release>.tar` (`--out`, default `evidence` in the gate directory) with
+a `manifest.json` that lists every file with its kind, source and SHA-256. cosign signs it into
+`baukit-evidence-<release>.tar.sigstore.json` with `--key` (default `env://COSIGN_PRIVATE_KEY`, password
+in `COSIGN_PASSWORD`), then verifies that signature with `--public-key` (default `deploy/cosign.pub`, which the product
+commits as `deploy/gitops/README.md` describes).
+`--signing-config` defaults to `deploy/cosign-signing-config.json` when it exists, as for image signing.
+An auditor checks the archive with:
+
+```bash
+cosign verify-blob --key deploy/cosign.pub --insecure-ignore-tlog=true \
+  --bundle baukit-evidence-v1.4.0.tar.sigstore.json baukit-evidence-v1.4.0.tar
+```
+
+The command fails when a category has no file. `--allow-missing KIND` (one of `sbom`, `vex`,
+`provenance`, `gate-summary`, `policy-report`, `restore-drill`, `control-matrix`) accepts the gap and
+writes it under `missing` in the manifest, so the archive says what it lacks.
+
+### Restore drill records
+
+The platform e2e suites `backup-restore`, `postgres-failover` and `restore-test-cronjob` each write a
+continuity record (`fixtures/continuity/result-v1.schema.json`). With `BAUKIT_EVIDENCE_COSIGN_KEY` set
+to a cosign key reference, `deploy/platform/e2e/run.sh` signs each record into
+`<record>.sigstore.json` after the suites pass (`BAUKIT_EVIDENCE_SIGNING_CONFIG` passes a signing
+config). `baukit evidence` verifies every record against `--public-key` and refuses a record without a
+signature or with one that does not match, so the archive holds only drills the product key signed.
+
+The `postgres-restore-test` CronJob logs a `restore drill timing:` line with the restore start, the
+moment it verified the sentinel and the moment it wrote the sentinel. The `restore-test-cronjob` suite
+turns that line into its record. In a long-lived cluster, copy the line from the job log and run
+`deploy/platform/e2e/continuity.py record` and `continuity.py sign` the same way.
+
+### Release workflow
+
+baukit's own `release.yml` does not run `baukit evidence`: it holds no cosign key secret, and its
+release carries SBOMs only. Run the command by hand for a release that needs an archive, then attach
+the two files with `gh release upload <tag> .ci-gate/evidence/baukit-evidence-<tag>.tar*`.
+
 ## Reference
 
+- [BSI TR-03161 for health apps](tr-03161.md)
+- [PCI DSS SAQ A](pci-saq-a.md)
 - [CLI](cli.md)
 - [Privacy](privacy.md)
-- `cli/src/compliance/`, `cli/src/check/data_inventory.rs`
+- `cli/src/compliance/`, `cli/src/evidence/`, `cli/src/check/data_inventory.rs`

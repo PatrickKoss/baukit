@@ -9,6 +9,7 @@ metadata:
     baukit.dev/component: redis
 spec:
   maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       app.kubernetes.io/name: redis

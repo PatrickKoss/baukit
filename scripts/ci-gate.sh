@@ -140,7 +140,7 @@ step_kyverno_policies() {
   sh scripts/kyverno-policies.sh all
 }
 step_platform_e2e() {
-  scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize
+  scripts/install-deploy-tools.sh --only chainsaw,flux,helm,k3d,kubectl,kustomize,tla2tools
   ./deploy/platform/e2e/run.sh
 }
 step_platform_images() {
@@ -287,8 +287,8 @@ step_models() {
     TLA2TOOLS_JAR="$jar" sh models/check.sh
 }
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
-# tests) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
-trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
+# tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
+trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
@@ -303,6 +303,10 @@ step_model_traces() {
     BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
       --features trace-validation "$@" -- --include-ignored
   done
+  # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
+  corepack pnpm --dir typescript install --frozen-lockfile
+  BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
+    vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
   TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
   TLA2TOOLS_JAR="$jar" sh models/trace-check.sh
 }

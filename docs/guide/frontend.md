@@ -33,7 +33,11 @@ The web template uses it in two places:
 - `src/accessible-dialog.tsx` uses `useFocusTrap`, `useInert` and `useSingleFlight` from `@baukit/a11y-core/web`.
 - `src/navigation-shell.tsx` uses `createRouteFocusController` to move focus to the new page heading after a route change.
 
-The mobile template does the same in `src/route-heading-focus.ts`. The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
+The mobile template does the same in `src/route-heading-focus.ts`.
+
+The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
+
+The [accessibility contract](../platform/accessibility-contract.md) states what a product must meet and names the export for each rule that has shared code.
 
 ## Navigation
 
@@ -76,21 +80,26 @@ The web image is the same in every environment, so the policy is split. The buil
 In the web template, `csp/origins.ts` names a slot for each runtime origin with `policySlot`:
 
 - `api` is `@API_URL@`
-- `issuer` is `@OIDC_ISSUER@` for OIDC products, and `@LOCAL_OIDC_ISSUER@` outside production builds for Clerk and WorkOS
+- `issuer` is `@OIDC_ISSUER@` for OIDC products, and `@LOCAL_OIDC_ISSUER@` for Clerk and WorkOS, which drops out when the variable is unset
 - `analytics` is `@POSTHOG_HOST@`
 - `media` is `@MEDIA_ORIGIN@`
 - `suiteHub` is `@SUITE_HUB_API_URL@`
 
 Clerk and WorkOS products add vendor origins there too. Clerk's frontend API is the `@CLERK_PUBLISHABLE_KEY@` slot, which the image fills with the host the key encodes.
 
-The build then does two things:
+The build then does three things:
 
 1. The Vite plugin in `csp/vite-plugin.ts` hashes every inline script with `inlineScripts` and `hashSource`, calls `contentSecurityPolicyTemplate` and writes `dist/csp-template.txt`, one directive per line.
 2. `node csp/check-build.ts dist` runs as part of `pnpm build` and fails when an inline script has no hash in the template.
+3. The plugin adds `integrity` to every script, and the check fails when a script has no purpose in `csp/script-inventory.json`. Run `pnpm run scripts:inventory` after adding one.
+
+Browsers post violations to `/csp-reports`, which nginx logs as JSON lines. Apps with embedded payment fields set `PAYMENT_PROVIDER`; see [PCI DSS SAQ A](pci-saq-a.md).
 
 `contentSecurityPolicyTemplate` throws on any script source that is not a `'sha256-...'` hash, and `assertProductionOrigins` still checks the fixed vendor origins. `frame-ancestors` is `'none'`, so no other site can frame the app.
 
 At start, `web/nginx/30-baukit-runtime.sh` in the image reads each `BAUKIT_WEB_<NAME>` value listed in `web/nginx/runtime-values.conf`. It refuses a value that is not a plain absolute https URL and names the variable in the log. Then it writes `/runtime-config.json` for the app and fills each slot with the value's origin. An unset optional value drops out of both, and a directive left with no source becomes `'none'`. nginx sends the policy on every response with `SECURITY_HEADERS`: COOP and CORP `same-origin`, `nosniff` and `Referrer-Policy: no-referrer`. `vite preview` fills the same template from the local environment, and the dev server sends `developmentContentSecurityPolicy`, which adds inline styles and the HMR socket.
+
+A value in `runtime-values.conf` is `required`, `optional` or `required-unless:<NAME>`. The last form lets a value stay unset when the named one is set. The Clerk key and the WorkOS client ID use it with `LOCAL_OIDC_ISSUER`, so one Clerk or WorkOS image can sign in against a Keycloak realm on a lab or testing cluster. The image refuses to start with `BAUKIT_WEB_LOCAL_OIDC_ISSUER` unless `BAUKIT_WEB_ENVIRONMENT` is `local` or `testing`, and the app shows its config error screen on the same condition. The chart sets `BAUKIT_WEB_ENVIRONMENT` from `deploymentEnvironment`. The [deploying guide](deploying.md) describes the testing overlay.
 
 When your app talks to a new origin, add a line to `web/nginx/product.d/<name>.values`, a slot to `csp/origins.ts` and a key to `src/runtime-config.ts`. Do not edit the directives.
 

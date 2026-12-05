@@ -244,10 +244,19 @@ impl JobHandler for BlockingHandler {
         self.attempts.fetch_add(1, Ordering::SeqCst);
         let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_running.fetch_max(running, Ordering::SeqCst);
+        let _guard = RunningGuard(&self.running);
         self.started.notify_one();
         self.release.notified().await;
-        self.running.fetch_sub(1, Ordering::SeqCst);
         Ok(())
+    }
+}
+
+/// The runner drops the handler of an attempt that lost its lease.
+struct RunningGuard<'a>(&'a AtomicUsize);
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

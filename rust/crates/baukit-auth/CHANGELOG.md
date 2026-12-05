@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - `SessionTrace::with_subject_logins(process, pool)` makes the session exchange log the ErasureSaga `Login` into `baukit_trace_events` after the session commits, tagged with the subject. The `trace-validation` feature now also enables `baukit-trace/postgres`. Without the feature it does nothing.

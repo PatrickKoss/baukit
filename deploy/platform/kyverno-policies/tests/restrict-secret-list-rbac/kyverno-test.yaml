@@ -14,6 +14,7 @@ results:
   kind: Role
   resources:
   - named-secret-reader
+  - named-secret-watcher
   - kube-system-lister
   - tenant-lister
   result: pass

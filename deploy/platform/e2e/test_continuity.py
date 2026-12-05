@@ -2,7 +2,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
+import stat
 import sys
 import tempfile
 import unittest
@@ -182,6 +184,62 @@ class RecordTest(unittest.TestCase):
             )
         self.assertEqual(code, 2)
         self.assertIn("before the outage", stderr)
+
+
+FAKE_COSIGN = """#!/bin/sh
+set -eu
+printf '%s\\n' "$*" >> "$(dirname "$0")/calls"
+case " $* " in *" --key bad "*) echo "key refused" >&2; exit 1 ;; esac
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = --bundle ]; then bundle=$2; fi
+  shift
+done
+sha256sum "$1" > "$bundle"
+"""
+
+
+class SignTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        root = Path(self.directory.name)
+        self.cosign = root / "cosign"
+        self.cosign.write_text(FAKE_COSIGN)
+        os.chmod(self.cosign, stat.S_IRWXU)
+        self.records = root / "continuity"
+        self.records.mkdir()
+        (self.records / "backup-restore.json").write_text("{}\n")
+        (self.records / "restore-test-cronjob.json").write_text("{}\n")
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def sign(self, key: str = "env://KEY", *extra: str) -> tuple[int, str, str]:
+        return run(
+            "sign", "--dir", str(self.records), "--key", key, "--cosign", str(self.cosign), *extra
+        )
+
+    def test_each_record_gets_a_bundle_next_to_it(self) -> None:
+        code, stdout, _ = self.sign("env://KEY", "--signing-config", "config.json")
+        self.assertEqual(code, 0)
+        for name in ("backup-restore.json", "restore-test-cronjob.json"):
+            self.assertTrue((self.records / f"{name}.sigstore.json").is_file())
+            self.assertIn(name, stdout)
+        calls = (self.records.parent / "calls").read_text().splitlines()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(
+            calls[0].startswith("sign-blob --yes --key env://KEY --signing-config config.json")
+        )
+
+    def test_signed_records_and_bundles_are_not_signed_again(self) -> None:
+        self.assertEqual(self.sign()[0], 0)
+        self.assertEqual(self.sign()[0], 0)
+        calls = (self.records.parent / "calls").read_text().splitlines()
+        self.assertEqual(len(calls), 2)
+
+    def test_a_refused_signature_exits_2_and_names_the_record(self) -> None:
+        code, _, stderr = self.sign("bad")
+        self.assertEqual(code, 2)
+        self.assertIn("backup-restore.json failed: key refused", stderr)
 
 
 if __name__ == "__main__":

@@ -138,7 +138,12 @@ async fn run_attempt<H: JobHandler, S: JobStore>(
     tokio::pin!(timeout);
     let cancellation_poll = wait_for_cancellation(store, job.id, config.cancellation_poll_interval);
     tokio::pin!(cancellation_poll);
-    let lease = renew_lease_until_lost(store, cancellation.lease(), config.lease_duration);
+    let lease = renew_lease_until_lost(
+        store,
+        cancellation.lease(),
+        config.lease_duration,
+        lease_deadline(job, config.lease_duration),
+    );
     tokio::pin!(lease);
 
     let result = tokio::select! {
@@ -303,20 +308,38 @@ async fn wait_for_cancellation(store: &impl JobStore, job_id: Uuid, poll_interva
     }
 }
 
-async fn renew_lease_until_lost(store: &impl JobStore, lease: &JobLease, lease_duration: Duration) {
+/// Local instant at which the claim's lease expires, at most one full lease from now.
+fn lease_deadline(job: &ClaimedJob, lease_duration: Duration) -> Instant {
+    let remaining = job.locked_until.map_or(lease_duration, |until| {
+        Duration::try_from(until.duration_since(Timestamp::now())).unwrap_or(Duration::ZERO)
+    });
+    Instant::now() + remaining.min(lease_duration)
+}
+
+/// Returns once the store reports the lease gone or no renewal succeeded before it expired.
+async fn renew_lease_until_lost(
+    store: &impl JobStore,
+    lease: &JobLease,
+    lease_duration: Duration,
+    mut expires_at: Instant,
+) {
     let job_id = lease.job_id;
     let mut interval = tokio::time::interval(lease_duration / HEARTBEATS_PER_LEASE);
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
     interval.tick().await;
     loop {
-        interval.tick().await;
-        match store
-            .heartbeat(lease, lease_duration, Timestamp::now())
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(error) => tracing::warn!(%job_id, %error, "lease heartbeat failed"),
+        let renewal = async {
+            interval.tick().await;
+            let sent_at = Instant::now();
+            let renewed = store
+                .heartbeat(lease, lease_duration, Timestamp::now())
+                .await;
+            (sent_at, renewed)
+        };
+        match tokio::time::timeout_at(expires_at, renewal).await {
+            Ok((sent_at, Ok(true))) => expires_at = sent_at + lease_duration,
+            Ok((_, Ok(false))) | Err(_) => return,
+            Ok((_, Err(error))) => tracing::warn!(%job_id, %error, "lease heartbeat failed"),
         }
     }
 }

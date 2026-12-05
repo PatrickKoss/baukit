@@ -11,7 +11,14 @@ spec:
       env:
 {% if context.auth_oidc %}        - name: {{ context.app_env }}__AUTH__ISSUER
           value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
-{% elif context.auth_clerk %}        # Placeholder: the Frontend API URL of the testing Clerk instance. The API refuses REPLACE_ME.
+{% elif context.web %}        # The API and the web app trust the lab realm here instead of {{ "Clerk" if context.auth_clerk else "WorkOS" }} (README.md).
+        - name: {{ context.app_env }}__AUTH__ISSUER
+          value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
+        - name: {{ context.app_env }}__AUTH__JWKS_URI
+          value: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}/protocol/openid-connect/certs
+{% if context.auth_workos %}        - name: {{ context.app_env }}__AUTH__CLIENT_ID
+          value: client_{{ context.app_crate }}_local
+{% endif %}{% elif context.auth_clerk %}        # Placeholder: the Frontend API URL of the testing Clerk instance. The API refuses REPLACE_ME.
         - name: {{ context.app_env }}__AUTH__ISSUER
           value: REPLACE_ME
 {% else %}        # Placeholders: the testing AuthKit issuer, https://api.workos.com/ unless it has a custom one,
@@ -30,7 +37,8 @@ spec:
 {% if context.auth_oidc %}        OIDC_ISSUER: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
         OIDC_CLIENT_ID: {{ context.app_name }}-testing
         OIDC_AUDIENCE: {{ context.app_name }}-testing
-    browserSession:
+{% elif context.auth_enabled %}        LOCAL_OIDC_ISSUER: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
+{% endif %}{% if context.auth_enabled %}    browserSession:
       enabled: true
       allowedOrigins: [https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}]
       redirectUris: [https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}/]
@@ -39,15 +47,13 @@ spec:
       credentialKeysSecretRef:
         name: {{ context.app_name }}-browser-session
         key: keys
-{% else %}{% if context.auth_clerk %}        # Placeholder: the testing Clerk instance's pk_live_ or pk_test_ key. The image refuses REPLACE_ME.
-        CLERK_PUBLISHABLE_KEY: REPLACE_ME
-{% elif context.auth_workos %}        # Placeholder: the testing WorkOS client_ ID. The image refuses REPLACE_ME.
-        WORKOS_CLIENT_ID: REPLACE_ME
-{% endif %}    config:
+{% if context.auth_clerk %}    config:
+      overrides:
+        AUTH__AUTHORIZED_PARTIES: '["{{ context.app_name }}-web"]'
+{% endif %}{% else %}    config:
       overrides:
         HTTP__CORS_ALLOWED_ORIGINS: '["https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}"]'
-{% if context.auth_clerk %}        AUTH__AUTHORIZED_PARTIES: '["https://{{ context.app_name }}-web-testing.{{ context.gitops.domain }}"]'
-{% endif %}{% endif %}{% endif %}{% if context.mcp %}    mcp:
+{% endif %}{% endif %}{% if context.mcp %}    mcp:
       resourceUrl: https://{{ context.app_name }}-testing.{{ context.gitops.domain }}/mcp
       issuer: {{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}
       allowedHosts: [{{ context.app_name }}-testing.{{ context.gitops.domain }}]

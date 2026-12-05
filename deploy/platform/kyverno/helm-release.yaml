@@ -36,16 +36,39 @@ spec:
   values:
     global:
       priorityClassName: platform-standard
+    # The hook Jobs and the test pod run too briefly for the e2e peak; they keep the chart's
+    # 256Mi limit as request and limit, and null drops its CPU limit
+    # (require-memory-limit-equals-request).
     webhooksCleanup:
       image:
         tag: "v1.20.0@sha256:6079a30d75fe7ba868a5a7e5dfa71ee92a3a8bae97adcea1c8cfb1009280ee6c"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 256Mi
+        limits:
+          memory: 256Mi
+          cpu: null
     test:
       image:
         tag: "v1.20.0@sha256:6079a30d75fe7ba868a5a7e5dfa71ee92a3a8bae97adcea1c8cfb1009280ee6c"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 256Mi
+        limits:
+          memory: 256Mi
+          cpu: null
     crds:
       migration:
         image:
           tag: "v1.20.0@sha256:bd2b8b7c9d550ecf04e0bacaf351adce2f82ce67fd3f291075edcee7f8ab4ab4"
+        podResources:
+          requests:
+            cpu: 10m
+            memory: 256Mi
+          limits:
+            memory: 256Mi
     upgrade:
       legacyPolicyCheck:
         # The deadline also counts the kyverno-cli image pull. It stays below spec.timeout so a
@@ -53,6 +76,13 @@ spec:
         activeDeadlineSeconds: 420
         image:
           tag: "v1.20.0@sha256:bd2b8b7c9d550ecf04e0bacaf351adce2f82ce67fd3f291075edcee7f8ab4ab4"
+        podResources:
+          requests:
+            cpu: 10m
+            memory: 256Mi
+          limits:
+            memory: 256Mi
+            cpu: null
     config:
       webhooks:
         namespaceSelector:
@@ -73,16 +103,17 @@ spec:
         enabled: true
         minAvailable: null
         maxUnavailable: 1
+        unhealthyPodEvictionPolicy: AlwaysAllow
       initContainer:
         image:
           tag: "v1.20.0@sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b"
         resources:
           requests:
             cpu: 10m
-            memory: 32Mi
-          limits:
-            cpu: 50m
             memory: 64Mi
+          limits:
+            memory: 64Mi
+            cpu: null
       container:
         image:
           tag: "v1.20.0@sha256:9de49c5416ea536f00a205527197ac048abdf32c5a75d633cd9afff8928f359d"
@@ -91,10 +122,9 @@ spec:
         resources:
           requests:
             cpu: 50m
-            memory: 128Mi
+            memory: 448Mi
           limits:
-            cpu: 500m
-            memory: 384Mi
+            memory: 448Mi
     backgroundController:
       image:
         tag: "v1.20.0@sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7"
@@ -103,12 +133,12 @@ spec:
         enabled: true
         minAvailable: null
         maxUnavailable: 1
+        unhealthyPodEvictionPolicy: AlwaysAllow
       resources:
         requests:
           cpu: 25m
-          memory: 64Mi
+          memory: 128Mi
         limits:
-          cpu: 200m
           memory: 128Mi
     cleanupController:
       image:
@@ -118,12 +148,12 @@ spec:
         enabled: true
         minAvailable: null
         maxUnavailable: 1
+        unhealthyPodEvictionPolicy: AlwaysAllow
       resources:
         requests:
           cpu: 25m
-          memory: 64Mi
+          memory: 128Mi
         limits:
-          cpu: 200m
           memory: 128Mi
     reportsController:
       image:
@@ -133,13 +163,13 @@ spec:
         enabled: true
         minAvailable: null
         maxUnavailable: 1
+        unhealthyPodEvictionPolicy: AlwaysAllow
       resources:
         requests:
           cpu: 25m
-          memory: 64Mi
+          memory: 144Mi
         limits:
-          cpu: 200m
-          memory: 128Mi
+          memory: 144Mi
   postRenderers:
     - kustomize:
         patches:
@@ -158,3 +188,12 @@ spec:
               - op: add
                 path: /spec/priorityClassName
                 value: platform-standard
+          # crds.migration.podResources renders a null CPU limit literally, so the patch removes it.
+          - target:
+              group: batch
+              version: v1
+              kind: Job
+              name: kyverno-migrate-resources
+            patch: |-
+              - op: remove
+                path: /spec/template/spec/containers/0/resources/limits/cpu

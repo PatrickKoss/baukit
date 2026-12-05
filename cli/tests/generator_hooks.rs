@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 
 use baukit_cli::{
     AuthProvider, Component, Components, NewOptions, QualityProfile, doctor, generate_gitops,
-    generate_new,
+    generate_new, generate_scaffolds,
 };
 
 fn strict_auth_options(directory: &Path, name: &str) -> NewOptions {
@@ -481,6 +481,27 @@ fn generate_gitops_adds_missing_files_and_keeps_product_edits() -> anyhow::Resul
     assert_eq!(
         fs::read_to_string(root.join("deploy/gitops/base/edge.yaml"))?,
         "product edit\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn generate_scaffolds_adds_only_the_missing_files() -> anyhow::Result<()> {
+    let seed = tempfile::tempdir()?;
+    let root = generate_new(&strict_auth_options(seed.path(), "scaffold-app"))?;
+    fs::remove_dir_all(root.join("models"))?;
+    fs::write(root.join("compliance/controls.toml"), "# product edit\n")?;
+    assert_eq!(
+        generate_scaffolds(&root)?,
+        [
+            "kept compliance/controls.toml (differs from the template)",
+            "added models/README.md",
+        ]
+    );
+    assert!(root.join("models/README.md").is_file());
+    assert_eq!(
+        fs::read_to_string(root.join("compliance/controls.toml"))?,
+        "# product edit\n"
     );
     Ok(())
 }

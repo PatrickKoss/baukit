@@ -23,12 +23,15 @@ mod erasure;
 mod ingest;
 #[path = "link.rs"]
 mod link;
+#[path = "link_trace.rs"]
+pub(crate) mod link_trace;
 #[path = "reseal.rs"]
 pub(crate) mod reseal;
 pub use delivery::SuiteDeliveryService;
 pub use erasure::{SuiteErasureNotificationService, erase_with_suite};
 pub use ingest::{IngestResult, NoSuiteApplier, SignedHeaders, SuiteIngestService};
 pub use link::SuiteLinkService;
+pub use link_trace::{SuiteLinkTrace, SuiteLinkTraceError};
 pub use reseal::SUITE_RESEAL_BATCH;
 
 #[derive(Debug, Error)]
@@ -117,6 +120,7 @@ pub struct SuiteContext<P: SuitePorts> {
     pub replay: Arc<P::Replay>,
     pub identities: Arc<P::Identities>,
     cipher: SecretCipher,
+    link_trace: SuiteLinkTrace,
     pub initial_replay_days: u32,
     pub share_xp: bool,
 }
@@ -135,6 +139,7 @@ where
             replay: Arc::clone(&self.replay),
             identities: Arc::clone(&self.identities),
             cipher: self.cipher.clone(),
+            link_trace: self.link_trace.clone(),
             initial_replay_days: self.initial_replay_days,
             share_xp: self.share_xp,
         }
@@ -189,9 +194,15 @@ impl<P: SuitePorts> SuiteContext<P> {
             replay: dependencies.replay,
             identities: dependencies.identities,
             cipher: SecretCipher::new(config.cipher),
+            link_trace: SuiteLinkTrace::disabled(),
             initial_replay_days: config.initial_replay_days,
             share_xp: config.share_xp,
         }
+    }
+    /// Writes SuiteLink trace events in a trace build.
+    #[must_use]
+    pub fn with_link_trace(self, link_trace: SuiteLinkTrace) -> Self {
+        Self { link_trace, ..self }
     }
     async fn limit(&self, key: &str, count: u32) -> Result<(), SuiteServiceError> {
         let quota = Quota::new(

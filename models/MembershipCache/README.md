@@ -130,5 +130,6 @@ Known gaps:
   `StartRead` line does not know yet, so the merge may put `DeliverEvent` before `StartRead` and a correct
   run gets rejected. The driver avoids it by holding the read until the hub has answered.
 - Organization updates and seat changes evict too, but the model has no action for them.
-- The HTTP `HubOrganizations` client leaves `trace_clock` as `None`. Only a hub stand-in that sets it gives
-  ordered lines.
+- The HTTP `HubOrganizations` client reads the clock from the answer's `tracestate`. A hub that sends none
+  gives lines without an order. `scripts/trace-e2e.sh`'s `membership-cache` scenario runs a hub stand-in
+  that sends it.

@@ -41,6 +41,9 @@ heavy_slot_dir=${BAUKIT_HEAVY_SLOT_DIR:-}
 ready_poll_seconds=30
 dependency_requeue=5s
 node_registration_attempts=60
+# A hosted CI runner's 16 GB, so a platform that outgrows it also fails on larger hosts. k3d reports
+# the limit to kubelet about 2% high.
+node_memory=15600m
 # The suites import the echo image long before a pod uses it. On a host disk above kubelet's 85%
 # default, image GC would delete it and the tenant pod fails with ErrImageNeverPull.
 kubelet_image_gc_arg='--kubelet-arg=image-gc-high-threshold=100@server:0'
@@ -51,6 +54,9 @@ cluster_lock=${BAUKIT_E2E_CLUSTER_LOCK:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/p
 artifacts_dir=${BAUKIT_E2E_ARTIFACTS:-$repo_root/.ci-gate/platform-e2e}
 state_parent=${BAUKIT_E2E_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/baukit-platform-e2e}
 flux_version=
+# Suites that run the trace-enabled generated backend (trace-fixture.sh).
+trace_suites=(postgres-failover node-drain)
+tla2tools_jar=${TLA2TOOLS_JAR:-${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2tools}
 
 usage() {
   cat >&2 <<EOF
@@ -118,10 +124,28 @@ require_tools() {
   for tool in docker flock git openssl python3 tar; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
   done
+  if needs_trace_fixture; then
+    for tool in cargo java rsync; do
+      command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+    done
+    [[ -f $tla2tools_jar ]] || missing+=("tla2tools (scripts/install-deploy-tools.sh --only tla2tools)")
+  fi
   if ((${#missing[@]})); then
     printf 'ERROR: missing required tools: %s\n' "${missing[*]}" >&2
     exit 2
   fi
+}
+
+# True when a selected suite deploys the trace fixture.
+needs_trace_fixture() {
+  local test_dir suite
+  for test_dir in "${test_dirs[@]}"; do
+    [[ $test_dir == "$e2e_dir/tests" ]] && return 0
+    for suite in "${trace_suites[@]}"; do
+      [[ ${test_dir%/} == */tests/$suite ]] && return 0
+    done
+  done
+  return 1
 }
 
 take_cluster_lock() {
@@ -254,6 +278,7 @@ create_cluster() {
   create_k3d_cluster "$image" "$(free_port)" "$(free_port)" "$(free_port)" \
     --registry-config "$state_dir/registries.yaml" \
     --k3s-arg "$kubelet_image_gc_arg" \
+    --servers-memory "$node_memory" \
     "${etcd_args[@]}" \
     "${kubelet_args[@]}" \
     "${mirror_args[@]}"
@@ -385,10 +410,21 @@ render_overlay() {
 }
 
 report_not_ready() {
+  local unready namespace pod
   printf 'Flux objects that are not Ready:\n' >&2
   kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A --no-headers \
     -o 'custom-columns=KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,MESSAGE:.status.conditions[?(@.type=="Ready")].message' |
     awk '$4 != "True"' >&2 || true
+  printf 'Pods that are not ready:\n' >&2
+  unready=$(kubectl get pods -A --field-selector=status.phase!=Succeeded --no-headers \
+    -o 'custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,WAITING:.status.containerStatuses[*].state.waiting.reason,LAST_EXIT:.status.containerStatuses[*].lastState.terminated.reason,MESSAGE:.status.conditions[?(@.type=="PodScheduled")].message' |
+    awk '$3 != "True"') || true
+  printf '%s\n' "$unready" >&2
+  while read -r namespace pod _; do
+    [ -n "$pod" ] || continue
+    kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=20 </dev/null >&2 || true
+    kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=20 --previous </dev/null >&2 || true
+  done <<<"$unready"
 }
 
 # Usage: flux_items_json <resource>. Prints the list as JSON, or nothing while the API server is
@@ -474,6 +510,24 @@ run_tests() {
     --report-name chainsaw-report
 }
 
+# Peak working set per container over the run, from the in-cluster Prometheus, for sizing
+# memory requests and limits.
+memory_peaks() {
+  local pod
+  pod=$(kubectl -n observability get pods -l app.kubernetes.io/name=prometheus \
+    -o jsonpath='{.items[0].metadata.name}')
+  kubectl -n observability exec "$pod" -c prometheus -- promtool query instant \
+    http://localhost:9090 \
+    "max by (namespace, pod, container) (max_over_time(container_memory_working_set_bytes{container!=\"\",container!=\"POD\"}[3h]))"
+}
+
+# Shows where the Flux workers wait when reconciliation stalls.
+flux_goroutines() {
+  local pod
+  pod=$(kubectl -n flux-system get pods -l app=kustomize-controller -o jsonpath='{.items[0].metadata.name}')
+  kubectl get --raw "/api/v1/namespaces/flux-system/pods/$pod:8080/proxy/debug/pprof/goroutine?debug=2"
+}
+
 collect_artifacts() {
   printf 'Collecting artifacts into %s\n' "$artifacts_dir"
   kubectl get events -A --sort-by=.lastTimestamp >"$artifacts_dir/events.txt" 2>&1 || true
@@ -482,14 +536,30 @@ collect_artifacts() {
   kubectl get nodes,pods -A -o wide >"$artifacts_dir/pods.txt" 2>&1 || true
   kubectl get networkpolicies -A -o yaml >"$artifacts_dir/network-policies.yaml" 2>&1 || true
   kubectl get jobs -A -o yaml >"$artifacts_dir/jobs.yaml" 2>&1 || true
+  kubectl get nodes,pods -A -o json >"$artifacts_dir/pods.json" 2>&1 || true
+  memory_peaks >"$artifacts_dir/memory-peaks.txt" 2>&1 || true
   mkdir -p "$artifacts_dir/logs"
   local server=k3d-$cluster_name-server-0 namespace pod
   docker logs --timestamps "$server" >"$artifacts_dir/logs/$server.log" 2>&1 || true
+  docker exec "$server" ipset save >"$artifacts_dir/ipsets.txt" 2>&1 || true
+  flux_goroutines >"$artifacts_dir/kustomize-controller-goroutines.txt" 2>&1 || true
   docker inspect --format '{{.RestartCount}}' "$server" >"$artifacts_dir/logs/$server.restart-count" 2>&1 || true
   while read -r namespace pod; do
     kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=2000 \
       >"$artifacts_dir/logs/$namespace.$pod.log" 2>&1 || true
   done < <(kubectl get pods -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name)
+}
+
+# Signs continuity/*.json for `baukit evidence` when BAUKIT_EVIDENCE_COSIGN_KEY names a cosign key.
+sign_continuity_records() {
+  local records=$artifacts_dir/continuity config_args=()
+  [[ -d $records ]] || return 0
+  if [[ -z ${BAUKIT_EVIDENCE_COSIGN_KEY:-} ]]; then
+    printf 'Continuity records in %s stay unsigned; set BAUKIT_EVIDENCE_COSIGN_KEY to sign them\n' "$records"
+    return 0
+  fi
+  [[ -z ${BAUKIT_EVIDENCE_SIGNING_CONFIG:-} ]] || config_args=(--signing-config "$BAUKIT_EVIDENCE_SIGNING_CONFIG")
+  python3 "$e2e_dir/continuity.py" sign --dir "$records" --key "$BAUKIT_EVIDENCE_COSIGN_KEY" "${config_args[@]}"
 }
 
 main() {
@@ -509,12 +579,18 @@ main() {
   trap cleanup EXIT
   trap interrupted INT TERM
 
+  if needs_trace_fixture; then
+    printf 'Building the trace fixture images\n'
+    "$e2e_dir/trace-fixture.sh" build "$state_dir"
+    export TLA2TOOLS_JAR=$tla2tools_jar
+  fi
   started=$SECONDS
   create_cluster
   sample_stats &
   stats_pid=$!
   serve_snapshot
   import_echo_image
+  if needs_trace_fixture; then "$e2e_dir/trace-fixture.sh" import "$cluster_name"; fi
   check_pod_security_default
   install_flux
   apply_runtime_identity
@@ -522,6 +598,7 @@ main() {
   wait_for_platform
   printf 'Platform Ready after %ss\n' "$((SECONDS - started))"
   run_tests
+  sign_continuity_records
   kube_bench_report "$artifacts_dir" "k3d-$cluster_name-server-0"
   printf 'platform-e2e passed in %ss\n' "$((SECONDS - started))"
 }

@@ -29,7 +29,9 @@ source settings as `ProductConfig.platform_hub`. All environment keys start with
 | `PLATFORM__STANDALONE_DEFAULT__FEATURES` | JSON array of standalone feature keys, initially `[]`. |
 | `PLATFORM_HUB__TICKET_URL` | Full hub ticket endpoint URL. |
 | `PLATFORM_HUB__SERVICE_TOKEN` | Server-side bearer token with entitlement-read scope. |
-{% if not context.auth_enabled %}| `PLATFORM_HUB__API_URL` | Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/erasures/{erasureId}/completion`. Required in hub mode. |
+{% if context.auth_enabled %}| `PLATFORM_HUB__API_URL` | Hub API base URL. Turns on organization membership reads from `<api_url>/platform/v1/accounts/{suiteSubject}/organizations`. Optional. |
+| `PLATFORM_HUB__IDENTITY_DOMAIN` | The hub's identity domain. The caller's suite subject is `<identity_domain>\|<sub>`. Set it exactly when `API_URL` is set. |
+{% endif %}{% if not context.auth_enabled %}| `PLATFORM_HUB__API_URL` | Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/erasures/{erasureId}/completion`. Required in hub mode. |
 {% endif %}| `PLATFORM_HUB__ALLOW_LOCAL_HTTP` | Allow loopback HTTP for tests and local development, initially `false`. |
 
 With no hub settings, `platform::compose` exposes an `Entitlements` service that
@@ -83,13 +85,32 @@ next section describes.{% endif %} Entitlement events use `EntitlementEventHandl
 known events reach the product handler with `EventContext`. Use
 `context.postgres()` for writes that must commit with the receipt.
 
-When the product adds a `HubAccountPlan` with organizations, wrap its handler in
+Return `PlatformError::Unavailable` for a retry and `Invalid` for permanent rejection.
+
+{% if context.auth_enabled %}## Organization membership
+
+`GET /organizations/{organizationId}/membership` returns the caller's role. With
+`PLATFORM_HUB__API_URL` set, `organization_plan` in
+`backend/crates/{{ context.app_name }}-api/src/organizations.rs` builds a `HubAccountPlan` that reads
+memberships from the hub and caches each one in this replica for at most
+`ORGANIZATION_CACHE_TTL_SECONDS`. `platform::compose_with` wraps the event handler in
+`MembershipEvictionHandler`, so a membership, seat or organization event evicts the
+cached role on the replica that received it. The other replicas keep it until the TTL ends.
+
+The route answers 403 when the hub does not list the caller, when the role is below
+member, and always when no hub API URL is set. It builds the suite subject from the
+token's `sub` claim. If your identity provider keeps the suite ID in another claim,
+change `SUBJECT_CLAIM` and the claims passed to `suite_subject`.
+
+Gate your own organization routes with `require_role` on the same plan. Merge them into
+`PlatformServices.organization_routes`, so they get authentication, rate limits and the
+erasure fence.
+{% else %}When the product adds a `HubAccountPlan` with organizations, wrap its handler in
 `MembershipEvictionHandler::new(plan.clone(), handler)` so membership, seat and
 organization events evict cached roles on this replica. Gate organization
-routes with `require_role`. A `StandaloneAccountPlan` needs an
-`OrganizationMembership` adapter over the product's member table, or
-`NoOrganizationMembers`. Return
-`PlatformError::Unavailable` for a retry and `Invalid` for permanent rejection.
+routes with `require_role`.
+{% endif %}A `StandaloneAccountPlan` needs an `OrganizationMembership` adapter over the
+product's member table, or `NoOrganizationMembers`.
 
 ## Erasure and late events
 

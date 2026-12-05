@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## 0.38.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.38.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.38.0
+
 ## 0.37.0
 
 - `traceparentProvider` receives a second argument, `{ requestId }`, with the `x-request-id` the runtime

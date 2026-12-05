@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - With the `trace-validation` feature the store emits the ErasureSaga trace (`EraseLock`, `EraseProduct`, `EraseCommit`, `Inline`, `Claim`, `WorkerDelete`, `RequestGuarded`, `RequestRejected`) into `baukit_trace_events`, inside the transaction of each step. Attach it with `PostgresErasureStore::with_trace(ErasureTrace::from_env(..))`. `observe_deletion_status` classifies a provider answer like `kernel::deletion_status_outcome` and records it for the trace; the built-in deleters use it. Without the feature nothing changes.

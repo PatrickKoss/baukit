@@ -111,6 +111,7 @@ jobs:
               - 'rust/deny.toml'
               - 'rust/Cargo.toml'
               - 'renovate*.json'
+              - 'scripts/trace-e2e.sh'
               - 'deploy/platform/**'
               - 'deploy/observability/**'
               - 'deploy/observability-platform/**'
@@ -359,6 +360,13 @@ jobs:
           path: .tools
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
       - run: scripts/install-deploy-tools.sh
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "25.0.4+101.0.LTS"
       - name: Host sysctls for local k3s
         run: sudo sysctl -w vm.overcommit_memory=1 vm.panic_on_oom=0 kernel.panic=10 kernel.panic_on_oops=1 fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
       - run: scripts/ci-gate.sh --step platform-e2e
@@ -538,6 +546,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "25.0.4+101.0.LTS"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: typescript/.nvmrc
+      - name: Enable pinned pnpm
+        working-directory: typescript
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable
+          corepack install
       - run: scripts/ci-gate.sh --step model-traces
 
   migrations:
@@ -739,6 +756,10 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "25.0.4+101.0.LTS"
       - name: Generate and verify the fixture
         env:
           BAUKIT_FIXTURE_FLAVORS: ${{ matrix.flavor }}

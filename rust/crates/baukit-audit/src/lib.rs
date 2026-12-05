@@ -3,6 +3,7 @@
 
 mod canonical;
 mod chain;
+mod confidential;
 mod emit;
 mod error;
 mod event;
@@ -23,6 +24,7 @@ pub use canonical::{
     EntryHeader, GENESIS, Hash, chain_hash, entry_bytes, payload_bytes, payload_digest,
 };
 pub use chain::{ChainBreak, ChainHead, ChainVerifier, StoredEntry, VerifyError};
+pub use confidential::{Confidential, ConfidentialRead};
 #[cfg(feature = "postgres")]
 pub use emit::TransactionalAuditEvents;
 pub use emit::{AuditAction, AuditEvents, NoAuditEvents};

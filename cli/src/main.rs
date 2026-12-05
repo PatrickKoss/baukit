@@ -1,16 +1,26 @@
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use anyhow::Result;
 use baukit_cli::{
     NewOptions,
     check::{CheckOptions, CheckRequest, run_check},
     cli::{
-        CheckCommand, Cli, Commands, ComplianceCommand, GenerateCommand, InventoryCommand,
-        ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
+        CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
+        InventoryCommand, ModelsCommand, NewCommand, PolicyCheckCommand, PolicyCommand,
     },
     compliance::{inventory::init as init_inventory, render as render_compliance, write_oscal},
-    doctor, generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
-    models::{CollectRequest, collect},
+    doctor,
+    evidence::{CosignSigner, EvidenceRequest, GhReleaseAssets},
+    generate_dockerfile, generate_gitops, generate_new, generate_openapi_client,
+    generate_scaffolds,
+    models::{
+        CollectRequest, ModelCheckRequest, TlcSource, check as check_models, check_golden, collect,
+        tlc::CurlFetch,
+    },
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
 };
@@ -40,6 +50,10 @@ fn main() -> ExitCode {
                     command: InventoryCommand::Init { root },
                 },
         } => report(init_inventory(&root).map(|line| vec![line])),
+        Commands::Evidence(command) => report(evidence(command)),
+        Commands::Models {
+            command: ModelsCommand::Check { names, models },
+        } => models_check(names, models),
         Commands::Models {
             command:
                 ModelsCommand::Trace {
@@ -47,19 +61,90 @@ fn main() -> ExitCode {
                     models,
                     out,
                 },
-        } => trace_collect(dir, models, out),
+        } => models_trace(dir, models, out),
     }
 }
 
-fn trace_collect(dir: PathBuf, models: PathBuf, out: Option<PathBuf>) -> ExitCode {
-    let out = out.unwrap_or_else(|| {
-        let mut name = dir.as_os_str().to_owned();
-        name.push(".split");
-        PathBuf::from(name)
-    });
-    findings_report(
-        collect(&CollectRequest { dir, models, out }).map(|report| (report.lines, report.failed)),
+/// Baukit's gate logs to `.ci-gate`, a product's to `.quality-gate`.
+fn default_gate_dir(root: &Path) -> PathBuf {
+    let product = Path::new(".quality-gate");
+    if root.join(product).join("timings.txt").is_file() {
+        product.to_path_buf()
+    } else {
+        PathBuf::from(".ci-gate")
+    }
+}
+
+fn evidence(command: EvidenceCommand) -> Result<Vec<String>> {
+    let root = command.root;
+    let default_config = root.join("deploy/cosign-signing-config.json");
+    let signer = CosignSigner {
+        key: command.key,
+        public_key: root.join(command.public_key),
+        signing_config: command
+            .signing_config
+            .map(|config| root.join(config))
+            .or_else(|| default_config.is_file().then_some(default_config)),
+    };
+    let gate_dir = command.gate_dir.unwrap_or_else(|| default_gate_dir(&root));
+    let out = command.out.unwrap_or_else(|| gate_dir.join("evidence"));
+    let request = EvidenceRequest {
+        out: root.join(out),
+        release: command.release,
+        attestations: command.attestations,
+        gate_dir,
+        policy_reports: command.policy_reports,
+        restore_drills: command.restore_drills,
+        allow_missing: command.allow_missing,
+        root,
+    };
+    let assets = GhReleaseAssets {
+        repository: command.repo,
+    };
+    baukit_cli::evidence::collect(&request, &assets, &signer).map(|report| report.lines)
+}
+
+/// `$BAUKIT_TOOLS_DIR`, else `.tools` next to the models directory.
+fn tools_dir(models: &Path) -> PathBuf {
+    env::var_os("BAUKIT_TOOLS_DIR").map_or_else(
+        || {
+            models
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(".tools")
+        },
+        PathBuf::from,
     )
+}
+
+fn models_check(names: Vec<String>, models: PathBuf) -> ExitCode {
+    let tlc = TlcSource {
+        tools: &tools_dir(&models),
+        fetch: &CurlFetch,
+    };
+    findings_report(
+        check_models(&ModelCheckRequest { models, names }, &tlc)
+            .map(|report| (report.lines, report.failed)),
+    )
+}
+
+fn models_trace(dir: Option<PathBuf>, models: PathBuf, out: Option<PathBuf>) -> ExitCode {
+    let tlc = TlcSource {
+        tools: &tools_dir(&models),
+        fetch: &CurlFetch,
+    };
+    let report = match dir {
+        None => check_golden(&models, &tlc),
+        Some(dir) => {
+            let out = out.unwrap_or_else(|| {
+                let mut name = dir.as_os_str().to_owned();
+                name.push(".split");
+                PathBuf::from(name)
+            });
+            collect(&CollectRequest { dir, models, out }, &tlc)
+        }
+    };
+    findings_report(report.map(|report| (report.lines, report.failed)))
 }
 
 fn policy_check(command: &PolicyCheckCommand) -> ExitCode {
@@ -92,7 +177,7 @@ fn check(command: &CheckCommand) -> ExitCode {
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
-    reason = "CLI user output: `baukit check` `baukit policy check` and `baukit models trace` print findings and map them to their exit codes"
+    reason = "CLI user output: the check commands print findings and map them to their exit codes"
 )]
 fn findings_report(outcome: Result<(Vec<String>, bool)>) -> ExitCode {
     match outcome {
@@ -144,6 +229,7 @@ fn generate(command: &GenerateCommand) -> Result<Vec<String>> {
                 .collect())
         }
         GenerateCommand::Gitops => generate_gitops(&env::current_dir()?),
+        GenerateCommand::Scaffolds => generate_scaffolds(&env::current_dir()?),
         GenerateCommand::ReleaseAgeExcludes => release_age_excludes(&env::current_dir()?),
         GenerateCommand::OpenapiClient => {
             generate_openapi_client(&env::current_dir()?)?;

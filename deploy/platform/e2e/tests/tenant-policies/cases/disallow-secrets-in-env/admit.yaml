@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: admission-file-secret
+  namespace: e2e-deny-disallow-secrets-in-env
+  labels:
+    app: admission-file-secret
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: ReplicaSet
+      name: admission
+      uid: 00000000-0000-0000-0000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  priorityClassName: tenant-standard
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: localhost/baukit-e2e/echo:local
+      resources:
+        requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+        limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      env:
+        - name: API_TOKEN_FILE
+          value: /run/secrets/admission/token
+      volumeMounts:
+        - name: token
+          mountPath: /run/secrets/admission
+          readOnly: true
+  volumes:
+    - name: token
+      secret:
+        secretName: admission-token

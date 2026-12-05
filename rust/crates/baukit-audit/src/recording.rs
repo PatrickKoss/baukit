@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::Timestamp;
 
-use crate::{AuditAction, AuditError, AuditEvents};
+use crate::{AuditAction, AuditError, AuditEvents, ConfidentialRead};
 
 /// One action a [`RecordingAuditEvents`] saw: its event type and every account id it named.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +18,7 @@ impl RecordedAction {
             | AuditAction::ApiTokenCreated { account, .. }
             | AuditAction::ApiTokenRevoked { account, .. }
             | AuditAction::DataExported { account, .. }
+            | AuditAction::OwnDataExported { account, .. }
             | AuditAction::SubjectErased { account, .. }
             | AuditAction::ConsentChanged { account, .. } => vec![account.to_owned()],
             AuditAction::RoleChanged { actor, account, .. } => actor
@@ -25,7 +26,8 @@ impl RecordedAction {
                 .chain([account])
                 .map(str::to_owned)
                 .collect(),
-            AuditAction::ConfigChanged { actor, .. } => {
+            AuditAction::ConfigChanged { actor, .. }
+            | AuditAction::ConfidentialRead(ConfidentialRead { actor, .. }) => {
                 actor.into_iter().map(str::to_owned).collect()
             }
         };

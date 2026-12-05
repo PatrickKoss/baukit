@@ -46,6 +46,7 @@ uuid.workspace = true
 {% endif %}{% if context.platform %}ed25519-dalek = "3.0.0"
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
 {% endif %}{% if not context.auth_enabled and not context.platform %}jiff.workspace = true
+{% endif %}{% if context.auth_enabled %}jsonschema = { version = "0.58.5", default-features = false }
 {% endif %}baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
 {% if context.worker %}baukit-egress.workspace = true
 {% endif %}proptest = "1.12.0"
@@ -165,4 +166,9 @@ path = "src/bin/platform-purge.rs"
 [[test]]
 name = "platform_integration"
 path = "../../tests/platform_integration.rs"
+{% endif -%}
+{% if context.platform and context.auth_enabled %}
+[[test]]
+name = "organization_membership"
+path = "../../tests/organization_membership.rs"
 {% endif %}

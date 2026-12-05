@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baukit.dev/schemas/data-subject/export-v1.schema.json",
+  "title": "baukit data subject export, format version 1",
+  "description": "Everything a product holds about one account, as categories of JSON records. Category names come from the product's data inventory.",
+  "type": "object",
+  "required": ["format", "formatVersion", "exportedAt", "categories"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "baukit.data-subject.export",
+      "description": "Names this format."
+    },
+    "formatVersion": {
+      "const": "1",
+      "description": "A new version is a breaking change. Readers reject versions they do not know."
+    },
+    "exportedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$",
+      "description": "RFC 3339 time in UTC when the product read the records."
+    },
+    "categories": {
+      "type": "array",
+      "description": "One entry per category, each name at most once, in a stable order.",
+      "items": { "$ref": "#/$defs/category" }
+    }
+  },
+  "$defs": {
+    "category": {
+      "type": "object",
+      "description": "The records of one category. Each part of an asynchronous export operation has this shape too.",
+      "required": ["category", "records"],
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_.-]*$",
+          "description": "Stable category name without subject data."
+        },
+        "records": {
+          "type": "array",
+          "description": "Product records in a stable order. Each record is a JSON object.",
+          "items": { "type": "object" }
+        }
+      }
+    }
+  }
+}

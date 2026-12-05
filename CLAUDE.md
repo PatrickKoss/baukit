@@ -25,7 +25,7 @@ typescript/packages/ a11y-core, analytics-core, analytics-posthog-{web,native},
                     integrations-client, localization-core, navigation,
                     notifications-{core,expo}, preferences-core,
                     purchases-{core,revenuecat}, pwa-web, suite-client,
-                    sync-client, telemetry-{web,native}, type-guards, ui-tokens
+                    sync-client, telemetry-{web,native}, trace-validation, type-guards, ui-tokens
 cli/                `baukit` CLI (scaffolds products from templates/)
 templates/          project templates consumed by the CLI
 deploy/             Helm chart, observability (dashboards, alerts, recording rules),

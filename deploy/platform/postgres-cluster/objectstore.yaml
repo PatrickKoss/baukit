@@ -9,9 +9,8 @@ spec:
     resources:
       requests:
         cpu: 25m
-        memory: 64Mi
+        memory: 256Mi
       limits:
-        cpu: 200m
         memory: 256Mi
   configuration:
     # Required schema marker. The overlay MUST replace this entire path.

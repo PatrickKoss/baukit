@@ -44,7 +44,8 @@ gate lock such as `android.lock` or `browser.lock`.
 `--without NAME` drops `e2e-NAME` from the rendered overlay and from every `dependsOn` list. It is for
 debugging and for measuring while a known blocker is open; a run with it is not a passing gate. If the
 platform does not converge, the runner prints every Kustomization and HelmRelease that is not Ready
-with its condition message.
+with its condition message, and every Pending pod with the scheduler's message. The node has the
+memory of a hosted CI runner, and as there, four suites run at once.
 
 `overlay/` holds the GitRepository and one Flux Kustomization per base. It composes every base except
 `hcloud` and `posthog`, plus:
@@ -148,6 +149,17 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   sized for one instance, so the suite covers the single-instance case the local and small overlays run.
   Its client inserts one row per second, and the suite records the recovery time and data-loss
   window described below.
+- `tests/postgres-failover` and `tests/node-drain` also run a generated backend built with the trace
+  feature, each with its own CNPG cluster. `trace-fixture.sh` builds and deploys it, and
+  `trace_workload.py` writes and pulls items in a Job, which also queues jobs for the worker. The
+  traffic runs while the primary is gone, and while the API and worker pods go through the Eviction
+  API. The API and worker write traces to a PVC. Before the suite ends it copies them to
+  `traces/<suite>/` in the artifacts directory, and `baukit models trace --collect` must accept the
+  JobLease and SyncPull traces. `node-drain` checks JobLease on both sides of the eviction, but SyncPull
+  only for the evicted API pod: its replacement never saw the owner's first writes, which the model
+  starts from. The suite prints the replacement's trace file and keeps it in
+  `traces/node-drain/left-out/`. `run.sh` needs `cargo`, `java`, `rsync` and tla2tools
+  (`scripts/install-deploy-tools.sh --only tla2tools`) when one of the two suites is selected.
 - The Flagger rollback is `tests/canary`: the `echo-faulty` image fails the error gate twice and
   Flagger leaves the primary on the healthy image.
 
@@ -167,8 +179,39 @@ The restore replays only archived WAL, so the last row of `backup-restore` is of
 window covers the time since the last archived segment. `BAUKIT_E2E_FAILOVER_RTO_SECONDS`,
 `BAUKIT_E2E_FAILOVER_RPO_SECONDS`, `BAUKIT_E2E_RESTORE_RTO_SECONDS` and
 `BAUKIT_E2E_RESTORE_RPO_SECONDS` change the targets. A value above its target writes the record with
-`"passed": false` and fails the suite. `test_continuity.py` covers the measurement and runs in
+`"passed": false` and fails the suite.
+
+`tests/restore-test-cronjob` writes `continuity/restore-test-cronjob.json` from the `restore drill
+timing:` line of the CronJob: restore start to verified sentinel is the recovery time, against the
+`BAUKIT_E2E_RESTORE_*` targets. When `BAUKIT_EVIDENCE_COSIGN_KEY` names a cosign key, `run.sh` signs
+every record with `continuity.py sign` after the suites pass, for `baukit evidence`
+(`BAUKIT_EVIDENCE_SIGNING_CONFIG` adds a signing config). `test_continuity.py` covers the measurement and runs in
 `platform-validate`.
+
+## Tenant policies in Deny
+
+`tests/admission` covers every policy that already denies. `tests/tenant-policies` covers the tenant
+rules from the assurance plan (KY-S, KY-R) that still run in Audit: `disallow-secrets-in-env`,
+`require-workload-netpol`, `require-memory-limit-equals-request`, `require-pdb-for-replicated`,
+`require-priorityclass`, `require-pod-antiaffinity` and `restrict-secret-list-rbac`. The platform keeps
+them in Audit. The suite reads each live policy, and `deny_copy.py` turns it into `e2e-deny-<policy>`
+with `validationActions: [Deny]`, background scanning off and a namespace selector on
+`baukit.dev/e2e-deny-copy=<policy>`. Only the namespace `e2e-deny-<policy>` carries that label, and the
+copy drops cluster-scoped resources such as ClusterRoles, so no other namespace sees a Deny.
+
+Each `cases/<policy>/` holds `deny.yaml`, `admit.yaml` and an optional `setup.yaml`, like
+`tests/admission`. The deny manifest must fail with `Policy e2e-deny-<policy> failed:` and the admit
+manifest must pass every policy in the cluster. Tenant namespaces wait for the `generate-tenant-defaults`
+objects first, so the generated NetworkPolicies and LimitRange take part. `require-workload-netpol`
+denies a pod that only the generated `default-deny` and `allow-dns-egress` select.
+`require-memory-limit-equals-request` runs in a namespace that is not a tenant, because the generated
+LimitRange gives every tenant container a 500m CPU limit by default and the policy forbids CPU limits.
+`restrict-secret-list-rbac` exempts tenants, so it also runs outside one.
+
+The `generated-defaults` step checks the generated objects, server-side dry-runs each one as Kyverno
+wrote it (every Deny policy must admit it), deletes `default-deny` and waits for Kyverno to recreate it.
+`test_deny_copy.py` fails when an Audit ValidatingPolicy outside its list of older rules has no case,
+when a case names another namespace, or when a case manifest is a kind the policy does not match.
 
 ## Persistent clusters
 

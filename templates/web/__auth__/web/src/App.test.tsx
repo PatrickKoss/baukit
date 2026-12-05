@@ -12,19 +12,26 @@ const mocks = vi.hoisted(() => ({
   subscribeSessionExpired: vi.fn(),
   session: vi.fn(),
   clearSession: vi.fn(),
+  deleteProfile: vi.fn(),
+  hasSession: vi.fn(() => true),
+  signIn: vi.fn(() => Promise.resolve()),
 }));
 vi.mock('./api', () => ({ currentUser: mocks.currentUser, listItems: mocks.listItems }));
 vi.mock('./auth', () => ({
   authClient: {
-    hasSession: () => true,
+    hasSession: mocks.hasSession,
     handleCallback: () => Promise.resolve(false),
     subscribeSessionExpired: mocks.subscribeSessionExpired,
     providerLabel: 'local Keycloak',
     session: mocks.session,
     clearSession: mocks.clearSession,
-    signIn: vi.fn(),
+    signIn: mocks.signIn,
     signOut: vi.fn(),
   },
+}));
+vi.mock('./delete-profile', () => ({
+  createDeleteProfileClient: vi.fn(() => Promise.resolve({})),
+  deleteProfile: mocks.deleteProfile,
 }));
 vi.mock('./analytics', () => ({
   analytics: { consent: 'denied', reset: vi.fn(), identify: mocks.identify, capture: vi.fn() },
@@ -37,8 +44,11 @@ import { App } from './App';
 let expired: ((event: SessionExpiredEvent) => void) | undefined;
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
   vi.clearAllMocks();
   mocks.session.mockResolvedValue(undefined);
+  mocks.hasSession.mockReturnValue(true);
   mocks.subscribeSessionExpired.mockImplementation((listener: (event: SessionExpiredEvent) => void) => {
     expired = listener;
     return () => { expired = undefined; };
@@ -105,4 +115,48 @@ it('reports a session failure that retrying cannot fix', async () => {
   });
   expect(document.body.textContent).not.toContain('upstream detail');
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+
+it('offers sign-in on the public deletion link and returns there after sign-in', async () => {
+  mocks.hasSession.mockReturnValue(false);
+  window.history.replaceState(null, '', '/?page=delete-profile');
+  const signedOut = render(<QueryClientProvider client={new QueryClient()}><App /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in to delete your account' }));
+  expect(mocks.signIn).toHaveBeenCalledTimes(1);
+  signedOut.unmount();
+
+  window.history.replaceState(null, '', '/');
+  mocks.hasSession.mockReturnValue(true);
+  await renderProfile('returning-profile');
+
+  await waitFor(() => { expect(window.location.search).toBe('?page=delete-profile'); });
+  expect(await screen.findByRole('button', { name: 'Continue to confirmation' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Sign in to delete your account' })).toBeNull();
+});
+
+it('stays on the home page after a sign-in that did not start at the deletion link', async () => {
+  await renderProfile('home-profile');
+  expect(window.location.search).toBe('');
+  expect(screen.queryByRole('button', { name: 'Continue to confirmation' })).toBeNull();
+});
+
+it('keeps the deletion result on screen after erasure signs the user out', async () => {
+  mocks.deleteProfile.mockImplementation((options: { onSignedOut: () => void }) => {
+    options.onSignedOut();
+    return Promise.resolve({
+      status: 'erased',
+      receipt: { status: 'completed', operationId: 'erase-1' },
+      warnings: [],
+    });
+  });
+  window.history.replaceState(null, '', '/?page=delete-profile');
+  await renderProfile('deleted-profile');
+  const start = await screen.findByRole<HTMLButtonElement>('button', { name: 'Continue to confirmation' });
+  await waitFor(() => { expect(start.disabled).toBe(false); });
+  fireEvent.click(start);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete profile and sign-in account' }));
+
+  await screen.findByText(/have been deleted. You are signed out/u);
+  expect(screen.getByRole('button', { name: 'Sign in with local Keycloak' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Sign in to delete your account' })).toBeNull();
 });

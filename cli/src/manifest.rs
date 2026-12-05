@@ -97,6 +97,15 @@ impl PostgresManifest {
 pub const DEFAULT_GITOPS_DOMAIN: &str = "lab.example.com";
 pub const DEFAULT_GITOPS_REGISTRY: &str = "ghcr.io/example";
 
+/// Which repository builds, signs and pins the product's images.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleasedBy {
+    #[default]
+    Product,
+    External,
+}
+
 /// Where the `deploy/gitops` overlays point: the lab domain, the image registry and the realm.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +124,9 @@ pub struct GitopsManifest {
     /// Realm name; defaults to the app name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realm: Option<String>,
+    /// `external` leaves the release workflows, scripts and overlays out of the template.
+    #[serde(default)]
+    pub released_by: ReleasedBy,
 }
 
 impl Default for GitopsManifest {
@@ -125,6 +137,7 @@ impl Default for GitopsManifest {
             lab_registry: None,
             identity_url: None,
             realm: None,
+            released_by: ReleasedBy::default(),
         }
     }
 }

@@ -9,6 +9,9 @@ from process_runner import run_process
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/trace-e2e.sh"
 JOBS = Path("crates/baukit-jobs/src")
+PLAN = Path("crates/baukit-suite/src/platform/plan_organization.rs")
+LINK = Path("crates/baukit-suite/src/services/link.rs")
+SUITE_STORE = Path("crates/baukit-suite/src/adapters/postgres/mod.rs")
 SESSION = Path("crates/baukit-auth/src/browser_session/service.rs")
 JOBS_FILES = (JOBS / "store.rs", JOBS / "store/lease.rs")
 
@@ -50,6 +53,16 @@ case " $* " in *" build "*) exit 1 ;; esac
 """
 
 
+TRACED = ("trace-migrate", "trace-api", "trace-worker-1", "trace-worker-2")
+
+
+def write_compose(fixture: Path, services: tuple[str, ...] = TRACED) -> None:
+    lines = ["services:", "  postgres:", "    image: postgres"]
+    for service in services:
+        lines += [f"  {service}:", "    build: ."]
+    (fixture / "compose.yaml").write_text("\n".join([*lines, "volumes: {}", ""]))
+
+
 class FakeTools:
     def __init__(self, test: unittest.TestCase) -> None:
         self.root = Path(tempfile.mkdtemp())
@@ -66,6 +79,11 @@ class FakeTools:
             tool = self.bin / name
             tool.write_text(body)
             tool.chmod(0o755)
+
+    def replace(self, name: str, body: str) -> None:
+        tool = self.bin / name
+        tool.write_text(body)
+        tool.chmod(0o755)
 
     def env(self, **extra: str) -> dict[str, str]:
         env = scrubbed_env()
@@ -86,7 +104,7 @@ class TraceE2eRevertTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rust = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.rust)
-        for relative in (*JOBS_FILES, SESSION):
+        for relative in (*JOBS_FILES, SESSION, PLAN, LINK, SUITE_STORE):
             target = self.rust / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "rust" / relative, target)
@@ -111,6 +129,25 @@ class TraceE2eRevertTest(unittest.TestCase):
         )
         self.assertNotIn("service.refresh_detached(&credential)", reverted)
         self.assertIn("self.refresh_detached(credential).await", reverted)
+
+    def test_membership_revert_ignores_the_eviction_epoch(self) -> None:
+        check = "if members.epoch(&key) != started {"
+        self.assertIn(check, (ROOT / "rust" / PLAN).read_text())
+        code, output = run("revert", "membership-no-epoch", str(self.rust))
+        self.assertEqual(code, 0, output)
+        reverted = (self.rust / PLAN).read_text()
+        self.assertNotIn(check, reverted)
+        self.assertIn("if false && members.epoch(&key) != started {", reverted)
+
+    def test_suite_link_revert_prepares_a_new_link_for_every_complete(self) -> None:
+        stored = "request.exchange.clone())"
+        guard = "AND consumed_at IS NULL AND initiator_link_id IS NULL"
+        self.assertIn(stored, (ROOT / "rust" / LINK).read_text())
+        self.assertIn(guard, (ROOT / "rust" / SUITE_STORE).read_text())
+        code, output = run("revert", "suitelink-fresh-prepare", str(self.rust))
+        self.assertEqual(code, 0, output)
+        self.assertNotIn(stored, (self.rust / LINK).read_text())
+        self.assertNotIn(guard, (self.rust / SUITE_STORE).read_text())
 
     def test_revert_fails_when_the_fixed_code_moved(self) -> None:
         (self.rust / SESSION).write_text("fn refresh() {}\n")
@@ -140,7 +177,7 @@ class TraceE2eFixtureTest(unittest.TestCase):
         self.assertEqual(
             self.tools.calls(),
             [
-                f"cargo wrapper=sccache clean -p baukit-cli --manifest-path {manifest} {target}",
+                f"cargo wrapper= clean -p baukit-cli --manifest-path {manifest} {target}",
                 f"cargo wrapper= build --manifest-path {manifest} --bin baukit {target}",
                 f"baukit new tvx --backend --worker --web --auth oidc --dir {self.parent} "
                 f"--baukit-path {ROOT / 'rust'}",
@@ -164,6 +201,7 @@ class TraceE2eImageCacheTest(unittest.TestCase):
         self.tools = FakeTools(self)
         self.fixture = self.tools.root / "tvx"
         self.fixture.mkdir()
+        write_compose(self.fixture)
 
     def cache_prefixes(self, *revert: str) -> list[str]:
         out = self.tools.root / f"out-{'-'.join(revert) or 'fixed'}"
@@ -224,6 +262,7 @@ class TraceE2ePlatformTest(unittest.TestCase):
     def override(self, scenario: str) -> str:
         fixture = self.tools.root / "tvp-app"
         fixture.mkdir(exist_ok=True)
+        write_compose(fixture)
         out = self.tools.root / f"out-{scenario}"
         env = self.tools.env(TRACE_E2E_PROJECT="tvp-e2e")
         code, output = run("run", str(fixture), str(out), scenario, env=env)
@@ -237,8 +276,113 @@ class TraceE2ePlatformTest(unittest.TestCase):
         self.assertIn('TVP_APP__PLATFORM_HUB__ALLOW_LOCAL_HTTP: "true"', api)
         self.assertEqual(override.count("RECEIVER_SECRET"), 1)
 
+    def test_membership_cache_runs_the_hub_next_to_the_api(self) -> None:
+        override = self.override("membership-cache")
+        api = override.split("  trace-api:")[1].split("  trace-worker-1:")[0]
+        hub = override.split("  trace-hub:")[1]
+        self.assertIn("TVP_APP__PLATFORM_HUB__API_URL: http://localhost:8097", api)
+        self.assertIn("TVP_APP__PLATFORM_HUB__IDENTITY_DOMAIN:", api)
+        self.assertIn("HUB_LISTEN: 127.0.0.1:8097", hub)
+        self.assertIn("network_mode: service:trace-net", hub)
+
     def test_other_scenarios_keep_the_api_standalone(self) -> None:
         self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
+
+
+class TraceE2eImagesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tools = FakeTools(self)
+
+    def test_backend_fixture_has_neither_web_nor_auth(self) -> None:
+        parent = self.tools.root / "fixtures"
+        code, output = run("backend-fixture", str(parent), "tvb", env=self.tools.env())
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            self.tools.calls()[-1],
+            f"baukit new tvb --backend --worker --dir {parent} --baukit-path {ROOT / 'rust'}",
+        )
+
+    def test_images_builds_each_process_with_the_trace_feature(self) -> None:
+        fixture = self.tools.root / "tvb"
+        fixture.mkdir()
+        self.tools.replace("docker", '#!/bin/sh\necho "docker $*" >>"$FAKE_LOG"\n')
+        self.tools.replace("rsync", "#!/bin/sh\n")
+        code, output = run("images", str(fixture), "repo/x", "local", env=self.tools.env())
+        self.assertEqual(code, 0, output)
+        calls = self.tools.calls()
+        for call, target, image in zip(
+            calls,
+            ("api", "worker", "migrate"),
+            ("repo/x:local", "repo/x-worker:local", "repo/x-migrate:local"),
+            strict=True,
+        ):
+            self.assertIn(f"--target {target} ", call)
+            self.assertIn(f"--tag {image} ", call)
+            self.assertIn("--build-arg BAUKIT_TRACE_VALIDATION=1 ", call)
+            self.assertIn(f"--build-arg BAUKIT_DESTINATION={ROOT / 'rust'} ", call)
+
+
+GATE_CURL = """#!/bin/sh
+echo "curl $*" >>"$FAKE_LOG"
+case " $* " in
+  *"/sync/items"*)
+    echo '{"changes":[],"nextRevision":4,"nextId":"","horizonRevision":4,"more":false}'
+    ;;
+  *) echo '{"id":"7c0a7ad8-57b7-4b0a-9d0e-0d8f9b0f2f11"}' ;;
+esac
+"""
+GATE_DOCKER = """#!/bin/sh
+echo "docker $*" >>"$FAKE_LOG"
+case "$*" in *"count(*)"*) echo 0 ;; esac
+"""
+GATE_BAUKIT = """#!/bin/sh
+printf '%s\\n' "$FAKE_COLLECT"
+exit "$FAKE_COLLECT_STATUS"
+"""
+
+
+class TraceE2eFixtureGateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tools = FakeTools(self)
+        self.tools.replace("docker", GATE_DOCKER)
+        self.tools.replace("curl", GATE_CURL)
+        self.tools.replace("rsync", "#!/bin/sh\n")
+        self.tools.replace("baukit", GATE_BAUKIT)
+        self.fixture = self.tools.root / "tvg"
+        self.fixture.mkdir()
+
+    def gate(self, services: tuple[str, ...], collected: str, status: int = 0) -> tuple[int, str]:
+        write_compose(self.fixture, services)
+        env = self.tools.env(
+            BAUKIT_BIN=str(self.tools.bin / "baukit"),
+            FAKE_COLLECT=collected,
+            FAKE_COLLECT_STATUS=str(status),
+        )
+        return run("run", str(self.fixture), str(self.tools.root / "out"), "fixture-gate", env=env)
+
+    def test_a_backend_without_workers_needs_only_syncpull(self) -> None:
+        code, output = self.gate(TRACED[:2], "ok out/SyncPull/part-0.ndjson")
+        self.assertEqual(code, 0, output)
+        up = next(call for call in self.tools.calls() if " up -d --wait " in call)
+        self.assertTrue(up.endswith("--wait trace-api"), up)
+        self.assertFalse([call for call in self.tools.calls() if "authorization" in call])
+
+    def test_a_backend_with_workers_needs_joblease_too(self) -> None:
+        code, output = self.gate(TRACED, "ok out/SyncPull/part-0.ndjson")
+        self.assertEqual(code, 1, output)
+        self.assertIn("collect accepted no JobLease trace", output)
+        accepted = "ok out/SyncPull/part-0.ndjson\nok out/JobLease/part-0.ndjson"
+        code, output = self.gate(TRACED, accepted)
+        self.assertEqual(code, 0, output)
+
+    def test_a_rejected_trace_fails_and_prints_the_first_unmatched_line(self) -> None:
+        rejected = (
+            "ok out/JobLease/part-0.ndjson\nFAIL out/SyncPull/part-0.ndjson\n"
+            'line 3: {"event":"Write"}'
+        )
+        code, output = self.gate(TRACED, rejected, status=1)
+        self.assertEqual(code, 1, output)
+        self.assertIn('line 3: {"event":"Write"}', output)
 
 
 if __name__ == "__main__":

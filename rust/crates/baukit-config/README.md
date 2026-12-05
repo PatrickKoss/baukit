@@ -55,16 +55,23 @@ seconds: `statement_timeout` (29), `lock_timeout` (5), `idle_in_transaction_sess
 
 ## Layering
 
-Three layers apply in order, each overriding the last:
+Four layers apply in order, each overriding the last:
 
 1. serde defaults from the config types
 2. an optional local file, `config/local.toml` unless you change it
-3. environment variables
+3. the files in the directory that `<PREFIX>_SECRETS_DIR` names
+4. environment variables
 
 Environment variables use the application prefix and a double underscore for nesting, so
 `MYAPP__HTTP__PORT=8080` sets `http.port`. The prefix is derived from the application name, with
 `-` becoming `_`; a name with characters outside ASCII letters, digits, `_`, and `-` is a
 `LoadError::InvalidPrefix` rather than a silently mangled prefix.
+
+Secret files keep credentials out of the process environment. Name each file like the variable it
+replaces, for example `MYAPP__DATABASE__URL`. The loader takes the whole file as the value, including
+a trailing newline, and ignores files without the prefix. With `MYAPP_SECRETS_DIR` set, a missing
+directory or an unreadable file fails the load. The `baukit-app` chart sets the variable and mounts the
+directory when `config.secretDelivery` is `files`.
 
 A `.env` file is read only when the loader's environment is `Environment::Local`. Deployed processes
 get their environment from the orchestrator, and a stray `.env` on a production image must not be

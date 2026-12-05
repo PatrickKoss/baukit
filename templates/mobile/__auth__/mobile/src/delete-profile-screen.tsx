@@ -13,6 +13,8 @@ interface DeleteProfileScreenProps {
   readonly erase: () => Promise<ProductProfileErasureResult>;
   readonly poll?: (operationId: string, signal: AbortSignal) => Promise<ProfileErasureOperation>;
   readonly available?: boolean;
+  /** Set while signed out: the idle screen asks for sign-in instead of confirmation. */
+  readonly onSignIn?: () => void;
 }
 
 type State =
@@ -194,6 +196,7 @@ export function DeleteProfileScreen({
   erase,
   poll,
   available = true,
+  onSignIn,
 }: DeleteProfileScreenProps): ReactElement {
   const { t } = useTranslation('home');
   const { theme } = useTheme();
@@ -231,15 +234,22 @@ export function DeleteProfileScreen({
           {message}
         </Text>
       )}
-      <ErasureActions
-        state={state}
-        available={available}
-        canCheck={canCheck}
-        polling={polling}
-        setState={setState}
-        submit={submit}
-        styles={styles}
-      />
+      {state === 'idle' && onSignIn !== undefined ? (
+        <>
+          <Text style={styles.text}>{t('erasure.signInPrompt')}</Text>
+          <ActionButton label={t('erasure.signIn')} onPress={onSignIn} />
+        </>
+      ) : (
+        <ErasureActions
+          state={state}
+          available={available}
+          canCheck={canCheck}
+          polling={polling}
+          setState={setState}
+          submit={submit}
+          styles={styles}
+        />
+      )}
     </ScrollView>
   );
 }

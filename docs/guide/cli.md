@@ -31,17 +31,20 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit generate dockerfile` | Renders `backend/Dockerfile` from `[backend.image]` and the web image files from `[web.image]`. |
 | `baukit generate openapi-client` | Writes TypeScript declarations for every `openapi.consumers` entry. |
 | `baukit generate gitops` | Adds the GitOps overlays and release workflows a product is missing. |
+| `baukit generate scaffolds` | Adds `models/README.md` and `compliance/controls.toml` when they are missing. |
 | `baukit generate release-age-excludes` | Prints the pnpm `minimumReleaseAgeExclude` blocks for a fresh `@baukit/*` pin. |
 | `baukit check [RULE...]` | Runs the shared code rules. |
 | `baukit policy check` | Runs the Kyverno policies offline over the product's chart renders. |
 | `baukit compliance oscal` | Renders `compliance/oscal/component-definition.json` from `compliance/controls.toml`. |
 | `baukit compliance render` | Writes the TOM document, control matrix, ASVS checklist, OSCAL JSON and the documents from `data-inventory.toml`. See [Compliance](compliance.md). |
 | `baukit compliance inventory init` | Writes an unclassified `data-inventory.toml` with every migrated table and column. Refuses to overwrite one. See [Compliance](compliance.md). |
-| `baukit models trace --collect DIR` | Merges the trace files of every process under `DIR`, splits them per model and entity, and checks each part with `models/trace-check.sh`. |
+| `baukit evidence --release TAG` | Collects SBOMs, VEX, provenance, the gate summary, policy reports, signed restore drill records and the control matrix into one archive signed with the product cosign key. Flags: `--root`, `--out`, `--repo`, `--attestations`, `--gate-dir`, `--policy-reports`, `--restore-drills`, `--key`, `--public-key`, `--signing-config`, `--allow-missing`. See [Compliance](compliance.md#collect-the-evidence-of-a-release). |
+| `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
+| `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
 
-`new`, `doctor`, `generate` and `compliance` exit 0 on success and 1 on any error. `check` and
-`policy check` have their own exit codes, listed below. `models trace` exits 1 on a rejected trace and 2
-when it cannot read the traces; the
+`new`, `doctor`, `generate`, `compliance` and `evidence` exit 0 on success and 1 on any error. `check` and
+`policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
+`models trace` on a rejected trace; both exit 2 when they cannot run; the
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
@@ -161,9 +164,15 @@ Adds the files a product without GitOps lacks: `deploy/gitops/**`,
 `deploy/cosign-signing-config.json`, `.github/workflows/release.yml`,
 `.github/workflows/promote.yml`, and the release, promote, signing and pin scripts under
 `scripts/`. It renders them from `baukit.toml`, writes only missing files, and prints
-`added PATH` or `kept PATH (differs from the template)`. It fails without a backend. Run
+`added PATH` or `kept PATH (differs from the template)`. It fails without a backend and when
+`[gitops] released_by` is `"external"`. Run
 `baukit check template-files --update` afterwards and follow `deploy/gitops/README.md`.
 [Deploy a product](deploying.md) covers the rest.
+
+### `baukit generate scaffolds`
+
+Adds `models/README.md` and `compliance/controls.toml` to a product created before the templates had
+them. It never changes an existing file, and prints `added PATH` or `kept PATH (differs from the template)`.
 
 ### `baukit generate release-age-excludes`
 
@@ -221,10 +230,10 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` it prints a note and passes, and so does each render it leaves out (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
-| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, names a delete text or route the product lacks, or misses an egress destination; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
+| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, or misses an egress destination; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
 | `continuity` | `baukit.toml` has `capabilities.backend = true` but no `[continuity]` table, or `[continuity]` lacks `rto` or `rpo`, has an unknown key, a duration without a unit of `s`, `m`, `h` or `d`, or an `rto` of zero. See [`[continuity]`](manifest.md#continuity). Without `baukit.toml` it passes. |
 | `trace-build` | A `Dockerfile*` or a `.github/workflows/*.yml` sets `BAUKIT_TRACE_VALIDATION` to `1` or `true`. That arg builds the `trace-validation` feature, which refuses to start in staging and production. Compose files may set it. |
-| `model-traces` | A `models/<Name>/<Name>Trace.tla` has no Rust file that calls `trace_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, no file under `tests/` of that emitter's crate creates a `TraceRun`, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
+| `model-traces` | A `models/<Name>/<Name>Trace.tla` has no emitter, no test of the emitter's crate or package that creates a `TraceRun`, or an `IsEvent("<event>")` in the spec names an event whose literal no emitter file holds. An emitter is a Rust file that calls `trace_event!` or `TraceRecord::new(` and holds the literal `"<Name>"`, or a `*.test.ts` file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or `"<Name>"`. A renamed event in code fails here before TLC runs. Without trace specs it passes. |
 
 `security` reads non-test Rust, YAML and TOML files. It reports:
 
@@ -344,7 +353,22 @@ placeholder digest, and `--root` and `--baukit-root` are not read.
 | 1 | A policy that denies at admission, or a bundle check, failed or errored. |
 | 2 | Setup error: no baukit checkout, a render that helm or kustomize rejects, or kyverno without a report. |
 
+## `baukit models check`
+
+Runs TLC over every model under `--models` (default `models`), or only the named ones, by the naming
+rules in `models/README.md`. It passes without Java or a download while the directory holds no model.
+
+`models check` and `models trace` need Java 11 or later. They use the TLC jar in `TLA2TOOLS_JAR`, or install
+the one `deploy/tools.toml` pins, verified by sha256, into `.tools/bin` next to `models` (or
+`$BAUKIT_TOOLS_DIR/bin`). The check scripts, `BaukitTrace.tla` and the specs of Baukit's own models are
+built into the CLI, so a product needs no copies. A `models` directory with its own `check.sh` or
+`trace-check.sh` runs that file instead.
+
 ## `baukit models trace`
+
+Without `--collect` it checks the golden traces in `models/<Name>/traces`. A product's traces of a Baukit
+protocol, such as JobLease, are checked against the specs in the CLI.
+
 
 `baukit models trace --collect DIR` merges the TLA+ trace files that every process wrote under `DIR`,
 splits them per model and entity into `--out` (default `DIR.split`, emptied first), and runs

@@ -123,6 +123,8 @@ spec:
     providers:
       kubernetesCRD:
         allowCrossNamespace: false
+        # An empty list lets every namespace route to Traefik's own services, such as api@internal.
+        crossProviderNamespaces: [traefik]
         allowExternalNameServices: false
         allowEmptyServices: true
       kubernetesIngress:
@@ -154,9 +156,8 @@ spec:
     resources:
       requests:
         cpu: 50m
-        memory: 64Mi
+        memory: 256Mi
       limits:
-        cpu: 500m
         memory: 256Mi
     extraObjects:
       - apiVersion: traefik.io/v1alpha1
@@ -192,3 +193,16 @@ spec:
             contentTypeNosniff: true
             frameDeny: true
             referrerPolicy: strict-origin-when-cross-origin
+  # The chart has no values key for unhealthyPodEvictionPolicy.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              group: policy
+              version: v1
+              kind: PodDisruptionBudget
+              name: traefik
+            patch: |-
+              - op: add
+                path: /spec/unhealthyPodEvictionPolicy
+                value: AlwaysAllow

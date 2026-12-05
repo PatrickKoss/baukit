@@ -235,6 +235,23 @@ Products run the same rules in their gate.
 | OB-L10 | The domain crate has no `tracing` dependency; errors are logged once, at the HTTP or job boundary | Cargo manifest check in `operability` |
 | OB-L11 | Every alert in `deploy/observability*` has a `runbook_url` that resolves to a file, and every product metric in the allowlist is used by a dashboard or alert | extends `check-metric-names.py` |
 | OB-L12 | Debug-only fields (`error.message`, `owner_id`, `stack`, `provider_detail` and the rest of the `debug` row above) appear only in `debug!` and `trace!` macros on the server and only in the `debug` payload builder on the client; `ip`, `user_agent` and `device_id` appear nowhere | ast-grep for Rust and TypeScript, field list kept in `lint/log-fields.toml` |
+| OB-L13 | Every metric the application emits is used by a dashboard or an alert in the same repository | `observability` rule of `baukit check`, see below |
+
+OB-L13 (user, 2026-12-04) closes the gaps in today's `observability` rule. That rule fails a product
+metric that appears on no dashboard, but it ignores alerts, skips the check when `dashboards` is empty,
+misses metric names held in constants and exempts Baukit's own metrics.
+
+- A metric counts as used when a dashboard panel or an alert in the repository queries it. A recording
+  rule counts only if a dashboard or an alert uses its result.
+- Dashboards and alerts live in the application's repository, in the directories `[observability]` names.
+  An application that emits metrics without that table, or with no dashboards and no alerts, fails.
+- The scanner resolves metric names held in constants. A name it cannot resolve is a finding.
+- There is no exemption list. An unused metric gets a panel or an alert, or it is deleted.
+- Baukit checks its own metrics against the dashboards and alerts in `deploy/observability`, so products
+  do not repeat them. 32 of the 55 metrics in the catalog are unused there today.
+
+Done when the rule has a failing and a passing test for each point, Baukit's own metrics pass it, the
+generated fixtures pass it, and every product passes it in the bump wave.
 
 Static rules cannot prove that a span reaches the collector, so the runtime is checked as well.
 
@@ -530,8 +547,11 @@ Every workstream reaches products the same way, through a baukit release and the
 | 0.35.0 | KL-1 to KL-4, KY-0, KY-1, TV-0 to TV-4, OB-1, CP-3, CP-5 |
 | 0.36.0 | KY-2, KY-3, KL-3, KL-5, TV-5, TV-6, TV-E1 to TV-E3, OB-2, OB-L1 to OB-L7, OB-6 to OB-10, CP-1, CP-6 |
 | 0.37.0 | OB-3 to OB-5, OB-L8 to OB-L12, TV-7, TV-9, TV-E4, TV-E5, CP-2, CP-4, CP-7, CP-8, CP-15 |
-| 0.38.0 | KY-4 to KY-6, TV-8, TV-E6, CP-9 to CP-13, CP-16 to CP-20, product `models` and `compliance` scaffolds |
-| 0.39.0 | PV-0 to PV-6, then PV-7 in the bump wave |
+| 0.38.0 | KY-4 to KY-6, TV-8, TV-E6, CP-9 to CP-13, CP-16 to CP-20, product `models` and `compliance` scaffolds, SEC-1 to SEC-3 |
+| 0.39.0 | PV-0 to PV-6, OB-L13, then PV-7 in the bump wave |
+| 0.40.0 | Gateway API plan, Phases 1 to 3, then Phase 4 in the repositories that consume baukit |
+| after 0.40.0 | Gateway API plan, Phase 5 |
+| 0.41.0 | TypeScript quality plan, all of it, then one bump per product |
 | later | TV-10, CP-14, product-specific models, Verus scaffold for products if one needs it |
 
 Each release goes through the full gate, the generated-fixture gate in all flavors, and the product bump
@@ -639,18 +659,23 @@ then merges forward into `task/assurance`.
   subdirectory walks anchored at the product root)
 - [x] CP-7b erasure of the entitlement cache: CP-7's inventory read found entitlement rows that identity erasure does not reach
 - [x] TV-7b ErasureSaga trace model: needs a multi-process saga test (job, inline attempt, worker, IdP answer, concurrent product write) before a trace spec can accept more than trivial traces
-- [ ] release 0.37.0
+- [x] release 0.37.0
 
 ### 0.38.0
 
-- [ ] KY-4 platform components under the new policies
-- [ ] KY-5 chainsaw admission e2e
+- [x] KY-4 platform components under the new policies
+- [x] KY-5 chainsaw admission e2e
 - [ ] KY-6 Audit to Deny
-- [ ] TV-8 TypeScript emitter
-- [ ] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
-- [ ] CP-9 to CP-13
-- [ ] CP-16 to CP-20
-- [ ] product `models` and `compliance` scaffolds
+- [x] TV-8 TypeScript emitter
+- [x] TV-E6 baukit-side e2e traces, plus from TV-E5 (user, 2026-12-02): MembershipCache in the platform template (HubAccountPlan read, eviction handler, hub stand-in) and SuiteLink e2e
+- [x] CP-9, CP-10, CP-11, CP-13
+- [x] CP-12 mobile store requirements
+- [x] CP-16, CP-19
+- [x] CP-17, CP-18, CP-20
+- [ ] web images of Clerk and WorkOS products sign in through the lab Keycloak (platform-infra request, 2026-12-03); code merged, no production image has signed in against a real Keycloak yet
+- [x] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
+- [x] product `models` and `compliance` scaffolds
+- [x] SEC-1 to SEC-3 a tenant route cannot publish Traefik's internal API (Gateway API plan, Phase 0)
 - [ ] release 0.38.0
 
 ### 0.39.0
@@ -662,6 +687,7 @@ then merges forward into `task/assurance`.
 - [ ] PV-4 `baukit check` rule `proofs`
 - [ ] PV-5 strict-profile `kani` lane and example harness
 - [ ] PV-6 Verus guidance in the skill
+- [ ] OB-L13 every emitted metric is used by a dashboard or an alert
 - [ ] release 0.39.0
 - [ ] PV-7 product rollout
 
@@ -670,6 +696,44 @@ then merges forward into `task/assurance`.
 - [ ] TV-10 reverse direction replay
 - [ ] CP-14 AI transparency
 - [ ] product-specific models
+
+### Gateway API
+
+Replaces every `Ingress`, `IngressRoute` and `TraefikService` with Gateway API resources. It runs in parallel to 0.39.0
+on the branch `task/gateway` and ships after it. The tasks and their acceptance checks are in `gateway-api-plan.md`, a local file next to this one. It is not committed, because it
+describes private repositories.
+
+- [ ] Phase 1 CRDs and Gateway: GW-1 to GW-6
+- [ ] Phase 2 policies and permissions: POL-1 to POL-4
+- [ ] Phase 3 chart, CLI and templates: CH-1 to CH-4, GW-7, DOC-1
+- [ ] release 0.40.0
+- [ ] Phase 4 the repositories that consume baukit: INF-1 to INF-4, PRD-1 to PRD-3
+- [ ] Phase 5 remove Ingress: RM-1 to RM-4, and its release
+
+### TypeScript quality
+
+More linters for baukit and its adopters, shipped as one config, with new shared helpers. It runs in parallel on the branch
+`task/ts-quality`. The tasks and their acceptance checks are in `typescript-quality-plan.md`, a local file like the one above.
+
+Everything ships in one release, so each product bumps once. `@baukit/async` is a new npm package, so the user publishes it
+once by hand.
+
+- [ ] one config for every file, formatting: CF-1 to CF-6, FM-1 to FM-4
+- [ ] helpers: HP-1 to HP-3
+- [ ] existing rules: EX-1, EX-2
+- [ ] own rules: BK-1 to BK-3
+- [ ] test rules, dead and copied code: TS-1, DC-1 to DC-4
+- [ ] trial: the packed lint config over every product, then two full product bumps on branches
+- [ ] release 0.41.0
+- [ ] product bumps
+
+### Close the plan
+
+A finished plan leaves the repository (user, 2026-12-04).
+
+- [ ] delete `docs/reliability-plan.md` once REL2, its last open item, is done; `scripts/test_gate_template.py` uses the path as a sample
+- [ ] ask the user what happens to the items under Later that are still open
+- [ ] delete this document, and the mentions of it in `deploy/observability/README.md`, `deploy/chart/baukit-app/README.md` and `lint/README.md`
 
 ### Log
 
@@ -968,6 +1032,47 @@ then merges forward into `task/assurance`.
   cause chain at the HTTP boundary, a breaking `baukit check` change for products (spanwarn, user
   decision 2026-12-03); tenant LimitRange max via Namespace annotations capped at 8 CPU / 8Gi (lrmax).
   PR #55 allowlisted new alloy, tempo, posthog and k3s image findings on main.
+- 2026-12-03: released 0.37.0 (tag v0.37.0 on 410f5303d, PR #56). Gate fixes before the tag: watchdog
+  test matched container-id= only at line start, but RUST_TEST_THREADS=1 from the gate made libtest
+  print the test name first (8118d72de); the ErasureSaga trace emitter re-read the job status after
+  its poll and could log a reclaimed job (098effb2b); the template-files pin check treated a fixture
+  literal equal to the version as a pin (pinfix). baukit-audit, @baukit/telemetry-web and
+  @baukit/telemetry-native got a manual first publish and trusted publishers; every crate and npm
+  package is at 0.37.0.
+- 2026-12-03: 0.38.0 batch 1 merged (cpdocs, cp913, cp10, cp11, tv8, ky4). The first full gate on
+  31833e036 died with the host: load reached 48,000, one node_exporter used about 20 cores and Docker
+  containers hung in Created. The likely cause is a held kernel network lock (not proven);
+  node_exporter now reads interface details over netlink instead of /sys (5.9 s against 0.02 s on 44
+  interfaces). The second gate passed every step, including platform-e2e, except scripts-tests, which
+  was red because docs/README.md lacked the data portability page; fixed in ce1c2c29a and green on
+  rerun. The node_exporter change passed platform-validate and has not run in a cluster yet. Batch 2
+  is in progress: cp12, cp17, cp18, cp20, ky5, tve6, mcache, scaffold; weblocal is queued.
+- 2026-12-03: 0.38.0 batch 2 merged (ky5, cp12, cp17, cp18, cp20, tve6, scaffold, gitopskey, weblocal,
+  mcache), head 24d894a52. On k3d at 039c40d60 the tenant-policies and admission suites passed, which
+  closes KY-5. postgres-failover and node-drain failed there because the trace workload called the
+  wrong Service port; fixed in 6988786e6, rerun queued. The other boxes stay open until their runs
+  pass. Queued behind the products' 0.37 bumps: the web, clerk and workos fixtures, six platform-e2e
+  suites, and the membership-cache and suite-link trace scenarios with their reverts, which have never
+  run. Still owed: the full platform-e2e, the platform fixture gate, the remaining fixture flavors and
+  the native Android gate. KY-6 waits for all 13 products to pass `baukit policy check`.
+- 2026-12-04: 0.38.0 release commit prepared (8de4e63b3). Gate 1 found a rustdoc error, two dompurify
+  advisories, new image findings and a missing retry in the ingress suite; all fixed (2780bad4a). Gate
+  2 failed at load 139 on a test container startup timeout, falco and postgres-failover. Its migration
+  could not reach the database in three 60 s tries, also after the load dropped, and the artifacts do
+  not say why. The suite now prints the database log and the ipset check when it fails. Gate 3 on
+  3dce1edf8 passed with 21 steps from the cache and all 20 cluster suites, failover RTO 204 s of 240
+  s. Platform fixtures (platform-standalone, platform) passed on cfd9ddee6, as did the nine other
+  trace scenarios; membership-cache and suite-link passed on 0c95d9bce with both reverts rejected.
+  Open: KY-6 waits for 13 products passing `baukit policy check`; follow-ups are SyncPull row numbers
+  across processes and the hub clock in `HubOrganizations`.
+- 2026-12-04: User added OB-L13: the linter fails a metric that no dashboard or alert uses. Scheduled
+  for 0.39.0.
+- 2026-12-04: The gate on 860152323 failed in `falco-audit`. CNPG instances of tenant clusters raised a ticket for each read
+  of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
+  added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
+- 2026-12-04: The user added the TypeScript quality plan, as one release. It runs in parallel on its own branch.
+- 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
+  references. The e2e proof runs in the release gate.
 
 ## Sources
 

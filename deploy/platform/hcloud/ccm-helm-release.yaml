@@ -31,9 +31,26 @@ spec:
     replicaCount: 1
     networking:
       enabled: false
+    # The token comes from the mounted Secret, not the environment (disallow-secrets-in-env).
+    # Robot stays disabled, so its credentials are dropped.
     env:
       HCLOUD_LOAD_BALANCERS_ENABLED:
         value: "false"
+      HCLOUD_TOKEN: null
+      ROBOT_USER: null
+      ROBOT_PASSWORD: null
+      HCLOUD_TOKEN_FILE:
+        value: /etc/hetzner/token
+    extraVolumes:
+      - name: hcloud-token
+        secret:
+          secretName: hcloud
+          items:
+            - {key: token, path: token}
+    extraVolumeMounts:
+      - name: hcloud-token
+        mountPath: /etc/hetzner
+        readOnly: true
     monitoring:
       enabled: true
       podMonitor:
@@ -41,7 +58,6 @@ spec:
     resources:
       requests:
         cpu: 25m
-        memory: 50Mi
+        memory: 128Mi
       limits:
-        cpu: 200m
         memory: 128Mi

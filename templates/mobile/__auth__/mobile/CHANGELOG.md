@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.38.0] - 2026-12-04
+
+- `src/auth-storage.ts` stores sessions with `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so an iOS backup cannot move them to another device. A session that exists at the update keeps its old keychain class until the next sign-in.
+
 ## [0.37.0] - 2026-12-03
 
 ## [0.36.1] - 2026-12-02

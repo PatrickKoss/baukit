@@ -52,20 +52,25 @@ spec:
             {{- with .Values.migration.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with .Values.config.existingSecretRefs }}
-          envFrom:
-            {{- include "baukit-app.envFrom" $ | nindent 12 }}
+          {{- with include "baukit-app.envFrom" . }}
+          {{- . | nindent 10 }}
           {{- end }}
           resources:
             {{- include "baukit-app.resources" (dict "name" "migration" "resources" .Values.migration.resources) | nindent 12 }}
           volumeMounts:
             {{- include "baukit-app.assertNoTmpOverride" (dict "process" "migration" "volumes" .Values.migration.volumes "volumeMounts" .Values.migration.volumeMounts) }}
             {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}
+            {{- with include "baukit-app.secretVolumeMount" (dict "root" . "process" "migrate") }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with .Values.migration.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
         {{- include "baukit-app.tmpVolume" . | nindent 8 }}
+        {{- with include "baukit-app.secretVolume" (dict "root" . "process" "migrate") }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with .Values.migration.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

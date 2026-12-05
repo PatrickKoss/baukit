@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
+- Add export format version 1 for data portability (GDPR Art. 20, Data Act switching). `PortableExport` and `PortableCategory` build a document that always matches the JSON Schema in `schema/export-v1.schema.json`, exposed as `EXPORT_SCHEMA`, with `EXPORT_FORMAT` and `EXPORT_FORMAT_VERSION`. `PortableExport::parse` reads one back and rejects other versions. `consent::ConsentRecordDto` is now public so a product can put consent history into its export.
+
 ## [0.37.0] - 2026-12-03
 
 - Add the `consent` module and feature (on by default): an append-only consent record per account and purpose with the policy version, the source and the time of every grant and withdrawal (GDPR Art. 7(1)). `ConsentPolicy` reads the purposes, the exempt purposes and the purposes a `Sec-GPC: 1` request opts out of from configuration. `PostgresConsentStore` writes `consent_records` (migration `CONSENT_MIGRATION_SQL`) and appends a `consent_changed` audit entry in the same transaction. `consent_routes` serves `GET /me/consents`, `GET /me/consents/history` and `PUT /me/consents/{purpose}` for the caller, `record_global_privacy_control` records the GPC opt-out on any authenticated route, and `erase_consents` deletes an account's rows from the erasure transaction.

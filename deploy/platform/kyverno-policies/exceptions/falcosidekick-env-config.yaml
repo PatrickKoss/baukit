@@ -1,0 +1,25 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: falcosidekick-env-config
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      The falcosidekick chart 0.14.1 always loads its whole output configuration Secret
+      falco-falcosidekick into docker.io/falcosecurity/falcosidekick through envFrom and has no
+      value to mount it as a config file. The platform sets only the Alertmanager and Loki
+      endpoints there, no credential.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: disallow-secrets-in-env
+  matchConditions:
+    - name: workload
+      expression: >-
+        object.metadata.?namespace.orValue("") == "falco" && (
+          (object.kind == "Deployment" && object.metadata.name == "falco-falcosidekick") ||
+          (object.kind == "Pod" &&
+            object.metadata.?labels[?"app.kubernetes.io/name"].orValue("") == "falcosidekick" &&
+            object.metadata.?labels[?"app.kubernetes.io/component"].orValue("") == "core"))

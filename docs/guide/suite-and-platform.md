@@ -74,6 +74,7 @@ Set the hub settings in runtime config. All keys start with the app prefix, as `
 - `PLATFORM__SOURCE_APP` and the optional `PLATFORM__EVENT_TYPE_PREFIX`, which the receiver checks on each envelope.
 - `PLATFORM__RECEIVER_SECRET` and `PLATFORM__PREVIOUS_RECEIVER_SECRET` for the HMAC.
 - `PLATFORM_HUB__TICKET_URL` and `PLATFORM_HUB__SERVICE_TOKEN` for pulling tickets.
+- `PLATFORM_HUB__API_URL` and `PLATFORM_HUB__IDENTITY_DOMAIN` in a product with auth, both or neither. They turn on `GET /organizations/{organizationId}/membership`, which caches the caller's role per replica until a hub event evicts it.
 
 Partial hub configuration fails validation at startup. In hub mode the API merges `POST /platform/inbound` outside user authentication. The HMAC over the raw body is the authentication. Like every route, it sits inside the rate limiter.
 

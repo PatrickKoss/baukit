@@ -73,9 +73,8 @@ spec:
         resources:
           requests:
             cpu: 20m
-            memory: 64Mi
+            memory: 192Mi
           limits:
-            cpu: 200m
             memory: 192Mi
         storage:
           volumeClaimTemplate:
@@ -99,22 +98,31 @@ spec:
         resources:
           requests:
             cpu: 10m
-            memory: 32Mi
-          limits:
-            cpu: 100m
             memory: 64Mi
-      # The overlay creates this Secret with admin-user and admin-password.
+          limits:
+            memory: 64Mi
+      # The overlay creates this Secret with admin-user and admin-password. Grafana expands
+      # $__file{} from the mounted files, so neither value sits in the pod's environment
+      # (disallow-secrets-in-env). The distroless image has no run.sh for __FILE.
       admin:
         existingSecret: grafana-admin
         userKey: admin-user
         passwordKey: admin-password
+      env:
+        GF_SECURITY_ADMIN_USER: $__file{/etc/secrets/grafana-admin/admin-user}
+        GF_SECURITY_ADMIN_PASSWORD: $__file{/etc/secrets/grafana-admin/admin-password}
+      extraSecretMounts:
+        - name: grafana-admin
+          secretName: grafana-admin
+          mountPath: /etc/secrets/grafana-admin
+          readOnly: true
+          defaultMode: 0400
       # Grafana 13.3 idles near 350Mi before provisioning; 384Mi OOM-killed it.
       resources:
         requests:
           cpu: 50m
-          memory: 256Mi
+          memory: 768Mi
         limits:
-          cpu: 300m
           memory: 768Mi
       sidecar:
         image:
@@ -124,12 +132,16 @@ spec:
         resources:
           requests:
             cpu: 10m
-            memory: 64Mi
-          limits:
-            cpu: 100m
             memory: 256Mi
+          limits:
+            memory: 256Mi
+        # The sidecars read ConfigMaps only and do not call Grafana's reload API, so they need
+        # neither the admin credentials nor list and watch on Secrets. Grafana rescans the
+        # dashboard files itself; datasources load once at start through the init container.
         dashboards:
           enabled: true
+          resource: configmap
+          skipReload: true
           label: grafana_dashboard
           labelValue: "1"
           searchNamespace: ALL
@@ -140,6 +152,11 @@ spec:
             foldersFromFilesStructure: true
         datasources:
           enabled: true
+          resource: configmap
+          skipReload: true
+          initDatasources: true
+          # The init container lists once and exits; WATCH never returns.
+          watchMethod: LIST
           defaultDatasourceEnabled: true
           uid: prometheus
           exemplarTraceIdDestinations:
@@ -184,6 +201,36 @@ spec:
         sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
         tag: v2.20.0
       replicas: 1
+      # The chart default without secrets: no dashboard or alert reads kube_secret_*, and the
+      # collector would need list and watch on every Secret.
+      collectors:
+        - certificatesigningrequests
+        - configmaps
+        - cronjobs
+        - daemonsets
+        - deployments
+        - endpointslices
+        - horizontalpodautoscalers
+        - ingresses
+        - jobs
+        - leases
+        - limitranges
+        - mutatingwebhookconfigurations
+        - namespaces
+        - networkpolicies
+        - nodes
+        - persistentvolumeclaims
+        - persistentvolumes
+        - poddisruptionbudgets
+        - pods
+        - replicasets
+        - replicationcontrollers
+        - resourcequotas
+        - services
+        - statefulsets
+        - storageclasses
+        - validatingwebhookconfigurations
+        - volumeattachments
       # Platform alerts select namespaces by this label through kube_namespace_labels.
       metricLabelsAllowlist:
         - namespaces=[app.kubernetes.io/part-of]
@@ -307,9 +354,8 @@ spec:
       resources:
         requests:
           cpu: 20m
-          memory: 64Mi
+          memory: 192Mi
         limits:
-          cpu: 150m
           memory: 192Mi
 
     nodeExporter:
@@ -335,12 +381,17 @@ spec:
         digest: sha256:8c9bac11973b94b59be88d6e11fee4429aa743c8846cdc75d65b18db33f6a106
         distroless: true
         tag: v1.12.1
+      # The first two are the chart's defaults. Reading interface details from /sys spins while
+      # another process holds the kernel's network lock, so netclass asks over netlink instead.
+      extraArgs:
+        - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/containerd/.+|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
+        - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$
+        - --collector.netclass.netlink
       resources:
         requests:
           cpu: 20m
-          memory: 32Mi
+          memory: 96Mi
         limits:
-          cpu: 150m
           memory: 96Mi
 
     prometheusOperator:
@@ -361,9 +412,8 @@ spec:
           resources:
             requests:
               cpu: 10m
-              memory: 32Mi
+              memory: 64Mi
             limits:
-              cpu: 100m
               memory: 64Mi
       prometheusConfigReloader:
         image:
@@ -372,16 +422,14 @@ spec:
         resources:
           requests:
             cpu: 10m
-            memory: 32Mi
+            memory: 64Mi
           limits:
-            cpu: 100m
             memory: 64Mi
       resources:
         requests:
           cpu: 50m
-          memory: 128Mi
+          memory: 384Mi
         limits:
-          cpu: 300m
           memory: 384Mi
 
     prometheus:
@@ -424,12 +472,12 @@ spec:
         retention: 30d
         # About 85% of the 30Gi PVC, in Prometheus base-2 units. Change both together.
         retentionSize: 25GB
+        # The local peak was 549Mi; a production series count and a WAL replay need the old limit.
         resources:
           requests:
             cpu: 200m
-            memory: 512Mi
+            memory: 2Gi
           limits:
-            cpu: "1"
             memory: 2Gi
         storageSpec:
           volumeClaimTemplate:
@@ -512,6 +560,41 @@ spec:
   postRenderers:
     - kustomize:
         patches:
+          # The chart grants its sidecars configmaps and secrets in one rule; they read only
+          # ConfigMaps. It also passes REQ_USERNAME from the admin Secret to the sidecars, which
+          # skip the reload call and do not use it.
+          - target:
+              group: rbac.authorization.k8s.io
+              version: v1
+              kind: ClusterRole
+              name: kube-prometheus-stack-grafana-clusterrole
+            patch: |-
+              - op: replace
+                path: /rules/0/resources
+                value: [configmaps]
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: kube-prometheus-stack-grafana
+            patch: |-
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: kube-prometheus-stack-grafana
+              spec:
+                template:
+                  spec:
+                    initContainers:
+                      - name: grafana-init-sc-datasources
+                        env:
+                          - name: REQ_USERNAME
+                            $patch: delete
+                    containers:
+                      - name: grafana-sc-dashboard
+                        env:
+                          - name: REQ_USERNAME
+                            $patch: delete
           - target:
               version: v1
               kind: Pod

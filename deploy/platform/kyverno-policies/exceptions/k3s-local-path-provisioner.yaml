@@ -7,9 +7,11 @@ metadata:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
     baukit.dev/reason: >-
-      k3s deploys local-path-provisioner from its embedded manifests in kube-system; the platform renders no values for it.
+      k3s deploys local-path-provisioner from its embedded manifests in kube-system; the platform renders no values for it. Its memory and CPU limits come from those manifests too.
 spec:
   policyRefs:
+    - kind: ValidatingPolicy
+      name: require-memory-limit-equals-request
     - kind: ValidatingPolicy
       name: disallow-capabilities-strict
     - kind: ValidatingPolicy

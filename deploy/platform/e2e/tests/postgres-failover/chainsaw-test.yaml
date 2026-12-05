@@ -14,17 +14,22 @@ spec:
     acknowledged write) and the data-loss window (acknowledged writes missing afterwards) and writes
     them with continuity.py as a result record. A value above its target fails the suite;
     BAUKIT_E2E_FAILOVER_RTO_SECONDS (240) and BAUKIT_E2E_FAILOVER_RPO_SECONDS (0) set the targets.
+    The same cluster backs a generated backend built with the trace feature (trace-fixture.sh). Its
+    workload creates, renames, deletes and pulls items, which queues jobs for the worker, before,
+    during and after the outage; the suite fails unless the workload saw the outage and
+    `baukit models trace --collect` accepts the JobLease and SyncPull traces the API and worker
+    wrote to their PVC and to PostgreSQL. The traces land in the artifacts under traces/.
   timeouts:
-    exec: 15m
+    exec: 25m
   steps:
     - name: primary-delete
       try:
         - script:
-            timeout: 14m
+            timeout: 24m
             content: |
               set -eu
               ns=e2e-tenant
-              name=e2e-failover
+              name=e2e-failover-postgres
               client=e2e-failover-client
               as=system:serviceaccount:$ns:flux-reconciler
               recovery_seconds=240
@@ -33,83 +38,11 @@ spec:
               record=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/continuity/postgres-failover.json
               image="$(kubectl -n postgres get cluster postgres-cluster -o jsonpath='{.status.image}')"
               [ -n "$image" ] || { printf 'postgres-cluster reports no image in its status\n' >&2; exit 1; }
-              node_ip="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
+              release=trace-failover
+              traces=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/traces/postgres-failover
 
+              ../../trace-fixture.sh database "$ns" "$name"
               kubectl -n "$ns" --as="$as" apply -f - <<YAML
-              apiVersion: postgresql.cnpg.io/v1
-              kind: Cluster
-              metadata:
-                name: $name
-              spec:
-                instances: 1
-                enablePDB: false
-                imageName: $image
-                enableSuperuserAccess: false
-                inheritedMetadata:
-                  labels:
-                    app.kubernetes.io/part-of: e2e
-                    baukit.dev/product: e2e
-                    baukit.dev/process: postgres
-                bootstrap:
-                  initdb:
-                    database: app
-                    owner: app
-                ephemeralVolumesSizeLimit:
-                  shm: 64Mi
-                  temporaryData: 256Mi
-                resources:
-                  requests: {cpu: 50m, memory: 192Mi, ephemeral-storage: 64Mi}
-                  limits: {cpu: 300m, memory: 384Mi, ephemeral-storage: 512Mi}
-                storage:
-                  size: 1Gi
-              ---
-              apiVersion: networking.k8s.io/v1
-              kind: NetworkPolicy
-              metadata:
-                name: $name
-              spec:
-                podSelector:
-                  matchLabels:
-                    cnpg.io/cluster: $name
-                policyTypes: [Ingress, Egress]
-                ingress:
-                  - from:
-                      - podSelector:
-                          matchLabels:
-                            cnpg.io/cluster: $name
-                      - podSelector:
-                          matchLabels:
-                            app.kubernetes.io/name: $client
-                    ports:
-                      - {protocol: TCP, port: 5432}
-                  - from:
-                      - namespaceSelector:
-                          matchLabels:
-                            kubernetes.io/metadata.name: cnpg-system
-                        podSelector:
-                          matchLabels:
-                            app.kubernetes.io/name: cloudnative-pg
-                    ports:
-                      - {protocol: TCP, port: 5432}
-                      - {protocol: TCP, port: 8000}
-                egress:
-                  - to:
-                      - podSelector:
-                          matchLabels:
-                            cnpg.io/cluster: $name
-                    ports:
-                      - {protocol: TCP, port: 5432}
-                  - to:
-                      - ipBlock:
-                          cidr: $node_ip/32
-                    ports:
-                      - {protocol: TCP, port: 6443}
-                  - to:
-                      - ipBlock:
-                          cidr: 10.43.0.1/32
-                    ports:
-                      - {protocol: TCP, port: 443}
-              ---
               apiVersion: networking.k8s.io/v1
               kind: NetworkPolicy
               metadata:
@@ -127,7 +60,9 @@ spec:
                     ports:
                       - {protocol: TCP, port: 5432}
               YAML
-              kubectl -n "$ns" wait cluster/"$name" --for=condition=Ready --timeout=8m
+
+              ../../trace-fixture.sh install "$ns" "$release" "$name"
+              ../../trace-fixture.sh traffic "$ns" "$release" 3
 
               kubectl -n "$ns" apply -f - <<YAML
               apiVersion: batch/v1
@@ -146,6 +81,7 @@ spec:
                   metadata:
                     labels:
                       app.kubernetes.io/name: $client
+                      baukit.dev/e2e-database: $name
                   spec:
                     restartPolicy: Never
                     automountServiceAccountToken: false
@@ -197,6 +133,7 @@ spec:
 
               primary="$(kubectl -n "$ns" get cluster "$name" -o jsonpath='{.status.currentPrimary}')"
               old_uid="$(kubectl -n "$ns" get pod "$primary" -o jsonpath='{.metadata.uid}')"
+              ../../trace-fixture.sh mark "$ns" "$release"
               outage_start="$(date +%s.%N)"
               kubectl -n "$ns" delete pod "$primary" --wait=false
               echo "deleted primary $primary"
@@ -234,16 +171,26 @@ spec:
                 --out "$record" --outage-start "$outage_start" --recovered-at "$recovered_at" \
                 --last-acknowledged-write "$last_acknowledged" --last-recovered-write "$last_recovered" \
                 --rto-target-seconds "$rto_target" --rpo-target-seconds "$rpo_target"
+
+              ../../trace-fixture.sh traffic "$ns" "$release" 3
+              ../../trace-fixture.sh outage-seen "$ns" "$release"
+              ../../trace-fixture.sh collect "$ns" "$release" "$name" "$traces"
       catch:
         - script:
             content: |
               kubectl -n e2e-tenant get cluster,pods -o wide
-              kubectl -n e2e-tenant describe cluster e2e-failover | tail -40
+              kubectl -n e2e-tenant describe cluster e2e-failover-postgres | tail -40
               kubectl -n e2e-tenant logs job/e2e-failover-client --tail=60
+              kubectl -n e2e-tenant get pods -l app.kubernetes.io/instance=trace-failover -o wide
+              kubectl -n e2e-tenant logs job/trace-failover-workload --tail=40
+              kubectl -n e2e-tenant logs deployment/trace-failover-worker --tail=40
+              kubectl -n e2e-tenant logs job/trace-failover-migrate --tail=20
+              kubectl -n e2e-tenant logs e2e-failover-postgres-1 -c postgres --tail=60
+              docker exec "k3d-$BAUKIT_E2E_CLUSTER-server-0" ipset save >"$BAUKIT_E2E_ARTIFACTS/ipsets-postgres-failover.txt"
       finally:
         - script:
-            timeout: 5m
+            timeout: 8m
             content: |
               kubectl -n e2e-tenant delete job e2e-failover-client --ignore-not-found --wait=false --cascade=foreground
-              kubectl -n e2e-tenant delete cluster e2e-failover --ignore-not-found --wait=true --timeout=4m
-              kubectl -n e2e-tenant delete networkpolicy e2e-failover e2e-failover-client --ignore-not-found
+              kubectl -n e2e-tenant delete networkpolicy e2e-failover-client --ignore-not-found
+              ../../trace-fixture.sh uninstall e2e-tenant trace-failover e2e-failover-postgres

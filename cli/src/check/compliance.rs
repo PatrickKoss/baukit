@@ -2,7 +2,8 @@ use anyhow::Result;
 
 use super::{CheckContext, Finding, Rule};
 use crate::compliance::{
-    CATALOG_PATH, OSCAL_PATH, RepositoryCatalog, oscal, read_repository_catalog, references,
+    CATALOG_PATH, Enforcement, OSCAL_PATH, RepositoryCatalog, oscal, read_repository_catalog,
+    references,
 };
 
 const NAME: &str = "compliance";
@@ -33,6 +34,20 @@ impl Rule for Compliance {
                         NAME,
                         CATALOG_PATH,
                         format!("{}: {problem}", control.id),
+                    ));
+                }
+            }
+        }
+        if let RepositoryCatalog::Full(catalog) = &repository {
+            for crypto in &catalog.crypto_uses {
+                let file = Enforcement::File {
+                    file: crypto.file.clone(),
+                };
+                if let Some(problem) = references::missing(context.root, &file)? {
+                    findings.push(Finding::error(
+                        NAME,
+                        CATALOG_PATH,
+                        format!("crypto `{}`: {problem}", crypto.name),
                     ));
                 }
             }

@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - Add `SyncTrace::commit_write`, which commits a write transaction and logs its `WriteOne`. With `trace-validation` it holds an in-process lock across the commit and the line, and `SyncTrace::open_pull_window` takes the same lock to log `Begin`, because the counter `UPDATE` does not conflict with the guard's `FOR KEY SHARE`. Nothing waits on a row lock while holding it: at `READ COMMITTED` the pull takes its guard first and reads `hi` again under the lock without a row lock, so a pull waiting on an erasure's `FOR UPDATE` no longer stalls every traced write of the process. At `REPEATABLE READ` the guard statement takes the snapshot `hi` comes from, so it still runs under the lock. The feature now pulls in `tokio` for that lock.

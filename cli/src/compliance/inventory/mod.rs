@@ -10,6 +10,7 @@ pub mod documents;
 pub mod model;
 pub mod product;
 pub mod sql;
+pub mod store_checks;
 pub mod stores;
 
 use std::{fs, io, path::Path};
@@ -142,6 +143,7 @@ pub fn problems(root: &Path) -> Result<Vec<Problem>> {
     }
     problems.extend(coverage_problems(&inventory, &product));
     problems.extend(destination_problems(&inventory, &product));
+    problems.extend(store_problems(root, &inventory));
     Ok(problems)
 }
 
@@ -189,6 +191,14 @@ fn coverage_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {
                 format!("{table}: erasure text `{delete}` does not appear in the backend source"),
             ));
         }
+        if let Some(text) = &entry.read_audit
+            && !appears_in_code(&product.backend_source, text)
+        {
+            problems.push(Problem::new(
+                INVENTORY_PATH,
+                format!("{table}: read_audit text `{text}` does not appear in the backend source"),
+            ));
+        }
         if let Some(Export::Route { route }) = &entry.export
             && !product.routes.contains(route)
         {
@@ -199,6 +209,13 @@ fn coverage_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {
         }
     }
     problems
+}
+
+/// Whether a source line that is not a comment contains `text`.
+fn appears_in_code(source: &str, text: &str) -> bool {
+    source
+        .lines()
+        .any(|line| !line.trim_start().starts_with("//") && line.contains(text))
 }
 
 fn destination_problems(inventory: &Inventory, product: &Product) -> Vec<Problem> {
@@ -222,6 +239,38 @@ fn destination_problems(inventory: &Inventory, product: &Product) -> Vec<Problem
     problems
 }
 
+fn store_problems(root: &Path, inventory: &Inventory) -> Vec<Problem> {
+    let mut messages = store_checks::accessed_api_problems(inventory);
+    if root.join(MOBILE_APP_CONFIG).is_file() {
+        messages.extend(store_checks::account_deletion_problems(inventory));
+    }
+    messages
+        .into_iter()
+        .map(|message| Problem::new(INVENTORY_PATH, message))
+        .collect()
+}
+
+/// The text `app.config.ts` must contain so Expo writes the committed manifest into the iOS build.
+const MANIFEST_WIRING: [&str; 2] = ["./privacy-manifest.json", "privacyManifests:"];
+
+fn app_config_problems(root: &Path) -> Result<Vec<Problem>> {
+    let path = root.join(MOBILE_APP_CONFIG);
+    let config =
+        fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
+    Ok(MANIFEST_WIRING
+        .iter()
+        .filter(|needle| !config.contains(*needle))
+        .map(|needle| {
+            Problem::new(
+                MOBILE_APP_CONFIG,
+                format!(
+                    "lacks `{needle}`; import ./privacy-manifest.json and pass it as ios.privacyManifests"
+                ),
+            )
+        })
+        .collect())
+}
+
 fn mobile_manifest_problems(root: &Path, inventory: Option<&Inventory>) -> Result<Vec<Problem>> {
     if !root.join(MOBILE_APP_CONFIG).is_file() {
         return Ok(Vec::new());
@@ -235,11 +284,12 @@ fn mobile_manifest_problems(root: &Path, inventory: Option<&Inventory>) -> Resul
             return Err(error).with_context(|| format!("failed to read {}", path.display()));
         }
     };
-    if committed.as_deref() == Some(expected.as_str()) {
-        return Ok(Vec::new());
+    let mut problems = app_config_problems(root)?;
+    if committed.as_deref() != Some(expected.as_str()) {
+        problems.push(Problem::new(
+            MOBILE_PRIVACY_MANIFEST,
+            "missing or stale; run `baukit compliance render`",
+        ));
     }
-    Ok(vec![Problem::new(
-        MOBILE_PRIVACY_MANIFEST,
-        "missing or stale; run `baukit compliance render`",
-    )])
+    Ok(problems)
 }

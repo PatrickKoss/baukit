@@ -25,6 +25,7 @@ frame-ancestors 'none'
 upgrade-insecure-requests
 """
 API = "https://api.example.test/v1"
+LOCAL_ISSUER = "https://id.lab.example.test/realms/lab"
 
 
 class EntrypointTest(unittest.TestCase):
@@ -189,6 +190,73 @@ class EntrypointTest(unittest.TestCase):
             CLERK_KEY=f"pk_test_{bad_host}",
         )
 
+    def declare_local_sign_in(self):
+        self.spec.write_text(
+            SPEC
+            + "ENVIRONMENT pattern:local|testing|staging|production optional environment\n"
+            + "LOCAL_OIDC_ISSUER url optional localOidcIssuer\n"
+            + "VENDOR_ID pattern:vendor_[a-z]+ required-unless:LOCAL_OIDC_ISSUER vendorId\n"
+        )
+        self.template.write_text("connect-src 'self' @LOCAL_OIDC_ISSUER@\n")
+
+    def test_a_local_issuer_replaces_the_vendor_value_outside_production(self):
+        self.declare_local_sign_in()
+        for environment in ("local", "testing"):
+            with self.subTest(environment=environment):
+                config, policy, _ = self.started(
+                    API_URL=API, ENVIRONMENT=environment, LOCAL_OIDC_ISSUER=LOCAL_ISSUER
+                )
+                self.assertEqual(
+                    config,
+                    {
+                        "apiUrl": API,
+                        "environment": environment,
+                        "localOidcIssuer": LOCAL_ISSUER,
+                    },
+                )
+                self.assertEqual(policy, "connect-src 'self' https://id.lab.example.test")
+
+    def test_without_a_local_issuer_the_vendor_value_is_required(self):
+        self.declare_local_sign_in()
+        for issuer in ({}, {"LOCAL_OIDC_ISSUER": ""}):
+            with self.subTest(issuer=issuer):
+                self.assert_refused(
+                    "BAUKIT_WEB_VENDOR_ID is required unless BAUKIT_WEB_LOCAL_OIDC_ISSUER is set",
+                    API_URL=API,
+                    ENVIRONMENT="testing",
+                    **issuer,
+                )
+        config, policy, _ = self.started(
+            API_URL=API, ENVIRONMENT="production", VENDOR_ID="vendor_a"
+        )
+        self.assertEqual(config["vendorId"], "vendor_a")
+        self.assertEqual(policy, "connect-src 'self'")
+
+    def test_a_local_issuer_is_refused_unless_the_environment_allows_it(self):
+        self.declare_local_sign_in()
+        message = "BAUKIT_WEB_LOCAL_OIDC_ISSUER needs BAUKIT_WEB_ENVIRONMENT to be local or testing"
+        for environment in (
+            {"ENVIRONMENT": "production"},
+            {"ENVIRONMENT": "staging"},
+            {"ENVIRONMENT": ""},
+            {},
+        ):
+            for vendor in ({}, {"VENDOR_ID": "vendor_a"}):
+                with self.subTest(environment=environment, vendor=vendor):
+                    self.assert_refused(
+                        message,
+                        API_URL=API,
+                        LOCAL_OIDC_ISSUER=LOCAL_ISSUER,
+                        **environment,
+                        **vendor,
+                    )
+
+    def test_the_shipped_list_names_the_environment(self):
+        self.assertIn(
+            "ENVIRONMENT pattern:local|testing|staging|production optional environment\n",
+            RUNTIME_VALUES.read_text(),
+        )
+
     def test_product_values_extend_the_list(self):
         (self.product / "maps.values").write_text("MAPS_URL url required mapsUrl\n")
         (self.product / "routes.conf").write_text("location /x { return 404; }\n")
@@ -212,7 +280,9 @@ class EntrypointTest(unittest.TestCase):
         for line, message in (
             ("api_url url required apiUrl", "not upper snake case"),
             ("EXTRA link optional extra", "unknown kind link"),
-            ("EXTRA url maybe extra", "must be required or optional"),
+            ("EXTRA url maybe extra", "must be required, optional or required-unless:<NAME>"),
+            ("EXTRA url required-unless: extra", "must be required, optional or required-unless"),
+            ("EXTRA url required-unless:OTHER extra", "must list OTHER on an earlier line"),
             ("EXTRA url optional extra-key", "invalid JSON key"),
             ("EXTRA url optional extra more", "extra columns"),
             ("API_URL url optional apiUrl", "API_URL is listed twice"),

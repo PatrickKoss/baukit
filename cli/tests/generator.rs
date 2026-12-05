@@ -1322,7 +1322,7 @@ fn assert_oidc_api_and_realm(first: &Path) -> anyhow::Result<()> {
     assert_eq!(api.matches("principal: Principal").count(), 10);
     assert!(!api.contains("_principal: Principal"));
     let openapi = fs::read_to_string(first.join("backend/openapi.json"))?;
-    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 12);
+    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 13);
     let realm = fs::read_to_string(first.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"realmRoles\": [\"offline_access\"]"));
     assert!(realm.contains("snapshot-app-mobile"));
@@ -6412,7 +6412,7 @@ fn assert_platform_receiver_wiring(
     let example = values_source
         .lines()
         .skip_while(|line| *line != "# config:")
-        .take_while(|line| !line.starts_with("# Worker and migration"))
+        .take_while(|line| !line.starts_with("# The API, worker"))
         .map(|line| line.strip_prefix("# ").unwrap_or(line))
         .collect::<Vec<_>>()
         .join("\n");
@@ -6426,18 +6426,11 @@ fn assert_platform_receiver_wiring(
     ] {
         assert!(hub_values["config"]["overrides"][key].is_string());
     }
-    for process in if worker {
-        &["migration", "worker"][..]
-    } else {
-        &["migration"][..]
-    } {
-        let reference = &hub_values[process]["env"][0]["valueFrom"]["secretKeyRef"];
-        assert_eq!(
-            reference["name"].as_str(),
-            Some(format!("{name}-platform-receiver").as_str())
-        );
-        assert_eq!(reference["key"].as_str(), Some("current"));
-    }
+    assert_eq!(
+        hub_values["platform"]["receiverSecretRef"]["name"].as_str(),
+        Some(format!("{name}-platform-receiver").as_str())
+    );
+    assert_eq!(values["config"]["secretDelivery"].as_str(), Some("files"));
     for layer in ["ports", "services"] {
         let cargo: toml::Value = toml::from_str(&fs::read_to_string(
             root.join(format!("backend/crates/{name}-{layer}/Cargo.toml")),

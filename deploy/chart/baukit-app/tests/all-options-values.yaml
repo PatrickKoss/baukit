@@ -1,6 +1,9 @@
 product: chart-options
 fullnameOverride: chart-options
 
+config:
+  secretDelivery: files
+
 browserSession:
   enabled: true
   allowedOrigins: [https://app.chart-options.example]

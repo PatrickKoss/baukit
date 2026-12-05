@@ -101,7 +101,11 @@ spec:
               [ "$code" = 404 ] || { echo "a host without a route got $code, not 404" >&2; exit 1; }
               echo 'a host without a route gets 404'
               web=echo-web.localhost
-              body=$(curl -ksSf --resolve "$web:$port:127.0.0.1" "https://$web:$port/")
+              deadline=$(($(date +%s) + 120))
+              until body=$(curl -ksSf --resolve "$web:$port:127.0.0.1" "https://$web:$port/" 2>"$dir/curl.err"); do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "the web app never answered through traefik for $web" >&2; cat "$dir/curl.err" >&2; exit 1; }
+                sleep 2
+              done
               [ "$body" = 'baukit e2e web' ] || { echo "unexpected body through traefik for $web: $body" >&2; exit 1; }
               config=$(curl -ksSf --resolve "$web:$port:127.0.0.1" "https://$web:$port/runtime-config.json")
               [ "$config" = '{"apiUrl":"https://echo-ingress.localhost"}' ] || { echo "unexpected runtime config: $config" >&2; exit 1; }

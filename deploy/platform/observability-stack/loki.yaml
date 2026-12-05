@@ -65,6 +65,11 @@ spec:
           local:
             directory: /etc/loki/rules
 
+    # The rules sidecar is off (singleBinary.sidecar); without this its ClusterRole still grants
+    # list and watch on every Secret.
+    sidecar:
+      rules:
+        enabled: false
     singleBinary:
       replicas: 1
       sidecar: false
@@ -81,9 +86,8 @@ spec:
       resources:
         requests:
           cpu: 100m
-          memory: 256Mi
+          memory: 1Gi
         limits:
-          cpu: 750m
           memory: 1Gi
       persistence:
         enabled: true
@@ -110,9 +114,8 @@ spec:
       resources:
         requests:
           cpu: 20m
-          memory: 32Mi
+          memory: 128Mi
         limits:
-          cpu: 150m
           memory: 128Mi
       metrics:
         image:
@@ -121,9 +124,8 @@ spec:
         resources:
           requests:
             cpu: 10m
-            memory: 16Mi
+            memory: 64Mi
           limits:
-            cpu: 100m
             memory: 64Mi
 
     chunksCache:

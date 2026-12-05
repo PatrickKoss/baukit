@@ -60,7 +60,10 @@ config:
   overrides:
     # Assumes one ingress hop (Traefik) in front of the API.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: "1"
-  # Existing Secrets are mounted with envFrom. Secret values never belong here.
+  # env passes secrets as environment variables. files mounts them and sets <PREFIX>_SECRETS_DIR,
+  # which older images ignore. The README lists what to check before switching.
+  secretDelivery: env
+  # Existing Secrets whose keys are full variable names. Secret values never belong here.
   existingSecretRefs: []
 
 # Backing services per environment. An empty mode leaves the wiring to the
@@ -529,6 +532,7 @@ web:
   # Each NAME becomes the env var BAUKIT_WEB_<NAME>, which the image validates
   # at start and writes to /runtime-config.json and its CSP. API_URL is
   # required when enabled; the image refuses to start on an invalid value.
+  # ENVIRONMENT is refused here: the chart passes deploymentEnvironment.
   # runtime:
   #   API_URL: https://api.example.com
   #   OIDC_ISSUER: https://identity.example.com/realms/example

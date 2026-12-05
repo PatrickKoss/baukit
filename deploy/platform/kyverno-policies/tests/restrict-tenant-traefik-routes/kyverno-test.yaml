@@ -18,7 +18,8 @@ results:
     policy: restrict-tenant-traefik-routes
     kind: IngressRoute
     resources: [taken-route-host, taken-ingress-host, upper-case-host, spaced-host, quoted-host,
-      trailing-dot-host, taken-tcp-host, v2-multi-host, host-header, lowercase-matcher, host-regexp]
+      trailing-dot-host, taken-tcp-host, v2-multi-host, host-header, lowercase-matcher, host-regexp,
+      internal-service]
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
@@ -28,7 +29,7 @@ results:
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
     kind: IngressRouteTCP
-    resources: [sni-taken, sni-http-host, sni-wildcard, sni-regexp]
+    resources: [sni-taken, sni-http-host, sni-wildcard, sni-regexp, sni-internal-service]
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
@@ -38,15 +39,32 @@ results:
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
     kind: Middleware
-    resources: [rate-limit, own-auth, short-auth]
+    resources: [rate-limit, own-auth, short-auth, own-errors]
     result: pass
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
     kind: Middleware
-    resources: [foreign-auth, external-auth, lookalike-auth, plugin]
+    resources: [foreign-auth, external-auth, lookalike-auth, plugin, internal-errors,
+      internal-tap-request, internal-tap-response]
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-traefik-routes
     kind: Middleware
     resources: [platform-auth]
     result: skip
+  - isValidatingPolicy: true
+    policy: restrict-tenant-traefik-routes
+    kind: IngressRoute
+    resources: [platform-internal-service]
+    result: skip
+  - isValidatingPolicy: true
+    policy: restrict-tenant-traefik-routes
+    kind: TraefikService
+    resources: [weighted-own, mirroring-own]
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-tenant-traefik-routes
+    kind: TraefikService
+    resources: [weighted-internal, hashed-internal, mirroring-internal, mirror-internal,
+      failover-internal, fallback-internal]
+    result: fail

@@ -4,6 +4,10 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
+- `BAUKIT_EGRESS_ALLOWED_HOSTS` limits every `GuardedClient` in the process to the listed hosts. An empty or malformed value stops the client from building. `EgressOptions::with_host_allowlist` sets a list for one client. Refused URLs return `DestinationRejection::Host`.
+
 ## [0.37.0] - 2026-12-03
 
 ## [0.36.1] - 2026-12-02

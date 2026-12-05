@@ -1,0 +1,96 @@
+import shutil
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import suite_link_e2e as link
+
+LIB = "use a;\npub mod platform;\nmod probe;\n"
+
+
+class OverlayTest(unittest.TestCase):
+    def setUp(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.product = root / "shop"
+        self.crate = self.product / "backend/crates/shop-bin"
+        (self.crate / "src").mkdir(parents=True)
+        (self.product / "backend/migrations").mkdir()
+        (self.product / "backend/migrations/0020_platform.sql").touch()
+        (self.crate / "src/lib.rs").write_text(LIB)
+        (self.crate / "src/compose.rs").write_text("        routes(deps.api_state.clone()),\n")
+        (self.crate / "Cargo.toml").write_text(
+            'baukit-suite = { workspace = true, features = ["platform", "postgres"] }\n'
+        )
+
+    def test_overlay_mounts_the_suite_and_numbers_its_migrations(self) -> None:
+        link.overlay(self.product)
+        self.assertIn("mod suite;\n", (self.crate / "src/lib.rs").read_text())
+        self.assertIn("crate::suite::router", (self.crate / "src/compose.rs").read_text())
+        self.assertIn('"http"', (self.crate / "Cargo.toml").read_text())
+        for name in ("suite.rs", "suite_peers.json", "suite_catalog.json"):
+            self.assertTrue((self.crate / "src" / name).is_file(), name)
+        suite = (self.crate / "src/suite.rs").read_text()
+        for name in ("suite_peers.json", "suite_catalog.json"):
+            self.assertIn(f'include_str!("{name}")', suite)
+        migrations = sorted(file.name for file in (self.product / "backend/migrations").iterdir())
+        self.assertEqual(
+            migrations[:4],
+            [
+                "0020_platform.sql",
+                "0021_suite.sql",
+                "0022_suite_runtime.sql",
+                "0023_suite_lock_order.sql",
+            ],
+        )
+        self.assertEqual([name for name in migrations if "platform" in name], migrations[:1])
+
+    def test_overlay_stops_when_the_template_moved(self) -> None:
+        (self.crate / "src/compose.rs").write_text("routes(state)")
+        with self.assertRaises(SystemExit) as stopped:
+            link.overlay(self.product)
+        self.assertIn("the template moved", str(stopped.exception))
+
+
+class SuiteAnswer(BaseHTTPRequestHandler):
+    """Answers with the span's own tracestate, as baukit-http does, and a clock on /suite/clock."""
+
+    asked: list[str | None] = []
+
+    def do_GET(self) -> None:
+        self.asked.append(self.headers["tracestate"])
+        self.send_response(200)
+        self.send_header("tracestate", "")
+        if self.path.startswith("/suite/clock"):
+            self.send_header("baukit-trace-clock", "baukit=lc:3")
+        self.end_headers()
+
+    def log_message(self, *_: object) -> None:
+        """Keeps the test output quiet."""
+
+
+class ClientTest(unittest.TestCase):
+    def setUp(self) -> None:
+        SuiteAnswer.asked = []
+        server = HTTPServer(("127.0.0.1", 0), SuiteAnswer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+
+    def test_client_sends_the_clock_of_the_last_suite_answer(self) -> None:
+        client = link.Client()
+        for path in ("/suite/clock", "/me", "/suite/clock"):
+            client.send(self.url + path)
+        self.assertEqual(SuiteAnswer.asked, ["", "baukit=lc:3", "baukit=lc:3"])
+
+    def test_a_suite_answer_without_a_clock_stops_the_run(self) -> None:
+        with self.assertRaises(SystemExit) as stopped:
+            link.Client().send(f"{self.url}/suite/plain")
+        self.assertIn("baukit-trace-clock", str(stopped.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

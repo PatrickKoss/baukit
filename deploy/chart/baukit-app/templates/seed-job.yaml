@@ -54,20 +54,25 @@ spec:
             {{- with .Values.seed.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with .Values.config.existingSecretRefs }}
-          envFrom:
-            {{- include "baukit-app.envFrom" $ | nindent 12 }}
+          {{- with include "baukit-app.envFrom" . }}
+          {{- . | nindent 10 }}
           {{- end }}
           resources:
             {{- include "baukit-app.resources" (dict "name" "seed" "resources" .Values.seed.resources) | nindent 12 }}
           volumeMounts:
             {{- include "baukit-app.assertNoTmpOverride" (dict "process" "seed" "volumes" .Values.seed.volumes "volumeMounts" .Values.seed.volumeMounts) }}
             {{- include "baukit-app.tmpVolumeMount" . | nindent 12 }}
+            {{- with include "baukit-app.secretVolumeMount" (dict "root" . "process" "seed") }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with .Values.seed.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
         {{- include "baukit-app.tmpVolume" . | nindent 8 }}
+        {{- with include "baukit-app.secretVolume" (dict "root" . "process" "seed") }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with .Values.seed.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

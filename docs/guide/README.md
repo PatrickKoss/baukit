@@ -15,7 +15,11 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Integrations](integrations.md): connectors, verified webhooks, OAuth state and the credential vault.
 - [Push and notifications](push-and-notifications.md): device registration, delivery, receipts and local notifications.
 - [Privacy](privacy.md): profile erasure, data-subject requests and analytics consent.
+- [Data portability](data-portability.md): the versioned export format, `GET /me/export`, and the switching and exit process.
 - [Compliance](compliance.md): the data inventory, its check, and the TOM, control matrix, ASVS, record of processing and app store documents.
+- [BSI TR-03161](tr-03161.md): mobile storage, log and TLS checks, EU-only egress and release evidence for health apps.
+- [Store readiness](store-readiness.md): account deletion, the iOS privacy manifest and the Google Play forms.
+- [PCI DSS SAQ A](pci-saq-a.md): the payment page policy, the script inventory and what the merchant still answers.
 - [Outbound HTTP and limits](outbound-and-limits.md): `baukit-egress` and rate limiting.
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
@@ -63,6 +67,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/auth-web`](../../typescript/packages/auth-web/README.md) | Browser sign-in through the browser-session BFF, plus Clerk and WorkOS adapters. | [Authentication](auth.md) |
 | [`@baukit/auth-native`](../../typescript/packages/auth-native/README.md) | Native OIDC PKCE, Clerk and WorkOS adapters with refresh rotation. | [Authentication](auth.md) |
 | [`@baukit/auth-node`](../../typescript/packages/auth-node/README.md) | OIDC device authorization with S256 PKCE, bounded polling, refresh rotation and a locked profile cache. | [Authentication](auth.md) |
+| [`@baukit/trace-validation`](../../typescript/packages/trace-validation/README.md) | Trace events for TLA+ trace validation from TypeScript tests; a dev dependency only. | [Quality gates](quality-gates.md) |
 | [`@baukit/data-contracts`](../../typescript/packages/data-contracts/README.md) | Local storage contracts plus conformance suites you run against your adapter. | [Data and sync](data-and-sync.md) |
 | [`@baukit/data-contracts-dexie`](../../typescript/packages/data-contracts-dexie/README.md) | IndexedDB adapter for the data contracts, checked in real browsers. | [Data and sync](data-and-sync.md) |
 | [`@baukit/data-contracts-expo-sqlite`](../../typescript/packages/data-contracts-expo-sqlite/README.md) | Expo SQLite adapter for the data contracts, checked on an Android device. | [Data and sync](data-and-sync.md) |

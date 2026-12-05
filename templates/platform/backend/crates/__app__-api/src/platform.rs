@@ -1,12 +1,14 @@
 use axum::http::{HeaderMap, HeaderValue, header};
 use baukit_config::{Secret, ValidationError, ValidationErrors};
 use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient};
-use baukit_suite::platform::{
+{% if context.auth_enabled %}use baukit_suite::platform::{
     EntitlementSnapshot, EntitlementSource, EntitlementSourceError, PlatformConfig, TicketVerifier,
 };
-{% if not context.auth_enabled %}use baukit_suite::platform::{HubClient, HubClientConfig};
-{% endif %}
-use serde::{Deserialize, Serialize};
+{% else %}use baukit_suite::platform::{
+    EntitlementSnapshot, EntitlementSource, EntitlementSourceError, HubClient, HubClientConfig,
+    PlatformConfig, TicketVerifier,
+};
+{% endif %}use serde::{Deserialize, Serialize};
 use url::Url;
 
 const RESPONSE_LIMIT: usize = 64 * 1024;
@@ -20,20 +22,41 @@ pub struct PlatformHubConfig {
     #[serde(skip_serializing)]
     pub service_token: Option<Secret<String>>,
     pub allow_local_http: bool,
-{% if not context.auth_enabled %}    /// Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/...`.
-    pub api_url: Option<String>,
+{% if context.auth_enabled %}    /// Hub API base URL. When set in hub mode, organization membership reads go to
+    /// `<api_url>/platform/v1/accounts/{suiteSubject}/organizations`.
+{% else %}    /// Hub API base URL. Erasure completion reports go to `<api_url>/platform/v1/...`.
+{% endif %}    pub api_url: Option<String>,
+{% if context.auth_enabled %}    /// The hub's identity domain. The caller's suite subject is `<identity_domain>|<sub>`.
+    /// Required with `api_url`.
+    pub identity_domain: Option<String>,
 {% endif %}}
 
 impl PlatformHubConfig {
     pub fn validate_for(&self, platform: &PlatformConfig) -> Result<(), ValidationErrors> {
         let valid = if platform.standalone() {
-            self.hub_urls().all(|url| url.is_none())
-                && self.service_token.is_none()
+            self.ticket_url.is_none()
+                && self.api_url.is_none()
+{% if context.auth_enabled %}                && self.identity_domain.is_none()
+{% endif %}                && self.service_token.is_none()
                 && !self.allow_local_http
         } else {
-            self.hub_urls()
-                .all(|url| url.is_some_and(|value| self.valid_hub_url(value)))
-                && self.service_token.as_ref().is_some_and(|token| {
+            self.ticket_url
+                .as_deref()
+                .is_some_and(|value| self.valid_hub_url(value))
+{% if context.auth_enabled %}                && self
+                    .api_url
+                    .as_deref()
+                    .is_none_or(|value| self.valid_hub_url(value))
+                && self.api_url.is_some() == self.identity_domain.is_some()
+                && self
+                    .identity_domain
+                    .as_deref()
+                    .is_none_or(valid_identity_domain)
+{% else %}                && self
+                    .api_url
+                    .as_deref()
+                    .is_some_and(|value| self.valid_hub_url(value))
+{% endif %}                && self.service_token.as_ref().is_some_and(|token| {
                     !token.expose().is_empty()
                         && HeaderValue::from_str(&format!("Bearer {}", token.expose())).is_ok()
                 })
@@ -43,13 +66,9 @@ impl PlatformHubConfig {
         } else {
             Err(ValidationErrors::new(vec![ValidationError::new(
                 "platform_hub",
-                "hub mode requires a ticket URL{% if not context.auth_enabled %}, an API URL{% endif %} and service token; standalone mode requires none of them",
+                "hub mode requires a ticket URL{% if not context.auth_enabled %}, an API URL{% endif %} and service token{% if context.auth_enabled %}, and either both or neither of a valid API URL and identity domain{% endif %}; standalone mode requires none of them",
             )]))
         }
-    }
-
-    fn hub_urls(&self) -> impl Iterator<Item = Option<&str>> {
-        [self.ticket_url.as_deref(){% if not context.auth_enabled %}, self.api_url.as_deref(){% endif %}].into_iter()
     }
 
     fn valid_hub_url(&self, value: &str) -> bool {
@@ -62,7 +81,7 @@ impl PlatformHubConfig {
         })
     }
 
-    fn hub_client(&self) -> Result<GuardedClient, Box<dyn std::error::Error>> {
+    pub(crate) fn hub_client(&self) -> Result<GuardedClient, Box<dyn std::error::Error>> {
         let policy = if self.allow_local_http {
             AddressPolicy::AllowLoopback
         } else {
@@ -94,13 +113,21 @@ impl PlatformHubConfig {
     }
 }
 
-/// POSTs {suiteSubject, productId} and verifies the returned {ticket} with hub JWKS.
+{% if context.auth_enabled %}fn valid_identity_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.trim() == domain
+        && !domain.contains('|')
+        && !domain.chars().any(char::is_control)
+}
+
+{% endif %}/// POSTs {suiteSubject, productId} and verifies the returned {ticket} with hub JWKS.
 pub struct HubTicketSource {
     client: GuardedClient,
     url: Url,
     headers: HeaderMap,
     verifier: TicketVerifier,
-}
+{% if context.auth_enabled %}    pub(crate) product_id: String,
+{% endif %}}
 
 impl HubTicketSource {
     pub fn new(
@@ -123,21 +150,16 @@ impl HubTicketSource {
             url,
             headers,
             verifier,
-        })
+{% if context.auth_enabled %}            product_id: platform.product_id.clone(),
+{% endif %}        })
     }
-}
 
-#[derive(Deserialize)]
-struct TicketResponse {
-    ticket: String,
-}
-
-impl EntitlementSource for HubTicketSource {
-    async fn pull(
+    /// POSTs {suiteSubject, productId} and returns the unverified ticket.
+    pub(crate) async fn fetch_ticket(
         &self,
         subject: &str,
         product_id: &str,
-    ) -> Result<EntitlementSnapshot, EntitlementSourceError> {
+    ) -> Result<String, EntitlementSourceError> {
         let body = serde_json::to_vec(&serde_json::json!({
             "suiteSubject": subject,
             "productId": product_id,
@@ -154,9 +176,25 @@ impl EntitlementSource for HubTicketSource {
             .map_err(|error| source_error(&error))?;
         let response: TicketResponse =
             serde_json::from_slice(response.body()).map_err(|_| EntitlementSourceError::Invalid)?;
+        Ok(response.ticket)
+    }
+}
+
+#[derive(Deserialize)]
+struct TicketResponse {
+    ticket: String,
+}
+
+impl EntitlementSource for HubTicketSource {
+    async fn pull(
+        &self,
+        subject: &str,
+        product_id: &str,
+    ) -> Result<EntitlementSnapshot, EntitlementSourceError> {
+        let ticket = self.fetch_ticket(subject, product_id).await?;
         let claims = self
             .verifier
-            .verify(&response.ticket)
+            .verify(&ticket)
             .await
             .map_err(|_| EntitlementSourceError::Unavailable)?;
         if claims.sub != subject || claims.aud != product_id {

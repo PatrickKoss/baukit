@@ -1,0 +1,6 @@
+{"v":1,"model":"ClientAccountSwitch","seq":1,"clock":1,"node":"tab1","event":"Respond","args":{"subject":"account-c"},"state":{}}
+{"v":1,"model":"ClientAccountSwitch","seq":2,"clock":2,"node":"tab1","event":"Deliver","args":{"op":"expire"},"state":{"active":"none"}}
+{"v":1,"model":"ClientAccountSwitch","seq":3,"clock":3,"node":"tab1","event":"Deliver","args":{"op":"expire"},"state":{"active":"none"}}
+{"v":1,"model":"ClientAccountSwitch","seq":4,"clock":4,"node":"tab1","event":"Deliver","args":{"op":"clear"},"state":{"active":"none"}}
+{"v":1,"model":"ClientAccountSwitch","seq":5,"clock":5,"node":"tab1","event":"Deliver","args":{"op":"select"},"state":{"active":"account-a"}}
+{"v":1,"model":"ClientAccountSwitch","seq":6,"clock":6,"node":"tab1","event":"EraseLocalDelete","args":{"subject":"account-a"},"state":{}}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.38.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.38.0 train.
+
 ## 0.37.0
 
 - `base` sets `no-console` to `error` (OB-L9). The new `consoleSinkFiles` glob (`**/packages/telemetry-*/**`) turns it off for the telemetry packages, and `scripts` leaves it off.

@@ -5,11 +5,14 @@
 that started at a given time, the last write acknowledged before it and the first one after it.
 `record` turns the measured times into a record that matches
 fixtures/continuity/result-v1.schema.json and exits 1 when a value exceeds its target.
+`sign` signs every record in a directory with `cosign sign-blob` into `<record>.sigstore.json`,
+which `baukit evidence` verifies before it puts the record into a release's evidence archive.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -18,6 +21,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 SCHEMA = "baukit.continuity-result/v1"
+BUNDLE_SUFFIX = ".sigstore.json"
+REPO_ROOT = Path(__file__).resolve().parents[3]
 EXCEEDED_EXIT = 1
 CLIENT_OK = re.compile(r"\bok (?P<id>\d+) (?P<epoch>\d+(?:\.\d+)?)$")
 
@@ -142,6 +147,39 @@ def record_command(args: argparse.Namespace) -> int:
     return 0 if record["passed"] else EXCEEDED_EXIT
 
 
+def run_process(command: list[str]):
+    spec = importlib.util.spec_from_file_location(
+        "process_runner", REPO_ROOT / "scripts/process_runner.py"
+    )
+    if spec is None or spec.loader is None:
+        raise ValueError("scripts/process_runner.py is missing")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.run_process(command, capture_output=True, text=True)
+
+
+def unsigned_records(directory: Path) -> list[Path]:
+    return sorted(
+        path
+        for path in directory.glob("*.json")
+        if not path.name.endswith(BUNDLE_SUFFIX)
+        and not path.with_name(path.name + BUNDLE_SUFFIX).exists()
+    )
+
+
+def sign_command(args: argparse.Namespace) -> int:
+    for record in unsigned_records(Path(args.dir)):
+        command = [args.cosign, "sign-blob", "--yes", "--key", args.key]
+        if args.signing_config:
+            command += ["--signing-config", args.signing_config]
+        command += ["--bundle", f"{record}{BUNDLE_SUFFIX}", str(record)]
+        result = run_process(command)
+        if result.returncode != 0:
+            raise ValueError(f"signing {record} failed: {result.stderr.strip()}")
+        print(f"signed {record}")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
@@ -168,6 +206,12 @@ def parser() -> argparse.ArgumentParser:
     ):
         record.add_argument(f"--{name}", type=float, required=True)
     record.set_defaults(handler=record_command)
+    sign = commands.add_parser("sign", help="sign each unsigned record in a directory with cosign")
+    sign.add_argument("--dir", required=True)
+    sign.add_argument("--key", required=True, help="cosign key reference: a path or env://NAME")
+    sign.add_argument("--signing-config")
+    sign.add_argument("--cosign", default="cosign")
+    sign.set_defaults(handler=sign_command)
     return root
 
 

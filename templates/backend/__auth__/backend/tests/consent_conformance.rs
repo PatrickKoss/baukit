@@ -19,7 +19,10 @@ use tower::ServiceExt as _;
 use ports::InMemoryPorts;
 use ports::test_consent;
 
+use {{ context.app_crate }}_api::ApiPorts;
 use {{ context.app_crate }}_api::ApiState;
+use {{ context.app_crate }}_api::EXPORT_CATEGORIES;
+use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
@@ -223,5 +226,170 @@ async fn sec_gpc_withdraws_sale_share_and_analytics() -> Result<(), Box<dyn Erro
     .await?;
     assert_eq!(exempt.status, StatusCode::CONFLICT);
     assert_eq!(exempt.body["error"]["code"], "consent_purpose_exempt");
+    Ok(())
+}
+
+fn export_validator() -> Result<jsonschema::Validator, Box<dyn Error>> {
+    let schema: Value = serde_json::from_str(baukit_data_subject::EXPORT_SCHEMA)?;
+    Ok(jsonschema::draft202012::new(&schema)?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn export_returns_only_the_callers_data_in_the_documented_format()
+-> Result<(), Box<dyn Error>> {
+    let issuer = MockOidcServer::start().await?;
+    let (app, _fixture) = app(&issuer).await?;
+    let alice = issuer.issue_session("export-alice", AUDIENCE, TOKEN_LIFETIME)?;
+    let bob = issuer.issue_session("export-bob", AUDIENCE, TOKEN_LIFETIME)?;
+    for (token, name) in [(&alice, "alice item"), (&bob, "bob item")] {
+        let created = send(
+            &app,
+            Method::POST,
+            "/items",
+            Some(token.access_token()),
+            false,
+            Some(json!({ "name": name })),
+        )
+        .await?;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    let granted = send(
+        &app,
+        Method::PUT,
+        "/me/consents/analytics",
+        Some(alice.access_token()),
+        false,
+        Some(decision("granted")),
+    )
+    .await?;
+    assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);
+
+    let export = send(
+        &app,
+        Method::GET,
+        "/me/export",
+        Some(alice.access_token()),
+        false,
+        None,
+    )
+    .await?;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    export_validator()?
+        .validate(&export.body)
+        .map_err(|error| error.to_string())?;
+    assert_eq!(export.body["formatVersion"], "1");
+    let names: Vec<&str> = export.body["categories"]
+        .as_array()
+        .ok_or("categories is not an array")?
+        .iter()
+        .filter_map(|category| category["category"].as_str())
+        .collect();
+    assert_eq!(names, EXPORT_CATEGORIES);
+    let categories = &export.body["categories"];
+    assert_eq!(categories[0]["records"][0]["subject"], "export-alice");
+    assert_eq!(categories[1]["records"].as_array().map(Vec::len), Some(1));
+    assert_eq!(categories[1]["records"][0]["name"], "alice item");
+    assert_eq!(categories[2]["records"][0]["purpose"], "analytics");
+    assert_eq!(categories[2]["records"][0]["decision"], "granted");
+
+    let anonymous = send(&app, Method::GET, "/me/export", None, false, None).await?;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+/// [`InMemoryPorts`] with the audit chain in the fixture's PostgreSQL.
+enum AuditedPorts {}
+
+impl ApiPorts for AuditedPorts {
+    type Items = InMemoryItemRepository;
+    type Users = InMemoryUserRepository;
+    type IdentityDeleter = <InMemoryPorts as ApiPorts>::IdentityDeleter;
+    type ProductErasure = <InMemoryPorts as ApiPorts>::ProductErasure;
+    type AuditEvents = baukit_audit::PostgresAuditEvents;
+    type Consent = <InMemoryPorts as ApiPorts>::Consent;
+}
+
+async fn audited_app(
+    issuer: &MockOidcServer,
+) -> Result<(Router, erasure::ErasureFixture, sqlx::PgPool), Box<dyn Error>> {
+    let fixture = erasure::erasure_fixture().await?;
+    let pool = fixture.erasure.service.store().pool().clone();
+    let audit = baukit_audit::PostgresAuditEvents::new(
+        pool.clone(),
+        baukit_audit::TenantId::new("export-audit")?,
+    );
+    let verifier = OidcVerifier::discover(
+        OidcConfig::new(issuer.issuer(), AUDIENCE)?.with_clock_skew(Duration::ZERO),
+    )
+    .await?;
+    let app = router(
+        ApiState::<AuditedPorts> {
+            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+            auth: AuthState::new(verifier.into()),
+            erasure: ErasureApi {
+                service: fixture.erasure.service.clone().with_audit_events(audit),
+                product: Arc::clone(&fixture.erasure.product),
+            },
+            consent: test_consent()?,
+        },
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?;
+    Ok((app, fixture, pool))
+}
+
+/// The `data_exported` entries `account` is both the subject and the actor of.
+async fn exported_entries(pool: &sqlx::PgPool, account: &str) -> Result<i64, Box<dyn Error>> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM baukit_audit_entries e \
+         JOIN baukit_audit_subjects s ON s.tenant_id = e.tenant_id AND s.subject = e.subject \
+         WHERE e.tenant_id = 'export-audit' AND e.event_type = 'data_exported' AND s.external_id = $1 \
+         AND e.payload -> 'actor' ->> 'subject' = s.subject::text",
+    )
+    .bind(account)
+    .fetch_one(pool)
+    .await?)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn export_writes_one_data_exported_entry_for_the_caller_only() -> Result<(), Box<dyn Error>> {
+    let issuer = MockOidcServer::start().await?;
+    let (app, _fixture, pool) = audited_app(&issuer).await?;
+    let alice = issuer.issue_session("audit-alice", AUDIENCE, TOKEN_LIFETIME)?;
+    let bob = issuer.issue_session("audit-bob", AUDIENCE, TOKEN_LIFETIME)?;
+
+    let export = send(
+        &app,
+        Method::GET,
+        "/me/export",
+        Some(alice.access_token()),
+        false,
+        None,
+    )
+    .await?;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    assert_eq!(exported_entries(&pool, "audit-alice").await?, 1);
+    assert_eq!(exported_entries(&pool, "audit-bob").await?, 0);
+
+    let export = send(
+        &app,
+        Method::GET,
+        "/me/export",
+        Some(bob.access_token()),
+        false,
+        None,
+    )
+    .await?;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    assert!(
+        !export.body.to_string().contains("audit-alice"),
+        "{}",
+        export.body
+    );
+    assert_eq!(exported_entries(&pool, "audit-bob").await?, 1);
+    assert_eq!(exported_entries(&pool, "audit-alice").await?, 1);
     Ok(())
 }

@@ -48,12 +48,13 @@ VALUES = {
     "backing": {"redis": {"mode": "dedicated"}},
 }
 WEB_ENV = [
+    {"name": "BAUKIT_WEB_ENVIRONMENT", "value": "testing"},
     {"name": "BAUKIT_WEB_API_URL", "value": "https://demo-testing.lab.example.com"},
     {"name": "BAUKIT_WEB_OIDC_ISSUER", "value": ISSUER},
     {"name": "BAUKIT_WEB_OIDC_CLIENT_ID", "value": "demo-testing"},
     {"name": "BAUKIT_WEB_OIDC_AUDIENCE", "value": "demo-testing"},
 ]
-API_URL_ONLY = WEB_ENV[:1]
+API_URL_ONLY = WEB_ENV[:2]
 WEB_ORIGIN = "https://demo-web-testing.lab.example.com"
 CORS_ENV = [{"name": "DEMO__HTTP__CORS_ALLOWED_ORIGINS", "value": f'["{WEB_ORIGIN}"]'}]
 SESSION_ENV = [
@@ -65,11 +66,23 @@ SESSION_ENV = [
         "name": "DEMO__AUTH__BROWSER_SESSION__PUBLIC_API_ORIGIN",
         "value": "https://demo-testing.lab.example.com",
     },
-    {
-        "name": "DEMO__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS",
-        "valueFrom": {"secretKeyRef": {"name": "demo-browser-session", "key": "keys"}},
-    },
 ]
+KEYS_VOLUME = {
+    "name": "baukit-secrets",
+    "projected": {
+        "sources": [
+            {"secret": {"name": "demo-runtime"}},
+            {
+                "secret": {
+                    "name": "demo-browser-session",
+                    "items": [
+                        {"key": "keys", "path": "DEMO__AUTH__BROWSER_SESSION__CREDENTIAL_KEYS"}
+                    ],
+                }
+            },
+        ]
+    },
+}
 SESSION_SECRET = {
     "kind": "Secret",
     "metadata": {"name": "demo-browser-session"},
@@ -126,7 +139,9 @@ class CheckWebTest(unittest.TestCase):
             with_value(WEB_ENV, "BAUKIT_WEB_OIDC_ISSUER", "https://other.example.com/realms/x"),
             with_value(WEB_ENV, "BAUKIT_WEB_OIDC_CLIENT_ID", "demo-web"),
             with_value(WEB_ENV, "BAUKIT_WEB_OIDC_AUDIENCE", "demo-production"),
-            WEB_ENV[:2],
+            WEB_ENV[:3],
+            WEB_ENV[1:],
+            with_value(WEB_ENV, "BAUKIT_WEB_ENVIRONMENT", "production"),
             API_URL_ONLY,
             [],
         ]
@@ -273,6 +288,91 @@ class VendorAuthTest(unittest.TestCase):
         self.assertEqual(self.run_check(None, {}), [])
 
 
+def local_values(auth: str) -> dict:
+    issuer = VendorAuthTest.LAB
+    env = [
+        {"name": "DEMO__AUTH__ISSUER", "value": issuer},
+        {"name": "DEMO__AUTH__JWKS_URI", "value": f"{issuer}/protocol/openid-connect/certs"},
+    ]
+    if auth == "workos":
+        env.append({"name": "DEMO__AUTH__CLIENT_ID", "value": "client_demo_local"})
+    return {
+        "api": {"env": env},
+        "web": {"runtime": {"LOCAL_OIDC_ISSUER": issuer}},
+        "backing": {"redis": {"mode": "dedicated"}},
+    }
+
+
+class LocalSignInTest(unittest.TestCase):
+    LOCAL_ENV = [
+        *API_URL_ONLY,
+        {"name": "BAUKIT_WEB_LOCAL_OIDC_ISSUER", "value": VendorAuthTest.LAB},
+    ]
+
+    def test_testing_may_sign_in_on_the_lab_realm_and_production_may_not(self) -> None:
+        for auth in ["clerk", "workos"]:
+            with self.subTest(auth=auth):
+                values = local_values(auth)
+                product = manifest(auth=auth)
+                self.assertEqual(check.check_vendor_auth(values, product, "testing"), [])
+                errors = check.check_vendor_auth(values, product, "production")
+                self.assertIn(
+                    f"production: API issuer is {VendorAuthTest.LAB}, want the {auth} issuer",
+                    errors,
+                )
+
+    def test_the_api_must_trust_the_realm_and_its_keys(self) -> None:
+        product = manifest(auth="workos")
+        cases = {
+            "ISSUER": ("https://api.workos.com/", "want a realm under"),
+            "JWKS_URI": ("https://api.workos.com/jwks", "want the keys of"),
+            "CLIENT_ID": ("", "API client ID is unset"),
+        }
+        for suffix, (value, message) in cases.items():
+            with self.subTest(suffix=suffix):
+                values = local_values("workos")
+                env = with_value(values["api"]["env"], f"DEMO__AUTH__{suffix}", value)
+                values["api"]["env"] = env
+                errors = check.check_vendor_auth(values, product, "testing")
+                self.assertEqual(len(errors), 1)
+                self.assertIn(message, errors[0])
+
+    def test_the_web_env_names_the_issuer_the_api_trusts_and_no_vendor_key(self) -> None:
+        routes = {"demo-web": web_route()}
+        product = manifest(auth="clerk")
+        values = local_values("clerk")
+        key = {"name": "BAUKIT_WEB_CLERK_PUBLISHABLE_KEY", "value": "pk_test_example"}
+        other = "https://id.lab.example.com/realms/other"
+        cases = [
+            (self.LOCAL_ENV, 0),
+            ([*self.LOCAL_ENV, key], 1),
+            (with_value(self.LOCAL_ENV, "BAUKIT_WEB_LOCAL_OIDC_ISSUER", other), 1),
+        ]
+        for env, count in cases:
+            with self.subTest(env=env):
+                rendered = [web_deployment(env)]
+                errors = check.check_web(routes, values, rendered, product, "testing")
+                self.assertEqual(len(errors), count)
+
+    def test_the_api_needs_browser_sessions_for_the_web_client(self) -> None:
+        product = manifest(auth="clerk")
+        values = local_values("clerk")
+        parties = {"name": "DEMO__AUTH__AUTHORIZED_PARTIES", "value": '["demo-web"]'}
+        origin = dict(parties, value=f'["{WEB_ORIGIN}"]')
+        for env, passes in [
+            ([*SESSION_ENV, parties], True),
+            ([*SESSION_ENV, origin], False),
+            ([*CORS_ENV, parties], False),
+        ]:
+            with self.subTest(env=env):
+                api = deployment("demo-api", env)
+                api["spec"]["template"]["spec"]["volumes"] = [KEYS_VOLUME]
+                errors = check.check_api_origins(
+                    [SESSION_SECRET], values, [api], product, "testing"
+                )
+                self.assertEqual(errors == [], passes, errors)
+
+
 class MainTest(unittest.TestCase):
     PLACEHOLDER = "production: api env DEMO__AUTH__ISSUER is still REPLACE_ME"
 
@@ -308,10 +408,12 @@ class CheckApiOriginsTest(unittest.TestCase):
         api_env: list[dict],
         values: dict = VALUES,
         documents: list[dict] | None = None,
+        volumes: tuple[dict, ...] = (KEYS_VOLUME,),
     ) -> list[str]:
         documents = [SESSION_SECRET] if documents is None else documents
-        rendered = [deployment("demo-api", api_env)]
-        return check.check_api_origins(documents, values, rendered, product, "testing")
+        api = deployment("demo-api", api_env)
+        api["spec"]["template"]["spec"]["volumes"] = list(volumes)
+        return check.check_api_origins(documents, values, [api], product, "testing")
 
     def test_an_oidc_web_product_trusts_its_web_origin_for_browser_sessions(self) -> None:
         self.assertEqual(self.run_check(manifest(), SESSION_ENV), [])
@@ -341,7 +443,7 @@ class CheckApiOriginsTest(unittest.TestCase):
         errors = self.run_check(manifest(), SESSION_ENV, documents=[])
         self.assertEqual(len(errors), 1)
         self.assertIn("browser session keys come from", errors[0])
-        errors = self.run_check(manifest(), SESSION_ENV[:-1])
+        errors = self.run_check(manifest(), SESSION_ENV, volumes=())
         self.assertEqual(len(errors), 1)
         self.assertIn("browser session keys come from None", errors[0])
 

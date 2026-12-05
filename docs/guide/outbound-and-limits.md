@@ -36,6 +36,9 @@ The crate is opt-in. The generated backend does not depend on it, and its
 options are not part of `baukit_config::BaukitConfig`. Your product builds
 `EgressOptions` in code, usually from its own config section.
 
+To limit a whole deployment to known hosts, set `BAUKIT_EGRESS_ALLOWED_HOSTS`. See
+[the EU-only profile](tr-03161.md#keep-backend-traffic-in-the-eu).
+
 ## Pick the policy by who chose the destination
 
 The question that decides the policy is who wrote the URL.

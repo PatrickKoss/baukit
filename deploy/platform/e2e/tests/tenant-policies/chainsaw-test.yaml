@@ -1,0 +1,144 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-policies
+spec:
+  description: >-
+    The tenant policies that run in Audit in the cluster deny their violating manifest once they run
+    in Deny. deny_copy.py turns each live Audit policy into a Deny copy named e2e-deny-<policy> that
+    matches only the namespace e2e-deny-<policy>, so the platform keeps Audit. Each cases/<policy>/
+    holds deny.yaml, admit.yaml and an optional setup.yaml created first; manifests go through
+    server-side dry run. Tenant namespaces get the generate-tenant-defaults objects before their
+    case runs, so the generated NetworkPolicies and LimitRange take part in admission. The
+    generated-defaults step checks those objects, that every Deny policy admits them as they are, and
+    that Kyverno recreates a deleted one. test_deny_copy.py checks the cases against the Audit
+    policies.
+  timeouts:
+    exec: 5m
+    assert: 2m
+  steps:
+    - name: deny-copies
+      try:
+        - script:
+            content: |
+              set -eu
+              copier=../../deny_copy.py
+              for policy in $(python3 "$copier" names); do
+                python3 "$copier" namespace "$policy" | kubectl apply -f - >/dev/null
+                kubectl get "validatingpolicies.policies.kyverno.io/$policy" -o json |
+                  python3 "$copier" policy | kubectl apply -f - >/dev/null
+              done
+              for policy in $(python3 "$copier" names); do
+                kubectl wait --timeout=2m \
+                  --for='jsonpath={.status.conditionStatus.conditions[?(@.type=="WebhookConfigured")].status}=True' \
+                  "validatingpolicies.policies.kyverno.io/e2e-deny-$policy"
+              done
+              for namespace in $(python3 "$copier" tenants); do
+                for object in networkpolicy/default-deny networkpolicy/allow-dns-egress limitrange/default-limits; do
+                  kubectl -n "$namespace" wait --for=create --timeout=2m "$object" >/dev/null
+                done
+              done
+      cleanup:
+        - script:
+            content: |
+              copier=../../deny_copy.py
+              for policy in $(python3 "$copier" names); do
+                kubectl delete --ignore-not-found "validatingpolicies.policies.kyverno.io/e2e-deny-$policy"
+                kubectl delete --ignore-not-found --wait=false namespace "e2e-deny-$policy"
+              done
+    - name: deny-and-admit
+      try:
+        - script:
+            content: |
+              set -eu
+              failed=0
+              for dir in cases/*/; do
+                policy=$(basename "$dir")
+                if [ -f "$dir/setup.yaml" ]; then
+                  kubectl apply -f "$dir/setup.yaml" >/dev/null
+                fi
+                # The webhook can be configured before the admission controller has loaded the copy.
+                tries=30
+                while output=$(kubectl apply --dry-run=server -f "$dir/deny.yaml" 2>&1); do
+                  tries=$((tries - 1))
+                  if [ "$tries" -le 0 ]; then
+                    echo "$policy: violating manifest was admitted"
+                    failed=1
+                    break
+                  fi
+                  sleep 2
+                done
+                if [ "$tries" -gt 0 ] && ! printf '%s\n' "$output" | grep -Fq "Policy e2e-deny-$policy failed:"; then
+                  echo "$policy: rejected, but not by its Deny copy: $output"
+                  failed=1
+                fi
+                if ! output=$(kubectl apply --dry-run=server -f "$dir/admit.yaml" 2>&1); then
+                  echo "$policy: compliant manifest was rejected: $output"
+                  failed=1
+                fi
+              done
+              exit "$failed"
+    - name: generated-defaults
+      try:
+        - assert:
+            resource:
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: default-deny
+                namespace: e2e-deny-require-workload-netpol
+                labels:
+                  app.kubernetes.io/managed-by: kyverno
+              spec:
+                podSelector: {}
+                policyTypes: [Ingress, Egress]
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: LimitRange
+              metadata:
+                name: default-limits
+                namespace: e2e-deny-require-workload-netpol
+              spec:
+                limits:
+                  - type: Container
+                    max:
+                      cpu: "2"
+                      memory: 2Gi
+        - script:
+            content: |
+              set -eu
+              namespace=e2e-deny-require-workload-netpol
+              failed=0
+              for object in networkpolicy/default-deny networkpolicy/allow-dns-egress limitrange/default-limits; do
+                if ! output=$(kubectl -n "$namespace" get "$object" -o json |
+                  kubectl apply --dry-run=server -f - 2>&1); then
+                  echo "generated $object was rejected: $output"
+                  failed=1
+                fi
+              done
+              exit "$failed"
+        - script:
+            content: |
+              set -eu
+              namespace=e2e-deny-require-workload-netpol
+              old=$(kubectl -n "$namespace" get networkpolicy/default-deny -o jsonpath='{.metadata.uid}')
+              kubectl -n "$namespace" delete networkpolicy/default-deny >/dev/null
+              tries=60
+              until uid=$(kubectl -n "$namespace" get networkpolicy/default-deny -o jsonpath='{.metadata.uid}' 2>/dev/null) &&
+                [ -n "$uid" ] && [ "$uid" != "$old" ]; do
+                tries=$((tries - 1))
+                [ "$tries" -gt 0 ] || { echo "Kyverno did not recreate the deleted default-deny"; exit 1; }
+                sleep 2
+              done
+        - assert:
+            resource:
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: default-deny
+                namespace: e2e-deny-require-workload-netpol
+              spec:
+                podSelector: {}
+                policyTypes: [Ingress, Egress]

@@ -82,10 +82,10 @@ def product(root: Path, environment: str = ENVIRONMENT) -> Path:
     return root
 
 
-def run_main(root: Path) -> tuple[int, str]:
+def run_main(root: Path, *flags: str) -> tuple[int, str]:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
-        status = check.main(["check-deploy-values.py", str(root), str(CHART)])
+        status = check.main(["check-deploy-values.py", *flags, str(root), str(CHART)])
     return status, stderr.getvalue()
 
 
@@ -127,6 +127,28 @@ class DeployValuesTest(unittest.TestCase):
             status, stderr = run_main(Path(directory))
         self.assertEqual(status, 1)
         self.assertIn("deploy/gitops has no overlay", stderr)
+
+    def test_external_release_allows_missing_and_plain_overlays(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(run_main(root, "--external-release"), (0, ""))
+            overlay = root / "deploy/gitops/lab"
+            write(overlay / "kustomization.yaml", f"{KUSTOMIZATION}resources:\n  - config.yaml\n")
+            write(
+                overlay / "config.yaml",
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n",
+            )
+            self.assertEqual(run_main(root, "--external-release"), (0, ""))
+            status, stderr = run_main(root)
+        self.assertEqual(status, 1)
+        self.assertIn("deploy/gitops/lab: renders no HelmRelease", stderr)
+
+    def test_external_release_still_checks_the_chart_values(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = product(Path(directory), ENVIRONMENT + "      unknownKey: true\n")
+            status, stderr = run_main(root, "--external-release")
+        self.assertEqual(status, 1)
+        self.assertIn("deploy/gitops/testing: helm lint failed", stderr)
 
     def test_duplicate_env_checks_init_containers_and_jobs(self) -> None:
         job = {

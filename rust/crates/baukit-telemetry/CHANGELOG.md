@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
 ## [0.37.0] - 2026-12-03
 
 - `LogLevelControl::validate` checks directives and a TTL the way `raise` does, without a runtime and without touching the filter.

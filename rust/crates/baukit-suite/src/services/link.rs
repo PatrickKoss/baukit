@@ -4,6 +4,7 @@ use rand::RngCore as _;
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
+use super::link_trace::Step;
 use super::*;
 use crate::adapters::postgres::SuiteTransaction;
 
@@ -105,7 +106,12 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .store
             .create_request_in_transaction(&mut tx, &request, now)
             .await?;
+        let step = self.context.link_trace.step();
         self.context.store.commit_transaction(tx).await?;
+        self.context
+            .link_trace
+            .started(step, &request.state_hash)
+            .await;
         Ok(LinkStartResponse {
             request_id: id,
             authorize_url: url.into(),
@@ -155,17 +161,12 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .await?;
         match validate_complete(request.as_ref(), user.id, now)? {
             CompleteDecision::ExistingLink(id) => {
-                let link = self
-                    .context
-                    .store
-                    .link_for_update(&mut tx, user.id, id)
-                    .await?;
-                self.context.store.commit_transaction(tx).await?;
-                return if link.status == LinkStatus::Revoked {
-                    Err(LinkProtocolError::NotFound.into())
-                } else {
-                    Ok(link)
-                };
+                let (link, step) = self.existing_link(tx, user.id, id).await?;
+                if let Some(request) = &request {
+                    let trace = &self.context.link_trace;
+                    trace.returned(step, &request.state_hash, link.id).await;
+                }
+                return Ok(link);
             }
             CompleteDecision::CreateLink => {}
         }
@@ -174,17 +175,16 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         }
         let request = request.ok_or(LinkProtocolError::NotFound)?;
         let peer = self.context.active_peer(&request.peer_app)?;
-        let verifier = String::from_utf8(
-            self.context
-                .cipher
-                .decrypt(id, "pkce_verifier", &request.verifier)
-                .map_err(|_| SuiteServiceError::Cipher)?,
-        )
-        .map_err(|_| SuiteServiceError::Cipher)?;
+        let verifier = self.pkce_verifier(&request)?;
         let prepared = self
             .prepared_exchange(&mut tx, id, user.id, request.exchange.clone())
             .await?;
+        let trace = &self.context.link_trace;
+        let step = trace.step();
         self.context.store.commit_transaction(tx).await?;
+        let completer = trace
+            .prepared(step, &request.state_hash, prepared.link_id)
+            .await;
         let secret = URL_SAFE_NO_PAD.encode(
             self.context
                 .cipher
@@ -203,7 +203,9 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             initiator_suite_subject: user.suite_subject.clone(),
             initiator_display_name: identity.display_name,
         };
-        let response = self.exchange_with_peer(peer, &exchange).await?;
+        let response = trace
+            .exchanging(&completer, self.exchange_with_peer(peer, &exchange))
+            .await?;
         let shared = shared_suite_subject(
             user.suite_subject.as_deref(),
             response.suite_subject.as_deref(),
@@ -221,8 +223,11 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             secret,
             now,
         })?;
-        self.persist_completed(&user, id, &request.peer_app, &link, now)
-            .await
+        let (link, step) = self
+            .persist_completed(&user, id, &request.peer_app, &link, now)
+            .await?;
+        trace.persisted(step, &completer, link.id).await;
+        Ok(link)
     }
     /// Calls the peer's exchange once more after a timeout and checks its answer.
     async fn exchange_with_peer(
@@ -277,6 +282,33 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         };
         Ok(prepared)
     }
+    fn pkce_verifier(&self, request: &LinkRequest) -> Result<String, SuiteServiceError> {
+        let verifier = self
+            .context
+            .cipher
+            .decrypt(request.id, "pkce_verifier", &request.verifier)
+            .map_err(|_| SuiteServiceError::Cipher)?;
+        String::from_utf8(verifier).map_err(|_| SuiteServiceError::Cipher)
+    }
+    /// The link a consumed request already created. A revoked one is not found.
+    async fn existing_link(
+        &self,
+        mut tx: SuiteTransaction,
+        owner: Uuid,
+        id: Uuid,
+    ) -> Result<(SuiteLink, Step), SuiteServiceError> {
+        let link = self
+            .context
+            .store
+            .link_for_update(&mut tx, owner, id)
+            .await?;
+        let step = self.context.link_trace.step();
+        self.context.store.commit_transaction(tx).await?;
+        if link.status == LinkStatus::Revoked {
+            return Err(LinkProtocolError::NotFound.into());
+        }
+        Ok((link, step))
+    }
     async fn persist_completed(
         &self,
         user: &SuiteUser,
@@ -284,7 +316,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         peer_app: &str,
         link: &SuiteLink,
         now: Timestamp,
-    ) -> Result<SuiteLink, SuiteServiceError> {
+    ) -> Result<(SuiteLink, Step), SuiteServiceError> {
         let mut tx = self.context.store.begin_transaction().await?;
         self.context
             .store
@@ -298,17 +330,7 @@ impl<P: SuitePorts> SuiteLinkService<P> {
         if let CompleteDecision::ExistingLink(existing_id) =
             validate_complete(current.as_ref(), user.id, now)?
         {
-            let existing = self
-                .context
-                .store
-                .link_for_update(&mut tx, user.id, existing_id)
-                .await?;
-            self.context.store.commit_transaction(tx).await?;
-            return if existing.status == LinkStatus::Revoked {
-                Err(LinkProtocolError::NotFound.into())
-            } else {
-                Ok(existing)
-            };
+            return self.existing_link(tx, user.id, existing_id).await;
         }
         self.context
             .store
@@ -325,8 +347,9 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .store
             .link_for_update(&mut tx, user.id, link.id)
             .await?;
+        let step = self.context.link_trace.step();
         self.context.store.commit_transaction(tx).await?;
-        Ok(persisted)
+        Ok((persisted, step))
     }
     /// # Errors
     ///
@@ -401,7 +424,10 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .store
             .create_code_in_transaction(&mut tx, &stored)
             .await?;
+        let trace = &self.context.link_trace;
+        let step = trace.step();
         self.context.store.commit_transaction(tx).await?;
+        trace.authorized(step, &hash(&input.state)).await;
         Ok(AuthorizationResponse {
             redirect_url: url.into(),
         })
@@ -484,10 +510,20 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .store
             .link_for_code_in_transaction(&mut tx, hash(&input.code))
             .await?;
-        let decision = validate_exchange(code.as_ref(), &input, existing.as_ref(), now)?;
+        let trace = &self.context.link_trace;
+        let decision = match validate_exchange(code.as_ref(), &input, existing.as_ref(), now) {
+            Ok(decision) => decision,
+            Err(error) => {
+                let step = trace.step();
+                trace.exchanged(step, input.initiator_link_id, false).await;
+                return Err(error.into());
+            }
+        };
         if let ExchangeDecision::ExistingLink(_) = decision {
             let link = existing.ok_or(LinkProtocolError::CodeInvalid)?;
+            let step = trace.step();
             self.context.store.commit_transaction(tx).await?;
+            trace.exchanged(step, input.initiator_link_id, true).await;
             let identity = self.context.identities.identity(link.user_id).await?;
             return Ok(exchange_response(
                 &link,
@@ -517,7 +553,9 @@ impl<P: SuitePorts> SuiteLinkService<P> {
             .consume_code_in_transaction(&mut tx, code.code_hash, link.id, now)
             .await?;
         self.initial_replay(&mut tx, &link, now).await?;
+        let step = trace.step();
         self.context.store.commit_transaction(tx).await?;
+        trace.exchanged(step, link.remote_link_id, true).await;
         let identity = self.context.identities.identity(link.user_id).await?;
         Ok(exchange_response(
             &link,

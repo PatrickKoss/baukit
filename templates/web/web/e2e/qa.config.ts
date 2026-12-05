@@ -181,7 +181,17 @@ export const qaConfig: QaConfig = {
 {% if context.auth_enabled %}      authenticated: true,
 {% endif %}
     },
-  ],
+{% if context.auth_enabled %}    {
+      name: 'delete-profile',
+      path: '/?page=delete-profile',
+      heading: new RegExp(`^${PRODUCT_NAME}$`, 'u'),
+      focusRingControl: 'Deny analytics',
+      focusRingRole: 'button',
+      screenSelector: '.shell',
+      apiStubs: ITEM_API_STUBS,
+      authenticated: true,
+    },
+{% endif %}  ],
   overlays: [
     {
       name: 'accessible-dialog',

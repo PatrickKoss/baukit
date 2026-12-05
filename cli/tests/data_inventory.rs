@@ -87,6 +87,47 @@ fn a_new_column_fails_until_it_is_classified() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_confidential_prototype_column_needs_a_read_audit_in_the_backend() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    fs::write(
+        root.join("backend/migrations/9001_items_drawing.sql"),
+        "ALTER TABLE items ADD COLUMN drawing TEXT;\n",
+    )?;
+    let classified = fs::read_to_string(root.join("data-inventory.toml"))?.replace(
+        "name = { category = \"user-content\", personal = true }\n",
+        "name = { category = \"user-content\", personal = true }\ndrawing = { category = \"user-content\", personal = true, class = \"confidential-prototype\" }\n",
+    );
+    fs::write(root.join("data-inventory.toml"), &classified)?;
+    assert_eq!(
+        messages(&root)?,
+        vec!["data-inventory.toml: table items has a confidential-prototype column and needs `read_audit = \"...\"` naming the code that loads it as Confidential<...>".to_owned()]
+    );
+
+    let audited = classified.replace(
+        "[tables.items.columns]",
+        "read_audit = \"drawing: Confidential<String>\"\n\n[tables.items.columns]",
+    );
+    fs::write(root.join("data-inventory.toml"), audited)?;
+    assert_eq!(
+        messages(&root)?,
+        vec!["data-inventory.toml: items: read_audit text `drawing: Confidential<String>` does not appear in the backend source".to_owned()]
+    );
+
+    let source = root.join("backend/crates/prototypes/src");
+    fs::create_dir_all(&source)?;
+    fs::write(source.join("lib.rs"), "// drawing: Confidential<String>\n")?;
+    assert_eq!(messages(&root)?.len(), 1, "a comment is not a read");
+
+    fs::write(
+        source.join("lib.rs"),
+        "struct Row {\n    drawing: Confidential<String>,\n}\n",
+    )?;
+    assert_eq!(messages(&root)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn a_dropped_column_left_in_the_inventory_is_stale() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = platform_product(parent.path())?;
@@ -126,17 +167,16 @@ fn erasure_and_export_coverage_must_exist_in_the_product() -> anyhow::Result<()>
     let parent = tempfile::tempdir()?;
     let root = platform_product(parent.path())?;
     let inventory = fs::read_to_string(root.join("data-inventory.toml"))?
-        .replace("route = \"GET /me\"", "route = \"GET /me/export\"")
         .replace(
-            "delete = \"DELETE FROM user_identities WHERE subject = $1\"",
-            "delete = \"DELETE FROM user_identities WHERE user_id = $1\"",
+            "delete = \"DELETE FROM user_identities WHERE subject = $1\" }\nexport = { route = \"GET /me/export\" }",
+            "delete = \"DELETE FROM user_identities WHERE user_id = $1\" }\nexport = { route = \"GET /me/profile\" }",
         );
     fs::write(root.join("data-inventory.toml"), inventory)?;
     assert_eq!(
         messages(&root)?,
         vec![
             "data-inventory.toml: user_identities: erasure text `DELETE FROM user_identities WHERE user_id = $1` does not appear in the backend source".to_owned(),
-            "data-inventory.toml: user_identities: export route `GET /me/export` is not in the OpenAPI schema".to_owned(),
+            "data-inventory.toml: user_identities: export route `GET /me/profile` is not in the OpenAPI schema".to_owned(),
         ]
     );
     Ok(())
@@ -182,6 +222,62 @@ fn a_stale_mobile_privacy_manifest_fails() -> anyhow::Result<()> {
     );
     render(&root, None)?;
     assert_eq!(messages(&root)?, Vec::<String>::new());
+    Ok(())
+}
+
+fn auth_product(parent: &Path) -> anyhow::Result<std::path::PathBuf> {
+    let options = snapshot_flavors(parent)
+        .find(|(flavor, _)| *flavor == "auth")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("auth flavor"))?;
+    generate_new(&options)
+}
+
+#[test]
+fn an_app_config_without_the_privacy_manifest_fails() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = auth_product(parent.path())?;
+    let config_path = root.join(inventory::MOBILE_APP_CONFIG);
+    let config = fs::read_to_string(&config_path)?;
+    assert!(messages(&root)?.is_empty());
+    fs::write(
+        &config_path,
+        config.replace("    privacyManifests: privacyManifest,\n", ""),
+    )?;
+    assert_eq!(
+        messages(&root)?,
+        vec![
+            "mobile/app.config.ts: lacks `privacyManifests:`; import ./privacy-manifest.json and pass it as ios.privacyManifests"
+                .to_owned()
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mobile_account_product_without_a_deletion_link_fails() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = auth_product(parent.path())?;
+    let path = root.join("data-inventory.toml");
+    let text = fs::read_to_string(&path)?;
+    let pattern = Regex::new(r#"(?m)^account_deletion_url = ".*"$"#)?;
+    assert!(
+        pattern.is_match(&text),
+        "the auth inventory has a deletion link"
+    );
+    fs::write(
+        &path,
+        pattern
+            .replace(&text, "account_deletion_url = \"\"")
+            .as_ref(),
+    )?;
+    let problems = messages(&root)?;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with(
+            "data-inventory.toml: [store] account_deletion_url must be an https:// page"
+        )
+    );
     Ok(())
 }
 

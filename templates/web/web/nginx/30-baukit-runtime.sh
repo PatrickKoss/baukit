@@ -105,13 +105,29 @@ while read -r name kind required key rest; do
   matches "$key" '^[A-Za-z][A-Za-z0-9]*$' || fail "runtime value $name has an invalid JSON key"
   [ -z "$rest" ] || fail "runtime value $name has extra columns"
   case $kind in url | bool | scopes | clerk-key | pattern:?*) ;; *) fail "runtime value $name has unknown kind $kind" ;; esac
-  case $required in required | optional) ;; *) fail "runtime value $name must be required or optional" ;; esac
+  case $required in
+    required | optional) ;;
+    required-unless:?*)
+      case $known in
+        *" ${required#required-unless:} "*) ;;
+        *) fail "runtime value $name must list ${required#required-unless:} on an earlier line" ;;
+      esac
+      ;;
+    *) fail "runtime value $name must be required, optional or required-unless:<NAME>" ;;
+  esac
   case $known in *" $name "*) fail "runtime value $name is listed twice" ;; esac
   known="$known$name "
 
   eval "value=\${BAUKIT_WEB_$name-}"
   if [ -z "$value" ]; then
-    [ "$required" = optional ] || fail "BAUKIT_WEB_$name is required"
+    case $required in
+      required) fail "BAUKIT_WEB_$name is required" ;;
+      required-unless:*)
+        eval "alternative=\${BAUKIT_WEB_${required#required-unless:}-}"
+        [ -n "$alternative" ] ||
+          fail "BAUKIT_WEB_$name is required unless BAUKIT_WEB_${required#required-unless:} is set"
+        ;;
+    esac
     printf '%s\n' "$name" >>"$slots_file"
     continue
   fi
@@ -132,6 +148,16 @@ while read -r name kind required key rest; do
 done <<EOF
 $spec
 EOF
+
+# The API trusts the local realm only in these environments. Unset counts as production.
+case "$known:${BAUKIT_WEB_LOCAL_OIDC_ISSUER:+set}" in
+  *" LOCAL_OIDC_ISSUER "*:set)
+    case ${BAUKIT_WEB_ENVIRONMENT-} in
+      local | testing) ;;
+      *) fail "BAUKIT_WEB_LOCAL_OIDC_ISSUER needs BAUKIT_WEB_ENVIRONMENT to be local or testing" ;;
+    esac
+    ;;
+esac
 
 for variable in $(env | sed -n 's/^BAUKIT_WEB_\([A-Z0-9_]*\)=.*/\1/p'); do
   case "$known ALLOW_HTTP " in

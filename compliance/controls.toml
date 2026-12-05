@@ -2,12 +2,15 @@
 # keeps compliance/oscal/component-definition.json in step; regenerate it with
 # `baukit compliance oscal`. Cite a clause only after checking it against the source named in
 # its framework table. A framework with no verified clause stays out of `mappings`.
+# Each `[[crypto]]` entry names one use of cryptography and its post-quantum readiness:
+# `resistant` (symmetric or hash based, 256-bit), `hybrid` (classical plus ML-KEM or ML-DSA) or
+# `vulnerable` (broken by a quantum computer; `plan` names the migration).
 
 [catalog]
 title = "Baukit engineering controls"
 description = "Technical controls that baukit crates, templates, gate steps and platform policies enforce by default in every product."
-revision = "4"
-last_modified = "2026-12-02T00:00:00Z"
+revision = "6"
+last_modified = "2026-12-03T00:00:00Z"
 
 [frameworks.bsig]
 title = "BSIG 2025 (NIS2 implementation), sections 30 and 32"
@@ -179,3 +182,97 @@ title = "Recovery objectives and disaster recovery"
 statement = "Every product with a database states its recovery time and recovery point objectives in baukit.toml and ships a disaster recovery runbook. The platform failover and restore tests measure both values on every run, write a result record and fail when a value exceeds its target."
 enforced_by = [{ step = "baukit-check" }, { test = "cli/tests/check_continuity.rs", name = "a_backend_without_objectives_fails" }, { file = "templates/backend/docs/runbooks/disaster-recovery.md" }, { file = "deploy/platform/e2e/tests/postgres-failover/chainsaw-test.yaml" }, { test = "deploy/platform/e2e/test_continuity.py", name = "test_a_slow_recovery_fails_the_rto" }, { step = "platform-e2e" }]
 mappings = { iso22301 = ["8.2.2", "8.4.4", "8.4.5", "8.5"], soc2 = ["A1.2", "A1.3"], c5 = ["BCM-02", "BCM-03", "BCM-04"], bsig = ["§ 30 Abs. 2 Satz 2 Nr. 3"], iso27001 = ["5.29", "5.30", "8.14"] }
+
+[[control]]
+id = "BK-18"
+title = "Prototype data read audit"
+statement = "Data classed confidential-prototype loads as a type that returns its value only after writing a confidential_read audit entry with the actor, record id and purpose. The check fails when a table with such a column names no code that loads it this way."
+enforced_by = [{ step = "baukit-check" }, { test = "cli/tests/data_inventory.rs", name = "a_confidential_prototype_column_needs_a_read_audit_in_the_backend" }, { test = "rust/crates/baukit-audit/tests/confidential_read.rs", name = "a_read_of_a_prototype_record_writes_exactly_one_entry" }]
+mappings = { iso27001 = ["5.12", "8.15"] }
+
+[[crypto]]
+name = "Outbound TLS"
+algorithm = "TLS 1.2 and 1.3 through rustls with the aws-lc-rs provider; key exchange X25519MLKEM768 first, then X25519, P-256 and P-384"
+file = "rust/crates/baukit-egress/src/client.rs"
+quantum = "hybrid"
+plan = "Key exchange is hybrid when the peer supports ML-KEM, so recorded traffic stays confidential. Server certificates are still RSA or ECDSA; that authenticates only live sessions and moves to ML-DSA when public CAs issue such certificates."
+controls = ["BK-10"]
+
+[[crypto]]
+name = "Access token verification"
+algorithm = "RS256 to RS512, PS256 to PS512, ES256, ES384 and EdDSA signatures from the identity provider's JWKS"
+file = "rust/crates/baukit-auth/src/verifier/jwks.rs"
+quantum = "vulnerable"
+plan = "Tokens live minutes, so harvest-now-decrypt-later does not apply; the risk is forgery once a quantum computer exists. Add ML-DSA verification when the JOSE ML-DSA algorithm identifiers are registered and Keycloak signs with them."
+
+[[crypto]]
+name = "Suite tickets"
+algorithm = "Ed25519 signatures"
+file = "rust/crates/baukit-suite/src/platform/tickets.rs"
+quantum = "vulnerable"
+plan = "Tickets are short-lived and verified online. Move to ML-DSA-65 with the token verification change, keeping Ed25519 alongside during the switch."
+
+[[crypto]]
+name = "Data subject receipts"
+algorithm = "Ed25519 signatures"
+file = "rust/crates/baukit-data-subject/src/receipt.rs"
+quantum = "vulnerable"
+plan = "Receipts are evidence kept for years, so they move first: sign with Ed25519 and ML-DSA-65 together once aws-lc-rs exposes ML-DSA in its stable API, and verify both."
+
+[[crypto]]
+name = "Release image signatures and provenance"
+algorithm = "cosign key pair (ECDSA P-256 with SHA-256)"
+file = "templates/backend/scripts/image-signing.sh"
+quantum = "vulnerable"
+plan = "Signatures are checked at admission on every deploy, so a re-sign after a key change takes effect at once. Switch when cosign and Kyverno verify an ML-DSA key."
+controls = ["BK-03", "BK-04", "BK-05"]
+
+[[crypto]]
+name = "Outbound webhook signatures"
+algorithm = "HMAC-SHA256 with a per-subscription secret"
+file = "rust/crates/baukit-core/src/webhook_signature.rs"
+quantum = "resistant"
+plan = "A symmetric MAC with a 256-bit key keeps about 128-bit strength against Grover's algorithm. No change needed."
+
+[[crypto]]
+name = "Media grants"
+algorithm = "HMAC-SHA256"
+file = "rust/crates/baukit-core/src/media_grant.rs"
+quantum = "resistant"
+plan = "Symmetric MAC with a 256-bit key and minutes of validity. No change needed."
+
+[[crypto]]
+name = "Data subject identifier hashing"
+algorithm = "HMAC-SHA256 with a configured hash key"
+file = "rust/crates/baukit-data-subject/src/server/store.rs"
+quantum = "resistant"
+plan = "Keyed hash with a 256-bit key. No change needed."
+
+[[crypto]]
+name = "Credential vault encryption"
+algorithm = "AES-256-GCM with a random nonce per field"
+file = "rust/crates/baukit-credential-vault/src/cipher.rs"
+quantum = "resistant"
+plan = "AES-256 keeps about 128-bit strength against Grover's algorithm. No change needed."
+controls = ["BK-11"]
+
+[[crypto]]
+name = "MCP token introspection cache keys"
+algorithm = "SHA-256"
+file = "rust/crates/baukit-mcp/src/introspection.rs"
+quantum = "resistant"
+plan = "Hash of a high-entropy token used as a lookup key. No change needed."
+
+[[crypto]]
+name = "Pagination cursor filter hash"
+algorithm = "SHA-256"
+file = "rust/crates/baukit-core/src/pagination.rs"
+quantum = "resistant"
+plan = "Integrity check of the filter a cursor was issued for. No change needed."
+
+[[crypto]]
+name = "Data export digests"
+algorithm = "SHA-256"
+file = "rust/crates/baukit-data-subject/src/server/export.rs"
+quantum = "resistant"
+plan = "Content digest of each exported file. No change needed."

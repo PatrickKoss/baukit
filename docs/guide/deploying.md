@@ -42,7 +42,7 @@ A product generated with `--backend` already has `deploy/gitops/` and both workf
 baukit generate gitops
 ```
 
-The command writes only files that do not exist yet. It fails when `baukit.toml` has `backend = false`.
+The command writes only files that do not exist yet. It fails when `baukit.toml` has `backend = false` or `released_by = "external"`.
 
 The overlays read their identity from `[gitops]` in `baukit.toml`:
 
@@ -55,6 +55,19 @@ registry = "ghcr.io/example"
 `lab_registry`, `identity_url` and `realm` are optional. Change them there and regenerate, or edit the files under `deploy/gitops/` directly, because they belong to the product.
 
 The rendered `deploy/gitops/README.md` in the product is the full reference for this layout. It comes from `templates/backend/deploy/gitops/README.md`.
+
+### Products another repository releases
+
+Some products leave the release to another repository, such as a platform repository that builds, signs and pins the images and applies plain Kustomize manifests. Say so in `baukit.toml`:
+
+```toml
+[gitops]
+domain = "lab.example.com"
+registry = "registry.lab.example.com"
+released_by = "external"
+```
+
+The template then leaves out the overlays, `release.yml`, `promote.yml` and the scripts they call. In an existing product, delete those workflows and scripts, copy `.github/workflows/ci.yml` from a fresh render, and for the strict profile also `scripts/quality-gate.sh` and `docs/quality-gate.md`. Then run `baukit check template-files --update`. Overlays you keep under `deploy/gitops/` belong to the product and stay. `baukit generate gitops` refuses to run until you remove the key.
 
 ## Testing and production namespaces
 
@@ -80,14 +93,21 @@ A product with the web component deploys its web app next to the API, from one i
 | `API_URL` | the API host of that environment, `https://<app>-testing.<domain>` or `https://<app>.<domain>` |
 | `OIDC_ISSUER` | `<identity_url>/realms/<realm>`, OIDC products only |
 | `OIDC_CLIENT_ID`, `OIDC_AUDIENCE` | `<app>-testing` or `<app>-production`, the realm client of that environment, OIDC products only |
-| `CLERK_PUBLISHABLE_KEY` | `REPLACE_ME`, Clerk products only |
-| `WORKOS_CLIENT_ID` | `REPLACE_ME`, WorkOS products only |
+| `LOCAL_OIDC_ISSUER` | `<identity_url>/realms/<realm>` in testing only, Clerk and WorkOS products only |
+| `CLERK_PUBLISHABLE_KEY` | `REPLACE_ME` in production only, Clerk products only |
+| `WORKOS_CLIENT_ID` | `REPLACE_ME` in production only, WorkOS products only |
 
-`POSTHOG_HOST`, `MEDIA_ORIGIN`, `SUITE_HUB_API_URL` and `LOCAL_OIDC_ISSUER` are optional and left out. Add them to `web.runtime` when the app uses them. Replace each `REPLACE_ME` with the vendor value of that environment. The chart refuses to render without `API_URL`, and the image exits at start on a missing or invalid value, so a bad value stops the rollout.
+`POSTHOG_HOST`, `MEDIA_ORIGIN` and `SUITE_HUB_API_URL` are optional and left out. Add them to `web.runtime` when the app uses them. Replace each `REPLACE_ME` with the vendor value of that environment. The chart refuses to render without `API_URL`, and the image exits at start on a missing or invalid value, so a bad value stops the rollout.
 
-The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because browser sessions need the shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-browser-session`, with the keyring for stored refresh tokens. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. Clerk, WorkOS and products without auth get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie for them. The Clerk and WorkOS web apps send a bearer token.
+The API trusts the web origin of its own environment. OIDC products sign in through the API's browser session routes, so each overlay sets the chart's `browserSession` values to the web host: the CORS origin with credentials, the return URL the API accepts after sign-in and logout, and the API's public origin. Both overlays list `backing/redis-dedicated`, because browser sessions need the shared rate-limit store, and `runtime-secret.enc.yaml` carries a second Secret, `<app>-browser-session`, with the keyring for stored refresh tokens. The session cookie is `__Host-<app>-session` with `SameSite=Strict` and no `Domain`. The web host and the API host both sit under `<domain>` and share its registrable domain, so the browser counts the web app's calls to the API as same-site and sends that cookie without a `Domain` attribute. The testing overlay of Clerk and WorkOS products has the same session setup. Their production overlay, and both overlays of products without auth, get only `HTTP__CORS_ALLOWED_ORIGINS` in `config.overrides`, because the API sets no cookie there.
 
-The Clerk and WorkOS web images sign in with the vendor, so their overlays do not point the API at the lab Keycloak realm. `<APP>__AUTH__ISSUER` holds `REPLACE_ME` in both environments, and WorkOS adds `<APP>__AUTH__CLIENT_ID` the same way. Clerk overlays also set `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts.
+In production, the Clerk and WorkOS web images sign in with the vendor, so `<APP>__AUTH__ISSUER` holds `REPLACE_ME`, and WorkOS adds `<APP>__AUTH__CLIENT_ID` the same way. The Clerk overlay also sets `AUTH__AUTHORIZED_PARTIES` to the web origin, the `azp` the API accepts. A product without a web app keeps the issuer placeholders in testing too.
+
+### Clerk and WorkOS products on a testing cluster
+
+A testing cluster needs no Clerk instance or AuthKit environment. The testing overlay sets `web.runtime.LOCAL_OIDC_ISSUER` to the lab Keycloak realm, and the same image that runs in production then signs in there. The API trusts the same realm through `<APP>__AUTH__ISSUER` and `<APP>__AUTH__JWKS_URI`. The realm's `<app>-web` client must issue tokens with the claims the vendor's tokens have; copy its mappers from `keycloak/realm.json`. The product's `deploy/gitops/README.md` lists the client settings and how to switch testing back to the vendor.
+
+Production refuses this twice. The chart passes `deploymentEnvironment` to the web container as `BAUKIT_WEB_ENVIRONMENT`, and the image exits at start when `BAUKIT_WEB_LOCAL_OIDC_ISSUER` is set and the environment is not `local` or `testing`. The app makes the same check on `/runtime-config.json` before it renders. Staging counts as production here, and so does an unset environment. `web.runtime.ENVIRONMENT` cannot override the value, because the chart refuses to render with it.
 
 The identity provider must allow the web host as a redirect target. The product's `deploy/gitops/README.md` lists the redirect URI, web origin and audience mapper for its flavor.
 
@@ -108,6 +128,11 @@ The Job connects as the database owner. That is the tenant role on shared Postgr
 Locking and expand, migrate, contract ordering stay the application's job. See [ADR 0026](../adr/0026-reference-sql-migrations.md).
 
 ## Secrets with SOPS
+
+New products set `config.secretDelivery: files`, so the chart mounts these Secrets as files and
+`baukit-config` reads them. Name every key like the environment variable it replaces, for example
+`NOTES__DATABASE__URL`. The "Runtime contract" section of `deploy/chart/baukit-app/README.md` lists
+what to check before you switch an existing product.
 
 The `*.enc.yaml` files under `deploy/gitops/` start as plaintext placeholders. Put the tenant's age recipients into `deploy/gitops/.sops.yaml`, fill in the values, and encrypt each file in place:
 
