@@ -124,6 +124,15 @@ spec:
           enabled: true
           interval: 30s
           scrapeTimeout: 10s
+          # A Gateway service name holds a hash of the match rule, so a route edit renames it.
+          # backend stays the same. Prometheus stores Traefik's own service label as exported_service.
+          metricRelabelings:
+            - sourceLabels: [exported_service]
+              regex: (.+)
+              targetLabel: backend
+            - sourceLabels: [exported_service]
+              regex: httproute-.+-[0-9a-f]{20}-svc-(.+)-[0-9]+@kubernetesgateway
+              targetLabel: backend
     # allowEmptyServices answers 503 instead of 404 when a Service has no ready pod, which the edge SLI counts.
     providers:
       kubernetesCRD:

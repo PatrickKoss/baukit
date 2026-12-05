@@ -5,8 +5,8 @@
 More than 1.44% of the requests Traefik routed to one service returned 5xx in both the 5m and the 1h
 window, with at least 100 requests in the last hour. That burns a 99.9% budget 14.4 times too fast.
 Traefik counts its own 502 and 503 answers here, so this alert still fires when every pod of the
-service is down and the app's own `BaukitHighErrorBudgetBurnFast` has no data. The `service` label is
-`<namespace>-<name>-<port>@kubernetes`.
+service is down and the app's own `BaukitHighErrorBudgetBurnFast` has no data. The `backend` label is
+`<namespace>-<service>` for an HTTPRoute.
 
 Traefik answers 503 for a service with no ready endpoints only when the provider keeps empty
 services (`allowEmptyServices: true`). Without it Traefik drops the route, answers 404 and this alert
@@ -24,7 +24,7 @@ kubectl -n <namespace> describe deploy <name>
 ```
 
 ```promql
-sum by (code) (rate(traefik_service_requests_total{service="<service>"}[5m]))
+sum by (code) (rate(traefik_service_requests_total{backend="<backend>"}[5m]))
 ```
 
 If the app pack's fast burn alert is quiet at the same time, the requests never reach the app: no

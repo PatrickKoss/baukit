@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -57,6 +58,24 @@ class GatewayApiTest(unittest.TestCase):
         values = load(PLATFORM / "traefik/helm-release.yaml")["spec"]["values"]
         middlewares = values["ports"]["websecure"]["http"]["middlewares"]
         self.assertEqual(middlewares[-1], "traefik-default-retry@kubernetescrd")
+
+    def test_traefik_metrics_keep_their_backend_across_a_route_edit(self) -> None:
+        values = load(PLATFORM / "traefik/helm-release.yaml")["spec"]["values"]
+        rules = values["metrics"]["prometheus"]["serviceMonitor"]["metricRelabelings"]
+        route = "httproute-shop-my-svc-route-gw-traefik-platform-ep-websecure-0"
+        for service, backend in {
+            f"{route}-799bcbf0c2317c5d1c93-svc-shop-api-svc-0@kubernetesgateway": "shop-api-svc",
+            f"{route}-6bf410c47a90e258b1eb-svc-shop-api-svc-1@kubernetesgateway": "shop-api-svc",
+            "shop-shop-api-80@kubernetes": "shop-shop-api-80@kubernetes",
+        }.items():
+            with self.subTest(service=service):
+                labels = {"service": "traefik-metrics", "exported_service": service}
+                for rule in rules:
+                    [source] = rule["sourceLabels"]
+                    if match := re.fullmatch(rule["regex"], labels[source]):
+                        labels[rule["targetLabel"]] = match[1]
+                self.assertEqual(labels["backend"], backend)
+                self.assertEqual(labels["exported_service"], service)
 
 
 if __name__ == "__main__":
