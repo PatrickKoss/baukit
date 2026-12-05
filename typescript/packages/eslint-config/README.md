@@ -48,6 +48,20 @@ the helper to use instead.
 | `baukit/stable-async-load`      | a load function that is new on every render                  | `useCallback`                          |
 | `baukit/typed-error-code`       | `new Error('some_code')` and comparing `error.message`       | `CodedError`, `hasErrorCode`           |
 
+## Rules from ESLint and its plugins
+
+`adopted-rules.js` lists single rules and never a preset, so a plugin update adds no rule. They apply
+to production TypeScript.
+
+| Rules                                                                                                                                                                                    | For                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `eqeqeq`, `no-nested-ternary`, `no-param-reassign`, `preserve-caught-error`                                                                                                              | every package                                               |
+| `consistent-type-exports`, `consistent-type-imports`, `no-import-type-side-effects`, `prefer-readonly`, `require-array-sort-compare`, `switch-exhaustiveness-check` of typescript-eslint | every package                                               |
+| `no-missing-key`, `no-unstable-context-value`, `no-unstable-default-props` of `@eslint-react`                                                                                            | every package                                               |
+| `no-await-in-promise-methods`, `no-thenable` of unicorn                                                                                                                                  | every package                                               |
+| `@typescript-eslint/no-unsafe-type-assertion`                                                                                                                                            | apps, because a generic library asserts its type parameters |
+| all 8 rules of `@tanstack/query`                                                                                                                                                         | apps with `@tanstack/react-query` in `dependencies`         |
+
 ## `baukit-lint-audit`
 
 `baukit-lint-audit [PATH...]` asks ESLint for the effective config of every tracked TypeScript and

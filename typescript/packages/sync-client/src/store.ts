@@ -122,6 +122,11 @@ export function deriveInitialSyncState({
   return 'settled';
 }
 
+function failedStatus(attentionCount: number, pendingCount: number): SyncStatus {
+  const settled = settledStatus(attentionCount, pendingCount);
+  return settled === 'idle' ? 'error' : settled;
+}
+
 function settledStatus(attentionCount: number, pendingCount: number): SyncStatus {
   if (attentionCount > 0) return 'attention';
   return pendingCount > 0 ? 'pending' : 'idle';
@@ -203,13 +208,7 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
       const retryAt = failure.kind === 'rate_limited' ? failure.retryAt : (update.retryAt ?? null);
       return {
         status:
-          failure.kind === 'auth'
-            ? 'auth'
-            : state.attention.length > 0
-              ? 'attention'
-              : nextPendingCount > 0
-                ? 'pending'
-                : 'error',
+          failure.kind === 'auth' ? 'auth' : failedStatus(state.attention.length, nextPendingCount),
         lastAttemptAt: update.attemptAt ?? this.clock(),
         error: message,
         failure,
@@ -226,8 +225,7 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
     this.set((state) => {
       const nextPendingCount = pendingCount ?? state.pendingCount;
       return {
-        status:
-          state.attention.length > 0 ? 'attention' : nextPendingCount > 0 ? 'pending' : 'error',
+        status: failedStatus(state.attention.length, nextPendingCount),
         retrying: true,
         retryAt,
         pendingCount: nextPendingCount,

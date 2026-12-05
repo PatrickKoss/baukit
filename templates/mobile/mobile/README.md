@@ -25,11 +25,11 @@ npx expo start{% if context.metro_port %} --port {{ context.metro_port }}{% endi
 
 `EXPO_PUBLIC_API_URL` points at the backend's public listener and defaults to `http://localhost:{{ context.api_host_port }}`. A physical device cannot reach your computer through its own `localhost`; use the computer's LAN address instead.
 
-The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` exposes `RecordStore` seams backed by the shared `@baukit/data-contracts-expo-sqlite` adapter. The item store is ready for product cache policy, while `src/app-preferences.ts` uses the preference store for language, theme, and analytics consent. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the inline privacy settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
+The app lists the backend template's `/items` resource through `@baukit/api-runtime`. `src/record-store.ts` creates the `RecordStore` that `src/app-preferences.ts` uses for language, theme, and analytics consent, on the shared `@baukit/data-contracts-expo-sqlite` adapter. A product adds its own stores there. `@baukit/ui-tokens` supplies the cross-platform token source used by `src/theme.ts`. `@baukit/analytics-core` starts with consent `unknown` and a `NoopTransport`; the inline privacy settings persist explicit grant, denial, and withdrawal through `@baukit/preferences-core` without sending data to a provider. `src/analytics.ts` keeps the pseudonymous analytics IDs in AsyncStorage through `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`, which does not load the PostHog SDK. Consent stays in the preference store, so it is not in that key list.
 
 `src/localization/i18n.ts` composes `@baukit/localization-core`, i18next, react-i18next, and Expo Localization. It normalizes the identity-scoped preference from `src/app-preferences.ts`, checks the full ordered device-locale list, and registers every bundled catalog through literal imports. The app waits for preference hydration and localization before rendering product UI.
 
-`useSingleFlight` from `@baukit/a11y-core` is a synchronous same-tick mutex for async mutations; pair it with server-side idempotency when network retries can repeat a consequence. `src/route-state.ts` derives one mutually exclusive `loading | invalid | not-found | error | ready` detail-route state, including invalid deep links, and has Jest tests.
+`useSingleFlight` from `@baukit/a11y-core` is a synchronous same-tick mutex for async mutations; pair it with server-side idempotency when network retries can repeat a consequence. `deriveDetailRouteState` from `@baukit/navigation` derives one `loading | invalid | not-found | error | ready` state for a detail route, including invalid deep links.
 
 Expo Router owns the mobile entry point and screen tree:
 
@@ -42,10 +42,9 @@ app/
 src/
   app-shell.tsx        shared startup and analytics consent state
   app-preferences.ts  typed preferences over the SQLite record store
-  back-or-replace.ts   safe direct-load recovery adapter
 ```
 
-To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. For any screen that can open from a deep link, call `useBackOrReplace()` with that screen's semantic parent. It goes back when Router has usable history and replaces the direct load otherwise.
+To add a screen, create its route file under `app/`. Add primary destinations to `(tabs)/_layout.tsx`; add detail and modal screens to the root `Stack` in `app/_layout.tsx`. For any screen that can open from a deep link, call `backOrReplace(router, parent)` from `@baukit/navigation`, with the router from `useRouter()` and that screen's semantic parent. It goes back when Router has usable history and replaces the direct load otherwise.
 
 ## Accessibility reference
 
@@ -53,9 +52,9 @@ Overlay focus, announcements, and reduced motion come from `@baukit/a11y-core`, 
 
 Call `announce(message)` only for important state changes that focus does not already communicate, and read `useReducedMotion()` before non-essential animation. `src/accessibility.test.ts` proves the wiring through the Jest seam that switches `Platform.OS`. ESLint applies the React Native accessibility rules through `@eslint/compat` so the maintained rule set works with this template's flat ESLint 9 config, and lint fails on warnings.
 
-`src/route-heading-focus.ts` connects Expo Router's active-route lifecycle to route heading focus. On Expo web it hands the heading to the DOM route focus controller. On native it calls `focusAccessibilityElement` from `@baukit/a11y-core` one frame after the route gains focus, which moves VoiceOver or TalkBack to the heading, and cancels that frame if the route loses focus first. A generated screen supplies its heading ref and waits until route content is ready.
+`useFocusEffect(useRouteHeadingFocus(headingRef, ready))` moves focus to the heading when a route gains focus. `useRouteHeadingFocus` comes from `@baukit/a11y-core`. On Expo web it hands the heading to the DOM route focus controller. On native it calls `focusAccessibilityElement` from `@baukit/a11y-core` one frame after the route gains focus, which moves VoiceOver or TalkBack to the heading, and cancels that frame if the route loses focus first. A generated screen supplies its heading ref and waits until route content is ready.
 
-The product-root `limits.json` is the resource policy shared by backend, web, and mobile validation helpers. `metro.config.js` watches the product root so Expo can bundle the policy, while its block list keeps Metro out of sibling directories. Read `docs/resource-budgets.md` before replacing its example values.
+The product-root `limits.json` is the resource policy that backend and client checks share. `metro.config.js` watches the product root so Expo can bundle the policy, while its block list keeps Metro out of sibling directories. Read `docs/resource-budgets.md` before replacing its example values.
 
 Before claiming native accessibility, follow the VoiceOver and TalkBack release protocol in Baukit's `docs/platform/accessibility-contract.md`. Lint and Jest cannot validate spoken copy, traversal, gesture operation, or focus behavior on a real release binary.
 

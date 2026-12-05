@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Errors that replace a caught error keep it in `cause`.
+- New dependency `@baukit/async`. Its `retryableOnce` replaces the internal `SharedLoad`.
 - Retry OIDC discovery and the first secure storage read after a failed attempt. Sign-in stayed broken until an app restart.
 
 ## 0.38.0

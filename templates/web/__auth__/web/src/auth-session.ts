@@ -7,7 +7,7 @@ import {
 } from '@baukit/data-contracts';
 
 import { analytics } from './analytics';
-import { currentUser, type CurrentUser } from './api';
+import { currentUser, telemetry, type CurrentUser } from './api';
 import { authClient } from './auth';
 import { apiSessionSubject } from './api-session';
 import { sessionFailure } from './session-failure';
@@ -37,8 +37,10 @@ export interface AuthSession {
   readonly markSignedOut: () => void;
 }
 
-function errorMessage(cause: unknown, fallback: string): string {
-  return cause instanceof Error ? cause.message : fallback;
+/** Reports the error to telemetry and returns the text to show instead. */
+function reportedMessage(cause: unknown, message: string): string {
+  void telemetry.captureError(cause, { componentName: 'AuthSession' });
+  return message;
 }
 
 function useSessionEvents(
@@ -127,7 +129,7 @@ function useCurrentUser(
         if (active) setUser(nextUser);
       })
       .catch((cause: unknown) => {
-        if (active) setAuthError(errorMessage(cause, 'Could not confirm account identity.'));
+        if (active) setAuthError(reportedMessage(cause, 'Could not confirm account identity.'));
       });
     return () => {
       active = false;
@@ -204,7 +206,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
         markSignedOut();
         await authClient.signOut();
       } catch (cause) {
-        setAuthError(errorMessage(cause, 'Could not close local account data.'));
+        setAuthError(reportedMessage(cause, 'Could not close local account data.'));
       }
     },
   };

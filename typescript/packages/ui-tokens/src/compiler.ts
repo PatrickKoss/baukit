@@ -48,7 +48,8 @@ function declaration(token: FlatToken): string {
 }
 
 function comparePaths(left: FlatToken, right: FlatToken): number {
-  return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+  if (left.path === right.path) return 0;
+  return left.path < right.path ? -1 : 1;
 }
 
 /** Compiles a deterministic light root and dark-theme override block. */

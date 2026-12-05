@@ -34,6 +34,17 @@ describe('ThemeModeControl', () => {
     expect(screen.queryByText(/Could not/)).toBeNull();
   });
 
+  it('shows the same message for a non-Error rejection', async () => {
+    await renderControl(
+      'system',
+      jest.fn<Promise<void>, [ThemePreference]>().mockRejectedValue('offline'),
+    );
+
+    await fireEvent.press(screen.getByRole('radio', { name: 'Dark' }));
+
+    expect(await screen.findByText('Could not save the color scheme.')).toBeOnTheScreen();
+  });
+
   it('announces the save error and clears it on the next attempt', async () => {
     const persistMode = jest
       .fn<Promise<void>, [ThemePreference]>()
@@ -42,13 +53,13 @@ describe('ThemeModeControl', () => {
     await renderControl('system', persistMode);
 
     await fireEvent.press(screen.getByRole('radio', { name: 'Dark' }));
-    expect(await screen.findByText('Storage is full.')).toBeOnTheScreen();
+    expect(await screen.findByText('Could not save the color scheme.')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole('radio', { name: 'Dark' }));
-    expect(screen.queryByText('Storage is full.')).toBeNull();
+    expect(screen.queryByText(/Could not/)).toBeNull();
   });
 
-  it('falls back to a generic message for a non-Error rejection', async () => {
+  it('shows the same message for a non-Error rejection', async () => {
     await renderControl(
       'system',
       jest.fn<Promise<void>, [ThemePreference]>().mockRejectedValue('offline'),

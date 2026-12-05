@@ -141,8 +141,10 @@ function isSupportedTimestamp(milliseconds: number): boolean {
 function toIsoTimestamp(milliseconds: number): string {
   try {
     return new Date(milliseconds).toISOString();
-  } catch {
-    throw new RangeError('resolved Retry-After time is outside the supported date range');
+  } catch (cause) {
+    throw new RangeError('resolved Retry-After time is outside the supported date range', {
+      cause,
+    });
   }
 }
 

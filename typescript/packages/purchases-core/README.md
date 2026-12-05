@@ -49,7 +49,7 @@ Generated mobile apps read three variables in `app.config.ts` and pass them as `
 | `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY` | RevenueCat public SDK key for the Play Store app                     |
 | `EXPO_PUBLIC_REVENUECAT_OFFERING_ID`     | Optional offering to show. Blank uses RevenueCat's current offering. |
 
-`src/purchases-config.ts` picks the key for `Platform.OS`. A blank key gives the no-op port. Offering and product IDs live in RevenueCat and in the hub catalog (`providerPriceIds.<env>.revenuecat`), never in app code. These are public SDK keys. Keep RevenueCat secret keys and webhook secrets out of the app. `react-native-purchases` 10.14.0 needs no config plugin. Store purchases need a development or release build, not Expo Go.
+`readPurchasesConfig(extra, Platform.OS)` picks the key, and `createPurchasesPort` returns the no-op port for a blank key. Offering and product IDs live in RevenueCat and in the hub catalog (`providerPriceIds.<env>.revenuecat`), never in app code. These are public SDK keys. Keep RevenueCat secret keys and webhook secrets out of the app. `react-native-purchases` 10.14.0 needs no config plugin. Store purchases need a development or release build, not Expo Go.
 
 ## Sign-in and sign-out order
 

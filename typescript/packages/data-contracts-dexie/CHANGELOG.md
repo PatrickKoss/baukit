@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Errors that replace a caught error keep it in `cause`.
+
 ## 0.38.0
 
 ### Minor Changes

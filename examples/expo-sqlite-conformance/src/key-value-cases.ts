@@ -1,4 +1,5 @@
-import { type JsonValue } from '@baukit/data-contracts';
+import type { JsonValue } from '@baukit/data-contracts';
+import { isRecord } from '@baukit/type-guards';
 
 import { assert, assertDeep, type Case, type CaseContext } from './harness';
 
@@ -13,10 +14,9 @@ export const keyValueCases: readonly Case[] = [
       };
       await store.keyValues.set('value', value);
       assertDeep(await store.keyValues.get('value'), value, 'JSON value did not round-trip');
-      const loaded = (await store.keyValues.get('value')) as {
-        nested: { ready: boolean };
-      };
-      loaded.nested.ready = true;
+      const loaded: unknown = await store.keyValues.get('value');
+      assert(isRecord(loaded) && isRecord(loaded['nested']), 'JSON value lost its nested record');
+      loaded['nested']['ready'] = true;
       assertDeep(
         await store.keyValues.get('value'),
         value,

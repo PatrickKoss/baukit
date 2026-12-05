@@ -15,7 +15,8 @@ import { useAppPreferences } from './app-shell';
 
 const resetPreferenceIdentity = jest.fn(() => Promise.resolve());
 const signOut = jest.fn(() => Promise.resolve({ providerLogout: 'completed' } as const));
-beforeEach(() => {
+beforeEach(async () => {
+  await initializeI18n('en');
   jest.clearAllMocks();
   jest.mocked(useAuth).mockReturnValue({
     providerLabel: 'local Keycloak',
@@ -49,15 +50,15 @@ it('shows the profile identity and resets preferences before signing out', async
 });
 
 it('shows a preference reset failure and keeps the user signed in', async () => {
-  resetPreferenceIdentity.mockRejectedValueOnce(new Error('Could not reset preferences.'));
+  resetPreferenceIdentity.mockRejectedValueOnce(new Error('disk I/O error'));
   await render(<ProfileScreen />);
   await fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
-  expect(await screen.findByText('Could not reset preferences.')).toBeOnTheScreen();
+  expect(await screen.findByText('Could not sign out.')).toBeOnTheScreen();
+  expect(screen.queryByText('disk I/O error')).toBeNull();
   expect(signOut).not.toHaveBeenCalled();
 });
 
 it('links to profile deletion', async () => {
-  await initializeI18n('en');
   await render(<ProfileScreen />);
   expect(screen.getByRole('link', { name: 'Delete profile' })).toBeOnTheScreen();
 });

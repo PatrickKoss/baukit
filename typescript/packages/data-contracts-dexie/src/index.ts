@@ -338,8 +338,8 @@ function decodeCursor(cursor: string | null | undefined): string | undefined {
   }
   try {
     return decodeURIComponent(cursor.slice(CURSOR_PREFIX.length));
-  } catch {
-    throw new TypeError('Invalid record cursor.');
+  } catch (cause) {
+    throw new TypeError('Invalid record cursor.', { cause });
   }
 }
 
@@ -347,16 +347,16 @@ function serialize(value: unknown, kind: string): string {
   try {
     const payload = JSON.stringify(value);
     return payload;
-  } catch {
-    throw new TypeError(`${kind} must be JSON serializable.`);
+  } catch (cause) {
+    throw new TypeError(`${kind} must be JSON serializable.`, { cause });
   }
 }
 
 function parseJson(payload: string, kind: string): JsonValue {
   try {
     return JSON.parse(payload) as JsonValue;
-  } catch {
-    throw new TypeError(`The local database contains an invalid ${kind} value.`);
+  } catch (cause) {
+    throw new TypeError(`The local database contains an invalid ${kind} value.`, { cause });
   }
 }
 
@@ -372,8 +372,8 @@ function parseRecord(payload: string): StoredRecord {
       throw new TypeError('invalid record');
     }
     return value as StoredRecord;
-  } catch {
-    throw new TypeError('The local database contains an invalid record.');
+  } catch (cause) {
+    throw new TypeError('The local database contains an invalid record.', { cause });
   }
 }
 

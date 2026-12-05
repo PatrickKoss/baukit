@@ -132,18 +132,20 @@ function isHtml(response: ServerResponse): boolean {
 /** Sets the dev policy on HTML responses once Vite has injected its own inline scripts. */
 function developmentMiddleware(policyFor: (html: string) => string) {
   return (_request: IncomingMessage, response: ServerResponse, next: NextHandler): void => {
-    const end = response.end.bind(response) as (...args: unknown[]) => ServerResponse;
-    response.end = ((...args: unknown[]) => {
-      const [chunk] = args;
-      if (
-        !response.headersSent &&
-        isHtml(response) &&
-        (typeof chunk === 'string' || chunk instanceof Buffer)
-      ) {
-        response.setHeader(CSP_HEADER, policyFor(chunk.toString()));
-      }
-      return end(...args);
-    }) as ServerResponse['end'];
+    const end = response.end.bind(response);
+    response.end = new Proxy(end, {
+      apply(_target, _self, args: Parameters<typeof end>) {
+        const chunk: unknown = args[0];
+        if (
+          !response.headersSent &&
+          isHtml(response) &&
+          (typeof chunk === 'string' || chunk instanceof Buffer)
+        ) {
+          response.setHeader(CSP_HEADER, policyFor(chunk.toString()));
+        }
+        return end(...args);
+      },
+    });
     next();
   };
 }

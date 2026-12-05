@@ -27,7 +27,7 @@ The web template uses it in two places:
 - `src/accessible-dialog.tsx` uses `useFocusTrap`, `useInert` and `useSingleFlight` from `@baukit/a11y-core/web`.
 - `src/navigation-shell.tsx` uses `createRouteFocusController` to move focus to the new page heading after a route change.
 
-The mobile template does the same in `src/route-heading-focus.ts`.
+Screens in the mobile template pass `useRouteHeadingFocus(headingRef, ready)` from `@baukit/a11y-core` to Expo Router's `useFocusEffect`.
 
 The web template's Playwright suite runs axe on every route, overlay and route state in `e2e/qa.config.ts` and fails on any WCAG 2.2 level A or AA violation. `qa-smoke` also opens every page in `STATIC_ROUTES` from `src/routes.ts` and fails on an uncaught exception or a console error. The mobile template's `eslint.config.js` turns on every `eslint-plugin-react-native-a11y` rule, and `pnpm lint` allows no warnings. A product with a web or mobile client also gets `docs/accessibility-statement.md`, a German (BFSG) and English accessibility statement with `TODO(owner)` fields to fill before launch.
 
@@ -37,7 +37,7 @@ The [accessibility contract](../platform/accessibility-contract.md) states what 
 
 `@baukit/navigation` draws a collapsible navigation shell for React DOM, from `@baukit/navigation/web`, and for React Native. Products pass routes, copy, icon renderers and tokens. The package imports no router, icon library or Tailwind.
 
-Both templates wrap it in `src/navigation-shell.tsx`. Both also ship `src/back-or-replace.ts`, which goes back when `canGoBack()` is true and otherwise replaces the route with a fixed destination. A page opened from a deep link still has a working back button. ADR [0005](../adr/0005-shared-application-navigation.md) records why the shell is shared and the routing is not.
+Both templates wrap it in `src/navigation-shell.tsx`. `backOrReplace(navigation, fallback)` goes back when `canGoBack()` is true and otherwise replaces the route with the fallback, so a page opened from a deep link still has a working back button. `deriveDetailRouteState` turns a detail query into exactly one of loading, invalid, not found, error or ready. ADR [0005](../adr/0005-shared-application-navigation.md) records why the shell is shared and the routing is not.
 
 `src/routes.ts` holds the app's route type and `parseAppRoute`. Sign-in return paths go through that guard, and a notification's route must too. In the mobile app `pnpm run typecheck` first generates the route types from `app/`, so a link to a missing screen fails without a build.
 
@@ -151,6 +151,10 @@ Each one covers sources, tests, e2e specs, scripts and config files, so the lint
 ## Format with `baukit-format`
 
 `baukit-format` checks every tracked file prettier formats in an app against `@baukit/eslint-config/prettier`, and `baukit-format --write` rewrites them. The strict gate runs it as its `ts-format` step. Generated files need `@generated` in their first 5 lines.
+
+## Find unused code and clones
+
+Each app has a `knip.json`. `corepack pnpm exec knip --production` fails on files, exports and types that only tests use, and on import cycles. The strict gate runs it as `ts-unused`, other products in CI. The strict gate's `ts-duplicates` step fails when a branch adds a copy of existing code, and passes for clones the merge base already has.
 
 ## Multi-step onboarding
 

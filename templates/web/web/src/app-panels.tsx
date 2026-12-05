@@ -1,9 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { ConsentState } from '@baukit/analytics-core';
+import { backOrReplace, browserNavigation, deriveDetailRouteState } from '@baukit/navigation';
 
 import type { Item } from './api';
-import { backOrReplace, browserNavigation } from './back-or-replace';
-import { deriveDetailRouteState } from './route-state';
 import { DetailRouteStateView } from './route-state-view';
 
 const ITEM_ID_PATTERN =

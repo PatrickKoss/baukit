@@ -1,4 +1,7 @@
-import { createNoopPurchasesPort, type PurchasesPort } from '@baukit/purchases-core';
+import { isRecord } from '@baukit/type-guards';
+
+import { createNoopPurchasesPort } from './noop.js';
+import type { PurchasesPort } from './port.js';
 
 export interface PurchasesConfig {
   readonly apiKey: string | null;
@@ -14,12 +17,10 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
-function record(value: unknown): Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-}
-
+/** Reads the `revenueCat` entry of the Expo config's `extra`. */
 export function readPurchasesConfig(extra: unknown, platform: string): PurchasesConfig {
-  const revenueCat = record(record(extra)['revenueCat']);
+  const configured = isRecord(extra) ? extra['revenueCat'] : undefined;
+  const revenueCat = isRecord(configured) ? configured : {};
   const keyName = PLATFORM_KEYS[platform];
   return {
     apiKey: keyName === undefined ? null : text(revenueCat[keyName]),
@@ -27,6 +28,7 @@ export function readPurchasesConfig(extra: unknown, platform: string): Purchases
   };
 }
 
+/** Without an API key the port reports purchases as unavailable. */
 export function createPurchasesPort(
   config: PurchasesConfig,
   revenueCat: (apiKey: string) => PurchasesPort,

@@ -1,4 +1,5 @@
 import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
+import { isRecord } from '@baukit/type-guards';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
 import {
@@ -74,19 +75,9 @@ function parseItems(value: unknown): readonly Item[] {
 }
 
 function isItem(value: unknown): value is Item {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)['id'] === 'string' &&
-    typeof (value as Record<string, unknown>)['name'] === 'string'
-  );
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
 function isCurrentUser(value: unknown): value is CurrentUser {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)['id'] === 'string' &&
-    typeof (value as Record<string, unknown>)['subject'] === 'string'
-  );
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['subject'] === 'string';
 }

@@ -108,7 +108,7 @@ fi
 use_base_revision() {
   base_revision=${BAUKIT_BASE_REVISION:-${BAUKIT_GATE_BASE:-}}
   if [ -z "$base_revision" ]; then
-    base_revision=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD 2>/dev/null || true)
+    base_revision=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse --verify --quiet HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD 2>/dev/null || true)
   fi
   if [ -z "$base_revision" ]; then
     echo "quality gate: set BAUKIT_BASE_REVISION to compare with a base revision" >&2
@@ -185,6 +185,8 @@ android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -
 {% endif %}STEPS
 {% if context.web or context.mobile %}  echo "ts-format lint-audit {{ "web-install" if context.web else "mobile-install" }} always -"
+  echo "ts-unused lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }} always -"
+  echo "ts-duplicates lint-audit {{ "web-install" if context.web else "mobile-install" }} always -"
   echo "lint-audit lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }}${lint_audit_after:+,$lint_audit_after} always -"
 {% endif %}  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
     echo "full-stack-e2e stack - selected -"
@@ -840,6 +842,21 @@ step_android_e2e() {
 {% if context.web or context.mobile %}
 step_ts_format() {
   corepack "$pnpm_package" --dir {{ "web" if context.web else "mobile" }} exec baukit-format
+}
+
+step_ts_unused() {
+{% if context.web %}  corepack "$pnpm_package" --dir web exec knip --production --no-progress
+{% endif %}{% if context.mobile %}  corepack "$pnpm_package" --dir mobile exec knip --production --no-progress
+{% endif %}}
+
+step_ts_duplicates() {
+  if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "quality gate: ts-duplicates has no history to compare"
+    return
+  fi
+  use_base_revision
+  merge_base=$(git merge-base "$base_revision" HEAD)
+  python3 scripts/new-clones.py "$merge_base" {{ "web" if context.web else "mobile" }}/node_modules/.bin/jscpd{% if context.web and context.mobile %} --skip-isolated "web|mobile"{% endif %}
 }
 
 step_lint_audit() {

@@ -53,8 +53,8 @@ export function assertTimeZone(timeZone: string): void {
 
   try {
     new Intl.DateTimeFormat('en-US', { timeZone }).format(new Date(0));
-  } catch {
-    throw new RangeError(`Invalid IANA time zone: ${timeZone}`);
+  } catch (cause) {
+    throw new RangeError(`Invalid IANA time zone: ${timeZone}`, { cause });
   }
 }
 

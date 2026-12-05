@@ -1206,7 +1206,7 @@ fn combined_generation_applies_port_offset_to_host_ports() -> anyhow::Result<()>
             "mobile/.env.example",
             "EXPO_PUBLIC_OIDC_ISSUER=http://localhost:8181/realms/offset-app",
         ),
-        ("mobile/src/api.ts", "http://localhost:8180"),
+        ("mobile/src/api-base-url.ts", "http://localhost:8180"),
         (
             "mobile/app.config.ts",
             "http://localhost:8181/realms/${PRODUCT_NAME}",
@@ -2087,7 +2087,7 @@ const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
         "port offset 100",
     ),
     (
-        "mobile/src/api.ts",
+        "mobile/src/api-base-url.ts",
         "localhost:8180",
         "localhost:9999",
         "port offset 100",
@@ -3219,8 +3219,9 @@ fn typescript_source_is_independent_of_product_name_length() -> anyhow::Result<(
                         product.contains(&format!("MOBILE_OIDC_CLIENT_ID = '{name}-mobile';")),
                         "{product}"
                     );
-                    assert!(
+                    assert_eq!(
                         product.contains("OIDC_REDIRECT_PATH = 'oauth';"),
+                        auth.is_some(),
                         "{product}"
                     );
                 }

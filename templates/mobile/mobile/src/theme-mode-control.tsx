@@ -1,5 +1,6 @@
-import { useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useAsyncAction } from '@baukit/async/react';
 
 import type { ThemePreference } from './app-preferences';
 import { useTheme, type AppTheme } from './theme';
@@ -16,16 +17,7 @@ const modes: readonly {
 export function ThemeModeControl(): ReactElement {
   const { mode, setMode, theme } = useTheme();
   const styles = createStyles(theme);
-  const [error, setError] = useState<string>();
-
-  async function chooseMode(nextMode: ThemePreference): Promise<void> {
-    setError(undefined);
-    try {
-      await setMode(nextMode);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save the color scheme.');
-    }
-  }
+  const saving = useAsyncAction(setMode);
 
   return (
     <View style={styles.field}>
@@ -47,7 +39,7 @@ export function ThemeModeControl(): ReactElement {
               accessibilityState={accessibilityState}
               key={option.value}
               onPress={() => {
-                void chooseMode(option.value);
+                saving.run(option.value);
               }}
               style={[styles.option, selected ? styles.optionSelected : undefined]}
             >
@@ -58,11 +50,11 @@ export function ThemeModeControl(): ReactElement {
           );
         })}
       </View>
-      {error === undefined ? null : (
+      {saving.state.status === 'failed' ? (
         <Text accessibilityLiveRegion="assertive" style={styles.error}>
-          {error}
+          Could not save the color scheme.
         </Text>
-      )}
+      ) : null}
     </View>
   );
 }

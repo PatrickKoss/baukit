@@ -189,8 +189,8 @@ export function requiredUrl(value: string, label: string): string {
   const trimmed = requiredText(value, label);
   try {
     return new URL(trimmed).toString();
-  } catch {
-    throw new TypeError(`${label} must be an absolute URL.`);
+  } catch (cause) {
+    throw new TypeError(`${label} must be an absolute URL.`, { cause });
   }
 }
 

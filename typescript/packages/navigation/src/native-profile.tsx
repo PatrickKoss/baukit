@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import type { ScrollView } from 'react-native';
 import {
-  ScrollView,
   View,
   useWindowDimensions,
   type LayoutChangeEvent,

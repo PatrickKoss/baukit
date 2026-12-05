@@ -6,7 +6,9 @@ use std::{
     process::Command,
 };
 
-use baukit_cli::{AuthProvider, Component, Components, NewOptions, QualityProfile, generate_new};
+use baukit_cli::{
+    AuthProvider, Component, Components, NewOptions, QualityProfile, doctor, generate_new,
+};
 
 fn mobile_options(parent: &Path, name: &str, auth: Option<AuthProvider>) -> NewOptions {
     NewOptions {
@@ -363,6 +365,27 @@ fn quality_gate_docs_name_the_emulator_gpu_settings_and_chrome_evidence() -> any
         "`logcat-<device>.txt`",
     ] {
         assert!(docs.contains(fact), "docs/quality-gate.md lacks {fact}");
+    }
+    Ok(())
+}
+
+#[test]
+fn doctor_requires_mobile_limits_only_without_auth() -> anyhow::Result<()> {
+    for auth in [None, Some(AuthProvider::Oidc)] {
+        let parent = tempfile::tempdir()?;
+        let mut options = mobile_options(parent.path(), "client-limits", auth);
+        options.components.insert(Component::Web);
+        options.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
+        let root = generate_new(&options)?;
+        assert!(!root.join("web/src/limits.ts").exists());
+        let limits = root.join("mobile/src/limits.ts");
+        assert_eq!(limits.exists(), auth.is_none());
+        doctor(&root)?;
+        if auth.is_none() {
+            fs::remove_file(limits)?;
+            let failure = doctor(&root).expect_err("a missing limits file fails");
+            assert!(format!("{failure:#}").contains("mobile/src/limits.ts"));
+        }
     }
     Ok(())
 }

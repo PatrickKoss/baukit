@@ -57,6 +57,8 @@
     "typescript": "6.0.3",
     "jest": "29.7.0",
     "jest-expo": "57.0.6",
+{% if context.quality_strict and not context.web %}    "jscpd": "5.4.3",
+{% endif %}    "knip": "6.51.0",
     "test-renderer": "1.2.0"
   },
   "prettier": "@baukit/eslint-config/prettier",

@@ -1,12 +1,14 @@
-import { type ReactElement, useEffect, useRef, useState } from 'react';
+import { type ReactElement, useRef } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouteHeadingFocus } from '@baukit/a11y-core';
+import { useAsyncData } from '@baukit/async/react';
+import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../../src/action-button';
 import { useAnalyticsConsent } from '../../src/app-shell';
 import { listItems, type Item } from '../../src/api';
 import { checkText } from '../../src/limits';
-import { useRouteHeadingFocus } from '../../src/route-heading-focus';
 import { useTheme, type AppTheme } from '../../src/theme';
 import { ThemeModeControl } from '../../src/theme-mode-control';
 import type { ConsentState } from '@baukit/analytics-core';
@@ -23,39 +25,21 @@ interface ItemsState {
   readonly loading: boolean;
 }
 
+async function loadItems(): Promise<readonly Item[]> {
+  const items = await listItems();
+  for (const item of items) {
+    checkText('item.name', item.name);
+  }
+  return items;
+}
+
 function useItems(): ItemsState {
-  const [items, setItems] = useState<readonly Item[]>([]);
-  const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    void listItems()
-      .then((nextItems) => {
-        if (active) {
-          nextItems.forEach((item) => {
-            checkText('item.name', item.name);
-          });
-          setItems(nextItems);
-          setError(undefined);
-        }
-      })
-      .catch((cause: unknown) => {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : 'Could not load items.');
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  return { items, error, loading };
+  const { state, latest = [] } = useAsyncData(loadItems);
+  return {
+    items: latest,
+    error: state.status === 'failed' ? 'Could not load items.' : undefined,
+    loading: state.status === 'running',
+  };
 }
 
 function ItemsCard({
@@ -139,7 +123,7 @@ export default function TodayScreen(): ReactElement {
   const itemsState = useItems();
   const headingRef = useRef<Text>(null);
 
-  useRouteHeadingFocus(headingRef, !itemsState.loading);
+  useFocusEffect(useRouteHeadingFocus(headingRef, !itemsState.loading));
 
   return (
     <View style={styles.safeArea}>

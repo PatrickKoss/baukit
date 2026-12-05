@@ -11,12 +11,13 @@ import {
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
+import { ignoreFailure } from '@baukit/async';
 import { InMemoryRecordStore, type RecordStore } from '@baukit/data-contracts';
 import { PurchasesProvider } from '@baukit/purchases-core/react';
 import type { TelemetryClient } from '@baukit/telemetry-native';
 
 import { loadAnalytics } from './analytics';
-import { ApiUnavailableBanner, AppErrorBoundary } from './app-status';
+import { ApiUnavailableBanner, ThemedErrorBoundary } from './app-status';
 import type { ProductEvent } from './analytics-client';
 import {
   AppPreferenceRuntime,
@@ -71,7 +72,9 @@ function usePreferenceServices(): PreferenceServices {
         return createAppPreferenceRecordStore(opened);
       })
       .catch(async () => {
-        await database?.closeAsync().catch(() => undefined);
+        if (database !== undefined) {
+          await ignoreFailure(database.closeAsync(), 'preferences fall back to memory');
+        }
         database = undefined;
         return new InMemoryRecordStore<AppPreferenceRecord>();
       });
@@ -215,7 +218,7 @@ export function AppShell({
 
   useEffect(() => {
     if (preferenceSubjectId === null) {
-      void purchases.signOut().catch(() => undefined);
+      void ignoreFailure(purchases.signOut(), 'the next sign-in replaces the store user');
     }
   }, [preferenceSubjectId, purchases]);
 
@@ -243,11 +246,11 @@ export function AppShell({
     <AppPreferencesContext.Provider value={contextValue}>
       <AppThemeProvider mode={preferences.theme} persistMode={persistThemeMode}>
         <PurchasesProvider flow={purchases} productId={PRODUCT_NAME}>
-          <AppErrorBoundary telemetry={telemetry}>
+          <ThemedErrorBoundary telemetry={telemetry}>
             <ApiUnavailableBanner />
             {children}
             <ScreenMarker />
-          </AppErrorBoundary>
+          </ThemedErrorBoundary>
         </PurchasesProvider>
       </AppThemeProvider>
     </AppPreferencesContext.Provider>

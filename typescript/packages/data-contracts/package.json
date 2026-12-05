@@ -52,6 +52,11 @@
       "import": "./dist/durable-draft.js",
       "default": "./dist/durable-draft.js"
     },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
+    },
     "./vitest": {
       "types": "./dist/vitest.d.ts",
       "import": "./dist/vitest.js"
@@ -73,8 +78,24 @@
   "devDependencies": {
     "@baukit/trace-validation": "^0.38.0",
     "@baukit/type-guards": "^0.38.0",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.0",
     "fast-check": "catalog:",
+    "jsdom": "30.1.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
+  },
+  "dependencies": {
+    "@baukit/async": "^0.38.0"
+  },
+  "peerDependencies": {
+    "react": "^19.2.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

@@ -38,7 +38,9 @@
     "@vitest/coverage-v8": "5.0.3",
     "axe-core": "4.13.0",
     "eslint": "10.12.0",
-    "jsdom": "30.1.1",
+{% if context.quality_strict %}    "jscpd": "5.4.3",
+{% endif %}    "jsdom": "30.1.1",
+    "knip": "6.51.0",
     "typescript": "6.0.3",
     "vite": "8.3.3",
     "vitest": "5.0.3"

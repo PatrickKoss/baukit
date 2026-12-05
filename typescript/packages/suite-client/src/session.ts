@@ -4,7 +4,8 @@ import {
   type OAuthSessionCoordinatorOptions,
   type OAuthSessionOutcome,
 } from '@baukit/integrations-client';
-import { SuiteClient, SuiteFlowError, type SuiteLink } from './api.js';
+import type { SuiteClient } from './api.js';
+import { SuiteFlowError, type SuiteLink } from './api.js';
 import {
   checkedAuthorizeUrl,
   suiteReturnUrl,

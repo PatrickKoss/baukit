@@ -1,0 +1,18 @@
+{
+  "include": [
+    "files",
+    "exports",
+    "types",
+    "nsExports",
+    "nsTypes",
+    "enumMembers",
+    "duplicates",
+    "cycles"
+  ],
+  "rules": { "cycles": "error" },
+  "ignoreExportsUsedInFile": true,
+  "entry": ["src/main.tsx!", "vite.config.ts!", "csp/check-build.ts!", "scripts/*.mjs!"],
+  "project": ["{src,csp}/**/*.{ts,tsx}!", "scripts/**/*.mjs!", "!**/*.test.*!", "!src/test-*.ts!"],
+  "vite": false,
+  "vitest": false
+}

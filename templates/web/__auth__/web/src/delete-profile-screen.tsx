@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { announce } from '@baukit/a11y-core/web';
+import { useAsyncAction } from '@baukit/async/react';
 import type { ProductProfileErasureResult } from '@baukit/data-contracts';
 import { ApiError } from '@baukit/api-runtime';
 import type { ProfileErasureOperation } from '@baukit/api-runtime/erasure';
@@ -110,22 +111,24 @@ function useOperationStatus(poll: PollStatus | undefined, pendingId: string | nu
   };
 }
 
-function useErasure(erase: () => Promise<ProductProfileErasureResult>) {
-  const [state, setState] = useState<State>('idle');
-  const running = useRef(false);
-  async function submit(): Promise<void> {
-    if (running.current) return;
-    running.current = true;
-    setState('erasing');
-    try {
-      setState(await erase());
-    } catch {
-      setState('preparation-failure');
-    } finally {
-      running.current = false;
-    }
-  }
-  return { state, setState, submit };
+interface Erasure {
+  readonly state: State;
+  readonly setConfirming: (confirming: boolean) => void;
+  readonly submit: () => void;
+}
+
+function useErasure(erase: DeleteProfileScreenProps['erase']): Erasure {
+  const [confirming, setConfirming] = useState(false);
+  const { state, run } = useAsyncAction(erase);
+  const idle = confirming ? 'confirming' : 'idle';
+  const outcomes = { idle, running: 'erasing', failed: 'preparation-failure' } as const;
+  return {
+    state: state.status === 'done' ? state.value : outcomes[state.status],
+    setConfirming,
+    submit: () => {
+      run();
+    },
+  };
 }
 
 interface FocusTargets {
@@ -193,7 +196,7 @@ export function DeleteProfileScreen({
   language = navigator.language,
 }: DeleteProfileScreenProps): ReactElement {
   const copy = deleteProfileCopy(language);
-  const { state, setState, submit } = useErasure(erase);
+  const { state, setConfirming, submit } = useErasure(erase);
   const status = useOperationStatus(poll, pendingOperationId(state));
   const heading = useRef<HTMLHeadingElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -201,9 +204,6 @@ export function DeleteProfileScreen({
   const [targets] = useState<FocusTargets>(() => ({ heading, cancel, status: statusLine }));
   const message = screenMessage(copy, state, status.statusError, status.operation);
   useScreenFocus(state, message, targets);
-  const run = (): void => {
-    void submit();
-  };
 
   return (
     <section
@@ -229,7 +229,7 @@ export function DeleteProfileScreen({
           type="button"
           disabled={!available}
           onClick={() => {
-            setState('confirming');
+            setConfirming(true);
           }}
         >
           {copy.continue}
@@ -240,13 +240,13 @@ export function DeleteProfileScreen({
           copy={copy}
           cancelRef={cancel}
           onCancel={() => {
-            setState('idle');
+            setConfirming(false);
           }}
-          onConfirm={run}
+          onConfirm={submit}
         />
       ) : null}
       {isRetryable(state) ? (
-        <button className="action" type="button" onClick={run}>
+        <button className="action" type="button" onClick={submit}>
           {copy.retry}
         </button>
       ) : null}

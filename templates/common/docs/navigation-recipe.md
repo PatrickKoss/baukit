@@ -18,7 +18,19 @@ Render destinations as anchors with real `href` values. Router code may intercep
 
 `AppRoute` in `src/routes.ts` is the type of every link in the navigation. In the mobile app it comes from the files in `app/`. `pnpm run typecheck` generates it first, so a link to a missing screen fails there.
 
-Pass each route that comes from outside the app through `parseAppRoute` from the same file. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns a listed route or `null`, and `null` opens nothing. If the mobile app uses `expo-notifications`, hand `parseAppRoute` to `openNotificationTaps` from `@baukit/notifications-expo`.
+Pass each route that comes from outside the app through `parseAppRoute`. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns a listed route or `null`, and `null` opens nothing.
+
+{% if context.auth_enabled %}`src/routes.ts` has `parseAppRoute`, because sign-in uses it.{% else %}This product has no sign-in, so `src/routes.ts` does not have `parseAppRoute` yet. Add it with the first notification or stored path:
+
+```ts
+import { createRouteGuard } from '@baukit/navigation';
+
+const LINKABLE_ROUTES = ['/'] as const satisfies readonly AppRoute[];
+
+export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGuard(LINKABLE_ROUTES);
+```{% endif %}
+
+If the mobile app uses `expo-notifications`, hand `parseAppRoute` to `openNotificationTaps` from `@baukit/notifications-expo`.
 
 ## Profile menu
 
@@ -39,7 +51,7 @@ A screen reached by a deep link has no history behind it. If its back control on
 
 The fallback is the screen's semantic parent. A detail screen falls back to its list, a nested form to the flow that owns it. Give each call site its own fallback.
 
-The generated web app has `web/src/back-or-replace.ts`. Its `canGoBack` is required, and `browserNavigation()` reads `history.length > 1`, calls `history.back()` and calls `location.replace()`. The generated mobile app has `mobile/src/back-or-replace.ts`. Its `canGoBack` is optional, and a missing `canGoBack` falls through to `replace`. `useBackOrReplace()` passes Expo Router's router. The `back-or-replace.test.ts` files next to them cover each branch. `e2e/tests/qa-route-state.spec.ts` loads deep links cold and requires a recovery control on screen.
+`backOrReplace(navigation, fallback)` from `@baukit/navigation` does both. On the web, pass `browserNavigation()`, which reads `history.length > 1`, calls `history.back()` and calls `location.replace()`. On mobile, pass the result of Expo Router's `useRouter()`. `e2e/tests/qa-route-state.spec.ts` loads deep links cold and requires a recovery control on screen.
 
 ## Reduced motion
 

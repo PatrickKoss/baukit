@@ -1,18 +1,28 @@
 import { Text } from 'react-native';
 import { Redirect, Slot } from 'expo-router';
 import { renderRouter, screen } from 'expo-router/testing-library';
-import { TelemetryErrorBoundary } from '@baukit/telemetry-native';
 
+import { ThemedErrorBoundary } from './app-status';
+import { initializeI18n } from './localization/i18n';
 import { ScreenMarker } from './screen-marker';
 
-const telemetry = { captureError: jest.fn() };
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
+});
+
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+
+beforeEach(async () => {
+  await initializeI18n('en');
+});
 
 function Root() {
   return (
-    <TelemetryErrorBoundary client={telemetry} fallback={() => <Text>Crashed</Text>}>
+    <ThemedErrorBoundary telemetry={telemetry}>
       <Slot />
       <ScreenMarker />
-    </TelemetryErrorBoundary>
+    </ThemedErrorBoundary>
   );
 }
 
@@ -43,6 +53,6 @@ it('is gone when the screen throws', async () => {
   const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
   await renderRouter(routes, { initialUrl: '/broken' });
   consoleError.mockRestore();
-  expect(await screen.findByText('Crashed')).toBeTruthy();
+  expect(await screen.findByText('Something went wrong')).toBeTruthy();
   expect(screen.queryByTestId('screen:/broken')).toBeNull();
 });
