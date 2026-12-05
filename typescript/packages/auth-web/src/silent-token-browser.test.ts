@@ -3,6 +3,19 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CALLBACK_MESSAGE, completeSilentTokenCallback } from './index.js';
 import { openSilentAuthorizationWindow } from './silent-token-browser.js';
 
+const AUTHORIZATION_URL = new URL('about:blank#authorize');
+
+/** A second browser window. jsdom only follows fragment navigation, hence the URL above. */
+function popupWindow(): Window {
+  const { contentWindow } = document.body.appendChild(document.createElement('iframe'));
+  if (contentWindow === null) throw new Error('jsdom opened no window');
+  return contentWindow;
+}
+
+function authorizationFrame(): HTMLIFrameElement | null {
+  return document.querySelector('iframe[title="Authorization"]');
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   document.body.replaceChildren();
@@ -11,19 +24,19 @@ afterEach(() => {
 it.each([false, true])(
   'checks origin and source for interactive=%s and cleans up listeners',
   async (interactive) => {
-    const target = { location: { replace: vi.fn() }, close: vi.fn() };
-    const targetWindow = target as unknown as Window;
-    vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue(targetWindow);
-    const open = vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    const popup = popupWindow();
+    const closePopup = vi.spyOn(popup, 'close');
+    const open = vi.spyOn(window, 'open').mockReturnValue(popup);
     const remove = vi.spyOn(window, 'removeEventListener');
     const storage = vi.spyOn(Storage.prototype, 'setItem');
     const authorization = openSilentAuthorizationWindow(window, interactive);
     expect(open).toHaveBeenCalledTimes(interactive ? 1 : 0);
-    if (!interactive) expect(document.querySelector('iframe')?.hidden).toBe(true);
-    const url = new URL('https://identity.example/auth');
+    if (!interactive) expect(authorizationFrame()?.hidden).toBe(true);
+    const targetWindow = interactive ? popup : authorizationFrame()?.contentWindow;
+    if (!targetWindow) throw new Error('no authorization window');
     const controller = new AbortController();
     let resolved = false;
-    const pending = authorization.receive(url, controller.signal).then((value) => {
+    const pending = authorization.receive(AUTHORIZATION_URL, controller.signal).then((value) => {
       resolved = true;
       return value;
     });
@@ -62,34 +75,35 @@ it.each([false, true])(
       }),
     );
     expect(await pending).toBe(valid.url);
-    expect(target.location.replace).toHaveBeenCalledWith(url.toString());
+    expect(targetWindow.location.href).toBe(AUTHORIZATION_URL.href);
     expect(remove).toHaveBeenCalledWith('message', expect.any(Function));
     authorization.close();
-    expect(document.querySelector('iframe')).toBeNull();
-    expect(target.close).toHaveBeenCalledTimes(interactive ? 1 : 0);
+    expect(authorizationFrame()).toBeNull();
+    expect(closePopup).toHaveBeenCalledTimes(interactive ? 1 : 0);
     expect(storage).not.toHaveBeenCalled();
   },
 );
 
 it('opens an explicit window synchronously and aborts its message listener', async () => {
-  const popup = { location: { replace: vi.fn() }, close: vi.fn() };
-  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  const popup = popupWindow();
+  const close = vi.spyOn(popup, 'close');
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup);
   const target = openSilentAuthorizationWindow(window, true);
   expect(open).toHaveBeenCalledTimes(1);
   const controller = new AbortController();
-  const pending = target.receive(new URL('https://identity.example/auth'), controller.signal);
+  const pending = target.receive(AUTHORIZATION_URL, controller.signal);
   controller.abort(new Error('cancelled'));
   await expect(pending).rejects.toThrow('cancelled');
   target.close();
-  expect(popup.close).toHaveBeenCalled();
+  expect(close).toHaveBeenCalled();
 });
 
 it('exposes the live popup closed state', () => {
-  const popup = { closed: false, close: vi.fn() };
-  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  const popup = popupWindow();
+  vi.spyOn(window, 'open').mockReturnValue(popup);
   const target = openSilentAuthorizationWindow(window, true);
   expect(target.closed).toBe(false);
-  popup.closed = true;
+  Object.defineProperty(popup, 'closed', { value: true });
   expect(target.closed).toBe(true);
   target.close();
 });
@@ -97,19 +111,14 @@ it('exposes the live popup closed state', () => {
 it('reports blocked popups and handles pre-aborted authorization without navigating', async () => {
   vi.spyOn(window, 'open').mockReturnValue(null);
   expect(() => openSilentAuthorizationWindow(window, true)).toThrow('popup_blocked');
-  const replace = vi.fn();
-  vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue({
-    location: { replace },
-  } as unknown as Window);
   const target = openSilentAuthorizationWindow(window, false);
+  const frameWindow = authorizationFrame()?.contentWindow;
   const controller = new AbortController();
   controller.abort(new Error('disposed'));
-  await expect(
-    target.receive(new URL('https://identity.example/auth'), controller.signal),
-  ).rejects.toThrow('disposed');
-  expect(replace).not.toHaveBeenCalled();
+  await expect(target.receive(AUTHORIZATION_URL, controller.signal)).rejects.toThrow('disposed');
+  expect(frameWindow?.location.href).toBe('about:blank');
   target.close();
-  expect(document.querySelector('iframe')).toBeNull();
+  expect(authorizationFrame()).toBeNull();
 });
 
 it('closing a frame rejects a pending receive and removes it', async () => {
@@ -117,7 +126,7 @@ it('closing a frame rejects a pending receive and removes it', async () => {
   const pending = target.receive(new URL('about:blank'), new AbortController().signal);
   target.close();
   await expect(pending).rejects.toMatchObject({ code: 'aborted' });
-  expect(document.querySelector('iframe')).toBeNull();
+  expect(authorizationFrame()).toBeNull();
 });
 
 it.each(['opener', 'parent'] as const)(
@@ -134,8 +143,9 @@ it.each(['opener', 'parent'] as const)(
       history: { replaceState },
       opener: recipient === 'opener' ? { postMessage } : null,
       parent: { postMessage },
+      postMessage: vi.fn(),
     };
-    expect(completeSilentTokenCallback(browser as unknown as Window)).toBe(true);
+    expect(completeSilentTokenCallback(browser)).toBe(true);
     expect(CALLBACK_MESSAGE).toBe('baukit-silent-token-callback');
     expect(replaceState).toHaveBeenCalledWith(null, '', '/callback');
     expect(postMessage).toHaveBeenCalledWith(
@@ -153,9 +163,11 @@ it('cleans a standalone callback without posting a message', () => {
     location: window.location,
     history: { replaceState: vi.fn() },
     opener: null,
-    parent: {},
+    parent: { postMessage: vi.fn() },
+    postMessage: vi.fn(),
   };
   browser.parent = browser;
-  expect(completeSilentTokenCallback(browser as unknown as Window)).toBe(false);
+  expect(completeSilentTokenCallback(browser)).toBe(false);
+  expect(browser.postMessage).not.toHaveBeenCalled();
   expect(browser.history.replaceState).toHaveBeenCalled();
 });

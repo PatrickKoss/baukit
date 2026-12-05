@@ -65,6 +65,7 @@
     "@baukit/async": "^0.38.0"
   },
   "devDependencies": {
+    "@baukit/type-guards": "^0.38.0",
     "@types/node": "26.6.4",
     "expo-network": "57.0.2",
     "fast-check": "catalog:",

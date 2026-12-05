@@ -23,7 +23,7 @@ describe('route heading focus', () => {
   });
 
   it('passes the mounted heading to the web controller and returns its cleanup', () => {
-    const heading = { focus: vi.fn() } as unknown as RouteFocusTarget;
+    const heading = document.createElement('h1');
     const headingRef: RefObject<object | null> = { current: heading };
     const cleanup = vi.fn();
     let target: (() => RouteFocusTarget | null) | undefined;

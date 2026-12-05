@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import type { RefObject } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -8,10 +7,11 @@ import {
   asFocusTarget,
   asTreeElement,
   hostElement,
+  type HostRef,
 } from './dom-boundary.js';
 
-function ref(current: unknown): RefObject<never> {
-  return { current } as unknown as RefObject<never>;
+function ref(current: object | null): HostRef {
+  return { current };
 }
 
 afterEach(() => {
@@ -23,7 +23,9 @@ describe('hostElement', () => {
   it('returns null for an undefined ref, an empty ref, and a non-object host', () => {
     expect(hostElement(undefined)).toBeNull();
     expect(hostElement(ref(null))).toBeNull();
-    expect(hostElement(ref(42))).toBeNull();
+    const numeric = ref(null);
+    Reflect.set(numeric, 'current', 42);
+    expect(hostElement(numeric)).toBeNull();
   });
 
   it('returns the host element when one is attached', () => {

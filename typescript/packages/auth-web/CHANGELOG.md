@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `completeSilentTokenCallback` takes a `SilentCallbackWindow`, the part of `Window` it uses.
 - Errors that replace a caught error keep it in `cause`.
 - New dependency `@baukit/async`. Its `retryableOnce` replaces the internal `SharedLoad`.
 - Retry OIDC discovery and the Clerk and WorkOS SDK load after a failed attempt. Sign-in stayed broken until a page reload.

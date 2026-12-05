@@ -1,53 +1,95 @@
 import { PurchaseFlow, type PurchaseOffering, type PurchasePackage } from '@baukit/purchases-core';
 import type {
+  PurchasesOffering,
   PurchasesOfferings,
   PurchasesPackage,
-  PURCHASES_ERROR_CODE as ErrorCodeEnum,
 } from 'react-native-purchases';
+import { PURCHASES_ERROR_CODE } from 'react-native-purchases/dist/errors.js';
+import {
+  PACKAGE_TYPE,
+  PRODUCT_CATEGORY,
+  PRODUCT_TYPE,
+} from 'react-native-purchases/dist/offerings.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createRevenueCatPurchasesPort, type RevenueCatModule } from './index.js';
+import { createRevenueCatPurchasesPort } from './index.js';
 
 const SUBJECT = 'suite|person-1';
 const API_KEY = 'appl_public_key';
-
-const CODES = {
-  PURCHASE_CANCELLED_ERROR: '1',
-  STORE_PROBLEM_ERROR: '2',
-  NETWORK_ERROR: '10',
-  PAYMENT_PENDING_ERROR: '20',
-  OFFLINE_CONNECTION_ERROR: '35',
-} as unknown as typeof ErrorCodeEnum;
 
 function nativePackage(
   offering: string,
   id: string,
   product: string,
-  category: string | null,
+  category: PRODUCT_CATEGORY,
 ): PurchasesPackage {
+  const context = {
+    offeringIdentifier: offering,
+    placementIdentifier: null,
+    targetingContext: null,
+  };
   return {
     identifier: id,
+    packageType: PACKAGE_TYPE.CUSTOM,
     offeringIdentifier: offering,
-    presentedOfferingContext: { offeringIdentifier: offering },
+    presentedOfferingContext: context,
+    webCheckoutUrl: null,
     product: {
       identifier: product,
       title: `${product} title`,
       description: `${product} description`,
+      price: 4.99,
       priceString: '€4.99',
+      pricePerWeek: null,
+      pricePerMonth: null,
+      pricePerYear: null,
+      pricePerWeekString: null,
+      pricePerMonthString: null,
+      pricePerYearString: null,
+      currencyCode: 'EUR',
+      introPrice: null,
+      discounts: null,
       productCategory: category,
+      productType: PRODUCT_TYPE.UNKNOWN,
+      subscriptionPeriod: null,
+      defaultOption: null,
+      subscriptionOptions: null,
+      presentedOfferingIdentifier: offering,
+      presentedOfferingContext: context,
+      installmentsInfo: null,
     },
-  } as unknown as PurchasesPackage;
+  };
 }
 
-const monthly = nativePackage('default', '$rc_monthly', 'app.premium.monthly', 'SUBSCRIPTION');
-const small = nativePackage('packs', 'small', 'app.pack.small', 'NON_SUBSCRIPTION');
-const OFFERINGS = {
-  current: { identifier: 'default', availablePackages: [monthly] },
-  all: {
-    default: { identifier: 'default', availablePackages: [monthly] },
-    packs: { identifier: 'packs', availablePackages: [small] },
-  },
-} as unknown as PurchasesOfferings;
+function nativeOffering(identifier: string, item: PurchasesPackage): PurchasesOffering {
+  return {
+    identifier,
+    serverDescription: identifier,
+    metadata: {},
+    availablePackages: [item],
+    lifetime: null,
+    annual: null,
+    sixMonth: null,
+    threeMonth: null,
+    twoMonth: null,
+    monthly: null,
+    weekly: null,
+    webCheckoutUrl: null,
+  };
+}
+
+const monthly = nativePackage(
+  'default',
+  '$rc_monthly',
+  'app.premium.monthly',
+  PRODUCT_CATEGORY.SUBSCRIPTION,
+);
+const small = nativePackage('packs', 'small', 'app.pack.small', PRODUCT_CATEGORY.NON_SUBSCRIPTION);
+const DEFAULT_OFFERING = nativeOffering('default', monthly);
+const OFFERINGS: PurchasesOfferings = {
+  current: DEFAULT_OFFERING,
+  all: { default: DEFAULT_OFFERING, packs: nativeOffering('packs', small) },
+};
 
 function firstPackage(offerings: { readonly current: PurchaseOffering | null }): PurchasePackage {
   const item = offerings.current?.packages[0];
@@ -66,7 +108,7 @@ function mockPurchases() {
       return result();
     };
   const module = {
-    PURCHASES_ERROR_CODE: CODES,
+    PURCHASES_ERROR_CODE,
     configure: vi.fn(record('configure', () => undefined)),
     logIn: vi.fn(
       record('logIn', () => {
@@ -93,7 +135,7 @@ function mockPurchases() {
     removeCustomerInfoUpdateListener: vi.fn((listener: () => void) => listeners.delete(listener)),
   };
   return {
-    module: module as unknown as RevenueCatModule,
+    module,
     raw: module,
     calls,
     emit: () => {

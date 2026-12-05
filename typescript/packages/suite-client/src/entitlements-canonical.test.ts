@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isRecord, isString, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { ed25519 } from '@noble/curves/ed25519';
@@ -10,25 +11,33 @@ interface Fixture {
   jwks: TicketJwks;
   vectors: { audience: string; now: number; claims?: TicketClaims }[];
 }
-const fixture = JSON.parse(
+const isFixture = (value: unknown): value is Fixture =>
+  isRecord(value) &&
+  Array.isArray(value['vectors']) &&
+  isRecord(value['jwks']) &&
+  isString(value['testSeedHex']);
+const fixture = parseJson(
   readFileSync(
     new URL('../../../../fixtures/entitlement-tickets/v1/vectors.json', import.meta.url),
     'utf8',
   ),
-) as Fixture;
+  isFixture,
+);
+if (fixture === undefined) throw new Error('fixture has an unexpected shape');
+const { issuer, jwks, testSeedHex } = fixture;
 const vector = fixture.vectors.find((v) => v.claims !== undefined);
 if (vector?.claims === undefined) throw new Error('missing claims vector');
 const { audience, now, claims } = vector;
-const kid = fixture.jwks.keys[0]?.kid ?? '';
+const kid = jwks.keys[0]?.kid ?? '';
 
 function signed(headerText: string, bodyText: string): string {
   const input = `${Buffer.from(headerText).toString('base64url')}.${Buffer.from(bodyText).toString('base64url')}`;
-  const signature = ed25519.sign(Buffer.from(input), fixture.testSeedHex);
+  const signature = ed25519.sign(Buffer.from(input), testSeedHex);
   return `${input}.${Buffer.from(signature).toString('base64url')}`;
 }
 function verify(headerText: string, bodyText: string): unknown {
-  return verifyTicket(signed(headerText, bodyText), fixture.jwks, {
-    issuer: fixture.issuer,
+  return verifyTicket(signed(headerText, bodyText), jwks, {
+    issuer,
     audience,
     now,
   });

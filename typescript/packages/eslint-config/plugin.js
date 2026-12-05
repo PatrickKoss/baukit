@@ -1,12 +1,17 @@
+import noCatchOnlyExpect from './rules/no-catch-only-expect.js';
 import noDeferredSetState from './rules/no-deferred-set-state.js';
 import noDiscardedError from './rules/no-discarded-error.js';
+import noEmptyExpect from './rules/no-empty-expect.js';
 import noErrorMessageText from './rules/no-error-message-text.js';
 import noHookResultProp from './rules/no-hook-result-prop.js';
 import noLocalTypeGuard from './rules/no-local-type-guard.js';
 import noNumberFallback from './rules/no-number-fallback.js';
+import noPartialFake from './rules/no-partial-fake.js';
+import noReactMock from './rules/no-react-mock.js';
 import noSetterBag from './rules/no-setter-bag.js';
 import noStickyRejection from './rules/no-sticky-rejection.js';
 import noTestBranch from './rules/no-test-branch.js';
+import noUncheckedFixture from './rules/no-unchecked-fixture.js';
 import noUpdaterSideEffect from './rules/no-updater-side-effect.js';
 import noUtcDay from './rules/no-utc-day.js';
 import preferAsyncAction from './rules/prefer-async-action.js';
@@ -17,15 +22,20 @@ import typedErrorCode from './rules/typed-error-code.js';
 export const baukitPlugin = {
   meta: { name: '@baukit/eslint-config' },
   rules: {
+    'no-catch-only-expect': noCatchOnlyExpect,
     'no-deferred-set-state': noDeferredSetState,
     'no-discarded-error': noDiscardedError,
+    'no-empty-expect': noEmptyExpect,
     'no-error-message-text': noErrorMessageText,
     'no-hook-result-prop': noHookResultProp,
     'no-local-type-guard': noLocalTypeGuard,
     'no-number-fallback': noNumberFallback,
+    'no-partial-fake': noPartialFake,
+    'no-react-mock': noReactMock,
     'no-setter-bag': noSetterBag,
     'no-sticky-rejection': noStickyRejection,
     'no-test-branch': noTestBranch,
+    'no-unchecked-fixture': noUncheckedFixture,
     'no-updater-side-effect': noUpdaterSideEffect,
     'no-utc-day': noUtcDay,
     'prefer-async-action': preferAsyncAction,

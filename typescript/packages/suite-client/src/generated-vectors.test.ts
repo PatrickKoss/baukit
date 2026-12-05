@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 import { verifyTicket, type TicketJwks } from './entitlements.js';
 import { suiteReturnValidator } from './urls.js';
@@ -18,9 +19,13 @@ interface Generated {
   };
 }
 
-const generated = JSON.parse(
+const isGenerated = (value: unknown): value is Generated =>
+  isRecord(value) && isRecord(value['tickets']) && isRecord(value['returnUrls']);
+const generated = parseJson(
   readFileSync(new URL('../../../../fixtures/suite/generated-v1.json', import.meta.url), 'utf8'),
-) as Generated;
+  isGenerated,
+);
+if (generated === undefined) throw new Error('generated has an unexpected shape');
 
 function accepts(verify: () => unknown): boolean {
   try {

@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Breaking: `baukit-lint-audit` fails when the root of an app does not render `AppErrorBoundary` from `@baukit/telemetry-web` or `@baukit/telemetry-native`.
-- New `baukit` plugin with 14 rules about lost errors, stuck loads, React state, types and dates. The factories turn them on. The README lists them.
+- New `baukit` plugin with rules about lost errors, stuck loads, React state, types and dates. The factories turn them on. The README lists them.
+- Breaking: five new `baukit` rules and two `playwright` rules apply to tests. Replace `as unknown as T` fakes with typed ones, or let the code under test ask for fewer fields. Parse JSON fixtures with `parseJson` from `@baukit/type-guards`. Render components instead of mocking `react`.
 - The factories turn on more rules from ESLint, typescript-eslint, `@eslint-react` and unicorn. Apps also get `no-unsafe-type-assertion`, and the `@tanstack/query` rules when they depend on React Query.
 - New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package. The existing exports keep working.
 - New `tsconfig/strict.json` holds the strict compiler flags.

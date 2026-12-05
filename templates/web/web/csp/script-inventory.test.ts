@@ -84,20 +84,18 @@ describe('script inventory', () => {
     const result = await checkBuild(outDir, INVENTORY);
 
     expect(result).toEqual({ findings: [], unlisted: [], unused: [], changed: [] });
-    const built = JSON.parse(await readFile(join(outDir, BUILT_INVENTORY_FILE), 'utf8')) as {
-      scripts: { name: string; file: string; integrity: string; purpose: string }[];
-    };
-    expect(built.scripts.find((script) => script.file === ENTRY)).toEqual({
-      name: 'assets/index.js',
-      file: ENTRY,
-      integrity: scriptIntegrity(ENTRY_CODE),
-      purpose: 'Entry module.',
+    expect(JSON.parse(await readFile(join(outDir, BUILT_INVENTORY_FILE), 'utf8'))).toMatchObject({
+      scripts: [
+        { name: 'assets/bootstrap.js' },
+        {
+          name: 'assets/index.js',
+          file: ENTRY,
+          integrity: scriptIntegrity(ENTRY_CODE),
+          purpose: 'Entry module.',
+        },
+        { name: 'index.html#inline-1' },
+      ],
     });
-    expect(built.scripts.map((script) => script.name).sort()).toEqual([
-      'assets/bootstrap.js',
-      'assets/index.js',
-      'index.html#inline-1',
-    ]);
   });
 
   it('fails when the build emits a script the inventory does not list', async () => {

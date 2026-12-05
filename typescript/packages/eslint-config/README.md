@@ -48,6 +48,22 @@ the helper to use instead.
 | `baukit/stable-async-load`      | a load function that is new on every render                  | `useCallback`                          |
 | `baukit/typed-error-code`       | `new Error('some_code')` and comparing `error.message`       | `CodedError`, `hasErrorCode`           |
 
+### Rules for tests
+
+These apply to `*.test.*` and `*.spec.*` files and to everything under `e2e/`. Callbacks that run in the
+browser, such as `page.evaluate`, may cast `window`.
+
+| Rule                          | Reports                                         | Use instead                                  |
+| ----------------------------- | ----------------------------------------------- | -------------------------------------------- |
+| `baukit/no-catch-only-expect` | an `expect` that only runs when the code throws | `expect(...).toThrow`, `expect(...).rejects` |
+| `baukit/no-empty-expect`      | `expect(x)` without a matcher                   | a matcher                                    |
+| `baukit/no-partial-fake`      | `as unknown as T`                               | a typed fake, or a narrower parameter type   |
+| `baukit/no-react-mock`        | a mock of `react`                               | Testing Library                              |
+| `baukit/no-unchecked-fixture` | `JSON.parse(...) as T`                          | `parseJson`                                  |
+
+Playwright specs and `e2e/` also get `missing-playwright-await` and `prefer-web-first-assertions` of
+`eslint-plugin-playwright`.
+
 ## Rules from ESLint and its plugins
 
 `adopted-rules.js` lists single rules and never a preset, so a plugin update adds no rule. They apply

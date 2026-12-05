@@ -116,6 +116,7 @@ describe('Clerk production sign-in adapter', () => {
   });
 });
 {% else %}import { MockFetch } from '@baukit/api-runtime';
+import { isRecord, parseJson } from '@baukit/type-guards';
 import * as WebBrowser from 'expo-web-browser';
 
 import { createAuthenticatedApiRuntime } from '../authenticated-api';
@@ -261,16 +262,13 @@ function tokenResponse(refreshToken: string): Promise<Response> {
 
 function refreshBodies(): Record<string, unknown>[] {
   return mockFetch.mock.calls
-    .map(
-      ([, init]) =>
-        JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>,
-    )
+    .map(([, init]) => parseJson(typeof init?.body === 'string' ? init.body : null, isRecord))
+    .filter((body) => body !== undefined)
     .filter((body) => body['grant_type'] === 'refresh_token');
 }
 
 function storedSession(): Record<string, unknown> | undefined {
-  const raw = mockSecureStore.get(SESSION_KEY);
-  return raw === undefined ? undefined : (JSON.parse(raw) as Record<string, unknown>);
+  return parseJson(mockSecureStore.get(SESSION_KEY) ?? null, isRecord);
 }
 
 function freshAdapter(): SignInAdapter {

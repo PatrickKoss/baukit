@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -98,8 +99,13 @@ class FailingOnceStorage extends MemoryStorage {
 }
 
 const fixtureUrl = new URL('../../../../fixtures/hlc/vectors-v1.json', import.meta.url);
-const readUtf8File = readFileSync as unknown as (path: URL, encoding: 'utf8') => string;
-const vectors = JSON.parse(readUtf8File(fixtureUrl, 'utf8')) as HlcVectors;
+const isHlcVectors = (value: unknown): value is HlcVectors =>
+  isRecord(value) &&
+  Array.isArray(value['encode']) &&
+  Array.isArray(value['compare']) &&
+  Array.isArray(value['merge']);
+const vectors = parseJson(readFileSync(fixtureUrl, 'utf8'), isHlcVectors);
+if (vectors === undefined) throw new Error('vectors has an unexpected shape');
 
 describe('HybridLogicalClock', () => {
   it('advances while physical time stalls and moves backward', async () => {

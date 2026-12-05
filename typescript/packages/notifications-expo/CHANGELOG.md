@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `ExpoNotificationsApi` declares only the fields the adapter reads, so a fake needs no cast. The `expo-notifications` module still fits it.
 - Add `openNotificationTaps`, which opens the route in a tapped notification's data after the app's route guard accepts it.
 
 ## 0.38.0

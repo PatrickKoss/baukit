@@ -10,10 +10,10 @@ import globals from 'globals';
 import { adoptedRules, reactQueryRules } from './adopted-rules.js';
 import { baukitPlugin } from './plugin.js';
 import { base, scripts, sourceFiles, testFiles, testRelaxedRules } from './presets.js';
+import { specFiles, testRules } from './rules-for-tests.js';
 
 const jsxFiles = ['**/*.tsx'];
 const e2eFiles = ['**/e2e/**'];
-const specFiles = ['**/*.spec.{ts,tsx}'];
 const servedFiles = ['public/**'];
 
 const WEB_TOKEN_FILES = ['src/tokens.css', 'src/styles.css'];
@@ -102,6 +102,7 @@ function shared(options) {
     { ...productionFiles, ...adoptedRules },
     ownRules,
     guardRules,
+    ...testRules,
     typed(options),
     ...scripts(),
     {
