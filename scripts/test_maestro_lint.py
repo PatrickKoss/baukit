@@ -118,16 +118,19 @@ class MaestroLintTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("has no flows", result.stderr)
 
-    def test_the_template_flow_passes(self):
-        template = (qa.TEMPLATES / ".maestro/smoke.yaml").read_text()
+    def test_the_template_flows_pass(self):
+        templates = qa.TEMPLATES / ".maestro"
         for auth_enabled in (True, False):
             with self.subTest(auth_enabled=auth_enabled):
-                source = template
-                if auth_enabled:
-                    source = source.replace("{% if context.auth_enabled %}", "").replace(
-                        "{% endif %}", ""
-                    )
-                (self.mobile / ".maestro/smoke.yaml").write_text(qa.render(source, False))
+                for template in templates.rglob("*.yaml"):
+                    source = template.read_text()
+                    if auth_enabled:
+                        source = source.replace("{% if context.auth_enabled %}", "").replace(
+                            "{% endif %}", ""
+                        )
+                    target = self.mobile / ".maestro" / template.relative_to(templates)
+                    target.parent.mkdir(exist_ok=True)
+                    target.write_text(qa.render(source, False))
                 result = self.lint()
                 self.assertEqual((result.returncode, result.stderr), (0, ""))
 
