@@ -195,6 +195,11 @@ provider subject or email. The analytics privacy contract lists the forbidden pr
 and the scrubber rules. When a user erases their profile, delete their person and events
 in the analytics provider as part of the product's deletion runbook.
 
+Products with sign-in use `AccountConsent` from
+[`@baukit/api-runtime/consent`](../../typescript/packages/api-runtime/README.md#account-consent).
+It stores the account's choice through `PUT /me/consents/analytics` and applies choices made on
+other devices. The web and mobile templates wire it in `src/consent.ts`.
+
 ## Audit log
 
 `baukit-audit` records sign-ins, role changes, API token creation and revocation, exports,

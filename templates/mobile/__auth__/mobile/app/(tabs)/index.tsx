@@ -191,7 +191,8 @@ function AnalyticsPrivacy({
   readonly itemCount: number;
   readonly styles: Styles;
 }): ReactElement {
-  const { analytics, consent, setConsent } = useAnalyticsConsent();
+  const { analytics, consent, notice, setConsent } = useAnalyticsConsent();
+  const { t } = useTranslation('home');
 
   async function chooseConsent(nextConsent: ConsentState): Promise<void> {
     await setConsent(nextConsent);
@@ -204,6 +205,11 @@ function AnalyticsPrivacy({
     <View style={styles.settings}>
       <Text style={styles.sectionTitle}>Analytics privacy</Text>
       <Text style={styles.muted}>Current consent: {consent}. No events leave the app.</Text>
+      {notice === undefined ? null : (
+        <Text accessibilityLiveRegion="polite" style={styles.muted}>
+          {t(`consentNotice.${notice}`)}
+        </Text>
+      )}
       <View style={styles.actions}>
         <ActionButton
           label="Allow"

@@ -13,3 +13,5 @@ A `session-expired` event with reason `profile_erased` blocks local access, eras
 A device that never receives `profile_erased` keeps the old partition on disk. It cannot reopen it under the new profile ID. The product must clean up partitions of unknown profiles to remove that data. `LocalDataRetention` names logout policies; it does not implement cleanup. Data-contracts can erase an active partition and remove a known registry entry, but has no public API to enumerate entries or purge unknown profiles. Products need their own partition inventory and cleanup policy.
 
 `src/erasure-marker.ts` records a pending profile erasure before the server call. If the app dies after the server erase but before the local wipe, the lifecycle wipes the partition on the next start instead of opening it. Pass `profileId` to `deleteProfile` so the marker is set.
+
+`src/consent.ts` keeps an analytics refusal that the server does not have yet on the device, under the profile ID, until it is sent or the profile is erased.

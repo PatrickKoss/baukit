@@ -10,7 +10,8 @@ import { AccessibleDialogExample } from './accessible-dialog';
 
 vi.mock('./api', () => ({
   listItems: vi.fn().mockResolvedValue([]),
-}));
+{% if context.auth_enabled %}  apiFetch: vi.fn(),
+{% endif %}}));
 
 {% if context.auth_enabled %}vi.mock('./auth', () => ({
   authClient: {

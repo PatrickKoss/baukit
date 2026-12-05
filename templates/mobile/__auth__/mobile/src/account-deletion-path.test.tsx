@@ -29,6 +29,7 @@ jest.mock('./local-data', () => ({
     erase: jest.fn(),
   }),
 }));
+jest.mock('./consent', () => ({ useAccountConsent: () => undefined }));
 jest.mock('./app-shell', () => ({
   AppShell: ({ children }: PropsWithChildren) => children,
   useAppPreferences: () => ({ resetPreferenceIdentity: jest.fn() }),

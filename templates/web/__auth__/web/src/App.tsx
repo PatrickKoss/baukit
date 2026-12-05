@@ -5,8 +5,9 @@ import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { NavigationShell } from './navigation-shell';
 import { listItems, type Item } from './api';
-import { useConsent, useItemsViewedEvent, useLocationSearch } from './app-hooks';
+import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { consentNoticeText, useConsent } from './consent';
 import { useAuthSession, type AuthSession } from './auth-session';
 import { IdentityPanel } from './identity-panel';
 import {
@@ -112,7 +113,7 @@ export function App(): ReactElement {
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
   const items = useQuery(itemsQuery(partition?.subject));
-  const { consent, choose } = useConsent();
+  const { consent, notice, choose } = useConsent(session.authenticated, user?.id);
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   useSignInReturn(session.authenticated, refreshSearch);
@@ -144,6 +145,7 @@ export function App(): ReactElement {
 
       <ConsentPanel onChoose={choose}>
         Consent is {consent}. No events leave the app by default.
+        {notice === undefined ? null : <span role="status"> {consentNoticeText[notice]}</span>}
       </ConsentPanel>
     </main>
   );

@@ -7,13 +7,6 @@ import {
 import { isRecord } from '@baukit/type-guards';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
-import {
-  consentState,
-  decideConsent,
-  type ConsentDecision,
-  type ConsentRecord,
-  type ConsentState,
-} from './consent';
 import { apiBaseUrl } from './api-base-url';
 import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
@@ -49,24 +42,11 @@ const api = createAuthenticatedApiRuntime({
   environment: __DEV__ ? 'development' : 'production',
   cooldown: apiCooldown,
 });
-const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
+export const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
 
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');
   return parseItems(await response.json());
-}
-
-export function myConsents(fetch: FetchImplementation = apiFetch): Promise<ConsentState> {
-  return consentState(fetch);
-}
-
-export function decideMyConsent(
-  purpose: string,
-  decision: ConsentDecision,
-  policyVersion: string,
-  fetch: FetchImplementation = apiFetch,
-): Promise<readonly ConsentRecord[]> {
-  return decideConsent(fetch, purpose, decision, policyVersion);
 }
 
 export async function currentUser(fetch: FetchImplementation = apiFetch): Promise<CurrentUser> {

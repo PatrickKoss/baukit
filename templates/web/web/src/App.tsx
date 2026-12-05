@@ -5,8 +5,9 @@ import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 import { NavigationShell } from './navigation-shell';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { listItems } from './api';
-import { useConsent, useItemsViewedEvent, useLocationSearch } from './app-hooks';
+import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { useConsent } from './consent';
 
 import { PRODUCT_NAME } from './product';
 

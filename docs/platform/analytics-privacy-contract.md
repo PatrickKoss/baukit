@@ -24,7 +24,8 @@ Bounded aggregates and enums about these domains are allowed: `meal_logged` with
 - States: `unknown`, `granted`, `denied`. The default is `unknown`.
 - In `unknown` and `denied`, events are dropped, not buffered for later delivery.
 - Jurisdiction baseline is GDPR (products operated from Germany): analytics runs only after explicit opt-in, withdrawing consent is as easy as granting it, and consent changes are not themselves analytics events.
-- Consent state is stored per device and re-evaluated on application start.
+- A signed-out visitor's consent is stored per device and re-evaluated on application start.
+- A signed-in account's consent is stored on the server. Analytics starts after the server confirmed the grant, and a withdrawal stops it at once, also offline.
 - On withdrawal, both the core buffer and any provider-owned persisted or retry queue are purged before they can flush later.
 
 ## 4. Identity

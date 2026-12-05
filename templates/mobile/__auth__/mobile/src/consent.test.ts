@@ -1,82 +1,202 @@
-import { createApiRuntime, MockFetch } from '@baukit/api-runtime';
-import { describe, expect, it } from '@jest/globals';
+import { act, renderHook, type RenderHookResult } from '@testing-library/react-native';
+import { AppState, type AppStateStatus } from 'react-native';
+import { ApiError } from '@baukit/api-runtime';
 
-import { consentState, decideConsent } from './consent';
+import { apiFetch } from './api';
+import { loadAccountConsent, useAccountConsent, type AccountAnalyticsConsent } from './consent';
 
-function runtimeWith(mock: MockFetch) {
-  return createApiRuntime({
-    baseUrl: 'https://api.example.test',
-    environment: 'test',
-    fetch: mock.fetch,
-    requestIdFactory: () => '00000000-0000-4000-8000-000000000001',
+jest.mock('./api', () => ({ apiFetch: jest.fn() }));
+jest.mock('./analytics', () => {
+  const analytics = {
+    consent: 'unknown',
+    identify: jest.fn(),
+    setConsent: (consent: string) => {
+      analytics.consent = consent;
+    },
+  };
+  return { loadAnalytics: () => Promise.resolve(analytics) };
+});
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: () => Promise.resolve(null),
+    setItem: () => Promise.resolve(),
+    removeItem: () => Promise.resolve(),
+  },
+}));
+
+const ALICE = '5b0c1c1e-0000-4000-8000-00000000000a';
+const BOB = '5b0c1c1e-0000-4000-8000-00000000000b';
+
+interface Decision {
+  readonly decision: string;
+  readonly policyVersion: string;
+}
+
+const mockFetch = jest.mocked(apiFetch);
+const mockServer = { offline: false, policyVersion: '1', consents: [] as readonly object[] };
+interface Account {
+  readonly id: string | undefined;
+}
+type Hook = RenderHookResult<AccountAnalyticsConsent, Account>;
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+
+function resetServer(): void {
+  Object.assign(mockServer, { offline: false, policyVersion: '1', consents: [] });
+}
+
+function respond(init?: RequestInit): Promise<Response> {
+  if (mockServer.offline) return Promise.reject(new Error('offline'));
+  if (init?.method === 'PUT') {
+    const { decision, policyVersion } = JSON.parse(init.body as string) as Decision;
+    if (policyVersion !== mockServer.policyVersion) {
+      const error = {
+        code: 'consent_policy_version_stale',
+        message: '',
+        requestId: 'r',
+        details: {},
+      };
+      return Promise.reject(new ApiError({ error }, 409));
+    }
+    serverRecord(decision);
+    return Promise.resolve(Response.json(mockServer.consents));
+  }
+  const { policyVersion, consents } = mockServer;
+  return Promise.resolve(
+    Response.json({ policyVersion, purposes: ['analytics'], exempt: [], consents }),
+  );
+}
+
+function serverRecord(decision: string, source = 'user'): void {
+  const { policyVersion } = mockServer;
+  mockServer.consents = [{ purpose: 'analytics', decision, policyVersion, source }];
+}
+
+function sentDecisions(): readonly Decision[] {
+  return mockFetch.mock.calls.flatMap(([, init]) =>
+    init?.method === 'PUT' ? [JSON.parse(init.body as string) as Decision] : [],
+  );
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await (await loadAccountConsent()).refresh();
   });
 }
 
-const granted = {
-  purpose: 'analytics',
-  decision: 'granted',
-  policyVersion: '1',
-  source: 'user',
-  recordedAt: '2026-12-01T10:00:00Z',
-};
+async function renderConsent(id: string | undefined): Promise<Hook> {
+  const hook = await renderHook(
+    (account: Account) => useAccountConsent(account.id !== undefined, account.id),
+    { initialProps: { id } },
+  );
+  await settle();
+  await settle();
+  return hook;
+}
 
-describe('consentState', () => {
-  it('reads the policy and current decisions', async () => {
-    const state = {
-      policyVersion: '1',
-      purposes: ['analytics', 'necessary'],
-      exempt: ['necessary'],
-      consents: [granted],
-    };
-    const mock = new MockFetch().enqueueJson(state);
+async function choose(result: Hook['result'], choice: 'granted' | 'denied'): Promise<void> {
+  await act(() => result.current.setConsent(choice));
+}
 
-    await expect(consentState(runtimeWith(mock).fetch)).resolves.toEqual(state);
-    mock.assertRequest(0, { method: 'GET', url: 'https://api.example.test/me/consents' });
+async function signInAs(rerender: Hook['rerender'], id: string): Promise<void> {
+  await rerender({ id });
+  await settle();
+}
+
+async function becomeVisible(): Promise<void> {
+  await act(() => {
+    for (const listener of appStateListeners) listener('active');
   });
+  await settle();
+}
 
-  it.each([
-    ['a list', []],
-    ['a missing exempt list', { policyVersion: '1', purposes: [], consents: [] }],
-    [
-      'an unknown decision',
-      {
-        policyVersion: '1',
-        purposes: [],
-        exempt: [],
-        consents: [{ ...granted, decision: 'maybe' }],
-      },
-    ],
-  ])('rejects %s', async (_label, body) => {
-    const mock = new MockFetch().enqueueJson(body);
-
-    await expect(consentState(runtimeWith(mock).fetch)).rejects.toThrow(
-      'The API returned an invalid consent response.',
-    );
+beforeEach(async () => {
+  resetServer();
+  appStateListeners.clear();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    appStateListeners.add(listener);
+    return { remove: () => appStateListeners.delete(listener) };
   });
+  mockFetch.mockReset().mockImplementation((_input, init) => respond(init));
+  const accountConsent = await loadAccountConsent();
+  accountConsent.forget(ALICE);
+  await accountConsent.follow({ status: 'account', id: BOB });
+  await accountConsent.follow({ status: 'visitor' });
+  resetServer();
+  mockFetch.mockClear();
 });
 
-describe('decideConsent', () => {
-  it('sends the decision with the policy version the user saw', async () => {
-    const mock = new MockFetch().enqueueJson([granted]);
+it('keeps the choice of a visitor on this device', async () => {
+  const { result } = await renderConsent(undefined);
+  await choose(result, 'granted');
+  expect(mockFetch).not.toHaveBeenCalled();
+  expect(result.current.consent).toBe('granted');
+});
 
-    await expect(
-      decideConsent(runtimeWith(mock).fetch, 'analytics', 'granted', '1'),
-    ).resolves.toEqual([granted]);
-    mock.assertRequest(0, {
-      method: 'PUT',
-      url: 'https://api.example.test/me/consents/analytics',
-    });
-    await expect(mock.request(0).json()).resolves.toEqual({
-      decision: 'granted',
-      policyVersion: '1',
-    });
-  });
+it('stores a grant of the account and starts analytics after it', async () => {
+  const { result } = await renderConsent(ALICE);
+  await choose(result, 'granted');
+  expect(sentDecisions()).toEqual([{ decision: 'granted', policyVersion: '1' }]);
+  expect(result.current.consent).toBe('granted');
+});
 
-  it('rejects a response that is not a record list', async () => {
-    const mock = new MockFetch().enqueueJson({ consents: [] });
+it('applies a choice from another device when the app is visible again', async () => {
+  serverRecord('granted');
+  const { result } = await renderConsent(ALICE);
+  expect(result.current.consent).toBe('granted');
+  serverRecord('withdrawn');
+  await becomeVisible();
+  expect(result.current.consent).toBe('denied');
+});
 
-    await expect(
-      decideConsent(runtimeWith(mock).fetch, 'analytics', 'withdrawn', '1'),
-    ).rejects.toThrow('The API returned an invalid consent response.');
-  });
+it('asks again instead of sending a grant made before sign-in', async () => {
+  const { result, rerender } = await renderConsent(undefined);
+  await choose(result, 'granted');
+  await signInAs(rerender, ALICE);
+  expect(sentDecisions()).toEqual([]);
+  expect(result.current.consent).toBe('unknown');
+});
+
+it('stores a refusal made before sign-in over a grant on the server', async () => {
+  serverRecord('granted');
+  const { result, rerender } = await renderConsent(undefined);
+  await choose(result, 'denied');
+  await signInAs(rerender, ALICE);
+  expect(sentDecisions()).toEqual([{ decision: 'withdrawn', policyVersion: '1' }]);
+  expect(result.current.consent).toBe('denied');
+});
+
+it('shows a withdrawal by Global Privacy Control and sends nothing', async () => {
+  serverRecord('withdrawn', 'global_privacy_control');
+  const { result } = await renderConsent(ALICE);
+  expect(result.current).toMatchObject({ consent: 'denied', notice: 'global_privacy_control' });
+  expect(sentDecisions()).toEqual([]);
+});
+
+it('asks again after the policy changed and does not retry the old answer', async () => {
+  const { result } = await renderConsent(ALICE);
+  mockServer.policyVersion = '2';
+  await choose(result, 'granted');
+  expect(sentDecisions()).toEqual([{ decision: 'granted', policyVersion: '1' }]);
+  expect(result.current).toMatchObject({ consent: 'unknown', notice: 'policy_changed' });
+});
+
+it('keeps analytics off when a grant fails and withdraws without a connection', async () => {
+  const { result } = await renderConsent(ALICE);
+  mockServer.offline = true;
+  await choose(result, 'granted');
+  expect(result.current).toMatchObject({ consent: 'unknown', notice: 'not_saved' });
+  await choose(result, 'denied');
+  expect(result.current).toMatchObject({ consent: 'denied', notice: 'not_saved' });
+});
+
+it('does not send the choice of one account for the next', async () => {
+  const { result, rerender } = await renderConsent(ALICE);
+  mockServer.offline = true;
+  await choose(result, 'denied');
+  mockServer.offline = false;
+  mockFetch.mockClear();
+  await signInAs(rerender, BOB);
+  expect(sentDecisions()).toEqual([]);
+  expect(result.current.consent).toBe('unknown');
 });

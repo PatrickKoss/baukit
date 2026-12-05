@@ -10,6 +10,7 @@ import type { SessionExpiredReason } from '@baukit/auth-web';
 import { analytics } from './analytics';
 import { setApiSessionSubject } from './api-session';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
+import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
 import { profileErasureMarker } from './erasure-marker';
 
@@ -37,7 +38,8 @@ export function useAuthenticatedLocalData(
         registry,
         erasureMarker: profileErasureMarker,
         open: () => Promise.resolve({ close: () => Promise.resolve() }),
-        erase: () => {
+        erase: ({ subject }) => {
+          accountConsent.forget(subject);
           queryClient.clear();
           return Promise.resolve();
         },

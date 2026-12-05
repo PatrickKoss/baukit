@@ -293,6 +293,32 @@ clearing local authentication. Status checks use that token while the screen
 stays open, without refreshing or restoring a signed-out session. A failed
 status check does not undo deletion; the server worker continues.
 
+## Account consent
+
+`AccountConsent` keeps the consent of `@baukit/analytics-core` equal to the account's record behind
+`/me/consents`, the routes of `baukit-data-subject`.
+
+```ts
+import { AccountConsent, consentSubject } from '@baukit/api-runtime/consent';
+
+const consent = new AccountConsent({ analytics, fetch: runtime.fetch, storage, storageKey });
+
+await consent.follow(consentSubject(signedIn, profileId)); // on every sign-in change
+await consent.refresh(); // when the app returns to the foreground
+await consent.choose('granted');
+const { consent: state, notice } = consent.getSnapshot();
+```
+
+`storage` is synchronous, like `localStorage`. `subscribe` and `getSnapshot` fit React's
+`useSyncExternalStore`. Call `forget(profileId)` after an account is erased.
+
+- Analytics runs for an account only after the API confirmed its grant in this session.
+- A refusal applies at once. The device keeps it for that account until the API has it.
+- A refusal made before sign-in becomes the account's refusal. A grant made before sign-in is not sent, so the app asks again.
+- After a policy change the app asks again and never resends the old answer.
+
+`notice` tells the UI why to say something: `policy_changed`, `global_privacy_control` or `not_saved`.
+
 ## Base origin and path
 
 String inputs resolve against `baseUrl`. A path with one leading `/` stays under

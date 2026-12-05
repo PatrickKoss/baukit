@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
   listItems: vi.fn(() => Promise.resolve([])),
+  apiFetch: vi.fn(() => Promise.reject(new Error('offline'))),
   identify: vi.fn(),
   subscribeSessionExpired: vi.fn(),
   session: vi.fn(),
@@ -16,7 +17,11 @@ const mocks = vi.hoisted(() => ({
   hasSession: vi.fn(() => true),
   signIn: vi.fn(() => Promise.resolve()),
 }));
-vi.mock('./api', () => ({ currentUser: mocks.currentUser, listItems: mocks.listItems }));
+vi.mock('./api', () => ({
+  currentUser: mocks.currentUser,
+  listItems: mocks.listItems,
+  apiFetch: mocks.apiFetch,
+}));
 vi.mock('./auth', () => ({
   authClient: {
     hasSession: mocks.hasSession,
@@ -34,7 +39,13 @@ vi.mock('./delete-profile', () => ({
   deleteProfile: mocks.deleteProfile,
 }));
 vi.mock('./analytics', () => ({
-  analytics: { consent: 'denied', reset: vi.fn(), identify: mocks.identify, capture: vi.fn() },
+  analytics: {
+    consent: 'denied',
+    setConsent: vi.fn(),
+    reset: vi.fn(),
+    identify: mocks.identify,
+    capture: vi.fn(),
+  },
 }));
 vi.mock('./navigation-shell', () => ({ NavigationShell: () => null }));
 vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
@@ -183,4 +194,10 @@ it('keeps the deletion result on screen after erasure signs the user out', async
   await screen.findByText(/have been deleted. You are signed out/u);
   expect(screen.getByRole('button', { name: 'Sign in with local Keycloak' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Sign in to delete your account' })).toBeNull();
+});
+
+it('tells the user when the server has not confirmed the analytics choice', async () => {
+  await renderProfile('profile-consent');
+  fireEvent.click(screen.getByRole('button', { name: 'Allow analytics' }));
+  expect(await screen.findByText('We could not confirm your choice with the server.')).toBeTruthy();
 });

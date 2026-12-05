@@ -28,6 +28,7 @@ jest.mock('./local-data', () => ({
   AuthenticatedLocalDataProvider: (props: Parameters<typeof mockProvider>[0]) =>
     mockProvider(props),
 }));
+jest.mock('./consent', () => ({ useAccountConsent: () => undefined }));
 jest.mock('./app-shell', () => ({
   AppShell: (props: Parameters<typeof mockAppShell>[0]) => mockAppShell(props),
 }));

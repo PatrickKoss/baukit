@@ -1,74 +1,62 @@
-import type { FetchImplementation } from '@baukit/api-runtime';
-import { isRecord, isStringArray } from '@baukit/type-guards';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { ConsentState } from '@baukit/analytics-core';
+import { HydratedAnalyticsStorage } from '@baukit/analytics-posthog-native/storage';
+import {
+  AccountConsent,
+  consentSubject,
+  type AccountConsentSnapshot,
+} from '@baukit/api-runtime/consent';
+import { retryableOnce } from '@baukit/async';
+import { useAsyncData } from '@baukit/async/react';
 
-export type ConsentDecision = 'granted' | 'withdrawn';
+import { loadAnalytics } from './analytics';
+import { apiFetch } from './api';
+import { PRODUCT_NAME } from './product';
 
-export interface ConsentRecord {
-  readonly purpose: string;
-  readonly decision: ConsentDecision;
-  readonly policyVersion: string;
-  readonly source: 'user' | 'global_privacy_control';
-  readonly recordedAt: string;
+const storageKey = `${PRODUCT_NAME}:account-consent:v1`;
+
+export const loadAccountConsent = retryableOnce(async () => {
+  const [analytics, storage] = await Promise.all([
+    loadAnalytics(),
+    HydratedAnalyticsStorage.load({ persistence: AsyncStorage, persistentKeys: [storageKey] }),
+  ]);
+  return new AccountConsent({ analytics, fetch: apiFetch, storage, storageKey });
+});
+
+const LOADING: AccountConsentSnapshot = { consent: 'unknown', notice: undefined };
+const loadingSnapshot = (): AccountConsentSnapshot => LOADING;
+const subscribeToNothing = () => (): void => undefined;
+
+export interface AccountAnalyticsConsent extends AccountConsentSnapshot {
+  readonly setConsent: (consent: ConsentState) => Promise<void>;
 }
 
-export interface ConsentState {
-  readonly policyVersion: string;
-  readonly purposes: readonly string[];
-  readonly exempt: readonly string[];
-  readonly consents: readonly ConsentRecord[];
+async function setConsent(consent: ConsentState): Promise<void> {
+  await (await loadAccountConsent()).choose(consent);
 }
 
-/** The caller's policy and latest decision per purpose, from `GET /me/consents`. */
-export async function consentState(fetch: FetchImplementation): Promise<ConsentState> {
-  const response = await fetch('/me/consents');
-  const value: unknown = await response.json();
-  if (!isConsentState(value)) {
-    throw new TypeError('The API returned an invalid consent response.');
-  }
-  return value;
-}
-
-/**
- * Records a grant or withdrawal for `purpose` under the policy version the user saw and returns
- * the latest decision per purpose. The API answers 409 `consent_policy_version_stale` when the
- * policy changed since.
- */
-export async function decideConsent(
-  fetch: FetchImplementation,
-  purpose: string,
-  decision: ConsentDecision,
-  policyVersion: string,
-): Promise<readonly ConsentRecord[]> {
-  const response = await fetch(`/me/consents/${encodeURIComponent(purpose)}`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ decision, policyVersion }),
-  });
-  const value: unknown = await response.json();
-  if (!Array.isArray(value) || !value.every(isConsentRecord)) {
-    throw new TypeError('The API returned an invalid consent response.');
-  }
-  return value;
-}
-
-function isConsentRecord(value: unknown): value is ConsentRecord {
-  return (
-    isRecord(value) &&
-    typeof value['purpose'] === 'string' &&
-    (value['decision'] === 'granted' || value['decision'] === 'withdrawn') &&
-    typeof value['policyVersion'] === 'string' &&
-    (value['source'] === 'user' || value['source'] === 'global_privacy_control') &&
-    typeof value['recordedAt'] === 'string'
+/** The analytics choice of the signed-in account. */
+export function useAccountConsent(
+  signedIn: boolean,
+  profileId: string | undefined,
+): AccountAnalyticsConsent {
+  const { latest: accountConsent } = useAsyncData(loadAccountConsent);
+  useEffect(() => {
+    void accountConsent?.follow(consentSubject(signedIn, profileId));
+  }, [accountConsent, profileId, signedIn]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void accountConsent?.refresh();
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [accountConsent]);
+  const snapshot = useSyncExternalStore(
+    accountConsent?.subscribe ?? subscribeToNothing,
+    accountConsent?.getSnapshot ?? loadingSnapshot,
   );
-}
-
-function isConsentState(value: unknown): value is ConsentState {
-  return (
-    isRecord(value) &&
-    typeof value['policyVersion'] === 'string' &&
-    isStringArray(value['purposes']) &&
-    isStringArray(value['exempt']) &&
-    Array.isArray(value['consents']) &&
-    value['consents'].every(isConsentRecord)
-  );
+  return useMemo(() => ({ ...snapshot, setConsent }), [snapshot]);
 }

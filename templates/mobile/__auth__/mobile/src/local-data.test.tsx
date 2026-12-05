@@ -72,6 +72,16 @@ jest.mock('./analytics', () => ({
   loadAnalytics: () => Promise.resolve({ reset: mockAnalyticsReset }),
 }));
 
+const mockForgetConsent = jest.fn<unknown, [string]>();
+jest.mock('./consent', () => ({
+  loadAccountConsent: () =>
+    Promise.resolve({
+      forget: (subject: string) => {
+        mockForgetConsent(subject);
+      },
+    }),
+}));
+
 import {
   type AuthenticatedLocalData,
   AuthenticatedLocalDataProvider,
@@ -186,6 +196,7 @@ describe('authenticated local data', () => {
     expect(result.current.state.status).toBe('signed-out');
     const registry = storedRegistry();
     expect(registry).not.toContain('subject-erase');
+    expect(mockForgetConsent).toHaveBeenCalledWith('subject-erase');
   });
 
   it('blocks local data when the session expires', async () => {

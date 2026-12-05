@@ -21,6 +21,7 @@ import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 import type { Item } from './api';
 import { setApiSessionSubject } from './api-session';
 import { loadAnalytics } from './analytics';
+import { loadAccountConsent } from './consent';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { PRODUCT_NAME } from './product';
 import { profileErasureMarker } from './erasure-marker';
@@ -34,8 +35,9 @@ const registry = new SecureStoreScopedPersistenceRegistryStore(
   `${PRODUCT_NAME}.local-data-registry.v1`,
 );
 
-function erasePartition({ storeName }: OpenScopedPersistenceContext): Promise<void> {
-  return SQLite.deleteDatabaseAsync(`${storeName}.db`);
+async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+  await SQLite.deleteDatabaseAsync(`${storeName}.db`);
+  (await loadAccountConsent()).forget(subject);
 }
 
 const localDataLifecycle = createProductPersistenceLifecycle<ExpoSqliteStore<Item>>({

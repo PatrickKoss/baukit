@@ -11,6 +11,7 @@ import {
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
+import type { ConsentNotice } from '@baukit/api-runtime/consent';
 import { ignoreFailure } from '@baukit/async';
 import { InMemoryRecordStore, type RecordStore } from '@baukit/data-contracts';
 import { PurchasesProvider } from '@baukit/purchases-core/react';
@@ -37,6 +38,7 @@ const DEVICE_PREFERENCE_SUBJECT = 'device';
 export interface AnalyticsConsent {
   readonly analytics: AnalyticsClient<ProductEvent> | undefined;
   readonly consent: ConsentState;
+  readonly notice?: ConsentNotice | undefined;
   readonly setConsent: (consent: ConsentState) => Promise<void>;
 }
 
@@ -47,6 +49,8 @@ export interface AppPreferencesContextValue extends AnalyticsConsent {
 }
 
 interface AppShellProps extends PropsWithChildren {
+  /** The account's consent. Without it, the device preference controls analytics. */
+  readonly accountConsent?: Omit<AnalyticsConsent, 'analytics'>;
   readonly preferenceSubjectId?: string | null;
   readonly telemetry: Pick<TelemetryClient, 'captureError'>;
 }
@@ -104,6 +108,7 @@ interface PreferenceRuntimeState {
 function usePreferenceRuntime(
   { recordStore, analytics }: PreferenceServices,
   subjectId: string | null,
+  consentFromPreferences: boolean,
 ): PreferenceRuntimeState {
   const [preferences, setPreferences] = useState(defaultAppPreferences);
   const [ready, setReady] = useState(false);
@@ -122,10 +127,10 @@ function usePreferenceRuntime(
 
   const applyPreferences = useCallback(
     async (values: AppPreferences): Promise<void> => {
-      analytics?.setConsent(values.analyticsConsent);
+      if (consentFromPreferences) analytics?.setConsent(values.analyticsConsent);
       await initializeI18n(values.language);
     },
-    [analytics],
+    [analytics, consentFromPreferences],
   );
 
   useEffect(() => {
@@ -201,6 +206,7 @@ function usePreferenceActions({
 }
 
 export function AppShell({
+  accountConsent,
   children,
   preferenceSubjectId,
   telemetry,
@@ -209,7 +215,7 @@ export function AppShell({
     preferenceSubjectId === undefined ? DEVICE_PREFERENCE_SUBJECT : preferenceSubjectId;
   const purchases = purchaseFlow();
   const services = usePreferenceServices();
-  const state = usePreferenceRuntime(services, subjectId);
+  const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined);
   const { preferences } = state;
   const { analytics } = services;
   const { resetPreferenceIdentity, setConsent, updatePreferences, persistThemeMode } =
@@ -225,12 +231,20 @@ export function AppShell({
     () => ({
       analytics,
       consent: preferences.analyticsConsent,
+      setConsent,
+      ...accountConsent,
+      preferences,
+      resetPreferenceIdentity,
+      updatePreferences,
+    }),
+    [
+      accountConsent,
+      analytics,
       preferences,
       resetPreferenceIdentity,
       setConsent,
       updatePreferences,
-    }),
-    [analytics, preferences, resetPreferenceIdentity, setConsent, updatePreferences],
+    ],
   );
 
   if (!state.ready) {

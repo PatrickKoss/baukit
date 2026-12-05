@@ -7,6 +7,7 @@ import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
+import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useServerProfile } from '../src/server-profile';
 import { useSignInReturn } from '../src/sign-in-return';
@@ -27,10 +28,16 @@ export default function RootLayout(): ReactElement {
 function AuthGate() {
   const auth = useAuth();
   const { profile, error } = useServerProfile(auth.accessToken, auth.subject);
+  const signedIn = auth.accessToken !== undefined;
+  const accountConsent = useAccountConsent(signedIn || !auth.ready, profile?.id);
   return (
-    <AppShell preferenceSubjectId={profile?.id ?? null} telemetry={telemetry}>
+    <AppShell
+      accountConsent={accountConsent}
+      preferenceSubjectId={profile?.id ?? null}
+      telemetry={telemetry}
+    >
       <AppNavigator
-        signedIn={auth.accessToken !== undefined}
+        signedIn={signedIn}
         sessionExpiredReason={auth.sessionExpiredReason}
         profileId={profile?.id}
         profileError={error}

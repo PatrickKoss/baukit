@@ -19,6 +19,11 @@ export const englishCatalog = {
     erasure: englishErasureCopy,
     emptyItems: 'No items yet.',
     itemsTitle: 'Items',
+    consentNotice: {
+      policy_changed: 'The privacy policy changed. Please choose again.',
+      global_privacy_control: 'Your browser asks sites not to track you, so analytics is off.',
+      not_saved: 'We could not confirm your choice with the server.',
+    },
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',

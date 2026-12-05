@@ -59,6 +59,8 @@ The mobile template keeps theme, locale and analytics consent in `src/app-prefer
 
 The web template's `src/analytics.ts` builds an `AnalyticsClient` with a `NoopTransport`, so a new product sends nothing until you add a transport and an allowlist. The mobile template's `src/analytics.ts` persists identity with `HydratedAnalyticsStorage` from `@baukit/analytics-posthog-native/storage`.
 
+In products with sign-in, `@baukit/api-runtime/consent` stores the account's choice on the server.
+
 Consent, identity and what may never leave the device are rules, not code choices. Read the [analytics privacy contract](../platform/analytics-privacy-contract.md) before you add an event. The [privacy guide](privacy.md) covers the server side.
 
 ## Offline web apps
