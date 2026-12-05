@@ -604,11 +604,28 @@ spec:
                 wait "$held" || true
                 echo "$1 held: $(cut -d' ' -f1,2 "$dir/held" | sort | uniq -c | tr -s ' \n' ' '), seconds $(cut -d' ' -f3 "$dir/held" | sort -n | sed -n '1p;$p' | tr '\n' ' '), one more: $same, $2: $sibling, platform listener: $platform, A's host /overlap: $overlap_held"
               }
-              sleep 3
-              measure "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"
+              # Traefik builds new middleware instances, and so new in-flight counters, on every configuration
+              # reload. Other suites change routes in parallel, so a measure counts only if no reload fell into it.
+              kubectl -n traefik port-forward deploy/traefik :9100 >"$dir/metrics-pf.log" 2>&1 &
+              metrics_pf=$!
+              until metrics_port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/metrics-pf.log") &&
+                [ -n "$metrics_port" ]; do sleep 1; done
+              reloads() { curl -sS "http://127.0.0.1:$metrics_port/metrics" | sed -n 's/^traefik_config_reloads_total //p'; }
+              quiet_measure() {
+                for attempt in 1 2 3 4 5; do
+                  sleep 3
+                  before=$(reloads)
+                  measure "$1" "$2"
+                  [ "$(reloads)" = "$before" ] && return 0
+                  echo "attempt $attempt: Traefik reloaded its configuration during the measure, measuring again"
+                done
+                echo "Traefik reloaded during every measure on $1" >&2
+                exit 1
+              }
+              quiet_measure "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"
               old="$same $sibling"
-              sleep 3
-              measure "budget-$NAMESPACE.localhost" "budget-$other.localhost"
+              quiet_measure "budget-$NAMESPACE.localhost" "budget-$other.localhost"
+              kill "$metrics_pf" 2>/dev/null || true
               [ "$old" = '429 200' ] || { echo "IngressRoutes answered $old, want 429 200" >&2; exit 1; }
               [ "$same $sibling $platform" = '429 200 200' ] ||
                 { echo "product Gateways answered $same $sibling, platform listener $platform, want 429 200 200" >&2; exit 1; }
