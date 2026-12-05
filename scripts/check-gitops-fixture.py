@@ -75,8 +75,7 @@ def check_route(route: dict, environment: str, expected_host: str, listener: dic
         )
     if spec.get("parentRefs") != [listener]:
         errors.append(
-            f"{environment}: {name} route attaches to {spec.get('parentRefs')}, "
-            f"want {listener}"
+            f"{environment}: {name} route attaches to {spec.get('parentRefs')}, want {listener}"
         )
     return errors
 

@@ -9,7 +9,9 @@ spec:
     echo-api-primary, and the ServiceMonitor labels its series rollout="primary" and the canary's
     rollout="canary". A new pod template whose metrics stay healthy is promoted to the primary. The
     echo-faulty image answers 500 and counts only 500s, so the error-percent gate fails twice and
-    Flagger rolls it back, leaving the primary on the healthy image.
+    Flagger rolls it back, leaving the primary on the healthy image. The release attaches to its product
+    Gateway (components/product-gateway), Flagger's route keeps it after promotion, and a burst on the
+    canary host past the entrypoint rate limit leaves a route on the platform Gateway at 200.
   namespaceTemplate:
     metadata:
       labels:

@@ -12,7 +12,7 @@ threshold ranges on their Canary resources.
 Compose this base only after Traefik and kube-prometheus-stack are available.
 The target cluster must provide:
 
-- the Gateway API CRDs and the Gateway `platform` in `traefik`;
+- the Gateway API CRDs and, per tenant namespace, the product Gateway in `traefik` (`../components/product-gateway`);
 - Prometheus at
   `kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090`,
   selecting ServiceMonitors from the app and `flagger-system` namespaces;
@@ -31,8 +31,8 @@ The target cluster must provide:
   building blocks unless the product explicitly makes workers promotable.
 
 Overlay the HelmRelease only when the Prometheus address or resource sizing
-differs. A tenant Canary may use only `gatewayapi:v1` and the platform Gateway
-(`restrict-tenant-canaries`), as
+differs. A tenant Canary may use only `gatewayapi:v1` and its product Gateway, the one
+named after its namespace (`restrict-tenant-canaries`), as
 [ADR 0034](../../../docs/adr/0034-gateway-api-edge.md) describes.
 
 ## Per-app loadtester pattern

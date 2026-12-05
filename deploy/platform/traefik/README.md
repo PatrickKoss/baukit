@@ -101,9 +101,19 @@ Keep a hostname on every HTTPS listener, because Traefik mishandles one without
 `HTTPRoute` sets `sectionName: https`
 ([traefik#14418](https://github.com/traefik/traefik/issues/14418)).
 
-All HTTPRoutes of a listener share one router, so a client IP has one budget of
-100 requests per second and 100 open requests across every product on that
-listener. An `IngressRoute` or `Ingress` router has a budget of its own.
+All HTTPRoutes of a listener hostname share one root router, and the entrypoint
+middlewares run per root router. A client IP has one budget of 100 requests per
+second and 100 open requests per listener hostname. Products therefore attach to
+their own Gateway, not to `platform`.
+
+### Product Gateways
+
+`../components/product-gateway` stamps one Gateway per tenant namespace, in
+`traefik`, with listeners `api` and `web` on the product's hosts and the same
+certificate Secret as `platform`. Its listeners admit routes only from that
+namespace. All Gateways live in `traefik` next to the Secret, so none needs a
+ReferenceGrant. The traefik-edge step `route-budgets` measures that one
+product's exhausted budget leaves the other product and `platform` at 200.
 
 ### Client IP
 

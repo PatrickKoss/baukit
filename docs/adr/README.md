@@ -82,4 +82,4 @@ noticing. It is a candidate for a new check or for the `Proposed` status.
 | 0031 | [Raw OpenAPI mirrors wait for a second consumer and would be a separate manifest list from declaration consumers](0031-openapi-mirrors.md) | Deferred |
 | 0032 | [Push goes through a provider-neutral port, device tokens move between owners only with an install secret, and scheduled pushes take a delivery claim](0032-push-delivery.md) | Accepted |
 | 0033 | [The backend signs short-lived media grants in Rust and nginx verifies them in njs, both held to one vector file](0033-signed-media-grants.md) | Accepted |
-| 0034 | [Products attach HTTPRoutes to one platform-owned Gateway, and Traefik serves it](0034-gateway-api-edge.md) | Accepted |
+| 0034 | [Products attach HTTPRoutes to their own platform-owned Gateway, and Traefik serves all of them](0034-gateway-api-edge.md) | Accepted |

@@ -1,4 +1,4 @@
-# ADR 0034: Products attach HTTPRoutes to one platform-owned Gateway, and Traefik serves it
+# ADR 0034: Products attach HTTPRoutes to their own platform-owned Gateway, and Traefik serves all of them
 
 ## Status
 
@@ -21,12 +21,22 @@ Traefik stays as the proxy and reads Gateway API resources.
 
 - Flux installs the Gateway API CRDs from a pinned upstream commit
   (`deploy/platform/gateway-api`). k3s must not install its own.
-- The platform owns the Gateway `platform` in namespace `traefik`. Its one
-  listener, `https`, holds a wildcard certificate and admits routes from
-  namespaces labelled `baukit.dev/ingress-backend: "true"`. Tenants may write
-  `HTTPRoute` and `Middleware`, and no other Gateway API kind.
-- A route sets `sectionName: https` and its hostnames, and sends traffic to
-  Services in its own namespace.
+- The platform owns every Gateway, all in namespace `traefik` and all on the
+  same Traefik entrypoints and wildcard certificate Secret. Each tenant
+  namespace gets one product Gateway, named after the namespace and stamped
+  with `deploy/platform/components/product-gateway`. Its listeners `api` and
+  `web` name the product's two hosts and admit routes only from that
+  namespace. Tenants may write `HTTPRoute` and `Middleware`, and no other
+  Gateway API kind.
+- The Gateway `platform` keeps its wildcard listener `https` for platform
+  hosts. Kyverno keeps tenant routes off it.
+- A route names its product Gateway, sets `sectionName` `api` or `web` and its
+  hostnames, and sends traffic to Services in its own namespace.
+- Traefik applies the entrypoint middlewares once per root router, and the
+  Gateway provider builds one root router per listener hostname. A listener
+  per product host therefore gives each product its own rate and in-flight
+  budget per client IP. On one shared wildcard listener all products shared
+  one budget.
 - The `websecure` entrypoint sets the security headers, limits and the one
   retry for every route. A product adds a `Middleware` through an
   `ExtensionRef` filter only for what the entrypoint does not do.

@@ -138,7 +138,9 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(
             {name: route["spec"]["parentRefs"] for name, route in routes.items()},
             {
-                FULLNAME: [{"name": "shop-gateway", "namespace": "traefik", "sectionName": "shop-api"}],
+                FULLNAME: [
+                    {"name": "shop-gateway", "namespace": "traefik", "sectionName": "shop-api"}
+                ],
                 f"{FULLNAME}-web": [
                     {"name": "shop-gateway", "namespace": "traefik", "sectionName": "shop-web"}
                 ],

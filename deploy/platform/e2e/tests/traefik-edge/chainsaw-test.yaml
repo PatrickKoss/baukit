@@ -13,7 +13,11 @@ spec:
     the Traefik LoadBalancer address on the node, and whoami sees each container's own address in
     X-Forwarded-For, not a node address, with the client-sent X-Forwarded-For dropped.
     Gateway `platform` is Programmed, and its listener connects with AES-GCM only: it refuses a CBC
-    cipher and TLS 1.1, which the same client arguments reach on a local OpenSSL server.
+    cipher and TLS 1.1, which the same client arguments reach on a local OpenSSL server. Two product
+    Gateways on the same entrypoint and certificate keep separate budgets: with one client's 100
+    requests open on product A, A answers 429 while product B and the platform listener answer 200.
+    A route from A that names B's Gateway is not accepted, a product listener refuses a CBC cipher,
+    and an SNI no listener names is refused.
   namespaceTemplate:
     metadata:
       labels:

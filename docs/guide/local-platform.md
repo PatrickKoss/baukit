@@ -95,7 +95,7 @@ Two more targets remove state:
 
 ## What runs
 
-The cluster runs whatever your GitOps entrypoint composes from the bases in `deploy/platform/`. A typical local composition, as in `deploy/platform/overlays/local`, has the cluster baseline, cert-manager with a self-signed issuer, Traefik with a Gateway on `*.localhost`, CloudNativePG with one PostgreSQL cluster, the observability stack, and RustFS for Loki logs and PostgreSQL backups. It runs no Keycloak. Products verify tokens against their own compose Keycloak on the host.
+The cluster runs whatever your GitOps entrypoint composes from the bases in `deploy/platform/`. A typical local composition, as in `deploy/platform/overlays/local`, has the cluster baseline, cert-manager with a self-signed issuer, Traefik with a Gateway on `*.localhost` plus one product Gateway per tenant namespace from `components/product-gateway`, CloudNativePG with one PostgreSQL cluster, the observability stack, and RustFS for Loki logs and PostgreSQL backups. It runs no Keycloak. Products verify tokens against their own compose Keycloak on the host.
 
 Traefik, the API server and the snapshot server bind to loopback or the k3d network gateway, never to every interface.
 

@@ -18,7 +18,8 @@ spec:
     Deployment passes require-baukit-labels. Prometheus writes the tenant's namespace
     label after the tenant's relabelings, and every non-tenant namespace with monitors or rules is
     excluded from that enforcement. A tenant ServiceMonitor in a namespace without the platform label
-    is scraped, and a spoofed exporter namespace label is stored as the tenant namespace. Needs the
+    is scraped, and a spoofed exporter namespace label is stored as the tenant namespace. The tenant's
+    product Gateway accepts its route and refuses the same route from another namespace. Needs the
     controllers installed with components/flux-lockdown and the snapshot server at BAUKIT_E2E_GIT_URL
     (default http://host.k3d.internal:9418/baukit.git).
   timeouts:
