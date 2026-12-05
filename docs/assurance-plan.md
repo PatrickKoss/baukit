@@ -682,10 +682,10 @@ then merges forward into `task/assurance`.
 
 - [x] PV-0 ADR 0027 for products
 - [x] PV-1 `Guards:` and `Mutant:` headers in baukit
-- [ ] PV-2 declared-mutant runner and `kani::cover!`
+- [x] PV-2 declared-mutant runner and `kani::cover!`
 - [x] PV-3 skill `baukit-critical-proofs`
 - [x] PV-4 `baukit check` rule `proofs`
-- [ ] PV-5 strict-profile `kani` lane and example harness
+- [x] PV-5 strict-profile `kani` lane and example harness
 - [x] PV-6 Verus guidance in the skill
 - [ ] OB-L13 every emitted metric is used by a dashboard or an alert (rule and Baukit's own metrics done; products follow in the bump wave)
 - [ ] release 0.39.0
@@ -1092,6 +1092,15 @@ A finished plan leaves the repository (user, 2026-12-04).
   rejected_session_sql_agrees_with_the_mirror`). Each proof holds on the code and catches its mutant.
   P-10 first gave no verdict because the worktree had no `tla2tools` in `.tools`; after
   `scripts/install-deploy-tools.sh --only tla2tools` it holds and catches `GREATEST($5, attempts)`.
+- 2026-12-05: Gate 1 for 0.39.0 on 7d2d30af3 failed on drift since 0.38.0: 16 new findings on aws-cli
+  2.40.4, minimatch 11.0.9 and glob 7.2.3 advisories in the generated fixtures, and suite-features
+  refusing `cargo clean` because proof-mutants had created rust/target without CACHEDIR.TAG. drift039
+  bumped aws-cli to 2.43.3, moved minimatch to 11.0.10 everywhere, made proof-mutants create the
+  target dir as cargo does (with a test that fails without it), and ignored GHSA-c6wh-w8c3-cv3g until
+  2027-03-05: jest 29 needs glob 7, and glob 14 breaks its coverage; the fix is Expo SDK 58 with jest
+  30. The browser connect timeouts and the postgres-failover RTO miss came at load 196. Gate 3 on
+  f049e450e passed in 1988 s with no cache, all fixture flavors and every cluster suite. PV-2 and PV-5
+  done; their nightly jobs run in hosted CI after the push.
 
 ## Sources
 
