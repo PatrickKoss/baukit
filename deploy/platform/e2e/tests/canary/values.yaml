@@ -23,13 +23,19 @@ serviceMonitor:
   enabled: true
   interval: 5s
   scrapeTimeout: 4s
-ingress:
+# Only exact paths, so a 404 next to an MCP path shows that Flagger's route keeps them exact.
+route:
   enabled: true
   hosts:
     - host: echo-canary.localhost
       paths:
         - path: /
-          pathType: Prefix
+          pathType: Exact
+mcp:
+  enabled: true
+  resourceUrl: https://echo-canary.localhost/mcp
+  issuer: https://identity.localhost
+  allowedHosts: [echo-canary.localhost]
 canary:
   enabled: true
   prometheusAddress: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090

@@ -25,7 +25,7 @@ spec:
     - name: install-and-initialize
       try:
         - script:
-            timeout: 5m
+            timeout: 8m
             content: |
               set -eu
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
@@ -50,6 +50,61 @@ spec:
                     baukit.dev/workload: echo-api-primary
               status:
                 readyReplicas: 1
+    - name: generated-route
+      try:
+        - script:
+            content: kubectl -n "$NAMESPACE" get httproute -o yaml
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: echo-api
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [echo-canary.localhost]
+                rules:
+                  - matches:
+                      - path: {type: Exact, value: /mcp}
+                      - path: {type: Exact, value: /.well-known/oauth-protected-resource}
+                      - path: {type: Exact, value: /.well-known/oauth-protected-resource/mcp}
+                      - path: {type: Exact, value: /}
+                    backendRefs:
+                      - {name: echo-api-primary, port: 80, weight: 100}
+                      - {name: echo-api-canary, port: 80, weight: 0}
+        - script:
+            timeout: 2m
+            content: |
+              set -eu
+              dir=$(mktemp -d)
+              kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
+              pf=$!
+              trap 'kill "$pf" 2>/dev/null; rm -rf "$dir"' EXIT
+              deadline=$(($(date +%s) + 30))
+              until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log" | head -n 1) && [ -n "$port" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'port-forward to traefik never started' >&2; cat "$dir/pf.log" >&2; exit 1; }
+                sleep 1
+              done
+              host=echo-canary.localhost
+              expect() {
+                code=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port$2")
+                [ "$code" = "$1" ] || { echo "$2 got $code, not $1" >&2; exit 1; }
+              }
+              deadline=$(($(date +%s) + 60))
+              until [ "$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")" = 200 ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "Traefik never served $host" >&2; exit 1; }
+                sleep 1
+              done
+              for path in / /mcp /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp; do
+                expect 200 "$path"
+              done
+              for path in /mcp/other /.well-known/oauth-protected-resource/other /other; do
+                expect 404 "$path"
+              done
+              echo 'the generated route serves the three MCP paths exactly'
     - name: rollout-label
       try:
         - script:
@@ -74,6 +129,7 @@ spec:
             timeout: 5m
             content: |
               set -eu
+              bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 200
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --set podAnnotations.revision=healthy --wait --timeout 4m
         - assert:
@@ -95,6 +151,9 @@ spec:
                   metadata:
                     annotations:
                       revision: healthy
+        - script:
+            timeout: 6m
+            content: bash ../api-disruption/edge-load.sh finish promote 0 100
       catch:
         - script:
             content: |

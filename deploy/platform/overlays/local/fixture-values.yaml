@@ -42,7 +42,7 @@ migration:
   command:
     - /app/migrate
 
-ingress:
+route:
   enabled: true
   hosts:
     - host: fixture.localhost

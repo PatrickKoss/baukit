@@ -25,7 +25,7 @@ spec:
     podPriorityClassName: platform-standard
     image:
       tag: "1.45.0@sha256:15b372d35012f9ae450f9030bc82217369c0aee082ed5a5225830010cf972b2b"
-    meshProvider: traefik
+    meshProvider: gatewayapi:v1
     metricsServer: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
     selectorLabels: baukit.dev/workload
     # Flagger copies only these target labels onto the -primary Deployment; require-baukit-labels needs them.

@@ -338,11 +338,6 @@ topologySpreadConstraints:
 {{- end -}}
 {{- end }}
 
-{{/* Traefik reference to the API retry Middleware. */}}
-{{- define "baukit-app.retryMiddlewareName" -}}
-{{- printf "%s-retry" (include "baukit-app.fullname" .) -}}
-{{- end }}
-
 {{/* Render an IntOrString value, quoting percentages. */}}
 {{- define "baukit-app.intOrPercent" -}}
 {{- if kindIs "string" . }}{{ . | quote }}{{ else }}{{ . }}{{ end -}}

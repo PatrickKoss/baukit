@@ -80,22 +80,16 @@ web:
     API_URL: https://api.example.com
     OIDC_ISSUER: https://identity.example.com/realms/example
     POSTHOG_HOST: https://posthog.example.com
-  ingress:
+  route:
     enabled: true
     hosts:
       - host: app.ci-all-options.example
-    tls:
-      - hosts: [app.ci-all-options.example]
-        secretName: ci-all-options-web-tls
-ingress:
+route:
   enabled: true
   hosts:
     - host: api.ci-all-options.example
       paths:
         - path: /
           pathType: Prefix
-  tls:
-    - hosts: [api.ci-all-options.example]
-      secretName: ci-all-options-api-tls
 serviceMonitor:
   enabled: true

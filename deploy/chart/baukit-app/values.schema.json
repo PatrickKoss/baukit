@@ -975,49 +975,38 @@
     "workerOpsService": {
       "$ref": "#/$defs/opsService"
     },
-    "ingress": {
+    "route": {
       "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean"
         },
-        "className": {
-          "type": "string"
-        },
-        "annotations": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "certManager": {
+        "parentRef": {
           "type": "object",
           "properties": {
-            "clusterIssuer": {
-              "type": "string"
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "namespace": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sectionName": {
+              "type": "string",
+              "minLength": 1
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "namespace",
+            "sectionName"
+          ]
         },
         "rateLimitMiddleware": {
-          "type": "string"
-        },
-        "retry": {
-          "type": "object",
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "attempts": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "initialInterval": {
-              "type": "string",
-              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$"
-            }
-          },
-          "additionalProperties": false
+          "type": "string",
+          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
         },
         "hosts": {
           "type": "array",
@@ -1038,8 +1027,7 @@
                     "pathType": {
                       "enum": [
                         "Prefix",
-                        "Exact",
-                        "ImplementationSpecific"
+                        "Exact"
                       ]
                     }
                   },
@@ -1048,20 +1036,17 @@
                     "path",
                     "pathType"
                   ]
-                }
+                },
+                "minItems": 1
               }
             },
             "additionalProperties": false,
             "required": [
-              "host"
+              "host",
+              "paths"
             ]
-          }
-        },
-        "tls": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
+          },
+          "minItems": 1
         }
       },
       "additionalProperties": false
@@ -1410,7 +1395,7 @@
           },
           "additionalProperties": false
         },
-        "ingress": {
+        "route": {
           "type": "object",
           "properties": {
             "enabled": {
@@ -1429,13 +1414,8 @@
                 "required": [
                   "host"
                 ]
-              }
-            },
-            "tls": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
+              },
+              "minItems": 1
             }
           },
           "additionalProperties": false

@@ -12,7 +12,7 @@ results:
   - isValidatingPolicy: true
     policy: restrict-tenant-http-routes
     kind: HTTPRoute
-    resources: [own-route, explicit-defaults, own-ingress-host, own-mirror, request-timeout,
+    resources: [own-route, explicit-defaults, flagger-route, own-ingress-host, own-mirror, request-timeout,
       longest-request-timeout, own-middleware, redirect]
     result: pass
   - isValidatingPolicy: true

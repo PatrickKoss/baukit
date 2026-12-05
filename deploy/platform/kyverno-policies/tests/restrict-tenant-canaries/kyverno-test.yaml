@@ -17,7 +17,18 @@ results:
   - isValidatingPolicy: true
     policy: restrict-tenant-canaries
     kind: Canary
-    resources: [platform-template, other-tenant-template, inline-query]
+    resources:
+      - platform-template
+      - other-tenant-template
+      - inline-query
+      - traefik-provider
+      - old-gateway-provider
+      - no-gateway
+      - other-gateway
+      - own-namespace-gateway
+      - gateway-without-section
+      - service-parent
+      - second-gateway
     result: fail
   - isValidatingPolicy: true
     policy: restrict-tenant-canaries
