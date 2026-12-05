@@ -18,7 +18,7 @@ Render destinations as anchors with real `href` values. Router code may intercep
 
 `AppRoute` in `src/routes.ts` is the type of every link in the navigation. In the mobile app it comes from the files in `app/`. `pnpm run typecheck` generates it first, so a link to a missing screen fails there.
 
-Pass each route that comes from outside the app through `parseAppRoute`. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns one of `LINKABLE_ROUTES` or `null`, and `null` opens nothing.
+Pass each route that comes from outside the app through `parseAppRoute`. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns a listed route or `null`, and `null` opens nothing.
 
 {% if context.auth_enabled %}`src/routes.ts` has `parseAppRoute`, because sign-in uses it.{% else %}This product has no sign-in, so `src/routes.ts` does not have `parseAppRoute` yet. Add it with the first notification or stored path:
 

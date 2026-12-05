@@ -1,0 +1,8 @@
+appId: ${APP_ID}
+---
+- openLink: {{ context.app_name }}://${SCREEN}
+- extendedWaitUntil:
+    visible:
+      id: screen:${SCREEN}
+    timeout: 30000
+- assertNotVisible: Something went wrong

@@ -378,8 +378,10 @@ fn generated_native_qa_targets_are_platform_specific_and_shell_valid() -> anyhow
     assert!(root_makefile.contains("qa-ios:"));
     let smoke = fs::read_to_string(combined.join("mobile/.maestro/smoke.yaml"))?;
     assert!(smoke.contains("appId: ${APP_ID}"));
-    assert!(smoke.contains("Sign in with local Keycloak"));
-    assert!(smoke.contains("development-password"));
+    assert!(smoke.contains("- runFlow: shared/sign-in.yaml"));
+    let sign_in = fs::read_to_string(combined.join("mobile/.maestro/shared/sign-in.yaml"))?;
+    assert!(sign_in.contains("Sign in with local Keycloak"));
+    assert!(sign_in.contains("development-password"));
     assert!(smoke.contains("- scrollUntilVisible:\n    element:\n      text: Allow\n"));
     let compose = fs::read_to_string(combined.join("mobile/scripts/qa/docker-compose.qa.yml"))?;
     assert!(compose.contains("BAUKIT_QA_POSTGRES_PORT"));

@@ -101,6 +101,8 @@ QA state and logs live under `mobile/.qa/`. Android build output lives under `mo
 
 The generated smoke flow signs in with the local test account when OIDC is enabled, reaches the main screen, and persists analytics consent. Extend `.maestro/` with the product's critical workflows. Keep selectors stable and store only test credentials there.
 
+`.maestro/screens.yaml` signs in and opens every static screen through its deep link. `pnpm run screens` writes it from the route types, and `pnpm run typecheck` fails when it is out of date. Each step waits for the route that `<ScreenMarker />` reports, so a screen that throws or redirects fails the run. A blank screen passes. Screens in `app/(auth)` open before sign-in. `.maestro/shared/` holds the sign-in steps, the deep-link scheme and the text of the error screen. Change them there when the product changes them.
+
 For device smoke testing, open a custom-scheme deep link from a terminated app and verify valid, invalid, and unauthenticated route outcomes. With the software keyboard visible, check that focused controls remain visible, dismissal preserves input, and content and overlays respect top and bottom safe-area insets. Exact routes, OAuth callback URLs, screen wrappers, credentials, and journeys remain product-owned.
 
 The Baukit packages come from {{ context.baukit_typescript_dependency_description }}. Release-generated apps pin an exact npm version; local fixtures use `file:` dependencies. The app runs directly with Expo and does not require the Baukit CLI.
