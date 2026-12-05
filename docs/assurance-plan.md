@@ -1087,6 +1087,11 @@ A finished plan leaves the repository (user, 2026-12-04).
   `erasure-any-not-found` and `erasure-lock-free-guard`. Open from the 0.38.0 list: KY-6 waits for all
   13 products passing `baukit policy check`; no Clerk or WorkOS production image has signed in against
   the lab Keycloak yet.
+- 2026-12-05: The eight Docker-backed proof mutants ran on 933a4094c (`scripts/proof-mutants.py P-04
+  P-08 P-10 P-11 P-13 P-14 sql_lease_predicate_agrees_with_the_mirror
+  rejected_session_sql_agrees_with_the_mirror`). Each proof holds on the code and catches its mutant.
+  P-10 first gave no verdict because the worktree had no `tla2tools` in `.tools`; after
+  `scripts/install-deploy-tools.sh --only tla2tools` it holds and catches `GREATEST($5, attempts)`.
 
 ## Sources
 
