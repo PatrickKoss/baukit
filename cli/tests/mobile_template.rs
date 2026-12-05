@@ -378,13 +378,13 @@ fn doctor_requires_mobile_limits_only_without_auth() -> anyhow::Result<()> {
         options.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
         let root = generate_new(&options)?;
         assert!(!root.join("web/src/limits.ts").exists());
-        let limits = root.join("mobile/src/limits.ts");
+        let limits = root.join("mobile/src/domain/limits.ts");
         assert_eq!(limits.exists(), auth.is_none());
         doctor(&root)?;
         if auth.is_none() {
             fs::remove_file(limits)?;
             let failure = doctor(&root).expect_err("a missing limits file fails");
-            assert!(format!("{failure:#}").contains("mobile/src/limits.ts"));
+            assert!(format!("{failure:#}").contains("mobile/src/domain/limits.ts"));
         }
     }
     Ok(())

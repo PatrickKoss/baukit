@@ -232,7 +232,7 @@ fn waivers_reject_unknown_and_inactive_expected_paths() -> Result<()> {
         "scripts/quality-gate.sh",
         "scripts/check-migrations-immutable.test.sh",
         "scripts/check-markdown-links.py",
-        "mobile/src/limits.test.ts",
+        "mobile/src/domain/limits.test.ts",
         "web/src/auth.test.ts",
         "compose.yaml",
         "web/src/analytics.ts",
