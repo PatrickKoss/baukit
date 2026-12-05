@@ -34,6 +34,7 @@ ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ship
 
 | Rule | Flags |
 |---|---|
+| `baukit/no-cast-env` | `(process.env as Env).EXPO_PUBLIC_X`, in mobile apps only |
 | `baukit/no-catch-only-expect` | a test whose `expect` only runs when the code throws |
 | `baukit/no-deferred-set-state` | a state update that an effect puts in a microtask |
 | `baukit/no-discarded-error` | a `catch` that sets state or does nothing, without the error |

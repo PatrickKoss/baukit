@@ -1,3 +1,4 @@
+import noCastEnv from './rules/no-cast-env.js';
 import noCatchOnlyExpect from './rules/no-catch-only-expect.js';
 import noDeferredSetState from './rules/no-deferred-set-state.js';
 import noDiscardedError from './rules/no-discarded-error.js';
@@ -22,6 +23,7 @@ import typedErrorCode from './rules/typed-error-code.js';
 export const baukitPlugin = {
   meta: { name: '@baukit/eslint-config' },
   rules: {
+    'no-cast-env': noCastEnv,
     'no-catch-only-expect': noCatchOnlyExpect,
     'no-deferred-set-state': noDeferredSetState,
     'no-discarded-error': noDiscardedError,

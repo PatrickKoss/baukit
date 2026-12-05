@@ -10,6 +10,7 @@ import globals from 'globals';
 import { adoptedRules, reactQueryRules } from './adopted-rules.js';
 import { baukitPlugin } from './plugin.js';
 import { base, scripts, sourceFiles, testFiles, testRelaxedRules } from './presets.js';
+import { boxShadowRules, reactAppRules, reactNativeRules } from './react-rules.js';
 import { specFiles, testRules } from './rules-for-tests.js';
 
 const jsxFiles = ['**/*.tsx'];
@@ -134,6 +135,7 @@ export const kinds = {
   webApp: ({ tokenFiles = WEB_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
     ...appRules(options.root),
+    { ...productionFiles, ...reactAppRules },
     domAccessibility,
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
     noRawColor(tokenFiles),
@@ -141,6 +143,14 @@ export const kinds = {
   mobileApp: ({ tokenFiles = MOBILE_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
     ...appRules(options.root),
+    { ...productionFiles, ...reactAppRules },
+    { ...productionFiles, ...reactNativeRules },
+    // Token files name their shadow levels `elevation`, like the style property the rule looks for.
+    {
+      ...productionFiles,
+      ...boxShadowRules,
+      ignores: [...productionFiles.ignores, ...tokenFiles],
+    },
     nativeAccessibility,
     noRawColor(tokenFiles),
   ],

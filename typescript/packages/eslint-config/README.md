@@ -48,6 +48,9 @@ the helper to use instead.
 | `baukit/stable-async-load`      | a load function that is new on every render                  | `useCallback`                          |
 | `baukit/typed-error-code`       | `new Error('some_code')` and comparing `error.message`       | `CodedError`, `hasErrorCode`           |
 
+`mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
+does not inline. Write `process.env.EXPO_PUBLIC_X`.
+
 ### Rules for tests
 
 These apply to `*.test.*` and `*.spec.*` files and to everything under `e2e/`. Callbacks that run in the
@@ -77,6 +80,8 @@ to production TypeScript.
 | `no-await-in-promise-methods`, `no-thenable` of unicorn                                                                                                                                  | every package                                               |
 | `@typescript-eslint/no-unsafe-type-assertion`                                                                                                                                            | apps, because a generic library asserts its type parameters |
 | all 8 rules of `@tanstack/query`                                                                                                                                                         | apps with `@tanstack/react-query` in `dependencies`         |
+| `dom-no-missing-button-type`, `jsx-no-key-after-spread`, `no-forward-ref` of `@eslint-react`, `react-hooks/no-deriving-state-in-effects`                                                 | `webApp` and `mobileApp`                                    |
+| `no-deep-imports`, `platform-colors` of `@react-native`, `expo/prefer-box-shadow` outside `tokenFiles`                                                                                   | `mobileApp`                                                 |
 
 ## `baukit-lint-audit`
 
