@@ -292,6 +292,11 @@ export const qaConfig: QaConfig = {
       status: 200,
       body: { id: '00000000-0000-4000-8000-000000000001', subject: 'qa-owner' },
     },
+    {
+      url: '**/me/consents',
+      status: 200,
+      body: { policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] },
+    },
   ],
   authentication: {
     localStorage: [
