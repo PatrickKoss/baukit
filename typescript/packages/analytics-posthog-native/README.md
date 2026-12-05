@@ -62,21 +62,20 @@ it without the SDK.
 
 ```ts
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AnalyticsClient, analyticsStorageKeys } from '@baukit/analytics-core';
+import { AnalyticsClient, analyticsIdentityKeys } from '@baukit/analytics-core';
 import { HydratedAnalyticsStorage } from '@baukit/analytics-posthog-native/storage';
 
-const keys = analyticsStorageKeys(storageKeyPrefix);
 const storage = await HydratedAnalyticsStorage.load({
   persistence: AsyncStorage,
-  persistentKeys: [keys.anonymousId, keys.userId, keys.aliasedUserId],
+  persistentKeys: analyticsIdentityKeys(storageKeyPrefix),
 });
 const analytics = new AnalyticsClient({ context, allowlist, storage, storageKeyPrefix });
 ```
 
-Include `keys.consent` only when analytics consent has no other durable home. A key that fails to
+Add `analyticsStorageKeys(storageKeyPrefix).consent` only when analytics consent has no other durable home. A key that fails to
 read starts absent, and the other keys still load. A failed write keeps the in-memory value and is
-not reported. The storage holds only what the client writes: the consent state and pseudonymous
-UUIDs.
+not reported. The storage holds only what the client writes: the consent state, pseudonymous
+UUIDs and a flag for a reset PostHog still has to apply.
 
 `posthog-react-native` is an optional peer. Install it only when you use the transport.
 

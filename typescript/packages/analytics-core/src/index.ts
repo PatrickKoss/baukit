@@ -19,6 +19,7 @@ export {
   type ScrubberOptions,
 } from './scrubber.js';
 export {
+  analyticsIdentityKeys,
   analyticsStorageKeys,
   InMemoryAnalyticsStorage,
   type AnalyticsStorageKeys,

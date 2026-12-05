@@ -1,10 +1,14 @@
-import { AnalyticsClient, analyticsStorageKeys } from '@baukit/analytics-core';
+import {
+  AnalyticsClient,
+  analyticsIdentityKeys,
+  analyticsStorageKeys,
+} from '@baukit/analytics-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { HydratedAnalyticsStorage, type AsyncKeyValueStorage } from './storage.js';
 
 const keys = analyticsStorageKeys('app');
-const persistentKeys = [keys.anonymousId, keys.userId, keys.aliasedUserId];
+const persistentKeys = analyticsIdentityKeys('app');
 const ANONYMOUS_ID = '00000000-0000-4000-8000-000000000001';
 
 class MemoryPersistence implements AsyncKeyValueStorage {

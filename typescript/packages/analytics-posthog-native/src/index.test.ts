@@ -220,7 +220,7 @@ describe('PostHogNativeTransport mapping', () => {
       .mockResolvedValue(posthog.client);
     const transport = new PostHogNativeTransport<ProductEvent>(start);
 
-    await transport.send(lifecycleEnvelopes());
+    await expect(transport.send(lifecycleEnvelopes())).rejects.toThrow('identity reset');
     await transport.send(lifecycleEnvelopes());
 
     expect(start).toHaveBeenCalledTimes(2);

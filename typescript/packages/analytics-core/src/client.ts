@@ -2,6 +2,7 @@ import { ignoreFailure } from '@baukit/async';
 import {
   defaultUuidFactory,
   followsEventNameConvention,
+  isNodeStyleTimeout,
   isUuid,
   defaultWarning,
   getTimeoutRuntime,
@@ -10,18 +11,18 @@ import {
   storedConsentState,
   storedUuid,
   validateContext,
-  type NodeStyleTimeout,
 } from './runtime.js';
 import {
-  browserGlobalPrivacyControl,
   captureAllowed,
   DEFAULT_CONSENT_POLICY,
+  globalPrivacyControlSource,
   parseConsentPolicy,
   type ConsentPolicy,
 } from './privacy-signals.js';
 import { scrubProperties, type ScrubberOptions } from './scrubber.js';
 import {
   analyticsStorageKeys,
+  GuardedStorage,
   InMemoryAnalyticsStorage,
   type AnalyticsStorageKeys,
 } from './storage.js';
@@ -33,7 +34,6 @@ import type {
   AnalyticsEnvelope,
   AnalyticsEvent,
   AnalyticsPort,
-  AnalyticsStorage,
   ConsentState,
   EventAllowlist,
   IdentifyEnvelope,
@@ -49,7 +49,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   readonly #context: AnalyticsContext;
   readonly #allowlist: EventAllowlist<E>;
   readonly #transport: Transport<E>;
-  readonly #storage: AnalyticsStorage;
+  readonly #storage: GuardedStorage;
   readonly #storageKeys: AnalyticsStorageKeys;
   readonly #uuidFactory: () => string;
   readonly #scrubberOptions: ScrubberOptions;
@@ -70,6 +70,8 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   #anonymousId: string;
   #userId: string | undefined;
   #aliasedUserId: string | undefined;
+  /** The provider must reset its identity before the next queued envelope. */
+  #resetOwed: boolean;
   #flushTimer: unknown;
   #immediateFlushScheduled = false;
   #activeFlush: Promise<void> | undefined;
@@ -78,7 +80,6 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     this.#context = validateContext(options.context);
     this.#allowlist = options.allowlist;
     this.#transport = options.transport ?? new NoopTransport<E>();
-    this.#storage = options.storage ?? new InMemoryAnalyticsStorage();
     this.#storageKeys = analyticsStorageKeys(
       options.storageKeyPrefix ?? `@baukit/analytics-core:${this.#context.app}`,
     );
@@ -96,16 +97,23 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     this.#development = options.development ?? inferDevelopmentMode();
     this.#now = options.now ?? (() => new Date());
     this.#onWarning = options.onWarning ?? defaultWarning;
+    this.#storage = new GuardedStorage(
+      options.storage ?? new InMemoryAnalyticsStorage(),
+      (message) => {
+        this.#warn(message);
+      },
+    );
     this.#onTransportFailure = options.onTransportFailure;
     this.#consentPolicy = parseConsentPolicy(options.consentPolicy ?? DEFAULT_CONSENT_POLICY);
     this.#globalPrivacyControl = globalPrivacyControlSource(options.globalPrivacyControl);
 
-    this.#consent = storedConsentState(this.#readStorage(this.#storageKeys.consent));
+    this.#consent = storedConsentState(this.#storage.read(this.#storageKeys.consent));
     this.#anonymousId =
-      storedUuid(this.#readStorage(this.#storageKeys.anonymousId)) ?? this.#generateAnonymousId();
-    this.#writeStorage(this.#storageKeys.anonymousId, this.#anonymousId);
-    this.#userId = storedUuid(this.#readStorage(this.#storageKeys.userId));
-    this.#aliasedUserId = storedUuid(this.#readStorage(this.#storageKeys.aliasedUserId));
+      storedUuid(this.#storage.read(this.#storageKeys.anonymousId)) ?? this.#generateAnonymousId();
+    this.#storage.write(this.#storageKeys.anonymousId, this.#anonymousId);
+    this.#userId = storedUuid(this.#storage.read(this.#storageKeys.userId));
+    this.#aliasedUserId = storedUuid(this.#storage.read(this.#storageKeys.aliasedUserId));
+    this.#resetOwed = this.#storage.read(this.#storageKeys.owedReset) !== undefined;
   }
 
   public get consent(): ConsentState {
@@ -177,7 +185,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     }
 
     this.#userId = userId;
-    this.#writeStorage(this.#storageKeys.userId, userId);
+    this.#storage.write(this.#storageKeys.userId, userId);
     const scrubbedTraits =
       traits === undefined ? undefined : scrubProperties(traits, this.#scrubberOptions);
     const envelope: IdentifyEnvelope = {
@@ -208,7 +216,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     }
 
     this.#aliasedUserId = userId;
-    this.#writeStorage(this.#storageKeys.aliasedUserId, userId);
+    this.#storage.write(this.#storageKeys.aliasedUserId, userId);
     const envelope: AliasEnvelope = {
       type: 'alias',
       captured_at: this.#timestamp(),
@@ -223,6 +231,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     const previousUserId = this.#userId;
     const nextAnonymousId = this.#generateAnonymousId(previousAnonymousId);
 
+    this.#storage.write(this.#storageKeys.owedReset, 'true');
     if (this.#hasConsent()) {
       const envelope: ResetEnvelope = {
         type: 'reset',
@@ -231,21 +240,25 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
         ...(previousUserId === undefined ? {} : { previous_user_id: previousUserId }),
       };
       this.#enqueue(envelope);
+    } else {
+      this.#queue.length = 0;
+      this.#resetOwed = true;
     }
 
     this.#anonymousId = nextAnonymousId;
     this.#userId = undefined;
     this.#aliasedUserId = undefined;
-    this.#writeStorage(this.#storageKeys.anonymousId, nextAnonymousId);
-    this.#removeStorage(this.#storageKeys.userId);
-    this.#removeStorage(this.#storageKeys.aliasedUserId);
+    this.#storage.write(this.#storageKeys.anonymousId, nextAnonymousId);
+    this.#storage.remove(this.#storageKeys.userId);
+    this.#storage.remove(this.#storageKeys.aliasedUserId);
   }
 
   public setConsent(value: ConsentState): void {
     const transitionedToDenied = this.#consent !== 'denied' && value === 'denied';
     this.#consent = value;
-    this.#writeStorage(this.#storageKeys.consent, value);
+    this.#storage.write(this.#storageKeys.consent, value);
     if (value !== 'granted') {
+      this.#resetOwed ||= this.#queue.some(isReset);
       this.#queue.length = 0;
       this.#clearFlushTimer();
     }
@@ -289,7 +302,8 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
       return;
     }
     if (this.#queue.length === this.#maxQueueSize) {
-      this.#queue.shift();
+      const dropped = this.#queue.shift();
+      this.#resetOwed ||= dropped?.type === 'reset';
     }
     this.#queue.push(envelope);
 
@@ -321,7 +335,7 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
       this.#flushTimer = undefined;
       void this.flush();
     }, this.#flushIntervalMs);
-    if (this.#isNodeStyleTimeout(this.#flushTimer)) {
+    if (isNodeStyleTimeout(this.#flushTimer)) {
       this.#flushTimer.unref();
     }
   }
@@ -347,27 +361,47 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     }
   }
 
-  #isNodeStyleTimeout(value: unknown): value is NodeStyleTimeout {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      'unref' in value &&
-      typeof (value as Partial<NodeStyleTimeout>).unref === 'function'
-    );
-  }
-
   async #drainQueue(): Promise<void> {
     try {
       while (this.#queue.length > 0 && this.#hasConsent()) {
-        const batch = this.#queue.splice(0, this.#flushBatchSize);
+        const batch = this.#nextBatch();
         const { lastError, attempts } = await this.#sendWithRetries(batch);
         if (lastError !== undefined) {
           this.#reportTransportFailure({ error: lastError, envelopes: batch, attempts });
+        }
+        const delivered = lastError === undefined && attempts > 0;
+        if (batch.some(isReset) && !this.#settleReset(delivered)) {
+          return;
         }
       }
     } catch (error: unknown) {
       this.#reportTransportFailure({ error, envelopes: [], attempts: 0 });
     }
+  }
+
+  /** A reset travels alone, so a retry repeats no event. */
+  #nextBatch(): AnalyticsEnvelope<E>[] {
+    if (this.#resetOwed) {
+      this.#resetOwed = false;
+      return [
+        {
+          type: 'reset',
+          captured_at: this.#timestamp(),
+          previous_anonymous_id: this.#anonymousId,
+        },
+      ];
+    }
+    const resetIndex = this.#queue.slice(0, this.#flushBatchSize).findIndex(isReset);
+    const size = resetIndex === -1 ? this.#flushBatchSize : Math.max(resetIndex, 1);
+    return this.#queue.splice(0, size);
+  }
+
+  #settleReset(delivered: boolean): boolean {
+    this.#resetOwed ||= !delivered;
+    if (!this.#resetOwed && !this.#queue.some(isReset)) {
+      this.#storage.remove(this.#storageKeys.owedReset);
+    }
+    return delivered;
   }
 
   async #sendWithRetries(
@@ -449,31 +483,6 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
     );
   }
 
-  #readStorage(key: string): string | undefined {
-    try {
-      return this.#storage.getItem(key);
-    } catch {
-      this.#warn(`Analytics storage read failed for "${key}"; using a privacy-safe default.`);
-      return undefined;
-    }
-  }
-
-  #writeStorage(key: string, value: string): void {
-    try {
-      this.#storage.setItem(key, value);
-    } catch {
-      this.#warn(`Analytics storage write failed for "${key}".`);
-    }
-  }
-
-  #removeStorage(key: string): void {
-    try {
-      this.#storage.removeItem(key);
-    } catch {
-      this.#warn(`Analytics storage removal failed for "${key}".`);
-    }
-  }
-
   #warn(message: string): void {
     try {
       this.#onWarning(message);
@@ -483,12 +492,6 @@ export class AnalyticsClient<E extends AnalyticsEvent> implements AnalyticsPort<
   }
 }
 
-function globalPrivacyControlSource(option: boolean | (() => boolean) | undefined): () => boolean {
-  if (option === undefined) {
-    return browserGlobalPrivacyControl;
-  }
-  if (typeof option === 'function') {
-    return option;
-  }
-  return () => option;
+function isReset(envelope: AnalyticsEnvelope): boolean {
+  return envelope.type === 'reset';
 }

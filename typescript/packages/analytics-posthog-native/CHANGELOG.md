@@ -4,6 +4,7 @@
 
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
 - A PostHog client that failed to start is started again on the next send. Before, every later send failed too.
+- `send` rejects a batch with a reset that PostHog did not apply, so `AnalyticsClient` sends the reset again. Before, the reset was lost.
 
 ## 0.38.0
 

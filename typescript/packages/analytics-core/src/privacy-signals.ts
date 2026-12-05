@@ -89,3 +89,15 @@ export function captureAllowed(
   }
   return consentGranted || policy.exemptPurposes.includes(policy.purpose);
 }
+
+export function globalPrivacyControlSource(
+  option: boolean | (() => boolean) | undefined,
+): () => boolean {
+  if (option === undefined) {
+    return browserGlobalPrivacyControl;
+  }
+  if (typeof option === 'function') {
+    return option;
+  }
+  return () => option;
+}

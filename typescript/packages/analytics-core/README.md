@@ -145,9 +145,15 @@ between known users is rejected; call `reset()` first. The alias guard is persis
 most one alias command for an anonymous identity, including across client reconstruction. Traits
 are scrubbed with the same blocked-key and sensitive-value rules as event properties.
 
-`AnalyticsClient` stores the consent state, anonymous UUID, known user UUID, and alias guard under
-`storageKeyPrefix`. `analyticsStorageKeys(prefix)` returns those four keys, so a persistent storage
-adapter can list the ones it keeps.
+`AnalyticsClient` stores the consent state, anonymous UUID, known user UUID, alias guard, and a flag for an
+owed reset under `storageKeyPrefix`. `analyticsStorageKeys(prefix)` returns those keys by name.
+`analyticsIdentityKeys(prefix)` lists all of them except consent, for a persistent storage adapter.
+
+A provider such as PostHog keeps its own identity. `reset()` without consent sends nothing, so the
+client stores the flag and sends a `reset` before the first other envelope after the next grant. It
+keeps the flag until the transport accepted a reset, also when the queue dropped the envelope or the
+app restarted. A reset is always alone in its batch. `send` must reject when the provider did not
+apply it, and the client then holds later envelopes back and tries again.
 
 ## Scrubbing
 

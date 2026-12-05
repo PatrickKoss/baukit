@@ -1,5 +1,5 @@
 import { PostHog } from 'posthog-js';
-import { AnalyticsClient } from '@baukit/analytics-core';
+import { AnalyticsClient, InMemoryAnalyticsStorage } from '@baukit/analytics-core';
 import type { AnalyticsContext, AnalyticsEnvelope, EventAllowlist } from '@baukit/analytics-core';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -170,7 +170,7 @@ describe('PostHogWebTransport mapping', () => {
       .mockResolvedValue(posthog.client);
     const transport = new PostHogWebTransport<ProductEvent>(start);
 
-    await transport.send(lifecycleEnvelopes());
+    await expect(transport.send(lifecycleEnvelopes())).rejects.toThrow('identity reset');
     await transport.send(lifecycleEnvelopes());
 
     expect(start).toHaveBeenCalledTimes(2);
@@ -311,5 +311,88 @@ describe('web adapter composed with analytics core', () => {
       },
       expect.any(Object),
     );
+  });
+});
+
+describe('identity after sign-out', () => {
+  /** Bootstraps like posthog-js 1.435: an anonymous ID replaces the stored identity. */
+  function browser() {
+    const stored = { distinctId: '' };
+    const events: string[] = [];
+    let resets = 0;
+    const load = () =>
+      createPostHogWebTransport<ProductEvent>({
+        apiKey: 'phc_key',
+        apiHost: 'https://posthog.example.test',
+        initializer: (_key, { bootstrap }) => {
+          stored.distinctId = bootstrap?.distinctID ?? stored.distinctId;
+          return {
+            ...createMockClient().client,
+            capture: () => events.push(stored.distinctId),
+            identify: (id) => (stored.distinctId = id),
+            reset: () => (stored.distinctId = `fresh-${String(++resets)}`),
+          };
+        },
+      });
+    return { events, load };
+  }
+
+  it.each(['same page', 'reloaded page'])('records a visitor as nobody else, %s', async (page) => {
+    const { events, load } = browser();
+    const storage = new InMemoryAnalyticsStorage();
+    const options = {
+      context,
+      allowlist: { onboarding_started: ['source'] },
+      storage,
+      development: false,
+    } as const;
+    const alice = new AnalyticsClient<ProductEvent>({ ...options, transport: load() });
+    const started: ProductEvent = { name: 'onboarding_started', properties: { source: 'organic' } };
+    alice.setConsent('granted');
+    alice.identify(USER_ID);
+    alice.capture(started);
+    await alice.flush();
+    alice.setConsent('unknown');
+    alice.reset();
+
+    const visitor =
+      page === 'same page'
+        ? alice
+        : new AnalyticsClient<ProductEvent>({ ...options, transport: load() });
+    visitor.setConsent('granted');
+    visitor.capture(started);
+    await visitor.flush();
+
+    expect(events).toEqual([USER_ID, 'fresh-1']);
+  });
+
+  it('gives the installed PostHog SDK a fresh distinct ID', async () => {
+    const posthog = new PostHog();
+    posthog.init('phc_identity', {
+      api_host: 'https://posthog.example.test',
+      persistence: 'memory',
+      opt_out_capturing_by_default: true,
+      autocapture: false,
+      capture_pageview: false,
+      disable_session_recording: true,
+      advanced_disable_flags: true,
+    });
+    const transport = new PostHogWebTransport<ProductEvent>(posthog);
+    await transport.send(lifecycleEnvelopes().slice(1, 2));
+    expect(posthog.get_distinct_id()).toBe(USER_ID);
+
+    await transport.send([
+      { type: 'reset', captured_at: CAPTURED_AT, previous_anonymous_id: ANONYMOUS_ID },
+    ]);
+    expect([USER_ID, ANONYMOUS_ID, '']).not.toContain(posthog.get_distinct_id());
+  });
+
+  it('rejects a reset that a withdrawal interrupted', async () => {
+    const posthog = createMockClient();
+    const transport = new PostHogWebTransport<ProductEvent>(() => Promise.resolve(posthog.client));
+    const sending = transport.send(lifecycleEnvelopes().slice(3));
+    void transport.clearPending();
+    await expect(sending).rejects.toThrow('identity reset');
+    expect(posthog.reset).not.toHaveBeenCalled();
   });
 });
