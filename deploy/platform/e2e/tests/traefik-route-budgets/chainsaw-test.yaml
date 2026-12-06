@@ -97,7 +97,7 @@ spec:
               dir=$(mktemp -d)
               pf=
               metrics_pf=
-              trap 'kill $pf $metrics_pf 2>/dev/null; kubectl -n traefik delete gateway "$NAMESPACE" "$other" --wait=false >/dev/null 2>&1; kubectl delete namespace "$other" --wait=false >/dev/null 2>&1; rm -rf "$dir"' EXIT
+              trap 'kill $pf $metrics_pf 2>/dev/null || true; kubectl -n traefik delete gateway "$NAMESPACE" "$other" --wait=false >/dev/null 2>&1; kubectl delete namespace "$other" --wait=false >/dev/null 2>&1; rm -rf "$dir"' EXIT
               kubectl get namespace "$NAMESPACE" -o json |
                 jq --arg name "$other" '{apiVersion, kind, metadata: {name: $name, labels: (.metadata.labels | del(.["kubernetes.io/metadata.name"]))}}' |
                 kubectl apply -f -
@@ -344,7 +344,6 @@ spec:
               guarded_measure "budget-old-$NAMESPACE.localhost" "budget-old-$other.localhost"
               old="$same $sibling"
               guarded_measure "budget-$NAMESPACE.localhost" "budget-$other.localhost"
-              kill "$metrics_pf" 2>/dev/null || true
               [ "$old" = '429 200' ] || { echo "IngressRoutes answered $old, want 429 200" >&2; exit 1; }
               [ "$same $sibling $platform" = '429 200 200' ] ||
                 { echo "product Gateways answered $same $sibling, platform listener $platform, want 429 200 200" >&2; exit 1; }
