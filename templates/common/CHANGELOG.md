@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-{% if context.backend %}- Breaking: `deploy/gitops` routes through the platform Gateway `traefik/platform` with one `HTTPRoute` per Service. Copy `deploy/gitops/base/edge.yaml` and the route patches in `deploy/gitops/{testing,production}/kustomization.yaml` from a fresh render, and delete the `IngressRoute` and its Middlewares in the same commit. Traefik sets the security headers and the retry for every route. Delete the `ingress` block from `deploy/values.yaml` and `deploy/gitops/base/helmrelease.yaml`, because the chart refuses it.
+## [0.40.0] - 2026-12-06
+
+{% if context.backend %}- Breaking: `deploy/gitops` routes through the product Gateways `traefik/{{ context.app_name }}-testing` and `traefik/{{ context.app_name }}-production`, which the platform creates, with one `HTTPRoute` per Service on listener `api` or `web`. Copy `deploy/gitops/base/edge.yaml` and the route patches in `deploy/gitops/{testing,production}/kustomization.yaml` from a fresh render, and delete the `IngressRoute` and its Middlewares in the same commit. Traefik sets the security headers and the retry for every route. Delete the `ingress` block from `deploy/values.yaml` and `deploy/gitops/base/helmrelease.yaml`, because the chart refuses it.
 {% endif %}
 ## [0.39.0] - 2026-12-05
 

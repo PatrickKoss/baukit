@@ -2,8 +2,10 @@
 
 ## [Unreleased]
 
-- Breaking for products: the generated `HTTPRoute`s attach to listener `api` or `web` of the product Gateway `traefik/<product>-testing` or `traefik/<product>-production` instead of `traefik/platform`. Each overlay patches the Gateway name. The platform must create both Gateways with `components/product-gateway`; replace an existing `edge.yaml` and overlay by hand.
-- Breaking for products: `baukit new` and `baukit generate gitops` write one Gateway API `HTTPRoute` per Service to `deploy/gitops/base/edge.yaml`, with no `IngressRoute` and no Middleware. The cluster needs the platform Gateway `traefik/platform`. `generate gitops` never overwrites an existing `edge.yaml`, so replace it by hand.
+## [0.40.0] - 2026-12-06
+
+- Breaking for products: the generated `HTTPRoute`s attach to listener `api` or `web` of the product Gateway `traefik/<product>-testing` or `traefik/<product>-production`. Each overlay patches the Gateway name. The platform must create both Gateways with `components/product-gateway`; replace an existing `edge.yaml` and overlay by hand.
+- Breaking for products: `baukit new` and `baukit generate gitops` write one Gateway API `HTTPRoute` per Service to `deploy/gitops/base/edge.yaml`, with no `IngressRoute` and no Middleware. `generate gitops` never overwrites an existing `edge.yaml`, so replace it by hand.
 - `baukit policy check` evaluates a product that ships an HTTPRoute, and its policies may list Gateway API kinds the render lacks.
 
 ## [0.39.0] - 2026-12-05
