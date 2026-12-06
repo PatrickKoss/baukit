@@ -384,7 +384,7 @@ fn http_route(backend: &serde_json::Value) -> serde_json::Value {
         "kind": "HTTPRoute",
         "metadata": {"name": "web", "namespace": "shop"},
         "spec": {
-            "parentRefs": [{"name": "platform", "namespace": "traefik", "sectionName": "https"}],
+            "parentRefs": [{"name": "shop", "namespace": "traefik", "sectionName": "web"}],
             "hostnames": ["shop.example.test"],
             "rules": [{"backendRefs": [backend]}],
         },
