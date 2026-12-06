@@ -125,6 +125,25 @@ fn party() -> impl Strategy<Value = Value> {
     ]
 }
 
+type Case = (Profile, Value, Value, Value, bool);
+
+fn clerk_without_azp() -> impl Strategy<Value = Case> {
+    (any::<bool>(), audience(), party()).prop_map(|(allow_missing, aud, client_id)| {
+        (
+            Profile::Clerk { allow_missing },
+            aud,
+            Value::Null,
+            client_id,
+            false,
+        )
+    })
+}
+
+fn case() -> impl Strategy<Value = Case> {
+    let any_case = (profile(), audience(), party(), party(), any::<bool>());
+    prop_oneof![3 => any_case, 1 => clerk_without_azp()]
+}
+
 proptest! {
     /// P-05: `validate_token_profile` equals the reference table for every
     /// combination of audience shape, `azp`, `client_id` and profile.
@@ -132,11 +151,7 @@ proptest! {
     /// Mutant: crates/baukit-auth/src/verifier/claims.rs: `*allow_missing_azp` -> `true`
     #[test]
     fn profile_validation_matches_reference_table(
-        profile in profile(),
-        aud in audience(),
-        azp in party(),
-        client_id in party(),
-        nonce in any::<bool>(),
+        (profile, aud, azp, client_id, nonce) in case(),
     ) {
         let mut claims = json!({"sub": "user", "iss": ISSUER, "exp": 1, "scope": "read"});
         for (name, value) in [("aud", &aud), ("azp", &azp), ("client_id", &client_id)] {

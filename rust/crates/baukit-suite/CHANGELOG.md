@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
 ## [0.38.0] - 2026-12-04
 
 - `OrganizationRole` implements `utoipa::ToSchema`.

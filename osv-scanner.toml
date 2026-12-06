@@ -1,6 +1,11 @@
 # Every entry expires within 90 days. Renew only after rechecking the advisory.
 
 [[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-03-05
+reason = "No compatible fix: jest 29 (required by @react-native/jest-preset 0.86.3 via babel-jest 29 in @baukit/navigation) loads glob 7.2.3 through @jest/reporters, jest-config, jest-runtime and test-exclude 6; glob is fixed only in 14.0.6, which has no callable or default export, so test-exclude's promisify(require('glob')) throws and coverage breaks."
+
+[[IgnoredVulns]]
 id = "GHSA-mrhx-c7xc-m3w5"
 ignoreUntil = 2027-02-05
 reason = "No fix available for zod 3.x, which @expo/cli requires (^3.25.76); the fix exists only in zod 4.6.6, a major that @expo/cli does not accept."

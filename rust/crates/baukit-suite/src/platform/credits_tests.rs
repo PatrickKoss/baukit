@@ -89,6 +89,30 @@ fn tamper() -> impl Strategy<Value = Tamper> {
     ]
 }
 
+fn overcharged_settlement() -> impl Strategy<Value = Vec<(Op, Tamper)>> {
+    (0..4_u8, 2..20_u64)
+        .prop_flat_map(|(key, amount)| (Just(key), Just(amount), 0..amount))
+        .prop_flat_map(|(key, amount, actual)| {
+            (actual + 1..=amount).prop_map(move |charge| {
+                vec![
+                    (Op::Reserve { key, amount }, Tamper::None),
+                    (Op::Settle { key, actual }, Tamper::Charge(charge)),
+                ]
+            })
+        })
+}
+
+fn steps() -> impl Strategy<Value = Vec<(Op, Tamper)>> {
+    let random = || prop::collection::vec((op(), tamper()), 1..60);
+    prop_oneof![
+        2 => random(),
+        1 => (overcharged_settlement(), random()).prop_map(|(mut first, rest)| {
+            first.extend(rest);
+            first
+        }),
+    ]
+}
+
 proptest! {
     /// P-16: each accepted reservation is finished at most once, accepted charges
     /// never exceed accepted reservations, and a replay after settle is refused.
@@ -96,7 +120,7 @@ proptest! {
     /// Mutant: crates/baukit-suite/src/platform/credits.rs: `charged <= reservation.amount && charged <= actual_amount` -> `charged <= reservation.amount`
     #[test]
     fn accepted_answers_follow_the_reservation_state_machine(
-        steps in prop::collection::vec((op(), tamper()), 1..60)
+        steps in steps()
     ) {
         let mut ledger = Ledger::default();
         let mut reserved: BTreeMap<u8, u64> = BTreeMap::new();

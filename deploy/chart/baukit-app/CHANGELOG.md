@@ -7,6 +7,8 @@
 - Breaking: `route.rateLimitMiddleware` takes the plain name of a Middleware in the release namespace, not `...@kubernetescrd`.
 - Breaking: `canary.enabled` uses Flagger's `gatewayapi:v1` provider, so Flagger writes the API `HTTPRoute`. It needs `route.enabled` and refuses `route.rateLimitMiddleware`, because Flagger cannot attach a Middleware. A canary release keeps only the platform's rate limit. Enabling it on a running release interrupts the API until the primary is ready.
 
+## [0.39.0] - 2026-12-05
+
 ## [0.38.0] - 2026-12-04
 
 - The README says that `ingress.rateLimitMiddleware` takes the plain Middleware name with `canary.enabled`, not `...@kubernetescrd`.

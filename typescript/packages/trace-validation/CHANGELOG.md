@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
 ## 0.38.0
 
 - New package: the TypeScript emitter for TLA+ trace validation, byte for byte the same lines as `baukit-trace`.

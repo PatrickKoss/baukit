@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+## 0.39.0
+
 - Retry OIDC discovery and the Clerk and WorkOS SDK load after a failed attempt. Sign-in stayed broken until a page reload.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.39.0
 
 ## 0.38.0
 
