@@ -31,11 +31,9 @@ disable: [traefik, gateway-api-crd]
 ```
 
 Restart k3s after changing that file and remove any old packaged Traefik
-resources before Flux reconciles this release. k3s uninstalls its Gateway API
-chart on that restart and deletes the chart's CRDs with every Gateway and
-HTTPRoute in them, so restart every server before the cluster gets the
-`gateway-api` base. A k3s that keeps the component enabled replaces the CRDs of
-that base with its older ones on every restart.
+resources before Flux reconciles this release. On an existing cluster the
+order of the restart and the `gateway-api` base does not matter for the CRDs,
+see `../gateway-api/README.md`.
 
 The chart release ships `default-rate-limit` and `default-connection-limit`
 Middleware objects and attaches them to both public entrypoints, so every route
