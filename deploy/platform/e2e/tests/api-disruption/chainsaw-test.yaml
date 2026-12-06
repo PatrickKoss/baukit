@@ -185,6 +185,10 @@ spec:
             content: |
               kubectl -n traefik get deployment,replicasets,pods,networkpolicies -o wide
               kubectl -n traefik get events --sort-by=.lastTimestamp | tail -30
+              # Traefik's own record of each loader request it saw that failed or took over 1 s.
+              kubectl -n traefik logs -l app.kubernetes.io/name=traefik --since=10m --prefix \
+                | grep '"RequestHost":"echo-disruption.localhost"' \
+                | grep -E '"DownstreamStatus":[45][0-9][0-9]|"Duration":[0-9]{10,}' || true
       cleanup:
         - script:
             timeout: 4m

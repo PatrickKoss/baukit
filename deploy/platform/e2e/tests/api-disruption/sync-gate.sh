@@ -25,6 +25,11 @@ poll_seconds=2
 # Warm-up excluded: the blocked window, then the start, readiness and the old pod's shutdown.
 load_seconds=$((blocked_seconds + 90))
 
+# UTC like the loader's failure lines, so each failure falls into a phase.
+say() {
+  printf '%s %s\n' "$(date -u +%T)" "$*"
+}
+
 traefik_pods() {
   kubectl -n traefik get pods -l "$selector" -o jsonpath='{.items[*].metadata.name}'
 }
@@ -57,7 +62,7 @@ wait_until_blocked() {
     [ "$(date +%s)" -lt "$deadline" ] || { echo "the emptied policy still admits $1" >&2; exit 1; }
     sleep "$poll_seconds"
   done
-  echo "the sync target refuses $1"
+  say "the sync target refuses $1"
 }
 
 new_pod_of() {
@@ -84,7 +89,7 @@ hold_while_blocked() {
     done
     sleep "$poll_seconds"
   done
-  echo "new Traefik pod $new stayed unstarted for ${blocked_seconds}s, $old kept serving"
+  say "new Traefik pod $new stayed unstarted for ${blocked_seconds}s, $old kept serving"
 }
 
 wait_old_gone() {
@@ -118,12 +123,15 @@ run() {
   bash "$script_dir/edge-load.sh" start sync-gate echo-disruption.localhost "$load_seconds"
   kubectl -n traefik rollout restart deployment/traefik
   new=$(new_pod_of "$old")
+  say "new Traefik pod $new created"
   hold_while_blocked "$new" "$old"
   set_ingress "$ingress"
   set_suspend "$ks" "$ks_ns" false
+  say "the sync target admits Traefik again, Flux resumed"
   kubectl -n traefik rollout status deployment/traefik --timeout="$rollout_timeout"
+  say "rollout complete, waiting for $old to exit"
   wait_old_gone "$old"
-  echo "the rollout finished once the sync target admitted Traefik"
+  say "old Traefik pod $old is gone, the rollout finished once the sync target admitted Traefik"
   bash "$script_dir/edge-load.sh" finish sync-gate 0 "$min_ok"
 }
 

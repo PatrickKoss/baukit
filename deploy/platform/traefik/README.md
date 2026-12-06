@@ -54,9 +54,14 @@ gate the pod went Ready up to 6 s before its sync in 1 of 10 rollouts under
 load.
 
 The chart release adds Deployment and Service `traefik-sync-target`, one pod
-that accepts TCP on port 8090 and closes the connection. It runs the Traefik
-image's busybox `nc`, so it needs no image of its own and moves with the
-Traefik pin. NetworkPolicy `allow-sync-target-from-traefik` admits only pods
+that runs the Traefik binary with a single entrypoint on port 8090 and nothing
+on it but `/ping`. It uses the Traefik image, so it needs no image of its own
+and moves with the Traefik pin, and it starts no other program. A busybox
+`nc -lk -e /bin/true` listener did the same job, but Falco's upstream rule
+"Netcat Remote Code Execution in Container" rightly fires on `nc -e`, and
+busybox `nc -k` works only with `-e`. The pod requests and limits 32 MiB with
+`GOMEMLIMIT=20MiB`: 30 parallel clients drove the heap to 32 MiB without the
+limit and to 18 MiB with it. NetworkPolicy `allow-sync-target-from-traefik` admits only pods
 labelled `app.kubernetes.io/name: traefik` on that port, and
 `allow-traefik-to-sync-target` lets Traefik dial it. Traefik's `startupProbe`
 runs `nc -z -w 2 traefik-sync-target 8090` inside the Traefik pod every second.
@@ -75,8 +80,8 @@ fails the upgrade after its 5 m timeout. With `maxUnavailable: 0` the old pods
 keep serving all along. A Traefik container that restarts inside a running pod
 runs the startup probe again and waits for the target too.
 
-The target is not a trust boundary: it accepts a connection and sends nothing,
-and only Traefik pods reach it. e2e `api-disruption` step
+The target is not a trust boundary: it answers `/ping` with `OK` and serves
+nothing else, and only Traefik pods and the node's kubelet probes reach it. e2e `api-disruption` step
 `traefik-start-waits-for-sync` empties the target's policy, rolls Traefik under
 load, checks that the new pod stays unstarted for 45 s while the old pod serves
 every request, then restores the policy and waits for the rollout.
