@@ -143,7 +143,7 @@ the same erasure twice, and the hub treats a repeat as one report. The Baukit
 guide `docs/platform/platform-receiver.md` has the full hub contract. Reported rows are deleted 30 days later. The
 fence then lapses, which matches the receipt replay window.
 The loop runs under `baukit_runtime::supervised_loop` and sets
-`{{ context.app_crate }}_loop_last_success_timestamp_seconds{loop="platform_erasure_reports"}`
+`background_loop_last_success_timestamp_seconds{loop="platform_erasure_reports"}`
 after each successful run. Alert when it falls behind.
 {% endif %}{% if context.auth_enabled %}
 Both methods delete snapshots and revision cursors for every product of the

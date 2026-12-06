@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Apply each declared `Mutant:` and check that its proof fails.
+
+The proofs run in a copy of the repository under target/proof-mutants of the Cargo workspace, so the
+worktree never changes. Every selected proof first runs on unchanged code and must hold. Then each
+of its mutants must make it fail. A mutant that does not compile, a proof that matches no test and a
+run that times out are errors, and so is a Kani harness with a `kani::cover!` that is missing or not
+reached.
+
+A test proof that writes traces runs models/trace-check.sh on them, as the model-traces step does. A
+rejected trace is a failed proof. The equivalence tests check the mutants of a Verus twin.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import tomllib
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+import proof_headers
+import proof_kani
+from process_runner import run_process, start_process
+from proof_headers import Mutant, Proof
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_TIMEOUT_SECONDS = 1800
+# Relative to the Cargo workspace.
+TWINS = Path("verus/src")
+EQUIVALENCE = Path("verus/equivalence")
+TEST_RESULT = re.compile(
+    r"^test (?P<path>\S+)(?: - should panic)? \.\.\. (?P<result>ok|FAILED)$", re.MULTILINE
+)
+REJECTED_TRACE = re.compile(r"^FAIL .*, got (?:rejected|invalid) at line \d+$", re.MULTILINE)
+ERROR_LINES = 15
+
+
+class Verdict(Enum):
+    HOLDS = "holds"
+    FAILS = "fails"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class Outcome:
+    verdict: Verdict
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class Output:
+    status: int | None
+    stdout: str
+    stderr: str
+
+    def error(self, reason: str) -> Outcome:
+        if self.status is None:
+            return Outcome(Verdict.ERROR, "timed out")
+        if "error: could not compile" in self.stderr:
+            reason = "does not compile"
+        lines = (self.stdout + self.stderr).splitlines()[-ERROR_LINES:]
+        return Outcome(Verdict.ERROR, "\n".join([reason, *lines]))
+
+
+CARGO_CACHEDIR_TAG = (
+    "Signature: 8a477f597d28d172789f06886806bc55\n"
+    "# This file is a cache directory tag created by cargo.\n"
+    "# For information about cache directory tags see https://bford.info/cachedir/\n"
+)
+
+
+def git(root: Path, *args: str) -> list[str]:
+    command = ["git", "-C", str(root), *args]
+    result = run_process(command, capture_output=True, text=True, check=True)
+    return [line for line in result.stdout.split("\0") if line]
+
+
+def repository(workspace: Path) -> Path:
+    command = ["git", "-C", str(workspace), "rev-parse", "--show-toplevel"]
+    return Path(run_process(command, capture_output=True, text=True, check=True).stdout.strip())
+
+
+class ScratchCopy:
+    """A copy of the repository whose files return to their snapshot before each run."""
+
+    def __init__(self, workspace: Path, work: Path):
+        root = repository(workspace)
+        self.path = work / "copy"
+        self.workspace = self.path / workspace.relative_to(root)
+        names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        self.snapshot = {
+            name: (root / name).read_bytes() for name in names if (root / name).is_file()
+        }
+
+    def restore(self) -> None:
+        for path in self.path.rglob("*"):
+            if path.is_file() and path.relative_to(self.path).as_posix() not in self.snapshot:
+                path.unlink()
+        for name, content in self.snapshot.items():
+            path = self.path / name
+            if path.is_file() and path.read_bytes() == content:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+    def apply(self, mutant: Mutant, offset: int) -> None:
+        path = self.workspace / mutant.file
+        text = path.read_text(encoding="utf-8")
+        path.write_text(
+            text[:offset] + mutant.new + text[offset + len(mutant.old) :], encoding="utf-8"
+        )
+
+
+def package_directory(path: Path) -> Path:
+    return next(parent for parent in path.parents if (parent / "Cargo.toml").is_file())
+
+
+def package_name(path: Path) -> str:
+    manifest = package_directory(path) / "Cargo.toml"
+    return tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["name"]
+
+
+class Runner:
+    def __init__(self, copy: ScratchCopy, work: Path, timeout: int):
+        self.copy = copy
+        self.traces = work / "traces"
+        self.timeout = timeout
+        self.environment = {
+            **os.environ,
+            "BAUKIT_TRACE_DIR": str(self.traces),
+            "CARGO_TARGET_DIR": str(work / "build"),
+            "CARGO_TERM_COLOR": "never",
+            "MISE_TRUSTED_CONFIG_PATHS": str(self.copy.path),
+            "TLA2TOOLS_JAR": os.environ.get(
+                "TLA2TOOLS_JAR", str(ROOT / ".tools" / "bin" / "tla2tools")
+            ),
+        }
+
+    def execute(self, command: list[str], directory: Path) -> Output:
+        process = start_process(
+            command,
+            cwd=directory,
+            env=self.environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            return Output(None, "", "")
+        finally:
+            if process.returncode is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+        return Output(process.returncode, stdout, stderr)
+
+    def prove(self, proof: Proof) -> tuple[Outcome, Output]:
+        shutil.rmtree(self.traces, ignore_errors=True)
+        self.traces.mkdir(parents=True)
+        if proof.is_kani:
+            return self.kani(proof)
+        outcome, output = self.test(proof)
+        if outcome.verdict is Verdict.HOLDS and any(self.traces.rglob("*.ndjson")):
+            return self.check_traces(), output
+        return outcome, output
+
+    def kani(self, proof: Proof) -> tuple[Outcome, Output]:
+        command = ["cargo", "kani", "--all-features", "--harness", proof.name]
+        output = self.execute(command, package_directory(proof.path))
+        runs = [run for run in proof_kani.parse(output.stdout) if run.name == proof.name]
+        if output.status is None or len(runs) != 1:
+            return output.error(f"Kani ran {len(runs)} harnesses with this name"), output
+        if runs[0].refuted:
+            return Outcome(Verdict.FAILS, runs[0].failed_checks[0]), output
+        if not runs[0].verified:
+            return output.error("Kani gave no verdict on the property"), output
+        if runs[0].vacuity:
+            return Outcome(Verdict.ERROR, runs[0].vacuity), output
+        return Outcome(Verdict.HOLDS), output
+
+    def test(self, proof: Proof) -> tuple[Outcome, Output]:
+        workspace = self.copy.workspace
+        is_twin = proof.path.is_relative_to(workspace / TWINS)
+        directory = workspace / EQUIVALENCE if is_twin else package_directory(proof.path)
+        is_integration = proof.path.parent == directory / "tests"
+        target = ["--test", proof.path.stem] if is_integration else ["--lib"]
+        test_filter = f"{proof.path.stem}::" if is_twin else proof.name
+        command = ["cargo", "test", "--all-features", *target, "--", test_filter]
+        output = self.execute([*command, "--include-ignored"], directory)
+        results = [
+            found["result"]
+            for found in TEST_RESULT.finditer(output.stdout)
+            if is_twin or found["path"].rsplit("::", 1)[-1] == proof.name
+        ]
+        if output.status is None or not results:
+            return output.error("no test result for this proof"), output
+        return Outcome(Verdict.FAILS if "FAILED" in results else Verdict.HOLDS), output
+
+    def check_traces(self) -> Outcome:
+        models = sorted(str(path) for path in self.traces.iterdir())
+        output = self.execute(["sh", "models/trace-check.sh", *models], self.copy.path)
+        if output.status == 0:
+            return Outcome(Verdict.HOLDS)
+        if rejected := REJECTED_TRACE.search(output.stdout):
+            return Outcome(Verdict.FAILS, rejected.group())
+        return output.error("the trace check gave no verdict")
+
+    def baseline(self, proof: Proof) -> Outcome:
+        self.copy.restore()
+        return self.prove(proof)[0]
+
+    def mutated(self, proof: Proof, mutant: Mutant) -> Outcome:
+        self.copy.restore()
+        workspace = self.copy.workspace
+        offsets = proof_headers.locate(mutant, proof.guards, workspace)
+        if len(offsets) != 1:
+            return Outcome(Verdict.ERROR, f"mutant text occurs {len(offsets)} times")
+        self.copy.apply(mutant, offsets[0])
+        outcome, output = self.prove(proof)
+        package = package_name(workspace / mutant.file)
+        if outcome.verdict is not Verdict.ERROR and f"Compiling {package} " not in output.stderr:
+            return Outcome(Verdict.ERROR, f"cargo did not rebuild {package} with the mutant")
+        return outcome
+
+
+def touched(proof: Proof, copy: ScratchCopy, changed: set[str]) -> bool:
+    spans = [
+        span.path for guard in proof.guards for span in proof_headers.resolve(guard, copy.workspace)
+    ]
+    return any(path.relative_to(copy.path).as_posix() in changed for path in [proof.path, *spans])
+
+
+def changed_files(root: Path, base: str) -> set[str]:
+    return {
+        *git(root, "diff", "-z", "--name-only", "--no-renames", "--merge-base", base),
+        *git(root, "ls-files", "-z", "--others", "--exclude-standard"),
+    }
+
+
+def report(label: str, started: float, detail: str) -> None:
+    print(
+        f"{label} ({time.monotonic() - started:.0f}s){': ' if detail else ''}{detail}", flush=True
+    )
+
+
+def run_proofs(runner: Runner, proofs: list[Proof]) -> int:
+    """The number of proofs without a baseline plus the number of mutants not caught."""
+    failures = 0
+    holding = []
+    for proof in proofs:
+        started = time.monotonic()
+        outcome = runner.baseline(proof)
+        if outcome.verdict is Verdict.HOLDS:
+            holding.append(proof)
+            report(f"holds {proof.plan_id} {proof.name}", started, "")
+        else:
+            failures += 1
+            detail = f"{outcome.verdict.value} without a mutant. {outcome.detail}"
+            report(f"ERROR {proof.plan_id} {proof.name}", started, detail)
+    for proof in holding:
+        for mutant in proof.mutants:
+            started = time.monotonic()
+            outcome = runner.mutated(proof, mutant)
+            labels = {Verdict.FAILS: "caught", Verdict.HOLDS: "SURVIVED", Verdict.ERROR: "ERROR"}
+            failures += outcome.verdict is not Verdict.FAILS
+            change = f"`{mutant.old}` -> `{mutant.new}`"
+            label = f"{labels[outcome.verdict]} {proof.plan_id} {proof.name} {change}"
+            report(label, started, outcome.detail)
+    return failures
+
+
+def proof_labels(workspace: Path) -> set[str]:
+    return {
+        f"{proof.path.relative_to(workspace)} {proof.name}"
+        for proof in proof_headers.collect(workspace)[0]
+    }
+
+
+def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy) -> list[Proof]:
+    if arguments.changed_since:
+        changed = changed_files(repository(arguments.root), arguments.changed_since)
+        return [proof for proof in proofs if touched(proof, copy, changed)]
+    wanted = set(arguments.proofs)
+    unknown = wanted - {proof.name for proof in proofs} - {proof.plan_id for proof in proofs}
+    if unknown:
+        raise SystemExit(f"proof-mutants: no proof is called {', '.join(sorted(unknown))}")
+    return [proof for proof in proofs if not wanted or wanted & {proof.name, proof.plan_id}]
+
+
+def cargo_target_dir(workspace: Path) -> Path:
+    """Create the workspace's target dir as cargo would, so `cargo clean` still accepts it."""
+    target = workspace / "target"
+    target.mkdir(parents=True, exist_ok=True)
+    tag = target / "CACHEDIR.TAG"
+    if not tag.exists():
+        tag.write_text(CARGO_CACHEDIR_TAG, encoding="utf-8")
+    return target
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("proofs", nargs="*", help="proof names or plan ids, default every proof")
+    parser.add_argument(
+        "--changed-since",
+        metavar="BASE",
+        help="only proofs whose file or guarded files differ from the merge base with BASE",
+    )
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS, help="per run")
+    parser.add_argument(
+        "--root", type=Path, default=ROOT / "rust", help="the Cargo workspace directory"
+    )
+    arguments = parser.parse_args(argv)
+    if arguments.proofs and arguments.changed_since:
+        parser.error("name proofs or pass --changed-since, not both")
+    arguments.root = arguments.root.resolve()
+    work = cargo_target_dir(arguments.root) / "proof-mutants"
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        copy = ScratchCopy(arguments.root, work)
+        copy.restore()
+        copied = proof_headers.collect(copy.workspace)[0]
+        if missing := proof_labels(arguments.root) - proof_labels(copy.workspace):
+            names = "\n".join(sorted(missing))
+            raise SystemExit(f"proof-mutants: git ignores these proofs:\n{names}")
+        proofs = select(arguments, copied, copy)
+        failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
+        copy.restore()
+    print(f"proof-mutants: {len(proofs)} proofs, {failures} failures")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    # The gate stops a step with SIGTERM. Exit through `finally`, which kills the running proof.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    sys.exit(main())

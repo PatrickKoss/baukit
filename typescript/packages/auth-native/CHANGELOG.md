@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.39.0
+
+- Retry OIDC discovery and the first secure storage read after a failed attempt. Sign-in stayed broken until an app restart.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

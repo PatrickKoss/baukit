@@ -467,6 +467,8 @@ mod tests {
         proptest! {
             /// P-01: admitted requests per key in any interval stay within
             /// `capacity + rate * length`, with eviction pressure from more keys than slots.
+            /// Guards: baukit_ratelimit::memory::InMemoryRateLimitStore::check_at
+            /// Mutant: crates/baukit-ratelimit/src/memory.rs: `!entry.is_full_at(now_ms)` -> `entry.is_full_at(now_ms)`
             #[test]
             fn admitted_cost_never_exceeds_capacity_plus_refill(
                 requests in 1_u64..5,

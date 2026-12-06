@@ -1,6 +1,8 @@
 mod dashboards;
 mod promql;
 mod sources;
+mod tokens;
+mod usage;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,17 +15,18 @@ use anyhow::{Context, Result};
 use super::{
     CheckContext, Finding, Rule,
     config::{ObservabilityConfig, ObservabilityPack},
-    relative, walk,
+    relative,
 };
-use promql::{Patterns, allowed_metric_names, base_metric};
+use promql::{Patterns, allowed_metric_names};
 use sources::{
-    EmittedMetric, MetricKind, MetricScanner, is_test_file, naming_problems, parse_metric_list,
+    EmittedMetric, MetricKind, SourceProblem, SourceScan, naming_problems, parse_metric_list,
+    scan_directories,
 };
+use usage::Usage;
 
 const NAME: &str = "observability";
 const DASHBOARD_EXTENSIONS: &[&str] = &["json"];
 const RULE_EXTENSIONS: &[&str] = &["yml", "yaml"];
-const SOURCE_EXTENSIONS: &[&str] = &["rs"];
 
 pub struct Observability;
 
@@ -34,19 +37,111 @@ impl Rule for Observability {
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
         let Some(config) = &context.config.observability else {
-            return Ok(vec![Finding::note(
-                NAME,
-                super::CONFIG_FILE,
-                "not configured; add an [observability] table to check dashboards and rules",
-            )]);
+            return unconfigured_findings(context.root);
         };
-        let mut findings = Check::new(context.root, config, true)?.run()?;
+        let scan = scan_sources(context.root, config)?;
+        let (mut findings, mut usage) =
+            Check::new(context.root, config, &scan.metrics, true)?.run()?;
+        let no_metrics = BTreeMap::new();
         for pack in &config.packs {
             let pack_config = pack_config(pack, config);
-            findings.extend(Check::new(context.root, &pack_config, pack.catalog)?.run()?);
+            let (pack_findings, pack_usage) =
+                Check::new(context.root, &pack_config, &no_metrics, pack.catalog)?.run()?;
+            findings.extend(pack_findings);
+            usage.merge(pack_usage);
         }
+        findings.extend(source_findings(context.root, config, &scan));
+        findings.extend(unused_metric_findings(&scan.metrics, &usage));
         Ok(findings)
     }
+}
+
+/// Without an [observability] table a repository may not emit metrics.
+fn unconfigured_findings(root: &Path) -> Result<Vec<Finding>> {
+    let scan = scan_directories(root, &[root])?;
+    let mut findings: Vec<Finding> = scan.problems.iter().map(problem_finding).collect();
+    if let Some(metric) = scan.metrics.values().next() {
+        findings.push(
+            Finding::error(
+                NAME,
+                metric.path.as_str(),
+                format!(
+                    "the repository emits metrics, but {} has no [observability] table that names its dashboards and alerts",
+                    super::CONFIG_FILE
+                ),
+            )
+            .at_line(metric.line),
+        );
+    }
+    if findings.is_empty() {
+        findings.push(Finding::note(
+            NAME,
+            super::CONFIG_FILE,
+            "not configured; add an [observability] table to check dashboards and rules",
+        ));
+    }
+    Ok(findings)
+}
+
+fn problem_finding(problem: &SourceProblem) -> Finding {
+    Finding::error(NAME, problem.path.as_str(), problem.message.as_str()).at_line(problem.line)
+}
+
+/// Metrics that the configured `sources` emit, or the whole repository when none are configured.
+/// Missing sources are skipped here; `source_findings` reports them.
+fn scan_sources(root: &Path, config: &ObservabilityConfig) -> Result<SourceScan> {
+    if config.sources.is_empty() {
+        return scan_directories(root, &[root]);
+    }
+    let directories: Vec<PathBuf> = config
+        .sources
+        .iter()
+        .map(|entry| root.join(entry))
+        .collect();
+    scan_directories(root, &directories)
+}
+
+fn source_findings(root: &Path, config: &ObservabilityConfig, scan: &SourceScan) -> Vec<Finding> {
+    let missing = config
+        .sources
+        .iter()
+        .filter(|entry| !root.join(entry).is_dir())
+        .map(|entry| {
+            Finding::error(
+                NAME,
+                entry.as_str(),
+                "configured in [observability] but is no directory",
+            )
+        });
+    let unresolved = scan.problems.iter().map(problem_finding);
+    let prefix = config.metric_prefix.as_deref();
+    let misnamed = scan.metrics.iter().flat_map(|(name, metric)| {
+        naming_problems(name, metric.kind, prefix)
+            .into_iter()
+            .map(|problem| Finding::error(NAME, metric.path.as_str(), problem).at_line(metric.line))
+    });
+    missing.chain(unresolved).chain(misnamed).collect()
+}
+
+fn unused_metric_findings(
+    emitted: &BTreeMap<String, EmittedMetric>,
+    usage: &Usage,
+) -> Vec<Finding> {
+    let used = usage.used_metrics();
+    emitted
+        .iter()
+        .filter(|(name, _)| !used.contains(name.as_str()))
+        .map(|(name, metric)| {
+            Finding::error(
+                NAME,
+                metric.path.as_str(),
+                format!(
+                    "no dashboard or alert uses emitted metric `{name}`; add a panel or an alert, or delete the metric"
+                ),
+            )
+            .at_line(metric.line)
+        })
+        .collect()
 }
 
 /// A pack as a configuration without sources, sharing the product's datasource uids.
@@ -63,8 +158,10 @@ fn pack_config(pack: &ObservabilityPack, product: &ObservabilityConfig) -> Obser
 struct Check<'a> {
     root: &'a Path,
     config: &'a ObservabilityConfig,
+    emitted: &'a BTreeMap<String, EmittedMetric>,
     catalog: bool,
     patterns: Patterns,
+    usage: Usage,
     findings: Vec<Finding>,
 }
 
@@ -75,25 +172,32 @@ struct RuleFile {
 }
 
 impl<'a> Check<'a> {
-    fn new(root: &'a Path, config: &'a ObservabilityConfig, catalog: bool) -> Result<Self> {
+    fn new(
+        root: &'a Path,
+        config: &'a ObservabilityConfig,
+        emitted: &'a BTreeMap<String, EmittedMetric>,
+        catalog: bool,
+    ) -> Result<Self> {
         Ok(Self {
             root,
             config,
+            emitted,
             catalog,
             patterns: Patterns::new()?,
+            usage: Usage::default(),
             findings: Vec::new(),
         })
     }
 
-    fn run(mut self) -> Result<Vec<Finding>> {
-        let emitted = self.emitted_metrics()?;
+    fn run(mut self) -> Result<(Vec<Finding>, Usage)> {
+        let emitted = self.emitted;
         let (listed, listed_histograms) = self.listed_metrics()?;
         let rule_files = self.rule_files()?;
         let recordings: BTreeSet<String> = rule_files
             .iter()
             .flat_map(|file| self.patterns.recording_rule_names(&file.content))
             .collect();
-        self.check_recordings_do_not_shadow(&rule_files, &emitted, &listed);
+        self.check_recordings_do_not_shadow(&rule_files, emitted, &listed);
         let product_names = listed
             .iter()
             .map(String::as_str)
@@ -110,10 +214,9 @@ impl<'a> Check<'a> {
             histograms,
             recordings.iter().map(String::as_str),
         );
-        let referenced = self.check_dashboards(&allowed)?;
+        self.check_dashboards(&allowed)?;
         self.check_rules(&rule_files, &allowed);
-        self.check_dashboard_coverage(&emitted, &referenced);
-        Ok(self.findings)
+        Ok((self.findings, self.usage))
     }
 
     fn error(&mut self, path: impl Into<String>, message: impl Into<String>) {
@@ -141,41 +244,6 @@ impl<'a> Check<'a> {
             }
         }
         Ok(files)
-    }
-
-    fn emitted_metrics(&mut self) -> Result<BTreeMap<String, EmittedMetric>> {
-        let scanner = MetricScanner::new()?;
-        let mut metrics = BTreeMap::new();
-        for entry in &self.config.sources {
-            let directory = self.root.join(entry);
-            if !directory.is_dir() {
-                self.error(
-                    entry.as_str(),
-                    "configured in [observability] but is no directory",
-                );
-                continue;
-            }
-            let files = walk::files_under(self.root, &directory, |path| {
-                has_extension(path, SOURCE_EXTENSIONS)
-            })?;
-            for file in files {
-                let display = relative(self.root, &file);
-                if is_test_file(&display) {
-                    continue;
-                }
-                if let Some(text) = walk::read_text(&file)? {
-                    scanner.scan(&display, &text, &mut metrics);
-                }
-            }
-        }
-        let prefix = self.config.metric_prefix.as_deref();
-        for (name, metric) in &metrics {
-            for problem in naming_problems(name, metric.kind, prefix) {
-                self.findings
-                    .push(Finding::error(NAME, metric.path.as_str(), problem).at_line(metric.line));
-            }
-        }
-        Ok(metrics)
     }
 
     fn listed_metrics(&mut self) -> Result<(Vec<String>, Vec<String>)> {
@@ -237,9 +305,7 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// Lints every dashboard and returns the base names of the metrics they reference.
-    fn check_dashboards(&mut self, allowed: &BTreeSet<String>) -> Result<BTreeSet<String>> {
-        let mut referenced = BTreeSet::new();
+    fn check_dashboards(&mut self, allowed: &BTreeSet<String>) -> Result<()> {
         let entries = self.config.dashboards.clone();
         for path in self.configured_files(&entries, DASHBOARD_EXTENSIONS)? {
             let display = relative(self.root, &path);
@@ -254,12 +320,8 @@ impl<'a> Check<'a> {
                 for problem in self.patterns.lint_expression(&expression, allowed) {
                     self.error(location.as_str(), problem);
                 }
-                referenced.extend(
-                    self.patterns
-                        .metric_references(&expression)
-                        .iter()
-                        .map(|name| base_metric(name).to_owned()),
-                );
+                self.usage
+                    .add_query(self.patterns.metric_references(&expression));
             }
             for (location, problem) in
                 dashboards::datasource_problems(&document, &display, &self.config.datasource_uids)
@@ -267,7 +329,7 @@ impl<'a> Check<'a> {
                 self.error(location, problem);
             }
         }
-        Ok(referenced)
+        Ok(())
     }
 
     fn check_rules(&mut self, rule_files: &[RuleFile], allowed: &BTreeSet<String>) {
@@ -281,30 +343,14 @@ impl<'a> Check<'a> {
                         Finding::error(NAME, file.path.as_str(), problem).at_line(expression.line),
                     );
                 }
+                let references = self.patterns.metric_references(&expression.expression);
+                match expression.rule {
+                    Some(rule) if rule.kind == "record" => {
+                        self.usage.add_recording(&rule.name, references);
+                    }
+                    _ => self.usage.add_query(references),
+                }
             }
-        }
-    }
-
-    fn check_dashboard_coverage(
-        &mut self,
-        emitted: &BTreeMap<String, EmittedMetric>,
-        referenced: &BTreeSet<String>,
-    ) {
-        if self.config.dashboards.is_empty() {
-            return;
-        }
-        for (name, metric) in emitted {
-            if promql::CATALOG_METRICS.contains(&name.as_str()) || referenced.contains(name) {
-                continue;
-            }
-            self.findings.push(
-                Finding::error(
-                    NAME,
-                    metric.path.as_str(),
-                    format!("emitted metric `{name}` appears on no dashboard"),
-                )
-                .at_line(metric.line),
-            );
         }
     }
 }
@@ -322,25 +368,7 @@ pub(super) fn unlisted_metrics(
     root: &Path,
     config: &ObservabilityConfig,
 ) -> Result<Vec<UnlistedMetric>> {
-    let scanner = MetricScanner::new()?;
-    let mut emitted = BTreeMap::new();
-    for entry in &config.sources {
-        let directory = root.join(entry);
-        if !directory.is_dir() {
-            continue;
-        }
-        for file in walk::files_under(root, &directory, |path| {
-            has_extension(path, SOURCE_EXTENSIONS)
-        })? {
-            let display = relative(root, &file);
-            if is_test_file(&display) {
-                continue;
-            }
-            if let Some(text) = walk::read_text(&file)? {
-                scanner.scan(&display, &text, &mut emitted);
-            }
-        }
-    }
+    let emitted = scan_sources(root, config)?.metrics;
     let mut listed = BTreeSet::new();
     for entry in &config.metrics {
         let path = root.join(entry);

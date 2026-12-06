@@ -426,6 +426,8 @@ mod proofs {
 
     /// K-03: every `u32`: `is_public_address` equals the IANA spec. No unwinding needed.
     /// Bounds: every `u32` address, no loops.
+    /// Guards: baukit_egress::policy::is_public_address
+    /// Mutant: crates/baukit-egress/src/policy.rs: `is_public_ipv4(address)` -> `is_public_ipv4(address) || address.is_loopback()`
     #[kani::proof]
     fn ipv4_public_matches_spec() {
         let bits: u32 = kani::any();
@@ -434,12 +436,15 @@ mod proofs {
             is_public_address(IpAddr::V4(address)),
             spec_ipv4_public(address.octets())
         );
+        kani::cover!(spec_ipv4_public(address.octets()));
     }
 
     /// K-03: every `u128`: `is_public_address` equals the IANA spec, which covers each
     /// listed prefix (mapped, NAT64, 6to4, Teredo, ULA, link-local, multicast)
     /// with all bits symbolic.
     /// Bounds: every `u128` address, unwind 17.
+    /// Guards: baukit_egress::policy::is_public_address
+    /// Mutant: crates/baukit-egress/src/policy.rs: `is_public_ipv6(address)` -> `is_public_ipv6(address) || address.is_unique_local()`
     #[kani::proof]
     #[kani::unwind(17)]
     fn ipv6_public_matches_spec() {
@@ -448,11 +453,14 @@ mod proofs {
             is_public_address(IpAddr::V6(Ipv6Addr::from_bits(bits))),
             spec_ipv6_public(bits)
         );
+        kani::cover!(spec_ipv6_public(bits));
     }
 
     /// K-03: every `u32` under `PublicOnly`: `permits` equals the spec, so metadata
     /// and non-global addresses are denied.
     /// Bounds: every `u32` address, no loops.
+    /// Guards: baukit_egress::policy::AddressPolicy::permits
+    /// Mutant: crates/baukit-egress/src/policy.rs: `Self::PublicOnly | Self::PublicHttp => false` -> `Self::PublicOnly | Self::PublicHttp => address.is_loopback()`
     #[kani::proof]
     fn public_only_permits_matches_spec() {
         let address = Ipv4Addr::from_bits(kani::any());
@@ -464,10 +472,13 @@ mod proofs {
             AddressPolicy::PublicOnly.permits(IpAddr::V4(address)),
             !metadata && spec_ipv4_public(address.octets())
         );
+        kani::cover!(!metadata && spec_ipv4_public(address.octets()));
     }
 
     /// K-04: prefix 0 to 32: no panic and exactly `prefix` leading ones.
     /// Bounds: prefix 0 to 32, no loops.
+    /// Guards: baukit_egress::policy::ipv4_mask
+    /// Mutant: crates/baukit-egress/src/policy.rs: `.unwrap_or(0)` -> `.unwrap_or(u32::MAX)`
     #[kani::proof]
     fn ipv4_mask_has_prefix_leading_ones() {
         let prefix: u32 = kani::any();
@@ -475,10 +486,13 @@ mod proofs {
         let mask = ipv4_mask(prefix);
         assert_eq!(mask.leading_ones(), prefix);
         assert_eq!(mask.count_ones(), prefix);
+        kani::cover!(prefix == u32::BITS);
     }
 
     /// K-04: prefix 0 to 128: no panic and exactly `prefix` leading ones.
     /// Bounds: prefix 0 to 128, no loops.
+    /// Guards: baukit_egress::policy::ipv6_mask
+    /// Mutant: crates/baukit-egress/src/policy.rs: `.unwrap_or(0)` -> `.unwrap_or(u128::MAX)`
     #[kani::proof]
     fn ipv6_mask_has_prefix_leading_ones() {
         let prefix: u32 = kani::any();
@@ -486,6 +500,7 @@ mod proofs {
         let mask = ipv6_mask(prefix);
         assert_eq!(mask.leading_ones(), prefix);
         assert_eq!(mask.count_ones(), prefix);
+        kani::cover!(prefix == u128::BITS);
     }
 }
 

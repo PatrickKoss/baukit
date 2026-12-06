@@ -22,9 +22,9 @@ ONE_LINE_STEP = re.compile(r"^step_(\w+)\(\)\s*\{(.*)\}\s*$", re.M)
 
 # Steps that build a manifest without naming it after --manifest-path in their own body.
 INDIRECT_BUILDERS = {
-    # `cd rust && cargo kani -p <crate>`, scripts/check-suite-features.sh, and the
-    # scripts/vector-generators.toml commands (also parsed, pinned here against a rewrite).
-    "rust/Cargo.toml": {"kani", "suite-features", "vectors"},
+    # `cd rust && cargo kani -p <crate>`, scripts/check-suite-features.sh, scripts/proof-mutants.py,
+    # and the scripts/vector-generators.toml commands (also parsed, pinned here against a rewrite).
+    "rust/Cargo.toml": {"kani", "proof-mutants", "suite-features", "vectors"},
     # These steps build the CLI binary through scripts they call, or `cargo run` it.
     "cli/Cargo.toml": {
         "baukit-check",
@@ -34,8 +34,8 @@ INDIRECT_BUILDERS = {
         "mcp-fixture",
         "native-android",
     },
-    # `cd rust/verus/equivalence && cargo kani` in step_verus.
-    "rust/verus/equivalence/Cargo.toml": {"verus"},
+    # `cd rust/verus/equivalence && cargo kani` in step_verus, and scripts/proof-mutants.py.
+    "rust/verus/equivalence/Cargo.toml": {"proof-mutants", "verus"},
 }
 
 LINKED_TABLES = ("dependencies", "build-dependencies", "workspace.dependencies")

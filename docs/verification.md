@@ -2,13 +2,14 @@
 
 Each target runs one `scripts/ci-gate.sh` step, the same command its CI job runs. Tools come from
 `mise.toml` (`make toolchain`); the TLA+ jar comes from `deploy/tools.toml` and can be overridden
-with `TLA2TOOLS_JAR`.
+with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which tool a property gets.
 
 | Target | Step | What it proves |
 |---|---|---|
-| `make kani` | `kani` | Every `#[kani::proof]` in a crate with `cfg(kani)` code holds for all inputs within the bounds its doc comment states. Also fails when a harness has no `Bounds:` line. |
+| `make kani` | `kani` | Every `#[kani::proof]` in a crate with `cfg(kani)` code holds for all inputs within the bounds its doc comment states. Also fails when a [proof header](#proof-headers) is missing or no longer matches the code. |
 | `make kani-full` | `kani-full` | The same for every crate at once. Runs nightly. |
 | `make verus` | `verus` | The Verus proofs in `rust/verus` (V-01 to V-03, below), the proptests that compare each twin with production, and the Kani harnesses that prove the HLC and bucket twins equal to production. |
+| `make proof-mutants` | `proof-mutants-full` | Every [declared mutant](#declared-mutants) makes its proof fail. Runs nightly. |
 | `make models` | `models` | `models/check.sh`: each `models/<Name>/<Name>.cfg` passes TLC (deadlock checking off), and each `<Name>*_current.cfg`, which reproduces a bug in today's code, reports a violation. |
 | `make fuzz` | `fuzz` | No fuzz target crashes within its `rust/fuzz/budgets.txt` seconds, else 30 s. |
 | `make fuzz-long` | `fuzz-nightly` | The same for `FUZZ_SECONDS` per target (default 1800), growing the corpus. |
@@ -20,6 +21,54 @@ with `TLA2TOOLS_JAR`.
 | `make verify` | kani, models, vectors, migrations, workflows | The pre-push set. `make ci` includes it. |
 
 A proof covers only what its harness or model states. Read the bounds column before relying on one.
+
+## Proof headers
+
+Every `#[kani::proof]`, and every function whose doc comment has a paragraph starting with a `K-`,
+`V-` or `P-` id, is a proof and carries this header:
+
+```rust
+/// K-05: refreshes are at least one cooldown apart.
+/// Bounds: every `u64` input, no loops.
+/// Guards: baukit_auth::kernels::jwks_refresh_allowed
+/// Mutant: crates/baukit-auth/src/kernels.rs: `>= cooldown` -> `> cooldown`
+```
+
+- `Guards: crate::module::function` names the production function the proof runs. A method is
+  `crate::module::Type::method`. Write the path of the file that defines it, not of a re-export. One
+  line names one function, and a proof can have several lines.
+- ``Mutant: FILE: `old` -> `new` `` names a change the proof must catch. `FILE` is relative to
+  `rust/`. `old` occurs exactly once in the guarded functions of that file, comments not counted.
+  Neither text contains a backtick. One line is one mutant, and a proof can have several.
+- `Bounds:` is required on Kani harnesses.
+
+Each `Guards:` and `Mutant:` stays on one physical line. A fuzz target that claims an id puts the
+header in the `//!` docs of its file. The mutants of a Verus twin change the production kernel, so
+its equivalence tests catch them, not Verus.
+
+`python3 scripts/list-proofs.py --check` fails on a missing or malformed line, on a `Guards:` path
+that names no function, and on a mutant whose `old` text is gone or no longer unique.
+`scripts/proof_headers.py` is the parser. `baukit check proofs` applies the same grammar to products,
+where paths are relative to `backend/`. Both test suites read `fixtures/proof-headers/cases.json`, so
+add a case there when you change the grammar.
+
+## Declared mutants
+
+`scripts/proof-mutants.py` copies the repository to `rust/target/proof-mutants`. `--root DIR` names another Cargo workspace. It runs each
+proof there on unchanged code, then once per `Mutant:` with that change applied. The run fails when
+a proof still passes with its mutant. It also fails when the proof doesn't hold without one, when a
+mutant doesn't compile, when no test matches the proof, and when a run times out.
+
+- `python3 scripts/proof-mutants.py K-05 windows_never_over_admit` runs the proofs with these ids or names.
+- `--changed-since origin/main` runs the proofs whose own file or guarded files changed.
+- The gate step `proof-mutants` uses `--changed-since` with the base of `--affected` or of the pull
+  request. A gate run without a base compares with the merge base of `HEAD` and `origin/main`, as the
+  pull request would. The nightly `proof-mutants-full` runs them all.
+- If a test proof writes traces, `models/trace-check.sh` must accept them. P-15 fails only there.
+
+Every Kani harness needs a `kani::cover!` on a case the proof is about. The `kani` and `verus` steps
+fail when a harness has none, or when Kani can't reach one, because the assumptions then rule out
+the inputs the proof should check.
 
 ## Verus
 
@@ -65,8 +114,7 @@ the matching one.
 ## Kani harnesses
 
 `python3 scripts/list-proofs.py` generates this table from the harness doc comments, and
-`make proofs-list` prints it. `scripts/ci-gate.sh --step kani` fails when a harness has no
-`Bounds:` sentence. The V-01 and V-02 rows are the equivalence harnesses in
+`make proofs-list` prints it. The V-01 and V-02 rows are the equivalence harnesses in
 `rust/verus/equivalence` that tie each Verus twin to production code.
 
 | ID | Crate | Harness | Bounds |

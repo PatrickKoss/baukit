@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
 ## [0.38.0] - 2026-12-04
 
 - The runner drops a handler when its lease expires while the store is unreachable. The handler used to keep running, so another slot could run the same job at the same time.

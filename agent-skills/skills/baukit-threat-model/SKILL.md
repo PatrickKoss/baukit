@@ -58,6 +58,8 @@ Name the Baukit control with its crate or package (`baukit-auth` verifier profil
 
 Each row needs a test path. Use an existing test when it exercises the product's configuration. Otherwise name the test to write and add it in the same change, or set status `gap` with the task ID. The `baukit-security-testing` skill has the skeletons.
 
+"Proved by" names the ids of the proofs that cover the control, such as `K-01` or `P-02`, or `-`. When a wrong answer would be silent and costly, use the `baukit-critical-proofs` skill to decide whether the control needs one. If you decide against it, write "no proof needed, because ..." in the cell.
+
 Status values: `covered` (control and passing test), `untested` (control exists, test missing), `gap` (no control), `accepted` (risk accepted, with the reason and who decided).
 
 ## 5. Write `docs/threat-model.md`
@@ -79,9 +81,9 @@ Last reviewed: YYYY-MM-DD, commit <sha>.
 
 ## Threats
 
-| ID | Boundary | STRIDE | Threat | Control | Test | Status |
-|---|---|---|---|---|---|---|
-| T-01 | browser to API | I | User A reads user B's note by ID | queries scoped by `(owner_id, id)`, missing row maps to `ApiError::not_found` (`baukit-http`) | `backend/tests/notes_cross_tenant.rs::other_users_note_is_not_found` | covered |
+| ID | Boundary | STRIDE | Threat | Control | Test | Proved by | Status |
+|---|---|---|---|---|---|---|---|
+| T-01 | browser to API | I | User A reads user B's note by ID | queries scoped by `(owner_id, id)`, missing row maps to `ApiError::not_found` (`baukit-http`) | `backend/tests/notes_cross_tenant.rs::other_users_note_is_not_found` | - | covered |
 
 ## Re-run when
 

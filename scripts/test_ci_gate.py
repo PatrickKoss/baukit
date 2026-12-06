@@ -274,6 +274,42 @@ exec "$@"
 GATE_VARIABLES = ("RUSTC_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_RUSTC_WRAPPER")
 
 
+class ProofMutantsBaseTests(unittest.TestCase):
+    def proof_mutants_base(self, **env):
+        function = re.search(
+            r"^step_proof_mutants\(\) \{\n.*?^\}\n", GATE_SCRIPT.read_text(), re.M | re.S
+        ).group(0)
+        script = f'run_proof_mutants() {{ echo "$*"; }}\n{function}step_proof_mutants'
+        with tempfile.TemporaryDirectory() as directory:
+            git = ["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t@t"]
+            run_process([*git, "init", "-q"], check=True)
+            run_process([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+            run_process([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+            base = run_process(
+                [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            run_process([*git, "commit", "-q", "--allow-empty", "-m", "branch"], check=True)
+            result = run_process(
+                ["sh", "-c", script],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=directory,
+                env={"PATH": os.environ["PATH"], **env},
+            )
+        return result, base
+
+    def test_proof_mutants_without_a_base_compares_with_the_origin_main_merge_base(self):
+        for env in ({}, {"BAUKIT_GATE_BASE": ""}):
+            result, base = self.proof_mutants_base(**env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), f"--changed-since {base}")
+
+    def test_proof_mutants_prefers_the_given_base(self):
+        result, _ = self.proof_mutants_base(BAUKIT_GATE_BASE="abc123")
+        self.assertEqual(result.stdout.strip(), "--changed-since abc123")
+
+
 class RustcWrapperTests(unittest.TestCase):
     """Runs the gate's rust-check step on a one-file crate under a cargo config naming kache."""
 

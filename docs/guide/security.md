@@ -68,6 +68,9 @@ CI runs `baukit check ... patterns ... fuzz-lockfile security security-txt --roo
   `baukit_ratelimit::layers(`, when `opsService.type` in any YAML file is not `ClusterIP`, and
   when a config lists a `null` CORS origin or a plain `http` one outside a file whose path
   contains `local`.
+- `proofs` fails when a proof header names a function or a mutant text that is gone, when a Kani
+  harness does not call the function it guards, and when a product has more proofs than
+  [its caps](#a-proof-for-the-critical-kernels).
 - `security-txt` checks every RFC 9116 `security.txt`. It fails when `Contact` or `Expires` is
   missing, when `Expires` has passed, is within 30 days or is more than a year ahead (RFC 9116
   section 2.5.5), and when a product whose `baukit.toml` enables `backend`, `web` or `pwa` has no
@@ -144,6 +147,90 @@ Use `proptest` for Rust logic with an inverse, a merge or an owner key, and fast
 `*.property.test.ts` file for TypeScript clients. `router_proptest.rs` is the template's example.
 The `baukit-security-testing` skill has patterns for round trips, idempotent batches and signature
 tampering.
+
+### A proof for the critical kernels
+
+Prove the few functions where a bug is silent and expensive, such as quota arithmetic. The
+`baukit-critical-proofs` skill has the selection procedure and the tool table. Put the decision into
+a pure function that the production code calls, and prove it in the same file. This example is
+`backend/crates/notes-domain/src/quota.rs`:
+
+```rust
+pub fn quota_after(used: u64, limit: u64, cost: u64) -> Option<u64> {
+    let free = limit.checked_sub(used)?;
+    (cost <= free).then(|| used + cost)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn amount() -> impl Strategy<Value = u64> {
+        prop_oneof![0_u64..16, u64::MAX - 4..=u64::MAX, any::<u64>()]
+    }
+
+    proptest! {
+        /// P-01: the admitted costs of any request sequence add up to at most the limit.
+        /// Guards: notes_domain::quota::quota_after
+        /// Mutant: crates/notes-domain/src/quota.rs: `limit.checked_sub(used)?` -> `limit`
+        #[test]
+        fn admitted_costs_stay_within_the_limit(
+            limit in amount(),
+            costs in prop::collection::vec(amount(), 0..16),
+        ) {
+            let mut used = 0;
+            let mut admitted = 0_u128;
+            for cost in costs {
+                if let Some(after) = quota_after(used, limit, cost) {
+                    used = after;
+                    admitted += u128::from(cost);
+                }
+            }
+            prop_assert!(admitted <= u128::from(limit));
+        }
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// K-02: usage never passes the limit, and every cost that fits is admitted.
+    /// Bounds: none, loop-free code over every `u64`.
+    /// Guards: notes_domain::quota::quota_after
+    /// Mutant: crates/notes-domain/src/quota.rs: `cost <= free` -> `cost < free`
+    #[kani::proof]
+    fn quota_admits_exactly_what_fits() {
+        let (used, limit, cost): (u64, u64, u64) = kani::any();
+        let after = quota_after(used, limit, cost);
+        kani::cover!(after.is_some());
+        kani::cover!(after.is_none());
+        let wanted = u128::from(used) + u128::from(cost);
+        assert!(after.map(u128::from) == (wanted <= u128::from(limit)).then_some(wanted));
+    }
+}
+```
+
+Kani proves the single step for every `u64`. The property test samples whole request sequences.
+Each `Mutant:` line names a change that makes its proof fail, and the paths are relative to
+`backend/`. [Proof headers](../verification.md#proof-headers) has the grammar.
+
+```sh
+cargo test --manifest-path backend/Cargo.toml -p notes-domain
+sh scripts/quality-gate.sh --step kani
+baukit check proofs --root .
+```
+
+The strict profile's gate has the `kani` step once a crate has `cfg(kani)` code. It installs the pinned
+Kani into `.tools/` on first use and gives each harness 60 seconds. `.github/workflows/nightly.yml`
+runs longer Kani and fuzz budgets and every declared mutant. A strict backend starts with one example,
+K-01 on `pull_limit` in the domain crate. A product without the strict profile runs `cargo kani` in its
+own CI, and `baukit check proofs` fails when it has harnesses and no such line.
+
+A product has at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models, and no
+setting raises that.
 
 ### A threat model
 

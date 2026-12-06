@@ -555,6 +555,8 @@ mod tests {
             /// P-02: consumes and releases across window boundaries never admit more
             /// than the limit within one window. Each release returns a consume of the
             /// same subject, possibly after the window ended.
+            /// Guards: baukit_ratelimit::amount_budget::FixedWindowAmountBudget::consume
+            /// Mutant: crates/baukit-ratelimit/src/amount_budget.rs: `self.options.limit,` -> `self.options.limit + 1,`
             #[test]
             fn windows_never_over_admit(
                 ops in prop::collection::vec((0_u64..4, 1_u64..6, any::<bool>()), 1..80),
@@ -700,6 +702,8 @@ mod tests {
 
         proptest! {
             /// K-12's assertions, sampled over the full `i64` range.
+            /// Guards: baukit_ratelimit::amount_budget::window_bounds
+            /// Mutant: crates/baukit-ratelimit/src/amount_budget.rs: `now_ms.div_euclid(duration_ms)` -> `now_ms / duration_ms`
             #[test]
             fn window_bounds_contain_now(now in any::<i64>(), duration in 1..=i64::MAX) {
                 if let Some((index, reset)) = window_bounds(now, duration) {
@@ -769,6 +773,8 @@ mod proofs {
     /// Bounds: `now` is an `i16` and `duration` is `u8 + 1`, both widened to `i64`.
     /// Full `i64` and `i32`/`u16 + 1` each exceeded 10 minutes in CBMC. The proptest
     /// `window_properties::window_bounds_contain_now` samples all of `i64`. No loops.
+    /// Guards: baukit_ratelimit::amount_budget::window_bounds
+    /// Mutant: crates/baukit-ratelimit/src/amount_budget.rs: `now_ms.div_euclid(duration_ms)` -> `now_ms / duration_ms`
     #[kani::proof]
     fn window_bounds_contain_now() {
         let now = i64::from(kani::any::<i16>());
@@ -779,5 +785,6 @@ mod proofs {
         assert!(reset - duration <= now);
         assert!(now < reset);
         assert!(index * duration == reset - duration);
+        kani::cover!(now < 0);
     }
 }

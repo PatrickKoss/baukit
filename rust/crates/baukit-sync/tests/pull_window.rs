@@ -378,6 +378,8 @@ async fn rebuild(
 /// paged pulls at READ COMMITTED and REPEATABLE READ with a writer committing
 /// between table reads, and owner erasure. After every full pull the replica
 /// equals the reference model.
+/// Guards: baukit_sync::pull::merge_pull_page
+/// Mutant: crates/baukit-sync/src/pull.rs: `.min();` -> `.max();`
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn sync_state_machine_replica_matches_reference() -> Result<(), TestError> {

@@ -1,7 +1,7 @@
 //! Twin of `baukit_ratelimit::kernels::bucket::{refill, admit}` and of the
 //! entry update in `InMemoryRateLimitStore::check_at`.
 //!
-//! V-02. For every admission trace, the cost admitted over `[t0, t]` is at
+//! The V-02 property: for every admission trace, the cost admitted over `[t0, t]` is at
 //! most `capacity + rate * (t - t0)`.
 use vstd::prelude::*;
 
@@ -64,6 +64,8 @@ pub struct Request {
 ///
 /// V-02: the admitted cost is at most `capacity + rate * (t - t0)`, with `t`
 /// the latest request time.
+/// Guards: baukit_ratelimit::kernels::bucket::refill
+/// Mutant: crates/baukit-ratelimit/src/kernels/bucket.rs: `now_ms.saturating_sub(last_ms)` -> `now_ms.abs_diff(last_ms)`
 pub fn replay(t0: u64, rate: u64, capacity: u64, requests: &Vec<Request>) -> (out: (u128, u64))
     ensures
         out.1 >= t0,

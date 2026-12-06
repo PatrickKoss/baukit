@@ -48,13 +48,32 @@ A proof only shows the code matches its spec, and Kani only within its
 harness bounds. Each harness states its bounds in a `Bounds:` line of its doc
 comment. A proven kernel still needs a test through the real wiring.
 
+Every harness, twin, fuzz target and property test that claims a plan id names
+the production function it checks in a `Guards:` line, and at least one change
+to that function it must catch in a `Mutant:` line. The grammar is in
+[verification targets](../verification.md#proof-headers).
+
 The current list of harnesses, twins and models with their bounds is in
 [verification targets](../verification.md) and [`models/README.md`](../../models/README.md).
 
+### Products
+
+Products pick tools from the same table, for their critical kernels only. A
+product has at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+
+models. Baukit owns these caps and a product cannot raise them. A higher cap is
+a baukit change that names the threat the extra proof covers.
+
+The PR proof lane of a product stays under 5 minutes: 60 seconds per Kani
+harness and 20 to 30 seconds per fuzz target. Longer runs are nightly. Most
+product properties end up as property tests and fuzz targets, and "no proof
+needed, because ..." in the product's threat model is a valid answer.
+
 ## Enforced by
 
-- The `kani` step runs `scripts/list-proofs.py --check`, which fails when a
-  harness has no `Bounds:` line. It then runs `cargo kani` on every crate with
+- The `kani` and `verus` steps run `scripts/list-proofs.py --check`, which fails
+  when a harness has no `Bounds:` line, when a proof has no `Guards:` or
+  `Mutant:` line, or when one of them no longer matches the code.
+- The `kani` step runs `cargo kani` on every crate with
   `cfg(kani)` code and fails when a crate verifies fewer harnesses than it
   lists.
 - The `verus` step runs `cargo verus verify` on `rust/verus`, the equivalence
@@ -62,7 +81,12 @@ The current list of harnesses, twins and models with their bounds is in
 - The `models` step runs `models/check.sh`, which fails when a fixed config
   finds a violation or a `_current` config finds none.
 - The `vectors` step runs `scripts/regenerate-vectors.py --check`.
-- The `fuzz` step runs every target for 60 seconds through `scripts/fuzz.sh`.
+- The `fuzz` step runs every target through `scripts/fuzz.sh` for 30
+  seconds, or for its seconds in `rust/fuzz/budgets.txt`: 20 for targets that
+  plateau early.
+- `baukit check proofs` enforces the product caps, the headers, and that each
+  Kani harness calls the function it guards. Baukit and every product run it.
+- The `kani` step in a strict product's gate stops a harness after 60 seconds.
 
 Nothing checks that a new kernel, protocol or decoder gets the tool its class
 calls for. Review catches that, or nobody does.
@@ -85,3 +109,5 @@ as Verus here with less tooling.
 - 2026-11-25, `3768457c`: Verus twins of the HLC and token bucket added.
 - 2026-11-25, `fe8d215f`: `kani`, `models`, `verus`, `migrations`, `workflows`
   and `vectors` became gate steps.
+- 2026-12-04: products follow the same table within caps, and proofs carry
+  `Guards:` and `Mutant:` lines.

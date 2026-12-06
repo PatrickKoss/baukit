@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
 ## [0.38.0] - 2026-12-04
 
 - Add `Confidential<T>` for columns classed `confidential-prototype`. `reveal` writes the new `confidential_read` event (security class) before it returns the value, and returns an error instead of the value when the write fails.

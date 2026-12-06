@@ -238,6 +238,8 @@ fn mirror(case: &FenceCase) -> bool {
 }
 
 /// K-22 agreement: the SQL fence query and its Rust mirror agree on generated rows.
+/// Guards: baukit_erasure::kernel::fence_rejects
+/// Mutant: crates/baukit-erasure/src/kernel.rs: `at <= fence.erased_at` -> `at < fence.erased_at`
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn rejected_session_sql_agrees_with_the_mirror() -> Result<(), Box<dyn Error>> {
@@ -544,11 +546,14 @@ fn classify(result: Result<(), ErasureError>) -> Result<Expected, ErasureError> 
 }
 
 /// P-14: erase, preflight and guarded writes against a replay, conflict and fence model.
+/// Guards: baukit_erasure::store::PostgresErasureStore::guard
+/// Mutant: crates/baukit-erasure/src/store.rs: `if fenced` -> `if fenced && authenticated_at.is_none()`
 #[test]
 #[ignore = "requires Docker PostgreSQL"]
 fn erasure_service_matches_the_model() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Runtime::new()?;
-    let (container, pool, store) = runtime.block_on(postgres_database::database())?;
+    let _context = runtime.enter();
+    let (_container, pool, store) = runtime.block_on(postgres_database::database())?;
     runtime.block_on(sqlx::raw_sql(NOTES_TABLE).execute(&pool))?;
     let harness = Harness {
         service: ErasureService::new(store.clone(), IdentityRetention::<NoAccountDeleter>::Retain)?,
@@ -572,6 +577,5 @@ fn erasure_service_matches_the_model() -> Result<(), Box<dyn Error>> {
             })
             .map_err(|error| TestCaseError::fail(error.to_string()))
     })?;
-    runtime.block_on(async move { drop(container) });
     Ok(())
 }

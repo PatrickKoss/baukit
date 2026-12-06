@@ -4,6 +4,10 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
+- Breaking: `supervised_loop` records `background_loop_last_success_timestamp_seconds{loop}` under that fixed name, so the metric is part of the catalog and on the shared dashboard. `LoopSpec::new` takes only the loop name and the interval, and `LoopSpec::metric_name` is gone.
+
 ## [0.38.0] - 2026-12-04
 
 ## [0.37.0] - 2026-12-03

@@ -186,6 +186,14 @@ class TraceE2eFixtureTest(unittest.TestCase):
             ],
         )
 
+    def test_fixture_leaves_the_shared_cli_build_alone(self) -> None:
+        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_CLEAN_FAILS="1")
+        del env["TRACE_E2E_CLI_TARGET"]
+        run("fixture", str(self.parent), "tvx", env=env)
+        self.assertEqual(
+            self.tools.calls()[0].rpartition(" ")[2], str(ROOT / "cli/target/trace-e2e")
+        )
+
     def test_fixture_stops_when_the_clean_fails(self) -> None:
         env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_CLEAN_FAILS="1")
         code, output = run("fixture", str(self.parent), "tvx", env=env)

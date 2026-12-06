@@ -205,6 +205,7 @@ Lines marked `note:` never fail the run.
 | `agent-docs` | `CLAUDE.md` holds exactly one managed block equal to `lint/agent-rules.md`, and `AGENTS.md` is a symlink to `CLAUDE.md`. |
 | `observability` | Dashboards, alerts and recording rules from `[observability]` in `baukit-check.toml`. See below. Without that table it prints a note and passes. |
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |
+| `proofs` | A proof breaks the [header grammar](../docs/verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `fuzz-lockfile` | In a product whose `baukit.toml` sets `[quality] profile = "strict"` and that has `backend/fuzz/Cargo.toml`, git must not track `backend/fuzz/Cargo.lock`. The gate's fuzz step copies `backend/Cargo.lock` over it, so a committed copy drifts from the backend pins. Other repositories pass. |
 | `security` | In non-test Rust code, every `axum::serve(` call passes `into_make_service_with_connect_info`, so the IP rate limiter sees the client address. In a crate whose directory ends in `-bin`, every `.merge(x)` wraps `x` in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`. The Rust checks skip `tests.rs`, `*_tests.rs`, files under `tests`, `benches`, `examples`, `e2e` and `baukit-test` directories or a directory ending in `-test-support`, and everything after the first `#[cfg(test)]`. In YAML, `opsService.type` must be `ClusterIP`. In YAML and TOML, a CORS origin is a string under a key that, lowercased with non-alphanumerics dropped, contains `allowedorigin`, `corsorigin` or `apiorigin`. A bare `origin` key is not one. YAML files with a top-level `openapi`, `swagger` or `$schema` key are not checked for origins. A value can hold a JSON array or a comma-separated list, and the rule judges each element. `${VAR:-default}` resolves to its default. A value that is only `${VAR}` or `${VAR:?message}` is skipped, and inside a longer value such a reference resolves to nothing. An origin must not be `null` anywhere. It must start with `https://` unless the file path contains `local`. `http://` on `localhost`, `127.0.0.1` or `[::1]`, with or without a port, also passes in `compose*` and `docker-compose*` YAML files, under `.github/workflows/` and under an `e2e` directory. |
 
@@ -330,8 +331,8 @@ The rule runs the expression checks of `deploy/observability/lint/check-metric-n
 dashboard `expr` and every rule `expr:`: no `http_requests_duration_seconds`, no `service_name` in
 Loki selectors, no status classes like `"5xx"`, `job_kind` instead of `job` on worker metrics, and
 every referenced metric must exist. A metric exists when it is in Baukit's catalog, a recording rule,
-a `metrics` list, or a `counter!`, `gauge!` or `histogram!` call (or its `describe_` form) with a
-literal name under `sources`. The Python script stays the source of truth for Baukit's CI;
+a `metrics` list, or a `counter!`, `gauge!` or `histogram!` call (or its `describe_` form) under
+`sources`. The Python script stays the source of truth for Baukit's CI;
 `cli/tests/check_observability.rs` runs both on the same fixtures and on `deploy/observability`.
 LogQL pipeline stages (`json`, `logfmt`, `pattern`, `regexp`, `line_format`, `label_format`,
 `unwrap` and label filters after a parser) never count as metrics.
@@ -353,10 +354,18 @@ On top of that it checks what the product linters checked:
 
 - counters end in `_total`, gauges and histograms don't, and product
   metrics start with `metric-prefix` when it is set;
-- every emitted product metric appears on a dashboard;
+- a dashboard or an alert uses every metric that `sources` emit (OB-L13). A recording rule counts only
+  when a dashboard or an alert uses its result, and the files of every pack count. Add a panel or an
+  alert, or delete the metric; there is no exemption list;
+- a metric name is a string literal or a string constant defined in `sources`. Any other name is a
+  finding, because the rule cannot tell which metric it is;
 - every dashboard `datasource` names a datasource variable declared in `templating` or `__inputs`,
   a uid from `datasource-uids`, or a Grafana built-in;
 - a recording rule does not reuse the name of an emitted metric.
+
+Without `sources` the rule reads every Rust file of the repository except tests, benches and examples. A
+repository that emits metrics without an `[observability]` table fails. Baukit runs the rule on its own
+crates, so products do not chart the metrics those emit.
 
 `promtool check rules` and `promtool test rules` still run in the product gate; they need Docker.
 

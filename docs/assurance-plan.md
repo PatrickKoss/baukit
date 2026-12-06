@@ -175,7 +175,7 @@ on each span. These are the places where that path breaks today or can break lat
 | Job run and recurring jobs | start and end lines with `job_kind`, `job_id`, attempt, outcome | spec 2.4 (exists) | span `job {kind}` linked to the enqueuing trace | `baukit-jobs` (OB-1) |
 | Events, outbox, suite delivery | delivery outcome lines | spec 2.11 (exists) | `traceparent` in the event envelope, consumer span linked | `baukit-events`, `baukit-suite` (OB-1) |
 | Spawned tasks | inherited | none | the spawning span carried into the task | ast-grep rule OB-L4 |
-| Background loops | heartbeat line on failure | `<product>_loop_last_success_timestamp_seconds{loop}` | span per iteration | ast-grep rule OB-L5 |
+| Background loops | heartbeat line on failure | `background_loop_last_success_timestamp_seconds{loop}` | span per iteration | ast-grep rule OB-L5 |
 | Sync push and pull | conflict and rejection lines | `sync_pull_rows_total`, `sync_push_mutations_total{outcome}`, `sync_conflicts_total{table}` (new) | span per push and pull | `baukit-sync` (OB-2) |
 | Auth and admission decisions | denial lines with reason code, never the token | `auth_decisions_total{outcome,reason}` (new), rate limit metrics (exist) | span attributes `enduser.authenticated` and decision | `baukit-auth` (OB-2) |
 | Erasure and data subject requests | step lines with request id and table | `erasure_steps_total{step,outcome}`, `data_subject_requests_total{kind,outcome}` (new) | span per saga step | `baukit-erasure`, `baukit-data-subject` (OB-2); feeds the audit log (CP-4) |
@@ -676,18 +676,18 @@ then merges forward into `task/assurance`.
 - [x] `[gitops]` key for products another repository releases, so `template-files` does not require the release set (pruefstand, platform-infra request, 2026-12-03)
 - [x] product `models` and `compliance` scaffolds
 - [x] SEC-1 to SEC-3 a tenant route cannot publish Traefik's internal API (Gateway API plan, Phase 0)
-- [ ] release 0.38.0
+- [x] release 0.38.0
 
 ### 0.39.0
 
-- [ ] PV-0 ADR 0027 for products
-- [ ] PV-1 `Guards:` and `Mutant:` headers in baukit
-- [ ] PV-2 declared-mutant runner and `kani::cover!`
-- [ ] PV-3 skill `baukit-critical-proofs`
-- [ ] PV-4 `baukit check` rule `proofs`
-- [ ] PV-5 strict-profile `kani` lane and example harness
-- [ ] PV-6 Verus guidance in the skill
-- [ ] OB-L13 every emitted metric is used by a dashboard or an alert
+- [x] PV-0 ADR 0027 for products
+- [x] PV-1 `Guards:` and `Mutant:` headers in baukit
+- [x] PV-2 declared-mutant runner and `kani::cover!`
+- [x] PV-3 skill `baukit-critical-proofs`
+- [x] PV-4 `baukit check` rule `proofs`
+- [x] PV-5 strict-profile `kani` lane and example harness
+- [x] PV-6 Verus guidance in the skill
+- [ ] OB-L13 every emitted metric is used by a dashboard or an alert (rule and Baukit's own metrics done; products follow in the bump wave)
 - [ ] release 0.39.0
 - [ ] PV-7 product rollout
 
@@ -723,6 +723,9 @@ once by hand.
 - [ ] existing rules: EX-1, EX-2
 - [ ] own rules: BK-1 to BK-3
 - [ ] test rules, dead and copied code: TS-1, DC-1 to DC-4
+- [ ] React and React Native rules, typed routes: RN-1 to RN-3
+- [ ] checks for the running apps and the Maestro flows: UI-1 to UI-6
+- [ ] Kotlin linter: NA-1
 - [ ] trial: the packed lint config over every product, then two full product bumps on branches
 - [ ] release 0.41.0
 - [ ] product bumps
@@ -1071,8 +1074,33 @@ A finished plan leaves the repository (user, 2026-12-04).
   of their own Secrets, and the local alert sink refused the oversized post. The base rule now expects those reads. The user
   added the Gateway API plan, to run in parallel on its own branch; its Phase 0 went into 0.38.0.
 - 2026-12-04: The user added the TypeScript quality plan, as one release. It runs in parallel on its own branch.
+- 2026-12-04: The user extended that plan with React, React Native, running apps, Maestro and Android. iOS stays out of the release.
 - 2026-12-04: Merged SEC-1 to SEC-3 (sec). The policy also covers TraefikService and Middleware
   references. The e2e proof runs in the release gate.
+- 2026-12-05: Released 0.38.0 (PR #57, merge 025ab5530, tag v0.38.0). Hosted `Platform e2e` failed
+  twice on 8e9c328fc: only the Falco DaemonSet never became ready. 3db287b94 gives Falco its
+  production memory (1Gi, `falco-k8saudit` 256Mi) and Grafana 512Mi in the e2e cluster, and `run.sh`
+  now prints the reason and logs of every pod that is not ready. Why the old limits failed on the
+  hosted runners is not proven. The local `--affected 8e9c328fc` gate passed in 1111 s with no failed,
+  skipped or cached steps, and hosted CI passed on the PR head and on main. Not run for 0.38.0: the
+  `fixture-gate` trace scenario and the reverts `joblease-attempt`, `bff-inline-refresh`,
+  `erasure-any-not-found` and `erasure-lock-free-guard`. Open from the 0.38.0 list: KY-6 waits for all
+  13 products passing `baukit policy check`; no Clerk or WorkOS production image has signed in against
+  the lab Keycloak yet.
+- 2026-12-05: The eight Docker-backed proof mutants ran on 933a4094c (`scripts/proof-mutants.py P-04
+  P-08 P-10 P-11 P-13 P-14 sql_lease_predicate_agrees_with_the_mirror
+  rejected_session_sql_agrees_with_the_mirror`). Each proof holds on the code and catches its mutant.
+  P-10 first gave no verdict because the worktree had no `tla2tools` in `.tools`; after
+  `scripts/install-deploy-tools.sh --only tla2tools` it holds and catches `GREATEST($5, attempts)`.
+- 2026-12-05: Gate 1 for 0.39.0 on 7d2d30af3 failed on drift since 0.38.0: 16 new findings on aws-cli
+  2.40.4, minimatch 11.0.9 and glob 7.2.3 advisories in the generated fixtures, and suite-features
+  refusing `cargo clean` because proof-mutants had created rust/target without CACHEDIR.TAG. drift039
+  bumped aws-cli to 2.43.3, moved minimatch to 11.0.10 everywhere, made proof-mutants create the
+  target dir as cargo does (with a test that fails without it), and ignored GHSA-c6wh-w8c3-cv3g until
+  2027-03-05: jest 29 needs glob 7, and glob 14 breaks its coverage; the fix is Expo SDK 58 with jest
+  30. The browser connect timeouts and the postgres-failover RTO miss came at load 196. Gate 3 on
+  f049e450e passed in 1988 s with no cache, all fixture flavors and every cluster suite. PV-2 and PV-5
+  done; their nightly jobs run in hosted CI after the push.
 
 ## Sources
 

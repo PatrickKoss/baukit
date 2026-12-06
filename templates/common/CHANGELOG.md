@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
+{% if context.web or context.mobile %}- `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml` move the `minimatch@10` and `minimatch@11` overrides to 11.0.10 (GHSA-3924-r96c-gp9w). Change both lines in a forked workspace file and run `corepack pnpm install`.
+{% endif %}{% if context.mobile %}- `osv-scanner.toml` ignores GHSA-c6wh-w8c3-cv3g until 2027-03-05: jest 29, which jest-expo 57 needs, loads glob 7, and the only fixed glob (14.0.6) breaks jest's coverage. Copy the entry.
+{% endif %}{% if context.backend %}- Breaking: `baukit check proofs` checks Kani, Verus and property test headers, that each harness calls the function it guards, and the caps of 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models. Add `Guards:` and `Mutant:` lines to existing harnesses, and add `proofs` to the `baukit check` line in `.github/workflows/ci.yml`. The first harness also needs `unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }` under `[workspace.lints.rust]` in `backend/Cargo.toml`.
+{% endif %}{% if context.backend and context.quality_strict %}- The gate runs a `kani` step once a crate under `backend/crates` has `cfg(kani)` code. Copy `scripts/quality-gate.sh`, `scripts/gate.py` and `.github/workflows/nightly.yml`, which runs longer Kani and fuzz budgets every night.
+{% endif %}{% if context.backend %}- `baukit check observability` fails a metric your backend emits that no dashboard panel and no alert in this repository uses, and a metric name that is neither a string literal nor a string constant. Add a panel or an alert for each reported metric, or delete the metric.
+- Baukit's service dashboard now charts every metric Baukit emits. If you run `deploy/smoke/k3d-smoke.sh` or `verify-observability.sh`, list the metrics of the Baukit crates you do not use in the known-gaps file.
+{% endif %}{% if context.platform and not context.auth_enabled %}- `baukit_runtime::LoopSpec::new` takes only the loop name and the interval. Drop the metric prefix argument in `backend/crates/<app>-bin/src/platform.rs`. The heartbeat is now `background_loop_last_success_timestamp_seconds{loop}`, so change queries on `{{ context.app_crate }}_loop_last_success_timestamp_seconds` and drop that name from `product-metrics.txt`.
+{% endif %}
 ## [0.38.0] - 2026-12-04
 
 {% if context.web %}- The web build pins every script with `integrity`, fails for a script `web/csp/script-inventory.json` does not list, and can apply a strict payment page policy. The web image logs CSP violation reports from `/csp-reports`. Its access log no longer prints query strings or the `Referer`, which held sign-in codes. `web/nginx/*.conf` and `web/scripts/image-smoke.sh` are template-owned, so copy them from the template. Also copy `web/csp/` and the `scripts:inventory` script in `web/package.json` from a fresh render, keep your origins in `web/csp/origins.ts`, pass `payment: PAYMENT_PROVIDER` in `web/vite.config.ts`, run `pnpm run scripts:inventory` and fill in each empty purpose.
