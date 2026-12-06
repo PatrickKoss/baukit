@@ -9,7 +9,8 @@ spec:
     times a second. An image tag change rolls both replicas with maxUnavailable 0 and the preStop
     drain, and no request fails. A force-deleted replica gets no preStop, so Traefik keeps routing
     to it until the EndpointSlice update reaches its provider; at most kill_shed_budget requests
-    fail in that window and the replacement pod comes up.
+    fail in that window and the replacement pod comes up. A new Traefik pod does not start while
+    the sync target refuses it, and the old pod keeps serving.
   namespaceTemplate:
     metadata:
       labels:
@@ -172,3 +173,19 @@ spec:
                 fi
               fi
               kubectl -n traefik rollout status deployment/traefik --timeout=3m
+    # The sync target stands in for every backend's NetworkPolicy ipsets, which kube-router fills
+    # in one full sync after the pod gets its IP. See deploy/platform/traefik/README.md.
+    - name: traefik-start-waits-for-sync
+      try:
+        - script:
+            timeout: 8m
+            content: bash ./sync-gate.sh run
+      catch:
+        - script:
+            content: |
+              kubectl -n traefik get deployment,replicasets,pods,networkpolicies -o wide
+              kubectl -n traefik get events --sort-by=.lastTimestamp | tail -30
+      cleanup:
+        - script:
+            timeout: 4m
+            content: bash ./sync-gate.sh restore

@@ -44,6 +44,45 @@ entrypoint middleware list with a reviewed alternative. The objects are
 rendered through the chart so Helm installs the Traefik CRDs before creating
 them.
 
+## Startup waits for the NetworkPolicy sync
+
+k3s enforces NetworkPolicies with kube-router. It adds a new pod's IP to the
+ipsets of every policy that admits it in one full sync, which runs
+asynchronously once the pod has an IP, and Ready plays no part in it
+(`OnPodUpdate` in k3s-io/kube-router `pkg/controllers/netpol/pod.go`). Until
+that sync lands, every backend's chain rejects the new Traefik pod's dials, and
+Traefik answers `502 Bad Gateway` with `connect: connection refused`. Without a
+gate the pod went Ready up to 6 s before its sync in 1 of 10 rollouts under
+load.
+
+The chart release adds Deployment and Service `traefik-sync-target`, one pod
+that accepts TCP on port 8090 and closes the connection. It runs the Traefik
+image's busybox `nc`, so it needs no image of its own and moves with the
+Traefik pin. NetworkPolicy `allow-sync-target-from-traefik` admits only pods
+labelled `app.kubernetes.io/name: traefik` on that port, and
+`allow-traefik-to-sync-target` lets Traefik dial it. Traefik's `startupProbe`
+runs `nc -z -w 2 traefik-sync-target 8090` inside the Traefik pod every second.
+The dial gets through only after the sync that writes the target's set, and that
+same sync writes the backends' sets, so readiness starts only after the backends
+admit the pod. kubelet's `httpGet` and `tcpSocket` probes come from the node and
+would prove nothing here.
+
+The probe allows 120 failures at 1 s, so a sync that takes tens of seconds
+still starts the pod. It is a startup probe, not a readiness probe: a running
+pod never runs it again, so a dead target cannot take a serving Traefik out of
+service. If the target is down or its policy is wrong during a rollout, the new
+pod never starts. kubelet restarts its container after 120 s with back-off, the
+Deployment sees no progress after `progressDeadlineSeconds`, and helm-controller
+fails the upgrade after its 5 m timeout. With `maxUnavailable: 0` the old pods
+keep serving all along. A Traefik container that restarts inside a running pod
+runs the startup probe again and waits for the target too.
+
+The target is not a trust boundary: it accepts a connection and sends nothing,
+and only Traefik pods reach it. e2e `api-disruption` step
+`traefik-start-waits-for-sync` empties the target's policy, rolls Traefik under
+load, checks that the new pod stays unstarted for 45 s while the old pod serves
+every request, then restores the policy and waits for the rollout.
+
 ## Edge hardening
 
 Every TLS router uses the `default` TLSOption in the `traefik` namespace,

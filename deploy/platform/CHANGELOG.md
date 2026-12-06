@@ -17,6 +17,7 @@
 - Breaking: the Traefik alerts, recording rules and dashboard group by the new label `backend` instead of `service`, so silences and queries on `service` need the new label. The value is `<namespace>-<service>` for an HTTPRoute and Traefik's service name for the other route kinds. The old label named the scraped metrics Service, so the alerts mixed all backends.
 - `kyverno_suites.py` fails a kyverno test that expects a pass or fail for a resource its policy never matched. The Kyverno CLI passes it.
 - Tenant admins manage HTTPRoutes in their namespace. They get no write access to any other Gateway API kind. The Kyverno controllers read HTTPRoutes. The k3d smoke installs schemaless Gateway API CRDs, which the route policies need to admit an Ingress.
+- Fixes the 0.39.0 known issue: a new Traefik pod no longer answers `502 Bad Gateway` during a rollout while kube-router has not yet added its IP to the backends' NetworkPolicy ipsets. A `startupProbe` in the Traefik pod dials the new `traefik-sync-target` Deployment in namespace `traefik`, which a NetworkPolicy opens only to Traefik pods, and the pod starts only once that dial gets through. A Traefik pod that cannot reach the target within 120 s restarts and never takes traffic, and with `maxUnavailable: 0` the old pod keeps serving. e2e `api-disruption` blocks the target, rolls Traefik under load and checks that the new pod stays unstarted while no request fails.
 
 ## [0.39.0] - 2026-12-05
 
