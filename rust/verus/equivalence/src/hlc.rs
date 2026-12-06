@@ -92,15 +92,29 @@ mod tests {
         })
     }
 
-    /// Wall clock, physical clock and remote timestamp, with the remote at most
-    /// 2 ms from the wall clock in half the cases.
+    /// Wall clock, physical clock and remote timestamp. A third of the cases come
+    /// from `same_millisecond`; in half of the rest the remote is at most 2 ms
+    /// from the wall clock.
     fn observed() -> impl Strategy<Value = (i64, i64, i64)> {
-        clocks().prop_flat_map(|(wall, physical)| {
+        let nearby = clocks().prop_flat_map(|(wall, physical)| {
             let near = (-2_i64..=2, 0_i64..1_000).prop_map(move |(offset, count)| {
                 let remote_wall = wall.saturating_add(offset);
                 production::encode(remote_wall, count).unwrap_or(remote_wall)
             });
             (Just(wall), Just(physical), prop_oneof![component(), near])
+        });
+        prop_oneof![2 => nearby, 1 => same_millisecond()]
+    }
+
+    /// The wall clock and the remote share a millisecond the physical clock has
+    /// not passed, so only the two counters decide the next counter.
+    fn same_millisecond() -> impl Strategy<Value = (i64, i64, i64)> {
+        (1_i64..2_000, 0_i64..=1, 0_i64..1_000).prop_map(|(wall, lag, count)| {
+            (
+                wall,
+                wall - lag,
+                production::encode(wall, count).unwrap_or(wall),
+            )
         })
     }
 
