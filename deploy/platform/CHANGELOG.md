@@ -2,9 +2,12 @@
 
 ## [Unreleased]
 
+- The e2e netpol matrix finds a probe Job's pod by the Job's UID instead of its name. A row that reran in a fresh pod could see the old Job's terminating pod first and then no pod, and fail with `kubectl wait pod/` and an empty name.
+
 ## [0.39.0] - 2026-12-05
 
 - The `rustfs-create-bucket` Job's aws-cli moves from 2.40.4 to 2.43.3, which clears 16 CVEs trivy reported on 2026-12-05 in the 2.40.4 image.
+- CVE-2026-137197, a cross-spawn command injection that needs Windows, and CVE-2026-140229, node-tar memory exhaustion from compressed input, join the image findings of `posthog/posthog:release-1.43.1`. The image bundles cross-spawn 7.0.3 and tar 6.1.12 and 6.1.13, and no newer PostHog release exists.
 
 ## [0.38.0] - 2026-12-04
 
