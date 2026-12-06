@@ -95,7 +95,7 @@ class IngressSuiteWebTests(unittest.TestCase):
             for doc in yaml.safe_load_all(rendered)
             if doc
         }
-        for kind in ["Service", "Ingress", "NetworkPolicy"]:
+        for kind in ["Service", "HTTPRoute", "NetworkPolicy"]:
             name = "echo-web-ingress" if kind == "NetworkPolicy" else "echo-web"
             self.assertIn((kind, name), documents)
         container = documents["Deployment", "echo-web"]["spec"]["template"]["spec"]["containers"][0]

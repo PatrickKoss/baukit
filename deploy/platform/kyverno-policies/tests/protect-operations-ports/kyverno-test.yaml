@@ -6,6 +6,8 @@ policies:
   - ../../policies/protect-operations-ports.yaml
 resources:
   - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
 results:
   - isValidatingPolicy: true
     policy: protect-operations-ports
@@ -26,4 +28,14 @@ results:
     policy: protect-operations-ports
     kind: Ingress
     resources: [ops-number, ops-name]
+    result: fail
+  - isValidatingPolicy: true
+    policy: protect-operations-ports
+    kind: HTTPRoute
+    resources: [app-route]
+    result: pass
+  - isValidatingPolicy: true
+    policy: protect-operations-ports
+    kind: HTTPRoute
+    resources: [ops-route, ops-mirror, ops-backend-mirror]
     result: fail

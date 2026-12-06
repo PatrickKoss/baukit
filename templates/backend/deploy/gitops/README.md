@@ -2,18 +2,19 @@
 
 Flux applies `testing/` and `production/` as the tenant's `flux-reconciler`, which holds `admin` in
 the tenant namespace only. Both overlays share `base/`, which holds the HelmRelease of the baukit
-chart, its tenant-local `GitRepository/baukit` source, the IngressRoute and a headers Middleware.
-TLS comes from the platform wildcard in Traefik's default TLSStore, so no route names a
-Certificate. The route still lists `tls.domains` for `{{ context.gitops.domain }}`, because Flux's
-server-side apply turns an empty `tls: {}` into `null`, which the IngressRoute CRD rejects. The tenant itself (namespace, Flux registration, database, age identity) lives in the
-platform repository.
+chart, its tenant-local `GitRepository/baukit` source and one HTTPRoute per Service. Each route attaches
+to its listener (`api`{% if context.web %} or `web`{% endif %}) of the product Gateway named after the environment's namespace, in namespace
+`traefik`. The platform creates that Gateway with `deploy/platform/components/product-gateway`, with the
+hosts below and the certificate for `*.{{ context.gitops.domain }}`, and it accepts routes only from that
+namespace. Each Gateway has its own Traefik rate and connection budget per client. The tenant itself
+(namespace, product Gateway, Flux registration, database, age identity) lives in the platform repository.
 
 | Environment | Namespace | Host |{% if context.web %} Web host |{% endif %}
 |---|---|---|{% if context.web %}---|{% endif %}
 | testing | `{{ context.app_name }}-testing` | `{{ context.app_name }}-testing.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web-testing.{{ context.gitops.domain }}` |{% endif %}
 | production | `{{ context.app_name }}-production` | `{{ context.app_name }}.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web.{{ context.gitops.domain }}` |{% endif %}
 
-Testing runs one API{% if context.worker and context.web %}, one worker{% elif context.worker %} and one worker{% endif %}{% if context.web %} and one web{% endif %} pod. Production runs two{% if context.worker or context.web %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. Neither uses an HPA. Both use their own database through `{{ context.app_name }}-runtime`. The IngressRoute retries a request once through the `{{ context.app_name }}-retry` Middleware when Traefik cannot reach an API pod.
+Testing runs one API{% if context.worker and context.web %}, one worker{% elif context.worker %} and one worker{% endif %}{% if context.web %} and one web{% endif %} pod. Production runs two{% if context.worker or context.web %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. Neither uses an HPA. Both use their own database through `{{ context.app_name }}-runtime`. Traefik retries a request once when it cannot reach a pod.
 {% if context.auth_oidc or (context.auth_enabled and context.web) %}The API trusts `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}`{% if not context.auth_oidc %} in testing and {{ "Clerk" if context.auth_clerk else "WorkOS" }} in production{% endif %}{% if context.auth_oidc %}
 with the audience `{{ context.app_name }}-testing` or `{{ context.app_name }}-production`, one realm client
 per environment{% endif %}.
@@ -25,8 +26,7 @@ edit these files directly; they belong to the product.
 ## Web app
 
 The HelmRelease turns on the chart's `web` component with the `{{ context.app_name }}-web` image. The
-`{{ context.app_name }}-web` IngressRoute in `base/edge.yaml` serves it on the web host above, with an
-HSTS-only Middleware, because the image sends its own CSP and security headers. One image runs in
+`{{ context.app_name }}-web` HTTPRoute in `base/edge.yaml` serves it on the web host above. One image runs in
 both environments. Each overlay's `environment.yaml` sets the values the image reads at start under
 `web.runtime`, and the chart passes each one as `BAUKIT_WEB_<NAME>`:
 

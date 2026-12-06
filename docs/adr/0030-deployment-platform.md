@@ -48,6 +48,8 @@ These component choices hold today:
 - The Traefik Service sets `externalTrafficPolicy: Local` and its entrypoints
   trust no forwarded headers, so Traefik and the product rate limiters see the
   client address, not a node or svclb address.
+- Products reach the edge through one platform-owned Gateway, see
+  [ADR 0034](0034-gateway-api-edge.md).
 - PostHog stays on its self-host chart, fenced by NetworkPolicy and PSA
   `baseline`.
 

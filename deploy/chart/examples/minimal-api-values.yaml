@@ -41,21 +41,15 @@ migration:
 redis:
   enabled: true
 
-ingress:
+route:
   enabled: true
-  certManager:
-    clusterIssuer: letsencrypt-production
   # Coarse edge safety net; application-level identity/IP limits remain primary.
-  rateLimitMiddleware: minimal-api-traefik-ratelimit@kubernetescrd
+  rateLimitMiddleware: minimal-api-ratelimit
   hosts:
     - host: api.staging.minimal-api.example.com
       paths:
         - path: /
           pathType: Prefix
-  tls:
-    - secretName: minimal-api-staging-tls
-      hosts:
-        - api.staging.minimal-api.example.com
 
 serviceMonitor:
   enabled: false

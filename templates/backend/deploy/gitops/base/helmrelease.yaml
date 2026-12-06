@@ -93,9 +93,7 @@ spec:
 {% endif %}{% if context.mcp %}    mcp:
       enabled: true
       allowedOrigins: []
-{% endif %}    ingress:
-      enabled: false
-    serviceMonitor:
+{% endif %}    serviceMonitor:
       enabled: true
       interval: 30s
       scrapeTimeout: 10s

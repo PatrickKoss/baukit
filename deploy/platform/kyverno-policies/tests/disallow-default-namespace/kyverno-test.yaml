@@ -6,6 +6,8 @@ policies:
   - ../../policies/disallow-default-namespace.yaml
 resources:
   - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
 results:
   - isValidatingPolicy: true
     policy: disallow-default-namespace
@@ -16,4 +18,14 @@ results:
     policy: disallow-default-namespace
     kind: Deployment
     resources: [in-default]
+    result: fail
+  - isValidatingPolicy: true
+    policy: disallow-default-namespace
+    kind: HTTPRoute
+    resources: [named-route]
+    result: pass
+  - isValidatingPolicy: true
+    policy: disallow-default-namespace
+    kind: HTTPRoute
+    resources: [route-in-default]
     result: fail

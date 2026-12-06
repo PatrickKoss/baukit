@@ -361,27 +361,23 @@ workerOpsService:
     enabled: true
     path: /metrics
 
-ingress:
+# HTTPRoute to the API.
+route:
   enabled: false
-  className: traefik
-  annotations: {}
-  certManager:
-    clusterIssuer: ""
-  # Example: namespace-traefik-ratelimit@kubernetescrd
+  # The product Gateway's API listener (deploy/platform/components/product-gateway). An empty name
+  # means the Gateway named after the release namespace.
+  parentRef:
+    name: ""
+    namespace: traefik
+    sectionName: api
+  # Traefik Middleware in the release namespace, for the API and web routes.
   rateLimitMiddleware: ""
-  # A Traefik retry Middleware on the API Ingress only. Traefik retries when
-  # it cannot reach a pod and stops as soon as the pod answers, whatever the
-  # status. Needs the Traefik CRDs.
-  retry:
-    enabled: true
-    attempts: 2
-    initialInterval: 100ms
+  # Every host needs the same paths.
   hosts:
     - host: minimal-api.example.com
       paths:
         - path: /
           pathType: Prefix
-  tls: []
 
 autoscaling:
   enabled: false
@@ -406,9 +402,8 @@ serviceMonitor:
   scrapeTimeout: 10s
   labels: {}
 
-# Flagger progressive delivery for the API Deployment. Needs the Flagger and Traefik CRDs.
-# Flagger routes through a TraefikService named <fullname>-api, so the chart renders an
-# IngressRoute to it instead of the Ingress.
+# Flagger progressive delivery for the API Deployment. Needs the Flagger CRDs and route.enabled.
+# Flagger writes the HTTPRoute, so the chart renders none for the API.
 canary:
   enabled: false
   # Flagger's provider address for the chart's MetricTemplates. Empty means the
@@ -548,11 +543,12 @@ web:
   service:
     type: ClusterIP
     port: 80
-  ingress:
+  route:
     enabled: false
+    # Listener of the route.parentRef Gateway that serves the web hosts.
+    sectionName: web
     hosts:
       - host: minimal-web.example.com
-    tls: []
 
 # Optional API-only hub receiver secret. Values contain references, never secrets.
 platform:

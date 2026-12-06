@@ -26,6 +26,7 @@ resources:
   - policies/restrict-tenant-canaries.yaml
   - policies/restrict-tenant-metric-templates.yaml
   - policies/restrict-tenant-servicemonitors.yaml
+  - policies/restrict-tenant-http-routes.yaml
   - policies/restrict-tenant-traefik-routes.yaml
   - policies/restrict-wildcard-rbac.yaml
   - policies/unique-ingress-host-and-path.yaml

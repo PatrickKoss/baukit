@@ -1,0 +1,25 @@
+apiVersion: flagger.app/v1beta1
+kind: Canary
+metadata:
+  name: admission-platform-gateway
+  namespace: e2e-tenant
+spec:
+  provider: gatewayapi:v1
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: echo
+  service:
+    port: 80
+    gatewayRefs:
+      - {name: platform, namespace: traefik, sectionName: https}
+  analysis:
+    interval: 1m
+    threshold: 1
+    stepWeights: [50]
+    metrics:
+      - name: errors
+        templateRef:
+          name: errors
+        thresholdRange:
+          max: 1

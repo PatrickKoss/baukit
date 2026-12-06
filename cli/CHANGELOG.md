@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-06
+
+- Breaking for products: the generated `HTTPRoute`s attach to listener `api` or `web` of the product Gateway `traefik/<product>-testing` or `traefik/<product>-production`. Each overlay patches the Gateway name. The platform must create both Gateways with `components/product-gateway`; replace an existing `edge.yaml` and overlay by hand.
+- Breaking for products: `baukit new` and `baukit generate gitops` write one Gateway API `HTTPRoute` per Service to `deploy/gitops/base/edge.yaml`, with no `IngressRoute` and no Middleware. `generate gitops` never overwrites an existing `edge.yaml`, so replace it by hand.
+- `baukit policy check` evaluates a product that ships an HTTPRoute, and its policies may list Gateway API kinds the render lacks.
+
 ## [0.39.0] - 2026-12-05
 
 - Breaking for products: new `baukit check` rule `proofs`. It fails a Kani harness without a `Bounds:`, `Guards:` and `Mutant:` header, a header that no longer matches the code, a harness that does not call the function it guards, a Verus twin without an equivalence proof, and harnesses no script or workflow runs. A product may have at most 8 Kani harnesses, 2 Verus twins, 6 fuzz targets and 2 TLA+ models, and no setting raises that.

@@ -285,6 +285,8 @@ class SmokeOrderTest(unittest.TestCase):
         pull = self.index(lines, f"helm pull {source['url']} --version {source['ref']['tag']} ")
         kyverno = self.index(lines, "helm upgrade --install kyverno ")
         priority = self.index(lines, "kubectl apply -f ", "/cluster-baseline/priority-classes.yaml")
+        crds = self.index(lines, "kubectl wait --for=condition=Established ")
+        role = self.index(lines, "kubectl apply -f ", "/kyverno/httproute-rbac.yaml")
         allowlist = self.index(lines, "kubectl -n kyverno create configmap baukit-registry-")
         policies = self.index(lines, "kubectl apply -f ", "/policies.yaml") + 1
         namespace = self.index(lines, "kubectl label --local -f - -o yaml baukit.dev/tenant=true")
@@ -292,6 +294,8 @@ class SmokeOrderTest(unittest.TestCase):
         self.assertLess(pull, kyverno)
         self.assertLess(priority, kyverno)
         self.assertIn("/kyverno-stub.tgz ", lines[kyverno])
+        self.assertLess(crds, kyverno)
+        self.assertLess(role, kyverno)
         self.assertLess(kyverno, allowlist)
         self.assertLess(allowlist, policies)
         self.assertLess(policies, namespace)

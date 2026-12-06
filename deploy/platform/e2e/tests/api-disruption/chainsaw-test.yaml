@@ -9,7 +9,8 @@ spec:
     times a second. An image tag change rolls both replicas with maxUnavailable 0 and the preStop
     drain, and no request fails. A force-deleted replica gets no preStop, so Traefik keeps routing
     to it until the EndpointSlice update reaches its provider; at most kill_shed_budget requests
-    fail in that window and the replacement pod comes up.
+    fail in that window and the replacement pod comes up. A new Traefik pod does not start while
+    the sync target refuses it, and the old pod keeps serving.
   namespaceTemplate:
     metadata:
       labels:
@@ -22,11 +23,15 @@ spec:
     exec: 5m
   steps:
     - name: install-two-replicas
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
       try:
         - script:
             timeout: 5m
             content: |
               set -eu
+              bash ../../product-gateway.sh "$NAMESPACE" echo-disruption.localhost echo-disruption-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --wait --timeout 4m
         - assert:
@@ -168,3 +173,23 @@ spec:
                 fi
               fi
               kubectl -n traefik rollout status deployment/traefik --timeout=3m
+    # The sync target stands in for every backend's NetworkPolicy ipsets, which kube-router fills
+    # in one full sync after the pod gets its IP. See deploy/platform/traefik/README.md.
+    - name: traefik-start-waits-for-sync
+      try:
+        - script:
+            timeout: 8m
+            content: bash ./sync-gate.sh run
+      catch:
+        - script:
+            content: |
+              kubectl -n traefik get deployment,replicasets,pods,networkpolicies -o wide
+              kubectl -n traefik get events --sort-by=.lastTimestamp | tail -30
+              # Traefik's own record of each loader request it saw that failed or took over 1 s.
+              kubectl -n traefik logs -l app.kubernetes.io/name=traefik --since=10m --prefix \
+                | grep '"RequestHost":"echo-disruption.localhost"' \
+                | grep -E '"DownstreamStatus":[45][0-9][0-9]|"Duration":[0-9]{10,}' || true
+      cleanup:
+        - script:
+            timeout: 4m
+            content: bash ./sync-gate.sh restore

@@ -1,0 +1,578 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: own-route
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: explicit-defaults
+  namespace: shop
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: shop
+      namespace: traefik
+      sectionName: api
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {group: "", kind: Service, name: web, namespace: shop, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: flagger-route
+  namespace: shop
+spec:
+  parentRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - matches:
+        - path: {type: Exact, value: /mcp}
+        - path: {type: PathPrefix, value: /v1}
+      backendRefs:
+        - {group: "", kind: Service, name: web-primary, port: 80, weight: 100}
+        - {group: "", kind: Service, name: web-canary, port: 80, weight: 0}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: own-ingress-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [own.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: own-mirror
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: RequestMirror, requestMirror: {backendRef: {name: shadow, port: 80}}}
+      backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 30s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: longest-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 60s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: own-middleware
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: ExtensionRef, extensionRef: {group: traefik.io, kind: Middleware, name: rate-limit}}
+      backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: redirect
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: RequestRedirect, requestRedirect: {scheme: https}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-name
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: other, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-namespace
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-section
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-listenerset
+  namespace: shop
+spec:
+  parentRefs:
+    - {kind: ListenerSet, name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-service
+  namespace: shop
+spec:
+  parentRefs:
+    - {group: "", kind: Service, name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-group
+  namespace: shop
+spec:
+  parentRefs:
+    - {group: example.test, name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: second-parent
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+    - {name: private, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: no-hostnames
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: wildcard
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: ["*.example.test"]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: taken-http-route-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test, gateway.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: taken-route-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [route.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: taken-tcp-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [tcp.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: taken-ingress-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [ingress.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: upper-case-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [GATEWAY.Example.Test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spaced-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [" gateway.example.test "]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: trailing-dot-host
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [gateway.example.test.]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: foreign-backend
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, namespace: other, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: internal-backend
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {group: traefik.io, kind: TraefikService, name: api@internal}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: traefik-service-backend
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {group: traefik.io, kind: TraefikService, name: web}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: foreign-group-backend
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {group: example.test, name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: second-backend
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+        - {name: web, namespace: other, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: foreign-mirror
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: RequestMirror, requestMirror: {backendRef: {name: web, namespace: other, port: 80}}}
+      backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: internal-mirror
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: RequestMirror, requestMirror: {backendRef: {group: traefik.io, kind: TraefikService, name: api@internal}}}
+      backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: backend-filter-mirror
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - name: web
+          port: 80
+          filters:
+            - {type: RequestMirror, requestMirror: {backendRef: {group: traefik.io, kind: TraefikService, name: api@internal}}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: backend-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {backendRequest: 10s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 0s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zero-milliseconds-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 0ms}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: long-request-timeout
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+      timeouts: {request: 1m1s}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: service-extension
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: ExtensionRef, extensionRef: {group: traefik.io, kind: TraefikService, name: api}}
+      backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: foreign-group-extension
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: ExtensionRef, extensionRef: {group: example.test, kind: Middleware, name: rate-limit}}
+      backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: backend-filter-extension
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: shop, namespace: traefik, sectionName: api}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - name: web
+          port: 80
+          filters:
+            - {type: ExtensionRef, extensionRef: {group: traefik.io, kind: TraefikService, name: api}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: platform-route
+  namespace: platform
+spec:
+  parentRefs:
+    - {name: private, namespace: traefik}
+  hostnames: ["*.platform.test"]
+  rules:
+    - backendRefs:
+        - {group: traefik.io, kind: TraefikService, name: api@internal}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: parent-platform
+  namespace: shop
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}

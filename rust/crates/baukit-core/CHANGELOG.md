@@ -4,6 +4,8 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-06
+
 ## [0.39.0] - 2026-12-05
 
 ## [0.38.0] - 2026-12-04

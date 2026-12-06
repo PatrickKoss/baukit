@@ -17,7 +17,6 @@ SPEC.loader.exec_module(check)
 
 DOMAIN = "lab.example.com"
 ISSUER = "https://identity.example.com/realms/lab"
-TLS = {"domains": [{"main": DOMAIN, "sans": [f"*.{DOMAIN}"]}]}
 
 
 def manifest(web: bool = True, auth: str | None = "oidc") -> dict:
@@ -31,8 +30,9 @@ def web_route(host: str = "demo-web-testing.lab.example.com") -> dict:
     return {
         "metadata": {"name": "demo-web"},
         "spec": {
-            "routes": [{"match": f"Host(`{host}`)", "services": [{"name": "demo-web"}]}],
-            "tls": TLS,
+            "parentRefs": [{"name": "demo-testing", "namespace": "traefik", "sectionName": "web"}],
+            "hostnames": [host],
+            "rules": [{"backendRefs": [{"name": "demo-web", "port": 80}]}],
         },
     }
 
@@ -130,7 +130,35 @@ class CheckWebTest(unittest.TestCase):
         routes = {"demo-web": web_route("demo-testing.lab.example.com")}
         errors = self.run_check(manifest(), routes, [web_deployment(WEB_ENV)])
         self.assertEqual(
-            errors, ["testing: demo-web route matches Host(`demo-testing.lab.example.com`)"]
+            errors,
+            [
+                "testing: demo-web route serves ['demo-testing.lab.example.com'], "
+                "want demo-web-testing.lab.example.com"
+            ],
+        )
+
+    def test_a_route_must_name_the_web_listener_of_the_product_gateway(self) -> None:
+        route = web_route()
+        del route["spec"]["parentRefs"][0]["sectionName"]
+        errors = self.run_check(manifest(), {"demo-web": route}, [web_deployment(WEB_ENV)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("demo-web route attaches to", errors[0])
+
+    def test_a_route_on_the_platform_gateway_is_refused(self) -> None:
+        route = web_route()
+        route["spec"]["parentRefs"] = [
+            {"name": "platform", "namespace": "traefik", "sectionName": "https"}
+        ]
+        errors = self.run_check(manifest(), {"demo-web": route}, [web_deployment(WEB_ENV)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("want {'name': 'demo-testing'", errors[0])
+
+    def test_every_backend_must_be_a_rendered_service(self) -> None:
+        route = web_route()
+        self.assertEqual(check.check_backends([route], {"demo-web"}, "testing"), [])
+        self.assertEqual(
+            check.check_backends([route], {"demo"}, "testing"),
+            ["testing: route targets Service demo-web, chart renders ['demo']"],
         )
 
     def test_the_oidc_runtime_env_must_match_the_api(self) -> None:

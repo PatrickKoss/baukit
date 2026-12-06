@@ -1,5 +1,6 @@
 # Tenant namespaces bind ClusterRole admin to their flux-reconciler. Kubernetes aggregates these
-# rules into admin, edit and view, so tenants manage the traefik objects baukit-app products ship.
+# rules into admin, edit and view, so tenants manage the traefik objects and HTTPRoutes
+# products ship. The platform owns every other Gateway API kind.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -15,6 +16,10 @@ rules:
       - ingressroutes
       - middlewares
       - traefikservices
+    verbs: [create, delete, deletecollection, patch, update]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources:
+      - httproutes
     verbs: [create, delete, deletecollection, patch, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -33,6 +38,10 @@ rules:
       - ingressroutes
       - middlewares
       - traefikservices
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources:
+      - httproutes
     verbs: [get, list, watch]
 ---
 # restrict-tenant-traefik-routes compares HostSNI against every IngressRouteTCP. Only the Kyverno

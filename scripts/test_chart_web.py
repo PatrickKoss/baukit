@@ -123,10 +123,10 @@ class WebChartTest(unittest.TestCase):
         self.assertIn("contentSecurityPolicy", result.stderr)
 
     def test_the_image_owns_the_nginx_config(self) -> None:
-        documents = web_documents("--set", "web.ingress.enabled=true")
+        documents = web_documents("--set", "web.route.enabled=true")
         self.assertEqual(
             {doc["kind"] for doc in documents},
-            {"Deployment", "Service", "Ingress", "NetworkPolicy"},
+            {"Deployment", "Service", "HTTPRoute", "NetworkPolicy"},
         )
         pod = next(doc for doc in documents if doc["kind"] == "Deployment")["spec"]["template"]
         self.assertNotIn("checksum/config", pod["metadata"].get("annotations", {}))

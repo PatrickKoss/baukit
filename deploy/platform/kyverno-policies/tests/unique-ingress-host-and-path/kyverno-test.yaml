@@ -12,10 +12,10 @@ results:
   - isValidatingPolicy: true
     policy: unique-ingress-host-and-path
     kind: Ingress
-    resources: [existing, other-path, other-host]
+    resources: [existing, other-path, other-host, own-http-route]
     result: pass
   - isValidatingPolicy: true
     policy: unique-ingress-host-and-path
     kind: Ingress
-    resources: [clash]
+    resources: [clash, http-route-clash]
     result: fail

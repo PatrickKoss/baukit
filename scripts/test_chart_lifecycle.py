@@ -125,39 +125,73 @@ class AutoscalingTest(unittest.TestCase):
         )
 
 
-class RetryMiddlewareTest(unittest.TestCase):
-    MIDDLEWARE = f"{FULLNAME}-retry"
-
-    def test_api_ingress_retries_through_a_traefik_middleware(self) -> None:
-        docs = render("ingress.enabled=true")
-        middleware = by_kind(docs, "Middleware")[self.MIDDLEWARE]
-        self.assertEqual(middleware["apiVersion"], "traefik.io/v1alpha1")
-        self.assertEqual(middleware["spec"], {"retry": {"attempts": 2, "initialInterval": "100ms"}})
-        ingresses = by_kind(docs, "Ingress")
-        api = ingresses[FULLNAME]["metadata"]["annotations"]
-        chain = api["traefik.ingress.kubernetes.io/router.middlewares"].split(",")
-        self.assertEqual(chain[-1], f"{NAMESPACE}-{self.MIDDLEWARE}@kubernetescrd")
-        web = ingresses[f"{FULLNAME}-web"]["metadata"].get("annotations", {})
-        self.assertNotIn(
-            self.MIDDLEWARE, web.get("traefik.ingress.kubernetes.io/router.middlewares", "")
-        )
-
-    def test_rate_limit_runs_before_the_retry(self) -> None:
+class RouteTest(unittest.TestCase):
+    def test_a_named_gateway_and_listeners_replace_the_defaults(self) -> None:
         docs = render(
-            "ingress.enabled=true", "ingress.rateLimitMiddleware=shop-limit@kubernetescrd"
+            "route.enabled=true",
+            "web.route.enabled=true",
+            "route.parentRef.name=shop-gateway",
+            "route.parentRef.sectionName=shop-api",
+            "web.route.sectionName=shop-web",
         )
-        api = by_kind(docs, "Ingress")[FULLNAME]["metadata"]["annotations"]
+        routes = by_kind(docs, "HTTPRoute")
         self.assertEqual(
-            api["traefik.ingress.kubernetes.io/router.middlewares"],
-            f"shop-limit@kubernetescrd,{NAMESPACE}-{self.MIDDLEWARE}@kubernetescrd",
+            {name: route["spec"]["parentRefs"] for name, route in routes.items()},
+            {
+                FULLNAME: [
+                    {"name": "shop-gateway", "namespace": "traefik", "sectionName": "shop-api"}
+                ],
+                f"{FULLNAME}-web": [
+                    {"name": "shop-gateway", "namespace": "traefik", "sectionName": "shop-web"}
+                ],
+            },
         )
 
-    def test_retry_can_be_disabled(self) -> None:
-        docs = render("ingress.enabled=true", "ingress.retry.enabled=false")
+    def test_routes_attach_to_their_listener_of_the_product_gateway_without_a_middleware(
+        self,
+    ) -> None:
+        docs = render("route.enabled=true", "web.route.enabled=true")
         self.assertEqual(by_kind(docs, "Middleware"), {})
+        routes = by_kind(docs, "HTTPRoute")
+        listeners = {FULLNAME: "api", f"{FULLNAME}-web": "web"}
+        self.assertEqual(set(routes), set(listeners))
+        for name, route in routes.items():
+            with self.subTest(route=name):
+                spec = route["spec"]
+                self.assertEqual(
+                    spec["parentRefs"],
+                    [{"name": NAMESPACE, "namespace": "traefik", "sectionName": listeners[name]}],
+                )
+                [rule] = spec["rules"]
+                self.assertNotIn("filters", rule)
+                self.assertNotIn("timeouts", rule)
+                self.assertEqual(rule["backendRefs"], [{"name": name, "port": 80}])
 
-    def test_no_ingress_means_no_middleware(self) -> None:
-        self.assertEqual(by_kind(render("ingress.enabled=false"), "Middleware"), {})
+    def test_the_rate_limit_runs_on_both_routes(self) -> None:
+        docs = render(
+            "route.enabled=true", "web.route.enabled=true", "route.rateLimitMiddleware=shop-limit"
+        )
+        limit = {"group": "traefik.io", "kind": "Middleware", "name": "shop-limit"}
+        for name, route in by_kind(docs, "HTTPRoute").items():
+            with self.subTest(route=name):
+                [rule] = route["spec"]["rules"]
+                self.assertEqual(rule["filters"], [{"type": "ExtensionRef", "extensionRef": limit}])
+
+    def test_a_provider_qualified_middleware_name_is_refused(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "rateLimitMiddleware"):
+            render("route.enabled=true", "route.rateLimitMiddleware=shop-limit@kubernetescrd")
+
+    def test_hosts_with_different_paths_are_refused(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "must all list the same paths"):
+            render(
+                "route.enabled=true",
+                "route.hosts[0].host=a.example.com",
+                "route.hosts[0].paths[0].path=/a",
+                "route.hosts[0].paths[0].pathType=Prefix",
+                "route.hosts[1].host=b.example.com",
+                "route.hosts[1].paths[0].path=/b",
+                "route.hosts[1].paths[0].pathType=Prefix",
+            )
 
 
 if __name__ == "__main__":

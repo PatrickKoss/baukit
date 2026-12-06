@@ -1,91 +1,40 @@
-# TLS comes from the platform wildcard in Traefik's default TLSStore, so the route names no secret.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: {{ context.app_name }}-headers
-  labels:
-    app.kubernetes.io/part-of: {{ context.app_name }}
-    baukit.dev/product: {{ context.app_name }}
-spec:
-  headers:
-    stsSeconds: 31536000
-    stsIncludeSubdomains: true
-    contentTypeNosniff: true
-    frameDeny: true
-    referrerPolicy: strict-origin-when-cross-origin
----
-# Retries only when Traefik cannot reach an API pod; it stops once a pod answers, whatever the status.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: {{ context.app_name }}-retry
-  labels:
-    app.kubernetes.io/part-of: {{ context.app_name }}
-    baukit.dev/product: {{ context.app_name }}
-spec:
-  retry:
-    attempts: 2
-    initialInterval: 100ms
----
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
+# The product Gateway traefik/<namespace> holds the certificate; Traefik's entrypoint adds the security
+# headers, limits and retry. Each overlay names its environment's Gateway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
 metadata:
   name: {{ context.app_name }}
   labels:
     app.kubernetes.io/part-of: {{ context.app_name }}
     baukit.dev/product: {{ context.app_name }}
 spec:
-  entryPoints: [websecure]
-  routes:
-    - kind: Rule
-      match: Host(`{{ context.app_name }}.invalid`)
-      middlewares:
-        - name: {{ context.app_name }}-headers
-        - name: {{ context.app_name }}-retry
-      services:
-        - kind: Service
-          name: {{ context.app_name }}
+  parentRefs:
+    - name: {{ context.app_name }}
+      namespace: traefik
+      sectionName: api
+  hostnames:
+    - {{ context.app_name }}.invalid
+  rules:
+    - backendRefs:
+        - name: {{ context.app_name }}
           port: 80
-  tls:
-    domains:
-      - main: {{ context.gitops.domain }}
-        sans:
-          - "*.{{ context.gitops.domain }}"
 {% if context.web %}---
-# The web image sends its own CSP and security headers; the edge adds only HSTS.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: {{ context.app_name }}-web-headers
-  labels:
-    app.kubernetes.io/part-of: {{ context.app_name }}
-    baukit.dev/product: {{ context.app_name }}
-spec:
-  headers:
-    stsSeconds: 31536000
-    stsIncludeSubdomains: true
----
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
 metadata:
   name: {{ context.app_name }}-web
   labels:
     app.kubernetes.io/part-of: {{ context.app_name }}
     baukit.dev/product: {{ context.app_name }}
 spec:
-  entryPoints: [websecure]
-  routes:
-    - kind: Rule
-      match: Host(`{{ context.app_name }}-web.invalid`)
-      middlewares:
-        - name: {{ context.app_name }}-web-headers
-      services:
-        - kind: Service
-          name: {{ context.app_name }}-web
+  parentRefs:
+    - name: {{ context.app_name }}
+      namespace: traefik
+      sectionName: web
+  hostnames:
+    - {{ context.app_name }}-web.invalid
+  rules:
+    - backendRefs:
+        - name: {{ context.app_name }}-web
           port: 80
-  tls:
-    domains:
-      - main: {{ context.gitops.domain }}
-        sans:
-          - "*.{{ context.gitops.domain }}"
 {% endif %}

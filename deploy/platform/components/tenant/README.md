@@ -19,6 +19,8 @@ components:
 The component adds:
 
 - the PSA `restricted` labels and `baukit.dev/tenant: "true"`, which select the Kyverno tenant policies;
+- `baukit.dev/ingress-backend: "true"`, which lets Traefik's NetworkPolicy reach the namespace's pods. Its routes
+  attach only to its own product Gateway, which `components/product-gateway` stamps;
 - ServiceAccount `flux-reconciler` (no token automount) and RoleBinding `flux-reconciler` to the
   `admin` ClusterRole in the tenant namespace only;
 - `spec.serviceAccountName: flux-reconciler` on every Kustomization and HelmRelease in the build;

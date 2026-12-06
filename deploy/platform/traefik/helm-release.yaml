@@ -50,6 +50,10 @@ spec:
       - --serversTransport.forwardingTimeouts.responseHeaderTimeout=35s
       # Below the API's 10 s header read timeout, which also closes idle keep-alive connections.
       - --serversTransport.forwardingTimeouts.idleConnTimeout=5s
+    # Traefik applies no TLSOption to Gateway listeners. In FIPS mode Go refuses CBC and ChaCha20 there.
+    env:
+      - name: GODEBUG
+        value: fips140=on
     service:
       enabled: true
       spec:
@@ -105,6 +109,7 @@ spec:
             - traefik-default-rate-limit@kubernetescrd
             - traefik-default-connection-limit@kubernetescrd
             - traefik-default-security-headers@kubernetescrd
+            - traefik-default-retry@kubernetescrd
       metrics:
         port: 9100
         expose:
@@ -119,6 +124,15 @@ spec:
           enabled: true
           interval: 30s
           scrapeTimeout: 10s
+          # A Gateway service name holds a hash of the match rule, so a route edit renames it.
+          # backend stays the same. Prometheus stores Traefik's own service label as exported_service.
+          metricRelabelings:
+            - sourceLabels: [exported_service]
+              regex: (.+)
+              targetLabel: backend
+            - sourceLabels: [exported_service]
+              regex: httproute-.+-[0-9a-f]{20}-svc-(.+)-[0-9]+@kubernetesgateway
+              targetLabel: backend
     # allowEmptyServices answers 503 instead of 404 when a Service has no ready pod, which the edge SLI counts.
     providers:
       kubernetesCRD:
@@ -130,6 +144,11 @@ spec:
       kubernetesIngress:
         allowExternalNameServices: false
         allowEmptyServices: true
+      kubernetesGateway:
+        enabled: true
+        crossProviderNamespaces: [traefik]
+    gateway:
+      enabled: false
     tlsOptions:
       default:
         minVersion: VersionTLS12
@@ -159,7 +178,111 @@ spec:
         memory: 256Mi
       limits:
         memory: 256Mi
+    # kube-router adds a new pod's IP to the NetworkPolicy ipsets in an async full sync that can land
+    # seconds after the pod is Ready. Until then backends reject its dials and it answers 502. The
+    # sync-target admits only Traefik pods, so reaching it proves the sync that admits Traefik at
+    # every backend has landed. 120 tries at 1 s cover a slow sync.
+    startupProbe:
+      exec:
+        command: [nc, -z, -w, "2", traefik-sync-target, "8090"]
+      periodSeconds: 1
+      timeoutSeconds: 3
+      failureThreshold: 120
     extraObjects:
+      - apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: traefik-sync-target
+          labels:
+            app.kubernetes.io/name: traefik-sync-target
+            app.kubernetes.io/part-of: baukit-platform
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/name: traefik-sync-target
+          template:
+            metadata:
+              labels:
+                app.kubernetes.io/name: traefik-sync-target
+                app.kubernetes.io/part-of: baukit-platform
+            spec:
+              priorityClassName: platform-critical
+              automountServiceAccountToken: false
+              enableServiceLinks: false
+              terminationGracePeriodSeconds: 10
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seccompProfile:
+                  type: RuntimeDefault
+              containers:
+                - name: listener
+                  # Traefik itself with only a ping entrypoint: no new image and no shell tool in the target.
+                  image: '{{ include "traefik.image-name" . }}'
+                  imagePullPolicy: IfNotPresent
+                  command:
+                    - traefik
+                    - --entryPoints.sync.address=:8090
+                    - --ping=true
+                    - --ping.entryPoint=sync
+                    - --global.checkNewVersion=false
+                    - --global.sendAnonymousUsage=false
+                  env:
+                    # Measured: 30 parallel clients peak near 32 MiB of heap without it, 18 MiB with it.
+                    - name: GOMEMLIMIT
+                      value: 20MiB
+                  ports:
+                    - name: sync
+                      containerPort: 8090
+                      protocol: TCP
+                  startupProbe:
+                    httpGet:
+                      path: /ping
+                      port: sync
+                    periodSeconds: 2
+                    failureThreshold: 15
+                  readinessProbe:
+                    httpGet:
+                      path: /ping
+                      port: sync
+                    periodSeconds: 10
+                  livenessProbe:
+                    httpGet:
+                      path: /ping
+                      port: sync
+                    periodSeconds: 20
+                  resources:
+                    requests:
+                      cpu: 5m
+                      memory: 32Mi
+                      ephemeral-storage: 1Mi
+                    limits:
+                      memory: 32Mi
+                      ephemeral-storage: 1Mi
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    capabilities:
+                      drop:
+                        - ALL
+                    readOnlyRootFilesystem: true
+      - apiVersion: v1
+        kind: Service
+        metadata:
+          name: traefik-sync-target
+          labels:
+            app.kubernetes.io/name: traefik-sync-target
+            app.kubernetes.io/part-of: baukit-platform
+        spec:
+          type: ClusterIP
+          selector:
+            app.kubernetes.io/name: traefik-sync-target
+          ports:
+            - name: sync
+              port: 8090
+              targetPort: sync
+              protocol: TCP
       - apiVersion: traefik.io/v1alpha1
         kind: Middleware
         metadata:
@@ -193,6 +316,14 @@ spec:
             contentTypeNosniff: true
             frameDeny: true
             referrerPolicy: strict-origin-when-cross-origin
+      - apiVersion: traefik.io/v1alpha1
+        kind: Middleware
+        metadata:
+          name: default-retry
+        spec:
+          retry:
+            attempts: 2
+            initialInterval: 100ms
   # The chart has no values key for unhealthyPodEvictionPolicy.
   postRenderers:
     - kustomize:

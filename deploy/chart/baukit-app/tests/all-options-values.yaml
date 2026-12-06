@@ -159,10 +159,7 @@ web:
   runtime:
     API_URL: https://api.example.com
     OIDC_ISSUER: https://identity.example.com/realms/example
-  ingress:
+  route:
     enabled: true
     hosts:
       - host: web.example.com
-    tls:
-      - hosts: [web.example.com]
-        secretName: web-example-tls

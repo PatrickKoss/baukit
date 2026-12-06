@@ -1,0 +1,21 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: gateway-api-crds
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  interval: 10m
+  retryInterval: 30s
+  timeout: 5m
+  path: ./config/crd
+  prune: true
+  wait: true
+  deletionPolicy: Orphan
+  # Deleting a CRD deletes every Gateway and HTTPRoute in the cluster.
+  commonMetadata:
+    annotations:
+      kustomize.toolkit.fluxcd.io/prune: disabled
+  sourceRef:
+    kind: GitRepository
+    name: gateway-api

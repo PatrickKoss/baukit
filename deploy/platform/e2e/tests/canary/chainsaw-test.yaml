@@ -9,7 +9,9 @@ spec:
     echo-api-primary, and the ServiceMonitor labels its series rollout="primary" and the canary's
     rollout="canary". A new pod template whose metrics stay healthy is promoted to the primary. The
     echo-faulty image answers 500 and counts only 500s, so the error-percent gate fails twice and
-    Flagger rolls it back, leaving the primary on the healthy image.
+    Flagger rolls it back, leaving the primary on the healthy image. The release attaches to its product
+    Gateway (components/product-gateway), Flagger's route keeps it after promotion, and a burst on the
+    canary host past the entrypoint rate limit leaves a route on the platform Gateway at 200.
   namespaceTemplate:
     metadata:
       labels:
@@ -23,11 +25,15 @@ spec:
     exec: 5m
   steps:
     - name: install-and-initialize
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
       try:
         - script:
-            timeout: 5m
+            timeout: 8m
             content: |
               set -eu
+              bash ../../product-gateway.sh "$NAMESPACE" echo-canary.localhost echo-canary-web.localhost
               helm install echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --wait --timeout 4m
         - assert:
@@ -50,6 +56,103 @@ spec:
                     baukit.dev/workload: echo-api-primary
               status:
                 readyReplicas: 1
+    - name: generated-route
+      try:
+        - script:
+            content: kubectl -n "$NAMESPACE" get httproute -o yaml
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: echo-api
+              spec:
+                parentRefs:
+                  - name: ($namespace)
+                    namespace: traefik
+                    sectionName: api
+                hostnames: [echo-canary.localhost]
+                rules:
+                  - matches:
+                      - path: {type: Exact, value: /mcp}
+                      - path: {type: Exact, value: /.well-known/oauth-protected-resource}
+                      - path: {type: Exact, value: /.well-known/oauth-protected-resource/mcp}
+                      - path: {type: Exact, value: /}
+                    backendRefs:
+                      - {name: echo-api-primary, port: 80, weight: 100}
+                      - {name: echo-api-canary, port: 80, weight: 0}
+        - script:
+            timeout: 2m
+            content: |
+              set -eu
+              dir=$(mktemp -d)
+              kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
+              pf=$!
+              trap 'kill "$pf" 2>/dev/null; rm -rf "$dir"' EXIT
+              deadline=$(($(date +%s) + 30))
+              until port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log" | head -n 1) && [ -n "$port" ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo 'port-forward to traefik never started' >&2; cat "$dir/pf.log" >&2; exit 1; }
+                sleep 1
+              done
+              host=echo-canary.localhost
+              expect() {
+                code=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port$2")
+                [ "$code" = "$1" ] || { echo "$2 got $code, not $1" >&2; exit 1; }
+              }
+              deadline=$(($(date +%s) + 60))
+              until [ "$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")" = 200 ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "Traefik never served $host" >&2; exit 1; }
+                sleep 1
+              done
+              for path in / /mcp /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp; do
+                expect 200 "$path"
+              done
+              for path in /mcp/other /.well-known/oauth-protected-resource/other /other; do
+                expect 404 "$path"
+              done
+              echo 'the generated route serves the three MCP paths exactly'
+              kubectl -n "$NAMESPACE" apply -f - <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: platform
+              spec:
+                parentRefs:
+                  - name: platform
+                    namespace: traefik
+                    sectionName: https
+                hostnames: [platform.localhost]
+                rules:
+                  - matches:
+                      - path: {type: PathPrefix, value: /canary-$NAMESPACE}
+                    backendRefs:
+                      - name: echo-api-primary
+                        port: 80
+              YAML
+              other=platform.localhost
+              other_path=/canary-$NAMESPACE
+              deadline=$(($(date +%s) + 60))
+              until [ "$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port$other_path")" = 200 ]; do
+                [ "$(date +%s)" -lt "$deadline" ] || { echo "Traefik never served $other" >&2; exit 1; }
+                sleep 1
+              done
+              # While one client floods $host past the entrypoint rate limit, it asks $host and $other for one more.
+              curl -ks --parallel --parallel-max 200 --resolve "$host:$port:127.0.0.1" -o /dev/null \
+                -w '%{http_code}\n' "https://$host:$port/?n=[1-30000]" >"$dir/burst" &
+              burst=$!
+              samples=
+              for _ in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$burst" 2>/dev/null || break
+                same=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$host:$port:127.0.0.1" "https://$host:$port/")
+                sibling=$(curl -ksS -o /dev/null -w '%{http_code}' --resolve "$other:$port:127.0.0.1" "https://$other:$port$other_path")
+                samples="$samples $same/$sibling"
+                sleep 0.2
+              done
+              wait "$burst" || true
+              echo "burst on $host: $(sort "$dir/burst" | uniq -c | tr -s ' \n' ' '), samples $host/$other:$samples"
+              case "$samples" in *' 429/'*) ;; *) echo "$host never answered 429 during the burst" >&2; exit 1 ;; esac
+              case "$samples" in *'/429'*|*'/0'*|'') echo "$other was limited or unsampled while $host was over its budget" >&2; exit 1 ;; esac
+              kubectl -n "$NAMESPACE" delete httproute platform
     - name: rollout-label
       try:
         - script:
@@ -74,6 +177,7 @@ spec:
             timeout: 5m
             content: |
               set -eu
+              bash ../api-disruption/edge-load.sh start promote echo-canary.localhost 200
               helm upgrade echo ../../../../chart/baukit-app --namespace "$NAMESPACE" \
                 --values values.yaml --set podAnnotations.revision=healthy --wait --timeout 4m
         - assert:
@@ -95,6 +199,20 @@ spec:
                   metadata:
                     annotations:
                       revision: healthy
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: echo-api
+              spec:
+                parentRefs:
+                  - name: ($namespace)
+                    namespace: traefik
+                    sectionName: api
+        - script:
+            timeout: 6m
+            content: bash ../api-disruption/edge-load.sh finish promote 0 100
       catch:
         - script:
             content: |

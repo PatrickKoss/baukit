@@ -1,0 +1,18 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: admission-mirror
+  namespace: e2e-tenant
+spec:
+  parentRefs:
+    - name: e2e-tenant
+      namespace: traefik
+      sectionName: api
+  hostnames: ["admission-http.example.test"]
+  rules:
+    - filters:
+        - type: RequestMirror
+          requestMirror:
+            backendRef: {name: echo, port: 80}
+      backendRefs:
+        - {name: echo, port: 80}

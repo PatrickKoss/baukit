@@ -156,6 +156,7 @@ YAML
 platform_k3s_server_args() {
   printf '%s\n' \
     --disable=traefik \
+    --disable=gateway-api-crd \
     --secrets-encryption \
     --protect-kernel-defaults \
     "--kube-apiserver-arg=admission-control-config-file=$platform_k3s_config_mount/pod-security.yaml" \
