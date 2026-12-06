@@ -39,8 +39,11 @@ class FakeRunner:
         self.endpoints = endpoints
         self.rules = rules
         self.commands = []
+        self.jobs = 0
+        self.pod_polls = []
+        self.job_name = ""
 
-    def __call__(self, command, **_):
+    def __call__(self, command, **options):
         self.commands.append(command)
         if command[0] == "docker":
             rules = self.rules.pop(0) if isinstance(self.rules, list) else self.rules
@@ -48,15 +51,31 @@ class FakeRunner:
         args = command[1:]
         if args[0] == "exec":
             return self.done(self.exec(args[-1]))
-        job_selector = [arg for arg in args if arg.startswith(f"{probe.JOB_NAME_LABEL}=")]
+        if args[0] in ("create", "wait"):
+            return self.job(args, options)
+        job_selector = [arg for arg in args if arg.startswith(f"{probe.JOB_UID_LABEL}=")]
         if args[:2] == ["get", "pods"] and job_selector:
-            job = job_selector[0].partition("=")[2]
-            return self.done(json.dumps({"items": [{"metadata": {"name": job}}]}))
+            return self.done(json.dumps({"items": self.job_pods(job_selector[0])}))
         if args[:3] == ["get", "pods", "-A"]:
             sharers = self.sharers.pop(0) if self.sharers else []
             return self.done(json.dumps({"items": sharers}))
         answer = self.objects().get(tuple(args[:2]), "")
         return self.done(json.dumps(answer) if answer else "")
+
+    def job(self, args, options):
+        if args[0] == "create":
+            self.jobs += 1
+            self.job_name = json.loads(options["input"])["metadata"]["name"]
+            return self.done(f"uid-{self.jobs}")
+        if "pod/" in args:
+            return subprocess.CompletedProcess([], 1, "", "error: arguments in resource/name form")
+        return self.done("")
+
+    def job_pods(self, selector):
+        """Pods whose job uid matches; pod_polls scripts which job uids have a pod per poll."""
+        visible = self.pod_polls.pop(0) if self.pod_polls else [f"uid-{self.jobs}"]
+        uid = selector.partition("=")[2]
+        return [{"metadata": {"name": self.job_name}} for owner in visible if owner == uid]
 
     def objects(self):
         addresses = [{"type": "InternalIP", "address": "10.89.100.2"}]
@@ -224,6 +243,13 @@ class RunRowTests(unittest.TestCase):
         outcome = probe.run_row(probe.Cluster(runner), row("deny"), "other")
         self.assertEqual(outcome.status, "PASS")
         self.assertTrue(runner.ran("pod/other-1"))
+
+    def test_a_pod_of_the_deleted_job_is_never_taken_for_the_new_one(self):
+        runner = FakeRunner(connects=[1])
+        runner.pod_polls = [["uid-0"], [], ["uid-0", "uid-1"]]
+        outcome = self.run_row(runner, row("deny"))
+        self.assertEqual((outcome.status, outcome.detail), ("PASS", "deny (timed out)"))
+        self.assertTrue(runner.ran(f"pod/{POD}"))
 
     def test_the_probe_job_is_deleted_after_an_error(self):
         runner = FakeRunner(endpoints=False)
