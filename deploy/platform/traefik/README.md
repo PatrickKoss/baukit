@@ -164,8 +164,11 @@ their own Gateway, not to `platform`.
 `traefik`, with listeners `api` and `web` on the product's hosts and the same
 certificate Secret as `platform`. Its listeners admit routes only from that
 namespace. All Gateways live in `traefik` next to the Secret, so none needs a
-ReferenceGrant. The traefik-edge step `route-budgets` measures that one
-product's exhausted budget leaves the other product and `platform` at 200.
+ReferenceGrant. The e2e suite `traefik-route-budgets` measures that one
+product's exhausted budget leaves the other product and `platform` at 200. It
+is the one suite with `concurrent: false`: Traefik resets the budget counters
+on every configuration reload, and the other suites change routes and
+EndpointSlices, so chainsaw runs it alone before the concurrent suites start.
 
 ### Client IP
 
