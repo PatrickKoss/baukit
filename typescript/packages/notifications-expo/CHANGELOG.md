@@ -5,6 +5,17 @@
 - `ExpoNotificationsApi` declares only the fields the adapter reads, so a fake needs no cast. The `expo-notifications` module still fits it.
 - Add `openNotificationTaps`, which opens the route in a tapped notification's data after the app's route guard accepts it.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/notifications-core@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

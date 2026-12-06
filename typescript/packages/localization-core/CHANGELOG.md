@@ -4,6 +4,12 @@
 
 - Errors that replace a caught error keep it in `cause`.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
 ## 0.38.0
 
 ### Minor Changes

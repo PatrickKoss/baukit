@@ -71,6 +71,13 @@ class Output:
         return Outcome(Verdict.ERROR, "\n".join([reason, *lines]))
 
 
+CARGO_CACHEDIR_TAG = (
+    "Signature: 8a477f597d28d172789f06886806bc55\n"
+    "# This file is a cache directory tag created by cargo.\n"
+    "# For information about cache directory tags see https://bford.info/cachedir/\n"
+)
+
+
 def git(root: Path, *args: str) -> list[str]:
     command = ["git", "-C", str(root), *args]
     result = run_process(command, capture_output=True, text=True, check=True)
@@ -274,6 +281,13 @@ def run_proofs(runner: Runner, proofs: list[Proof]) -> int:
     return failures
 
 
+def proof_labels(workspace: Path) -> set[str]:
+    return {
+        f"{proof.path.relative_to(workspace)} {proof.name}"
+        for proof in proof_headers.collect(workspace)[0]
+    }
+
+
 def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy) -> list[Proof]:
     if arguments.changed_since:
         changed = changed_files(repository(arguments.root), arguments.changed_since)
@@ -283,6 +297,16 @@ def select(arguments: argparse.Namespace, proofs: list[Proof], copy: ScratchCopy
     if unknown:
         raise SystemExit(f"proof-mutants: no proof is called {', '.join(sorted(unknown))}")
     return [proof for proof in proofs if not wanted or wanted & {proof.name, proof.plan_id}]
+
+
+def cargo_target_dir(workspace: Path) -> Path:
+    """Create the workspace's target dir as cargo would, so `cargo clean` still accepts it."""
+    target = workspace / "target"
+    target.mkdir(parents=True, exist_ok=True)
+    tag = target / "CACHEDIR.TAG"
+    if not tag.exists():
+        tag.write_text(CARGO_CACHEDIR_TAG, encoding="utf-8")
+    return target
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -301,13 +325,17 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.proofs and arguments.changed_since:
         parser.error("name proofs or pass --changed-since, not both")
     arguments.root = arguments.root.resolve()
-    work = arguments.root / "target" / "proof-mutants"
+    work = cargo_target_dir(arguments.root) / "proof-mutants"
     work.mkdir(parents=True, exist_ok=True)
     with (work / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         copy = ScratchCopy(arguments.root, work)
         copy.restore()
-        proofs = select(arguments, proof_headers.collect(copy.workspace)[0], copy)
+        copied = proof_headers.collect(copy.workspace)[0]
+        if missing := proof_labels(arguments.root) - proof_labels(copy.workspace):
+            names = "\n".join(sorted(missing))
+            raise SystemExit(f"proof-mutants: git ignores these proofs:\n{names}")
+        proofs = select(arguments, copied, copy)
         failures = run_proofs(Runner(copy, work, arguments.timeout), proofs)
         copy.restore()
     print(f"proof-mutants: {len(proofs)} proofs, {failures} failures")

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-05
+
 ## [0.38.0] - 2026-12-04
 
 - The README says that `ingress.rateLimitMiddleware` takes the plain Middleware name with `canary.enabled`, not `...@kubernetescrd`.

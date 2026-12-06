@@ -131,10 +131,35 @@ class ProofMutantsTest(unittest.TestCase):
                 self.assertTrue((self.root / workspace / "target/proof-mutants").is_dir())
                 shutil.rmtree(self.root / workspace / "crates")
 
+    def test_a_workspace_that_git_ignores_is_refused(self) -> None:
+        self.write(".gitignore", "target\nrust\n")
+        for args in ([], ["--changed-since", "HEAD"]):
+            with self.subTest(args), self.assertRaisesRegex(SystemExit, "git ignores"):
+                self.run_kernel("cost < left", EXACT, *args)
+
+    def test_an_ignored_proof_next_to_a_tracked_one_is_refused(self) -> None:
+        self.write(".gitignore", "target\nhidden\n")
+        hidden = KERNEL.replace("fn admits", "fn hidden_admits")
+        self.write("rust/crates/hidden/src/lib.rs", hidden)
+        with self.assertRaisesRegex(SystemExit, "crates/hidden/src/lib.rs hidden_admits") as error:
+            self.run_kernel("cost < left", EXACT)
+        self.assertNotIn("crates/demo", str(error.exception))
+
     def test_an_unknown_proof_name_is_refused(self) -> None:
         self.write("rust/Cargo.toml", "[workspace]\n")
         with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):
             self.run_main("K-99")
+
+    def test_cargo_can_clean_the_target_dir_proof_mutants_created(self) -> None:
+        self.write("rust/crates/demo/Cargo.toml", MANIFEST)
+        self.write("rust/crates/demo/src/lib.rs", "")
+        with self.assertRaisesRegex(SystemExit, "no proof is called K-99"):
+            self.run_main("K-99")
+        manifest = self.root / "rust/crates/demo/Cargo.toml"
+        command = ["cargo", "clean", "--manifest-path", str(manifest), "-p", "demo"]
+        target = ["--target-dir", str(self.root / "rust/target")]
+        result = run_process([*command, *target], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class KaniLogTest(unittest.TestCase):

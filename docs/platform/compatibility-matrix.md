@@ -11,7 +11,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 
 | Tool | Tested baseline | Notes |
 |---|---|---|
-| Baukit | 0.38.0 | Crates, packages, templates and the chart release together at this version |
+| Baukit | 0.39.0 | Crates, packages, templates and the chart release together at this version |
 | Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.0 from `mise.toml` |
 | Node | 26.10.0 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.36.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |

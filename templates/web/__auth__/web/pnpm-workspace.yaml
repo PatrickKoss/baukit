@@ -9,8 +9,8 @@ overrides:
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
   glob@14: 14.0.7
-  minimatch@10: 11.0.9
-  minimatch@11: 11.0.9
+  minimatch@10: 11.0.10
+  minimatch@11: 11.0.10
   node-forge@1: 1.4.4
   terser@5: 5.51.4
   ws@7: 7.5.14

@@ -4,6 +4,12 @@
 
 - Add `isOneOf`, `parseJson`, `keysOf`, `CodedError` and `hasErrorCode`.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
 ## 0.38.0
 
 ### Minor Changes

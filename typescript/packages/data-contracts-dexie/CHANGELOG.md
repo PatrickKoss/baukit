@@ -4,6 +4,17 @@
 
 - Errors that replace a caught error keep it in `cause`.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

@@ -14,6 +14,12 @@
 - New export `@baukit/eslint-config/prettier` and new command `baukit-format`, which checks every tracked file prettier formats in an app.
 - The eslint plugins and `@baukit/ui-tokens` are dependencies now, so a package on a factory does not install them itself.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
 ## 0.38.0
 
 ### Minor Changes

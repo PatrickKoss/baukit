@@ -8,6 +8,17 @@
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
 - `@baukit/api-runtime/consent` stores the signed-in account's analytics choice at `/me/consents` and applies choices from other devices. A refusal that no account has taken yet survives reload and sign-out.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

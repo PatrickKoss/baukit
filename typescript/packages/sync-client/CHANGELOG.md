@@ -5,6 +5,12 @@
 - Errors that replace a caught error keep it in `cause`.
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
 ## 0.38.0
 
 ### Minor Changes

@@ -270,14 +270,16 @@ step_verus() {
   kani_setup
   run_kani_harnesses verus rust/verus/equivalence
 }
-# Kills the declared mutants of every proof the branch touches. Without a base to compare with there
-# is nothing to select, and proof-mutants-full, which takes too long for the gate, runs nightly.
+# Kills the declared mutants of every proof the branch touches since BAUKIT_GATE_BASE, or else since
+# the merge base with origin/main, the base a pull request compares with. proof-mutants-full, which
+# takes too long for the gate, runs nightly.
 step_proof_mutants() {
-  if [ -z "${BAUKIT_GATE_BASE:-}" ]; then
-    echo "proof-mutants: no BAUKIT_GATE_BASE, so no proof is selected; the nightly proof-mutants-full runs all"
-    return 0
+  base=${BAUKIT_GATE_BASE:-$(git merge-base HEAD origin/main 2>/dev/null || true)}
+  if [ -z "$base" ]; then
+    echo "proof-mutants: no merge base with origin/main; set BAUKIT_GATE_BASE" >&2
+    return 2
   fi
-  run_proof_mutants --changed-since "$BAUKIT_GATE_BASE"
+  run_proof_mutants --changed-since "$base"
 }
 step_proof_mutants_full() { run_proof_mutants; }
 run_proof_mutants() {

@@ -4,6 +4,19 @@
 
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/integrations-client@0.39.0
+  - @baukit/localization-core@0.39.0
+  - @baukit/type-guards@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

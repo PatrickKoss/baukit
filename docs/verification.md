@@ -62,7 +62,8 @@ mutant doesn't compile, when no test matches the proof, and when a run times out
 - `python3 scripts/proof-mutants.py K-05 windows_never_over_admit` runs the proofs with these ids or names.
 - `--changed-since origin/main` runs the proofs whose own file or guarded files changed.
 - The gate step `proof-mutants` uses `--changed-since` with the base of `--affected` or of the pull
-  request. A gate run without a base selects no proof. The nightly `proof-mutants-full` runs them all.
+  request. A gate run without a base compares with the merge base of `HEAD` and `origin/main`, as the
+  pull request would. The nightly `proof-mutants-full` runs them all.
 - If a test proof writes traces, `models/trace-check.sh` must accept them. P-15 fails only there.
 
 Every Kani harness needs a `kani::cover!` on a case the proof is about. The `kani` and `verus` steps

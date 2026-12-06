@@ -47,7 +47,7 @@ FINISHED_PHASES = ("Succeeded", "Failed")
 TORN_DUMP = "in kernel doesn't exist"
 POD_DEADLINE_SECONDS = 900
 JOB_TTL_SECONDS = 60
-JOB_NAME_LABEL = "batch.kubernetes.io/job-name"
+JOB_UID_LABEL = "batch.kubernetes.io/controller-uid"
 RC_MARKER = "probe-rc="
 DUMP_CHARS = 2000
 
@@ -271,8 +271,8 @@ def job_manifest(row: Row, name: str) -> dict:
     }
 
 
-def job_pod_name(cluster: Cluster, namespace: str, job: str) -> str:
-    pods = cluster.json("get", "pods", "-n", namespace, "-l", f"{JOB_NAME_LABEL}={job}")
+def job_pod_name(cluster: Cluster, namespace: str, job_uid: str) -> str:
+    pods = cluster.json("get", "pods", "-n", namespace, "-l", f"{JOB_UID_LABEL}={job_uid}")
     items = pods.get("items") or []
     return items[0]["metadata"]["name"] if items else ""
 
@@ -349,15 +349,19 @@ class Probe:
             "--wait=true",
             "--cascade=foreground",
         )
-        self.cluster.kubectl(
-            "create", "-f", "-", stdin=json.dumps(job_manifest(self.row, self.name))
-        )
+        job_uid = self.cluster.kubectl(
+            "create",
+            "-f",
+            "-",
+            "-o",
+            "jsonpath={.metadata.uid}",
+            stdin=json.dumps(job_manifest(self.row, self.name)),
+        ).strip()
         wait_until(
-            lambda: bool(job_pod_name(self.cluster, namespace, self.name)),
+            lambda: bool(self.find_pod(job_uid)),
             START_TIMEOUT_SECONDS,
             f"job {self.name} created no pod",
         )
-        self.pod = job_pod_name(self.cluster, namespace, self.name)
         self.cluster.kubectl(
             "wait",
             "-n",
@@ -391,6 +395,10 @@ class Probe:
         )
         self.node, self.address = node, address
         return node, self.node_ip(node)
+
+    def find_pod(self, job_uid: str) -> str:
+        self.pod = job_pod_name(self.cluster, self.row.namespace, job_uid)
+        return self.pod
 
     def fenced(self, node: str, address: str, max_age: float = POLL_SECONDS) -> bool:
         rules = self.cluster.node_rules(node, max_age)

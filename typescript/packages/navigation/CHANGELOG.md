@@ -6,6 +6,18 @@
 - **Breaking:** the navigation types take the app's route type as a required first parameter. `NavigationItem<NavigationIcon>` becomes `NavigationItem<AppRoute, NavigationIcon>`, and `NavigationSubItem`, `NavigationProfile`, `NavigationProfileMenuEntry`, `ActiveNavigation`, `Navigate`, `NavigationLinkProps`, `NavigationLinkRenderer`, `AppNavigationProps` and `SectionPickerProps` take it too. Pass `string` to keep the old behavior.
 - Add `createRouteGuard`, which turns an untrusted string into one of the app's routes or `null`.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.39.0
+  - @baukit/ui-tokens@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

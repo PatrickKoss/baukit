@@ -8,6 +8,12 @@
 - `WebStorageScopedPersistenceRegistryStore` and `SecureStoreScopedPersistenceRegistryStore` store the partition registry.
 - `ScopedPersistenceLifecycle.subscribe(listener)` reports state changes.
 
+## 0.39.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.39.0 train.
+
 ## 0.38.0
 
 ### Minor Changes
