@@ -200,7 +200,7 @@ pub struct CheckCommand {
     /// agent-docs: write the managed CLAUDE.md block and the AGENTS.md symlink.
     #[arg(long)]
     pub fix: bool,
-    /// suppressions: lower the maxima in baukit-check.toml to the current counts. template-files: rewrite the hashes. security-txt: renew `Expires`.
+    /// suppressions: lower the maxima in baukit-check.toml to the current counts. template-files: rewrite the hashes. security-txt: renew `Expires` in every `security.txt` in the repository, the backend and web copies alike.
     #[arg(long)]
     pub update: bool,
 }

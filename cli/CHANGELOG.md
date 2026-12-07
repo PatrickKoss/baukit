@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `baukit check security` accepts `.merge(x)` in a bin crate when `x` calls a function of the same file whose tail expression is `rate_limited(..)`, `protect_routes(..)` or `baukit_ratelimit::layers(..)`. A merge through any other helper still fails.
+- `baukit doctor`'s MCP wiring check accepts a helper that merges each router of a collection through `.merge(rate_limited(router, ..))` in a `for` loop or a `.fold`/`.for_each` closure, when the caller passes the MCP router in an array, `vec!` or local array binding, also through `.into_iter()` and `.chain(..)`. Before, it needed the literal `.merge(rate_limited(mcp`.
+- `baukit check security-txt --update` says in its help that it renews every `security.txt`, the backend and web copies alike.
 - `baukit new --dry-run` prints `add PATH` for each file the render would add to the destination and `differs PATH` for each existing file that differs, and writes nothing. With `--into-existing --dir .` it shows what an upgrade would touch in a product that diverged from the template, where a real re-render reports hundreds of conflicts and writes back files the product removed.
 - The strict gate's `images` step with a path-source baukit copies each `[backend.image] build_inputs` source into the build context. Before, the context held only `backend/`, the baukit checkout and `limits.json`, and a Dockerfile `COPY` of another input failed.
 - New backend products require serde_json 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
