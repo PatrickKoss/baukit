@@ -21,7 +21,8 @@ export const englishCatalog = {
     itemsTitle: 'Items',
     consentNotice: {
       policy_changed: 'The privacy policy changed. Please choose again.',
-      global_privacy_control: 'Your browser asks sites not to track you, so analytics is off.',
+      global_privacy_control:
+        'A browser signed in to your account asked not to be tracked, so analytics is off.',
       not_saved: 'We could not confirm your choice with the server.',
     },
   },

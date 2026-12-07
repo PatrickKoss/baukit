@@ -3,17 +3,28 @@ import { pathToFileURL } from 'node:url';
 
 const ROUTE_TYPES = new URL('../.expo/types/router.d.ts', import.meta.url);
 const FLOW = new URL('../.maestro/screens.yaml', import.meta.url);
+const SKIPPED = new URL('../.maestro/screens-skip.txt', import.meta.url);
 const EXPO_SITEMAP = '/_sitemap';
 const SIGNED_OUT_GROUP = '/(auth)';
 
+/** Reads the paths that redirect instead of rendering a screen, one per line, `#` for comments. */
+export function skippedPaths(text) {
+  return new Set(
+    text
+      .split('\n')
+      .map((line) => line.replace(/#.*/, '').trim())
+      .filter((line) => line !== ''),
+  );
+}
+
 /** Lists the static screens in Expo Router's generated route types. */
-export function staticScreens(types) {
+export function staticScreens(types, skipped = new Set()) {
   const inputs = /^\s*hrefInputParams: (.*)$/m.exec(types)?.[1];
   if (inputs === undefined) throw new Error('The route types have no hrefInputParams.');
   const signedOutByPath = new Map();
   for (const [, pathname] of inputs.matchAll(/pathname: (`[^;]*`)[;,]/g)) {
     const path = /`([^`]*)`$/.exec(pathname)[1];
-    if (path === EXPO_SITEMAP || path.includes('[')) continue;
+    if (path === EXPO_SITEMAP || path.includes('[') || skipped.has(path)) continue;
     const signedOut = pathname.includes(SIGNED_OUT_GROUP);
     signedOutByPath.set(path, signedOut && (signedOutByPath.get(path) ?? true));
   }
@@ -50,7 +61,8 @@ ${steps(false)}`;
 }
 
 async function main(check) {
-  const flow = screensFlow(staticScreens(await readFile(ROUTE_TYPES, 'utf8')));
+  const skipped = skippedPaths(await readFile(SKIPPED, 'utf8').catch(() => ''));
+  const flow = screensFlow(staticScreens(await readFile(ROUTE_TYPES, 'utf8'), skipped));
   if (!check) {
     await writeFile(FLOW, flow, 'utf8');
     return;

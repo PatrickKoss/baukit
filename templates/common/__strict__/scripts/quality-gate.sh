@@ -634,6 +634,15 @@ step_images() {
     tar -C backend --exclude target -cf - . | tar -C "$build_context/backend" -xf -
     tar -C "$baukit_path" --exclude target -cf - . | tar -C "$build_context/baukit" -xf -
     cp limits.json "$build_context/limits.json"
+    python3 - <<'PY' | tar --null -T - -cf - | tar -C "$build_context" -xf -
+import sys
+import tomllib
+
+with open("baukit.toml", "rb") as source:
+    image = tomllib.load(source).get("backend", {}).get("image", {})
+for build_input in image.get("build_inputs", []):
+    sys.stdout.write(build_input["source"] + "\0")
+PY
     sh scripts/docker.sh build -f backend/Dockerfile \
       --build-arg BACKEND_CONTEXT=backend \
       --build-arg BAUKIT_CONTEXT=baukit \

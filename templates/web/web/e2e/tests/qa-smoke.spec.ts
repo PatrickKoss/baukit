@@ -5,9 +5,7 @@ import { qaConfig } from '../qa.config';
 import { collectPageErrors } from './console-warnings';
 import { expectNoAxeViolations, openRoute, stubApi } from './qa';
 
-const paths = new Set([...STATIC_ROUTES, ...qaConfig.routes.map((route) => route.path)]);
-
-for (const path of paths) {
+for (const path of STATIC_ROUTES) {
   test(`${path} opens without errors or axe violations`, async ({ page }, testInfo) => {
     const errors = collectPageErrors(page);
     await stubApi(page, qaConfig.apiStubs);

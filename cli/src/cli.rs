@@ -246,6 +246,9 @@ pub struct NewCommand {
     /// Render directly into --dir, including an existing repository root.
     #[arg(long)]
     pub into_existing: bool,
+    /// List the files the render would add or that differ from it, and write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
     /// Skip network-backed Cargo/pnpm lockfile resolution.
     #[arg(long)]
     pub skip_lockfiles: bool,

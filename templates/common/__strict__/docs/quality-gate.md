@@ -48,7 +48,7 @@ While it runs, the gate samples the host every 15 s and appends one line per sam
 `.github/workflows/nightly.yml` runs `kani` with 30 minutes per harness, `fuzz` with 10 minutes per target, and `--step proof-mutants`, which applies every `Mutant:` line and fails when the proof still passes.
 {% endif %}
 
-{% if context.mobile %}`maestro-lint` runs `mobile/scripts/qa/maestro-lint.sh` before the emulators boot. It checks every flow below `mobile/.maestro*` with `maestro check-syntax`, which takes about 2 seconds a flow, and runs `BAUKIT_GATE_WORKERS` of them at once. It rejects taps by coordinate (`point`) or `index`, `optional` and `waitForAnimationToEnd`. Wait for an element instead, and tap by `id` or text.
+{% if context.mobile %}`maestro-lint` runs `bash mobile/scripts/qa/maestro-lint.sh` before the emulators boot. It checks every flow below `mobile/.maestro*` with `maestro check-syntax`, which takes about 2 seconds a flow, and runs `BAUKIT_GATE_WORKERS` of them at once. It rejects taps by coordinate (`point`) or `index`, `optional` and `waitForAnimationToEnd`. Wait for an element instead, and tap by `id` or text.
 
 `native-lint` runs ktlint and detekt with their default rules over the Kotlin files Git does not ignore, without `mobile/android/`, which `expo prebuild` generates. It installs both tools with the versions and digests from Baukit's `deploy/tools.toml` and needs Java. A product without its own Kotlin skips the tools. `~/.cache/baukit/tools/bin/ktlint --format` fixes most ktlint findings.
 

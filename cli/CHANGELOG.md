@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit new --dry-run` prints `add PATH` for each file the render would add to the destination and `differs PATH` for each existing file that differs, and writes nothing. With `--into-existing --dir .` it shows what an upgrade would touch in a product that diverged from the template, where a real re-render reports hundreds of conflicts and writes back files the product removed.
+- The strict gate's `images` step with a path-source baukit copies each `[backend.image] build_inputs` source into the build context. Before, the context held only `backend/`, the baukit checkout and `limits.json`, and a Dockerfile `COPY` of another input failed.
 - New backend products require serde_json 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - New mobile products exclude `expo-env.d.ts` in `mobile/tsconfig.json`. The file loads `expo/types`, whose react-native-web style props make a `TextStyle` no longer fit a `Pressable` `style` under `exactOptionalPropertyTypes`. The typed routes in `.expo/types` stay. Existing products add `"exclude": ["expo-env.d.ts"]`.
 - New web and mobile products' `knip.json` skip `*.test-support.*` files in production mode, so a module only tests use, such as a conformance copy of a backend rule, can stay. Existing products add `"!**/*.test-support.*!"` to `project` in each `knip.json` and rename such modules.

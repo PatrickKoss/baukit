@@ -51,7 +51,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 
 ```sh
 baukit new NAME [--backend] [--worker] [--mobile] [--web] [--pwa] [--mcp] [--platform]
-  [--auth oidc|clerk|workos] [--dir DIR] [--force] [--into-existing] [--skip-lockfiles]
+  [--auth oidc|clerk|workos] [--dir DIR] [--force] [--into-existing] [--dry-run] [--skip-lockfiles]
   [--baukit-path PATH] [--port-offset N] [--quality standard|strict]
 ```
 
@@ -71,6 +71,7 @@ a letter. The limit keeps generated Kubernetes Service names under 63 characters
 | `--dir` | `.` | Parent directory. The product lands in `DIR/NAME`. |
 | `--force` | off | Writes into a non-empty destination. Adds missing files and reports differing ones as conflicts. |
 | `--into-existing` | off | Renders straight into `--dir` instead of `DIR/NAME`, for an existing repository root. |
+| `--dry-run` | off | Prints `add PATH` for each file the render would add and `differs PATH` for each existing file that differs from it, and writes nothing. |
 | `--skip-lockfiles` | off | Skips the network-backed Cargo and pnpm lockfile resolution after rendering. |
 | `--baukit-path` | unset | Depends on crates and packages in a local checkout's `rust/` directory instead of the registries. |
 | `--port-offset` | `0` | Adds N to the generated local service ports and records it in `baukit.toml`. |
