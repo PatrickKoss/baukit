@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Breaking:** for apps that copied `mobile/src/network-connectivity.ts` from the template, `trackNetworkConnectivity` takes the network first and has no default. `trackNetworkConnectivity(onReconnect, network = Network)` becomes `trackNetworkConnectivity(Network, onReconnect)`, with `import * as Network from 'expo-network'`. `isUsableNetwork` is no longer exported.
+- **Breaking:** for apps that copied `mobile/src/build-variant.ts` from the template, `buildVariantFrom` takes the product as an object and no longer reads `MOBILE_OIDC_CLIENT_ID` itself. `buildVariantFrom(environment, productName)` becomes `buildVariantFrom(environment, { productName, oidcClientId: MOBILE_OIDC_CLIENT_ID })`. `withBuildVariant` is generic over the config and returns the type it gets.
 - Errors that replace a caught error keep it in `cause`.
 - `@baukit/api-runtime/build-variant` renames an Expo app for the dev and lab variants.
 - `trackNetworkConnectivity(Network, onReconnect)` follows `expo-network`, for the `isOffline` option of `OriginCooldown`.

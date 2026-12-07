@@ -36,7 +36,23 @@ All components move together. Mixed versions fail doctor.
 
 Apply each changelog migration to the files it names. To pick up files the new template adds,
 re-render into the product as [scaffold a product](scaffolding.md#add-files-to-an-existing-product)
-describes. It writes only missing files and lists the ones that differ in `baukit-conflicts.txt`.
+describes:
+
+```sh
+baukit new NAME <the product's capability flags> --into-existing --force --dir .
+```
+
+It writes only missing files and lists the ones that differ in `baukit-conflicts.txt`. The
+product's `baukit.toml` drives this render, so ports, auth and gitops settings stay the product's.
+
+Do not compare against a fresh `baukit new` in another directory. That render has no manifest, so
+it picks its own port offset and the default gitops settings. Its dev ports differ from the
+product's, and a product with `[gitops] released_by = "external"` gets release workflows and
+deploy files it must not have.
+
+A file the template used to ship and a package now exports is a move, not only an import change,
+when the package changed its signature. The package changelogs mark each such change with
+`Breaking:` and show the old and new form.
 
 Then refresh the generated pieces:
 
