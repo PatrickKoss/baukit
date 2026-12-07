@@ -44,6 +44,7 @@ installed until you run the installer again.
 | `baukit-quality-gates` | Choosing a quality profile or reading a gate failure. |
 | `baukit-code-conformance` | `baukit check`, clippy or eslint fails and the code needs a fix, not a suppression. |
 | `baukit-threat-model` | Starting a product or adding a route group, integration, webhook or data class. |
+| `baukit-docs` | Cleaning up a product's `docs/` or fixing a `baukit check docs` failure. |
 | `baukit-model` | A protocol spans transactions, processes or devices and needs a TLA+ model. |
 | `baukit-security-testing` | A threat-model row needs a test: fuzz, proptest, cross-tenant, SSRF or limits. |
 | `baukit-critical-proofs` | Money, authorization, idempotency, parser or erasure code may need a proof, or `baukit check proofs` fails. |
