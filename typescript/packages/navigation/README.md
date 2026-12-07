@@ -69,6 +69,16 @@ parseAppRoute('/items/42?tab=notes'); // '/items/42?tab=notes'
 parseAppRoute('//evil.example'); // null
 ```
 
+A dynamic screen such as `app/items/[id].tsx` in an Expo app with typed routes is in `AppRoute`
+as `/items/${string}`. Link to it with a template string, and list its pattern in the guard:
+
+```ts
+const LINKABLE_ROUTES = ['/', '/items/[id]'] as const satisfies readonly AppRoute[];
+const parseAppRoute = createRouteGuard(LINKABLE_ROUTES);
+
+router.navigate(`/items/${item.id}`);
+```
+
 `[id]` accepts one path segment and a final `[...rest]` one or more. The guard rejects absolute
 URLs, `//host`, backslashes, whitespace, `javascript:`, dot segments and their encoded forms. It
 does not check the query or the hash, so parse those in the screen.

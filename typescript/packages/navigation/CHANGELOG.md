@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The README shows how to link to and guard a dynamic Expo route such as `app/items/[id].tsx`.
 - `backOrReplace`, `browserNavigation` and `deriveDetailRouteState` for deep-linkable screens.
 - **Breaking:** the navigation types take the app's route type as a required first parameter. `NavigationItem<NavigationIcon>` becomes `NavigationItem<AppRoute, NavigationIcon>`, and `NavigationSubItem`, `NavigationProfile`, `NavigationProfileMenuEntry`, `ActiveNavigation`, `Navigate`, `NavigationLinkProps`, `NavigationLinkRenderer`, `AppNavigationProps` and `SectionPickerProps` take it too. Pass `string` to keep the old behavior.
 - Add `createRouteGuard`, which turns an untrusted string into one of the app's routes or `null`.

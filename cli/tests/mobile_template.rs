@@ -389,3 +389,29 @@ fn doctor_requires_mobile_limits_only_without_auth() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn mobile_typecheck_keeps_the_route_types_but_not_the_expo_web_style_types() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&mobile_options(parent.path(), "typed-routes", None))?;
+    let tsconfig: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("mobile/tsconfig.json"))?)?;
+    let list = |key: &str| -> Vec<String> {
+        tsconfig
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // `expo customize tsconfig.json` adds both entries back when `include` lacks them.
+    assert!(list("include").contains(&".expo/types/**/*.ts".to_owned()));
+    assert!(list("include").contains(&"expo-env.d.ts".to_owned()));
+    assert_eq!(list("exclude"), ["expo-env.d.ts"]);
+    Ok(())
+}
