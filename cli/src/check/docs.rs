@@ -22,7 +22,8 @@ const PLANS_DIRECTORY: &str = "docs/plans/";
 const THREAT_MODEL: &str = "docs/threat-model.md";
 const INDEX_FILE: &str = "README.md";
 const OWNER_TODO: &str = "TODO(owner)";
-const HOME_PATH: &str = "/home/";
+const HOME_PATH_PATTERN: &str = r"(?:^|[^\w/.~-])/(?:home|Users)/[\w.-]+/[^\s/]";
+const URL_SCHEME_SEPARATOR: &str = "://";
 const ADR_SECTIONS: &[&str] = &["## Enforced by", "## History"];
 const ADR_STATUS_HEADING: &str = "## Status";
 const ADR_NUMBER_DIGITS: usize = 4;
@@ -493,24 +494,32 @@ fn is_tracker_name(name: &str) -> bool {
 }
 
 fn home_path_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
+    let pattern =
+        regex::Regex::new(HOME_PATH_PATTERN).context("compiling the home path pattern")?;
     let mut found = Vec::new();
     for path in markdown {
         let text = read(root, path)?.unwrap_or_default();
         found.extend(
             text.lines()
                 .enumerate()
-                .filter(|(_, line)| line.contains(HOME_PATH))
+                .filter(|(_, line)| names_home_directory(&pattern, line))
                 .map(|(index, _)| {
                     Problem::new(
                         Kind::HomePath,
                         path,
-                        "names a /home/ path; use a path relative to the repository",
+                        "names a home directory path; use a path relative to the repository",
                     )
                     .at_line(index + 1)
                 }),
         );
     }
     Ok(found)
+}
+
+fn names_home_directory(pattern: &regex::Regex, line: &str) -> bool {
+    line.split_whitespace()
+        .filter(|token| !token.contains(URL_SCHEME_SEPARATOR))
+        .any(|token| pattern.is_match(token))
 }
 
 fn threat_model_problems(root: &Path) -> Result<Vec<Problem>> {

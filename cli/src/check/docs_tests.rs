@@ -259,9 +259,55 @@ fn a_home_path_fails() -> Result<()> {
     assert_eq!(
         product.findings()?,
         [
-            "docs: README.md:3: home-path: names a /home/ path; use a path relative to the repository"
+            "docs: README.md:3: home-path: names a home directory path; use a path relative to the repository"
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_macos_home_path_fails() -> Result<()> {
+    let product = Product::new()?;
+    product.write(
+        "README.md",
+        "# Product\n\nOpen /Users/dev/product/notes.md\n",
+    )?;
+    assert_eq!(
+        product.findings()?,
+        [
+            "docs: README.md:3: home-path: names a home directory path; use a path relative to the repository"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_home_segment_inside_a_url_passes() -> Result<()> {
+    let product = Product::new()?;
+    product.write(
+        "README.md",
+        "# Product\n\nSee https://example.com/en/home/main-navigation/page\n",
+    )?;
+    assert_eq!(product.findings()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn container_home_directories_pass() -> Result<()> {
+    let product = Product::new()?;
+    product.write(
+        "README.md",
+        "# Product\n\nMount ./stubs:/home/wiremock:ro\n\nThe pod sets HOME (`/home/emu`).\n",
+    )?;
+    assert_eq!(product.findings()?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_home_segment_inside_a_relative_path_passes() -> Result<()> {
+    let product = Product::new()?;
+    product.write("README.md", "# Product\n\nEdit app/home/screen/index.tsx\n")?;
+    assert_eq!(product.findings()?, Vec::<String>::new());
     Ok(())
 }
 
