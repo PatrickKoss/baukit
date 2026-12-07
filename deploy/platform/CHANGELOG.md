@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The Kyverno reports controller gets 192Mi instead of 144Mi. Its background scan recompiles each `ValidatingPolicy` per scanned resource, and at 144Mi it was OOMKilled during the e2e smoke suite. The suites now peak at 134 MiB.
+
 ## [0.40.0] - 2026-12-06
 
 - Breaking: one Gateway per tenant namespace. New `components/product-gateway` stamps Gateway `traefik/<namespace>` with listeners `api` and `web` for that namespace's two hosts, on the wildcard certificate Secret. Traefik runs the entrypoint limits once per listener hostname, so each product now has its own per-client rate and connection budget; on the shared `platform` listener one product's burst returned 429 for every product. `restrict-tenant-http-routes` and `restrict-tenant-canaries` deny a tenant route or Canary that names any Gateway but its own, the `platform` Gateway included, so every tenant namespace needs its product Gateway before its routes apply again.

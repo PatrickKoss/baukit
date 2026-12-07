@@ -156,6 +156,9 @@ spec:
         limits:
           memory: 128Mi
     reportsController:
+      # Background scans recompile each ValidatingPolicy and its exceptions per scanned resource,
+      # so memory tracks scan churn, not cached objects. Kyverno sets GOMEMLIMIT to 0.9 of the
+      # limit; at 144Mi the GC thrashed and the pod was OOMKilled. The e2e peak is 134Mi.
       image:
         tag: "v1.20.0@sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03"
       replicas: 1
@@ -167,9 +170,9 @@ spec:
       resources:
         requests:
           cpu: 25m
-          memory: 144Mi
+          memory: 192Mi
         limits:
-          memory: 144Mi
+          memory: 192Mi
   postRenderers:
     - kustomize:
         patches:

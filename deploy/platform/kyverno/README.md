@@ -21,6 +21,12 @@ Settings that matter:
   background, cleanup and reports controllers.
 - `PolicyException` objects are accepted only in the `kyverno` namespace, which tenants cannot write.
 - the admission webhook timeout is 5 seconds (`--webhookTimeout=5`).
+- the reports controller has 192Mi. Its background scan compiles every matching `ValidatingPolicy`
+  and its exceptions again for each resource it scans (`ScanResource` in Kyverno's
+  `pkg/controllers/report/utils/scanner.go`), and two workers do that at once. A heap profile showed
+  93% of its allocations there, with a live heap near 40 MiB. Kyverno sets `GOMEMLIMIT` to 0.9 of the
+  container limit (`--autoMemLimitRatio`), so at 144Mi the GC ran thousands of times a minute and
+  spikes still hit the limit. The platform e2e suites peak at 134 MiB with 192Mi.
 - the admission and reports controllers may open HTTPS connections to the internet. Both fetch
   image signatures for `verify-baukit-images`, at admission and in background scans.
 - webhooks skip `kube-system`, `flux-system` and `kyverno`, so a broken policy cannot block the
