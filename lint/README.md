@@ -279,6 +279,12 @@ nolint = 0
 # Top-level deploy/values.yaml keys that feed another chart, not baukit-app.
 [policy]
 sibling-values = ["suite"]
+
+# Accepted `baukit check docs` findings. Each one needs a reason.
+[[docs.waivers]]
+path = "docs/api/events.md"
+kind = "unindexed"
+reason = "Read by the event schema generator, not by people."
 ```
 
 Each key and the reason its form needs:

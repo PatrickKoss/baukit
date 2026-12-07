@@ -224,6 +224,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches. The CLI embeds ast-grep 0.51.1. |
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`, or `AGENTS.md` is not a symlink to `CLAUDE.md`. |
+| `docs` | A Markdown file under `docs/` has no link from `docs/README.md` or from a `README.md` index it links to (`unindexed`); an ADR is missing from `docs/adr/README.md`, has a status outside the vocabulary or lacks `## Enforced by` or `## History` (`adr`); a plan in `docs/plans/` has only `[x]` and `[-]` items, or a file named like a plan sits outside `docs/plans/` (`plan`); a file is named `baukit-*-upgrade.md`, `*-adoption.md` or `*AUDIT*.md` (`tracker`); a Markdown file under `docs/` or at the root names a path under `/home` (`home-path`); or `baukit.toml` sets `[release] live = true` and `docs/threat-model.md` still has a `TODO(owner)` outside a code span (`threat-model-todo`). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. See [product docs](quality-gates.md#product-docs). |
 | `observability` | A dashboard or rule from `[observability]` in `baukit-check.toml` names an unknown metric or breaks a naming rule. Without that table it prints a note and passes. |
 | `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. When `template_version` in `baukit.toml` equals the CLI's, it also renders the template-owned files: one missing on disk is an error, and a tracked one that differs from the render is an error. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
@@ -259,6 +260,22 @@ The rule splits JSON arrays and comma-separated lists and judges each origin, an
 `${VAR:-default}` to its default. Test code is skipped: `tests.rs`, `*_tests.rs`, `tests`,
 `benches`, `examples`, `e2e`, `baukit-test` and `*-test-support` directories, and everything after
 the first `#[cfg(test)]`.
+
+### Docs waivers
+
+A `docs` finding that is correct for the product goes in `baukit-check.toml` with the file, the
+kind in parentheses in the finding, and a reason:
+
+```toml
+[[docs.waivers]]
+path = "docs/api/events.md"
+kind = "unindexed"
+reason = "Read by the event schema generator, not by people."
+```
+
+A waiver without a reason, or with a blank one, is a finding and waives nothing. A waiver that
+matches no finding is a finding too, so waivers go when the file does. An unknown `kind` is a
+config error.
 
 `lint/README.md` documents `baukit-check.toml`, every suppression key and the bulk-suppression
 forms. The [quality gates guide](quality-gates.md) shows where the gate runs these rules.
