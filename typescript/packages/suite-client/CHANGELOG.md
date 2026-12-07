@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Breaking:** `coordinator.clock` of `SuiteSession` (`OAuthClock` from `@baukit/integrations-client`) replaces `setTimeout` and `clearTimeout(handle: unknown)` with `schedule(callback, ms): () => void`. `clearTimeout: (handle) => { clearTimeout(handle as ReturnType<typeof setTimeout>); }` becomes `schedule: (task, ms) => { const handle = setTimeout(task, ms); return () => { clearTimeout(handle); }; }`, with no cast.
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
 
 ## 0.40.0
