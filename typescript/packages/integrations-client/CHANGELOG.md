@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `OAuthClock` replaces `setTimeout(callback, ms): unknown` and `clearTimeout(handle: unknown)` with `schedule(callback, ms): () => void`, which returns the cancel function, so a clock built from host timers needs no cast. `{ setTimeout: (task, ms) => setTimeout(task, ms), clearTimeout: (handle) => { clearTimeout(handle as ReturnType<typeof setTimeout>); } }` becomes `{ schedule: (task, ms) => { const handle = setTimeout(task, ms); return () => { clearTimeout(handle); }; } }`.
+
 ## 0.40.0
 
 ### Minor Changes
