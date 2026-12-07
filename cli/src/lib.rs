@@ -158,8 +158,10 @@ const EXPECTED_MOBILE_FILES: &[&str] = &[
 ];
 
 /// Only the items screen without sign-in checks a limit.
-const EXPECTED_MOBILE_NO_AUTH_FILES: &[&str] =
-    &["mobile/src/domain/limits.ts", "mobile/src/domain/limits.test.ts"];
+const EXPECTED_MOBILE_NO_AUTH_FILES: &[&str] = &[
+    "mobile/src/domain/limits.ts",
+    "mobile/src/domain/limits.test.ts",
+];
 
 const EXPECTED_WEB_FILES: &[&str] = &[
     "scripts/with-loopback-network.sh",
