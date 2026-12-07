@@ -1,19 +1,20 @@
 import { useEffect, type ReactElement } from 'react';
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
 import { AccessibleDialogExample } from './accessible-dialog';
 import { NavigationShell } from './navigation-shell';
 import { listItems, type Item } from './api';
-import { useConsent, useItemsViewedEvent, useLocationSearch } from './app-hooks';
+import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { consentNoticeText, useConsent } from './consent';
 import { useAuthSession, type AuthSession } from './auth-session';
 import { IdentityPanel } from './identity-panel';
 import {
   DELETE_PROFILE_HREF,
   DELETE_PROFILE_PAGE,
-  rememberDeletionReturn,
-  takeDeletionReturn,
+  rememberSignInReturn,
+  takeSignInReturn,
 } from './account-deletion-link';
 import { authClient } from './auth';
 import { DeleteProfileRoute } from './delete-profile-route';
@@ -33,12 +34,18 @@ function ItemsPanel({
     <section className="panel" aria-labelledby="items-title">
       <h2 id="items-title">Items</h2>
       {session.localData.state.status === 'initializing' ? (
-        <p className="muted" role="status">Preparing local account data…</p>
+        <p className="muted" role="status">
+          Preparing local account data…
+        </p>
       ) : null}
       {partition !== undefined && items.isPending ? <p className="muted">Loading items…</p> : null}
       {items.error === null ? null : <p className="error">{items.error.message}</p>}
-      {!session.authenticated ? <p className="muted">Sign in to open your local data partition.</p> : null}
-      {partition !== undefined && items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
+      {!session.authenticated ? (
+        <p className="muted">Sign in to open your local data partition.</p>
+      ) : null}
+      {partition !== undefined && items.data?.length === 0 ? (
+        <p className="muted">No items yet.</p>
+      ) : null}
       <ItemList items={items.data} />
     </section>
   );
@@ -52,8 +59,7 @@ function AccountNavigation({
   readonly onLocationChange: () => void;
 }): ReactElement {
   return (
-{% raw %}
-    <NavigationShell
+{% raw %}    <NavigationShell
       onLocationChange={onLocationChange}
       profile={{
         label: 'Account',
@@ -75,38 +81,42 @@ function AccountNavigation({
         ],
       }}
     />
-{% endraw %}
-  );
+{% endraw %}  );
 }
 
 const browserSessionStorage = (): Storage => window.sessionStorage;
 
 function signInToDelete(): void {
-  rememberDeletionReturn(browserSessionStorage);
+  rememberSignInReturn(browserSessionStorage, DELETE_PROFILE_HREF);
   void authClient.signIn();
 }
 
-function useDeletionReturn(authenticated: boolean, refreshSearch: () => void): void {
+function useSignInReturn(authenticated: boolean, refreshSearch: () => void): void {
   useEffect(() => {
-    if (!authenticated || !takeDeletionReturn(browserSessionStorage)) return;
-    window.history.replaceState(null, '', DELETE_PROFILE_HREF);
+    if (!authenticated) return;
+    const route = takeSignInReturn(browserSessionStorage);
+    if (route === null) return;
+    window.history.replaceState(null, '', route);
     refreshSearch();
   }, [authenticated, refreshSearch]);
 }
+
+const itemsQuery = (subject: string | undefined) =>
+  queryOptions({
+    queryKey: ['items', subject],
+    queryFn: () => listItems(),
+    enabled: subject !== undefined,
+  });
 
 export function App(): ReactElement {
   useAriaHiddenInert();
   const session = useAuthSession(useQueryClient());
   const { partition, user } = session;
-  const items = useQuery({
-    queryKey: ['items', partition?.subject],
-    queryFn: () => listItems(),
-    enabled: partition !== undefined,
-  });
-  const { consent, choose } = useConsent();
+  const items = useQuery(itemsQuery(partition?.subject));
+  const { consent, notice, choose } = useConsent(session.authenticated, user?.id);
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
-  useDeletionReturn(session.authenticated, refreshSearch);
+  useSignInReturn(session.authenticated, refreshSearch);
   useItemsViewedEvent(items.data, consent);
 
   return (
@@ -135,6 +145,7 @@ export function App(): ReactElement {
 
       <ConsentPanel onChoose={choose}>
         Consent is {consent}. No events leave the app by default.
+        {notice === undefined ? null : <span role="status"> {consentNoticeText[notice]}</span>}
       </ConsentPanel>
     </main>
   );

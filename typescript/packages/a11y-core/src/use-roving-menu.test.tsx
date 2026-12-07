@@ -25,6 +25,7 @@ vi.mock('react-native', () => ({
   },
 }));
 
+import type { HostRef } from './dom-boundary.js';
 import * as root from './index.js';
 import { useOverlayA11y } from './use-overlay-a11y.js';
 import {
@@ -94,10 +95,10 @@ function Menu({ items, nestedField = false, onAction, onClose, open, triggerRef 
   const menu = useRovingMenu({ active: open, options: items });
   const overlay = useOverlayA11y({
     active: open,
-    containerRef: containerRef as never,
+    containerRef: containerRef,
     initialFocusRef: menu.initialFocusRef,
     onEscape: onClose,
-    triggerRef: triggerRef as never,
+    triggerRef: triggerRef,
   });
   if (!open) return null;
 
@@ -591,8 +592,8 @@ describe('useRovingMenu with useOverlayA11y on native', () => {
   const CONTAINER = { id: 'container' };
   const TRIGGER = { id: 'trigger' };
 
-  function nativeRef(current: object | null): RefObject<never> {
-    return { current } as unknown as RefObject<never>;
+  function nativeRef(current: object | null): HostRef {
+    return { current };
   }
 
   it('returns accessibility focus to the trigger when back closes the menu', () => {

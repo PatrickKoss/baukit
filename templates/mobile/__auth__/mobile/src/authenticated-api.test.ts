@@ -104,18 +104,27 @@ describe('authenticated API runtime', () => {
   });
 });
 
-
 it('clears an erased profile session and uses the signed-out route without refresh', async () => {
-  const fetch = new MockFetch().enqueueJson({
-    error: { ...unauthorized.error, code: 'profile_erased' },
-  }, { status: 401 });
+  const fetch = new MockFetch().enqueueJson(
+    {
+      error: { ...unauthorized.error, code: 'profile_erased' },
+    },
+    { status: 401 },
+  );
   const order: string[] = [];
-  const clearSession = jest.fn(() => { order.push('clear'); });
-  const onProfileErased = jest.fn(() => { order.push('signed-out'); });
+  const clearSession = jest.fn(() => {
+    order.push('clear');
+  });
+  const onProfileErased = jest.fn(() => {
+    order.push('signed-out');
+  });
   const accessToken = jest.fn<AuthTokenClient['accessToken']>().mockResolvedValue('old-token');
   const runtime = createAuthenticatedApiRuntime({
-    auth: { accessToken, clearSession }, onProfileErased,
-    baseUrl: 'https://api.example.test', environment: 'test', fetch: fetch.fetch,
+    auth: { accessToken, clearSession },
+    onProfileErased,
+    baseUrl: 'https://api.example.test',
+    environment: 'test',
+    fetch: fetch.fetch,
   });
   await expect(runtime.fetch('/me')).rejects.toMatchObject({ code: 'profile_erased' });
   expect(clearSession).toHaveBeenCalledTimes(1);

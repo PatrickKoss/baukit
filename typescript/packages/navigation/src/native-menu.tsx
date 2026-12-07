@@ -49,16 +49,16 @@ import {
   type NavigationTheme,
 } from './native-theme.js';
 
-export interface MenuProps {
+export interface MenuProps<Route extends string> {
   readonly subtitle?: string | undefined;
   readonly renderBackground: (props: OverlayBackgroundProps) => ReactNode;
-  readonly entries: readonly NavigationProfileMenuEntry[];
+  readonly entries: readonly NavigationProfileMenuEntry<Route>[];
   readonly label: string;
   readonly closeLabel: string;
   readonly pathname: string;
   readonly visible: boolean;
   readonly onClose: () => void;
-  readonly onNavigate: Navigate;
+  readonly onNavigate: Navigate<Route>;
   readonly triggerRef: RefObject<View | null>;
   readonly theme: NavigationTheme;
   readonly id: string;
@@ -229,21 +229,30 @@ function MenuHeader({
 
 function entryTextColor(
   theme: NavigationTheme,
-  entry: NavigationProfileMenuEntry,
+  entry: NavigationProfileMenuEntry<string>,
   active: boolean,
 ): string {
   if (entry.tone === 'danger') return theme.danger;
   return active ? theme.activeText : theme.text;
 }
 
-interface MenuEntryProps {
-  readonly entry: NavigationProfileMenuEntry;
+interface MenuEntryProps<Route extends string> {
+  readonly entry: NavigationProfileMenuEntry<Route>;
   readonly active: boolean;
   readonly roving: RovingItemProps;
   readonly theme: NavigationTheme;
-  readonly onSelect: (entry: NavigationProfileMenuEntry, event: GestureResponderEvent) => void;
+  readonly onSelect: (
+    entry: NavigationProfileMenuEntry<Route>,
+    event: GestureResponderEvent,
+  ) => void;
 }
-function MenuEntry({ entry, active, roving, theme, onSelect }: MenuEntryProps): ReactNode {
+function MenuEntry<Route extends string>({
+  entry,
+  active,
+  roving,
+  theme,
+  onSelect,
+}: MenuEntryProps<Route>): ReactNode {
   return (
     <FocusablePressable
       theme={theme}
@@ -274,9 +283,12 @@ function MenuEntry({ entry, active, roving, theme, onSelect }: MenuEntryProps): 
   );
 }
 
-function selectionFor(entry: NavigationProfileMenuEntry, onNavigate: Navigate): Selection {
-  const href = entry.href;
-  if (href === undefined) return entry.onSelect;
+function selectionFor<Route extends string>(
+  entry: NavigationProfileMenuEntry<Route>,
+  onNavigate: Navigate<Route>,
+): Selection {
+  if (entry.onSelect !== undefined) return entry.onSelect;
+  const { href } = entry;
   return () => {
     onNavigate(href);
   };
@@ -287,29 +299,29 @@ function motionState(resolved: boolean, reducedMotion: boolean): string {
   return reducedMotion ? 'reduced' : 'standard';
 }
 
-interface MenuPanelProps {
-  readonly menu: MenuProps;
+interface MenuPanelProps<Route extends string> {
+  readonly menu: MenuProps<Route>;
   readonly containerRef: RefObject<View | null>;
   readonly closeRef: RefObject<View | null>;
   readonly containerProps: object;
-  readonly roving: ReturnType<typeof useRovingMenu>;
-  readonly activeEntry: NavigationProfileMenuEntry | null;
+  readonly itemProps: (index: number) => RovingItemProps;
+  readonly activeEntry: NavigationProfileMenuEntry<Route> | null;
   readonly webPosition: ViewStyle | undefined;
   readonly onCloseAndRestore: () => void;
-  readonly onSelect: MenuEntryProps['onSelect'];
+  readonly onSelect: MenuEntryProps<Route>['onSelect'];
 }
 
-function MenuPanel({
+function MenuPanel<Route extends string>({
   menu,
   containerRef,
   closeRef,
   containerProps,
-  roving,
+  itemProps,
   activeEntry,
   webPosition,
   onCloseAndRestore,
   onSelect,
-}: MenuPanelProps): ReactNode {
+}: MenuPanelProps<Route>): ReactNode {
   const { theme, subtitle, label, closeLabel } = menu;
   const { reducedMotion, resolved } = useReducedMotionPreference();
   return (
@@ -350,7 +362,7 @@ function MenuPanel({
             key={entry.id}
             entry={entry}
             active={entry === activeEntry}
-            roving={roving.itemProps(index)}
+            roving={itemProps(index)}
             theme={theme}
             onSelect={onSelect}
           />
@@ -370,7 +382,7 @@ function MenuPanel({
   );
 }
 
-export function Menu(props: MenuProps): ReactNode {
+export function Menu<Route extends string>(props: MenuProps<Route>): ReactNode {
   const { entries, visible, onClose, triggerRef } = props;
   const activeEntry = resolveActiveMenuEntry(entries, props.pathname);
   const containerRef = useRef<View>(null);
@@ -398,7 +410,7 @@ export function Menu(props: MenuProps): ReactNode {
     onClose();
     if (Platform.OS === 'web') asFocusTarget(triggerRef)?.focus();
   }
-  function select(entry: NavigationProfileMenuEntry, event: GestureResponderEvent): void {
+  function select(entry: NavigationProfileMenuEntry<Route>, event: GestureResponderEvent): void {
     if (isModifiedPress(event) || selection.isPending()) return;
     event.preventDefault();
     selection.begin(selectionFor(entry, props.onNavigate));
@@ -423,7 +435,7 @@ export function Menu(props: MenuProps): ReactNode {
             containerRef={containerRef}
             closeRef={closeRef}
             containerProps={containerProps}
-            roving={roving}
+            itemProps={roving.itemProps}
             activeEntry={activeEntry}
             webPosition={webPosition}
             onCloseAndRestore={closeAndRestore}

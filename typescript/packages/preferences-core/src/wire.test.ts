@@ -1,3 +1,4 @@
+import { isRecord, isString, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
 import fixtureJson from '../../../../fixtures/product-experience/optional-wire-values.json?raw';
@@ -14,7 +15,10 @@ interface OptionalWireFixture {
   readonly roundTrip: 'absent' | Record<string, FixtureScalar | null>;
 }
 
-const fixtures = JSON.parse(fixtureJson) as OptionalWireFixture[];
+const isFixtures = (value: unknown): value is OptionalWireFixture[] =>
+  Array.isArray(value) && value.every((entry) => isRecord(entry) && isString(entry['key']));
+const fixtures = parseJson(fixtureJson, isFixtures);
+if (fixtures === undefined) throw new Error('fixtures has an unexpected shape');
 
 describe('optional wire value fixtures', () => {
   it('contains the product-experience source cases', () => {

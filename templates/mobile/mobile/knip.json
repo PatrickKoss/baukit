@@ -1,0 +1,33 @@
+{
+  "include": [
+    "files",
+    "exports",
+    "types",
+    "nsExports",
+    "nsTypes",
+    "enumMembers",
+    "duplicates",
+    "cycles"
+  ],
+  "rules": { "cycles": "error" },
+  "ignoreExportsUsedInFile": true,
+  "entry": [
+    "app/**/*.{ts,tsx}!",
+    "app.config.ts!",
+    "metro.config.js!",
+    "plugins/*.cjs!",
+    "scripts/*.mjs!"{% if context.auth_enabled and not context.auth_oidc %},
+    "src/sign-in/{lab,production}.ts!"{% endif %}
+  ],
+  "project": [
+    "{app,src}/**/*.{ts,tsx}!",
+    "{plugins,scripts}/**/*.{mjs,cjs}!",
+    "!**/*.test.*!",
+    "!**/*.test-support.*!",
+    "!src/test/**!"
+  ],
+  "expo": false,
+  "expo-router": false,
+  "metro": false,
+  "jest": false
+}

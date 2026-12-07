@@ -1,6 +1,6 @@
 {
   "name": "@baukit/auth-native",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "Provider-neutral native OIDC authorization-code client with S256 PKCE, secure-storage and browser-flow ports, and refresh rotation.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -68,7 +68,11 @@
     "typescript": "6.0.3",
     "@clerk/expo": "4.8.1",
     "react": "19.3.0",
-    "@types/react": "19.3.0"
+    "@types/react": "19.3.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "jsdom": "30.1.1",
+    "react-dom": "19.3.0"
   },
   "peerDependencies": {
     "expo-auth-session": "^57.0.13",
@@ -86,6 +90,7 @@
     }
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.40.0"
+    "@baukit/async": "^0.41.0",
+    "@baukit/type-guards": "^0.41.0"
   }
 }

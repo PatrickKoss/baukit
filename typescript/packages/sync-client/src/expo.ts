@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import * as Network from 'expo-network';
 import { AppState, Platform } from 'react-native';
 
@@ -46,14 +47,12 @@ function subscribeNativeOnline(listener: () => void): () => void {
   let receivedEvent = false;
   let wasUsable: boolean | null = null;
 
-  void network
-    .getNetworkStateAsync()
-    .then((state) => {
-      if (subscribed && !receivedEvent) {
-        wasUsable = isUsableNetwork(state);
-      }
-    })
-    .catch(() => undefined);
+  const initial = network.getNetworkStateAsync().then((state) => {
+    if (subscribed && !receivedEvent) {
+      wasUsable = isUsableNetwork(state);
+    }
+  });
+  void ignoreFailure(initial, 'the next network event brings the state');
 
   const subscription = network.addNetworkStateListener?.((state) => {
     if (!subscribed) return;

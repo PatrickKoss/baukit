@@ -64,8 +64,10 @@ qa_install_dependencies
 corepack pnpm --dir "$root/mobile" run tokens
 CI=1 ./node_modules/.bin/expo prebuild --clean --platform android --no-install
 node scripts/check-data-protection.mjs android
+export BAUKIT_QA_GRADLE_BUILD_CACHE="$state_dir/gradle-build-cache"
 gradle=(bash "$root/mobile/scripts/android-java.sh" "$root/mobile/android/gradlew" -p "$root/mobile/android"
-  --no-daemon --build-cache -PreactNativeDevServerIp=127.0.0.1 "${qa_gradle_args[@]}")
+  --no-daemon --build-cache --init-script "$root/mobile/scripts/qa/build-cache.init.gradle"
+  -PreactNativeDevServerIp=127.0.0.1 "${qa_gradle_args[@]}")
 if [[ -n "${BAUKIT_QA_GRADLE_WORKERS:-}" ]]; then
   gradle+=(--max-workers "$BAUKIT_QA_GRADLE_WORKERS")
 fi

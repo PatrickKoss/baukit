@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import type { AnalyticsStorage } from '@baukit/analytics-core';
 
 /** Asynchronous key-value store, such as React Native AsyncStorage. */
@@ -50,13 +51,13 @@ export class HydratedAnalyticsStorage implements AnalyticsStorage {
   public setItem(key: string, value: string): void {
     this.#values.set(key, value);
     if (!this.#persistentKeys.has(key)) return;
-    ignoreFailure(() => this.#persistence.setItem(key, value));
+    writeInBackground(() => this.#persistence.setItem(key, value));
   }
 
   public removeItem(key: string): void {
     this.#values.delete(key);
     if (!this.#persistentKeys.has(key)) return;
-    ignoreFailure(() => this.#persistence.removeItem(key));
+    writeInBackground(() => this.#persistence.removeItem(key));
   }
 }
 
@@ -71,9 +72,9 @@ async function readOrAbsent(
   }
 }
 
-function ignoreFailure(write: () => Promise<void>): void {
+function writeInBackground(write: () => Promise<void>): void {
   try {
-    void write().catch(() => undefined);
+    void ignoreFailure(write(), 'the next write stores the value again');
   } catch {
     return;
   }

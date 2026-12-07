@@ -1,13 +1,7 @@
 import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
+import { isRecord } from '@baukit/type-guards';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
-import {
-  consentState,
-  decideConsent,
-  type ConsentDecision,
-  type ConsentRecord,
-  type ConsentState,
-} from './consent';
 import { apiSessionSubject } from './api-session';
 import { apiBaseUrl } from './api-base-url';
 import { authClient } from './auth';
@@ -37,24 +31,11 @@ const api = createAuthenticatedApiRuntime({
   environment: import.meta.env.MODE,
   cooldown: apiCooldown,
 });
-const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
+export const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
 
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');
   return parseItems(await response.json());
-}
-
-export function myConsents(fetch: FetchImplementation = apiFetch): Promise<ConsentState> {
-  return consentState(fetch);
-}
-
-export function decideMyConsent(
-  purpose: string,
-  decision: ConsentDecision,
-  policyVersion: string,
-  fetch: FetchImplementation = apiFetch,
-): Promise<readonly ConsentRecord[]> {
-  return decideConsent(fetch, purpose, decision, policyVersion);
 }
 
 export async function currentUser(fetch: FetchImplementation = apiFetch): Promise<CurrentUser> {
@@ -74,19 +55,9 @@ function parseItems(value: unknown): readonly Item[] {
 }
 
 function isItem(value: unknown): value is Item {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)['id'] === 'string' &&
-    typeof (value as Record<string, unknown>)['name'] === 'string'
-  );
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
 function isCurrentUser(value: unknown): value is CurrentUser {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)['id'] === 'string' &&
-    typeof (value as Record<string, unknown>)['subject'] === 'string'
-  );
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['subject'] === 'string';
 }

@@ -17,7 +17,7 @@ use super::{
     config::{ObservabilityConfig, ObservabilityPack},
     relative,
 };
-use promql::{Patterns, allowed_metric_names};
+use promql::{CATALOG_METRICS, Patterns, allowed_metric_names};
 use sources::{
     EmittedMetric, MetricKind, SourceProblem, SourceScan, naming_problems, parse_metric_list,
     scan_directories,
@@ -123,6 +123,8 @@ fn source_findings(root: &Path, config: &ObservabilityConfig, scan: &SourceScan)
     missing.chain(unresolved).chain(misnamed).collect()
 }
 
+/// Emitted product metrics that no dashboard or alert queries. Catalog metrics are exempt:
+/// Baukit's own dashboards and alerts query every one of them.
 fn unused_metric_findings(
     emitted: &BTreeMap<String, EmittedMetric>,
     usage: &Usage,
@@ -130,6 +132,7 @@ fn unused_metric_findings(
     let used = usage.used_metrics();
     emitted
         .iter()
+        .filter(|(name, _)| !CATALOG_METRICS.contains(&name.as_str()))
         .filter(|(name, _)| !used.contains(name.as_str()))
         .map(|(name, metric)| {
             Finding::error(
@@ -410,4 +413,33 @@ fn directory_files(directory: &Path, extensions: &[&str]) -> Result<Vec<PathBuf>
 
 fn read(path: &Path) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use anyhow::{Context, Result};
+
+    use super::{Check, promql::CATALOG_METRICS};
+    use crate::check::config::CheckConfig;
+
+    #[test]
+    fn baukits_dashboards_and_alerts_query_every_catalog_metric() -> Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .context("cli/ has a parent")?;
+        let config = CheckConfig::load(root)?
+            .observability
+            .context("baukit configures [observability]")?;
+        let (_, usage) = Check::new(root, &config, &BTreeMap::new(), true)?.run()?;
+        let used = usage.used_metrics();
+        let unused: Vec<&str> = CATALOG_METRICS
+            .iter()
+            .copied()
+            .filter(|name| !used.contains(name))
+            .collect();
+        assert_eq!(unused, Vec::<&str>::new());
+        Ok(())
+    }
 }

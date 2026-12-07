@@ -116,6 +116,16 @@ the product's workflows are covered. Add product journeys under
 `mobile/.maestro/` and keep manual checks for keyboard behavior, safe areas,
 orientation, permissions, deep links, and accessibility services.
 
+`mobile/.maestro/screens.yaml` opens every static screen through its deep link.
+`pnpm run screens` generates it from the route types, and `pnpm run typecheck`
+fails when it is out of date. A screen that throws or redirects fails its step.
+A blank screen passes, because the step only checks which route is open and that
+the error screen is not shown.
+
+An Android run also fails when the app crashed or logged a `ReactNativeJS` error,
+even if every flow passed. `run-maestro.sh` reads the device log for that and
+ignores other processes.
+
 ## Smoke and release evidence
 
 Native compile proves linkage, not behavior. Product smoke coverage should

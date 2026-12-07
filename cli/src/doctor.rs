@@ -392,6 +392,9 @@ fn validate_web(
             EXPECTED_WEB_AUTH_DEPENDENCIES
         });
     }
+    if !web_renders_expo_routes(root)? {
+        crate::doctor_web_api::validate_web_api_wiring(root, manifest, failures)?;
+    }
     validate_frontend_capability(root, "web", &dependencies, successes, failures)
 }
 
@@ -418,6 +421,16 @@ fn validate_baukit_dependency(
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> Result<Option<bool>> {
+    if !matches!(
+        manifest.dependencies.baukit,
+        BaukitDependency::Registry { .. }
+    ) {
+        doctor_dependencies::validate_local_package_pins(
+            root,
+            &manifest.template_version,
+            failures,
+        )?;
+    }
     match &manifest.dependencies.baukit {
         BaukitDependency::Path { path } => {
             if Path::new(path)

@@ -1,28 +1,24 @@
-import { useCallback, useRef, type ReactElement } from "react";
-import { Stack, useRouter } from "expo-router";
-import { useTranslation } from "react-i18next";
-import type { ProfileErasureClient } from "@baukit/api-runtime/erasure";
+import { useCallback, useRef, type ReactElement } from 'react';
+import { Stack, useRouter } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import type { ProfileErasureClient } from '@baukit/api-runtime/erasure';
 
-import { useAppPreferences } from "../src/app-shell";
-import { useAuth } from "../src/auth";
-import {
-  createDeleteProfileClient,
-  deleteProfile,
-} from "../src/delete-profile";
-import { DeleteProfileScreen } from "../src/delete-profile-screen";
-import { useAuthenticatedLocalData } from "../src/local-data";
+import { useAppPreferences } from '../src/app-shell';
+import { useAuth } from '../src/auth';
+import { createDeleteProfileClient, deleteProfile } from '../src/delete-profile';
+import { DeleteProfileScreen } from '../src/delete-profile-screen';
+import { useAuthenticatedLocalData } from '../src/local-data';
 
 export default function DeleteProfileRoute(): ReactElement {
-  const { t } = useTranslation("home");
-  const headerOptions = { title: t("erasure.title") };
+  const { t } = useTranslation('home');
+  const headerOptions = { title: t('erasure.title') };
   const auth = useAuth();
   const router = useRouter();
   const localData = useAuthenticatedLocalData();
   const { resetPreferenceIdentity } = useAppPreferences();
   const client = useRef<ProfileErasureClient | null>(null);
   const poll = useCallback((operationId: string, signal: AbortSignal) => {
-    if (client.current === null)
-      return Promise.reject(new Error("No deletion request to check."));
+    if (client.current === null) return Promise.reject(new Error('No deletion request to check.'));
     return client.current.poll(operationId, { signal });
   }, []);
   return (
@@ -32,19 +28,14 @@ export default function DeleteProfileRoute(): ReactElement {
         {...(auth.ready && auth.subject === undefined
           ? {
               onSignIn: () => {
-                router.replace("/sign-in");
+                router.replace({ pathname: '/sign-in', params: { returnTo: '/delete-profile' } });
               },
             }
           : {})}
-        available={
-          auth.subject !== undefined && localData.state.status === "ready"
-        }
+        available={auth.subject !== undefined && localData.state.status === 'ready'}
         erase={async () => {
-          if (
-            auth.subject === undefined ||
-            localData.state.status !== "ready"
-          ) {
-            throw new Error("No confirmed local profile.");
+          if (auth.subject === undefined || localData.state.status !== 'ready') {
+            throw new Error('No confirmed local profile.');
           }
           const profileId = localData.state.partition.subject;
           client.current = await createDeleteProfileClient(auth.subject);

@@ -377,6 +377,18 @@
     },
     {
       "customType": "regex",
+      "description": "detekt jar pinned in deploy/tools.toml",
+      "managerFilePatterns": [
+        "/^deploy/tools\\.toml$/"
+      ],
+      "matchStrings": [
+        "\\[tools\\.(?<depName>detekt)\\]\\nversion = \"(?<currentValue>[^\"]+)\""
+      ],
+      "packageNameTemplate": "io.gitlab.arturbosch.detekt:detekt-cli",
+      "datasourceTemplate": "maven"
+    },
+    {
+      "customType": "regex",
       "description": "Validator images pinned by digest in deploy/tools.toml",
       "managerFilePatterns": [
         "/^deploy/tools\\.toml$/"

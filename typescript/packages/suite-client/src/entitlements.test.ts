@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it, vi } from 'vitest';
 import { ed25519 } from '@noble/curves/ed25519';
 import {
@@ -16,18 +17,26 @@ interface Vector {
   expected: string;
   claims?: TicketClaims;
 }
-interface Fixture {
+interface BillingFixture {
   issuer: string;
-  testSeedHex: string;
   jwks: TicketJwks;
   vectors: Vector[];
 }
-const fixture = JSON.parse(
+interface Fixture extends BillingFixture {
+  testSeedHex: string;
+}
+const isBillingFixture = (value: unknown): value is BillingFixture =>
+  isRecord(value) && Array.isArray(value['vectors']) && isRecord(value['jwks']);
+const isFixture = (value: unknown): value is Fixture =>
+  isBillingFixture(value) && 'testSeedHex' in value;
+const fixture = parseJson(
   readFileSync(
     new URL('../../../../fixtures/entitlement-tickets/v1/vectors.json', import.meta.url),
     'utf8',
   ),
-) as Fixture;
+  isFixture,
+);
+if (fixture === undefined) throw new Error('fixture has an unexpected shape');
 
 describe('shared ticket vectors', () => {
   it.each(fixture.vectors)('$name', (v) => {
@@ -119,12 +128,14 @@ it('rejects an unsigned ticket with alg none', () => {
   ).toThrow('ticket_invalid');
 });
 
-const billingFixture = JSON.parse(
+const billingFixture = parseJson(
   readFileSync(
     new URL('../../../../fixtures/entitlement-tickets/v1/billing-vectors.json', import.meta.url),
     'utf8',
   ),
-) as Omit<Fixture, 'testSeedHex'>;
+  isBillingFixture,
+);
+if (billingFixture === undefined) throw new Error('billingFixture has an unexpected shape');
 
 describe('billing claim vectors', () => {
   it.each(billingFixture.vectors)('$name', (v) => {

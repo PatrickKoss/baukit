@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-07
+
+- `baukit doctor` fails an `@baukit/*` pin to a packed tarball (`file:...tgz`) or a `link:` in `package.json` or `pnpm-workspace.yaml`, under every dependency source, and names the registry version to pin. A registry product's pins in `pnpm-workspace.yaml` are now checked too.
+- `baukit new --into-existing --baukit-path` rewrites the `[dependencies.baukit]` table of the existing `baukit.toml` to the path source. Before, it kept `source = "registry"` while `backend/Cargo.toml` got path dependencies.
+- `baukit check observability` no longer asks for a product dashboard or alert for an emitted catalog metric such as `db_pool_acquire_timeouts_total`. Baukit's own dashboards and alerts query every catalog metric, and a test keeps it so.
+- `baukit check security` accepts `.merge(x)` in a bin crate when `x` calls a function of the same file whose tail expression is `rate_limited(..)`, `protect_routes(..)` or `baukit_ratelimit::layers(..)`. A merge through any other helper still fails.
+- `baukit doctor`'s MCP wiring check accepts a helper that merges each router of a collection through `.merge(rate_limited(router, ..))` in a `for` loop or a `.fold`/`.for_each` closure, when the caller passes the MCP router in an array, `vec!` or local array binding, also through `.into_iter()` and `.chain(..)`. Before, it needed the literal `.merge(rate_limited(mcp`.
+- `baukit check security-txt --update` says in its help that it renews every `security.txt`, the backend and web copies alike.
+- `baukit new --dry-run` prints `add PATH` for each file the render would add to the destination and `differs PATH` for each existing file that differs, and writes nothing. With `--into-existing --dir .` it shows what an upgrade would touch in a product that diverged from the template, where a real re-render reports hundreds of conflicts and writes back files the product removed.
+- The strict gate's `images` step with a path-source baukit copies each `[backend.image] build_inputs` source into the build context. Before, the context held only `backend/`, the baukit checkout and `limits.json`, and a Dockerfile `COPY` of another input failed.
+- New backend products require serde_json 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+- New mobile products exclude `expo-env.d.ts` in `mobile/tsconfig.json`. The file loads `expo/types`, whose react-native-web style props make a `TextStyle` no longer fit a `Pressable` `style` under `exactOptionalPropertyTypes`. The typed routes in `.expo/types` stay. Existing products add `"exclude": ["expo-env.d.ts"]`.
+- New web and mobile products' `knip.json` skip `*.test-support.*` files in production mode, so a module only tests use, such as a conformance copy of a backend rule, can stay. Existing products add `"!**/*.test-support.*!"` to `project` in each `knip.json` and rename such modules.
+- `baukit doctor` no longer requires `web/src/api.ts`. It checks that some file in `web/src` passes `traceparentProvider: telemetry.traceparentProvider` to the API runtime. Point `[doctor.sources] web_api` at the file to check only that one.
+- New mobile products have a generated Maestro flow that opens every static screen, and new web products a Playwright spec that opens every static page. `baukit doctor` requires the spec.
+- New products with a web or mobile client run knip, which fails on unused exports and import cycles. Strict products also fail on new code clones. The steps are `ts-unused` and `ts-duplicates`.
+- `baukit doctor` no longer requires `web/src/limits.ts`, and requires `mobile/src/limits.ts` only in products without auth.
+- `baukit check suppressions` reports an ESLint rule level on a line below the rule name, as prettier formats long options.
+- `baukit doctor` requires the `maestro-lint` and `native-lint` steps in the gate of a strict mobile product.
+- `baukit generate openapi-client` writes `@generated` as the first line of each client.
+- New web and mobile products are formatted with prettier. The strict gate checks it in its `ts-format` step, other products in CI.
+
 ## [0.40.0] - 2026-12-06
 
 - Breaking for products: the generated `HTTPRoute`s attach to listener `api` or `web` of the product Gateway `traefik/<product>-testing` or `traefik/<product>-production`. Each overlay patches the Gateway name. The platform must create both Gateways with `components/product-gateway`; replace an existing `edge.yaml` and overlay by hand.
@@ -14,6 +36,7 @@
 - Strict backends get a `kani` gate step, one example harness (K-01 on `pull_limit`) and `.github/workflows/nightly.yml` with longer Kani and fuzz runs. The step only exists when a crate has `cfg(kani)` code, and installs the pinned Kani into `.tools/` on first use.
 - New agent skill `baukit-critical-proofs`. The threat model table in new products has a "Proved by" column.
 - Breaking for products: `baukit check observability` fails a metric that no dashboard panel and no alert uses (OB-L13). Alerts now count, and a recording rule counts only when a dashboard or an alert uses its result. The rule reads metric names from constants and fails a name it cannot resolve. It also fails a repository that emits metrics without an `[observability]` table. `baukit check operability` reads constants too, so `ob-metric-allowlist` can report metrics it used to miss.
+- New mobile products have typed routes. `pnpm run typecheck` generates them first and fails a link to a missing screen. Web and mobile products pass sign-in return paths through a route guard.
 
 ## [0.38.0] - 2026-12-04
 

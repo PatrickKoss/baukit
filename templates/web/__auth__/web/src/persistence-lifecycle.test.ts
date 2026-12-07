@@ -4,9 +4,7 @@ import { InMemoryScopedPersistenceRegistryStore } from '@baukit/data-contracts';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 
 const digest = (value: string): Promise<string> =>
-  Promise.resolve(
-    value.endsWith(':account-e') ? 'e'.repeat(64) : 'f'.repeat(64),
-  );
+  Promise.resolve(value.endsWith(':account-e') ? 'e'.repeat(64) : 'f'.repeat(64));
 
 describe('authenticated cache composition', () => {
   it('closes and resets before a different subject becomes ready', async () => {

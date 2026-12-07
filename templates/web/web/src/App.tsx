@@ -1,18 +1,21 @@
 import type { ReactElement } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useAriaHiddenInert } from '@baukit/a11y-core/web';
 
 import { NavigationShell } from './navigation-shell';
 import { AccessibleDialogExample } from './accessible-dialog';
 import { listItems } from './api';
-import { useConsent, useItemsViewedEvent, useLocationSearch } from './app-hooks';
+import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList } from './app-panels';
+import { useConsent } from './consent';
 
 import { PRODUCT_NAME } from './product';
 
+const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems() });
+
 export function App(): ReactElement {
   useAriaHiddenInert();
-  const items = useQuery({ queryKey: ['items'], queryFn: () => listItems() });
+  const items = useQuery(itemsQuery);
   const { consent, choose } = useConsent();
   const [search, refreshSearch] = useLocationSearch();
   useItemsViewedEvent(items.data, consent);

@@ -1,15 +1,10 @@
-import {
-  zonedTimeVectorChecks,
-  type ZonedTimeVectorFixture,
-} from "@baukit/localization-core/vectors";
-import {
-  notificationPlanVectorChecks,
-  type NotificationPlanVectorFixture,
-} from "@baukit/notifications-core/vectors";
+import { zonedTimeVectorChecks } from '@baukit/localization-core/vectors';
+import { notificationPlanVectorChecks } from '@baukit/notifications-core/vectors';
 
-import planVectors from "../../../fixtures/notifications/plan-vectors-v1.json";
-import zonedVectors from "../../../fixtures/zoned-time/vectors-v1.json";
-import { mismatch, type Mismatch } from "./check";
+import planVectors from '../../../fixtures/notifications/plan-vectors-v1.json';
+import zonedVectors from '../../../fixtures/zoned-time/vectors-v1.json';
+import { mismatch, type Mismatch } from './check';
+import { isPlanFixture, isZonedTimeFixture } from './fixture-guards';
 
 interface VectorCheck {
   readonly label: string;
@@ -28,15 +23,14 @@ export interface VectorResults {
 }
 
 export function runVectors(): VectorResults {
-  const zoned = zonedTimeVectorChecks(zonedVectors as ZonedTimeVectorFixture);
+  if (!isZonedTimeFixture(zonedVectors) || !isPlanFixture(planVectors)) {
+    throw new Error('A shared vector file has a value this app does not know');
+  }
+  const zoned = zonedTimeVectorChecks(zonedVectors);
   assertParsedInstants(zoned);
   return {
     zonedTime: runChecks(zoned),
-    notificationPlan: runChecks(
-      notificationPlanVectorChecks(
-        planVectors as NotificationPlanVectorFixture,
-      ),
-    ),
+    notificationPlan: runChecks(notificationPlanVectorChecks(planVectors)),
   };
 }
 
@@ -54,27 +48,17 @@ function evaluate(check: VectorCheck): unknown {
     return check.actual();
   } catch (cause) {
     return {
-      thrown:
-        cause instanceof Error
-          ? `${cause.name}: ${cause.message}`
-          : String(cause),
+      thrown: cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause),
     };
   }
 }
 
 // Expected instants come from Date.parse in this runtime; a parser that returned NaN on both
 // sides would otherwise compare equal.
-function assertParsedInstants(
-  checks: ReturnType<typeof zonedTimeVectorChecks>,
-): void {
+function assertParsedInstants(checks: ReturnType<typeof zonedTimeVectorChecks>): void {
   for (const check of checks) {
-    if (
-      check.expected.ok &&
-      !Number.isFinite(check.expected.epochMilliseconds)
-    ) {
-      throw new Error(
-        `${check.label}: Date.parse did not read the expected instant`,
-      );
+    if (check.expected.ok && !Number.isFinite(check.expected.epochMilliseconds)) {
+      throw new Error(`${check.label}: Date.parse did not read the expected instant`);
     }
   }
 }

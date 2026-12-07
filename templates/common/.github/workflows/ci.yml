@@ -300,7 +300,9 @@ jobs:
         run: npm install --global corepack@0.36.0
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build
-      - run: corepack pnpm lint
+      - run: corepack pnpm exec baukit-format
+{% if not context.quality_strict %}      - run: corepack pnpm exec knip --production --no-progress
+{% endif %}      - run: corepack pnpm lint
       - run: corepack pnpm test
 
   web-coverage:
@@ -395,8 +397,10 @@ jobs:
       - name: Install Corepack
         run: npm install --global corepack@0.36.0
       - run: corepack pnpm install --frozen-lockfile
-      - run: corepack pnpm exec tsc --noEmit
-      - run: corepack pnpm lint
+      - run: corepack pnpm run typecheck
+{% if not context.web %}      - run: corepack pnpm exec baukit-format
+{% endif %}{% if not context.quality_strict %}      - run: corepack pnpm exec knip --production --no-progress
+{% endif %}      - run: corepack pnpm lint
       - run: corepack pnpm test
 {% if context.auth_enabled and not context.auth_oidc and not context.quality_strict %}      - name: Check that production bundles carry no local sign-in
         run: corepack pnpm run check:bundle

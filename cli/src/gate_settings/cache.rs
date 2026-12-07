@@ -20,6 +20,9 @@ fn never_cached(capabilities: &Capabilities) -> Vec<&'static str> {
     if capabilities.components.backend() {
         steps.extend(["cargo-deny", "migrations"]);
     }
+    if capabilities.components.web() || capabilities.components.mobile() {
+        steps.push("ts-duplicates");
+    }
     steps
 }
 

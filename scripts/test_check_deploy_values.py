@@ -59,6 +59,46 @@ spec:
       image: {tag: 1.0.0}
 """
 
+REDIS_SHARED_COMPONENT = """\
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - redis-secret.yaml
+patches:
+  - patch: |-
+      apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      metadata:
+        name: demo
+      spec:
+        values:
+          backing:
+            redis:
+              mode: shared
+  - target:
+      group: helm.toolkit.fluxcd.io
+      kind: HelmRelease
+      name: demo
+    patch: |-
+      - op: add
+        path: /spec/values/config/existingSecretRefs/-
+        value:
+          name: demo-redis
+"""
+
+REDIS_SECRET = """\
+apiVersion: v1
+kind: Secret
+metadata:
+  name: demo-redis
+stringData:
+  DEMO__RATE_LIMIT__REDIS_URL: redis+sentinel://demo:secret@redis-sentinel:26379/mymaster
+"""
+
+SHARED_REDIS_ENVIRONMENT = ENVIRONMENT.replace(
+    "    backing:\n      redis:\n        mode: dedicated\n", ""
+)
+
 
 def write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,6 +118,22 @@ def product(root: Path, environment: str = ENVIRONMENT) -> Path:
     write(
         gitops / "shared/kustomization.yaml",
         "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\n",
+    )
+    return root
+
+
+def shared_redis_product(root: Path, environment: str) -> Path:
+    product(root, environment)
+    gitops = root / "deploy/gitops"
+    base = gitops / "base/helmrelease.yaml"
+    base.write_text(
+        base.read_text() + "    config:\n      existingSecretRefs:\n        - name: demo-app\n"
+    )
+    write(gitops / "backing/redis-shared/kustomization.yaml", REDIS_SHARED_COMPONENT)
+    write(gitops / "backing/redis-shared/redis-secret.yaml", REDIS_SECRET)
+    kustomization = gitops / "testing/kustomization.yaml"
+    kustomization.write_text(
+        kustomization.read_text() + "components:\n  - ../backing/redis-shared\n"
     )
     return root
 
@@ -114,6 +170,24 @@ class DeployValuesTest(unittest.TestCase):
             "deploy/gitops/testing: HelmRelease demo: Deployment demo-baukit-app-worker", stderr
         )
         self.assertIn("sets DEMO__RATE_LIMIT__REDIS_URL 2 times", stderr)
+
+    def test_shared_redis_with_the_component_secret_ref_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = shared_redis_product(Path(directory), SHARED_REDIS_ENVIRONMENT)
+            self.assertEqual(run_main(root), (0, ""))
+
+    def test_overlay_that_replaces_the_secret_refs_drops_shared_redis_and_fails(self) -> None:
+        environment = SHARED_REDIS_ENVIRONMENT + (
+            "    config:\n      existingSecretRefs:\n        - name: demo-app\n"
+            "        - name: demo-testing-extra\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            status, stderr = run_main(shared_redis_product(Path(directory), environment))
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "deploy/gitops/testing: HelmRelease demo: backing.redis.mode is shared", stderr
+        )
+        self.assertIn("['demo-app', 'demo-testing-extra']", stderr)
 
     def test_values_the_chart_schema_rejects_fail(self) -> None:
         environment = ENVIRONMENT + "      unknownKey: true\n"

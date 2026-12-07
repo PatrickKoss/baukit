@@ -4,21 +4,31 @@ import { act, render, waitFor } from '@testing-library/react-native';
 import type { ProductAuth } from './auth';
 
 let mockAuth: ProductAuth;
-const mockProvider = jest.fn(({ children }: PropsWithChildren<{
-  readonly profileId: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-}>) => children);
-const mockAppShell = jest.fn(({ children }: PropsWithChildren<{
-  readonly preferenceSubjectId?: string | null;
-}>) => children);
+const mockProvider = jest.fn(
+  ({
+    children,
+  }: PropsWithChildren<{
+    readonly profileId: string | undefined;
+    readonly sessionExpiredReason: SessionExpiredReason | undefined;
+  }>) => children,
+);
+const mockAppShell = jest.fn(
+  ({
+    children,
+  }: PropsWithChildren<{
+    readonly preferenceSubjectId?: string | null;
+  }>) => children,
+);
 jest.mock('./auth', () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
   useAuth: () => mockAuth,
 }));
 jest.mock('./api', () => ({ currentUser: jest.fn(), telemetry: { captureError: jest.fn() } }));
 jest.mock('./local-data', () => ({
-  AuthenticatedLocalDataProvider: (props: Parameters<typeof mockProvider>[0]) => mockProvider(props),
+  AuthenticatedLocalDataProvider: (props: Parameters<typeof mockProvider>[0]) =>
+    mockProvider(props),
 }));
+jest.mock('./consent', () => ({ useAccountConsent: () => undefined }));
 jest.mock('./app-shell', () => ({
   AppShell: (props: Parameters<typeof mockAppShell>[0]) => mockAppShell(props),
 }));
@@ -26,6 +36,7 @@ jest.mock('./theme', () => {
   const theme = jest.requireActual<typeof import('./theme')>('./theme');
   return { ...theme, useTheme: () => ({ theme: theme.lightTheme }) };
 });
+jest.mock('./sign-in-return', () => ({ useSignInReturn: jest.fn() }));
 jest.mock('expo-router', () => ({
   Stack: Object.assign(({ children }: PropsWithChildren) => children, {
     Protected: ({ children }: PropsWithChildren) => children,
@@ -38,7 +49,11 @@ import { currentUser, type CurrentUser } from './api';
 
 beforeEach(() => {
   mockAuth = {
-    providerLabel: 'local Keycloak', accessToken: 'token', subject: 'same-subject', ready: true, sessionExpired: false,
+    providerLabel: 'local Keycloak',
+    accessToken: 'token',
+    subject: 'same-subject',
+    ready: true,
+    sessionExpired: false,
     signIn: jest.fn(() => Promise.resolve(undefined)),
     signOut: jest.fn(() => Promise.resolve(undefined)),
   };
@@ -46,29 +61,45 @@ beforeEach(() => {
 
 it('waits for the server profile before selecting local data and preferences', async () => {
   let confirm: ((profile: CurrentUser) => void) | undefined;
-  jest.mocked(currentUser).mockReturnValueOnce(new Promise((resolve) => { confirm = resolve; }));
+  jest.mocked(currentUser).mockReturnValueOnce(
+    new Promise((resolve) => {
+      confirm = resolve;
+    }),
+  );
   await render(<RootLayout />);
   expect(mockProvider).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: undefined }));
-  expect(mockAppShell).toHaveBeenLastCalledWith(expect.objectContaining({ preferenceSubjectId: null }));
+  expect(mockAppShell).toHaveBeenLastCalledWith(
+    expect.objectContaining({ preferenceSubjectId: null }),
+  );
 
-  await act(() => { confirm?.({ id: 'server-profile', subject: 'same-subject' }); });
+  await act(() => {
+    confirm?.({ id: 'server-profile', subject: 'same-subject' });
+  });
 
-  expect(mockProvider).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: 'server-profile' }));
-  expect(mockAppShell).toHaveBeenLastCalledWith(expect.objectContaining({ preferenceSubjectId: 'server-profile' }));
+  expect(mockProvider).toHaveBeenLastCalledWith(
+    expect.objectContaining({ profileId: 'server-profile' }),
+  );
+  expect(mockAppShell).toHaveBeenLastCalledWith(
+    expect.objectContaining({ preferenceSubjectId: 'server-profile' }),
+  );
 });
 
 it('selects a new profile after re-onboarding with the same auth subject', async () => {
   jest.mocked(currentUser).mockResolvedValueOnce({ id: 'old-profile', subject: 'same-subject' });
   const rendered = await render(<RootLayout />);
   await waitFor(() => {
-    expect(mockProvider).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: 'old-profile' }));
+    expect(mockProvider).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profileId: 'old-profile' }),
+    );
   });
   await rendered.unmount();
   mockAuth = { ...mockAuth, accessToken: 'fresh-token' };
   jest.mocked(currentUser).mockResolvedValueOnce({ id: 'new-profile', subject: 'same-subject' });
   await render(<RootLayout />);
   await waitFor(() => {
-    expect(mockProvider).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: 'new-profile' }));
+    expect(mockProvider).toHaveBeenLastCalledWith(
+      expect.objectContaining({ profileId: 'new-profile' }),
+    );
   });
 });
 
@@ -76,11 +107,18 @@ it('passes profile_erased through the auth layout after the tokens are cleared',
   jest.mocked(currentUser).mockResolvedValueOnce({ id: 'profile', subject: 'same-subject' });
   const rendered = await render(<RootLayout />);
   mockAuth = {
-    providerLabel: 'local Keycloak', ready: true, sessionExpired: true, sessionExpiredReason: 'profile_erased',
-    signIn: mockAuth.signIn, signOut: mockAuth.signOut,
+    providerLabel: 'local Keycloak',
+    ready: true,
+    sessionExpired: true,
+    sessionExpiredReason: 'profile_erased',
+    signIn: mockAuth.signIn,
+    signOut: mockAuth.signOut,
   };
   await rendered.rerender(<RootLayout />);
-  expect(mockProvider).toHaveBeenLastCalledWith(expect.objectContaining({
-    profileId: undefined, sessionExpiredReason: 'profile_erased',
-  }));
+  expect(mockProvider).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      profileId: undefined,
+      sessionExpiredReason: 'profile_erased',
+    }),
+  );
 });

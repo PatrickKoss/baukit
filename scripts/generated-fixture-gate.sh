@@ -84,6 +84,7 @@ for flavor in "${flavors[@]}"; do
     fi
     if "$web"; then
         corepack pnpm --dir "$fixture/web" install --frozen-lockfile
+        corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
         corepack pnpm --dir "$fixture/web" build
         corepack pnpm --dir "$fixture/web" lint
         corepack pnpm --dir "$fixture/web" test
@@ -98,9 +99,10 @@ for flavor in "${flavors[@]}"; do
     fi
     if "$mobile"; then
         corepack pnpm --dir "$fixture/mobile" install --frozen-lockfile
+        corepack pnpm --dir "$fixture/mobile" exec knip --production --no-progress
         # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
         EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
-        corepack pnpm --dir "$fixture/mobile" exec tsc --noEmit
+        corepack pnpm --dir "$fixture/mobile" run typecheck
         corepack pnpm --dir "$fixture/mobile" lint
         corepack pnpm --dir "$fixture/mobile" run test:coverage
     fi
@@ -108,6 +110,15 @@ for flavor in "${flavors[@]}"; do
         corepack pnpm --dir "$fixture/web" run check:bundle
         (cd "$fixture/mobile" && node --test scripts/check-production-bundle.test.mjs)
         corepack pnpm --dir "$fixture/mobile" run check:bundle
+    fi
+    if "$web" || "$mobile"; then
+        client=mobile
+        if "$web"; then client=web; fi
+        git -C "$fixture" init --quiet
+        git -C "$fixture" add --all
+        corepack pnpm --dir "$fixture/$client" exec baukit-format
+        corepack pnpm --dir "$fixture/$client" exec baukit-lint-audit
+        rm -rf "$fixture/.git"
     fi
     if [[ "$flavor" == mobile-pwa || "$flavor" == mobile-pwa-auth ]]; then
         corepack pnpm --dir "$fixture/mobile" exec expo export --platform web --max-workers 4

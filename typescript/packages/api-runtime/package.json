@@ -1,6 +1,6 @@
 {
   "name": "@baukit/api-runtime",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "Shared client-side behavior for product APIs: environment selection, auth and request-ID headers, trace propagation, normalized errors, and safe retries.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -27,6 +27,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./consent": {
+      "types": "./dist/consent.d.ts",
+      "import": "./dist/consent.js",
+      "default": "./dist/consent.js"
+    },
     "./erasure": {
       "types": "./dist/erasure.d.ts",
       "import": "./dist/erasure.js",
@@ -41,6 +46,11 @@
       "types": "./dist/idempotency.d.ts",
       "import": "./dist/idempotency.js",
       "default": "./dist/idempotency.js"
+    },
+    "./build-variant": {
+      "types": "./dist/build-variant.d.ts",
+      "import": "./dist/build-variant.js",
+      "default": "./dist/build-variant.js"
     }
   },
   "files": [
@@ -52,7 +62,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepare": "pnpm run build",
-    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
+    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs --load ./build-variant",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },
@@ -63,7 +73,8 @@
     "whatwg-fetch": "3.6.20"
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.40.0",
+    "@baukit/async": "^0.41.0",
+    "@baukit/type-guards": "^0.41.0",
     "openapi-fetch": "^0.17.0"
   }
 }

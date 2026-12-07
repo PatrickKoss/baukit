@@ -1,6 +1,6 @@
 import { isNonEmptyString } from '@baukit/type-guards';
+import type { SuiteClient } from './api.js';
 import {
-  SuiteClient,
   suiteErrorCode,
   suiteErrorDetails,
   type SuiteErrorDetails,

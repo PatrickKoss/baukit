@@ -36,6 +36,8 @@ for it. A manual pass with a screen reader on each platform is still required.
   or AA violation fails the run.
 - `web/src/accessibility.test.tsx` runs the same scan in jsdom with the unit tests.
 - The other `qa-*` specs check keyboard focus, overlays, target size and reflow at 320 CSS pixels.
+- `web/eslint.config.js` turns on the recommended rules of `eslint-plugin-jsx-a11y`, and `pnpm lint`
+  fails on any warning.
 {% endif %}{% if context.mobile %}- `mobile/eslint.config.js` turns on every rule of `eslint-plugin-react-native-a11y`, and
   `pnpm lint` fails on any warning.
 {% endif %}

@@ -59,7 +59,13 @@ pub(super) fn validate_registry_pins(
             let filename = path.file_name().and_then(|name| name.to_str());
             if !matches!(
                 filename,
-                Some("Cargo.toml" | "Cargo.lock" | "package.json" | "pnpm-lock.yaml")
+                Some(
+                    "Cargo.toml"
+                        | "Cargo.lock"
+                        | "package.json"
+                        | "pnpm-lock.yaml"
+                        | "pnpm-workspace.yaml"
+                )
             ) {
                 continue;
             }
@@ -73,7 +79,9 @@ pub(super) fn validate_registry_pins(
                 .with_context(|| format!("could not read Baukit pins in `{relative}`"))?;
             for pin in pins {
                 checked += 1;
-                if !pin.matches(expected) {
+                if let Some(failure) = local_package_failure(&relative, &pin, expected) {
+                    failures.push(failure);
+                } else if !pin.matches(expected) {
                     failures.push(format!(
                         "`{relative}`: {} pin `{}` differs from Baukit registry version {expected}",
                         pin.name, pin.version
@@ -88,6 +96,56 @@ pub(super) fn validate_registry_pins(
         ));
     }
     Ok(())
+}
+
+/// Fails `@baukit/*` pins to a packed tarball (`file:...tgz`) or a `link:`, which hold whatever was
+/// packed or linked last. A path source may still point `file:` at the checkout's package directories.
+pub(super) fn validate_local_package_pins(
+    root: &Path,
+    expected: &str,
+    failures: &mut Vec<String>,
+) -> Result<()> {
+    for extension in ["json", "yaml"] {
+        for path in doctor_layout::product_files(root, extension)? {
+            let filename = path.file_name().and_then(|name| name.to_str());
+            if !matches!(filename, Some("package.json" | "pnpm-workspace.yaml")) {
+                continue;
+            }
+            let relative = path.strip_prefix(root)?;
+            if doctor_layout::is_fixture_path(relative) {
+                continue;
+            }
+            let relative = relative.display().to_string();
+            let source = doctor_layout::read_text(&path)?;
+            let pins = read_pins(filename, &source)
+                .with_context(|| format!("could not read Baukit pins in `{relative}`"))?;
+            failures.extend(
+                pins.iter()
+                    .filter_map(|pin| local_package_failure(&relative, pin, expected)),
+            );
+        }
+    }
+    Ok(())
+}
+
+const PACKED_EXTENSIONS: [&str; 3] = [".tgz", ".tar.gz", ".tar"];
+
+fn is_local_package(version: &str) -> bool {
+    version.starts_with("link:")
+        || version.strip_prefix("file:").is_some_and(|target| {
+            PACKED_EXTENSIONS
+                .iter()
+                .any(|extension| target.ends_with(extension))
+        })
+}
+
+fn local_package_failure(relative: &str, pin: &Pin, expected: &str) -> Option<String> {
+    is_local_package(&pin.version).then(|| {
+        format!(
+            "`{relative}`: {} pin `{}` is a local package; pin the registry version {expected}",
+            pin.name, pin.version
+        )
+    })
 }
 
 fn read_pins(filename: Option<&str>, source: &str) -> Result<Vec<Pin>> {
@@ -112,7 +170,7 @@ fn read_pins(filename: Option<&str>, source: &str) -> Result<Vec<Pin>> {
             }
         }
         Some("package.json") => npm_dependencies(&serde_json::from_str(source)?, &mut pins),
-        Some("pnpm-lock.yaml") => {
+        Some("pnpm-lock.yaml" | "pnpm-workspace.yaml") => {
             for document in serde_yaml_ng::Deserializer::from_str(source) {
                 pnpm_pins(&serde_yaml_ng::Value::deserialize(document)?, &mut pins);
             }
@@ -265,7 +323,7 @@ fn pnpm_pins(value: &serde_yaml_ng::Value, pins: &mut Vec<Pin>) {
 mod tests {
     use std::{fs, process::Command};
 
-    use super::{read_pins, validate_registry_pins};
+    use super::{read_pins, validate_local_package_pins, validate_registry_pins};
 
     const PNPM_12_LOCK: &str = include_str!("../tests/fixtures/pnpm-12-lock.yaml");
 
@@ -492,6 +550,53 @@ baukit-core = "0.1.0"
             failures,
             [
                 "`backend/fuzz/Cargo.lock`: baukit-core pin `0.9.0` differs from Baukit registry version 0.10.2"
+            ]
+        );
+        Ok(())
+    }
+
+    fn local_pin_product() -> anyhow::Result<tempfile::TempDir> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("web"))?;
+        fs::write(
+            root.path().join("web/package.json"),
+            r#"{"dependencies": {"@baukit/events": "link:../../baukit/typescript/packages/events", "@baukit/csp": "file:/baukit/typescript/packages/csp"}}"#,
+        )?;
+        fs::write(
+            root.path().join("web/pnpm-workspace.yaml"),
+            "overrides:\n  '@baukit/async': file:/packs/baukit-async-0.41.0.tgz\n",
+        )?;
+        assert!(
+            Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(root.path())
+                .status()?
+                .success()
+        );
+        Ok(root)
+    }
+
+    #[test]
+    fn packed_and_linked_pins_fail_under_any_source() -> anyhow::Result<()> {
+        let root = local_pin_product()?;
+        let tarball = "`web/pnpm-workspace.yaml`: @baukit/async pin `file:/packs/baukit-async-0.41.0.tgz` is a local package; pin the registry version 0.41.0";
+        let link = "`web/package.json`: @baukit/events pin `link:../../baukit/typescript/packages/events` is a local package; pin the registry version 0.41.0";
+
+        let mut failures = Vec::new();
+        validate_local_package_pins(root.path(), "0.41.0", &mut failures)?;
+        failures.sort();
+        assert_eq!(failures, [link, tarball]);
+
+        let mut successes = Vec::new();
+        let mut failures = Vec::new();
+        validate_registry_pins(root.path(), "0.41.0", &mut successes, &mut failures)?;
+        failures.sort();
+        assert_eq!(
+            failures,
+            [
+                "`web/package.json`: @baukit/csp pin `file:/baukit/typescript/packages/csp` differs from Baukit registry version 0.41.0",
+                link,
+                tarball,
             ]
         );
         Ok(())

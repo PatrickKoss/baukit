@@ -263,6 +263,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: typescript/.nvmrc
@@ -287,6 +288,12 @@ jobs:
         run: scripts/ci-gate.sh --step example-lockfiles
       - name: Install TypeScript dependencies
         run: scripts/ci-gate.sh --step ts-install
+      - name: Find unused exports and import cycles
+        run: scripts/ci-gate.sh --step ts-unused
+      - name: Find new code clones
+        env:
+          BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci-gate.sh --step ts-duplicates
       - name: Build, lint, and test TypeScript packages
         env:
           BAUKIT_GATE_WORKERS: 4
@@ -868,7 +875,7 @@ jobs:
         working-directory: typescript
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter @baukit/type-guards --filter @baukit/csp --filter @baukit/a11y-core --filter @baukit/analytics-core --filter @baukit/analytics-posthog-native --filter @baukit/api-runtime --filter @baukit/auth-native --filter @baukit/data-contracts --filter @baukit/data-contracts-expo-sqlite --filter @baukit/localization-core --filter @baukit/ui-tokens --filter @baukit/navigation --filter @baukit/purchases-core --filter @baukit/purchases-revenuecat --filter @baukit/telemetry-web --filter @baukit/telemetry-native run build
+          pnpm --filter @baukit/type-guards --filter @baukit/async --filter @baukit/csp --filter @baukit/a11y-core --filter @baukit/analytics-core --filter @baukit/analytics-posthog-native --filter @baukit/api-runtime --filter @baukit/auth-native --filter @baukit/data-contracts --filter @baukit/data-contracts-expo-sqlite --filter @baukit/localization-core --filter @baukit/ui-tokens --filter @baukit/navigation --filter @baukit/purchases-core --filter @baukit/purchases-revenuecat --filter @baukit/telemetry-web --filter @baukit/telemetry-native run build
       - name: Generate mobile fixture
         env:
           FIXTURE_FLAGS: ${{ matrix.flags }}

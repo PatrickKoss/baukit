@@ -4,12 +4,23 @@ import { SilentTokenError } from './silent-token-errors.js';
 export const CALLBACK_MESSAGE = 'baukit-silent-token-callback';
 const POPUP_FEATURES = 'popup,width=520,height=720';
 
+interface MessageTarget {
+  postMessage(message: unknown, targetOrigin: string): void;
+}
+
+/** The parts of `window` that `completeSilentTokenCallback` uses. */
+export interface SilentCallbackWindow extends MessageTarget {
+  readonly location: Pick<Location, 'href' | 'origin' | 'pathname'>;
+  readonly history: Pick<History, 'replaceState'>;
+  readonly opener: MessageTarget | null;
+  readonly parent: MessageTarget;
+}
+
 /** Run on a dedicated same-origin callback page with no application initialization. */
-export function completeSilentTokenCallback(browser: Window = window): boolean {
+export function completeSilentTokenCallback(browser: SilentCallbackWindow = window): boolean {
   const callbackUrl = browser.location.href;
   browser.history.replaceState(null, '', browser.location.pathname);
-  const opener: Window | null = browser.opener as Window | null;
-  const recipient = opener ?? (browser.parent !== browser ? browser.parent : null);
+  const recipient = browser.opener ?? (browser.parent !== browser ? browser.parent : null);
   if (!recipient) return false;
   recipient.postMessage({ type: CALLBACK_MESSAGE, url: callbackUrl }, browser.location.origin);
   return true;

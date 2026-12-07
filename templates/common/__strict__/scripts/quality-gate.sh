@@ -108,7 +108,7 @@ fi
 use_base_revision() {
   base_revision=${BAUKIT_BASE_REVISION:-${BAUKIT_GATE_BASE:-}}
   if [ -z "$base_revision" ]; then
-    base_revision=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD 2>/dev/null || true)
+    base_revision=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse --verify --quiet HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD 2>/dev/null || true)
   fi
   if [ -z "$base_revision" ]; then
     echo "quality gate: set BAUKIT_BASE_REVISION to compare with a base revision" >&2
@@ -173,6 +173,8 @@ webkit-repeats web playwright selected -
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
 mobile-lint mobile mobile-typecheck always -
+maestro-lint mobile mobile-lint selected -
+native-lint mobile mobile-lint selected -
 expo-doctor mobile mobile-lint selected -
 mobile-unit mobile expo-doctor selected -
 {% if not context.web %}mobile-service-worker mobile mobile-unit selected -
@@ -182,7 +184,11 @@ android-build mobile ios-check selected -
 android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -
 {% endif %}STEPS
-  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
+{% if context.web or context.mobile %}  echo "ts-format lint-audit {{ "web-install" if context.web else "mobile-install" }} always -"
+  echo "ts-unused lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }} always -"
+  echo "ts-duplicates lint-audit {{ "web-install" if context.web else "mobile-install" }} always -"
+  echo "lint-audit lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }}${lint_audit_after:+,$lint_audit_after} always -"
+{% endif %}  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
     echo "full-stack-e2e stack - selected -"
   fi
 {% if context.backend %}  if [ -n "$(kani_crates)" ]; then
@@ -628,6 +634,15 @@ step_images() {
     tar -C backend --exclude target -cf - . | tar -C "$build_context/backend" -xf -
     tar -C "$baukit_path" --exclude target -cf - . | tar -C "$build_context/baukit" -xf -
     cp limits.json "$build_context/limits.json"
+    python3 - <<'PY' | tar --null -T - -cf - | tar -C "$build_context" -xf -
+import sys
+import tomllib
+
+with open("baukit.toml", "rb") as source:
+    image = tomllib.load(source).get("backend", {}).get("image", {})
+for build_input in image.get("build_inputs", []):
+    sys.stdout.write(build_input["source"] + "\0")
+PY
     sh scripts/docker.sh build -f backend/Dockerfile \
       --build-arg BACKEND_CONTEXT=backend \
       --build-arg BAUKIT_CONTEXT=baukit \
@@ -743,6 +758,32 @@ step_mobile_lint() {
   corepack "$pnpm_package" --dir mobile lint
 }
 
+step_maestro_lint() {
+  bash mobile/scripts/qa/maestro-lint.sh
+}
+
+# Prints the product's own Kotlin files. `expo prebuild` generates mobile/android.
+kotlin_files() {
+  git ls-files --cached --others --exclude-standard -- '*.kt' '*.kts' ':!mobile/android/'
+}
+
+step_native_lint() {
+  kotlin_sources=$(kotlin_files)
+  if [ -z "$kotlin_sources" ]; then
+    echo "quality gate: no Kotlin sources outside mobile/android"
+    return
+  fi
+  use_baukit_root
+  native_tools=${BAUKIT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baukit/tools}
+  BAUKIT_TOOLS_DIR=$native_tools "$baukit_root/scripts/install-deploy-tools.sh" --only ktlint,detekt
+  native_status=0
+  printf '%s\n' "$kotlin_sources" | tr '\n' '\0' \
+    | xargs -0 "$native_tools/bin/ktlint" --relative || native_status=1
+  java -jar "$native_tools/bin/detekt" --build-upon-default-config \
+    --input "$(printf '%s\n' "$kotlin_sources" | paste -s -d , -)" || native_status=1
+  return "$native_status"
+}
+
 step_expo_doctor() {
   # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
   (cd mobile && EXPO_OFFLINE=1 corepack "$pnpm_package" dlx expo-doctor@1.20.5)
@@ -807,7 +848,31 @@ step_android_e2e() {
   return "$status"
 }
 {% endif %}
-if [ -f scripts/quality-gate.local.sh ]; then
+{% if context.web or context.mobile %}
+step_ts_format() {
+  corepack "$pnpm_package" --dir {{ "web" if context.web else "mobile" }} exec baukit-format
+}
+
+step_ts_unused() {
+{% if context.web %}  corepack "$pnpm_package" --dir web exec knip --production --no-progress
+{% endif %}{% if context.mobile %}  corepack "$pnpm_package" --dir mobile exec knip --production --no-progress
+{% endif %}}
+
+step_ts_duplicates() {
+  if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "quality gate: ts-duplicates has no history to compare"
+    return
+  fi
+  use_base_revision
+  merge_base=$(git merge-base "$base_revision" HEAD)
+  python3 scripts/new-clones.py "$merge_base" {{ "web" if context.web else "mobile" }}/node_modules/.bin/jscpd{% if context.web and context.mobile %} --skip-isolated "web|mobile"{% endif %}
+}
+
+step_lint_audit() {
+  corepack "$pnpm_package" --dir {{ "web" if context.web else "mobile" }} exec baukit-lint-audit
+}
+
+{% endif %}if [ -f scripts/quality-gate.local.sh ]; then
   # shellcheck source=/dev/null
   . ./scripts/quality-gate.local.sh
 fi

@@ -1,19 +1,19 @@
-{% raw %}
-import type { ReactElement } from 'react';
-import { Text, useWindowDimensions } from "react-native";
-import { usePathname, useRouter } from "expo-router";
+{% raw %}import type { ReactElement } from 'react';
+import { Text, useWindowDimensions } from 'react-native';
+import { usePathname, useRouter } from 'expo-router';
 import {
   AppNavigation,
   SectionPicker,
   type NavigationIcon,
   type NavigationIconState,
   type NavigationTheme,
-} from "@baukit/navigation/native";
-import type { NavigationItem, NavigationProfile } from "@baukit/navigation";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useTheme } from "./theme";
-import { useTranslation } from "react-i18next";
-import { blendColors } from "@baukit/ui-tokens";
+} from '@baukit/navigation/native';
+import type { NavigationItem, NavigationProfile } from '@baukit/navigation';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { AppRoute } from './routes';
+import { useTheme } from './theme';
+import { useTranslation } from 'react-i18next';
+import { blendColors } from '@baukit/ui-tokens';
 
 function NavigationGlyph({
   active,
@@ -32,33 +32,29 @@ function NavigationGlyph({
     </Text>
   );
 }
-const homeIcon: NavigationIcon = (state) => (
-  <NavigationGlyph {...state} glyph="⌂" />
-);
-const itemsIcon: NavigationIcon = (state) => (
-  <NavigationGlyph {...state} glyph="☷" />
-);
+const homeIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="⌂" />;
+const itemsIcon: NavigationIcon = (state) => <NavigationGlyph {...state} glyph="☷" />;
 function useNavigationItems() {
-  const { t } = useTranslation("navigation");
-  const workspace: NavigationItem<NavigationIcon> = {
-    id: "workspace",
-    label: t("workspace"),
-    href: "/workspace/items",
+  const { t } = useTranslation('navigation');
+  const workspace: NavigationItem<AppRoute, NavigationIcon> = {
+    id: 'workspace',
+    label: t('workspace'),
+    href: '/workspace/items',
     icon: itemsIcon,
     children: [
-      { id: "items", label: t("items"), href: "/workspace/items" },
-      { id: "privacy", label: t("privacy"), href: "/workspace/privacy" },
+      { id: 'items', label: t('items'), href: '/workspace/items' },
+      { id: 'privacy', label: t('privacy'), href: '/workspace/privacy' },
     ],
   };
-  const items: readonly NavigationItem<NavigationIcon>[] = [
-    { id: "home", label: t("today"), href: "/", icon: homeIcon },
+  const items: readonly NavigationItem<AppRoute, NavigationIcon>[] = [
+    { id: 'home', label: t('today'), href: '/', icon: homeIcon },
     workspace,
   ];
   const labels = {
-    label: t("primary"),
-    collapseLabel: t("collapse"),
-    expandLabel: t("expand"),
-    closeLabel: t("close"),
+    label: t('primary'),
+    collapseLabel: t('collapse'),
+    expandLabel: t('expand'),
+    closeLabel: t('close'),
   };
   return { items, workspace, labels };
 }
@@ -82,7 +78,7 @@ function useNavigationTheme(): NavigationTheme {
 export function NavigationBar({
   profile,
 }: {
-  readonly profile?: NavigationProfile;
+  readonly profile?: NavigationProfile<AppRoute>;
 }): ReactElement {
   const { items, labels } = useNavigationItems();
   const router = useRouter();

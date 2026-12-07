@@ -22,6 +22,12 @@ export {
 export { IDEMPOTENCY_KEY_HEADER, REQUEST_ID_HEADER } from './headers.js';
 export { OriginCooldown, type CooldownOptions } from './cooldown.js';
 export {
+  trackNetworkConnectivity,
+  type DeviceNetwork,
+  type DeviceNetworkState,
+  type NetworkConnectivity,
+} from './network-connectivity.js';
+export {
   ApiError,
   ApiUnavailableError,
   HttpError,
@@ -275,8 +281,8 @@ function normalizeBaseUrl(baseUrl: string): string {
   let parsed: URL;
   try {
     parsed = new URL(baseUrl);
-  } catch {
-    throw new Error(`API base URL must be absolute: ${baseUrl}`);
+  } catch (cause) {
+    throw new Error(`API base URL must be absolute: ${baseUrl}`, { cause });
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`API base URL must use HTTP or HTTPS: ${baseUrl}`);

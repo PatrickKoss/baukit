@@ -23,6 +23,7 @@ mod doctor_screens;
 #[cfg(test)]
 mod doctor_tests;
 mod doctor_walk;
+mod doctor_web_api;
 pub mod evidence;
 mod gate_settings;
 mod gate_worker_caps;
@@ -48,7 +49,7 @@ pub use dockerfile::{
 };
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
-pub use generate::{NewOptions, generate_gitops, generate_new, generate_scaffolds};
+pub use generate::{NewOptions, generate_gitops, generate_new, generate_scaffolds, plan_new};
 pub use manifest::{
     AnalyticsAdapter, AppManifest, AuthProvider, BaukitDependency, Capabilities, Dependencies,
     MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths, PlatformManifest,
@@ -148,19 +149,19 @@ const EXPECTED_MOBILE_FILES: &[&str] = &[
     "mobile/src/action-button.tsx",
     "mobile/src/app-shell.tsx",
     "mobile/src/api.ts",
-    "mobile/src/back-or-replace.ts",
-    "mobile/src/back-or-replace.test.ts",
     "mobile/src/localization/catalogs.test.ts",
     "mobile/src/localization/de.ts",
     "mobile/src/localization/en.ts",
     "mobile/src/localization/i18n.ts",
-    "mobile/src/limits.ts",
-    "mobile/src/limits.test.ts",
-    "mobile/src/route-heading-focus.ts",
-    "mobile/src/route-heading-focus.test.ts",
     "mobile/src/theme.ts",
     "mobile/src/tokens.ts",
     "mobile/src/record-store.ts",
+];
+
+/// Only the items screen without sign-in checks a limit.
+const EXPECTED_MOBILE_NO_AUTH_FILES: &[&str] = &[
+    "mobile/src/domain/limits.ts",
+    "mobile/src/domain/limits.test.ts",
 ];
 
 const EXPECTED_WEB_FILES: &[&str] = &[
@@ -173,10 +174,7 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/eslint.config.js",
     "web/vitest.config.ts",
     "web/src/App.tsx",
-    "web/src/api.ts",
     "web/src/runtime-config.ts",
-    "web/src/limits.ts",
-    "web/src/limits.test.ts",
     "web/src/tokens.css",
     "web/e2e/playwright.config.ts",
     "web/e2e/qa.config.ts",
@@ -194,6 +192,7 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/e2e/tests/qa-scroll.spec.ts",
     "web/e2e/tests/qa-geometry.spec.ts",
     "web/e2e/tests/qa-console.spec.ts",
+    "web/e2e/tests/qa-smoke.spec.ts",
 ];
 
 const EXPECTED_AUTH_WEB_FILES: &[&str] = &[

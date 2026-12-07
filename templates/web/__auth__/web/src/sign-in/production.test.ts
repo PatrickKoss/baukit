@@ -36,8 +36,7 @@ const sdk = vi.hoisted(() => ({
 }));
 {% endif %}
 {% if context.auth_workos %}import { LoginRequiredError } from '@workos-inc/authkit-js';
-{% endif %}
-import { setRuntimeConfig } from '../runtime-config';
+{% endif %}import { setRuntimeConfig } from '../runtime-config';
 import { TEST_RUNTIME_CONFIG } from '../test-runtime-config';
 import { createProductionSignIn } from './production';
 
@@ -61,10 +60,20 @@ afterEach(() => {
 describe('{{ "Clerk" if context.auth_clerk else "WorkOS" }} production sign-in adapter', () => {
   it('maps the SDK session onto the port', async () => {
 {% if context.auth_clerk %}    sdk.token.mockResolvedValue(
-      unsignedJwt({ sub: 'user_1', sid: 'sess_1', o: { id: 'org_1', rol: 'admin', slg: 'acme', per: 'read,manage' } }),
+      unsignedJwt({
+        sub: 'user_1',
+        sid: 'sess_1',
+        o: { id: 'org_1', rol: 'admin', slg: 'acme', per: 'read,manage' },
+      }),
     );
 {% else %}    sdk.token.mockResolvedValue(
-      unsignedJwt({ sub: 'user_1', sid: 'session_1', org_id: 'org_1', role: 'admin', permissions: ['read'] }),
+      unsignedJwt({
+        sub: 'user_1',
+        sid: 'session_1',
+        org_id: 'org_1',
+        role: 'admin',
+        permissions: ['read'],
+      }),
     );
 {% endif %}    const signIn = createProductionSignIn();
 
@@ -80,7 +89,10 @@ describe('{{ "Clerk" if context.auth_clerk else "WorkOS" }} production sign-in a
 {% endif %}    });
 {% if context.auth_clerk %}    expect(sdk.constructed).toEqual(['public-provider-id']);
 {% else %}    expect(sdk.constructed).toEqual([
-      { clientId: 'public-provider-id', options: expect.objectContaining({ redirectUri: 'https://app.example.test/' }) as unknown },
+      {
+        clientId: 'public-provider-id',
+        options: expect.objectContaining({ redirectUri: 'https://app.example.test/' }) as unknown,
+      },
     ]);
 {% endif %}  });
 

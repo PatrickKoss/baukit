@@ -12,19 +12,19 @@ export interface CollapseProps {
   readonly onCollapsedChange?: (collapsed: boolean) => void;
 }
 
-export interface NavigationStateHandle<Icon> {
-  readonly active: ActiveNavigation<Icon>;
+export interface NavigationStateHandle<Route extends string, Icon> {
+  readonly active: ActiveNavigation<Route, Icon>;
   readonly collapsed: boolean;
   readonly openIds: readonly string[];
   readonly setCollapsed: (value: boolean) => void;
   readonly toggleGroup: (id: string) => void;
 }
 
-export function useNavigationState<Icon>(
-  items: readonly NavigationItem<Icon>[],
+export function useNavigationState<Route extends string, Icon>(
+  items: readonly NavigationItem<Route, Icon>[],
   pathname: string,
   props: CollapseProps,
-): NavigationStateHandle<Icon> {
+): NavigationStateHandle<Route, Icon> {
   const active = resolveActiveNavigation(items, pathname);
   const activeItem = active.item;
   const activeId =

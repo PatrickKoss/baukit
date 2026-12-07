@@ -1,18 +1,16 @@
-import Constants from 'expo-constants';
-import { OriginCooldown, type FetchImplementation } from '@baukit/api-runtime';
+import * as Network from 'expo-network';
+import {
+  OriginCooldown,
+  trackNetworkConnectivity,
+  type FetchImplementation,
+} from '@baukit/api-runtime';
+import { isRecord } from '@baukit/type-guards';
 
 import { createAuthenticatedApiRuntime } from './authenticated-api';
-import {
-  consentState,
-  decideConsent,
-  type ConsentDecision,
-  type ConsentRecord,
-  type ConsentState,
-} from './consent';
+import { apiBaseUrl } from './api-base-url';
 import { apiSessionSubject } from './api-session';
 import { authClient } from './auth';
 import { apiAvailability, trackApiAvailability } from './api-availability';
-import { trackNetworkConnectivity } from './network-connectivity';
 import { createAppTelemetry } from './telemetry';
 
 export interface Item {
@@ -25,50 +23,30 @@ export interface CurrentUser {
   readonly subject: string;
 }
 
-const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
-const baseUrl =
-  typeof configuredBaseUrl === 'string'
-    ? configuredBaseUrl
-    : __DEV__
-      ? 'http://localhost:{{ context.api_host_port }}'
-      : '';
 /** One cooldown for every runtime that calls this API, so a `Retry-After` from any of them blocks all. */
 export const apiCooldown = new OriginCooldown(
   { isOffline: () => connectivity.isOffline() },
   Date.now,
 );
-const connectivity = trackNetworkConnectivity(() => {
+const connectivity = trackNetworkConnectivity(Network, () => {
   apiCooldown.reconnected();
 });
 
-export const telemetry = createAppTelemetry(baseUrl);
+export const telemetry = createAppTelemetry(apiBaseUrl);
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
   traceparentProvider: telemetry.traceparentProvider,
   sessionSubject: apiSessionSubject,
-  baseUrl,
+  baseUrl: apiBaseUrl,
   environment: __DEV__ ? 'development' : 'production',
   cooldown: apiCooldown,
 });
-const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
+export const apiFetch = trackApiAvailability(api.fetch, apiAvailability);
 
 export async function listItems(fetch: FetchImplementation = apiFetch): Promise<readonly Item[]> {
   const response = await fetch('/items');
   return parseItems(await response.json());
-}
-
-export function myConsents(fetch: FetchImplementation = apiFetch): Promise<ConsentState> {
-  return consentState(fetch);
-}
-
-export function decideMyConsent(
-  purpose: string,
-  decision: ConsentDecision,
-  policyVersion: string,
-  fetch: FetchImplementation = apiFetch,
-): Promise<readonly ConsentRecord[]> {
-  return decideConsent(fetch, purpose, decision, policyVersion);
 }
 
 export async function currentUser(fetch: FetchImplementation = apiFetch): Promise<CurrentUser> {
@@ -88,19 +66,9 @@ function parseItems(value: unknown): readonly Item[] {
 }
 
 function isItem(value: unknown): value is Item {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)['id'] === 'string' &&
-    typeof (value as Record<string, unknown>)['name'] === 'string'
-  );
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string';
 }
 
 function isCurrentUser(value: unknown): value is CurrentUser {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)['id'] === 'string' &&
-    typeof (value as Record<string, unknown>)['subject'] === 'string'
-  );
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['subject'] === 'string';
 }

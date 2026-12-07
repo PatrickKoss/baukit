@@ -200,7 +200,7 @@ pub struct CheckCommand {
     /// agent-docs: write the managed CLAUDE.md block and the AGENTS.md symlink.
     #[arg(long)]
     pub fix: bool,
-    /// suppressions: lower the maxima in baukit-check.toml to the current counts. template-files: rewrite the hashes. security-txt: renew `Expires`.
+    /// suppressions: lower the maxima in baukit-check.toml to the current counts. template-files: rewrite the hashes. security-txt: renew `Expires` in every `security.txt` in the repository, the backend and web copies alike.
     #[arg(long)]
     pub update: bool,
 }
@@ -246,6 +246,9 @@ pub struct NewCommand {
     /// Render directly into --dir, including an existing repository root.
     #[arg(long)]
     pub into_existing: bool,
+    /// List the files the render would add or that differ from it, and write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
     /// Skip network-backed Cargo/pnpm lockfile resolution.
     #[arg(long)]
     pub skip_lockfiles: bool,

@@ -311,6 +311,21 @@ pub fn validate_template_steps(
     }
 }
 
+const MOBILE_TOKENS: [&str; 12] = [
+    "mobile",
+    "mobile-install",
+    "mobile-typecheck",
+    "mobile-lint",
+    "maestro-lint",
+    "native-lint",
+    "expo-doctor",
+    "mobile-unit",
+    "ios-check",
+    "android-build",
+    "android-boot",
+    "android-e2e",
+];
+
 fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&'static str> {
     let mut tokens = vec![
         "fast",
@@ -361,21 +376,13 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
         ]);
     }
     if capabilities.components.mobile() {
-        tokens.extend([
-            "mobile",
-            "mobile-install",
-            "mobile-typecheck",
-            "mobile-lint",
-            "expo-doctor",
-            "mobile-unit",
-            "ios-check",
-            "android-build",
-            "android-boot",
-            "android-e2e",
-        ]);
+        tokens.extend(MOBILE_TOKENS);
         if !capabilities.components.web() {
             tokens.push("mobile-service-worker");
         }
+    }
+    if capabilities.components.web() || capabilities.components.mobile() {
+        tokens.extend(["ts-format", "ts-unused", "ts-duplicates", "lint-audit"]);
     }
     if matches!(
         capabilities.auth,
@@ -710,7 +717,13 @@ mod tests {
         assert_eq!(quality.gate_budget_minutes.affected, 5);
         assert_eq!(
             quality.cache.never,
-            ["secret-scan", "osv", "cargo-deny", "migrations"]
+            [
+                "secret-scan",
+                "osv",
+                "cargo-deny",
+                "migrations",
+                "ts-duplicates"
+            ]
         );
         let mut failures = Vec::new();
         validate(&quality, &caps, None, &mut failures);

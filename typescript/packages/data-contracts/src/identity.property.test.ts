@@ -58,12 +58,16 @@ describe('C-03 registry properties', () => {
             return Promise.resolve();
           },
         };
-        try {
-          await resolveScopedStore({ namespace: 'ns', subject: 's', registry, digest });
-        } catch (cause) {
-          expect(isPersistenceIdentityMismatchError(cause)).toBe(true);
-          expect(writes).toBe(0);
-        }
+        const outcome = await resolveScopedStore({
+          namespace: 'ns',
+          subject: 's',
+          registry,
+          digest,
+        }).then(
+          () => 'resolved',
+          (cause: unknown) => [isPersistenceIdentityMismatchError(cause), writes],
+        );
+        expect(['resolved', [true, 0]]).toContainEqual(outcome);
       }),
     );
   });

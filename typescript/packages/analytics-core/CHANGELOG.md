@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.41.0
+
+- New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
+- A `reset()` without consent now reaches the provider. `AnalyticsClient` stores that a reset is owed and sends it before the first other envelope after the next grant. Before, PostHog recorded a visitor who granted after a sign-out as the former user.
+- A reset that the queue dropped or the transport rejected is sent again, also after a restart. It is always alone in its batch, and later envelopes wait for it. A `Transport` must reject a reset its provider did not apply.
+- New `analyticsIdentityKeys(prefix)` lists the keys a persistent storage must keep. Use it for `persistentKeys` instead of a list by hand, which misses the new `owedReset` key.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.41.0
+  - @baukit/type-guards@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes

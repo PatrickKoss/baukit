@@ -55,7 +55,11 @@ it('erases the server profile partition while authorizing deletion with the auth
   await initializeI18n('en');
   jest.mocked(deleteProfile).mockImplementation(async (options) => {
     await options.eraseLocalPartition();
-    return { status: 'erased', receipt: { status: 'completed', operationId: 'erasure' }, warnings: [] };
+    return {
+      status: 'erased',
+      receipt: { status: 'completed', operationId: 'erasure' },
+      warnings: [],
+    };
   });
   await render(
     <AppThemeProvider mode="system" persistMode={() => Promise.resolve()}>
@@ -64,7 +68,9 @@ it('erases the server profile partition while authorizing deletion with the auth
   );
   await fireEvent.press(screen.getByRole('button', { name: englishErasureCopy.continue }));
   await fireEvent.press(screen.getByRole('button', { name: englishErasureCopy.confirm }));
-  await waitFor(() => { expect(mockErasePartition).toHaveBeenCalledWith('server-profile-id'); });
+  await waitFor(() => {
+    expect(mockErasePartition).toHaveBeenCalledWith('server-profile-id');
+  });
   expect(createDeleteProfileClient).toHaveBeenCalledWith('subject');
   expect(deleteProfile).toHaveBeenCalledWith(expect.objectContaining({ subject: 'subject' }));
 });

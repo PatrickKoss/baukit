@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.41.0
+
+- Errors that replace a caught error keep it in `cause`.
+- New dependency `@baukit/async`.
+- `useSessionPersistence` from `@baukit/data-contracts/react` opens, closes and erases the profile's partition as the session changes.
+- `WebStorageScopedPersistenceRegistryStore` and `SecureStoreScopedPersistenceRegistryStore` store the partition registry.
+- `ScopedPersistenceLifecycle.subscribe(listener)` reports state changes.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes

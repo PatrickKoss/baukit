@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## 0.41.0
+
+- `AppErrorBoundary` reports a render error and shows `FailureScreen`.
+- `failOnUnexpectedConsole` from `@baukit/telemetry-web/testing` fails a test that logs an error or a warning.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes

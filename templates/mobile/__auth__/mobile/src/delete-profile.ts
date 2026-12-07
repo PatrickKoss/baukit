@@ -65,14 +65,10 @@ function trackCooldown(fetch: FetchImplementation, origin: string): FetchImpleme
 
 export async function createDeleteProfileClient(subject: string): Promise<ProfileErasureClient> {
   const token = await authClient.accessToken();
+  const defaultBaseUrl = __DEV__ ? 'http://localhost:{{ context.api_host_port }}' : '';
   const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
   const runtime = createApiRuntime({
-    baseUrl:
-      typeof configuredBaseUrl === 'string'
-        ? configuredBaseUrl
-        : __DEV__
-          ? 'http://localhost:{{ context.api_host_port }}'
-          : '',
+    baseUrl: typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl,
     environment: __DEV__ ? 'development' : 'production',
     tokenProvider: () => Promise.resolve(token ?? null),
     retry: false,

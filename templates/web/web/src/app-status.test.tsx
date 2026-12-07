@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
+import { AppErrorBoundary } from '@baukit/telemetry-web';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApiAvailabilityStore } from './api-availability';
-import { unavailableMessage } from './api-status';
-import { ApiUnavailableBanner, AppErrorBoundary, RuntimeConfigFailure } from './app-status';
+import { crashCopy, unavailableMessage } from './api-status';
+import { ApiUnavailableBanner, RuntimeConfigFailure } from './app-status';
 import { germanCatalog } from './localization/de';
 import { englishCatalog } from './localization/en';
 import { createAppQueryClient } from './query-client';
@@ -54,7 +55,9 @@ describe('api unavailable banner', () => {
   });
 
   it('formats the retry time for German', () => {
-    const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(RETRY_AT);
+    const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }).format(
+      RETRY_AT,
+    );
     expect(unavailableMessage(RETRY_AT, 'de-DE')).toBe(
       `Der Dienst ist nicht erreichbar. Neuer Versuch um ${time}.`,
     );
@@ -67,7 +70,7 @@ describe('app error boundary', () => {
     const captureError = vi.fn(() => Promise.resolve());
     const telemetry = { captureError };
     const result = render(
-      <AppErrorBoundary telemetry={telemetry}>
+      <AppErrorBoundary telemetry={telemetry} copy={crashCopy()}>
         <Broken />
       </AppErrorBoundary>,
     );
@@ -95,7 +98,9 @@ describe('runtime config failure', () => {
 
 describe('status catalog', () => {
   it('has the same keys in German as in English', () => {
-    expect(Object.keys(germanCatalog.status).sort()).toEqual(Object.keys(englishCatalog.status).sort());
+    expect(Object.keys(germanCatalog.status).sort()).toEqual(
+      Object.keys(englishCatalog.status).sort(),
+    );
   });
 });
 

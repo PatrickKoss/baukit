@@ -19,6 +19,7 @@ expo_adb shell pm grant "$app_id" "$permission"
 expo_android_launch
 expo_android_await_markers "$fail_marker" BAUKIT_HERMES_VECTORS_PASS BAUKIT_NOTIFICATIONS_GRANTED_PASS
 cp "$artifacts/logcat.txt" "$artifacts/logcat-granted.txt"
+cp "$artifacts/result.txt" "$artifacts/result-granted.txt"
 
 # user-fixed makes the runtime request answer "denied" without showing a prompt.
 expo_adb shell am force-stop "$app_id"

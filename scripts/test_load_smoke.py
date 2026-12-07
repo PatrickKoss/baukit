@@ -152,10 +152,10 @@ class LoadSmokeScriptTest(unittest.TestCase):
         thresholds = re.search(r"thresholds: \{(.*?)\n  \},", script, re.S)
         assert thresholds is not None
         for metric, condition in [
-            ("shed_responses", '"count>0"'),
-            ("shed_without_retry_after", '"rate==0"'),
-            ("unexpected_status", '"rate==0"'),
-            ("process_up", '"rate==1"'),
+            ("shed_responses", "'count>0'"),
+            ("shed_without_retry_after", "'rate==0'"),
+            ("unexpected_status", "'rate==0'"),
+            ("process_up", "'rate==1'"),
         ]:
             with self.subTest(metric=metric):
                 self.assertIn(f"{metric}: [{condition}]", thresholds.group(1))

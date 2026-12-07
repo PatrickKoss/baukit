@@ -82,9 +82,7 @@ describe('NodeTokenCache stale lock recovery', () => {
 
   it('records its own pid in the lock while held', async () => {
     const path = await cachePath();
-    const holder = await cache(path, Date.now).withLock(() =>
-      readFile(`${path}.lock`, 'utf8').then((text) => JSON.parse(text) as { pid: number }),
-    );
-    expect(holder.pid).toBe(process.pid);
+    const holder = await cache(path, Date.now).withLock(() => readFile(`${path}.lock`, 'utf8'));
+    expect(JSON.parse(holder)).toMatchObject({ pid: process.pid });
   });
 });

@@ -12,11 +12,16 @@ pnpm add @baukit/telemetry-web @baukit/api-runtime
 ```tsx
 import { createApiRuntime } from '@baukit/api-runtime';
 import {
+  AppErrorBoundary,
   createTelemetryClient,
   installWebErrorHandlers,
-  TelemetryErrorBoundary,
 } from '@baukit/telemetry-web';
 
+const copy = {
+  title: 'Something went wrong',
+  detail: 'The error was reported. Reload the page to continue.',
+  reload: 'Reload',
+};
 const telemetry = createTelemetryClient({
   endpoint: `${apiBaseUrl}/telemetry/v1/logs`,
   appVersion: '1.4.0',
@@ -31,10 +36,24 @@ const api = createApiRuntime({
 });
 
 root.render(
-  <TelemetryErrorBoundary client={telemetry} fallback={<p>Something went wrong.</p>}>
+  <AppErrorBoundary telemetry={telemetry} copy={copy}>
     <App />
-  </TelemetryErrorBoundary>,
+  </AppErrorBoundary>,
 );
+```
+
+`TelemetryErrorBoundary` takes your own `fallback` instead.
+
+## Tests that log errors
+
+Call this once in the Vitest setup file. A test that logs an error or a warning then fails, unless
+it replaced the console method with a spy:
+
+```ts
+import { failOnUnexpectedConsole } from '@baukit/telemetry-web/testing';
+import { afterAll, afterEach } from 'vitest';
+
+failOnUnexpectedConsole({ afterEach, afterAll });
 ```
 
 ## What a report carries
@@ -42,13 +61,13 @@ root.render(
 The client starts at the `error` level. A report then holds only these attributes, and the relay
 drops any other key it receives:
 
-| Attribute | Source |
-|---|---|
-| `exception.type` | the error's `name`, or the JavaScript type of a thrown non-error |
-| `component.name` | the boundary's `component` prop (`root` by default) |
-| `http.route` | your `routeTemplate()` callback. Return a template like `/items/:id`, never a concrete path |
-| `app.version`, `app.build` | the options you pass |
-| `request_id` | the `requestId` of an `@baukit/api-runtime` error, taken from the failed response |
+| Attribute                  | Source                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `exception.type`           | the error's `name`, or the JavaScript type of a thrown non-error                            |
+| `component.name`           | the boundary's `component` prop (`root` by default)                                         |
+| `http.route`               | your `routeTemplate()` callback. Return a template like `/items/:id`, never a concrete path |
+| `app.version`, `app.build` | the options you pass                                                                        |
+| `request_id`               | the `requestId` of an `@baukit/api-runtime` error, taken from the failed response           |
 
 The record's `traceId` is the trace id the failed API call sent in `traceparent`. An error without
 a request gets a fresh trace id.

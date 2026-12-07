@@ -138,10 +138,17 @@ export class PostHogNativeTransport<
     this.#onError = onError;
   }
 
-  /** Provider failures are contained and never reject into application code. */
+  /** Rejects only for a batch with a reset PostHog did not apply, so the core client repeats it. */
   public async send(envelopes: readonly AnalyticsEnvelope<E>[]): Promise<void> {
+    const completed = await this.#deliver(envelopes);
+    if (!completed && envelopes.some((envelope) => envelope.type === 'reset')) {
+      throw new Error('PostHog did not apply the identity reset');
+    }
+  }
+
+  async #deliver(envelopes: readonly AnalyticsEnvelope<E>[]): Promise<boolean> {
     if (envelopes.length === 0) {
-      return;
+      return true;
     }
 
     const generation = this.#clearGeneration;
@@ -150,26 +157,26 @@ export class PostHogNativeTransport<
       client = await this.#getClient(envelopes[0] as AnalyticsEnvelope);
     } catch (error: unknown) {
       this.#reportError(error);
-      return;
+      return false;
     }
 
     await this.#clearOperation;
     if (generation !== this.#clearGeneration) {
-      return;
+      return false;
     }
     if (this.#clearRequired) {
       await this.#purgeClient(client);
       if (generation !== this.#clearGeneration) {
-        return;
+        return false;
       }
       this.#clearRequired = false;
     }
     for (const envelope of envelopes) {
       if (generation !== this.#clearGeneration) {
-        return;
+        return false;
       }
       if (!(await this.#optIn(client, generation)) || generation !== this.#clearGeneration) {
-        return;
+        return false;
       }
       try {
         await this.#dispatch(client, envelope);
@@ -178,12 +185,16 @@ export class PostHogNativeTransport<
           generation === this.#clearGeneration &&
           !(await this.#optIn(client, generation))
         ) {
-          return;
+          return false;
         }
       } catch (error: unknown) {
         this.#reportError(error);
+        if (envelope.type === 'reset') {
+          return false;
+        }
       }
     }
+    return true;
   }
 
   /** Opts PostHog out and purges every persisted provider queue. */
@@ -217,7 +228,10 @@ export class PostHogNativeTransport<
   }
 
   #getClient(firstEnvelope: AnalyticsEnvelope): Promise<PostHogNativeClient> {
-    this.#client ??= Promise.resolve(this.#clientFactory(firstEnvelope));
+    this.#client ??= Promise.resolve(this.#clientFactory(firstEnvelope)).catch((error: unknown) => {
+      this.#client = undefined;
+      throw error;
+    });
     return this.#client;
   }
 

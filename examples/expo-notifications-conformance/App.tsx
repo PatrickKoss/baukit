@@ -1,88 +1,69 @@
-import { useEffect, useState } from "react";
-import { SafeAreaView, StyleSheet, Text } from "react-native";
+import { useEffect, useState, type ReactElement } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import {
-  isPermissionGranted,
-  runDenied,
-  runGranted,
-} from "./src/notifications";
-import { runVectors, type SuiteResult } from "./src/vectors";
+import { isPermissionGranted, runDenied, runGranted } from './src/notifications';
+import { saveResult } from './src/result';
+import { runVectors, type SuiteResult } from './src/vectors';
 
-export const VECTORS_PASS_MARKER = "BAUKIT_HERMES_VECTORS_PASS";
-export const GRANTED_PASS_MARKER = "BAUKIT_NOTIFICATIONS_GRANTED_PASS";
-export const DENIED_PASS_MARKER = "BAUKIT_NOTIFICATIONS_DENIED_PASS";
-export const MISMATCH_MARKER = "BAUKIT_HERMES_VECTOR_MISMATCH";
-export const FAIL_MARKER = "BAUKIT_NOTIFICATIONS_CONFORMANCE_FAIL";
+const VECTORS_PASS_MARKER = 'BAUKIT_HERMES_VECTORS_PASS';
+const GRANTED_PASS_MARKER = 'BAUKIT_NOTIFICATIONS_GRANTED_PASS';
+const DENIED_PASS_MARKER = 'BAUKIT_NOTIFICATIONS_DENIED_PASS';
+const MISMATCH_MARKER = 'BAUKIT_HERMES_VECTOR_MISMATCH';
+const FAIL_MARKER = 'BAUKIT_NOTIFICATIONS_CONFORMANCE_FAIL';
 
 declare const HermesInternal: unknown;
 
-function report(message: string, lines: string[]): void {
-  console.log(message);
-  lines.push(message);
-}
-
-function reportMismatches(
-  suite: string,
-  result: SuiteResult,
-  lines: string[],
-): void {
+function reportMismatches(suite: string, result: SuiteResult, lines: string[]): void {
   for (const found of result.mismatches) {
-    report(`${MISMATCH_MARKER} ${suite} ${JSON.stringify(found)}`, lines);
+    lines.push(`${MISMATCH_MARKER} ${suite} ${JSON.stringify(found)}`);
   }
 }
 
 async function runConformance(lines: string[]): Promise<void> {
-  if (typeof HermesInternal === "undefined") {
-    throw new Error("the JavaScript engine is not Hermes");
+  if (typeof HermesInternal === 'undefined') {
+    throw new Error('the JavaScript engine is not Hermes');
   }
   const vectors = runVectors();
-  reportMismatches("zonedTime", vectors.zonedTime, lines);
-  reportMismatches("notificationPlan", vectors.notificationPlan, lines);
+  reportMismatches('zonedTime', vectors.zonedTime, lines);
+  reportMismatches('notificationPlan', vectors.notificationPlan, lines);
   const mismatches =
-    vectors.zonedTime.mismatches.length +
-    vectors.notificationPlan.mismatches.length;
+    vectors.zonedTime.mismatches.length + vectors.notificationPlan.mismatches.length;
   if (mismatches > 0) {
-    throw new Error(
-      `${mismatches} vector(s) disagree with the fixtures inside Hermes`,
-    );
+    throw new Error(`${String(mismatches)} vector(s) disagree with the fixtures inside Hermes`);
   }
   const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  report(
+  lines.push(
     `${VECTORS_PASS_MARKER} ${JSON.stringify({
       zonedTime: vectors.zonedTime.passed,
       notificationPlan: vectors.notificationPlan.passed,
       deviceZone,
     })}`,
-    lines,
   );
 
   if (await isPermissionGranted()) {
-    report(
-      `${GRANTED_PASS_MARKER} ${JSON.stringify(await runGranted())}`,
-      lines,
-    );
+    lines.push(`${GRANTED_PASS_MARKER} ${JSON.stringify(await runGranted())}`);
   } else {
-    report(`${DENIED_PASS_MARKER} ${JSON.stringify(await runDenied())}`, lines);
+    lines.push(`${DENIED_PASS_MARKER} ${JSON.stringify(await runDenied())}`);
   }
 }
 
-export default function App() {
-  const [status, setStatus] = useState(
-    "Running Hermes vectors and expo-notifications checks…",
-  );
+export default function App(): ReactElement {
+  const [status, setStatus] = useState('Running Hermes vectors and expo-notifications checks…');
 
   useEffect(() => {
     let mounted = true;
     const lines: string[] = [];
     void runConformance(lines)
       .then(() => {
-        if (mounted) setStatus(lines.join("\n"));
+        const result = lines.join('\n');
+        saveResult(result);
+        if (mounted) setStatus(result);
       })
       .catch((cause: unknown) => {
         const detail = cause instanceof Error ? cause.message : String(cause);
-        const message = `${FAIL_MARKER} ${detail}`;
-        console.error(message);
-        if (mounted) setStatus([...lines, message].join("\n"));
+        const result = [...lines, `${FAIL_MARKER} ${detail}`].join('\n');
+        saveResult(result);
+        if (mounted) setStatus(result);
       });
     return () => {
       mounted = false;
@@ -90,16 +71,16 @@ export default function App() {
   }, []);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
       <Text selectable>{status}</Text>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: "center",
+    justifyContent: 'center',
     padding: 24,
   },
 });

@@ -107,6 +107,12 @@ baukit new notes --backend --web --auth oidc --into-existing --dir .
   render.
 - `.baukit/template-files.toml` is rewritten.
 
+This writes every template file the product lacks, including files it deleted or renamed on
+purpose, such as migrations it replaced. Use it on a product that still matches its template,
+for example to add a capability. For a release upgrade of a product that has diverged, render
+into a scratch directory and copy files back as [upgrading](upgrading.md#apply-template-changes)
+shows.
+
 Pass the capability flags the product already has, plus any new one. Then run `baukit doctor`
 and `baukit check template-files --update`. For GitOps alone, `baukit generate gitops` adds only
 those files.

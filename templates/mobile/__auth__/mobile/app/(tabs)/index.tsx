@@ -1,9 +1,11 @@
-import { type ReactElement, useEffect, useState } from 'react';
+import { type ReactElement, useCallback } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useAsyncData } from '@baukit/async/react';
 import {
   isPersistenceIdentityMismatchError,
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
+import { CodedError, hasErrorCode } from '@baukit/type-guards';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'expo-router';
 
@@ -32,80 +34,67 @@ interface AuthenticatedItems {
   readonly loading: boolean;
 }
 
+interface AuthenticatedData {
+  readonly items: readonly Item[];
+  readonly user: CurrentUser;
+}
+
+const NO_ITEMS: readonly Item[] = [];
+
 function loadErrorMessage(cause: unknown): string {
   if (isPersistenceIdentityMismatchError(cause)) {
     return 'The server account does not match this local data partition.';
   }
-  return cause instanceof Error ? cause.message : 'Could not load authenticated data.';
+  return hasErrorCode(cause, 'local_data_not_closed')
+    ? 'Could not safely close local account data.'
+    : 'Could not load authenticated data.';
+}
+
+async function loadAuthenticatedData(
+  partition: Partition,
+  signal: AbortSignal,
+): Promise<AuthenticatedData> {
+  const [items, user] = await Promise.all([listItems(), currentUser()]);
+  await recheckServerSubjectBeforeSyncAdoption({
+    partitionSubject: partition.subject,
+    tokenSubject: apiSessionSubject,
+    readServerSubject: () => Promise.resolve(user.id),
+    adopt: async () => {
+      const client = await loadAnalytics();
+      if (!signal.aborted) client.identify(user.id);
+    },
+  });
+  return { items, user };
 }
 
 function useAuthenticatedItems(
   partition: Partition | undefined,
   blockIdentityMismatch: LocalData['blockIdentityMismatch'],
 ): AuthenticatedItems {
-  const [items, setItems] = useState<readonly Item[]>([]);
-  const [user, setUser] = useState<CurrentUser>();
-  const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    if (partition === undefined) {
-      void Promise.resolve().then(() => {
-        if (active) {
-          setItems([]);
-          setUser(undefined);
-          setLoading(false);
-        }
-      });
-      return () => {
-        active = false;
-      };
-    }
-    void Promise.resolve().then(() => {
-      if (active) {
-        setLoading(true);
-        setError(undefined);
-      }
-    });
-    void Promise.all([listItems(), currentUser()])
-      .then(async ([nextItems, nextUser]) => {
-        await recheckServerSubjectBeforeSyncAdoption({
-          partitionSubject: partition.subject,
-          tokenSubject: apiSessionSubject,
-          readServerSubject: () => Promise.resolve(nextUser.id),
-          adopt: async () => {
-            const client = await loadAnalytics();
-            if (active) {
-              client.identify(nextUser.id);
-              setItems(nextItems);
-              setUser(nextUser);
-            }
-          },
-        });
-      })
-      .catch(async (cause: unknown) => {
+  const load = useCallback(
+    async (signal: AbortSignal): Promise<AuthenticatedData | undefined> => {
+      if (partition === undefined) return undefined;
+      try {
+        return await loadAuthenticatedData(partition, signal);
+      } catch (cause) {
         if (isPersistenceIdentityMismatchError(cause)) {
-          try {
-            await blockIdentityMismatch(partition.subject, cause);
-          } catch {
-            if (active) setError('Could not safely close local account data.');
-            return;
-          }
+          await blockIdentityMismatch(partition.subject, cause).catch((closeCause: unknown) => {
+            throw new CodedError('local_data_not_closed', { cause: closeCause });
+          });
         }
-        if (active) setError(loadErrorMessage(cause));
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [blockIdentityMismatch, partition]);
+        throw cause;
+      }
+    },
+    [blockIdentityMismatch, partition],
+  );
+  const { state, latest } = useAsyncData(partition === undefined ? undefined : load);
 
-  return { items, user, error, loading };
+  return {
+    items: latest?.items ?? NO_ITEMS,
+    user: latest?.user,
+    error: state.status === 'failed' ? loadErrorMessage(state.error) : undefined,
+    loading: state.status === 'running',
+  };
 }
 
 function IdentityCard({
@@ -135,8 +124,8 @@ function IdentityCard({
         </Text>
       )}
       <Text style={styles.muted}>
-        OIDC subject {auth.subject}; backend subject {user?.subject ?? 'loading…'}; internal user
-        ID {user?.id ?? 'loading…'}.
+        OIDC subject {auth.subject}; backend subject {user?.subject ?? 'loading…'}; internal user ID{' '}
+        {user?.id ?? 'loading…'}.
       </Text>
       <Text style={styles.muted}>Local data: {localData.state.status}.</Text>
       <ActionButton
@@ -202,7 +191,8 @@ function AnalyticsPrivacy({
   readonly itemCount: number;
   readonly styles: Styles;
 }): ReactElement {
-  const { analytics, consent, setConsent } = useAnalyticsConsent();
+  const { analytics, consent, notice, setConsent } = useAnalyticsConsent();
+  const { t } = useTranslation('home');
 
   async function chooseConsent(nextConsent: ConsentState): Promise<void> {
     await setConsent(nextConsent);
@@ -215,6 +205,11 @@ function AnalyticsPrivacy({
     <View style={styles.settings}>
       <Text style={styles.sectionTitle}>Analytics privacy</Text>
       <Text style={styles.muted}>Current consent: {consent}. No events leave the app.</Text>
+      {notice === undefined ? null : (
+        <Text accessibilityLiveRegion="polite" style={styles.muted}>
+          {t(`consentNotice.${notice}`)}
+        </Text>
+      )}
       <View style={styles.actions}>
         <ActionButton
           label="Allow"
@@ -240,9 +235,7 @@ export default function TodayScreen(): ReactElement {
   const auth = useAuth();
   const localData = useAuthenticatedLocalData();
   const partition =
-    localData.state.status === 'ready' &&
-    auth.accessToken !== undefined &&
-    !auth.sessionExpired
+    localData.state.status === 'ready' && auth.accessToken !== undefined && !auth.sessionExpired
       ? localData.state.partition
       : undefined;
   const data = useAuthenticatedItems(partition, localData.blockIdentityMismatch);

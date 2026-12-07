@@ -1,6 +1,6 @@
 {
   "name": "@baukit/analytics-posthog-native",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "PostHog React Native transport for @baukit/analytics-core.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -46,13 +46,16 @@
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },
+  "dependencies": {
+    "@baukit/async": "^0.41.0"
+  },
   "devDependencies": {
     "@baukit/analytics-core": "workspace:*",
     "posthog-react-native": "4.78.4",
     "typescript": "6.0.3"
   },
   "peerDependencies": {
-    "@baukit/analytics-core": "^0.40.0",
+    "@baukit/analytics-core": "^0.41.0",
     "posthog-react-native": "^4.78.3"
   },
   "peerDependenciesMeta": {

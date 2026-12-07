@@ -1,5 +1,6 @@
 import type { JsonValue } from '@baukit/data-contracts';
 import type { ContractTestRecord } from '@baukit/data-contracts/vitest';
+import type { SQLiteRunResult } from 'expo-sqlite';
 import {
   describeKeyValueContract,
   describeRecordStoreContract,
@@ -7,7 +8,6 @@ import {
   describeScopedPersistenceContract,
   describeTransactionalStorageContract,
 } from '@baukit/data-contracts/vitest';
-import type { SQLiteDatabase } from 'expo-sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ExpoSqliteStore, SqliteRecordStore } from './index.js';
@@ -169,10 +169,10 @@ class FakeSQLiteConnection {
     });
   }
 
-  public runAsync(source: string, ...params: unknown[]): Promise<unknown> {
+  public runAsync(source: string, ...params: unknown[]): Promise<SQLiteRunResult> {
     return this.file.runStatement(this.role, () => {
       this.apply(source, params);
-      return {};
+      return { changes: 1, lastInsertRowId: 0 };
     });
   }
 
@@ -292,15 +292,8 @@ class FakeSQLiteDatabase extends FakeSQLiteConnection {
   }
 }
 
-function sqlite(database: FakeSQLiteDatabase): SQLiteDatabase {
-  return database as unknown as SQLiteDatabase;
-}
-
 async function makeRecordStore(): Promise<SqliteRecordStore<ContractTestRecord>> {
-  const store = new SqliteRecordStore<ContractTestRecord>(
-    sqlite(new FakeSQLiteDatabase()),
-    'contract',
-  );
+  const store = new SqliteRecordStore<ContractTestRecord>(new FakeSQLiteDatabase(), 'contract');
   await store.initialize();
   return store;
 }
@@ -312,7 +305,7 @@ async function openCompositeStore(
   namespace = 'contract',
   closeDatabase = false,
 ): Promise<ExpoSqliteStore<ContractTestRecord>> {
-  const store = new ExpoSqliteStore<ContractTestRecord>(sqlite(database), namespace, {
+  const store = new ExpoSqliteStore<ContractTestRecord>(database, namespace, {
     closeDatabase,
   });
   await store.initialize();
@@ -349,8 +342,8 @@ describeScopedPersistenceContract(() => {
 describe('SQLite adapters', () => {
   it('isolates records in separate namespaces sharing a database', async () => {
     const database = new FakeSQLiteDatabase();
-    const first = new SqliteRecordStore<ContractTestRecord>(sqlite(database), 'first');
-    const second = new SqliteRecordStore<ContractTestRecord>(sqlite(database), 'second');
+    const first = new SqliteRecordStore<ContractTestRecord>(database, 'first');
+    const second = new SqliteRecordStore<ContractTestRecord>(database, 'second');
     await first.initialize();
     await first.put({ id: 'same', label: 'first', payload: 1 });
     await second.put({ id: 'same', label: 'second', payload: 2 });
@@ -365,7 +358,7 @@ describe('SQLite adapters', () => {
       id: 'record',
       payload: 'private journal content {',
     });
-    const store = new SqliteRecordStore<ContractTestRecord>(sqlite(database), 'private');
+    const store = new SqliteRecordStore<ContractTestRecord>(database, 'private');
     let caught: unknown;
     try {
       await store.get('record');
@@ -644,7 +637,7 @@ describe('shared database coordination', () => {
   it('orders a standalone record store with a transaction on the same database', async () => {
     const database = new FakeSQLiteDatabase();
     const store = await openCompositeStore(database);
-    const records = new SqliteRecordStore<ContractTestRecord>(sqlite(database), 'standalone');
+    const records = new SqliteRecordStore<ContractTestRecord>(database, 'standalone');
     await records.initialize();
     const held = await holdTransaction(store);
 

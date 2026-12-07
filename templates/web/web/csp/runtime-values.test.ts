@@ -32,8 +32,18 @@ describe('runtime value list', () => {
     expect(parseRuntimeValueSpecs(SPEC)).toEqual([
       { name: 'API_URL', kind: 'url', required: true, key: 'apiUrl' },
       { name: 'OIDC_OFFLINE_ACCESS', kind: 'bool', required: false, key: 'oidcOfflineAccess' },
-      { name: 'CLERK_PUBLISHABLE_KEY', kind: 'clerk-key', required: false, key: 'clerkPublishableKey' },
-      { name: 'WORKOS_CLIENT_ID', kind: 'pattern:client_[A-Za-z0-9]+', required: false, key: 'workosClientId' },
+      {
+        name: 'CLERK_PUBLISHABLE_KEY',
+        kind: 'clerk-key',
+        required: false,
+        key: 'clerkPublishableKey',
+      },
+      {
+        name: 'WORKOS_CLIENT_ID',
+        kind: 'pattern:client_[A-Za-z0-9]+',
+        required: false,
+        key: 'workosClientId',
+      },
     ]);
   });
 
@@ -113,7 +123,10 @@ describe('local runtime values', () => {
 
   it('writes set values under their JSON keys and booleans as booleans', () => {
     expect(
-      runtimeConfigBody(specs, { API_URL: 'https://api.example.test/v1', OIDC_OFFLINE_ACCESS: 'false' }),
+      runtimeConfigBody(specs, {
+        API_URL: 'https://api.example.test/v1',
+        OIDC_OFFLINE_ACCESS: 'false',
+      }),
     ).toEqual({ apiUrl: 'https://api.example.test/v1', oidcOfflineAccess: false });
   });
 
@@ -140,7 +153,11 @@ describe('local runtime values', () => {
 });
 
 describe('runtime config middleware', () => {
-  function serve(url: string): { next: ReturnType<typeof vi.fn>; headers: Map<string, string>; body: unknown } {
+  function serve(url: string): {
+    next: ReturnType<typeof vi.fn>;
+    headers: Map<string, string>;
+    body: unknown;
+  } {
     const headers = new Map<string, string>();
     let body: unknown;
     const response = {

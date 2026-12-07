@@ -10,8 +10,8 @@ function SignedInIdentity({ session }: { readonly session: AuthSession }): React
   return (
     <>
       <p className="muted">
-        Signed in as {user?.subject ?? 'confirming…'}; internal user ID{' '}
-        {user?.id ?? 'confirming…'}. Local data: {localData.state.status}.
+        Signed in as {user?.subject ?? 'confirming…'}; internal user ID {user?.id ?? 'confirming…'}.
+        Local data: {localData.state.status}.
       </p>
       {signInSession?.organization === undefined ? null : (
         <p className="muted">Organization {signInSession.organization.id}</p>

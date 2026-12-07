@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+{% if context.pwa and not context.web %}import { describe, expect, it } from '@jest/globals';
 
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
 
@@ -41,7 +41,10 @@ describe('browserSignInClient', () => {
     client.subscribe((session) => sessions.push(session?.subject));
 
     expect(create).not.toHaveBeenCalled();
-    await expect(client.initialize()).resolves.toMatchObject({ subject: 'user_1', accessToken: token });
+    await expect(client.initialize()).resolves.toMatchObject({
+      subject: 'user_1',
+      accessToken: token,
+    });
     await expect(client.accessToken({ forceRefresh: true })).resolves.toBe(token);
 
     expect(create).toHaveBeenCalledTimes(1);
@@ -111,3 +114,4 @@ describe('browserSignInClient', () => {
     expect(sessions).toEqual(['user_1', undefined]);
   });
 });
+{% endif %}

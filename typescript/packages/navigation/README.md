@@ -43,8 +43,8 @@ const progress = {
 <SectionPicker closeLabel={copy.close} item={progress} pathname={pathname} onNavigate={navigate} />;
 ```
 
-Declare `items` as `readonly NavigationItem<NavigationIcon>[]` to type icon
-parameters. Web and native entries each export `NavigationIcon`. Renderers
+Declare `items` as `readonly NavigationItem<AppRoute, NavigationIcon>[]`. `AppRoute`
+is the app's route type, so a link to a missing screen fails to compile. Web and native entries each export `NavigationIcon`. Renderers
 receive `{ active, size }`. The wrapper hides decorative icons from assistive
 technology. Include section roots in `children` when they belong in the cycle.
 
@@ -53,6 +53,37 @@ The default route match compares paths and ignores query strings and hashes. It 
 matching href wins among children. Pass a custom matcher for route aliases,
 search parameters or hashes. A missing match selects nothing. `nextSectionHref`
 returns the first child for a missing match and wraps at the last child.
+
+## Untrusted routes
+
+A notification's data, a `returnTo` parameter and a stored return path can hold anything.
+`createRouteGuard` takes the routes they may open and returns a function that gives back
+one of them or `null`:
+
+```ts
+import { createRouteGuard } from '@baukit/navigation';
+
+const parseAppRoute = createRouteGuard(['/', '/profile', '/items/[id]']);
+
+parseAppRoute('/items/42?tab=notes'); // '/items/42?tab=notes'
+parseAppRoute('//evil.example'); // null
+```
+
+A dynamic screen such as `app/items/[id].tsx` in an Expo app with typed routes is in `AppRoute`
+as `/items/${string}`. Link to it with a template string, and list its pattern in the guard:
+
+```ts
+const LINKABLE_ROUTES = ['/', '/items/[id]'] as const satisfies readonly AppRoute[];
+const parseAppRoute = createRouteGuard(LINKABLE_ROUTES);
+
+router.navigate(`/items/${item.id}`);
+```
+
+`[id]` accepts one path segment and a final `[...rest]` one or more. The guard rejects absolute
+URLs, `//host`, backslashes, whitespace, `javascript:`, dot segments and their encoded forms. It
+does not check the query or the hash, so parse those in the screen.
+
+## Layout
 
 Below 1024 pixels the component renders a bottom bar with icons above labels.
 It supports six main items plus an optional profile. At 320 CSS pixels, the web

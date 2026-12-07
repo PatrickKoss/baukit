@@ -1,13 +1,16 @@
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
 import { Stack } from 'expo-router';
+import type { SessionExpiredReason } from '@baukit/auth-native';
 import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
 import { AuthProvider, useAuth } from '../src/auth';
+import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useServerProfile } from '../src/server-profile';
+import { useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 
 const groupOptions = { headerShown: false };
@@ -25,23 +28,37 @@ export default function RootLayout(): ReactElement {
 function AuthGate() {
   const auth = useAuth();
   const { profile, error } = useServerProfile(auth.accessToken, auth.subject);
+  const signedIn = auth.accessToken !== undefined;
+  const accountConsent = useAccountConsent(signedIn || !auth.ready, profile?.id);
   return (
-    <AppShell preferenceSubjectId={profile?.id ?? null} telemetry={telemetry}>
-      <AppNavigator auth={auth} profileId={profile?.id} profileError={error} />
+    <AppShell
+      accountConsent={accountConsent}
+      preferenceSubjectId={profile?.id ?? null}
+      telemetry={telemetry}
+    >
+      <AppNavigator
+        signedIn={signedIn}
+        sessionExpiredReason={auth.sessionExpiredReason}
+        profileId={profile?.id}
+        profileError={error}
+      />
     </AppShell>
   );
 }
 
 function AppNavigator({
-  auth,
+  signedIn,
+  sessionExpiredReason,
   profileId,
   profileError,
 }: {
-  readonly auth: ReturnType<typeof useAuth>;
+  readonly signedIn: boolean;
+  readonly sessionExpiredReason: SessionExpiredReason | undefined;
   readonly profileId: string | undefined;
   readonly profileError: Error | undefined;
 }) {
   const { theme } = useTheme();
+  useSignInReturn(signedIn);
   const screenOptions = {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },
@@ -49,15 +66,17 @@ function AppNavigator({
   };
   return (
     <AuthenticatedLocalDataProvider
-      sessionExpiredReason={auth.sessionExpiredReason}
+      sessionExpiredReason={sessionExpiredReason}
       profileId={profileId}
     >
-      {profileError === undefined ? null : <Text accessibilityRole="alert">{profileError.message}</Text>}
+      {profileError === undefined ? null : (
+        <Text accessibilityRole="alert">{profileError.message}</Text>
+      )}
       <Stack screenOptions={screenOptions}>
-        <Stack.Protected guard={auth.accessToken === undefined}>
+        <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="(auth)" options={groupOptions} />
         </Stack.Protected>
-        <Stack.Protected guard={auth.accessToken !== undefined}>
+        <Stack.Protected guard={signedIn}>
           <Stack.Screen name="(tabs)" options={groupOptions} />
         </Stack.Protected>
       </Stack>

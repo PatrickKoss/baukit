@@ -23,6 +23,7 @@ SKIPPED_OVERLAYS = {"base"}
 WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job"}
 ARGUMENT_COUNT = 3
 EXTERNAL_RELEASE_FLAG = "--external-release"
+SHARED_REDIS_URL_SUFFIX = "__RATE_LIMIT__REDIS_URL"
 USAGE_EXIT = 2
 
 
@@ -91,6 +92,31 @@ def duplicate_env(documents: list[dict]) -> list[str]:
     return errors
 
 
+def secret_keys(documents: list[dict]) -> dict[str, set[str]]:
+    return {
+        document["metadata"]["name"]: set(document.get("data") or {})
+        | set(document.get("stringData") or {})
+        for document in documents
+        if document.get("kind") == "Secret"
+    }
+
+
+def missing_shared_redis_url(release: dict, secrets: dict[str, set[str]]) -> list[str]:
+    values = release.get("spec", {}).get("values", {})
+    if values.get("backing", {}).get("redis", {}).get("mode") != "shared":
+        return []
+    refs = [ref.get("name") for ref in values.get("config", {}).get("existingSecretRefs", [])]
+    if any(
+        key.endswith(SHARED_REDIS_URL_SUFFIX) for ref in refs for key in secrets.get(ref, set())
+    ):
+        return []
+    return [
+        f"backing.redis.mode is shared, but no Secret in config.existingSecretRefs {refs} "
+        f"renders a *{SHARED_REDIS_URL_SUFFIX} key; an overlay patch that lists "
+        "existingSecretRefs in full drops the ref the redis-shared component appends"
+    ]
+
+
 def render_release(chart: Path, release: dict) -> list[dict]:
     namespace = release["metadata"].get("namespace", "default")
     name = release["spec"].get("releaseName", release["metadata"]["name"])
@@ -106,13 +132,16 @@ def render_release(chart: Path, release: dict) -> list[dict]:
 
 def check_overlay(chart: Path, overlay: Path, external_release: bool) -> list[str]:
     try:
-        releases = chart_releases(documents_of(output_of(["kustomize", "build", str(overlay)])))
+        documents = documents_of(output_of(["kustomize", "build", str(overlay)]))
+        releases = chart_releases(documents)
         if not releases and not external_release:
             return [f"renders no HelmRelease of the {CHART_NAME} chart"]
+        secrets = secret_keys(documents)
         return [
             f"HelmRelease {release['metadata']['name']}: {error}"
             for release in releases
-            for error in duplicate_env(render_release(chart, release))
+            for error in missing_shared_redis_url(release, secrets)
+            + duplicate_env(render_release(chart, release))
         ]
     except RenderError as error:
         return [str(error)]

@@ -89,6 +89,7 @@ pub(super) fn validate_paths(root: &Path, manifest: &Manifest) -> Result<()> {
         "mobile_auth_tests",
         "mobile_local_data",
         "mobile_persistence",
+        "web_api",
         "keycloak_policy_tests",
         "keycloak_reconcile_tests",
     ];
@@ -620,7 +621,10 @@ pub(super) fn validate_mobile_auth_wiring(
         (
             "mobile_local_data",
             &sources,
-            &["ScopedPersistenceRegistryStore"][..],
+            &[
+                "SecureStoreScopedPersistenceRegistryStore",
+                "ScopedPersistenceRegistryStore",
+            ][..],
         ),
         (
             "mobile_persistence",

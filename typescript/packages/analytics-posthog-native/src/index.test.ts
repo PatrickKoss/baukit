@@ -212,6 +212,21 @@ describe('PostHogNativeTransport mapping', () => {
     expect(posthog.queue).toEqual([]);
   });
 
+  it('starts the client again after a failed start', async () => {
+    const posthog = createMockClient();
+    const start = vi
+      .fn<() => Promise<PostHogNativeClient>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(posthog.client);
+    const transport = new PostHogNativeTransport<ProductEvent>(start);
+
+    await expect(transport.send(lifecycleEnvelopes())).rejects.toThrow('identity reset');
+    await transport.send(lifecycleEnvelopes());
+
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(posthog.identify).toHaveBeenCalledOnce();
+  });
+
   it('contains client and diagnostic failures', async () => {
     const posthog = createMockClient();
     posthog.capture.mockImplementation(() => {

@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig/strict.json",
+  "compilerOptions": { "jsx": "preserve", "noEmit": true, "noUnusedLocals": false },
+  "files": []
+}

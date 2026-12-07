@@ -4,6 +4,7 @@
 @baukit/analytics-core
 @baukit/analytics-posthog-native
 @baukit/api-runtime
+@baukit/async
 @baukit/auth-native
 @baukit/auth-node
 @baukit/auth-web

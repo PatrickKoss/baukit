@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-07
+
+- Values with an `ingress` block fail with a message that points at "Move from ingress to HTTPRoutes" in `docs/guide/upgrading.md`, instead of the schema's "additional properties 'ingress' not allowed".
+
 ## [0.40.0] - 2026-12-06
 
 - Breaking: routes attach to the product Gateway. `route.parentRef.name` defaults to empty, which means the Gateway named after the release namespace, and `route.parentRef.sectionName` to `api`. The web route uses the new `web.route.sectionName`, default `web`. A release on the `platform` Gateway sets `route.parentRef` and `web.route.sectionName` explicitly.

@@ -9,7 +9,9 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
 }));
-jest.mock('expo-crypto', () => ({ getRandomBytesAsync: (size: number) => Promise.resolve(new Uint8Array(size)) }));
+jest.mock('expo-crypto', () => ({
+  getRandomBytesAsync: (size: number) => Promise.resolve(new Uint8Array(size)),
+}));
 jest.mock('expo-web-browser', () => ({ maybeCompleteAuthSession: jest.fn() }));
 jest.mock('expo-auth-session', () => ({
   makeRedirectUri: ({ scheme, path }: { scheme: string; path: string }) => `${scheme}://${path}`,
@@ -45,7 +47,11 @@ function unsignedJwt(payload: unknown): string {
   return `eyJhbGciOiJub25lIn0.${encoded.replace(/=+$/u, '')}.signature`;
 }
 
-const accessToken = unsignedJwt({ sub: 'web-user', sid: 'web-session', exp: Math.floor(Date.now() / 1000) + 300 });
+const accessToken = unsignedJwt({
+  sub: 'web-user',
+  sid: 'web-session',
+  exp: Math.floor(Date.now() / 1000) + 300,
+});
 
 interface RecordingStorage extends Storage {
   readonly writes: string[];
@@ -159,7 +165,11 @@ function installBrowser(): BrowserHarness {
 function webModule<T>(load: () => T): T {
   let loaded: T | undefined;
   jest.isolateModules(() => {
-    jest.replaceProperty(jest.requireActual<typeof import('react-native')>('react-native').Platform, 'OS', 'web');
+    jest.replaceProperty(
+      jest.requireActual<typeof import('react-native')>('react-native').Platform,
+      'OS',
+      'web',
+    );
     loaded = load();
   });
   if (loaded === undefined) throw new Error('The module did not load.');
@@ -169,7 +179,8 @@ function webModule<T>(load: () => T): T {
 function webClient(): SignInClient {
 {% if context.auth_oidc %}  return webModule(() => jest.requireActual<typeof import('./auth')>('./auth').authClient);
 {% else %}  return webModule(
-    () => jest.requireActual<typeof import('./sign-in/local')>('./sign-in/local').signInAdapter.client,
+    () =>
+      jest.requireActual<typeof import('./sign-in/local')>('./sign-in/local').signInAdapter.client,
   );
 {% endif %}}
 

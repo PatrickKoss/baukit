@@ -101,6 +101,81 @@ class RequireNodeModulesTests(unittest.TestCase):
         self.assertIn("--step web-install", result.stderr)
 
 
+FAKE_INSTALLER = """#!/bin/sh
+echo "install $*" >> "$TOOL_LOG"
+mkdir -p "$BAUKIT_TOOLS_DIR/bin"
+cat > "$BAUKIT_TOOLS_DIR/bin/ktlint" <<'TOOL'
+#!/bin/sh
+echo "ktlint $*" >> "$TOOL_LOG"
+exit "${KTLINT_STATUS:-0}"
+TOOL
+chmod +x "$BAUKIT_TOOLS_DIR/bin/ktlint"
+"""
+FAKE_JAVA = '#!/bin/sh\necho "java $*" >> "$TOOL_LOG"; exit "${DETEKT_STATUS:-0}"\n'
+OWN_KOTLIN = "mobile/modules/guard/android/Guard.kt"
+
+
+class NativeLintTests(unittest.TestCase):
+    def run_step(self, *files, **statuses):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        for name in (*files, "product.md"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("")
+        for name, body in (
+            ("baukit/scripts/install-deploy-tools.sh", FAKE_INSTALLER),
+            ("bin/java", FAKE_JAVA),
+        ):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(body)
+            (root / name).chmod(0o755)
+        run_process(["git", "init", "--quiet"], cwd=root, check=True)
+        script = (
+            "set -eu\nuse_baukit_root() { baukit_root=$PWD/baukit; }\n"
+            + gate_function("kotlin_files")
+            + gate_function("step_native_lint")
+            + "step_native_lint"
+        )
+        log = root / "tools.log"
+        result = run_process(
+            ["sh", "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=root,
+            env={
+                "PATH": f"{root}/bin:/usr/bin:/bin",
+                "TOOL_LOG": str(log),
+                "BAUKIT_TOOLS_DIR": str(root / "tools"),
+                **statuses,
+            },
+        )
+        return result, log.read_text().splitlines() if log.exists() else []
+
+    def test_a_product_without_own_kotlin_runs_no_tool(self):
+        result, calls = self.run_step("mobile/android/app/MainActivity.kt")
+        self.assertEqual((result.returncode, calls), (0, []), result.stderr)
+        self.assertIn("no Kotlin sources", result.stdout)
+
+    def test_both_tools_check_only_own_kotlin(self):
+        result, calls = self.run_step(
+            OWN_KOTLIN, "mobile/android/app/MainActivity.kt", "tools/build.gradle.kts"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        install, ktlint, detekt = calls
+        self.assertEqual(install, "install --only ktlint,detekt")
+        self.assertEqual(ktlint, f"ktlint --relative {OWN_KOTLIN} tools/build.gradle.kts")
+        self.assertTrue(detekt.endswith(f"--input {OWN_KOTLIN},tools/build.gradle.kts"), detekt)
+
+    def test_a_finding_of_either_tool_fails_after_both_ran(self):
+        for statuses in ({"KTLINT_STATUS": "1"}, {"DETEKT_STATUS": "2"}):
+            with self.subTest(statuses=statuses):
+                result, calls = self.run_step(OWN_KOTLIN, **statuses)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(len(calls), 3)
+
+
 def cached_checkout_script():
     return (
         "baukit_remote=https://example.invalid/baukit.git\n"
@@ -226,6 +301,22 @@ class RunBaukitCliTests(unittest.TestCase):
     def test_the_gate_log_directory_moves_the_build(self):
         target, _ = self.target_dir("/logs")
         self.assertEqual(target, "/logs/baukit-target")
+
+
+class BaseRevisionTests(unittest.TestCase):
+    def test_single_commit_is_its_own_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = f"""set -eu
+git init -q
+git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false \\
+  commit -q --allow-empty -m first
+unset BAUKIT_BASE_REVISION BAUKIT_GATE_BASE
+{gate_function("use_base_revision")}
+use_base_revision
+[ "$base_revision" = "$(git rev-parse HEAD)" ]
+"""
+            result = run_process(["sh", "-c", script], cwd=directory, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.9.1",
+  "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -10,7 +11,7 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "lint": "turbo run lint && pnpm run lint:root",
-    "lint:root": "eslint eslint.config.js scripts vitest.config.ts --max-warnings=0",
+    "lint:root": "eslint . --ignore-pattern 'packages/**' --max-warnings=0",
     "format:check": "turbo run format:check",
     "check": "turbo run build lint test format:check && pnpm run lint:root",
     "changeset": "changeset",
@@ -22,6 +23,8 @@
     "@changesets/cli": "3.0.3",
     "@eslint/js": "10.0.1",
     "eslint": "10.12.0",
+    "jscpd": "5.4.3",
+    "knip": "6.51.0",
     "prettier": "3.9.9",
     "turbo": "2.11.7",
     "typescript": "6.0.3",

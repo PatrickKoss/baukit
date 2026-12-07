@@ -20,7 +20,7 @@ rust/crates/        baukit-audit, -auth, -config, -core, -credential-vault, -dat
 rust/fuzz           cargo-fuzz targets for decoders of untrusted bytes
 rust/verus          Verus proofs on twins of production kernels
 typescript/packages/ a11y-core, analytics-core, analytics-posthog-{web,native},
-                    api-runtime, auth-{native,node,web}, csp,
+                    api-runtime, async, auth-{native,node,web}, csp,
                     data-contracts{,-dexie,-expo-sqlite}, eslint-config, events,
                     integrations-client, localization-core, navigation,
                     notifications-{core,expo}, preferences-core,
@@ -58,8 +58,8 @@ On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked
 files `--affected` would send to it, the same gate scripts and settings, and the same
 `BAUKIT_*` run settings, within the last 7 days. It did not run again, so host tool
-upgrades since then go unseen. `cargo-deny`, `osv`, `secret-scan`, `platform-images`
-and `migrations` never come from the cache (`[quality.cache] never` in
+upgrades since then go unseen. `cargo-deny`, `osv`, `secret-scan`, `platform-images`,
+`migrations` and `ts-duplicates` never come from the cache (`[quality.cache] never` in
 `scripts/ci-gate.toml`). Pass `--no-cache` or set `BAUKIT_GATE_CACHE=off` to run every
 step; CI never uses the cache.
 
@@ -129,7 +129,7 @@ cargo clippy --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.tom
 cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" -- --include-ignored
 cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" -p "$fixture_name-bin" --test openapi_drift
 # web:    cd ".generated-fixture/$fixture_name/web" && corepack pnpm install && corepack pnpm build && corepack pnpm lint && corepack pnpm test && corepack pnpm run test:coverage
-# mobile: cd ".generated-fixture/$fixture_name/mobile" && corepack pnpm install && corepack pnpm exec tsc --noEmit && corepack pnpm lint && corepack pnpm run test:coverage
+# mobile: cd ".generated-fixture/$fixture_name/mobile" && corepack pnpm install && corepack pnpm run typecheck && corepack pnpm lint && corepack pnpm run test:coverage
 # MCP:    `make mcp-fixture-gate` generates this combined OIDC fixture, checks
 #         the backend, web and mobile, runs tool_drift, and calls MCP over HTTP
 #         with a real Keycloak token.
@@ -164,6 +164,10 @@ Edit it there, not here.
 - No file grows past 1000 lines (Rust) or 500 lines (TS). Allowlisted files may not grow at all: split them.
 - Domain logic stays free of frameworks. I/O sits behind a port with an adapter, and services orchestrate.
 - TypeScript parses untrusted data with guards (`@baukit/type-guards`), never `as unknown as T`.
+- TypeScript keeps every failure. Load data with `useAsyncData`, run actions with `useAsyncAction`, and name
+  why a failure does not matter with `ignoreFailure` (`@baukit/async`). An empty `catch` is a lint error.
+- Errors that callers tell apart are a `CodedError`. Users read a translated text, never `error.message`.
+- Days come from `@baukit/localization-core`, never from the first 10 characters of a timestamp.
 
 ### Ownership and dispatch
 

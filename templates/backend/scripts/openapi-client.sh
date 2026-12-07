@@ -36,4 +36,8 @@ for output in $consumers; do
     echo "OpenAPI client generation requires current Node.js LTS with corepack or npx." >&2
     exit 1
   fi
+  marked=$(mktemp)
+  { echo '/** @generated */'; cat "$output"; } >"$marked"
+  cat "$marked" >"$output"
+  rm "$marked"
 done

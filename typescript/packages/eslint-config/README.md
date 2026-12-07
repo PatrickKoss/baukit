@@ -1,52 +1,210 @@
 # `@baukit/eslint-config`
 
-Shared ESLint flat configs for Baukit packages and products. Each export is a function that
-returns an array of config objects, so a consumer spreads it into `defineConfig` and adds its own
-parser options.
+Shared ESLint flat configs and compiler flags for Baukit packages and products.
 
 ```js
-import { defineConfig } from 'eslint/config';
-import { react, scripts } from '@baukit/eslint-config';
+import { mobileApp } from '@baukit/eslint-config';
 
-export default defineConfig(
-  { ignores: ['dist/**'] },
-  ...react({ files: ['src/**/*.{ts,tsx}'] }),
-  {
-    files: ['src/**/*.{ts,tsx}'],
-    languageOptions: {
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
-    },
-  },
-  ...scripts({ files: ['scripts/**/*.mjs'] }),
-);
+export default mobileApp({ root: import.meta.dirname, tokenFiles: ['src/theme/tokens.ts'] });
 ```
+
+| Factory     | For                               | Adds to the shared rules                                  |
+| ----------- | --------------------------------- | --------------------------------------------------------- |
+| `webApp`    | React apps on Vite                | jsx-a11y, react-refresh, `@baukit/ui-tokens/no-raw-color` |
+| `mobileApp` | Expo apps                         | react-native-a11y, `@baukit/ui-tokens/no-raw-color`       |
+| `extension` | Browser extensions                | jsx-a11y                                                  |
+| `library`   | Packages and tools without an app | nothing                                                   |
+
+A factory covers sources, tests, e2e specs, scripts and config files, so lint with
+`eslint . --max-warnings=0`. It ignores build output, `generated/` directories and what the
+`.gitignore` in `root` lists. Types come from the nearest `tsconfig.json` unless `tsconfigs` names
+others.
+
+Every TypeScript file needs a tsconfig that includes it, config files and Expo plugins too, or the parser
+fails on it. The web template lists `"include": ["src", "csp", "*.config.ts"]` and the mobile template
+names `app.config.ts`. Add `vitest.config.ts`, `plugins/**/*.ts` or another directory the same way. The
+factories do not use `allowDefaultProject`: it rejects a file a tsconfig also includes, and it takes no `**`.
+
+Plain JavaScript gets the globals of where it runs:
+
+| Files                                                        | Globals                                       |
+| ------------------------------------------------------------ | --------------------------------------------- |
+| `public/**`, `**/*.browser.{js,mjs}`                         | browser; `browserFiles` replaces this list    |
+| `**/sw.{js,mjs}`, `**/*service-worker.*`, `**/*pwa-worker.*` | service worker                                |
+| `**/jest.setup.{js,cjs,mjs}`                                 | Jest                                          |
+| `**/.maestro/**/*.js`                                        | Maestro's `http`, `json`, `maestro`, `output` |
+| other `*.js`, `*.mjs`, `*.cjs`                               | Node                                          |
+
+A Maestro script names the flow `env` values it reads in a `/* global NAME */` comment.
+
+To skip a vendored bundle, add an ignore after the factory and mark the file `@generated` in its first 5
+lines, or keep it out of git and copy it from `node_modules` at build time. Do not ignore all of
+`public/`, which holds the service worker.
+
+```js
+export default [...webApp({ root: import.meta.dirname }), { ignores: ['public/pdfjs/**'] }];
+```
+
+Extend the compiler flags in `tsconfig.json`:
+
+```json
+{ "extends": "@baukit/eslint-config/tsconfig/strict.json" }
+```
+
+## Baukit rules
+
+The factories turn on the rules of the `baukit` plugin for production TypeScript. Each message names
+the helper to use instead.
+
+| Rule                            | Reports                                                      | Use instead                            |
+| ------------------------------- | ------------------------------------------------------------ | -------------------------------------- |
+| `baukit/no-deferred-set-state`  | a state update that an effect puts in a microtask            | `useAsyncData`, `useSyncExternalStore` |
+| `baukit/no-discarded-error`     | a `catch` that sets state or does nothing, without the error | `useAsyncData`, `ignoreFailure`        |
+| `baukit/no-error-message-text`  | `error.message` as a text for users, in apps only            | error codes, `hasErrorCode`            |
+| `baukit/no-hook-result-prop`    | a prop typed `ReturnType<typeof useX>` when it has a method  | the fields the component uses          |
+| `baukit/no-local-type-guard`    | a local copy of `isRecord`                                   | `@baukit/type-guards`                  |
+| `baukit/no-number-fallback`     | `Number(x) \|\| y`, which replaces a 0                       | parse, then check                      |
+| `baukit/no-setter-bag`          | a type with 3 or more `Dispatch` fields                      | `useReducer`, named functions          |
+| `baukit/no-sticky-rejection`    | `this.loading ??= load()` that keeps a failed load           | `retryableOnce`                        |
+| `baukit/no-test-branch`         | `NODE_ENV === 'test'`                                        | pass the dependency in                 |
+| `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater         | move the call out                      |
+| `baukit/no-utc-day`             | `created_at.slice(0, 10)`                                    | `civilDateForInstant`                  |
+| `baukit/prefer-async-action`    | `setBusy(true)` with `finally { setBusy(false) }`            | `useAsyncAction`                       |
+| `baukit/stable-async-load`      | a load function that is new on every render                  | `useCallback`                          |
+| `baukit/typed-error-code`       | `new Error('some_code')` and `error.message === 'some_code'` | `CodedError`, `hasErrorCode`           |
+
+`mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
+does not inline. Write `process.env.EXPO_PUBLIC_X`.
+
+### Rules for tests
+
+These apply to `*.test.*` and `*.spec.*` files and to everything under `e2e/`. Callbacks that run in the
+browser, such as `page.evaluate`, may cast `window`.
+
+| Rule                          | Reports                                         | Use instead                                  |
+| ----------------------------- | ----------------------------------------------- | -------------------------------------------- |
+| `baukit/no-catch-only-expect` | an `expect` that only runs when the code throws | `expect(...).toThrow`, `expect(...).rejects` |
+| `baukit/no-empty-expect`      | `expect(x)` without a matcher                   | a matcher                                    |
+| `baukit/no-partial-fake`      | `as unknown as T`                               | a typed fake, or a narrower parameter type   |
+| `baukit/no-react-mock`        | a mock of `react`                               | Testing Library                              |
+| `baukit/no-unchecked-fixture` | `JSON.parse(...) as T`                          | `parseJson`                                  |
+
+Playwright specs and `e2e/` also get `missing-playwright-await` and `prefer-web-first-assertions` of
+`eslint-plugin-playwright`.
+
+`missing-playwright-await` follows a `waitFor*` promise through variables, ternaries, arrays and
+`Promise.all`, but not into an object property. A helper that starts `page.waitForResponse` before a
+click and returns the pending promise in an object is reported. Await the promise in that helper
+after the click and return the settled `Response`, or return the promise itself.
+
+## Rules from ESLint and its plugins
+
+`adopted-rules.js` lists single rules and never a preset, so a plugin update adds no rule. They apply
+to production TypeScript.
+
+| Rules                                                                                                                                                                                    | For                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `eqeqeq`, `no-nested-ternary`, `no-param-reassign`, `preserve-caught-error`                                                                                                              | every package                                               |
+| `consistent-type-exports`, `consistent-type-imports`, `no-import-type-side-effects`, `prefer-readonly`, `require-array-sort-compare`, `switch-exhaustiveness-check` of typescript-eslint | every package                                               |
+| `no-missing-key`, `no-unstable-context-value`, `no-unstable-default-props` of `@eslint-react`                                                                                            | every package                                               |
+| `no-await-in-promise-methods`, `no-thenable` of unicorn                                                                                                                                  | every package                                               |
+| `@typescript-eslint/no-unsafe-type-assertion`                                                                                                                                            | apps, because a generic library asserts its type parameters |
+| all 8 rules of `@tanstack/query`                                                                                                                                                         | apps with `@tanstack/react-query` in `dependencies`         |
+| `dom-no-missing-button-type`, `jsx-no-key-after-spread`, `no-forward-ref` of `@eslint-react`, `react-hooks/no-deriving-state-in-effects`                                                 | `webApp` and `mobileApp`                                    |
+| `no-deep-imports`, `platform-colors` of `@react-native`, `expo/prefer-box-shadow` outside `tokenFiles`                                                                                   | `mobileApp`                                                 |
+
+`no-unstable-default-props` cannot see that a call returns a string, so `today = localDate()` in a
+props pattern is reported. Make the prop optional and default it in the body:
+`const day = today ?? localDate();`.
+
+`@tanstack/query/exhaustive-deps` wants every value the query function reads in the query key. An
+injected API client never changes the result, so name its type, or the variable, in
+`stableQueryDeps`. The factory passes it as the rule's upstream `allowlist`, and the audit accepts it:
+
+```js
+export default webApp({ root: import.meta.dirname, stableQueryDeps: { types: ['ApiClient'] } });
+```
+
+A query derived from local data, such as a summary computed from thousands of entries, does not
+belong in React Query. Compute it with `useMemo`, or key it on a version of the data, such as a
+revision number, instead of on the data itself.
+
+### Domain layer
+
+`webApp` and `mobileApp` apply two more rules to `**/src/domain/**` and `**/packages/*domain*/**`,
+tests included. `no-restricted-imports` rejects `react`, `react-*`, `@tanstack/react-*`,
+`@react-native/*`, `@react-native-*/*`, `expo`, `expo-*`, `@expo/*`, `dexie`,
+`@baukit/data-contracts-dexie`, `@baukit/api-runtime`, `axios`, `ky`, `got`, `ofetch`,
+`openapi-fetch`, `node-fetch`, `cross-fetch` and `undici`, with their subpaths. A type-only import
+counts too, because a domain type built on `ReactNode` still ties the domain to React.
+`no-restricted-globals` rejects `fetch`, `window`, `document`, `localStorage` and `sessionStorage`; a
+local variable with one of these names is fine. Pass the domain plain data, or a port that an
+adapter implements.
+
+## `baukit-lint-audit`
+
+`baukit-lint-audit [PATH...]` asks ESLint for the effective config of every tracked TypeScript and
+JavaScript file and exits with 1 when
+
+- no config covers the file, or the config ignores it and its first 5 lines lack `@generated`,
+- a rule is missing, weaker or has weaker options than in the factory for the package, called with
+  the `tokenFiles` and `stableQueryDeps` the package's config passed,
+- no tsconfig includes a TypeScript file, or one that does lacks a flag of `strict.json`,
+- no package script runs `eslint . --max-warnings=0`.
+
+Files outside every package, such as `scripts/*.mjs` at the repository root, have no lint script. The
+audit lints them itself. It loads every package's config. A package whose config does not load, such
+as a workspace that was never installed, shows up as `cannot load its ESLint config` on each of its
+files. Run `pnpm install` there and audit again.
+
+## `baukit-format`
+
+`baukit-format [--write] [PATH...]` compares tracked files with prettier's output for the config in
+`@baukit/eslint-config/prettier` and exits with 1 when one differs. `--write` rewrites them. It covers
+
+- every file type prettier formats in a package below the repository root,
+- TypeScript and JavaScript files outside the packages.
+
+It skips `pnpm-lock.yaml`, `privacy-manifest.json` and files with `@generated` in their first 5 lines,
+and ignores `.prettierignore` and other prettier configs. Both commands read each `PATH` from the
+directory they run in and check the whole repository without one. For editors, set this in `package.json`:
+
+```json
+{ "prettier": "@baukit/eslint-config/prettier" }
+```
+
+The app gets no `prettier` binary of its own, because pnpm links only the bins of direct
+dependencies. Format from the command line with `pnpm exec baukit-format --write [PATH...]`, which
+runs the prettier this package depends on. An editor extension that loads prettier from the
+project needs `prettier` as a devDependency of the app, pinned to the version in this package's
+`dependencies`.
+
+ESLint 10 has no `unix` formatter, and no template script uses one. For one finding per line, run
+`eslint . -f json` and read `filePath`, `line` and `ruleId` from the output.
 
 ## Exports
 
-| Export                                                      | What it is                                                               |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `base(options)`                                             | Type-checked TypeScript rules for `files`, default `sourceFiles`.        |
-| `react(options)`                                            | `base` plus `eslint-plugin-react-hooks` recommended.                     |
-| `scripts(options)`                                          | Plain JavaScript without type information. `globals` defaults to Node's. |
-| `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`.                     |
-| `baseRules`, `testRelaxedRules`                             | The rule records `base` adds.                                            |
-| `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                       |
-| `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                   |
+| Export                                                      | What it is                                                                           |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `scripts(options)`                                          | Plain JavaScript without type information. `globals` defaults to Node's.             |
+| `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`, label text up to 3 levels deep. |
+| `baseRules`, `testRelaxedRules`                             | The rule records the factories add.                                                  |
+| `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                                   |
+| `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                               |
 
-- `base` is `@eslint/js` recommended, typescript-eslint `strictTypeChecked` and
+- The factories start from `@eslint/js` recommended, typescript-eslint `strictTypeChecked` and
   `stylisticTypeChecked`, and the Baukit limits: 80 lines per function, 500 lines per file,
   depth 4, 4 parameters, complexity 15, no object literal type assertions,
   `strict-boolean-expressions` and explicit module boundary types. Test files (`*.test.ts(x)`,
   `__tests__/`) drop the function, file and parameter limits.
-- `react` adds `eslint-plugin-react-hooks` recommended.
-- `reactWeb` from `@baukit/eslint-config/react-web` adds `eslint-plugin-jsx-a11y` recommended for
-  `domFiles`. Install `eslint-plugin-jsx-a11y` next to this package to use it.
+- `reactWeb` from `@baukit/eslint-config/react-web` adds React hooks and `eslint-plugin-jsx-a11y`
+  recommended for `domFiles`, for a library with a few DOM files.
 - `scripts` lints plain JavaScript without type information and with Node globals. It keeps the
   `baseRules` limits that are not typescript-eslint rules.
-- `base` sets `no-console` to `error`: app code reports through the telemetry packages, not the
+- The factories set `no-console` to `error`: app code reports through the telemetry packages, not the
   console (OB-L9). Files matching `consoleSinkFiles` (`**/packages/telemetry-*/**`) are exempt, and
   `scripts` allows the console because command-line tools print.
-- `base` and `scripts` also require a rule name and a `-- reason` on every `eslint-disable`, and
+- The factories and `scripts` also require a rule name and a `-- reason` on every `eslint-disable`, and
   report unused disable directives as errors.
 
 `baukit check lints` requires every `eslint.config.{js,mjs,ts}` in a product to import this package,

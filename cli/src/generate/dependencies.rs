@@ -24,13 +24,20 @@ const BASE_CRATES: [&str; 10] = [
 
 /// Unreleased `@baukit/*` packages that other Baukit packages depend on. A `file:` install
 /// resolves those dependencies from npm, so path mode pins them to the checkout with overrides.
-const LOCAL_TRANSITIVE_PACKAGES: [&str; 2] = ["@baukit/type-guards", "@baukit/telemetry-web"];
+const LOCAL_TRANSITIVE_PACKAGES: [&str; 4] = [
+    "@baukit/async",
+    "@baukit/type-guards",
+    "@baukit/telemetry-web",
+    "@baukit/ui-tokens",
+];
 
 /// Client error reporting for each generated client.
 const WEB_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-web";
 
-/// Guards the web app parses `/runtime-config.json` with.
-const WEB_TYPE_GUARDS_PACKAGE: &str = "@baukit/type-guards";
+/// Guards the clients parse untrusted data with.
+const TYPE_GUARDS_PACKAGE: &str = "@baukit/type-guards";
+/// Hooks that keep the failure of a load or an action.
+const ASYNC_PACKAGE: &str = "@baukit/async";
 const MOBILE_TELEMETRY_PACKAGE: &str = "@baukit/telemetry-native";
 
 /// Lint presets every generated web and mobile client extends.
@@ -66,13 +73,16 @@ impl BaukitPackages {
         let (mobile, web, pwa) = (components.mobile(), components.web(), components.pwa());
         let auth_enabled = options.auth.is_some();
         let mut web_packages = typescript_packages(false, false, web && auth_enabled);
-        web_packages.extend([WEB_TELEMETRY_PACKAGE, WEB_TYPE_GUARDS_PACKAGE]);
+        web_packages.extend([WEB_TELEMETRY_PACKAGE, TYPE_GUARDS_PACKAGE]);
+        if web && auth_enabled {
+            web_packages.push(ASYNC_PACKAGE);
+        }
         if pwa && web {
             web_packages.push("@baukit/pwa-web");
         }
         let mut mobile_packages = typescript_packages(mobile, mobile && auth_enabled, false);
         if mobile {
-            mobile_packages.push(MOBILE_TELEMETRY_PACKAGE);
+            mobile_packages.extend([MOBILE_TELEMETRY_PACKAGE, ASYNC_PACKAGE, TYPE_GUARDS_PACKAGE]);
         }
         if pwa && mobile && !web {
             mobile_packages.push("@baukit/pwa-web");

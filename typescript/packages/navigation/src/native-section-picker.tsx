@@ -13,16 +13,16 @@ import {
   type NavigationTheme,
 } from './native-theme.js';
 
-export interface SectionPickerProps {
+export interface SectionPickerProps<Route extends string> {
   readonly replace?: boolean;
   readonly closeLabel: string;
-  readonly item: NavigationItem<NavigationIcon>;
+  readonly item: NavigationItem<Route, NavigationIcon>;
   readonly pathname: string;
-  readonly onNavigate: Navigate;
+  readonly onNavigate: Navigate<Route>;
   readonly theme: NavigationTheme;
   readonly insets?: NavigationInsets;
 }
-export function SectionPicker({
+export function SectionPicker<Route extends string>({
   replace = false,
   item,
   pathname,
@@ -30,7 +30,7 @@ export function SectionPicker({
   theme,
   closeLabel,
   insets,
-}: SectionPickerProps): ReactNode {
+}: SectionPickerProps<Route>): ReactNode {
   const [open, setOpen] = useState(false);
   const [openedAt, setOpenedAt] = useState(pathname);
   if (openedAt !== pathname) {

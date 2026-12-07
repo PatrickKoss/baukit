@@ -6,7 +6,9 @@ use std::{
     process::Command,
 };
 
-use baukit_cli::{AuthProvider, Component, Components, NewOptions, QualityProfile, generate_new};
+use baukit_cli::{
+    AuthProvider, Component, Components, NewOptions, QualityProfile, doctor, generate_new,
+};
 
 fn mobile_options(parent: &Path, name: &str, auth: Option<AuthProvider>) -> NewOptions {
     NewOptions {
@@ -153,8 +155,13 @@ fn keycloak_sign_in_flows_hide_the_keyboard_after_each_field() -> anyhow::Result
         Some(AuthProvider::Oidc),
     ))?;
     let mut sign_in_flows = 0;
-    for entry in fs::read_dir(root.join("mobile/.maestro"))? {
-        let source = fs::read_to_string(entry?.path())?;
+    let maestro = root.join("mobile/.maestro");
+    for entry in fs::read_dir(&maestro)?.chain(fs::read_dir(maestro.join("shared"))?) {
+        let path = entry?.path();
+        if path.is_dir() {
+            continue;
+        }
+        let source = fs::read_to_string(path)?;
         let Some(flow) = source.split("\n---\n").nth(1) else {
             continue;
         };
@@ -359,5 +366,52 @@ fn quality_gate_docs_name_the_emulator_gpu_settings_and_chrome_evidence() -> any
     ] {
         assert!(docs.contains(fact), "docs/quality-gate.md lacks {fact}");
     }
+    Ok(())
+}
+
+#[test]
+fn doctor_requires_mobile_limits_only_without_auth() -> anyhow::Result<()> {
+    for auth in [None, Some(AuthProvider::Oidc)] {
+        let parent = tempfile::tempdir()?;
+        let mut options = mobile_options(parent.path(), "client-limits", auth);
+        options.components.insert(Component::Web);
+        options.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
+        let root = generate_new(&options)?;
+        assert!(!root.join("web/src/limits.ts").exists());
+        let limits = root.join("mobile/src/domain/limits.ts");
+        assert_eq!(limits.exists(), auth.is_none());
+        doctor(&root)?;
+        if auth.is_none() {
+            fs::remove_file(limits)?;
+            let failure = doctor(&root).expect_err("a missing limits file fails");
+            assert!(format!("{failure:#}").contains("mobile/src/domain/limits.ts"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mobile_typecheck_keeps_the_route_types_but_not_the_expo_web_style_types() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&mobile_options(parent.path(), "typed-routes", None))?;
+    let tsconfig: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("mobile/tsconfig.json"))?)?;
+    let list = |key: &str| -> Vec<String> {
+        tsconfig
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // `expo customize tsconfig.json` adds both entries back when `include` lacks them.
+    assert!(list("include").contains(&".expo/types/**/*.ts".to_owned()));
+    assert!(list("include").contains(&"expo-env.d.ts".to_owned()));
+    assert_eq!(list("exclude"), ["expo-env.d.ts"]);
     Ok(())
 }

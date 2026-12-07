@@ -1,0 +1,6 @@
+{% if context.web or context.mobile %}{
+  "format": ["typescript", "tsx", "javascript", "jsx"],
+  "ignore": ["**/*.test.*", "**/*.d.ts", "**/e2e/**"],
+  "ignorePattern": ["import[\\s\\S]*?from\\s*['\"][^'\"]*['\"];?"]
+}
+{% endif %}

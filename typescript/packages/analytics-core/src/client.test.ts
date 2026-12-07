@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AnalyticsClient, followsEventNameConvention } from './client.js';
-import { analyticsStorageKeys, InMemoryAnalyticsStorage } from './storage.js';
+import {
+  analyticsIdentityKeys,
+  analyticsStorageKeys,
+  InMemoryAnalyticsStorage,
+} from './storage.js';
 import { InMemoryTransport, NoopTransport } from './transports.js';
 import type {
   AnalyticsClientOptions,
@@ -308,18 +312,25 @@ describe('AnalyticsClient failure semantics', () => {
 describe('analyticsStorageKeys', () => {
   it('names every key the client persists under its prefix', () => {
     const storage = new InMemoryAnalyticsStorage();
-    const client = createClient({ storage, storageKeyPrefix: 'app' });
+    let uuid = ANONYMOUS_ID_1;
+    const client = createClient({ storage, storageKeyPrefix: 'app', uuidFactory: () => uuid });
     client.setConsent('granted');
     client.identify(USER_ID);
     client.alias(ANONYMOUS_ID_1, USER_ID);
+    const beforeReset = Object.keys(storage.snapshot());
+    uuid = ANONYMOUS_ID_2;
+    client.reset();
+    const stored = new Set([...beforeReset, ...Object.keys(storage.snapshot())]);
 
     const keys = analyticsStorageKeys('app');
-    expect(Object.keys(storage.snapshot()).sort()).toEqual(Object.values(keys).sort());
+    expect([...stored].sort()).toEqual(Object.values(keys).sort());
+    expect([...analyticsIdentityKeys('app'), keys.consent].sort()).toEqual([...stored].sort());
     expect(keys).toEqual({
       consent: 'app:consent',
       anonymousId: 'app:anonymous-id',
       userId: 'app:user-id',
       aliasedUserId: 'app:aliased-user-id',
+      owedReset: 'app:owed-reset',
     });
   });
 });

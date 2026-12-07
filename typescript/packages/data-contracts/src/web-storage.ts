@@ -129,7 +129,7 @@ function run<TResult>(operation: () => TResult): Promise<TResult> {
 function parsePayload(payload: string): JsonValue {
   try {
     return JSON.parse(payload) as JsonValue;
-  } catch {
-    throw new TypeError('Web Storage contains an invalid key/value payload.');
+  } catch (cause) {
+    throw new TypeError('Web Storage contains an invalid key/value payload.', { cause });
   }
 }

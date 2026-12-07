@@ -54,22 +54,22 @@ function useSectionMenuHeight(
   return height;
 }
 
-export interface SectionPickerProps {
+export interface SectionPickerProps<Route extends string> {
   readonly replace?: boolean;
   readonly closeLabel: string;
-  readonly item: NavigationItem<NavigationIcon>;
+  readonly item: NavigationItem<Route, NavigationIcon>;
   readonly pathname: string;
-  readonly onNavigate?: Navigate;
-  readonly renderLink?: NavigationLinkRenderer;
+  readonly onNavigate?: Navigate<Route>;
+  readonly renderLink?: NavigationLinkRenderer<Route>;
 }
-export function SectionPicker({
+export function SectionPicker<Route extends string>({
   replace = false,
   item,
   pathname,
   onNavigate,
   renderLink,
   closeLabel,
-}: SectionPickerProps): ReactNode {
+}: SectionPickerProps<Route>): ReactNode {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const maxHeight = useSectionMenuHeight(open, triggerRef);

@@ -51,7 +51,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 
 ```sh
 baukit new NAME [--backend] [--worker] [--mobile] [--web] [--pwa] [--mcp] [--platform]
-  [--auth oidc|clerk|workos] [--dir DIR] [--force] [--into-existing] [--skip-lockfiles]
+  [--auth oidc|clerk|workos] [--dir DIR] [--force] [--into-existing] [--dry-run] [--skip-lockfiles]
   [--baukit-path PATH] [--port-offset N] [--quality standard|strict]
 ```
 
@@ -71,6 +71,7 @@ a letter. The limit keeps generated Kubernetes Service names under 63 characters
 | `--dir` | `.` | Parent directory. The product lands in `DIR/NAME`. |
 | `--force` | off | Writes into a non-empty destination. Adds missing files and reports differing ones as conflicts. |
 | `--into-existing` | off | Renders straight into `--dir` instead of `DIR/NAME`, for an existing repository root. |
+| `--dry-run` | off | Prints `add PATH` for each file the render would add and `differs PATH` for each existing file that differs from it, and writes nothing. |
 | `--skip-lockfiles` | off | Skips the network-backed Cargo and pnpm lockfile resolution after rendering. |
 | `--baukit-path` | unset | Depends on crates and packages in a local checkout's `rust/` directory instead of the registries. |
 | `--port-offset` | `0` | Adds N to the generated local service ports and records it in `baukit.toml`. |
@@ -211,7 +212,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `--root` | Directory to check. Default `.`. |
 | `--verbose` | Also prints hint-level `patterns` matches. |
 | `--fix` | `agent-docs` writes the managed `CLAUDE.md` block and the `AGENTS.md` symlink. |
-| `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. `security-txt` sets `Expires` 364 days from today. |
+| `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. `security-txt` sets `Expires` 364 days from today in every `security.txt`, the backend and web copies alike. |
 
 ### Rules
 
@@ -243,7 +244,9 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 - `.merge(x)` in a crate whose directory ends in `-bin` where `x` is not a call to
   `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`. The first two count under any
   path, such as `crate::rate_limits::rate_limited(`, and through the file's `use` items, renames
-  included. A `use` that binds `rate_limited` to another function does not count.
+  included. A `use` that binds `rate_limited` to another function does not count. `x` may also
+  be a call to a function defined in the same file whose tail expression is one such call, for
+  example `fn limited(router: Router) -> Router { rate_limited(router, &limits) }`.
 - `opsService.type` in YAML set to anything but `ClusterIP`.
 - A CORS origin that is `null`. A CORS origin is a string under a key such as `allowedOrigins`,
   `cors_allowed_origins` or `publicApiOrigin`. A bare `origin` key does not count, and YAML files

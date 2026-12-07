@@ -117,12 +117,9 @@ export function validateWebUrl(value: string, allowLoopbackHttp: boolean): void 
 }
 
 export function parseUrl(value: string, source: 'config' | 'provider'): URL {
-  try {
-    return new URL(value);
-  } catch {
-    if (source === 'config') throw new TypeError('OIDC URL is invalid.');
-    throw new AuthNodeError('endpoint_policy_violation');
-  }
+  if (URL.canParse(value)) return new URL(value);
+  if (source === 'config') throw new TypeError('OIDC URL is invalid.');
+  throw new AuthNodeError('endpoint_policy_violation');
 }
 
 export function normalizeScopes(scopes: readonly string[] | undefined): readonly string[] {

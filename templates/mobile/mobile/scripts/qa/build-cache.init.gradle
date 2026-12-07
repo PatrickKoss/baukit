@@ -1,0 +1,14 @@
+// Gradle's local build cache lives in GRADLE_USER_HOME, which worktrees share. A cached
+// processManifest output holds absolute paths of the checkout that stored it, and Expo's
+// maxSdkVersion check then reads manifests of another worktree. Keep the cache per checkout.
+def directory = System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')
+
+if (directory) {
+  settingsEvaluated { settings ->
+    settings.buildCache {
+      local {
+        setDirectory(new File(directory))
+      }
+    }
+  }
+}

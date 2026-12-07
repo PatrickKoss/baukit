@@ -70,8 +70,10 @@ with a backend and web app:
 | fuzz | the fuzz targets |
 | images | the production image builds |
 | web | web-install, web-build, web-lint, web-unit, web-service-worker, playwright, webkit-repeats |
+| lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 
-A mobile product adds the mobile and Android lanes. `--list-steps` on your product is the real
+A mobile product adds the mobile lane. Its `maestro-lint` and `native-lint` steps check the Maestro
+flows and the product's own Kotlin code before the emulators boot. `--list-steps` on your product is the real
 list. `baukit doctor` fails when it lacks a template step for a declared capability.
 
 `baukit-check` runs every `baukit check` rule. The [CLI reference](cli.md#baukit-check) lists

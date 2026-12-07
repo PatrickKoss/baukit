@@ -75,6 +75,43 @@ pub fn generate_new(options: &NewOptions) -> Result<PathBuf> {
     Ok(destination)
 }
 
+/// Lists what `baukit new --into-existing` or `--force` would do in the destination, without writing.
+///
+/// Each line is `add PATH` for a file the destination lacks or `differs PATH` for one whose
+/// content differs from the render. Identical files are left out.
+///
+/// # Errors
+///
+/// Fails like [`generate_new`] when the options are invalid, the manifest does not parse or a
+/// file cannot be read.
+pub fn plan_new(options: &NewOptions) -> Result<Vec<String>> {
+    validate_name(&options.name)?;
+    validate_component_selection(options)?;
+    let destination = if options.into_existing {
+        options.directory.clone()
+    } else {
+        options.directory.join(&options.name)
+    };
+    let rendered = render_for_destination(options, &destination)?;
+    let mut plan = Vec::new();
+    for (relative, bytes) in rendered {
+        if relative == Path::new(TEMPLATE_FILES_MANIFEST) {
+            continue;
+        }
+        let output = destination.join(&relative);
+        if !output.exists() {
+            plan.push(format!("add {}", relative.display()));
+            continue;
+        }
+        let existing = fs::read(&output)
+            .with_context(|| format!("could not read existing file {}", output.display()))?;
+        if existing != bytes {
+            plan.push(format!("differs {}", relative.display()));
+        }
+    }
+    Ok(plan)
+}
+
 /// Renders what `baukit new` would write into `destination`, honoring an existing `baukit.toml` there.
 fn render_for_destination(
     options: &NewOptions,
@@ -104,9 +141,43 @@ fn render_for_destination_at(
     )?;
     let mut rendered = render_product(&context, options)?;
     if let Some(source) = existing_manifest {
+        let source = if options.baukit_path.is_some() {
+            with_baukit_dependency(&source, &context.baukit_manifest)
+        } else {
+            source
+        };
         rendered.insert(PathBuf::from("baukit.toml"), source.into_bytes());
     }
     Ok(rendered)
+}
+
+const MANIFEST_FILE: &str = "baukit.toml";
+const BAUKIT_DEPENDENCY_TABLE: &str = "[dependencies.baukit]";
+
+/// `manifest` with the body of its `[dependencies.baukit]` table replaced by `dependency`.
+/// A manifest without that table is returned unchanged.
+fn with_baukit_dependency(manifest: &str, dependency: &str) -> String {
+    let mut output = String::with_capacity(manifest.len());
+    let mut in_table = false;
+    for line in manifest.split_inclusive('\n') {
+        let header = line.trim();
+        if in_table && header.starts_with('[') {
+            in_table = false;
+        }
+        if in_table {
+            continue;
+        }
+        output.push_str(line);
+        if header == BAUKIT_DEPENDENCY_TABLE {
+            in_table = true;
+            if !line.ends_with('\n') {
+                output.push('\n');
+            }
+            output.push_str(dependency.trim_end());
+            output.push_str("\n\n");
+        }
+    }
+    output
 }
 
 fn validate_component_selection(options: &NewOptions) -> Result<()> {
@@ -263,14 +334,17 @@ fn gitops_context(options: &NewOptions, manifest: Option<&Manifest>) -> Result<G
 }
 
 /// Writes new files and reports existing files whose content differs as conflicts. The
-/// template-files manifest is derived from the other files, so it is always rewritten.
+/// template-files manifest is derived from the other files, and `baukit.toml` from the existing
+/// one, so both are always rewritten.
 fn write_rendered(destination: &Path, rendered: BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
     let mut conflicts = Vec::new();
     fs::create_dir_all(destination)
         .with_context(|| format!("could not create {}", destination.display()))?;
     for (relative, bytes) in rendered {
         let output = destination.join(&relative);
-        if output.exists() && relative != Path::new(TEMPLATE_FILES_MANIFEST) {
+        let derived =
+            relative == Path::new(TEMPLATE_FILES_MANIFEST) || relative == Path::new(MANIFEST_FILE);
+        if output.exists() && !derived {
             let existing = fs::read(&output)
                 .with_context(|| format!("could not read existing file {}", output.display()))?;
             if existing != bytes {
@@ -473,7 +547,18 @@ pub(crate) fn validate_name(name: &str) -> Result<()> {
 mod tests {
     use std::{fs, path::Path};
 
+    use super::with_baukit_dependency;
     use crate::{LAST_TEMPLATE_MIGRATION_VERSION, PLATFORM_MIGRATION_PATH};
+
+    #[test]
+    fn only_the_baukit_dependency_table_is_replaced() {
+        let manifest = "a = 1\n\n[dependencies.baukit]\nsource = \"registry\"\nversion = \"1\"\n\n[openapi]\nschema = \"x\"\n";
+        assert_eq!(
+            with_baukit_dependency(manifest, "source = \"path\"\npath = \"/b\""),
+            "a = 1\n\n[dependencies.baukit]\nsource = \"path\"\npath = \"/b\"\n\n[openapi]\nschema = \"x\"\n"
+        );
+        assert_eq!(with_baukit_dependency("a = 1\n", "x"), "a = 1\n");
+    }
 
     fn migration_versions(directory: &Path, versions: &mut Vec<u64>) -> anyhow::Result<()> {
         for entry in fs::read_dir(directory)? {

@@ -18,9 +18,7 @@ test.describe('axe', () => {
   }
 
   for (const overlay of qaConfig.overlays) {
-    test(`${overlay.name} has no WCAG A or AA axe violations`, async ({
-      page,
-    }, testInfo) => {
+    test(`${overlay.name} has no WCAG A or AA axe violations`, async ({ page }, testInfo) => {
       await stubApi(page, overlay.apiStubs ?? []);
       await openRoute(page, overlay.path, overlay.authenticated);
       await page.getByRole('button', { name: overlay.trigger }).click();
@@ -30,9 +28,7 @@ test.describe('axe', () => {
   }
 
   for (const routeState of qaConfig.routeStates) {
-    test(`${routeState.name} has no WCAG A or AA axe violations`, async ({
-      page,
-    }, testInfo) => {
+    test(`${routeState.name} has no WCAG A or AA axe violations`, async ({ page }, testInfo) => {
       await stubApi(page, routeState.apiStubs ?? []);
       await openRoute(page, routeState.path, routeState.authenticated);
       await expect(page.getByRole('heading', { name: routeState.heading })).toBeVisible();

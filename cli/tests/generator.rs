@@ -378,9 +378,18 @@ fn generated_native_qa_targets_are_platform_specific_and_shell_valid() -> anyhow
     assert!(root_makefile.contains("qa-ios:"));
     let smoke = fs::read_to_string(combined.join("mobile/.maestro/smoke.yaml"))?;
     assert!(smoke.contains("appId: ${APP_ID}"));
-    assert!(smoke.contains("Sign in with local Keycloak"));
-    assert!(smoke.contains("development-password"));
-    assert!(smoke.contains("- scrollUntilVisible:\n    element:\n      text: Allow\n"));
+    assert!(smoke.contains("- runFlow: shared/sign-in.yaml"));
+    let sign_in = fs::read_to_string(combined.join("mobile/.maestro/shared/sign-in.yaml"))?;
+    assert!(sign_in.contains("Sign in with local Keycloak"));
+    assert!(sign_in.contains("development-password"));
+    assert!(!sign_in.contains("visible: qa-native"));
+    assert!(sign_in.ends_with(
+        "- extendedWaitUntil:\n    visible:\n      id: screen</>\n    timeout: 30000\n"
+    ));
+    assert!(!smoke.contains("Allow"));
+    let consent = fs::read_to_string(combined.join("mobile/.maestro/consent.yaml"))?;
+    assert!(consent.contains("- runFlow: shared/sign-in.yaml"));
+    assert!(consent.contains("- scrollUntilVisible:\n    element:\n      text: Allow\n"));
     let compose = fs::read_to_string(combined.join("mobile/scripts/qa/docker-compose.qa.yml"))?;
     assert!(compose.contains("BAUKIT_QA_POSTGRES_PORT"));
     assert!(compose.contains("BAUKIT_QA_REDIS_PORT"));
@@ -734,6 +743,15 @@ fn assert_image_gate_prefix(
     let baukit = parent.join("baukit");
     fs::create_dir_all(&baukit)?;
     fs::write(baukit.join("Cargo.toml"), "fixture")?;
+    fs::create_dir_all(root.join("content/nested"))?;
+    fs::write(root.join("content/nested/input.txt"), "build input")?;
+    let manifest = fs::read_to_string(root.join("baukit.toml"))?;
+    fs::write(
+        root.join("baukit.toml"),
+        format!(
+            "{manifest}\n[backend.image]\nbuild_inputs = [{{ source = \"content\", destination = \"/content\" }}]\n"
+        ),
+    )?;
     for source in ["registry", "path"] {
         let commands = format!(
             "set -eu\ntemporary_paths=\nmanifest_value() {{ case $1 in dependencies.baukit.source) echo {source};; dependencies.baukit.path) printf %s \"$TEST_BAUKIT_PATH\";; esac; }}\n{}step_images\n",
@@ -763,6 +781,14 @@ fn assert_image_gate_prefix(
         );
         assert!(output.contains("BACKEND_CONTEXT=backend\n"));
         assert_eq!(output.contains("BAUKIT_CONTEXT=baukit\n"), source == "path");
+        if source == "path" {
+            let context = Path::new(output.lines().last().expect("build context"));
+            assert_eq!(
+                fs::read_to_string(context.join("content/nested/input.txt"))?,
+                "build input"
+            );
+            fs::remove_dir_all(context)?;
+        }
     }
     Ok(())
 }
@@ -1204,7 +1230,7 @@ fn combined_generation_applies_port_offset_to_host_ports() -> anyhow::Result<()>
             "mobile/.env.example",
             "EXPO_PUBLIC_OIDC_ISSUER=http://localhost:8181/realms/offset-app",
         ),
-        ("mobile/src/api.ts", "http://localhost:8180"),
+        ("mobile/src/api-base-url.ts", "http://localhost:8180"),
         (
             "mobile/app.config.ts",
             "http://localhost:8181/realms/${PRODUCT_NAME}",
@@ -2085,7 +2111,7 @@ const PRODUCT_DRIFTS: [(&str, &str, &str, &str); 12] = [
         "port offset 100",
     ),
     (
-        "mobile/src/api.ts",
+        "mobile/src/api-base-url.ts",
         "localhost:8180",
         "localhost:9999",
         "port offset 100",
@@ -3217,8 +3243,9 @@ fn typescript_source_is_independent_of_product_name_length() -> anyhow::Result<(
                         product.contains(&format!("MOBILE_OIDC_CLIENT_ID = '{name}-mobile';")),
                         "{product}"
                     );
-                    assert!(
+                    assert_eq!(
                         product.contains("OIDC_REDIRECT_PATH = 'oauth';"),
+                        auth.is_some(),
                         "{product}"
                     );
                 }

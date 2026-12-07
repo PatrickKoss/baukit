@@ -26,6 +26,20 @@ export function collectUnexpectedConsoleWarnings(page: Page): string[] {
   return unexpected;
 }
 
+/** Collects uncaught exceptions and console errors. There is no allowlist. */
+export function collectPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => {
+    errors.push(`uncaught ${error.message}`);
+  });
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      errors.push(`console.error ${message.text()}`);
+    }
+  });
+  return errors;
+}
+
 export interface CspViolation {
   readonly directive: string;
   readonly blockedUri: string;
@@ -52,8 +66,9 @@ export async function collectContentSecurityPolicyViolations(page: Page): Promis
   });
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (event) => {
-      const report = (window as unknown as { reportCspViolation: (violation: CspViolation) => void })
-        .reportCspViolation;
+      const report = (
+        window as unknown as { reportCspViolation: (violation: CspViolation) => void }
+      ).reportCspViolation;
       report({
         directive: event.effectiveDirective,
         blockedUri: event.blockedURI,

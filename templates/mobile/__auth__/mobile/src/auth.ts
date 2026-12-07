@@ -90,7 +90,8 @@ function browserClient(): SignInClient {
       new BrowserSessionClient({
         apiBaseUrl: apiBaseUrl || window.location.origin,
         issuer,
-        clientId: typeof configuredWebClientId === 'string' ? configuredWebClientId : `${PRODUCT_NAME}-web`,
+        clientId:
+          typeof configuredWebClientId === 'string' ? configuredWebClientId : `${PRODUCT_NAME}-web`,
         redirectUri: `${window.location.origin}/`,
         scopes,
         ...tokenBinding,
@@ -143,23 +144,24 @@ export function useAuth(): ProductAuth {
   return auth;
 }
 
+type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'sessionExpiredReason'>;
+
 interface ClientSessionState {
   readonly session: OidcSession | undefined;
   readonly ready: boolean;
-  readonly error: string | undefined;
-  readonly announcement: string | undefined;
-  readonly sessionExpiredReason: SessionExpiredReason | undefined;
-  readonly setError: Dispatch<SetStateAction<string | undefined>>;
-  readonly setAnnouncement: Dispatch<SetStateAction<string | undefined>>;
-  readonly setSessionExpiredReason: Dispatch<SetStateAction<SessionExpiredReason | undefined>>;
+  readonly notice: Notice;
+  readonly setNotice: Dispatch<SetStateAction<Notice>>;
+}
+
+function withError(cause: unknown): (notice: Notice) => Notice {
+  const error = safeAuthErrorMessage(cause);
+  return (notice) => ({ ...notice, error });
 }
 
 function useClientSession(): ClientSessionState {
   const [session, setSession] = useState<OidcSession>();
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string>();
-  const [announcement, setAnnouncement] = useState<string>();
-  const [sessionExpiredReason, setSessionExpiredReason] = useState<SessionExpiredReason>();
+  const [notice, setNotice] = useState<Notice>({});
 
   useEffect(() => {
     let active = true;
@@ -170,8 +172,11 @@ function useClientSession(): ClientSessionState {
     });
     const unsubscribeExpired = authClient.subscribeSessionExpired((event) => {
       if (active) {
-        setSessionExpiredReason(event.reason);
-        setAnnouncement('Your session expired. Sign in again to continue.');
+        setNotice((previous) => ({
+          ...previous,
+          sessionExpiredReason: event.reason,
+          announcement: 'Your session expired. Sign in again to continue.',
+        }));
       }
     });
     void authClient
@@ -184,7 +189,7 @@ function useClientSession(): ClientSessionState {
       })
       .catch((cause: unknown) => {
         if (active) {
-          setError(safeAuthErrorMessage(cause));
+          setNotice(withError(cause));
           setReady(true);
         }
       });
@@ -195,21 +200,12 @@ function useClientSession(): ClientSessionState {
     };
   }, []);
 
-  return {
-    session,
-    ready,
-    error,
-    announcement,
-    sessionExpiredReason,
-    setError,
-    setAnnouncement,
-    setSessionExpiredReason,
-  };
+  return { session, ready, notice, setNotice };
 }
 
 function useTokenRenewal(
   session: OidcSession | undefined,
-  setError: Dispatch<SetStateAction<string | undefined>>,
+  setNotice: ClientSessionState['setNotice'],
 ): void {
   useEffect(() => {
     if (session === undefined) {
@@ -221,57 +217,48 @@ function useTokenRenewal(
       renew: () => authClient.accessToken({ forceRefresh: true }),
       onError: (cause) => {
         if (shouldReportRenewalError(cause, expiresAt, Date.now())) {
-          setError(safeAuthErrorMessage(cause));
+          setNotice(withError(cause));
         }
       },
     });
-  }, [session, setError]);
+  }, [session, setNotice]);
 }
 
 function useAuthState(): ProductAuth {
-  const {
-    session,
-    ready,
-    error,
-    announcement,
-    sessionExpiredReason,
-    setError,
-    setAnnouncement,
-    setSessionExpiredReason,
-  } = useClientSession();
-  useTokenRenewal(session, setError);
+  const { session, ready, notice, setNotice } = useClientSession();
+  useTokenRenewal(session, setNotice);
 
   const signIn = useCallback(
     async (appearance?: ThemePreference): Promise<SignInResult | undefined> => {
-      setError(undefined);
-      setAnnouncement(undefined);
-      setSessionExpiredReason(undefined);
+      setNotice({});
       try {
         const result = await authClient.signIn(
           appearance === undefined
             ? {}
             : { stateDecoration: appearanceStateDecoration({ mode: appearance }) },
         );
-        setAnnouncement(signInFeedback(result));
+        const announcement = signInFeedback(result);
+        if (announcement !== undefined) setNotice((previous) => ({ ...previous, announcement }));
         return result;
       } catch (cause) {
-        setError(safeAuthErrorMessage(cause));
+        setNotice(withError(cause));
         return undefined;
       }
     },
-    [setAnnouncement, setError, setSessionExpiredReason],
+    [setNotice],
   );
 
   const signOut = useCallback(async (): Promise<SignOutResult | undefined> => {
-    setError(undefined);
-    setAnnouncement(undefined);
+    setNotice(({ sessionExpiredReason: reason }) =>
+      reason === undefined ? {} : { sessionExpiredReason: reason },
+    );
     try {
       return await authClient.signOut();
     } catch (cause) {
-      setError(safeAuthErrorMessage(cause));
+      setNotice(withError(cause));
       return undefined;
     }
-  }, [setAnnouncement, setError]);
+  }, [setNotice]);
 
   const signInSession =
     session === undefined ? undefined : unverifiedSignInSessionFromJwt(session.accessToken);
@@ -281,10 +268,8 @@ function useAuthState(): ProductAuth {
     ...(session?.accessToken === undefined ? {} : { accessToken: session.accessToken }),
     ...(session?.subject === undefined ? {} : { subject: session.subject }),
     ready,
-    ...(error === undefined ? {} : { error }),
-    ...(announcement === undefined ? {} : { announcement }),
-    sessionExpired: sessionExpiredReason !== undefined,
-    ...(sessionExpiredReason === undefined ? {} : { sessionExpiredReason }),
+    ...notice,
+    sessionExpired: notice.sessionExpiredReason !== undefined,
     signIn,
     signOut,
   };

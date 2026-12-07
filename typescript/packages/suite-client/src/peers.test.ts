@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 import { parsePeersFile, peerLinkQuerySchemes, type PeerMetadata } from './peers.js';
 
@@ -19,9 +20,13 @@ interface Vectors {
   readonly fileCases: readonly FileVector[];
 }
 const fixtureRoot = new URL('../../../../fixtures/suite-events/v1/', import.meta.url);
-const vectors = JSON.parse(
+const isVectors = (value: unknown): value is Vectors =>
+  isRecord(value) && Array.isArray(value['peerCases']) && Array.isArray(value['fileCases']);
+const vectors = parseJson(
   readFileSync(new URL('peer-metadata.json', fixtureRoot), 'utf8'),
-) as Vectors;
+  isVectors,
+);
+if (vectors === undefined) throw new Error('vectors has an unexpected shape');
 const sample: unknown = JSON.parse(readFileSync(new URL('peers.json', fixtureRoot), 'utf8'));
 
 describe('shared Rust peer metadata vectors', () => {

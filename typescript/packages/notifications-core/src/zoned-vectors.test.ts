@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import type { FoldPolicy, GapPolicy, LocalTimeTransition } from '@baukit/localization-core';
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
 import { NotificationPlanError } from './errors.js';
@@ -27,8 +28,10 @@ interface ZonedTimeFixture {
 }
 
 const fixtureUrl = new URL('../../../../fixtures/zoned-time/vectors-v1.json', import.meta.url);
-const readUtf8File = readFileSync as unknown as (path: URL, encoding: 'utf8') => string;
-const fixture = JSON.parse(readUtf8File(fixtureUrl, 'utf8')) as ZonedTimeFixture;
+const isZonedTimeFixture = (value: unknown): value is ZonedTimeFixture =>
+  isRecord(value) && Array.isArray(value['cases']);
+const fixture = parseJson(readFileSync(fixtureUrl, 'utf8'), isZonedTimeFixture);
+if (fixture === undefined) throw new Error('fixture has an unexpected shape');
 
 const MILLISECONDS_PER_DAY = 86_400_000;
 const DAYS_BEFORE_OCCURRENCE = 2;

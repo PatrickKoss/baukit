@@ -103,9 +103,11 @@ function gatedStore(initialValues: TestPreferences): {
 
 describe('preference controller hydration', () => {
   it('normalizes stored values and supplies defaults for omitted values', async () => {
+    const stored: TestPreferences = { ...defaults, theme: 'dark' };
+    Object.assign(stored, { language: 'invalid' });
+    Reflect.deleteProperty(stored, 'customColor');
     const store: PreferenceStore<TestPreferences> = {
-      read: () =>
-        Promise.resolve({ language: 'invalid', theme: 'dark' } as unknown as TestPreferences),
+      read: () => Promise.resolve(stored),
       patch: () => Promise.reject(new Error('unused')),
     };
     const visible = vi.fn();
@@ -391,7 +393,9 @@ describe('serialized preference controller updates', () => {
     await controller.hydrate();
 
     await expect(
-      controller.update({ removedPreference: true } as unknown as Partial<TestPreferences>),
+      controller.update(
+        Object.assign<Partial<TestPreferences>, object>({}, { removedPreference: true }),
+      ),
     ).rejects.toThrow('Unknown preference key: removedPreference');
     expect(patch).not.toHaveBeenCalled();
     expect(controller.getState()).toMatchObject({ pendingCount: 0, error: null });

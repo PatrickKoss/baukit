@@ -25,16 +25,16 @@ const oidc = vi.hoisted(() => {
 const fakeClient = vi.hoisted(
   () => () =>
     class FakeProviderClient {
-    public constructor(options: unknown) {
-      oidc.constructed.push(options);
-    }
-    public hasSession = oidc.hasSession;
-    public login = oidc.login;
-    public handleCallback = oidc.handleCallback;
-    public accessToken = oidc.accessToken;
-    public subscribeSessionExpired = oidc.subscribeSessionExpired;
-    public logout = oidc.logout;
-    public clearSession = oidc.clearSession;
+      public constructor(options: unknown) {
+        oidc.constructed.push(options);
+      }
+      public hasSession = oidc.hasSession;
+      public login = oidc.login;
+      public handleCallback = oidc.handleCallback;
+      public accessToken = oidc.accessToken;
+      public subscribeSessionExpired = oidc.subscribeSessionExpired;
+      public logout = oidc.logout;
+      public clearSession = oidc.clearSession;
     },
 );
 
@@ -170,11 +170,16 @@ describe('authClient in the browser', () => {
   });
 
   it('uses the configured provider SDK once without a local issuer', async () => {
-    const auth = await loadAuthClient({ localOidcIssuer: undefined, {{ "clerkPublishableKey" if context.auth_clerk else "workosClientId" }}: 'public-provider-id' });
+    const auth = await loadAuthClient({
+      localOidcIssuer: undefined,
+      {{ "clerkPublishableKey" if context.auth_clerk else "workosClientId" }}: 'public-provider-id',
+    });
     auth.hasSession();
     auth.hasSession();
     expect(auth.providerLabel).toBe('{{ "Clerk" if context.auth_clerk else "WorkOS" }}');
-    expect(oidc.constructed).toEqual([{ {{ "publishableKey" if context.auth_clerk else "clientId" }}: 'public-provider-id', redirectUri: 'https://app.example.test/' }]);
+    expect(oidc.constructed).toEqual([
+      { {{ "publishableKey" if context.auth_clerk else "clientId" }}: 'public-provider-id', redirectUri: 'https://app.example.test/' },
+    ]);
   });
 
 {% endif %}  it('delegates each call to the OIDC client', async () => {
@@ -195,7 +200,15 @@ describe('authClient in the browser', () => {
   });
 
   it('reads the session, user and organization from the access token', async () => {
-    const payload = btoa(JSON.stringify({ sub: 'user_1', sid: 'sess_1', org_id: 'org_local', role: 'admin', permissions: [] }));
+    const payload = btoa(
+      JSON.stringify({
+        sub: 'user_1',
+        sid: 'sess_1',
+        org_id: 'org_local',
+        role: 'admin',
+        permissions: [],
+      }),
+    );
     oidc.accessToken.mockResolvedValueOnce(`header.${payload.replace(/=+$/u, '')}.signature`);
     const authClient = await loadAuthClient();
 

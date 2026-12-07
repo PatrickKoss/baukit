@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import { OriginCooldown } from './cooldown.js';
 import {
   ApiError,
@@ -206,7 +207,7 @@ async function handleResponse(
       context.retry,
     )
   ) {
-    void response.body?.cancel().catch(() => undefined);
+    if (response.body) void ignoreFailure(response.body.cancel(), 'the body is not read');
     await backOff(context, state, retryAfterMs);
     return RETRY;
   }

@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+## 0.41.0
+
+- Breaking: `baukit/no-error-message-text` fails `error instanceof Error ? error.message : ...` as a value the app uses, and that includes a property of a message a worker posts. Such a worker sends a code instead, for example `{ type: 'failed', requestId, code: 'analysis_failed' }`, and the page rejects with `new CodedError(code)` from `@baukit/type-guards` and maps the code to a text.
+- `baukit/prefer-async-action` names the form for an action its callers await: `runAsync` of `useAsyncAction`, or `useMutation` with `mutateAsync`.
+- `baukit-format` skips `@baukit/ui-tokens` output and the copied `@baukit/pwa-web` worker by their `@generated` headers; tests pin the headers.
+- `baukit-lint-audit` compares a file against the factory called with the `tokenFiles` its config passed, so a token file such as `src/palette.ts` no longer reports `expo/prefer-box-shadow` as missing.
+- `webApp`, `mobileApp` and `extension` take `stableQueryDeps`, the upstream `allowlist` of `@tanstack/query/exhaustive-deps`, for an injected API client. The audit accepts it. The README says how to handle `no-unstable-default-props` on a call that returns a string and a query derived from local data.
+- `jsx-a11y/label-has-associated-control` finds label text 3 elements deep, as in `label > span > strong`.
+- `baukit/no-error-message-text` names the form for a worker protocol: send an error code and map it on the page. `baukit/no-discarded-error` says what counts as handling: a message chosen from the caught error, or a telemetry report.
+- `baukit-format` and `baukit-lint-audit` read paths from the directory they run in, so `pnpm exec baukit-format --write src/a.ts` works inside an app.
+- `baukit-lint-audit` reports a package whose ESLint config does not load, such as a workspace that was never installed, as a finding on its files instead of stopping.
+- `baukit/no-partial-fake` names the form for a value the server may send that the type does not list: JSON through the app's parser, or a wider type. `baukit/no-deferred-set-state` names the form for a resource StrictMode would dispose: create it in the effect and dispose it in that effect's cleanup.
+- The README says how to format without a `prettier` binary in the app, what replaces ESLint's removed `unix` formatter, and which form `playwright/missing-playwright-await` cannot follow.
+- Breaking: `base` and `react` are no longer exported, because they carry none of the new rules. Replace them with `webApp`, `mobileApp` or `library` and pass `{ root: import.meta.dirname }`.
+- The factories give service worker globals to `sw.js`, `*service-worker.js` and `*pwa-worker.js`, Jest globals to `jest.setup.*`, Maestro globals to `.maestro/**/*.js`, and browser globals to `*.browser.{js,mjs}` Playwright scripts.
+- `mobileApp` allows raw colors in `src/theme/tokens.ts` by default.
+- `baukit-lint-audit` says how to fix a TypeScript file no tsconfig includes. The README shows how to skip a vendored bundle.
+- `baukit/no-hook-result-prop` needs type information and reports only hooks whose result has a method, such as a query or a form. A prop typed as a theme, a style sheet or a scalar a hook returns is fine. `baukit/no-partial-fake` names the cast-free forms: a validator that takes `unknown` for a value that is invalid on purpose, `Reflect.set` or `Reflect.deleteProperty` for a global, and `vi.spyOn` or `jest.spyOn` for a method. `baukit/typed-error-code` compares only code-like messages and skips `Object.assign(new Error(code), { code })`.
+- `@baukit/ui-tokens/no-raw-color` in `webApp` and `mobileApp` skips tests, so a test may hold color values as data.
+- Breaking only for apps with domain code: `webApp` and `mobileApp` reject imports of React, React Native, Expo, Dexie, `@baukit/api-runtime` and HTTP clients such as `axios`, `ky` and `openapi-fetch` in `**/src/domain/**` and `**/packages/*domain*/**`, type-only imports and subpaths included. The same files may not use the globals `fetch`, `window`, `document`, `localStorage` and `sessionStorage`. An app without such a directory changes nothing. `baukit-lint-audit` reports an app that turns these rules off or weakens them for some of its domain files.
+- Breaking: `baukit-lint-audit` fails when the root of an app does not render `AppErrorBoundary` from `@baukit/telemetry-web` or `@baukit/telemetry-native`.
+- New `baukit` plugin with rules about lost errors, stuck loads, React state, types and dates. The factories turn them on. The README lists them.
+- Breaking: five new `baukit` rules and two `playwright` rules apply to tests. Replace `as unknown as T` fakes with typed ones, or let the code under test ask for fewer fields. Parse JSON fixtures with `parseJson` from `@baukit/type-guards`. Render components instead of mocking `react`.
+- Breaking: `webApp` and `mobileApp` turn on 4 more React rules, and `mobileApp` turns on 4 React Native rules. Give every `<button>` a `type`, put `key` before a spread, take `ref` as a prop instead of `forwardRef`, and write `boxShadow` instead of the `shadow*` and `elevation` styles. Read `process.env.EXPO_PUBLIC_X` without a type assertion, because Expo does not inline it otherwise.
+- The factories turn on more rules from ESLint, typescript-eslint, `@eslint-react` and unicorn. Apps also get `no-unsafe-type-assertion`, and the `@tanstack/query` rules when they depend on React Query.
+- New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package.
+- New `tsconfig/strict.json` holds the strict compiler flags.
+- New command `baukit-lint-audit` fails on tracked files without a lint config, with weaker rules or without the strict compiler flags.
+- New export `@baukit/eslint-config/prettier` and new command `baukit-format`, which checks every tracked file prettier formats in an app.
+- The eslint plugins and `@baukit/ui-tokens` are dependencies now, so a package on a factory does not install them itself.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes

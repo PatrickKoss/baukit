@@ -12,8 +12,8 @@ export interface OAuthSessionStorage {
 
 export interface OAuthClock {
   now(): number;
-  setTimeout(callback: () => void, timeoutMs: number): unknown;
-  clearTimeout(handle: unknown): void;
+  /** Runs `callback` after `timeoutMs` and returns a function that cancels it. */
+  schedule(callback: () => void, timeoutMs: number): () => void;
 }
 
 export type OAuthSessionResult =
@@ -222,9 +222,9 @@ export class OAuthSessionCoordinator {
     operation: Promise<T>,
     onTimeout: () => void,
   ): Promise<T | typeof TIMED_OUT> {
-    let timer: unknown;
+    let cancel: (() => void) | undefined;
     const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
-      timer = this.#options.clock.setTimeout(() => {
+      cancel = this.#options.clock.schedule(() => {
         try {
           onTimeout();
         } finally {
@@ -235,7 +235,7 @@ export class OAuthSessionCoordinator {
     try {
       return await Promise.race([operation, timeout]);
     } finally {
-      this.#options.clock.clearTimeout(timer);
+      cancel?.();
     }
   }
 }

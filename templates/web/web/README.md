@@ -26,8 +26,8 @@ Shared accessibility behavior comes from `@baukit/a11y-core/web`, the entry poin
 
 - `useSingleFlight` is a synchronous same-tick mutex for async mutations. It prevents duplicate UI activation; use a backend idempotency contract as well when retries can cross the network.
 - `useFocusTrap`, `useInert`, and `useAriaHiddenInert` supply initial focus, Tab containment, Escape handling, background inertness, inactive-scene inertness, and focus restoration. `src/accessible-dialog.tsx` shows them composed into one dialog. The trap returns an `onKeyDown` handler for the container rather than listening on the document, so the dialog owns which keys it sees.
-- `src/route-state.ts` derives one of `loading | invalid | not-found | error | ready` for a detail route. Try `?item=invalid` to see invalid deep-link handling.
-- `src/back-or-replace.ts` goes back only when the navigation adapter reports usable history; direct loads replace to a semantic destination. Router-based products should wire the router's own `canGoBack`, `back`, and `replace` operations.
+- `deriveDetailRouteState` from `@baukit/navigation` derives one of `loading | invalid | not-found | error | ready` for a detail route. Try `?item=invalid` to see invalid deep-link handling.
+- `backOrReplace` from `@baukit/navigation` goes back only when the navigation adapter reports usable history; direct loads replace to a semantic destination. Router-based products should wire the router's own `canGoBack`, `back`, and `replace` operations.
 - `src/validation.ts` links fields to help/error text, exposes live errors, and focuses the first invalid field.
 
 The example uses real `h1`/`h2` elements for document structure. Visual classes such as `eyebrow` do not imply a heading level. `styles.css` supplies visible `:focus-visible` treatment and a 44-by-44 CSS-pixel minimum effective target for interactive controls.
@@ -65,13 +65,13 @@ docker build -f web/Dockerfile .
 
 The image is the same in every environment. nginx serves `dist/` as uid 101 on port 8080 with a read-only root; only `/tmp` and `/var/cache/nginx` need to be writable. `nginx/30-baukit-runtime.sh` runs before nginx starts. It checks every value listed in `nginx/runtime-values.conf`, then writes `/runtime-config.json` and the CSP header. A missing required value or one that is not a plain absolute URL stops the start with the variable's name in the log. Values must use https unless `BAUKIT_WEB_ALLOW_HTTP=true`.
 
-| Variable | Required | JSON key |
-| --- | --- | --- |
-| `BAUKIT_WEB_API_URL` | yes | `apiUrl` |
-| `BAUKIT_WEB_ENVIRONMENT` | no, the chart sets it to `deploymentEnvironment` | `environment` |
-| `BAUKIT_WEB_POSTHOG_HOST` | no | `posthogHost` |
-| `BAUKIT_WEB_MEDIA_ORIGIN` | no | `mediaOrigin` |
-| `BAUKIT_WEB_SUITE_HUB_API_URL` | no | `suiteHubApiUrl` |
+| Variable                       | Required                                         | JSON key         |
+| ------------------------------ | ------------------------------------------------ | ---------------- |
+| `BAUKIT_WEB_API_URL`           | yes                                              | `apiUrl`         |
+| `BAUKIT_WEB_ENVIRONMENT`       | no, the chart sets it to `deploymentEnvironment` | `environment`    |
+| `BAUKIT_WEB_POSTHOG_HOST`      | no                                               | `posthogHost`    |
+| `BAUKIT_WEB_MEDIA_ORIGIN`      | no                                               | `mediaOrigin`    |
+| `BAUKIT_WEB_SUITE_HUB_API_URL` | no                                               | `suiteHubApiUrl` |
 {% if context.auth_oidc %}| `BAUKIT_WEB_OIDC_ISSUER` | yes | `oidcIssuer` |
 | `BAUKIT_WEB_OIDC_CLIENT_ID` | no | `oidcClientId` |
 | `BAUKIT_WEB_OIDC_AUDIENCE` | no | `oidcAudience` |
@@ -123,6 +123,7 @@ When updating QA files generated before this template version, replace `field` a
 | Spec                 | What it proves                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `qa-axe`             | No WCAG 2.2 A or AA axe violation, of any impact, on any route, overlay, or route state                                              |
+| `qa-smoke`           | Every static page opens without an axe violation, an uncaught exception or a console error                                           |
 | `qa-keyboard`        | Modal focus entry, Tab containment, Escape, focus restoration, no tab stop on inert or hidden content, a distinct visible focus ring |
 | `qa-overlay-dismiss` | Every overlay closes without committing, by Escape, by its dismiss control, and by an outside click when one is configured           |
 | `qa-submit-guards`   | A double activation produces one result; a failed submit keeps every input and focuses the configured invalid field                  |
@@ -133,6 +134,6 @@ When updating QA files generated before this template version, replace `field` a
 | `qa-geometry`        | No horizontal overflow, fixed-navigation overlap, scroll-container clipping, or undersized targets at 320, 1023, and 1024 CSS pixels |
 | `qa-console`         | Every console warning matches an exact allowlist entry that records why the warning is safe                                          |
 
-The product-root `limits.json` is the resource policy shared by backend, web, and mobile validation helpers. Read `docs/resource-budgets.md` before replacing its example values.
+The product-root `limits.json` is the resource policy that backend and client checks share. Read `docs/resource-budgets.md` before replacing its example values.
 
 Install the browsers once with `pnpm exec playwright install --with-deps chromium webkit`. Narrow a run with `pnpm exec playwright test --config e2e/playwright.config.ts --project=desktop-chromium`.

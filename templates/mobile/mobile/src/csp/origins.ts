@@ -16,9 +16,9 @@ export function policyOrigins(env: BuildEnv): PolicyOrigins {
 {% endif %}    analytics: originOf(configured(env, 'EXPO_PUBLIC_POSTHOG_HOST')),
     media: originOf(configured(env, 'EXPO_PUBLIC_MEDIA_ORIGIN')),
     suiteHub: originOf(configured(env, 'EXPO_PUBLIC_SUITE_HUB_API_URL')),
-{% if context.auth_clerk %}    vendorConnect: [clerkFrontendApiOrigin(configured(env, 'EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY'))].filter(
-      (origin): origin is string => origin !== undefined,
-    ),
+{% if context.auth_clerk %}    vendorConnect: [
+      clerkFrontendApiOrigin(configured(env, 'EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY')),
+    ].filter((origin): origin is string => origin !== undefined),
     vendorImages: ['https://img.clerk.com'],
 {% elif context.auth_workos %}    vendorConnect: [
       originOf(configured(env, 'EXPO_PUBLIC_WORKOS_API_HOSTNAME') ?? 'api.workos.com'),

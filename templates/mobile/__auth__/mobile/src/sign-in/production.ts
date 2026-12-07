@@ -54,7 +54,8 @@ function nativeClient(): SignInClient {
       issuer: `https://${apiHostname}/`,
       clientId: setting('workosClientId'),
       redirectUri:
-        setting('workosRedirectUri') || AuthSession.makeRedirectUri({ scheme: PRODUCT_NAME, path: 'oauth' }),
+        setting('workosRedirectUri') ||
+        AuthSession.makeRedirectUri({ scheme: PRODUCT_NAME, path: 'oauth' }),
       scopes: ['openid', 'profile', 'email'],
       offlineAccess: true,
       storageKeyPrefix: `${PRODUCT_NAME}.oidc`,

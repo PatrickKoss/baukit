@@ -1,5 +1,9 @@
 import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { createKeycloakTestUser, signInWithKeycloak, type KeycloakTestUser } from '@baukit/auth-node/keycloak-testing';
+import {
+  createKeycloakTestUser,
+  signInWithKeycloak,
+  type KeycloakTestUser,
+} from '@baukit/auth-node/keycloak-testing';
 
 import { stack } from './keycloak';
 
@@ -76,7 +80,10 @@ export function expectNoToken(state: string, accessTokens: readonly string[]): v
 const ISSUING_ROUTES = ['exchange', 'refresh'].map((route) => `${apiUrl}/auth/session/${route}`);
 
 function accessTokenOf(body: unknown): string | undefined {
-  return typeof body === 'object' && body !== null && 'accessToken' in body && typeof body.accessToken === 'string'
+  return typeof body === 'object' &&
+    body !== null &&
+    'accessToken' in body &&
+    typeof body.accessToken === 'string'
     ? body.accessToken
     : undefined;
 }

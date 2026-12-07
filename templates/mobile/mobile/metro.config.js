@@ -29,11 +29,21 @@ const productionSignIn =
 const localSignInAdapter = path.join(import.meta.dirname, 'src', 'sign-in', 'local.ts');
 const productionSignInAdapter = path.join(import.meta.dirname, 'src', 'sign-in', 'production.ts');
 const labSignInAdapter = path.join(import.meta.dirname, 'src', 'sign-in', 'lab.ts');
-const replacementSignInAdapter = labSignIn ? labSignInAdapter : productionSignIn ? productionSignInAdapter : undefined;
+const replacementSignInAdapter = labSignIn
+  ? labSignInAdapter
+  : productionSignIn
+    ? productionSignInAdapter
+    : undefined;
 const upstreamResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
-  const resolved = (upstreamResolveRequest ?? context.resolveRequest)(context, moduleName, platform);
-  return replacementSignInAdapter !== undefined && resolved.type === 'sourceFile' && resolved.filePath === localSignInAdapter
+  const resolved = (upstreamResolveRequest ?? context.resolveRequest)(
+    context,
+    moduleName,
+    platform,
+  );
+  return replacementSignInAdapter !== undefined &&
+    resolved.type === 'sourceFile' &&
+    resolved.filePath === localSignInAdapter
     ? { type: 'sourceFile', filePath: replacementSignInAdapter }
     : resolved;
 };

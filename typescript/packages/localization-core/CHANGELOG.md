@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.41.0
+
+- Errors that replace a caught error keep it in `cause`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
 ## 0.40.0
 
 ### Minor Changes

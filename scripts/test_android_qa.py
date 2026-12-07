@@ -85,6 +85,7 @@ class AndroidQaTests(unittest.TestCase):
             "android-broker.sh",
             "services.sh",
             "android-adb.py",
+            "android-app-log.py",
             "maestro-tags.py",
             "maestro-waits.py",
             "run-maestro.sh",
@@ -157,6 +158,10 @@ case "$*" in
   *' install -r '*) [[ "$FAILURE" != install ]] ||
     { echo 'Failure [INSTALL_FAILED_OLDER_SDK]'; exit 18; } ;;
   *'getprop sys.boot_completed') if grep -q '^{' "$EVENTS"; then echo 1; fi ;;
+  *'logcat -v threadtime')
+    if [[ -n "${DEVICE_LOG:-}" ]]; then cat "$DEVICE_LOG"
+    else echo '01-01 10:00:00.000 690 730 I ActivityManager: Start proc 1:dev.baukit.test/u0a1'
+    fi ;;
   *logcat*)
     if [[ "$FAILURE" == health ]]; then echo 'am_anr: [0,123,com.android.systemui,1,reason]'; fi ;;
   *'dumpsys activity lastanr')
@@ -167,6 +172,7 @@ case "$*" in
   *'get-state')
     if [[ -f "$ATTACHED" ]]; then echo device; else exit 1; fi ;;
   *'pidof com.android.systemui') echo 321 ;;
+  *'shell pidof '*) echo 9999 ;;
   *'dumpsys window displays')
     focus='Window{1 u0 com.android.launcher3/.Launcher}'
     anr='Window{8dbc30a u0 Application Not Responding: com.android.systemui}'

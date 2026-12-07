@@ -8,11 +8,7 @@ import {
   useMemo,
   type ReactElement,
 } from 'react';
-import {
-  DarkTheme,
-  DefaultTheme,
-  ThemeProvider as NavigationThemeProvider,
-} from 'expo-router';
+import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { Theme as NavigationTheme } from 'expo-router';
 import { Platform, StatusBar, useColorScheme } from 'react-native';
 import { parseTokens, type DesignTokens } from '@baukit/ui-tokens';
@@ -59,7 +55,7 @@ export interface AppThemeProviderProps extends PropsWithChildren {
   readonly persistMode: (mode: ThemePreference) => Promise<void>;
 }
 
-export const themeTokenSource = parseTokens({
+export const themeTokenSource = {
   color: {
     background: {
       primary: {
@@ -108,36 +104,24 @@ export const themeTokenSource = parseTokens({
       background: 'color.background.accent',
     },
   ],
-} satisfies DesignTokens);
+} satisfies DesignTokens;
 
-type ThemeColors = typeof themeTokenSource.color;
-
-function themeColor(
-  colors: ThemeColors,
-  path: readonly string[],
-  scheme: ResolvedThemeScheme,
-): string {
-  let value: unknown = colors;
-  for (const segment of path) {
-    value = (value as Record<string, unknown>)[segment];
-  }
-  return (value as Record<ResolvedThemeScheme, string>)[scheme];
-}
+parseTokens(themeTokenSource);
 
 function createTheme(scheme: ResolvedThemeScheme): AppTheme {
   const colors = themeTokenSource.color;
   return {
     scheme,
     color: {
-      background: themeColor(colors, ['background', 'primary'], scheme),
-      surface: themeColor(colors, ['background', 'surface'], scheme),
-      text: themeColor(colors, ['text', 'primary'], scheme),
-      muted: themeColor(colors, ['text', 'muted'], scheme),
-      accent: themeColor(colors, ['background', 'accent'], scheme),
-      onAccent: themeColor(colors, ['text', 'onAccent'], scheme),
-      border: themeColor(colors, ['border', 'default'], scheme),
-      error: themeColor(colors, ['feedback', 'error'], scheme),
-      focus: themeColor(colors, ['focus', 'ring'], scheme),
+      background: colors.background.primary[scheme],
+      surface: colors.background.surface[scheme],
+      text: colors.text.primary[scheme],
+      muted: colors.text.muted[scheme],
+      accent: colors.background.accent[scheme],
+      onAccent: colors.text.onAccent[scheme],
+      border: colors.border.default[scheme],
+      error: colors.feedback.error[scheme],
+      focus: colors.focus.ring[scheme],
     },
     space: {
       small: tokens.space.small,
@@ -215,20 +199,14 @@ export function AppThemeProvider({
   const navigationTheme = useMemo(() => createNavigationTheme(theme), [theme]);
 
   useEffect(() => {
-    StatusBar.setBarStyle(
-      resolvedScheme === 'dark' ? 'light-content' : 'dark-content',
-      true,
-    );
+    StatusBar.setBarStyle(resolvedScheme === 'dark' ? 'light-content' : 'dark-content', true);
   }, [resolvedScheme]);
 
   useEffect(() => {
     applyWebFocusColor(theme.color.focus);
   }, [theme.color.focus]);
 
-  const setMode = useCallback(
-    (nextMode: ThemePreference) => persistMode(nextMode),
-    [persistMode],
-  );
+  const setMode = useCallback((nextMode: ThemePreference) => persistMode(nextMode), [persistMode]);
   const value = useMemo<ThemeContextValue>(
     () => ({ mode, navigationTheme, resolvedScheme, setMode, theme }),
     [mode, navigationTheme, resolvedScheme, setMode, theme],

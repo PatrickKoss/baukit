@@ -1,0 +1,12 @@
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- runFlow: shared/sign-in.yaml
+- scrollUntilVisible:
+    element:
+      text: Allow
+    direction: DOWN
+    timeout: 30000
+- tapOn: Allow
+- assertVisible: 'Current consent: granted.*'

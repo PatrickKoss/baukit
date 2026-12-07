@@ -170,3 +170,12 @@ export function storedConsentState(value: string | undefined): ConsentState {
 export function storedUuid(value: string | undefined): string | undefined {
   return value !== undefined && isUuid(value) ? value : undefined;
 }
+
+export function isNodeStyleTimeout(value: unknown): value is NodeStyleTimeout {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'unref' in value &&
+    typeof (value as Partial<NodeStyleTimeout>).unref === 'function'
+  );
+}

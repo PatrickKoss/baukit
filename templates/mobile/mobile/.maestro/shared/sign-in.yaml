@@ -1,0 +1,23 @@
+appId: ${APP_ID}
+---
+{% if context.auth_enabled %}- extendedWaitUntil:
+    visible: Sign in with local Keycloak
+    timeout: 30000
+- tapOn: Sign in with local Keycloak
+- extendedWaitUntil:
+    visible: Username or email
+    timeout: 30000
+- tapOn:
+    id: username
+- inputText: test
+- hideKeyboard
+- tapOn:
+    id: password
+- inputText: development-password
+- hideKeyboard
+- tapOn:
+    id: kc-login
+{% endif %}- extendedWaitUntil:
+    visible:
+      id: screen</>
+    timeout: 30000

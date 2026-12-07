@@ -1,7 +1,7 @@
 import { createApiRuntime, MockFetch } from '@baukit/api-runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { currentUser, decideMyConsent, listItems, myConsents } from './api';
+import { currentUser, listItems } from './api';
 
 function runtimeWith(mock: MockFetch) {
   return createApiRuntime({
@@ -89,9 +89,17 @@ describe('currentUser', () => {
   });
 
   it('expires the session without navigating away from partition cleanup', async () => {
-    const mock = new MockFetch().enqueueJson({
-      error: { code: 'profile_erased', message: 'The profile has been erased', requestId: 'erased', details: {} },
-    }, { status: 401 });
+    const mock = new MockFetch().enqueueJson(
+      {
+        error: {
+          code: 'profile_erased',
+          message: 'The profile has been erased',
+          requestId: 'erased',
+          details: {},
+        },
+      },
+      { status: 401 },
+    );
     const replace = vi.fn();
     vi.stubGlobal('window', { location: { replace } });
     vi.stubGlobal('fetch', mock.fetch);
@@ -105,20 +113,5 @@ describe('currentUser', () => {
 
     expect(clear).toHaveBeenCalledWith({ reason: 'profile_erased' });
     expect(replace).not.toHaveBeenCalled();
-  });
-});
-
-describe('consent calls', () => {
-  it('read and write the caller consent through the given runtime', async () => {
-    const state = { policyVersion: '1', purposes: ['analytics'], exempt: [], consents: [] };
-    const mock = new MockFetch().enqueueJson(state).enqueueJson([]);
-    const { fetch } = runtimeWith(mock);
-
-    await expect(myConsents(fetch)).resolves.toEqual(state);
-    await expect(decideMyConsent('analytics', 'withdrawn', '1', fetch)).resolves.toEqual([]);
-    mock.assertRequest(1, {
-      method: 'PUT',
-      url: 'https://api.example.test/me/consents/analytics',
-    });
   });
 });

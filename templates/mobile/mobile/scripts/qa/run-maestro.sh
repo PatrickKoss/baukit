@@ -84,6 +84,7 @@ cd "$mobile_dir"
 
 evidence_dir=""
 logcat_pids=()
+logcat_start_seconds=10
 
 fail_device() {
   mark_device_failed "$1"
@@ -104,12 +105,40 @@ start_device_evidence() {
     : > "$evidence_dir/$device.logcat"
     "$adb" -s "$device" logcat -v threadtime >> "$evidence_dir/$device.logcat" 2>&1 &
     logcat_pids+=("$!")
+    await_logcat "$device"
+    python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" shell pidof "$app_id" \
+      > "$evidence_dir/$device.pids" || true
   done
+}
+
+await_logcat() {
+  local deadline=$((SECONDS + logcat_start_seconds))
+  until [[ -s "$evidence_dir/$1.logcat" ]] || ((SECONDS >= deadline)); do sleep 0.1; done
+}
+
+mark_devices_used() {
+  local device
+  [[ -n "$evidence_dir" ]] || return 0
+  for device in "$@"; do : > "$evidence_dir/$device.used"; done
+}
+
+check_app_logs() {
+  local device status=0
+  local -a running
+  for device in "${devices[@]}"; do
+    [[ -f "$evidence_dir/$device.used" ]] || continue
+    read -ra running < "$evidence_dir/$device.pids" || true
+    python3 "$mobile_dir/scripts/qa/android-app-log.py" \
+      "$evidence_dir/$device.logcat" "$app_id" "${running[@]}" && continue
+    mark_device_failed "$device"
+    status=1
+  done
+  return "$status"
 }
 
 finish_device_evidence() {
   local status="$1" pid device
-  [[ -n "$evidence_dir" ]] || return 0
+  [[ -n "$evidence_dir" ]] || return "$status"
   for pid in "${logcat_pids[@]}"; do
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
@@ -117,6 +146,7 @@ finish_device_evidence() {
   if ((status != 0)) && [[ -z "$(find "$evidence_dir" -name '*.failed' -print -quit)" ]]; then
     for device in "${devices[@]}"; do mark_device_failed "$device"; done
   fi
+  check_app_logs || ((status != 0)) || status=1
   for device in "${devices[@]}"; do
     [[ ! -f "$evidence_dir/$device.failed" ]] || {
       mkdir -p "$debug_dir"
@@ -126,12 +156,13 @@ finish_device_evidence() {
     }
   done
   rm -rf "$evidence_dir"
+  return "$status"
 }
 
 finish_run() {
   local status=$?
   trap - EXIT
-  finish_device_evidence "$status"
+  finish_device_evidence "$status" || status=$?
   exit "$status"
 }
 
@@ -222,6 +253,7 @@ run_maestro_once() {
   shift 4
   : > "$maestro_log"
   await_maestro_devices "$label" "${targets[@]}" || return 1
+  mark_devices_used "${targets[@]}"
   set -m
   "$maestro_bin" "$@" > >(tee -a "$maestro_log") 2>&1 &
   pid=$!

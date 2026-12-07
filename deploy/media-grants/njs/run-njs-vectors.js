@@ -1,10 +1,10 @@
 // Usage: njs -n <njs|QuickJS> -m -p <dir of this file> run-njs-vectors.js <vectors-v1.json>
-import fs from "fs";
-import grants from "./media-grant.js";
-import checks from "./vector-checks.js";
+import fs from 'fs';
+import grants from './media-grant.js';
+import checks from './vector-checks.js';
 
 const corpusPath = process.argv[process.argv.length - 1];
-const corpus = JSON.parse(fs.readFileSync(corpusPath, "utf8"));
+const corpus = JSON.parse(fs.readFileSync(corpusPath, 'utf8'));
 
 checks.checkVectors(corpus, grants).then((report) => {
   report.failures.forEach((failure) => console.log(failure));

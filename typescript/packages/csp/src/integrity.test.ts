@@ -80,10 +80,7 @@ describe('script integrity', () => {
     expect(JSON.parse(body ?? '')).toEqual({
       integrity: { [ENTRY]: sha384('entry'), [LAZY]: sha384('lazy') },
     });
-    expect(Object.keys((JSON.parse(body ?? '') as { integrity: object }).integrity)).toEqual([
-      LAZY,
-      ENTRY,
-    ]);
+    expect(body?.match(/\/assets[^"]+/gu)).toEqual([LAZY, ENTRY]);
   });
 
   it('refuses a page without module scripts and a map with a bad value', () => {

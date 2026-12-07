@@ -1,3 +1,4 @@
+import { ignoreFailure } from '@baukit/async';
 import { isRecord } from '@baukit/type-guards';
 
 import type { DeviceProviderRequestOptions } from './device-flow.js';
@@ -82,7 +83,7 @@ async function readLimitedText(
     if (chunk.done) break;
     bytes += chunk.value.byteLength;
     if (bytes > maxBytes) {
-      await reader.cancel().catch(() => undefined);
+      await ignoreFailure(reader.cancel(), 'the body is not read');
       throw new AuthNodeError(invalidResponseCode);
     }
     text += decoder.decode(chunk.value, { stream: true });

@@ -12,24 +12,49 @@ import {
   type PendingNotification,
 } from '@baukit/notifications-core';
 import type * as ExpoNotifications from 'expo-notifications';
-import type {
-  DateTriggerInput,
-  NotificationContentInput,
-  NotificationPermissionsStatus,
-  NotificationRequest,
-} from 'expo-notifications';
+import type { NotificationContentInput, SchedulableTriggerInputTypes } from 'expo-notifications';
+
+export {
+  NOTIFICATION_ROUTE_DATA_KEY,
+  openNotificationTaps,
+  type ExpoNotificationTap,
+  type ExpoNotificationTapsApi,
+  type NotificationTapOptions,
+} from './taps.js';
 
 export const IOS_PENDING_NOTIFICATION_LIMIT = 64;
 
-export type ExpoNotificationsApi = Pick<
-  typeof ExpoNotifications,
-  | 'getAllScheduledNotificationsAsync'
-  | 'cancelScheduledNotificationAsync'
-  | 'scheduleNotificationAsync'
-  | 'getPermissionsAsync'
-  | 'SchedulableTriggerInputTypes'
-  | 'IosAuthorizationStatus'
->;
+/** The parts of Expo's permission response that decide whether the app may notify. */
+export interface ExpoNotificationPermission {
+  readonly granted: boolean;
+  readonly status: string;
+  readonly ios?: { readonly status: number };
+}
+
+/** The parts of Expo's scheduled request that identify it. Native code sends `null` data. */
+export interface ExpoScheduledNotification {
+  readonly identifier: string;
+  readonly content: { readonly data?: Readonly<Record<string, unknown>> | null };
+}
+
+export interface ExpoDateNotification<DateType extends string> {
+  readonly identifier: string;
+  readonly content: NotificationContentInput;
+  readonly trigger: { type: DateType; date: number; channelId?: string };
+}
+
+/** The calls this adapter makes on the `expo-notifications` module. */
+export interface ExpoNotificationsApi<
+  DateType extends string = SchedulableTriggerInputTypes.DATE,
+> extends Pick<typeof ExpoNotifications, 'cancelScheduledNotificationAsync'> {
+  readonly SchedulableTriggerInputTypes: { readonly DATE: DateType };
+  readonly IosAuthorizationStatus: Readonly<
+    Record<'AUTHORIZED' | 'EPHEMERAL' | 'PROVISIONAL', number>
+  >;
+  getAllScheduledNotificationsAsync(): Promise<readonly ExpoScheduledNotification[]>;
+  getPermissionsAsync(): Promise<ExpoNotificationPermission>;
+  scheduleNotificationAsync(request: ExpoDateNotification<DateType>): Promise<string>;
+}
 
 export interface ExpoNotificationContent {
   readonly content: NotificationContentInput;
@@ -40,8 +65,8 @@ export type ExpoOwnedNotificationSchedulerOptions = OwnedNotificationSchedulerOp
 
 const UNDETERMINED = 'undetermined';
 
-export function createExpoNotificationPlatform(
-  api: ExpoNotificationsApi,
+export function createExpoNotificationPlatform<DateType extends string>(
+  api: ExpoNotificationsApi<DateType>,
 ): NotificationPlatform<ExpoNotificationContent> {
   return {
     async list() {
@@ -64,8 +89,8 @@ export function createExpoNotificationPlatform(
   };
 }
 
-export function createExpoOwnedNotificationScheduler(
-  api: ExpoNotificationsApi,
+export function createExpoOwnedNotificationScheduler<DateType extends string>(
+  api: ExpoNotificationsApi<DateType>,
   options: ExpoOwnedNotificationSchedulerOptions = {},
 ): OwnedNotificationScheduler<ExpoNotificationContent> {
   const scheduler = createOwnedNotificationScheduler(createExpoNotificationPlatform(api), options);
@@ -80,7 +105,7 @@ export function createExpoOwnedNotificationScheduler(
   };
 }
 
-function pendingNotification(request: NotificationRequest): PendingNotification {
+function pendingNotification(request: ExpoScheduledNotification): PendingNotification {
   return {
     identifier: request.identifier,
     marker: decodeOwnedNotificationMarker(request.content.data?.[OWNED_NOTIFICATION_DATA_KEY]),
@@ -104,11 +129,11 @@ function contentWithMarker(
   };
 }
 
-function dateTrigger(
-  api: ExpoNotificationsApi,
+function dateTrigger<DateType extends string>(
+  api: ExpoNotificationsApi<DateType>,
   request: OwnedNotificationScheduleRequest<ExpoNotificationContent>,
-): DateTriggerInput {
-  const trigger: DateTriggerInput = {
+): ExpoDateNotification<DateType>['trigger'] {
+  const trigger = {
     type: api.SchedulableTriggerInputTypes.DATE,
     date: request.marker.epochMilliseconds,
   };
@@ -117,8 +142,8 @@ function dateTrigger(
 }
 
 function permissionFrom(
-  api: ExpoNotificationsApi,
-  permission: NotificationPermissionsStatus,
+  api: Pick<ExpoNotificationsApi, 'IosAuthorizationStatus'>,
+  permission: ExpoNotificationPermission,
 ): NotificationPermission {
   const iosStatus = permission.ios?.status;
   if (
@@ -129,6 +154,5 @@ function permissionFrom(
   ) {
     return 'granted';
   }
-  const status: string = permission.status;
-  return status === UNDETERMINED ? 'undetermined' : 'denied';
+  return permission.status === UNDETERMINED ? 'undetermined' : 'denied';
 }

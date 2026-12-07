@@ -13,10 +13,12 @@
     "build:sw": "node scripts/build-sw.mjs{% if context.pwa and not context.web %} --output-dir dist{% endif %}",
     "build:sw:check": "node scripts/build-sw.mjs{% if context.pwa and not context.web %} --output-dir dist{% endif %} --check",
 {% if context.pwa and not context.web %}    "csp": "node scripts/csp.mjs dist",
-{% endif %}    "typecheck": "tsc --noEmit",
-    "lint": "eslint app app.config.ts src scripts --max-warnings=0",
+{% endif %}    "routes": "expo customize tsconfig.json",
+    "screens": "pnpm run routes && node scripts/screens-flow.mjs",
+    "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && tsc --noEmit",
+    "lint": "eslint . --max-warnings=0",
     "test": "jest && pnpm run test:scripts",
-    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs",
+    "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs",
     "test:coverage": "jest --coverage"
   },
   "dependencies": {
@@ -46,23 +48,20 @@
 {% endif %}    "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-{{ context.baukit_mobile_typescript_dev_dependencies }}    "@eslint/compat": "2.1.1",
-    "@eslint/js": "10.0.1",
-    "@jest/globals": "29.7.0",
+{{ context.baukit_mobile_typescript_dev_dependencies }}    "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
     "@types/jest": "29.5.14",
     "@types/react": "19.2.18",
     "eslint": "10.12.0",
-    "eslint-plugin-react-hooks": "7.1.1",
-    "eslint-plugin-react-native-a11y": "3.5.1",
-    "globals": "17.13.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.0",
     "jest": "29.7.0",
     "jest-expo": "57.0.6",
+{% if context.quality_strict and not context.web %}    "jscpd": "5.4.3",
+{% endif %}    "knip": "6.51.0",
     "test-renderer": "1.2.0"
   },
+  "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },

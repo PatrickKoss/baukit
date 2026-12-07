@@ -1,0 +1,44 @@
+{
+  "include": [
+    "files",
+    "exports",
+    "types",
+    "nsExports",
+    "nsTypes",
+    "enumMembers",
+    "duplicates",
+    "cycles"
+  ],
+  "rules": { "cycles": "error" },
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.mjs!"],
+      "project": ["scripts/**/*.mjs!", "!**/*.test.*!"]
+    },
+    "packages/*": {
+      "entry": ["scripts/*.mjs!"],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "scripts/**/*.mjs!",
+        "*.js!",
+        "rules/**/*.js!",
+        "!**/*.test.*!",
+        "!src/test-support/**!",
+        "!rules/rule-tester.js!"
+      ]
+    },
+    "packages/pwa-web": {
+      "entry": ["scripts/*.mjs!", "src/worker-entry.ts!"],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "scripts/**/*.mjs!",
+        "*.js!",
+        "rules/**/*.js!",
+        "!**/*.test.*!",
+        "!src/test-support/**!",
+        "!rules/rule-tester.js!"
+      ]
+    }
+  }
+}

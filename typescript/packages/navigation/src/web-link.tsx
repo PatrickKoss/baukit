@@ -5,13 +5,15 @@ export interface NavigationIconState {
   readonly size: number;
 }
 export type NavigationIcon = (state: NavigationIconState) => ReactNode;
-export type NavigationLinkProps = ComponentPropsWithRef<'a'> & {
-  readonly href: string;
+export type NavigationLinkProps<Route extends string> = ComponentPropsWithRef<'a'> & {
+  readonly href: Route;
   readonly replace?: boolean;
 };
-export type NavigationLinkRenderer = (props: NavigationLinkProps) => ReactNode;
-export type Navigate = (
-  href: string,
+export type NavigationLinkRenderer<Route extends string> = (
+  props: NavigationLinkProps<Route>,
+) => ReactNode;
+export type Navigate<Route extends string> = (
+  href: Route,
   event: MouseEvent<HTMLAnchorElement>,
   options?: { readonly replace: boolean },
 ) => void;
@@ -27,22 +29,24 @@ export function isNavigationClick(event: MouseEvent<HTMLAnchorElement>): boolean
   );
 }
 
-export function follow(
-  href: string,
+export function follow<Route extends string>(
+  href: Route,
   event: MouseEvent<HTMLAnchorElement>,
-  onNavigate?: Navigate,
+  onNavigate?: Navigate<Route>,
 ): void {
   if (!isNavigationClick(event) || onNavigate === undefined) return;
   event.preventDefault();
   onNavigate(href, event);
 }
 
-export function Link({
+export function Link<Route extends string>({
   renderLink,
   replace,
   children,
   ...props
-}: NavigationLinkProps & { readonly renderLink: NavigationLinkRenderer | undefined }): ReactNode {
+}: NavigationLinkProps<Route> & {
+  readonly renderLink: NavigationLinkRenderer<Route> | undefined;
+}): ReactNode {
   if (renderLink !== undefined) {
     const linkProps = { ...props, children };
     return renderLink(replace === undefined ? linkProps : { ...linkProps, replace });

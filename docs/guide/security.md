@@ -104,7 +104,8 @@ them. There is no `Policy` line until you publish `SECURITY.md` on a page; then 
 `Expires` is 364 days after the day `baukit new` ran. The files are product-owned, so
 `template-files` does not hash them and a template upgrade never rewrites them. To renew, run
 `baukit check security-txt --update`, which sets `Expires` 364 days from today in every
-`security.txt` in the repository, and redeploy. Do it when the check starts failing 30 days ahead,
+`security.txt` in the repository, and redeploy. That is by design: the backend copy and the web
+or PWA copy expire together, so one run renews both. Do it when the check starts failing 30 days ahead,
 or as part of each baukit upgrade.
 
 ### Supply chain and workflows

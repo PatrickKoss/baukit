@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.41.0
+
+- `toCssVariables` and `toReactNative` start with a `@generated` comment, so `baukit-format` skips their output.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes

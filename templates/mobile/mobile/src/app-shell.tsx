@@ -11,12 +11,14 @@ import {
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import * as SQLite from 'expo-sqlite';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
+import type { ConsentNotice } from '@baukit/api-runtime/consent';
+import { ignoreFailure } from '@baukit/async';
 import { InMemoryRecordStore, type RecordStore } from '@baukit/data-contracts';
 import { PurchasesProvider } from '@baukit/purchases-core/react';
 import type { TelemetryClient } from '@baukit/telemetry-native';
 
 import { loadAnalytics } from './analytics';
-import { ApiUnavailableBanner, AppErrorBoundary } from './app-status';
+import { ApiUnavailableBanner, ThemedErrorBoundary } from './app-status';
 import type { ProductEvent } from './analytics-client';
 import {
   AppPreferenceRuntime,
@@ -30,31 +32,31 @@ import { purchaseFlow } from './purchases';
 import { createAppPreferenceRecordStore } from './record-store';
 import { AppThemeProvider, lightTheme } from './theme';
 import { PRODUCT_NAME } from './product';
+import { ScreenMarker } from './screen-marker';
 
 const DEVICE_PREFERENCE_SUBJECT = 'device';
 
 export interface AnalyticsConsent {
   readonly analytics: AnalyticsClient<ProductEvent> | undefined;
   readonly consent: ConsentState;
+  readonly notice?: ConsentNotice | undefined;
   readonly setConsent: (consent: ConsentState) => Promise<void>;
 }
 
 export interface AppPreferencesContextValue extends AnalyticsConsent {
   readonly preferences: AppPreferences;
-  readonly updatePreferences: (
-    patch: Partial<AppPreferences>,
-  ) => Promise<AppPreferences>;
+  readonly updatePreferences: (patch: Partial<AppPreferences>) => Promise<AppPreferences>;
   readonly resetPreferenceIdentity: () => Promise<void>;
 }
 
 interface AppShellProps extends PropsWithChildren {
+  /** The account's consent. Without it, the device preference controls analytics. */
+  readonly accountConsent?: Omit<AnalyticsConsent, 'analytics'>;
   readonly preferenceSubjectId?: string | null;
   readonly telemetry: Pick<TelemetryClient, 'captureError'>;
 }
 
-const AppPreferencesContext = createContext<
-  AppPreferencesContextValue | undefined
->(undefined);
+const AppPreferencesContext = createContext<AppPreferencesContextValue | undefined>(undefined);
 
 interface PreferenceServices {
   readonly recordStore: RecordStore<AppPreferenceRecord> | undefined;
@@ -62,35 +64,32 @@ interface PreferenceServices {
 }
 
 function usePreferenceServices(): PreferenceServices {
-  const [recordStore, setRecordStore] =
-    useState<RecordStore<AppPreferenceRecord>>();
+  const [recordStore, setRecordStore] = useState<RecordStore<AppPreferenceRecord>>();
   const [analytics, setAnalytics] = useState<AnalyticsClient<ProductEvent>>();
 
   useEffect(() => {
     let active = true;
     let database: SQLite.SQLiteDatabase | undefined;
-    const openRecordStore = SQLite.openDatabaseAsync(
-      `${PRODUCT_NAME}-preferences.db`,
-    )
+    const openRecordStore = SQLite.openDatabaseAsync(`${PRODUCT_NAME}-preferences.db`)
       .then(async (opened) => {
         database = opened;
         return createAppPreferenceRecordStore(opened);
       })
       .catch(async () => {
-        await database?.closeAsync().catch(() => undefined);
+        if (database !== undefined) {
+          await ignoreFailure(database.closeAsync(), 'preferences fall back to memory');
+        }
         database = undefined;
         return new InMemoryRecordStore<AppPreferenceRecord>();
       });
-    void Promise.all([openRecordStore, loadAnalytics()]).then(
-      ([store, client]) => {
-        if (active) {
-          setRecordStore(store);
-          setAnalytics(client);
-        } else {
-          void database?.closeAsync();
-        }
-      },
-    );
+    void Promise.all([openRecordStore, loadAnalytics()]).then(([store, client]) => {
+      if (active) {
+        setRecordStore(store);
+        setAnalytics(client);
+      } else {
+        void database?.closeAsync();
+      }
+    });
     return () => {
       active = false;
       void database?.closeAsync();
@@ -110,14 +109,13 @@ interface PreferenceRuntimeState {
 function usePreferenceRuntime(
   { recordStore, analytics }: PreferenceServices,
   subjectId: string | null,
+  consentFromPreferences: boolean,
 ): PreferenceRuntimeState {
   const [preferences, setPreferences] = useState(defaultAppPreferences);
   const [ready, setReady] = useState(false);
   const runtime = useMemo(
     () =>
-      recordStore === undefined
-        ? undefined
-        : new AppPreferenceRuntime(recordStore, setPreferences),
+      recordStore === undefined ? undefined : new AppPreferenceRuntime(recordStore, setPreferences),
     [recordStore],
   );
 
@@ -130,10 +128,10 @@ function usePreferenceRuntime(
 
   const applyPreferences = useCallback(
     async (values: AppPreferences): Promise<void> => {
-      analytics?.setConsent(values.analyticsConsent);
+      if (consentFromPreferences) analytics?.setConsent(values.analyticsConsent);
       await initializeI18n(values.language);
     },
-    [analytics],
+    [analytics, consentFromPreferences],
   );
 
   useEffect(() => {
@@ -209,17 +207,16 @@ function usePreferenceActions({
 }
 
 export function AppShell({
+  accountConsent,
   children,
   preferenceSubjectId,
   telemetry,
 }: AppShellProps): ReactElement {
   const subjectId =
-    preferenceSubjectId === undefined
-      ? DEVICE_PREFERENCE_SUBJECT
-      : preferenceSubjectId;
+    preferenceSubjectId === undefined ? DEVICE_PREFERENCE_SUBJECT : preferenceSubjectId;
   const purchases = purchaseFlow();
   const services = usePreferenceServices();
-  const state = usePreferenceRuntime(services, subjectId);
+  const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined);
   const { preferences } = state;
   const { analytics } = services;
   const { resetPreferenceIdentity, setConsent, updatePreferences, persistThemeMode } =
@@ -227,7 +224,7 @@ export function AppShell({
 
   useEffect(() => {
     if (preferenceSubjectId === null) {
-      void purchases.signOut().catch(() => undefined);
+      void ignoreFailure(purchases.signOut(), 'the next sign-in replaces the store user');
     }
   }, [preferenceSubjectId, purchases]);
 
@@ -235,12 +232,14 @@ export function AppShell({
     () => ({
       analytics,
       consent: preferences.analyticsConsent,
+      setConsent,
+      ...accountConsent,
       preferences,
       resetPreferenceIdentity,
-      setConsent,
       updatePreferences,
     }),
     [
+      accountConsent,
       analytics,
       preferences,
       resetPreferenceIdentity,
@@ -261,10 +260,11 @@ export function AppShell({
     <AppPreferencesContext.Provider value={contextValue}>
       <AppThemeProvider mode={preferences.theme} persistMode={persistThemeMode}>
         <PurchasesProvider flow={purchases} productId={PRODUCT_NAME}>
-          <AppErrorBoundary telemetry={telemetry}>
+          <ThemedErrorBoundary telemetry={telemetry}>
             <ApiUnavailableBanner />
             {children}
-          </AppErrorBoundary>
+            <ScreenMarker />
+          </ThemedErrorBoundary>
         </PurchasesProvider>
       </AppThemeProvider>
     </AppPreferencesContext.Provider>

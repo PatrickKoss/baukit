@@ -3,6 +3,9 @@
 # shellcheck shell=bash
 
 EMULATOR_EXIT_SECONDS=30
+RESULT_SECONDS=240
+# The apps' saveResult writes this file, relative to the app's data directory.
+RESULT_FILE=files/conformance-result.txt
 EXPO_ANDROID_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 expo_android_init() {
@@ -26,6 +29,7 @@ expo_android_init() {
   : > "$artifacts/emulator.log"
   : > "$artifacts/metro.log"
   : > "$artifacts/logcat.txt"
+  : > "$artifacts/result.txt"
 
   android_serial="${ANDROID_SERIAL:-}"
   if [[ -n "$android_serial" && ! "$android_serial" =~ ^emulator-[0-9]+$ ]]; then
@@ -194,28 +198,32 @@ expo_android_start_metro() {
 
 expo_android_launch() {
   expo_adb shell am force-stop "$app_id"
+  expo_adb shell run-as "$app_id" rm -f "$RESULT_FILE" || return 1
   expo_adb logcat -c
   expo_adb shell monkey -p "$app_id" -c android.intent.category.LAUNCHER 1 >/dev/null
 }
 
-# Arguments: the failure marker, then every marker this launch must log.
+# Arguments: the failure marker, then every marker this launch must report.
 expo_android_await_markers() {
   local fail_marker="$1"
   shift
-  local result_deadline=$((SECONDS + 240))
+  local result="$artifacts/result.txt"
+  local result_deadline=$((SECONDS + RESULT_SECONDS))
   local marker missing
   while (( SECONDS < result_deadline )); do
     expo_adb logcat -d -v threadtime > "$artifacts/logcat.txt"
-    if grep -Fq "$fail_marker" "$artifacts/logcat.txt"; then
-      grep -F "$fail_marker" "$artifacts/logcat.txt" | tail -n 1 >&2
+    # The file does not exist until the app finishes.
+    expo_adb exec-out run-as "$app_id" cat "$RESULT_FILE" > "$result" 2>/dev/null || true
+    if grep -Fq "$fail_marker" "$result"; then
+      cat "$result" >&2
       return 1
     fi
     missing=0
     for marker in "$@"; do
-      grep -Fq "$marker" "$artifacts/logcat.txt" || missing=1
+      grep -Fq "$marker" "$result" || missing=1
     done
     if (( missing == 0 )); then
-      for marker in "$@"; do grep -F "$marker" "$artifacts/logcat.txt" | tail -n 1; done
+      cat "$result"
       return 0
     fi
     sleep 2

@@ -11,11 +11,10 @@
     "build:sw:check": "node scripts/build-sw.mjs --check",
     "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node csp/check-build.ts dist",
     "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
-    "lint": "eslint src csp e2e scripts vite.config.ts --max-warnings=0",
+    "lint": "eslint . --max-warnings=0",
     "test": "vitest run && node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs{% if context.auth_enabled and not context.auth_oidc %} scripts/check-production-bundle.test.mjs{% endif %}",
 {% if context.auth_enabled and not context.auth_oidc %}    "check:bundle": "node scripts/check-production-bundle.mjs",
-{% endif %}
-    "test:coverage": "vitest run --coverage",
+{% endif %}    "test:coverage": "vitest run --coverage",
     "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
   },
@@ -29,7 +28,6 @@
   },
   "devDependencies": {
 {{ context.baukit_web_typescript_dev_dependencies }}    "@axe-core/playwright": "4.13.0",
-    "@eslint/js": "10.0.1",
     "@playwright/test": "1.63.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
@@ -40,15 +38,14 @@
     "@vitest/coverage-v8": "5.0.3",
     "axe-core": "4.13.0",
     "eslint": "10.12.0",
-    "eslint-plugin-react-hooks": "7.1.1",
-    "eslint-plugin-react-refresh": "0.5.7",
-    "globals": "17.13.0",
-    "jsdom": "30.1.1",
+{% if context.quality_strict %}    "jscpd": "5.4.3",
+{% endif %}    "jsdom": "30.1.1",
+    "knip": "6.51.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.0",
     "vite": "8.3.3",
     "vitest": "5.0.3"
   },
+  "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },

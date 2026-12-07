@@ -1,4 +1,4 @@
-import type { OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
+{% if context.pwa and not context.web %}import type { OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
 import { tokenTiming } from '@baukit/auth-native/workos';
 
 import type { SignInClient } from './port';
@@ -47,7 +47,12 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     }
     const timing = tokenTiming(token);
     if (current?.accessToken !== token) {
-      publish({ subject: timing.subject, accessToken: token, issuedAt, expiresAt: timing.expiresAt });
+      publish({
+        subject: timing.subject,
+        accessToken: token,
+        issuedAt,
+        expiresAt: timing.expiresAt,
+      });
     }
     return token;
   };
@@ -94,3 +99,4 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
     },
   };
 }
+{% endif %}

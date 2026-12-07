@@ -7,50 +7,30 @@ import {
   type PendingNotification,
 } from '@baukit/notifications-core';
 import { describeOwnedNotificationSchedulerContract } from '@baukit/notifications-core/vitest';
-import type {
-  NotificationPermissionsStatus,
-  NotificationRequest,
-  NotificationRequestInput,
-} from 'expo-notifications';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
   createExpoNotificationPlatform,
   createExpoOwnedNotificationScheduler,
+  type ExpoDateNotification,
   type ExpoNotificationContent,
-  type ExpoNotificationsApi,
+  type ExpoNotificationPermission,
+  type ExpoScheduledNotification,
   type ExpoOwnedNotificationSchedulerOptions,
 } from './index.js';
 
-const TRIGGER_TYPES = {
-  CALENDAR: 'calendar',
-  DAILY: 'daily',
-  WEEKLY: 'weekly',
-  MONTHLY: 'monthly',
-  YEARLY: 'yearly',
-  DATE: 'date',
-  TIME_INTERVAL: 'timeInterval',
-} as unknown as ExpoNotificationsApi['SchedulableTriggerInputTypes'];
-
-const IOS_STATUS = {
-  NOT_DETERMINED: 0,
-  DENIED: 1,
-  AUTHORIZED: 2,
-  PROVISIONAL: 3,
-  EPHEMERAL: 4,
-} as unknown as ExpoNotificationsApi['IosAuthorizationStatus'];
+const SchedulableTriggerInputTypes = { DATE: 'date' };
+const IosAuthorizationStatus = { AUTHORIZED: 2, PROVISIONAL: 3, EPHEMERAL: 4 };
 
 const OWNER = { namespace: 'reminders' };
 const INSTANT = Date.parse('2030-01-01T09:00:00Z');
 
 function permissionStatus(
   permission: NotificationPlatformFaultState['permission'],
-): NotificationPermissionsStatus {
+): ExpoNotificationPermission {
   return {
     granted: permission === 'granted',
-    status: permission as unknown as NotificationPermissionsStatus['status'],
-    expires: 'never',
-    canAskAgain: permission !== 'denied',
+    status: permission,
   };
 }
 
@@ -62,16 +42,16 @@ function asResolved<T>(action: () => T): Promise<T> {
 
 class ExpoNotificationsMock {
   readonly faults = new NotificationPlatformFaultState();
-  readonly requests = new Map<string, NotificationRequest>();
-  readonly scheduled: NotificationRequestInput[] = [];
+  readonly requests = new Map<string, ExpoScheduledNotification>();
+  readonly scheduled: ExpoDateNotification<string>[] = [];
   readonly cancelAll = vi.fn(() => Promise.resolve());
-  permissionOverride: NotificationPermissionsStatus | null = null;
+  permissionOverride: ExpoNotificationPermission | null = null;
 
   readonly api = {
-    SchedulableTriggerInputTypes: TRIGGER_TYPES,
-    IosAuthorizationStatus: IOS_STATUS,
+    SchedulableTriggerInputTypes,
+    IosAuthorizationStatus,
     cancelAllScheduledNotificationsAsync: this.cancelAll,
-    getAllScheduledNotificationsAsync: async (): Promise<NotificationRequest[]> => {
+    getAllScheduledNotificationsAsync: async (): Promise<ExpoScheduledNotification[]> => {
       await this.faults.beforeList();
       const snapshot = [...this.requests.values()];
       this.faults.afterList();
@@ -82,31 +62,23 @@ class ExpoNotificationsMock {
         this.faults.beforeCancel(identifier);
         this.requests.delete(identifier);
       }),
-    getPermissionsAsync: (): Promise<NotificationPermissionsStatus> =>
+    getPermissionsAsync: (): Promise<ExpoNotificationPermission> =>
       asResolved(() => {
         this.faults.beforePermission();
         return this.permissionOverride ?? permissionStatus(this.faults.permission);
       }),
-    scheduleNotificationAsync: (request: NotificationRequestInput): Promise<string> =>
+    scheduleNotificationAsync: (request: ExpoDateNotification<string>): Promise<string> =>
       asResolved(() => {
-        const identifier = request.identifier ?? 'generated';
+        const identifier = request.identifier;
         this.faults.beforeSchedule(identifier);
         this.scheduled.push(request);
-        const pending: Pick<NotificationRequest, 'identifier'> & {
-          readonly content: NotificationRequestInput['content'];
-          readonly trigger: NotificationRequestInput['trigger'];
-        } = { identifier, content: request.content, trigger: request.trigger };
-        this.requests.set(identifier, pending as NotificationRequest);
+        this.requests.set(identifier, { identifier, content: request.content });
         return identifier;
       }),
   };
 
   addForeign(identifier: string, data: Record<string, unknown> | null): void {
-    this.requests.set(identifier, {
-      identifier,
-      content: { title: 'foreign', data },
-      trigger: null,
-    } as unknown as NotificationRequest);
+    this.requests.set(identifier, { identifier, content: { data } });
   }
 
   pending(): PendingNotification[] {
@@ -218,13 +190,12 @@ describe('Expo owned notification scheduler', () => {
   });
 
   it.each([
-    ['provisional', IOS_STATUS.PROVISIONAL],
-    ['ephemeral', IOS_STATUS.EPHEMERAL],
-    ['authorized', IOS_STATUS.AUTHORIZED],
+    ['provisional', IosAuthorizationStatus.PROVISIONAL],
+    ['ephemeral', IosAuthorizationStatus.EPHEMERAL],
+    ['authorized', IosAuthorizationStatus.AUTHORIZED],
   ])('treats iOS %s authorization as granted', async (_label, iosStatus) => {
     const { mock, scheduler } = setup();
-    const override = { ...permissionStatus('undetermined'), ios: { status: iosStatus } };
-    mock.permissionOverride = override as NotificationPermissionsStatus;
+    mock.permissionOverride = { ...permissionStatus('undetermined'), ios: { status: iosStatus } };
     expect(
       await scheduler.replaceOwned(OWNER, [desired('a', { content: { title: 'x' } })]),
     ).toMatchObject({ status: 'complete', scheduled: ['a'] });

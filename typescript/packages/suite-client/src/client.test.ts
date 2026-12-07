@@ -108,12 +108,12 @@ function sessionFixture(platform: 'web' | 'native' = 'native') {
       createStateNonce: () => 'nonce',
       clock: {
         now: () => 100,
-        setTimeout: (callback) => {
-          timers.set(++next, callback);
-          return next;
-        },
-        clearTimeout: (handle) => {
-          if (typeof handle === 'number') timers.delete(handle);
+        schedule: (callback) => {
+          const handle = ++next;
+          timers.set(handle, callback);
+          return () => {
+            timers.delete(handle);
+          };
         },
       },
       native: { run, cancel },

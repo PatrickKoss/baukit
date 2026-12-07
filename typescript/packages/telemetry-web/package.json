@@ -1,6 +1,6 @@
 {
   "name": "@baukit/telemetry-web",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "Client error reports for web apps: unhandled errors, a root error boundary and traceparent for @baukit/api-runtime, sent as OTLP to the API relay.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -31,6 +31,11 @@
       "types": "./dist/core.d.ts",
       "import": "./dist/core.js",
       "default": "./dist/core.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
     }
   },
   "files": [
@@ -47,10 +52,11 @@
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.40.0"
+    "@baukit/type-guards": "^0.41.0"
   },
   "devDependencies": {
     "@baukit/api-runtime": "workspace:*",
+    "@baukit/async": "workspace:*",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",

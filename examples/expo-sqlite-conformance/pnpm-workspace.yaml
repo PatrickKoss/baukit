@@ -5,6 +5,7 @@ minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true
 
 overrides:
+  '@baukit/async': file:../../typescript/packages/async
   glob@^13: ^14.0.7
   minimatch@^10: ^11.0.10
   minimatch@^11: ^11.0.10

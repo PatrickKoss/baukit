@@ -27,6 +27,44 @@ injection. baukit ships the same rules to every product.
 
 Each rule's `message` says what to do instead and its `note` says why.
 
+### ESLint rules
+
+ESLint runs the rules that need types or data flow. `@baukit/eslint-config` ships them, and
+`baukit-lint-audit` fails when a package turns one off.
+
+| Rule | Flags |
+|---|---|
+| `baukit/no-cast-env` | `(process.env as Env).EXPO_PUBLIC_X`, in mobile apps only |
+| `baukit/no-catch-only-expect` | a test whose `expect` only runs when the code throws |
+| `baukit/no-deferred-set-state` | a state update that an effect puts in a microtask |
+| `baukit/no-discarded-error` | a `catch` that sets state or does nothing, without the error |
+| `baukit/no-empty-expect` | `expect(x)` without a matcher |
+| `baukit/no-error-message-text` | `error.message` as a text for users, in apps only |
+| `baukit/no-hook-result-prop` | a prop typed `ReturnType<typeof useX>` |
+| `baukit/no-local-type-guard` | a local copy of `isRecord` |
+| `baukit/no-number-fallback` | `Number(x) \|\| y`, which replaces a 0 |
+| `baukit/no-partial-fake` | `as unknown as T` in tests |
+| `baukit/no-react-mock` | a test that mocks `react` |
+| `baukit/no-setter-bag` | a type with 3 or more `Dispatch` fields |
+| `baukit/no-sticky-rejection` | `this.loading ??= load()` that keeps a failed load |
+| `baukit/no-test-branch` | `NODE_ENV === 'test'` |
+| `baukit/no-unchecked-fixture` | `JSON.parse(...) as T` in tests |
+| `baukit/no-updater-side-effect` | a call with an unused result in a `useState` updater |
+| `baukit/no-utc-day` | `created_at.slice(0, 10)` |
+| `baukit/prefer-async-action` | `setBusy(true)` with `finally { setBusy(false) }` |
+| `baukit/stable-async-load` | a load function that is new on every render |
+| `baukit/typed-error-code` | `new Error('some_code')` and comparing `error.message` |
+
+The [package README](../typescript/packages/eslint-config/README.md) names the helper each rule points
+to and lists the rules from ESLint plugins.
+
+`webApp` and `mobileApp` also keep the domain layer pure. In `**/src/domain/**` and
+`**/packages/*domain*/**`, `no-restricted-imports` rejects React, React Native, Expo, Dexie,
+`@baukit/api-runtime` and HTTP clients, type-only imports and subpaths included, and
+`no-restricted-globals` rejects `fetch`, `window`, `document`, `localStorage` and `sessionStorage`.
+Domain code gets plain data or a port from an adapter. The audit reports an app that turns either
+rule off or weakens it for any domain file.
+
 ### Operability rules
 
 The `ob-` rules carry the operability contract (OB-L1 to OB-L12 in `docs/assurance-plan.md`).
@@ -207,7 +245,7 @@ Lines marked `note:` never fail the run.
 | `template-files` | Every file in `.baukit/template-files.toml` still has the SHA-256 that `baukit new` recorded. `--update` rewrites the hashes after a deliberate upgrade, drops rows whose file is gone, and adds a row for each file the current template owns for this product (rendered from `baukit.toml`) that the product holds with identical content. A template-owned file with different content is not added and is printed as `template-owned but diverged, not tracked`. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../docs/verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `fuzz-lockfile` | In a product whose `baukit.toml` sets `[quality] profile = "strict"` and that has `backend/fuzz/Cargo.toml`, git must not track `backend/fuzz/Cargo.lock`. The gate's fuzz step copies `backend/Cargo.lock` over it, so a committed copy drifts from the backend pins. Other repositories pass. |
-| `security` | In non-test Rust code, every `axum::serve(` call passes `into_make_service_with_connect_info`, so the IP rate limiter sees the client address. In a crate whose directory ends in `-bin`, every `.merge(x)` wraps `x` in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`. The Rust checks skip `tests.rs`, `*_tests.rs`, files under `tests`, `benches`, `examples`, `e2e` and `baukit-test` directories or a directory ending in `-test-support`, and everything after the first `#[cfg(test)]`. In YAML, `opsService.type` must be `ClusterIP`. In YAML and TOML, a CORS origin is a string under a key that, lowercased with non-alphanumerics dropped, contains `allowedorigin`, `corsorigin` or `apiorigin`. A bare `origin` key is not one. YAML files with a top-level `openapi`, `swagger` or `$schema` key are not checked for origins. A value can hold a JSON array or a comma-separated list, and the rule judges each element. `${VAR:-default}` resolves to its default. A value that is only `${VAR}` or `${VAR:?message}` is skipped, and inside a longer value such a reference resolves to nothing. An origin must not be `null` anywhere. It must start with `https://` unless the file path contains `local`. `http://` on `localhost`, `127.0.0.1` or `[::1]`, with or without a port, also passes in `compose*` and `docker-compose*` YAML files, under `.github/workflows/` and under an `e2e` directory. |
+| `security` | In non-test Rust code, every `axum::serve(` call passes `into_make_service_with_connect_info`, so the IP rate limiter sees the client address. In a crate whose directory ends in `-bin`, every `.merge(x)` wraps `x` in `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`, or calls a function of the same file whose tail expression is one of those calls. The Rust checks skip `tests.rs`, `*_tests.rs`, files under `tests`, `benches`, `examples`, `e2e` and `baukit-test` directories or a directory ending in `-test-support`, and everything after the first `#[cfg(test)]`. In YAML, `opsService.type` must be `ClusterIP`. In YAML and TOML, a CORS origin is a string under a key that, lowercased with non-alphanumerics dropped, contains `allowedorigin`, `corsorigin` or `apiorigin`. A bare `origin` key is not one. YAML files with a top-level `openapi`, `swagger` or `$schema` key are not checked for origins. A value can hold a JSON array or a comma-separated list, and the rule judges each element. `${VAR:-default}` resolves to its default. A value that is only `${VAR}` or `${VAR:?message}` is skipped, and inside a longer value such a reference resolves to nothing. An origin must not be `null` anywhere. It must start with `https://` unless the file path contains `local`. `http://` on `localhost`, `127.0.0.1` or `[::1]`, with or without a port, also passes in `compose*` and `docker-compose*` YAML files, under `.github/workflows/` and under an `e2e` directory. |
 
 `target/`, `node_modules/`, `vendor/`, `.generated-fixture/` and `.git/` are never scanned.
 

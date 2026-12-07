@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
   listItems: vi.fn(() => Promise.resolve([])),
+  apiFetch: vi.fn(() => Promise.reject(new Error('offline'))),
   identify: vi.fn(),
   subscribeSessionExpired: vi.fn(),
   session: vi.fn(),
@@ -16,7 +17,11 @@ const mocks = vi.hoisted(() => ({
   hasSession: vi.fn(() => true),
   signIn: vi.fn(() => Promise.resolve()),
 }));
-vi.mock('./api', () => ({ currentUser: mocks.currentUser, listItems: mocks.listItems }));
+vi.mock('./api', () => ({
+  currentUser: mocks.currentUser,
+  listItems: mocks.listItems,
+  apiFetch: mocks.apiFetch,
+}));
 vi.mock('./auth', () => ({
   authClient: {
     hasSession: mocks.hasSession,
@@ -34,7 +39,13 @@ vi.mock('./delete-profile', () => ({
   deleteProfile: mocks.deleteProfile,
 }));
 vi.mock('./analytics', () => ({
-  analytics: { consent: 'denied', reset: vi.fn(), identify: mocks.identify, capture: vi.fn() },
+  analytics: {
+    consent: 'denied',
+    setConsent: vi.fn(),
+    reset: vi.fn(),
+    identify: mocks.identify,
+    capture: vi.fn(),
+  },
 }));
 vi.mock('./navigation-shell', () => ({ NavigationShell: () => null }));
 vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
@@ -49,18 +60,28 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.session.mockResolvedValue(undefined);
   mocks.hasSession.mockReturnValue(true);
-  mocks.subscribeSessionExpired.mockImplementation((listener: (event: SessionExpiredEvent) => void) => {
-    expired = listener;
-    return () => { expired = undefined; };
-  });
+  mocks.subscribeSessionExpired.mockImplementation(
+    (listener: (event: SessionExpiredEvent) => void) => {
+      expired = listener;
+      return () => {
+        expired = undefined;
+      };
+    },
+  );
 });
 afterEach(cleanup);
 
 async function renderProfile(id: string) {
   mocks.currentUser.mockResolvedValue({ id, subject: 'same-oidc-subject' });
   const queryClient = new QueryClient();
-  const rendered = render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>);
-  await waitFor(() => { expect(mocks.identify).toHaveBeenCalledWith(id); });
+  const rendered = render(
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => {
+    expect(mocks.identify).toHaveBeenCalledWith(id);
+  });
   return { ...rendered, queryClient };
 }
 
@@ -81,10 +102,14 @@ it('passes the expiry reason through and erases the active profile', async () =>
   const { queryClient } = await renderProfile('erased-profile');
   queryClient.setQueryData(['private'], 'erased content');
 
-  act(() => { expired?.({ type: 'session-expired', reason: 'profile_erased' }); });
+  act(() => {
+    expired?.({ type: 'session-expired', reason: 'profile_erased' });
+  });
 
   await waitFor(() => {
-    const registry = Object.keys(localStorage).find((key) => key.endsWith(':local-data-registry:v1'));
+    const registry = Object.keys(localStorage).find((key) =>
+      key.endsWith(':local-data-registry:v1'),
+    );
     expect(localStorage.getItem(registry ?? '')).not.toContain('erased-profile');
   });
   expect(queryClient.getQueryData(['private'])).toBeUndefined();
@@ -120,7 +145,11 @@ it('reports a session failure that retrying cannot fix', async () => {
 it('offers sign-in on the public deletion link and returns there after sign-in', async () => {
   mocks.hasSession.mockReturnValue(false);
   window.history.replaceState(null, '', '/?page=delete-profile');
-  const signedOut = render(<QueryClientProvider client={new QueryClient()}><App /></QueryClientProvider>);
+  const signedOut = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Sign in to delete your account' }));
   expect(mocks.signIn).toHaveBeenCalledTimes(1);
   signedOut.unmount();
@@ -129,7 +158,9 @@ it('offers sign-in on the public deletion link and returns there after sign-in',
   mocks.hasSession.mockReturnValue(true);
   await renderProfile('returning-profile');
 
-  await waitFor(() => { expect(window.location.search).toBe('?page=delete-profile'); });
+  await waitFor(() => {
+    expect(window.location.search).toBe('?page=delete-profile');
+  });
   expect(await screen.findByRole('button', { name: 'Continue to confirmation' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Sign in to delete your account' })).toBeNull();
 });
@@ -151,12 +182,22 @@ it('keeps the deletion result on screen after erasure signs the user out', async
   });
   window.history.replaceState(null, '', '/?page=delete-profile');
   await renderProfile('deleted-profile');
-  const start = await screen.findByRole<HTMLButtonElement>('button', { name: 'Continue to confirmation' });
-  await waitFor(() => { expect(start.disabled).toBe(false); });
+  const start = await screen.findByRole<HTMLButtonElement>('button', {
+    name: 'Continue to confirmation',
+  });
+  await waitFor(() => {
+    expect(start.disabled).toBe(false);
+  });
   fireEvent.click(start);
   fireEvent.click(screen.getByRole('button', { name: 'Delete profile and sign-in account' }));
 
   await screen.findByText(/have been deleted. You are signed out/u);
   expect(screen.getByRole('button', { name: 'Sign in with local Keycloak' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Sign in to delete your account' })).toBeNull();
+});
+
+it('tells the user when the server has not confirmed the analytics choice', async () => {
+  await renderProfile('profile-consent');
+  fireEvent.click(screen.getByRole('button', { name: 'Allow analytics' }));
+  expect(await screen.findByText('We could not confirm your choice with the server.')).toBeTruthy();
 });

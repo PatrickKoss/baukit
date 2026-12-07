@@ -47,6 +47,8 @@ cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
+ts-unused ts ts-install selected -
+ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
@@ -367,6 +369,15 @@ step_ts_install() { corepack pnpm --dir typescript install --frozen-lockfile; }
 step_ts_check() {
   corepack pnpm --dir typescript run test:source-maps
   corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers"
+  corepack pnpm --dir typescript run lint:root
+  scripts/check-expo-examples.sh
+  node typescript/packages/eslint-config/baukit-format.js typescript deploy examples
+  node typescript/packages/eslint-config/lint-audit.js typescript deploy examples
+}
+step_ts_unused() { corepack pnpm --dir typescript exec knip --production --no-progress; }
+step_ts_duplicates() {
+  merge_base=$(git merge-base "${BAUKIT_GATE_BASE:-origin/main}" HEAD)
+  (cd typescript && PYTHONPATH=../scripts python3 ../templates/common/__strict__/scripts/new-clones.py "$merge_base" node_modules/.bin/jscpd)
 }
 step_package_dependencies() { python3 scripts/check-package-dependencies.py; }
 step_ts_browser() {

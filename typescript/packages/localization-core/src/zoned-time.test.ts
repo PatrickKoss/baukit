@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 
+import { isRecord, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -13,8 +14,13 @@ import {
 import { zonedTimeVectorChecks, type ZonedTimeVectorFixture } from './zoned-time-vectors.js';
 
 const fixtureUrl = new URL('../../../../fixtures/zoned-time/vectors-v1.json', import.meta.url);
-const readUtf8File = readFileSync as unknown as (path: URL, encoding: 'utf8') => string;
-const fixture = JSON.parse(readUtf8File(fixtureUrl, 'utf8')) as ZonedTimeVectorFixture;
+const isZonedTimeVectorFixture = (value: unknown): value is ZonedTimeVectorFixture =>
+  isRecord(value) &&
+  Array.isArray(value['cases']) &&
+  Array.isArray(value['gapPolicies']) &&
+  Array.isArray(value['foldPolicies']);
+const fixture = parseJson(readFileSync(fixtureUrl, 'utf8'), isZonedTimeVectorFixture);
+if (fixture === undefined) throw new Error('fixture has an unexpected shape');
 
 const berlinGap: ZonedLocalTime = {
   civilDate: '2026-03-29',

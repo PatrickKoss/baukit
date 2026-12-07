@@ -703,10 +703,10 @@ Replaces every `Ingress`, `IngressRoute` and `TraefikService` with Gateway API r
 on the branch `task/gateway` and ships after it. The tasks and their acceptance checks are in `gateway-api-plan.md`, a local file next to this one. It is not committed, because it
 describes private repositories.
 
-- [ ] Phase 1 CRDs and Gateway: GW-1 to GW-6
-- [ ] Phase 2 policies and permissions: POL-1 to POL-4
-- [ ] Phase 3 chart, CLI and templates: CH-1 to CH-4, GW-7, DOC-1
-- [ ] release 0.40.0
+- [x] Phase 1 CRDs and Gateway: GW-1 to GW-6
+- [x] Phase 2 policies and permissions: POL-1 to POL-4
+- [x] Phase 3 chart, CLI and templates: CH-1 to CH-4, GW-7, DOC-1
+- [x] release 0.40.0
 - [ ] Phase 4 the repositories that consume baukit: INF-1 to INF-4, PRD-1 to PRD-3
 - [ ] Phase 5 remove Ingress: RM-1 to RM-4, and its release
 
@@ -719,11 +719,11 @@ Everything ships in one release, so each product bumps once. `@baukit/async` is 
 once by hand.
 
 - [ ] one config for every file, formatting: CF-1 to CF-6, FM-1 to FM-4
-- [ ] helpers: HP-1 to HP-3
-- [ ] existing rules: EX-1, EX-2
-- [ ] own rules: BK-1 to BK-3
-- [ ] test rules, dead and copied code: TS-1, DC-1 to DC-4
-- [ ] React and React Native rules, typed routes: RN-1 to RN-3
+- [x] helpers: HP-1 to HP-3
+- [x] existing rules: EX-1, EX-2
+- [x] own rules: BK-1 to BK-3
+- [x] test rules, dead and copied code: TS-1, DC-1 to DC-4
+- [x] React and React Native rules, typed routes: RN-1 to RN-3
 - [ ] checks for the running apps and the Maestro flows: UI-1 to UI-6
 - [ ] Kotlin linter: NA-1
 - [ ] trial: the packed lint config over every product, then two full product bumps on branches

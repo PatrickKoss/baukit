@@ -10,16 +10,16 @@ import {
   type NavigationLinkRenderer,
 } from './web-link.js';
 
-export interface MenuProps {
+export interface MenuProps<Route extends string> {
   readonly replace?: boolean;
-  readonly entries: readonly NavigationProfileMenuEntry[];
+  readonly entries: readonly NavigationProfileMenuEntry<Route>[];
   readonly id: string;
   readonly label: string;
   readonly closeLabel: string;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly onClose: () => void;
-  readonly onNavigate: Navigate | undefined;
-  readonly renderLink: NavigationLinkRenderer | undefined;
+  readonly onNavigate: Navigate<Route> | undefined;
+  readonly renderLink: NavigationLinkRenderer<Route> | undefined;
   readonly pathname: string;
   readonly maxHeight?: number | undefined;
   readonly subtitle?: string | undefined;
@@ -55,17 +55,17 @@ function useCloseOnOutsidePress(
 
 type ItemProps = ReturnType<ReturnType<typeof useRovingMenu>['itemProps']>;
 
-interface MenuEntryProps {
-  readonly entry: NavigationProfileMenuEntry;
+interface MenuEntryProps<Route extends string> {
+  readonly entry: NavigationProfileMenuEntry<Route>;
   readonly active: boolean;
   readonly itemProps: ItemProps;
   readonly replace: boolean | undefined;
-  readonly renderLink: NavigationLinkRenderer | undefined;
-  readonly onNavigate: Navigate | undefined;
+  readonly renderLink: NavigationLinkRenderer<Route> | undefined;
+  readonly onNavigate: Navigate<Route> | undefined;
   readonly onCloseAndRestore: () => void;
 }
 
-function MenuEntry({
+function MenuEntry<Route extends string>({
   entry,
   active,
   itemProps,
@@ -73,7 +73,7 @@ function MenuEntry({
   renderLink,
   onNavigate,
   onCloseAndRestore,
-}: MenuEntryProps): ReactNode {
+}: MenuEntryProps<Route>): ReactNode {
   const props = {
     ...itemProps,
     className: 'bk-navigation-item',
@@ -82,8 +82,7 @@ function MenuEntry({
     'data-active': active ? 'page' : undefined,
     'data-tone': entry.tone,
   } as const;
-  const href = entry.href;
-  if (href === undefined) {
+  if (entry.onSelect !== undefined) {
     return (
       <button
         {...props}
@@ -98,6 +97,7 @@ function MenuEntry({
       </button>
     );
   }
+  const { href } = entry;
   return (
     <Link
       {...props}
@@ -146,7 +146,7 @@ function useMenuKeyHandler(
   };
 }
 
-export function Menu({
+export function Menu<Route extends string>({
   replace,
   entries,
   id,
@@ -159,7 +159,7 @@ export function Menu({
   pathname,
   maxHeight,
   subtitle,
-}: MenuProps): ReactNode {
+}: MenuProps<Route>): ReactNode {
   const activeEntry = resolveActiveMenuEntry(entries, pathname);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
