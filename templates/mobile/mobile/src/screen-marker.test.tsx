@@ -40,12 +40,19 @@ const routes = {
 
 it('names the open route', async () => {
   await renderRouter(routes, { initialUrl: '/workspace/items' });
-  expect(screen.getByTestId('screen:/workspace/items')).toBeTruthy();
+  expect(screen.getByTestId('screen</workspace/items>')).toBeTruthy();
+});
+
+it('cannot be selected by an id equal to the last route segment', async () => {
+  await renderRouter(routes, { initialUrl: '/workspace/items' });
+  expect(screen.getByTestId(/^screen/)).toBeTruthy();
+  // Maestro's id filter: regex.matches(id) || regex.matches(id.substringAfterLast('/'))
+  expect(screen.queryByTestId(/(^|\/)items$/)).toBeNull();
 });
 
 it('covers the screen, where Maestro on Android finds it', async () => {
   await renderRouter(routes, { initialUrl: '/' });
-  expect(screen.getByTestId('screen:/')).toHaveStyle({
+  expect(screen.getByTestId('screen</>')).toHaveStyle({
     position: 'absolute',
     top: 0,
     right: 0,
@@ -57,8 +64,8 @@ it('covers the screen, where Maestro on Android finds it', async () => {
 
 it('names the target of a redirect', async () => {
   await renderRouter(routes, { initialUrl: '/moved' });
-  expect(await screen.findByTestId('screen:/')).toBeTruthy();
-  expect(screen.queryByTestId('screen:/moved')).toBeNull();
+  expect(await screen.findByTestId('screen</>')).toBeTruthy();
+  expect(screen.queryByTestId('screen</moved>')).toBeNull();
 });
 
 it('is gone when the screen throws', async () => {
@@ -66,5 +73,5 @@ it('is gone when the screen throws', async () => {
   await renderRouter(routes, { initialUrl: '/broken' });
   consoleError.mockRestore();
   expect(await screen.findByText('Something went wrong')).toBeTruthy();
-  expect(screen.queryByTestId('screen:/broken')).toBeNull();
+  expect(screen.queryByTestId('screen</broken>')).toBeNull();
 });
