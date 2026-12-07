@@ -117,7 +117,7 @@ function shared(options) {
 function noRawColor(allowedFiles) {
   return {
     files: sourceFiles,
-    ignores: e2eFiles,
+    ignores: [...testFiles, ...specFiles, ...e2eFiles],
     plugins: { '@baukit/ui-tokens': uiTokens },
     rules: { '@baukit/ui-tokens/no-raw-color': ['error', { allowedFiles }] },
   };

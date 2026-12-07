@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `@baukit/ui-tokens/no-raw-color` in `webApp` and `mobileApp` skips tests, so a test may hold color values as data.
 - Breaking only for apps with domain code: `webApp` and `mobileApp` reject imports of React, React Native, Expo, Dexie, `@baukit/api-runtime` and HTTP clients such as `axios`, `ky` and `openapi-fetch` in `**/src/domain/**` and `**/packages/*domain*/**`, type-only imports and subpaths included. The same files may not use the globals `fetch`, `window`, `document`, `localStorage` and `sessionStorage`. An app without such a directory changes nothing. `baukit-lint-audit` reports an app that turns these rules off or weakens them for some of its domain files.
 - Breaking: `baukit-lint-audit` fails when the root of an app does not render `AppErrorBoundary` from `@baukit/telemetry-web` or `@baukit/telemetry-native`.
 - New `baukit` plugin with rules about lost errors, stuck loads, React state, types and dates. The factories turn them on. The README lists them.
