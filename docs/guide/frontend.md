@@ -35,11 +35,9 @@ The [accessibility contract](../platform/accessibility-contract.md) states what 
 
 ## Navigation
 
-`@baukit/navigation` draws a collapsible navigation shell for React DOM, from `@baukit/navigation/web`, and for React Native. Products pass routes, copy, icon renderers and tokens. The package imports no router, icon library or Tailwind.
+`@baukit/navigation` draws a collapsible navigation shell for React DOM, from `@baukit/navigation/web`, and for React Native. Products pass routes, copy, icon renderers and tokens. The package imports no router, icon library or Tailwind. Both templates wrap it in `src/navigation-shell.tsx`. ADR [0005](../adr/0005-shared-application-navigation.md) records why the shell is shared and the routing is not.
 
-Both templates wrap it in `src/navigation-shell.tsx`. `backOrReplace(navigation, fallback)` goes back when `canGoBack()` is true and otherwise replaces the route with the fallback, so a page opened from a deep link still has a working back button. `deriveDetailRouteState` turns a detail query into exactly one of loading, invalid, not found, error or ready. ADR [0005](../adr/0005-shared-application-navigation.md) records why the shell is shared and the routing is not.
-
-`src/routes.ts` holds the app's route type and `parseAppRoute`. Sign-in return paths go through that guard, and a notification's route must too. In the mobile app `pnpm run typecheck` first generates the route types from `app/`, so a link to a missing screen fails without a build.
+[Build navigation](navigation.md) has the rules: hit areas, routes and `parseAppRoute`, `backOrReplace`, the profile menu, route focus, reduced motion and the browser checks.
 
 ## Localization
 

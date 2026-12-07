@@ -1264,7 +1264,6 @@ fn combined_generation_applies_port_offset_to_host_ports() -> anyhow::Result<()>
         ("README.md", "app:app@localhost:5532/offset_app"),
         ("README.md", "http://localhost:8181/realms/offset-app"),
         ("README.md", "Redis on `127.0.0.1:6479`"),
-        ("docs/fake-providers.md", "FAKE_PROVIDER_PORT:-18181"),
         ("scripts/pkce-login.py", "http://localhost:8180/me"),
     ];
     for (relative, snippet) in expected {
@@ -2582,7 +2581,6 @@ fn doctor_accepts_custom_literal_ports_without_an_offset() -> anyhow::Result<()>
     let root = generate_new(&local)?;
     for relative in [
         "README.md",
-        "docs/fake-providers.md",
         "Makefile",
         "deploy/values.yaml",
         "mobile/.env.example",
@@ -2817,12 +2815,8 @@ fn doctor_accepts_product_guidance_names_and_keeps_machine_read_docs() -> anyhow
     local.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&local)?;
     for relative in [
-        "docs/fake-providers.md",
         "docs/openapi-drift.md",
-        "docs/syncable-tables.md",
-        "docs/navigation-recipe.md",
         "docs/observability-lint.md",
-        "docs/resource-budgets.md",
         "mobile/docs/local-data-retention.md",
         "web/docs/local-data-retention.md",
     ] {

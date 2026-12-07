@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `baukit check docs` runs in every product. Copy `docs/README.md` and `docs/adr/README.md` from a fresh render, link every doc you keep from `docs/README.md`, and bring each ADR to the format in `docs/adr/README.md`.{% if context.backend %} Copy `docs/adr/0001-backend-boundaries.md` too.{% endif %} The `baukit-docs` agent skill walks through the cleanup.
+- Delete `docs/navigation-recipe.md`, `docs/resource-budgets.md`{% if context.backend %}, `docs/fake-providers.md`, `docs/syncable-tables.md` and `docs/outbound-providers.md`{% endif %}. The same content lives in baukit's guide at the pinned tag, and `docs/README.md` links it.
+
 ## [0.41.0] - 2026-12-07
 
 {% if context.web %}- `@baukit/pwa-web/worker` starts with an `@generated` comment, so `baukit-format` and the lint skip `web/public/baukit-pwa-worker.js`. A product with `capabilities.pwa = true` runs `corepack pnpm --dir web run build:sw` after the bump and commits the worker; `build-sw --check` still compares it byte for byte.
