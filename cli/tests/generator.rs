@@ -382,6 +382,10 @@ fn generated_native_qa_targets_are_platform_specific_and_shell_valid() -> anyhow
     let sign_in = fs::read_to_string(combined.join("mobile/.maestro/shared/sign-in.yaml"))?;
     assert!(sign_in.contains("Sign in with local Keycloak"));
     assert!(sign_in.contains("development-password"));
+    assert!(!sign_in.contains("visible: qa-native"));
+    assert!(sign_in.ends_with(
+        "- extendedWaitUntil:\n    visible:\n      id: screen</>\n    timeout: 30000\n"
+    ));
     assert!(!smoke.contains("Allow"));
     let consent = fs::read_to_string(combined.join("mobile/.maestro/consent.yaml"))?;
     assert!(consent.contains("- runFlow: shared/sign-in.yaml"));

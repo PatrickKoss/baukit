@@ -4,7 +4,7 @@
 
 - Breaking: `baukit/no-error-message-text` fails `error instanceof Error ? error.message : ...` as a value the app uses, and that includes a property of a message a worker posts. Such a worker sends a code instead, for example `{ type: 'failed', requestId, code: 'analysis_failed' }`, and the page rejects with `new CodedError(code)` from `@baukit/type-guards` and maps the code to a text.
 - `baukit/prefer-async-action` names the form for an action its callers await: `runAsync` of `useAsyncAction`, or `useMutation` with `mutateAsync`.
-- `baukit-format` skips `@baukit/ui-tokens` output by its `@generated` header; a test pins both token headers.
+- `baukit-format` skips `@baukit/ui-tokens` output and the copied `@baukit/pwa-web` worker by their `@generated` headers; tests pin the headers.
 - `baukit-lint-audit` compares a file against the factory called with the `tokenFiles` its config passed, so a token file such as `src/palette.ts` no longer reports `expo/prefer-box-shadow` as missing.
 - `webApp`, `mobileApp` and `extension` take `stableQueryDeps`, the upstream `allowlist` of `@tanstack/query/exhaustive-deps`, for an injected API client. The audit accepts it. The README says how to handle `no-unstable-default-props` on a call that returns a string and a query derived from local data.
 - `jsx-a11y/label-has-associated-control` finds label text 3 elements deep, as in `label > span > strong`.

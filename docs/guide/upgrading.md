@@ -107,9 +107,12 @@ same change:
 When the target adds `baukit-format`, run it in its own commit and land that commit together with
 the template-owned files of the upgrade. The formatter rewrites template-owned scripts, so the
 formatting commit alone fails `baukit check template-files`. It also turns double quotes into
-single quotes, so write gitleaks allowlist regexes that match either quote (`['"]leit_...`), and
-regenerate `@baukit/ui-tokens` output after formatting if your generator predates the
-`@generated` marker.
+single quotes, so write gitleaks allowlist regexes that match either quote (`['"]leit_...`).
+
+After every bump, regenerate the `@baukit/ui-tokens` output with `corepack pnpm --dir web run tokens`
+and `corepack pnpm --dir mobile run tokens`, and commit the result. A new `@baukit/ui-tokens` can
+change the generated files, as the `@generated` header did, and the gate regenerates them, so a
+skipped step shows up as a dirty `tokens.ts` or `tokens.css` after the first gate run.
 
 When the target adds the `maestro-lint` step, existing flows fail it, for example a `tapOn` by
 index. Give those elements a `testID` and tap by id. Run the linter with
