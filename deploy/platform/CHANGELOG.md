@@ -3,7 +3,6 @@
 ## [Unreleased]
 
 - The Kyverno reports controller gets 192Mi instead of 144Mi. Its background scan recompiles each `ValidatingPolicy` per scanned resource, and at 144Mi it was OOMKilled during the e2e smoke suite. The suites now peak at 134 MiB.
-- The Kyverno admission controller keeps 448Mi. Its 400 MiB e2e peak is the GOMEMLIMIT soft limit; a heap profile under eight parallel suites showed a live heap of at most 175 MiB, mostly compiled policies, with no cache to trim. The README says how to read its memory.
 
 ## [0.40.0] - 2026-12-06
 
