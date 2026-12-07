@@ -421,6 +421,16 @@ fn validate_baukit_dependency(
     successes: &mut Vec<String>,
     failures: &mut Vec<String>,
 ) -> Result<Option<bool>> {
+    if !matches!(
+        manifest.dependencies.baukit,
+        BaukitDependency::Registry { .. }
+    ) {
+        doctor_dependencies::validate_local_package_pins(
+            root,
+            &manifest.template_version,
+            failures,
+        )?;
+    }
     match &manifest.dependencies.baukit {
         BaukitDependency::Path { path } => {
             if Path::new(path)

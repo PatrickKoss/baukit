@@ -32,6 +32,28 @@ All components move together. Mixed versions fail doctor.
    A product still on `source = "git"` moves to `source = "registry"`.
 4. Keep your `[quality]` thresholds, critical paths and `openapi.consumers`.
 
+To build against a baukit checkout instead of the registry, for example to try a release before
+its tag, switch to a path source. The path names the checkout's `rust` directory:
+
+```toml
+[dependencies.baukit]
+source = "path"
+path = "/abs/path/to/baukit/rust"
+```
+
+The crates in `backend/Cargo.toml` then take `path = "<that directory>/crates/<crate>"` in place
+of a version. A render with `--baukit-path` writes both, and a render with `--into-existing` and
+`--baukit-path` rewrites the `[dependencies.baukit]` table of the copied `baukit.toml` to the path
+source. The `@baukit/*` packages keep exact registry versions, or `file:` paths into the
+checkout's `typescript/packages` that the render writes; `baukit doctor` rejects a `file:` or
+`link:` pin to a packed tarball. Switch back to `source = "registry"` and versions before you
+merge.
+
+A product that overrides the gate's `step_images` and copies extra inputs from `BAUKIT_CONTEXT`
+breaks under a path source, because that context then holds the checkout and not the product.
+List those inputs as `[backend.image] build_inputs` in `baukit.toml`, regenerate the Dockerfile,
+and drop the override. The template's `images` step copies each build input into the context.
+
 ## Apply template changes
 
 Apply each changelog migration to the files it names. Do not re-render into the product itself.
@@ -65,6 +87,10 @@ new files the product should own. Delete `.upgrade-render` when you are done.
 Do not render without the copied manifest. That render picks its own port offset and the default
 gitops settings, and a product with `[gitops] released_by = "external"` gets release workflows and
 deploy files it must not have.
+
+The render of a product with `released_by = "external"` has no `deploy/gitops`. When a changelog
+entry or a chart migration names files there, render a second time into another scratch directory,
+from a copy of `baukit.toml` without the `released_by` key, and compare only `deploy/gitops`.
 
 Besides the files the changelog names, a release that moves the Helm chart needs these in the
 same change:
@@ -139,10 +165,11 @@ until it makes these changes in one commit, together with the crate bump and the
    ```
 
    Delete `ingress:` and its keys from the `values` of `deploy/gitops/base/helmrelease.yaml` too.
-2. In `deploy/gitops/base/edge.yaml`, delete every Traefik `Middleware` (headers, retry, web
-   headers) and every `IngressRoute`. Traefik's entrypoint now sets the security headers and the
-   retry, and the Gateway holds the certificate, so the `tls` block goes as well. Add one
-   `HTTPRoute` per Service:
+2. In `deploy/gitops/base/edge.yaml`, delete every Traefik `Middleware` and every
+   `IngressRoute`. That includes Middlewares the product added itself, such as a rate limit:
+   Traefik's entrypoint now sets the security headers, the limits and the retry, and the Gateway
+   holds the certificate, so the `tls` block goes as well. Delete a bootstrap `TraefikService` too.
+   Add one `HTTPRoute` per Service that no Flagger Canary routes (step 3 covers those):
 
    ```yaml
    apiVersion: gateway.networking.k8s.io/v1
@@ -164,7 +191,25 @@ until it makes these changes in one commit, together with the crate bump and the
 
    A web client gets a second route named `<app>-web` with `sectionName: web` and backend
    `<app>-web`. Keep the labels your other resources carry.
-3. In `deploy/gitops/testing/kustomization.yaml` and `deploy/gitops/production/kustomization.yaml`,
+3. A Flagger `Canary` on `provider: traefik` is denied by the platform policy
+   `restrict-tenant-canaries`. Move it to `provider: gatewayapi:v1` and name the environment's
+   product Gateway and host under `spec.service`:
+
+   ```yaml
+   spec:
+     provider: gatewayapi:v1
+     service:
+       gatewayRefs:
+         - {name: <app>-production, namespace: traefik, sectionName: api}
+       hosts:
+         - <app>.<domain>
+   ```
+
+   Flagger writes the HTTPRoute for the canaried Service, named after it, from `gatewayRefs` and
+   `hosts`. Delete the product's own HTTPRoute for that Service, or the two routes fight over the
+   host. Each environment's Canary names its own Gateway and host, so the overlay patches in the
+   next step skip that route.
+4. In `deploy/gitops/testing/kustomization.yaml` and `deploy/gitops/production/kustomization.yaml`,
    replace the patches that target `traefik.io/v1alpha1` `IngressRoute` and rewrite
    `/spec/routes/0/match`. One patch points every `HTTPRoute` at the environment's Gateway, and one
    per route sets its host:
@@ -189,9 +234,16 @@ until it makes these changes in one commit, together with the crate bump and the
          value: <app>-testing.<domain>
    ```
 
-4. Drop mentions of the `IngressRoute` from `deploy/gitops/README.md`.
+5. Drop mentions of the `IngressRoute` from `deploy/gitops/README.md`.
+6. Search the product's own scripts and tests for `IngressRoute`, `Middleware`, `TraefikService`
+   and a hardcoded chart version. A script that renders the gitops tree and asserts on the edge
+   now asserts on the HTTPRoutes and reads the chart version from `ref.tag` in
+   `deploy/gitops/base/chart-source.yaml`.
 
 A fresh render with the product's `baukit.toml`, as above, has these files to compare against.
+Its `deploy/gitops` has no Canary; keep the product's. A product with `released_by = "external"`
+renders them only from a copy of `baukit.toml` without that key, as
+[Apply template changes](#apply-template-changes) describes.
 
 ## Inside the first day
 

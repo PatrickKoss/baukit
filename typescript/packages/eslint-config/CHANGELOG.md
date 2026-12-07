@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Breaking: `baukit/no-error-message-text` fails `error instanceof Error ? error.message : ...` as a value the app uses, and that includes a property of a message a worker posts. Such a worker sends a code instead, for example `{ type: 'failed', requestId, code: 'analysis_failed' }`, and the page rejects with `new CodedError(code)` from `@baukit/type-guards` and maps the code to a text.
 - `baukit/prefer-async-action` names the form for an action its callers await: `runAsync` of `useAsyncAction`, or `useMutation` with `mutateAsync`.
 - `baukit-format` skips `@baukit/ui-tokens` output by its `@generated` header; a test pins both token headers.
 - `baukit-lint-audit` compares a file against the factory called with the `tokenFiles` its config passed, so a token file such as `src/palette.ts` no longer reports `expo/prefer-box-shadow` as missing.

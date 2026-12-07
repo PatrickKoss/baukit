@@ -221,7 +221,6 @@ fn product_checks_cover_emitted_metrics_naming_and_datasources() -> Result<()> {
     let mut expected = vec![
         "backend/src/metrics.rs:3: gauge `shop_backlog_total` must not end with `_total`",
         "backend/src/metrics.rs:3: no dashboard or alert uses emitted metric `shop_backlog_total`; add a panel or an alert, or delete the metric",
-        "backend/src/metrics.rs:5: no dashboard or alert uses emitted metric `http_requests_total`; add a panel or an alert, or delete the metric",
         "backend/src/metrics.rs:4: product metric `orders_latency` must start with `shop_`",
         "ops/dashboards/shop.json.panels[1].datasource: datasource variable `DS_PROMETHEUS` is not declared in templating or __inputs",
         "ops/dashboards/shop.json.panels[2].datasource: datasource uid `grafanacloud-prom` is neither a datasource variable nor in observability.datasource-uids",
@@ -286,6 +285,16 @@ fn emitting_metrics_needs_the_table_and_a_dashboard_or_alert() -> Result<()> {
     assert_eq!(
         problems_of("[observability]\n", USED, DASHBOARD, "")?,
         vec![unused("shop_orders_total")]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_emitted_catalog_metric_needs_no_product_dashboard() -> Result<()> {
+    let catalog = "counter!(\"db_pool_acquire_timeouts_total\")";
+    assert_eq!(
+        problems_of(CONFIG, catalog, "{}", "")?,
+        Vec::<String>::new()
     );
     Ok(())
 }

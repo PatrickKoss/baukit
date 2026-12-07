@@ -61,3 +61,30 @@ fn dry_run_of_an_unchanged_product_is_empty() -> Result<()> {
     assert!(plan_new(&options(&root, true))?.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_path_render_into_an_existing_manifest_records_the_path_source() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let mut registry = options(parent.path(), false);
+    registry.baukit_path = None;
+    let root = generate_new(&registry)?;
+    let manifest = fs::read_to_string(root.join("baukit.toml"))?;
+    assert!(manifest.contains("[dependencies.baukit]\nsource = \"registry\"\n"));
+    let render = parent.path().join("upgrade-render");
+    fs::create_dir(&render)?;
+    fs::write(render.join("baukit.toml"), &manifest)?;
+
+    generate_new(&options(&render, true))?;
+
+    let manifest = fs::read_to_string(render.join("baukit.toml"))?;
+    let rust = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rust")
+        .canonicalize()?;
+    let dependency = format!(
+        "[dependencies.baukit]\nsource = \"path\"\npath = \"{}\"\n\n[",
+        rust.display()
+    );
+    assert!(manifest.contains(&dependency), "{manifest}");
+    assert!(!manifest.contains("source = \"registry\""));
+    Ok(())
+}

@@ -1,0 +1,2 @@
+# Paths `pnpm run screens` leaves out of screens.yaml, one per line. List routes that only
+# redirect or finish a callback, such as an OAuth redirect, so no screen ever shows their marker.
