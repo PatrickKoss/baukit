@@ -103,6 +103,8 @@ const EXPECTED_COMMON_FILES: &[&str] = &[
     "scripts/repo-lint.test.py",
     "scripts/rust-toolchain-pin.test.py",
     "docs/threat-model.md",
+    "docs/README.md",
+    "docs/adr/README.md",
 ];
 
 const EXPECTED_STRICT_FILES: &[&str] = &[

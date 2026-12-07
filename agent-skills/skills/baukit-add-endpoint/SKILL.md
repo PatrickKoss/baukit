@@ -19,7 +19,7 @@ Use the product name from `baukit.toml` in these paths:
 - `backend/crates/<product>-bin/src/`: adapter composition and process binaries.
 
 Keep dependency direction domain → ports → services → adapters/API → bin. Add focused tests at the layer where behavior belongs.
-For a table pulled by offline clients, follow the generated product's `docs/syncable-tables.md` before writing its migration or repository methods.
+For a table pulled by offline clients, follow "Shape each syncable table" in baukit's `docs/guide/data-and-sync.md` before writing its migration or repository methods.
 
 ## Keep the HTTP contract
 

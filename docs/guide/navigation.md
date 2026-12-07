@@ -1,6 +1,6 @@
-# Navigation recipe
+# Build navigation with `@baukit/navigation`
 
-Use `@baukit/navigation` for primary navigation and section pickers. Products supply routes, icons, copy and tokens. The shared package keeps the rules below.
+This page is the navigation recipe for generated web and mobile apps. Use `@baukit/navigation` for primary navigation and section pickers. Products supply routes, icons, copy and tokens. The shared package keeps the rules below.
 
 ## Measurable rules
 
@@ -20,7 +20,7 @@ Render destinations as anchors with real `href` values. Router code may intercep
 
 Pass each route that comes from outside the app through `parseAppRoute`. That covers notification taps, `returnTo` after sign-in and stored return paths. It returns a listed route or `null`, and `null` opens nothing.
 
-{% if context.auth_enabled %}`src/routes.ts` has `parseAppRoute`, because sign-in uses it.{% else %}This product has no sign-in, so `src/routes.ts` does not have `parseAppRoute` yet. Add it with the first notification or stored path:
+A product with sign-in has `parseAppRoute` in `src/routes.ts`, because sign-in uses it. Without sign-in, add it with the first notification or stored path:
 
 ```ts
 import { createRouteGuard } from '@baukit/navigation';
@@ -28,7 +28,7 @@ import { createRouteGuard } from '@baukit/navigation';
 const LINKABLE_ROUTES = ['/'] as const satisfies readonly AppRoute[];
 
 export const parseAppRoute: (value: unknown) => AppRoute | null = createRouteGuard(LINKABLE_ROUTES);
-```{% endif %}
+```
 
 If the mobile app uses `expo-notifications`, hand `parseAppRoute` to `openNotificationTaps` from `@baukit/notifications-expo`.
 
@@ -48,6 +48,8 @@ A screen reached by a deep link has no history behind it. If its back control on
 
 1. If the router reports history, go back.
 2. Otherwise, replace the current entry with the fallback. Replace instead of push, so the next back press does not return to the screen the user left.
+
+`deriveDetailRouteState` turns a detail query into exactly one of loading, invalid, not found, error or ready, so a cold deep link to a missing record shows a state instead of a blank screen.
 
 The fallback is the screen's semantic parent. A detail screen falls back to its list, a nested form to the flow that owns it. Give each call site its own fallback.
 
@@ -111,3 +113,9 @@ scroll containers, console messages and screen-reader behavior.
 On native, the compact bar reserves `64 * max(1, fontScale) + bottomInset`.
 Use `useNavigationBarHeight(bottomInset)` from `@baukit/navigation/native` for
 content padding outside a navigator that measures its tab bar.
+
+## Reference
+
+- [Frontend](frontend.md)
+- [ADR 0005: shared application navigation](../adr/0005-shared-application-navigation.md)
+- [Accessibility contract](../platform/accessibility-contract.md)
