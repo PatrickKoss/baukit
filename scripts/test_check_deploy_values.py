@@ -126,7 +126,9 @@ def shared_redis_product(root: Path, environment: str) -> Path:
     product(root, environment)
     gitops = root / "deploy/gitops"
     base = gitops / "base/helmrelease.yaml"
-    base.write_text(base.read_text() + "    config:\n      existingSecretRefs:\n        - name: demo-app\n")
+    base.write_text(
+        base.read_text() + "    config:\n      existingSecretRefs:\n        - name: demo-app\n"
+    )
     write(gitops / "backing/redis-shared/kustomization.yaml", REDIS_SHARED_COMPONENT)
     write(gitops / "backing/redis-shared/redis-secret.yaml", REDIS_SECRET)
     kustomization = gitops / "testing/kustomization.yaml"
@@ -182,7 +184,9 @@ class DeployValuesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             status, stderr = run_main(shared_redis_product(Path(directory), environment))
         self.assertEqual(status, 1)
-        self.assertIn("deploy/gitops/testing: HelmRelease demo: backing.redis.mode is shared", stderr)
+        self.assertIn(
+            "deploy/gitops/testing: HelmRelease demo: backing.redis.mode is shared", stderr
+        )
         self.assertIn("['demo-app', 'demo-testing-extra']", stderr)
 
     def test_values_the_chart_schema_rejects_fail(self) -> None:
