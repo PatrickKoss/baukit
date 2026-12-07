@@ -83,7 +83,7 @@ redis = { version = "1.7.1", default-features = false, features = ["connection-m
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_html_form = "0.4.1"
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 sha2 = "0.11.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "json", "uuid"] }
 subtle = "2.6.1"

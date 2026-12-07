@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.web or context.mobile %}- Breaking: {{ "the strict gate has a `ts-unused` step, which" if context.quality_strict else "CI" }} runs `knip --production` and fails on import cycles and on files, exports and types that only tests use. Copy `knip.json` and the `knip` dev dependency into each app, then delete what it reports.
+{% if context.backend %}- `backend/Cargo.toml` and `backend/fuzz/Cargo.toml` require serde_json 1.0.157. Older versions are open to RUSTSEC-2026-0649 (a `RawValue` read from a `Map` skips JSON validation) and RUSTSEC-2026-0650 (stack overflow on deeply nested input), so cargo deny and osv-scanner fail. Raise the requirement in both files and run `cargo update -p serde_json` in `backend/` and `backend/fuzz/`.
+{% endif %}{% if context.web or context.mobile %}- Breaking: {{ "the strict gate has a `ts-unused` step, which" if context.quality_strict else "CI" }} runs `knip --production` and fails on import cycles and on files, exports and types that only tests use. Copy `knip.json` and the `knip` dev dependency into each app, then delete what it reports.
 - The template no longer ships limit checks that no page calls. In `src/limits.ts`, delete only the functions your app does not call. `docs/resource-budgets.md` shows how to add a check.
 {% endif %}{% if context.quality_strict and (context.web or context.mobile) %}- Breaking: the strict gate has a `ts-duplicates` step, which fails when a branch adds a code clone. Copy `.jscpd.json`, `scripts/new-clones.py`, `scripts/quality-gate.sh` and the `jscpd` dev dependency, and add `ts-duplicates` to `[quality.cache] never`.
 {% endif %}{% if context.mobile and not context.auth_enabled %}- `mobile/src/record-store.ts` no longer exports `createItemRecordStore`, which nothing used.
