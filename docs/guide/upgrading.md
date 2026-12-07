@@ -126,7 +126,9 @@ composed API router lists `POST /telemetry/v1/logs` with its other undocumented 
 it to `without_forced_failure`: the relay has no port to fail, so it answers the forced-failure
 probe with 400. A fresh render probes only the API crate's router, which does not mount the relay. A web product whose e2e
 helpers predate `collectPageErrors` copies `web/e2e/tests/console-warnings.ts` before the smoke
-spec. Under `"type": "module"` an e2e helper uses `import.meta.dirname`, because `__dirname` does
+spec. A product whose web e2e stubs predate server-side consent also stubs `GET /me/consents` and
+`PUT /me/consents/{purpose}`: every signed-in page reads them, and an unanswered call fails the smoke with
+a network error. Under `"type": "module"` an e2e helper uses `import.meta.dirname`, because `__dirname` does
 not exist there.
 
 A file the template used to ship and a package now exports is a move, not only an import change,
