@@ -78,5 +78,4 @@ Report the plan path, the base sha, the waves and any decision the user changed.
 
 - Do not edit code in this skill. Research agents are read-only.
 - A plan without an acceptance command per task is not finished.
-- `baukit check` fails on a finished plan left in `docs/plans/` in CLIs that ship the `docs` rule;
-  `baukit-ship` deletes it.
+- `baukit check docs` fails on a finished plan left in `docs/plans/` in a product; `baukit-ship` deletes it.

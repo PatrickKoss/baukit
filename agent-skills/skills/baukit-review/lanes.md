@@ -58,8 +58,9 @@ Hand-rolled code where a baukit crate or package already does the job.
 
 ## docs
 
-- `baukit check` with the `docs` rule in CLIs that ship it. Otherwise check by hand: finished plans left in
-  `docs/plans/`, plan or audit files outside it, a missing `docs/README.md` index, a runbook per alert.
+- `baukit check docs` output in a product: unindexed docs, ADR format, finished plans and plans outside
+  `docs/plans/`, trackers, home directory paths. It skips a repo without `baukit.toml`, such as baukit itself,
+  where `scripts/test_docs_inventory.py` covers the docs. Check by hand that every alert has a runbook.
 - The README and guide pages describe what the scope changed. Commands named in docs exist.
 
 ## qa (optional)
