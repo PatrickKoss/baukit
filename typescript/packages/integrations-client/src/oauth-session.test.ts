@@ -112,6 +112,44 @@ describe('OAuth session coordinator', () => {
     expect(fixture.storage.value).toBeNull();
   });
 
+  it('accepts a clock built from host timers and cancels the timer once settled', async () => {
+    vi.useFakeTimers();
+    try {
+      const clock: OAuthClock = {
+        now: () => Date.now(),
+        schedule: (callback, timeoutMs) => {
+          const handle = setTimeout(callback, timeoutMs);
+          return () => {
+            clearTimeout(handle);
+          };
+        },
+      };
+      const run = vi.fn(() => Promise.resolve<OAuthSessionResult>({ type: 'cancelled' }));
+      const value = new OAuthSessionCoordinator({
+        storage: new MemoryStorage(),
+        clock,
+        timeoutMs: 1_000,
+        createStateNonce: () => 'nonce-1',
+        validateReturnUrl: createReturnUrlValidator({
+          origin: 'https://app.test',
+          paths: ['/oauth/callback'],
+        }),
+        native: { run, cancel: vi.fn() },
+      });
+
+      await expect(
+        value.authorize({
+          platform: 'native',
+          returnUrl: RETURN_URL,
+          createAuthorizationUrl: () => Promise.resolve('https://provider.test/authorize'),
+        }),
+      ).resolves.toEqual({ type: 'cancelled' });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rejects a return from another origin or path', async () => {
     const fixture = coordinator();
     await expect(
@@ -226,14 +264,12 @@ class ControlledClock implements OAuthClock {
     return this.currentTime;
   }
 
-  public setTimeout(callback: () => void, timeoutMs: number): object {
+  public schedule(callback: () => void, timeoutMs: number): () => void {
     const handle = {};
     this.#timers.set(handle, { callback, dueAt: this.currentTime + timeoutMs });
-    return handle;
-  }
-
-  public clearTimeout(handle: unknown): void {
-    if (typeof handle === 'object' && handle !== null) this.#timers.delete(handle);
+    return () => {
+      this.#timers.delete(handle);
+    };
   }
 
   public advance(milliseconds: number): void {

@@ -12,7 +12,19 @@ testRule('prefer-async-action', rule, {
   ],
   invalid: [
     [
+      'async function decide() { setBusy(true); try { return await save(); } finally { setBusy(false); } }',
+      'busyFlag',
+    ],
+    [
+      'async function decide() { if (!ready) return false; setBusy(true); try { await save(); return true; } finally { setBusy(false); } }',
+      'busyFlag',
+    ],
+    [
       'async function run() { setBusy(true); try { await save(); } finally { setBusy(false); } }',
+      'busyFlag',
+    ],
+    [
+      'async function run() { setBusy(true); try { await save(); items.map((item) => { return item; }); } finally { setBusy(false); } }',
       'busyFlag',
     ],
     [
@@ -22,6 +34,6 @@ testRule('prefer-async-action', rule, {
   ],
 });
 
-test('prefer-async-action names the form for awaited actions', () => {
-  assert.match(rule.meta.messages.busyFlag, /`mutateAsync`/);
+test('prefer-async-action names runAsync and mutateAsync', () => {
+  assert.match(rule.meta.messages.busyFlag, /`runAsync`.*`mutateAsync`/);
 });

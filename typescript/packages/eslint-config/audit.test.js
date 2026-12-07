@@ -226,6 +226,42 @@ describe('lint config', () => {
   });
 });
 
+describe('factory options', () => {
+  it('accepts the rules a mobile app drops for the token files it names', async () => {
+    const found = await problemsOf({
+      'package.json': JSON.stringify({
+        type: 'module',
+        scripts: { lint: LINT },
+        dependencies: { expo: '57.0.0' },
+      }),
+      'eslint.config.js': config('mobileApp').replace(
+        'root:',
+        "tokenFiles: ['src/tokens.ts', 'src/palette.ts'], root:",
+      ),
+      'src/palette.ts': 'export const palette = 1;\n',
+    });
+    assert.deepEqual(found, []);
+  });
+
+  it('accepts stable query deps passed to the factory and nothing looser', async () => {
+    const web = {
+      'package.json': JSON.stringify({
+        type: 'module',
+        scripts: { lint: LINT },
+        dependencies: { 'react-dom': '19.0.0', '@tanstack/react-query': '5.0.0' },
+      }),
+    };
+    const withDeps = config('webApp').replace(
+      'root:',
+      "stableQueryDeps: { types: ['ApiClient'] }, root:",
+    );
+    assert.deepEqual(await problemsOf({ ...web, 'eslint.config.js': withDeps }), []);
+    const loose = "{ rules: { '@tanstack/query/exhaustive-deps': 'off' } }";
+    const [problem] = await problemsOf({ ...web, 'eslint.config.js': config('webApp', loose) });
+    assert.match(problem, /exhaustive-deps is off or weaker/);
+  });
+});
+
 describe('rules from ESLint and its plugins', () => {
   it('reports an adopted rule that is off', async () => {
     const weaker = "{ files: ['src/**'], rules: { 'no-nested-ternary': 'off', eqeqeq: 'off' } }";

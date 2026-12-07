@@ -113,6 +113,22 @@ to production TypeScript.
 | `dom-no-missing-button-type`, `jsx-no-key-after-spread`, `no-forward-ref` of `@eslint-react`, `react-hooks/no-deriving-state-in-effects`                                                 | `webApp` and `mobileApp`                                    |
 | `no-deep-imports`, `platform-colors` of `@react-native`, `expo/prefer-box-shadow` outside `tokenFiles`                                                                                   | `mobileApp`                                                 |
 
+`no-unstable-default-props` cannot see that a call returns a string, so `today = localDate()` in a
+props pattern is reported. Make the prop optional and default it in the body:
+`const day = today ?? localDate();`.
+
+`@tanstack/query/exhaustive-deps` wants every value the query function reads in the query key. An
+injected API client never changes the result, so name its type, or the variable, in
+`stableQueryDeps`. The factory passes it as the rule's upstream `allowlist`, and the audit accepts it:
+
+```js
+export default webApp({ root: import.meta.dirname, stableQueryDeps: { types: ['ApiClient'] } });
+```
+
+A query derived from local data, such as a summary computed from thousands of entries, does not
+belong in React Query. Compute it with `useMemo`, or key it on a version of the data, such as a
+revision number, instead of on the data itself.
+
 ### Domain layer
 
 `webApp` and `mobileApp` apply two more rules to `**/src/domain/**` and `**/packages/*domain*/**`,
@@ -131,7 +147,8 @@ adapter implements.
 JavaScript file and exits with 1 when
 
 - no config covers the file, or the config ignores it and its first 5 lines lack `@generated`,
-- a rule is missing, weaker or has weaker options than in the factory for the package,
+- a rule is missing, weaker or has weaker options than in the factory for the package, called with
+  the `tokenFiles` and `stableQueryDeps` the package's config passed,
 - no tsconfig includes a TypeScript file, or one that does lacks a flag of `strict.json`,
 - no package script runs `eslint . --max-warnings=0`.
 
@@ -167,13 +184,13 @@ ESLint 10 has no `unix` formatter, and no template script uses one. For one find
 
 ## Exports
 
-| Export                                                      | What it is                                                               |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `scripts(options)`                                          | Plain JavaScript without type information. `globals` defaults to Node's. |
-| `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`.                     |
-| `baseRules`, `testRelaxedRules`                             | The rule records the factories add.                                      |
-| `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                       |
-| `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                   |
+| Export                                                      | What it is                                                                           |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `scripts(options)`                                          | Plain JavaScript without type information. `globals` defaults to Node's.             |
+| `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`, label text up to 3 levels deep. |
+| `baseRules`, `testRelaxedRules`                             | The rule records the factories add.                                                  |
+| `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                                   |
+| `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                               |
 
 - The factories start from `@eslint/js` recommended, typescript-eslint `strictTypeChecked` and
   `stylisticTypeChecked`, and the Baukit limits: 80 lines per function, 500 lines per file,

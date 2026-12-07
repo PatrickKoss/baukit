@@ -54,7 +54,7 @@ appId: \${APP_ID}
     clearState: true
 - extendedWaitUntil:
     visible:
-      id: screen:.*
+      id: screen<.*>
     timeout: 30000
 ${steps(true)}- runFlow: shared/sign-in.yaml
 ${steps(false)}`;

@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import uiTokens from '@baukit/ui-tokens/eslint';
 import { fixupPluginRules, includeIgnoreFile } from '@eslint/compat';
-import jsxA11y from 'eslint-plugin-jsx-a11y';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactNativeA11y from 'eslint-plugin-react-native-a11y';
 import reactRefresh from 'eslint-plugin-react-refresh';
@@ -13,6 +12,7 @@ import { baukitPlugin } from './plugin.js';
 import { base, scripts, sourceFiles, testFiles, testRelaxedRules } from './presets.js';
 import { boxShadowRules, reactAppRules, reactNativeRules } from './react-rules.js';
 import { specFiles, testRules } from './rules-for-tests.js';
+import { domAccessibility } from './react-web.js';
 
 const jsxFiles = ['**/*.tsx'];
 const e2eFiles = ['**/e2e/**'];
@@ -107,7 +107,7 @@ const guardRules = {
  * A tool may print the text of an exception, an app may not show it. A generic library has to assert
  * its type parameters, an app can check its data.
  */
-const appRules = (root) => [
+const appRules = ({ root, stableQueryDeps }) => [
   {
     ...productionFiles,
     rules: {
@@ -115,7 +115,7 @@ const appRules = (root) => [
       '@typescript-eslint/no-unsafe-type-assertion': 'error',
     },
   },
-  ...reactQueryRules(root).map((config) => ({ ...productionFiles, ...config })),
+  ...reactQueryRules(root, stableQueryDeps).map((config) => ({ ...productionFiles, ...config })),
 ];
 
 /** Rules for every TypeScript and JavaScript file. Playwright's `use` is not a React hook. */
@@ -147,8 +147,6 @@ function noRawColor(allowedFiles) {
   };
 }
 
-const domAccessibility = { ...jsxA11y.flatConfigs.recommended, files: jsxFiles };
-
 const nativeAccessibility = {
   files: jsxFiles,
   plugins: { 'react-native-a11y': fixupPluginRules(reactNativeA11y) },
@@ -159,16 +157,16 @@ const nativeAccessibility = {
 export const kinds = {
   webApp: ({ tokenFiles = WEB_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
-    ...appRules(options.root),
+    ...appRules(options),
     { ...productionFiles, ...reactAppRules },
-    domAccessibility,
+    domAccessibility(jsxFiles),
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
     noRawColor(tokenFiles),
     domainLayerRules,
   ],
   mobileApp: ({ tokenFiles = MOBILE_TOKEN_FILES, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
-    ...appRules(options.root),
+    ...appRules(options),
     { ...productionFiles, ...reactAppRules },
     { ...productionFiles, ...reactNativeRules },
     // Token files name their shadow levels `elevation`, like the style property the rule looks for.
@@ -186,8 +184,8 @@ export const kinds = {
       ...options,
       globals: { ...globals.browser, ...globals.webextensions, ...globals.node },
     }),
-    ...appRules(options.root),
-    domAccessibility,
+    ...appRules(options),
+    domAccessibility(jsxFiles),
     { files: servedFiles, languageOptions: { globals: globals.webextensions } },
   ],
   library: (options) => shared({ ...options, globals: globals.node }),

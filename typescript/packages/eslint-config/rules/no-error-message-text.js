@@ -28,7 +28,7 @@ export default {
     type: 'problem',
     docs: { description: 'Disallow `error.message` as a value the app uses or shows' },
     messages: {
-      text: 'Users should not read exception text. Map an error code to a translated text, for example with `hasErrorCode` from `@baukit/type-guards`.',
+      text: "Users should not read exception text. Map an error code to a translated text, for example with `hasErrorCode` from `@baukit/type-guards`. A worker or another channel sends the code, such as `{ type: 'failed', code: 'parse' }`, and the page maps it; send the text only to telemetry.",
     },
     schema: [],
   },

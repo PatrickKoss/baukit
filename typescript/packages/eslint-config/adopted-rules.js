@@ -29,10 +29,11 @@ export const adoptedRules = {
   },
 };
 
-const queryRules = {
+const queryRules = (stableQueryDeps) => ({
   plugins: { '@tanstack/query': reactQuery },
   rules: {
-    '@tanstack/query/exhaustive-deps': 'error',
+    '@tanstack/query/exhaustive-deps':
+      stableQueryDeps === undefined ? 'error' : ['error', { allowlist: stableQueryDeps }],
     '@tanstack/query/infinite-query-property-order': 'error',
     '@tanstack/query/mutation-property-order': 'error',
     '@tanstack/query/no-rest-destructuring': 'error',
@@ -41,10 +42,13 @@ const queryRules = {
     '@tanstack/query/prefer-query-options': 'error',
     '@tanstack/query/stable-query-client': 'error',
   },
-};
+});
 
-/** The React Query rules when the package in `root` depends on React Query. */
-export function reactQueryRules(root) {
+/**
+ * The React Query rules when the package in `root` depends on React Query. `stableQueryDeps` is the
+ * upstream `allowlist` of `exhaustive-deps`: variables and types that never change a query's result.
+ */
+export function reactQueryRules(root, stableQueryDeps) {
   const { dependencies = {} } = readJson(join(root, 'package.json')) ?? {};
-  return '@tanstack/react-query' in dependencies ? [queryRules] : [];
+  return '@tanstack/react-query' in dependencies ? [queryRules(stableQueryDeps)] : [];
 }
