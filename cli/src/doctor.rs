@@ -393,7 +393,7 @@ fn validate_web(
         });
     }
     if !web_renders_expo_routes(root)? {
-        doctor_layout::validate_web_api_wiring(root, manifest, failures)?;
+        crate::doctor_web_api::validate_web_api_wiring(root, manifest, failures)?;
     }
     validate_frontend_capability(root, "web", &dependencies, successes, failures)
 }
