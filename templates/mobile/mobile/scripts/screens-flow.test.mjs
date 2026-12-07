@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { screensFlow, skippedPaths, staticScreens } from './screens-flow.mjs';
@@ -38,4 +39,9 @@ test('redirect and callback routes listed in screens-skip.txt are left out', () 
     { path: '/', signedOut: false },
     { path: '/sign-in', signedOut: true },
   ]);
+});
+
+test('the product keeps a screens-skip.txt that parses', async () => {
+  const text = await readFile(new URL('../.maestro/screens-skip.txt', import.meta.url), 'utf8');
+  assert.ok(skippedPaths(text) instanceof Set);
 });
