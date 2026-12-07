@@ -291,6 +291,9 @@
     }
   },
   "properties": {
+    "ingress": {
+      "description": "Removed in 0.40. The chart fails with a pointer to the HTTPRoute migration."
+    },
     "global": {
       "type": "object"
     },

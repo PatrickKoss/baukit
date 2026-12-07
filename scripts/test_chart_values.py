@@ -40,6 +40,11 @@ class SchemaTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("additional properties", result.stderr)
 
+    def test_removed_ingress_block_names_the_migration(self) -> None:
+        result = render("--set", "ingress.enabled=false")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Move from ingress to HTTPRoutes", result.stderr)
+
     def test_lint_passes_for_shipped_values(self) -> None:
         for values in [
             CHART / "tests/all-options-values.yaml",

@@ -75,6 +75,43 @@ pub fn generate_new(options: &NewOptions) -> Result<PathBuf> {
     Ok(destination)
 }
 
+/// Lists what `baukit new --into-existing` or `--force` would do in the destination, without writing.
+///
+/// Each line is `add PATH` for a file the destination lacks or `differs PATH` for one whose
+/// content differs from the render. Identical files are left out.
+///
+/// # Errors
+///
+/// Fails like [`generate_new`] when the options are invalid, the manifest does not parse or a
+/// file cannot be read.
+pub fn plan_new(options: &NewOptions) -> Result<Vec<String>> {
+    validate_name(&options.name)?;
+    validate_component_selection(options)?;
+    let destination = if options.into_existing {
+        options.directory.clone()
+    } else {
+        options.directory.join(&options.name)
+    };
+    let rendered = render_for_destination(options, &destination)?;
+    let mut plan = Vec::new();
+    for (relative, bytes) in rendered {
+        if relative == Path::new(TEMPLATE_FILES_MANIFEST) {
+            continue;
+        }
+        let output = destination.join(&relative);
+        if !output.exists() {
+            plan.push(format!("add {}", relative.display()));
+            continue;
+        }
+        let existing = fs::read(&output)
+            .with_context(|| format!("could not read existing file {}", output.display()))?;
+        if existing != bytes {
+            plan.push(format!("differs {}", relative.display()));
+        }
+    }
+    Ok(plan)
+}
+
 /// Renders what `baukit new` would write into `destination`, honoring an existing `baukit.toml` there.
 fn render_for_destination(
     options: &NewOptions,

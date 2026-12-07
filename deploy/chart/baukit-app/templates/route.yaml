@@ -1,3 +1,6 @@
+{{- if hasKey .Values "ingress" }}
+{{- fail "ingress was removed in chart 0.40: delete the ingress block and route through HTTPRoutes, see \"Move from ingress to HTTPRoutes\" in docs/guide/upgrading.md" }}
+{{- end }}
 {{- /* With a canary, Flagger writes the HTTPRoute. */}}
 {{- if and .Values.route.enabled (not .Values.canary.enabled) }}
 apiVersion: gateway.networking.k8s.io/v1

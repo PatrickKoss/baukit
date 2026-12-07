@@ -21,6 +21,7 @@ use baukit_cli::{
         CollectRequest, ModelCheckRequest, TlcSource, check as check_models, check_golden, collect,
         tlc::CurlFetch,
     },
+    plan_new,
     policy::{PolicyCheckRequest, ProcessTools, run_policy_check},
     release_age_excludes,
 };
@@ -242,7 +243,7 @@ fn generate(command: &GenerateCommand) -> Result<Vec<String>> {
 
 fn new_product(command: NewCommand) -> Result<Vec<String>> {
     let components = command.components();
-    let destination = generate_new(&NewOptions {
+    let options = NewOptions {
         name: command.name,
         directory: command.dir,
         components,
@@ -254,7 +255,11 @@ fn new_product(command: NewCommand) -> Result<Vec<String>> {
         port_offset: command.port_offset,
         quality: command.quality,
         issued_on: None,
-    })?;
+    };
+    if command.dry_run {
+        return plan_new(&options);
+    }
+    let destination = generate_new(&options)?;
     Ok(vec![format!("generated {}", destination.display())])
 }
 

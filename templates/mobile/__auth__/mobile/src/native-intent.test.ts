@@ -1,5 +1,6 @@
 import { redirectSystemPath } from '../app/+native-intent';
 import { OIDC_REDIRECT_PATH, PRODUCT_NAME } from './product';
+import { parseAppRoute } from './routes';
 
 describe('OIDC native callback routing', () => {
   it.each([true, false])('routes callbacks to the root, initial=%s', (initial) => {
@@ -11,6 +12,16 @@ describe('OIDC native callback routing', () => {
     ]) {
       expect(redirectSystemPath({ path, initial })).toBe('/');
     }
+  });
+
+  it('lets the callback through although it is no return target', () => {
+    expect(parseAppRoute(`/${OIDC_REDIRECT_PATH}`)).toBeNull();
+    expect(
+      redirectSystemPath({
+        path: `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=authorization-code`,
+        initial: true,
+      }),
+    ).toBe('/');
   });
 
   it.each([
