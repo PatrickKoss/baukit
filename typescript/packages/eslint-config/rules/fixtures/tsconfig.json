@@ -1,4 +1,5 @@
 {
-  "compilerOptions": { "strict": true, "jsx": "preserve", "noEmit": true },
-  "include": ["file.tsx"]
+  "extends": "../../tsconfig/strict.json",
+  "compilerOptions": { "jsx": "preserve", "noEmit": true, "noUnusedLocals": false },
+  "files": []
 }

@@ -8,8 +8,11 @@ RuleTester.it = it;
 
 const FIXTURES = fileURLToPath(new URL('fixtures', import.meta.url));
 
-/** Type information from `fixtures/tsconfig.json`, which compiles the case as `fixtures/file.tsx`. */
-const TYPED = { project: './tsconfig.json', tsconfigRootDir: FIXTURES };
+/** Type information from `fixtures/tsconfig.json`, which compiles each case as a file outside every project. */
+const TYPED = {
+  projectService: { allowDefaultProject: ['*.tsx'], defaultProject: 'tsconfig.json' },
+  tsconfigRootDir: FIXTURES,
+};
 
 /**
  * Runs `valid` and `invalid` cases. Each invalid case is the code and the expected message ids.
