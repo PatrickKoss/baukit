@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 export const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const GENERATED_MARKER = /@generated\b/;
@@ -8,6 +8,12 @@ const MARKER_LINES = 5;
 
 export function repositoryRoot() {
   return execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+}
+
+/** Command line `paths` relative to `root`, read from the working directory; none means all of `root`. */
+export function rootPaths(root, paths) {
+  if (paths.length === 0) return ['.'];
+  return paths.map((path) => relative(root, resolve(path)) || '.');
 }
 
 export function trackedFiles(root, paths) {

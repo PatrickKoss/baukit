@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `baukit-format` and `baukit-lint-audit` read paths from the directory they run in, so `pnpm exec baukit-format --write src/a.ts` works inside an app.
 - `baukit-lint-audit` reports a package whose ESLint config does not load, such as a workspace that was never installed, as a finding on its files instead of stopping.
 - `baukit/no-partial-fake` names the form for a value the server may send that the type does not list: JSON through the app's parser, or a wider type. `baukit/no-deferred-set-state` names the form for a resource StrictMode would dispose: create it in the effect and dispose it in that effect's cleanup. `baukit/prefer-async-action` names `useMutation` with `mutateAsync` for an action its callers await.
 - The README says how to format without a `prettier` binary in the app, what replaces ESLint's removed `unix` formatter, and which form `playwright/missing-playwright-await` cannot follow.

@@ -98,4 +98,15 @@ describe('baukit-format', () => {
     assert.equal(readFileSync(join(root, 'web/src/a.ts'), 'utf8'), "export const a = 'a';\n");
     assert.equal(run().status, 0);
   });
+
+  it('reads paths from the directory it runs in', () => {
+    const root = repository({ 'web/src/a.ts': 'export const a = "a"\n' });
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, 'baukit-format.js'), 'src/a.ts'],
+      { cwd: join(root, 'web'), encoding: 'utf8' },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /^web\/src\/a\.ts$/m);
+  });
 });
