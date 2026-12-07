@@ -22,5 +22,5 @@ appId: ${APP_ID}
     timeout: 30000
 - extendedWaitUntil:
     visible:
-      id: screen:/
+      id: screen</>
     timeout: 30000
