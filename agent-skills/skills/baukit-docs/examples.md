@@ -4,6 +4,8 @@ One short example per doc type. Copy the shape, not the words.
 
 ## `docs/README.md`
 
+In the real file every entry is a Markdown link to its path. The example shows each path as code because baukit's link checker also reads code blocks.
+
 ```markdown
 # Notes app docs
 
@@ -11,21 +13,21 @@ Every file under `docs/` is linked from this page or from an index it links to.
 
 ## Operators
 
-- [Incident response](incident-response.md) says who reports what to whom, and by when.
-- [Runbooks](runbooks/) hold one page per alert.
+- Incident response, `incident-response.md`, says who reports what to whom, and by when.
+- Runbooks, `runbooks/`, hold one page per alert.
 
 ## Security and compliance
 
-- [Threat model](threat-model.md) lists every trust boundary and its controls.
+- Threat model, `threat-model.md`, lists every trust boundary and its controls.
 
 ## Developers
 
-- [Architecture decision records](adr/README.md) say why the product is built the way it is.
-- [Architecture](architecture.md) shows the containers, data flows and interfaces.
+- Architecture decision records, `adr/README.md`, say why the product is built the way it is.
+- Architecture, `architecture.md`, shows the containers, data flows and interfaces.
 
 ## Users
 
-- [Sharing notes](sharing.md) explains who can see a shared note and how to revoke it.
+- Sharing notes, `sharing.md`, explains who can see a shared note and how to revoke it.
 ```
 
 ## ADR

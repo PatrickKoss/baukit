@@ -56,7 +56,7 @@ Open plans live in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`.
    baukit's guide instead of restating them. When two files say the same thing, keep the one the
    reader would look in first and replace the other with a link.
 
-5. **Scrub.** Remove counts that go stale ("12 endpoints", "40 tests"), home directory paths (`/home/<user>/...`, `/Users/<user>/...`) and other machine
+5. **Scrub.** Remove counts that go stale ("12 endpoints", "40 tests"), home directory paths on Linux or macOS and other machine
    paths, and dated status logs ("2026-11-03: done X"). State what is true now. Plain Markdown,
    sentence-case headings, active voice, no em dashes.
 
