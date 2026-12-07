@@ -2,9 +2,21 @@
 
 ## Unreleased
 
+## 0.41.0
+
 - `completeSilentTokenCallback` takes a `SilentCallbackWindow`, the part of `Window` it uses.
 - Errors that replace a caught error keep it in `cause`.
 - New dependency `@baukit/async`. Its `retryableOnce` replaces the internal `SharedLoad`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.41.0
+  - @baukit/type-guards@0.41.0
 
 ## 0.40.0
 

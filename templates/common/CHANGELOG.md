@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-07
+
 {% if context.web %}- `@baukit/pwa-web/worker` starts with an `@generated` comment, so `baukit-format` and the lint skip `web/public/baukit-pwa-worker.js`. A product with `capabilities.pwa = true` runs `corepack pnpm --dir web run build:sw` after the bump and commits the worker; `build-sw --check` still compares it byte for byte.
 {% endif %}{% if context.mobile %}- `mobile/.maestro/shared/sign-in.yaml` waits only for the home screen marker (`id: screen</>`) after sign-in, not for the app name, so a home screen that does not show the app name passes. Copy the file.
 {% endif %}{% if context.mobile %}- `mobile/scripts/qa/build-android.sh` keeps Gradle's local build cache in `mobile/.qa/gradle-build-cache` through `mobile/scripts/qa/build-cache.init.gradle`. With the shared cache in `GRADLE_USER_HOME`, a manifest merge restored from another worktree made Expo's maxSdkVersion check read that worktree's manifests (`Failed to open manifest file at: <other worktree>`). Copy both files.

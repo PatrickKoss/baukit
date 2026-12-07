@@ -2,8 +2,20 @@
 
 ## Unreleased
 
+## 0.41.0
+
 - `readPurchasesConfig` and `createPurchasesPort` choose the store key and the port for the platform.
 - New dependency `@baukit/async`. Failures that were dropped silently now go through `ignoreFailure`, so `reportIgnoredFailures` can show them.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.41.0
+  - @baukit/type-guards@0.41.0
 
 ## 0.40.0
 

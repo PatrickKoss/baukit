@@ -186,7 +186,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baukit-audit"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "jiff",
  "serde",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-auth"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-config"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "baukit-core",
  "config",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-core"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-egress"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "axum",
  "baukit-http",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-http"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "axum",
  "baukit-config",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-openapi"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "http",
  "serde",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-ratelimit"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "axum",
  "baukit-auth",
@@ -319,14 +319,14 @@ dependencies = [
 
 [[package]]
 name = "baukit-resilience"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "baukit-sync"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "jiff",
  "jiff-sqlx",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "baukit-telemetry"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "baukit-core",
  "jiff",

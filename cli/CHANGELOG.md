@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-07
+
 - `baukit doctor` fails an `@baukit/*` pin to a packed tarball (`file:...tgz`) or a `link:` in `package.json` or `pnpm-workspace.yaml`, under every dependency source, and names the registry version to pin. A registry product's pins in `pnpm-workspace.yaml` are now checked too.
 - `baukit new --into-existing --baukit-path` rewrites the `[dependencies.baukit]` table of the existing `baukit.toml` to the path source. Before, it kept `source = "registry"` while `backend/Cargo.toml` got path dependencies.
 - `baukit check observability` no longer asks for a product dashboard or alert for an emitted catalog metric such as `db_pool_acquire_timeouts_total`. Baukit's own dashboards and alerts query every catalog metric, and a test keeps it so.

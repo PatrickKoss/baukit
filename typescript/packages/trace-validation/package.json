@@ -1,6 +1,6 @@
 {
   "name": "@baukit/trace-validation",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "Test-only emitter for TLA+ trace validation: trace event schema v1 NDJSON lines, the same bytes as baukit-trace.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -42,7 +42,7 @@
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json README.md"
   },
   "devDependencies": {
-    "@baukit/type-guards": "^0.40.0",
+    "@baukit/type-guards": "^0.41.0",
     "@types/node": "26.6.4",
     "typescript": "6.0.3",
     "vitest": "5.0.5"

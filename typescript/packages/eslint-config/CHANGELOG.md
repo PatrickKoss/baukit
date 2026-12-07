@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.41.0
+
 - Breaking: `baukit/no-error-message-text` fails `error instanceof Error ? error.message : ...` as a value the app uses, and that includes a property of a message a worker posts. Such a worker sends a code instead, for example `{ type: 'failed', requestId, code: 'analysis_failed' }`, and the page rejects with `new CodedError(code)` from `@baukit/type-guards` and maps the code to a text.
 - `baukit/prefer-async-action` names the form for an action its callers await: `runAsync` of `useAsyncAction`, or `useMutation` with `mutateAsync`.
 - `baukit-format` skips `@baukit/ui-tokens` output and the copied `@baukit/pwa-web` worker by their `@generated` headers; tests pin the headers.
@@ -30,6 +32,15 @@
 - New command `baukit-lint-audit` fails on tracked files without a lint config, with weaker rules or without the strict compiler flags.
 - New export `@baukit/eslint-config/prettier` and new command `baukit-format`, which checks every tracked file prettier formats in an app.
 - The eslint plugins and `@baukit/ui-tokens` are dependencies now, so a package on a factory does not install them itself.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.41.0
 
 ## 0.40.0
 

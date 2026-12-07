@@ -4,6 +4,8 @@ All notable changes to `baukit-events` are documented here.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-07
+
 ## [0.40.0] - 2026-12-06
 
 ## [0.39.0] - 2026-12-05

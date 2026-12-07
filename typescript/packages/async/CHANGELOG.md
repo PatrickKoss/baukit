@@ -2,5 +2,14 @@
 
 ## [Unreleased]
 
+## 0.41.0
+
 - `useAsyncAction` returns `runAsync`, which starts the action like `run` and resolves with an `AsyncOutcome`: `done` with the value, `failed` with the error, or `skipped` while an earlier run is pending. It never rejects, and `state` tracks the run as before.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+## 0.40.0
+
 - First release: `runInBackground`, `ignoreFailure`, `reportIgnoredFailures` and `retryableOnce`, and the React hooks `useAsyncData` and `useAsyncAction` in `@baukit/async/react`.

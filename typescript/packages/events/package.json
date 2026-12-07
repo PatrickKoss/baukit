@@ -1,6 +1,6 @@
 {
   "name": "@baukit/events",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "TypeScript half of the Baukit version 1 event envelope: types, Zod schemas, and stable helpers.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -45,7 +45,7 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@baukit/type-guards": "^0.40.0",
+    "@baukit/type-guards": "^0.41.0",
     "@types/node": "26.6.4",
     "typescript": "6.0.3",
     "vitest": "5.0.5"

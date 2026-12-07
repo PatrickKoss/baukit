@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.41.0
+
 - **Breaking:** for apps that copied `mobile/src/route-heading-focus.ts` from the template, `useRouteHeadingFocus` returns the effect instead of registering it. `useRouteHeadingFocus(headingRef, ready): void` becomes `useFocusEffect(useRouteHeadingFocus(headingRef, ready))`, with `useFocusEffect` from `expo-router`.
 - The refs of `useOverlayA11y` accept any host component that `react-native` can focus, so a test needs no cast.
 - `useRouteHeadingFocus(headingRef, ready)` moves focus to a heading when an Expo Router route gains focus. Pass its result to `useFocusEffect`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
 
 ## 0.40.0
 

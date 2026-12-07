@@ -1,6 +1,6 @@
 {
   "name": "@baukit/analytics-core",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "description": "Provider-neutral, privacy-first product analytics port and safety policy.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -42,8 +42,8 @@
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json"
   },
   "dependencies": {
-    "@baukit/async": "^0.40.0",
-    "@baukit/type-guards": "^0.40.0"
+    "@baukit/async": "^0.41.0",
+    "@baukit/type-guards": "^0.41.0"
   },
   "devDependencies": {
     "typescript": "6.0.3"

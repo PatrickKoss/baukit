@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+## 0.41.0
+
 - Errors that replace a caught error keep it in `cause`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.41.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.41.0
 
 ## 0.40.0
 
