@@ -2,11 +2,14 @@ import type { ReactElement } from 'react';
 import { usePathname } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-/** Names the open route to Maestro. Android leaves out views without size or with zero opacity. */
+/**
+ * Names the open route to Maestro. It covers the screen without taking touches: Maestro on Android does not list a
+ * 1-point marker in the corner, nor a view with zero opacity.
+ */
 export function ScreenMarker(): ReactElement {
   return <View collapsable={false} style={styles.marker} testID={`screen:${usePathname()}`} />;
 }
 
 const styles = StyleSheet.create({
-  marker: { position: 'absolute', width: 1, height: 1, pointerEvents: 'none' },
+  marker: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
 });

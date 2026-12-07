@@ -43,6 +43,18 @@ it('names the open route', async () => {
   expect(screen.getByTestId('screen:/workspace/items')).toBeTruthy();
 });
 
+it('covers the screen, where Maestro on Android finds it', async () => {
+  await renderRouter(routes, { initialUrl: '/' });
+  expect(screen.getByTestId('screen:/')).toHaveStyle({
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    pointerEvents: 'none',
+  });
+});
+
 it('names the target of a redirect', async () => {
   await renderRouter(routes, { initialUrl: '/moved' });
   expect(await screen.findByTestId('screen:/')).toBeTruthy();
