@@ -62,5 +62,25 @@ class KnipConfigTests(unittest.TestCase):
                     self.assertIn(output, result.stdout)
 
 
+    def test_app_configs_treat_test_support_modules_as_test_code(self):
+        test = "import {{ rule }} from './{module}';\nexport const checked = rule;\n"
+        for config, entry in CONFIGS.items():
+            if config.startswith("typescript/"):
+                continue
+            prefix = "../src" if entry.startswith("app/") else "."
+            use = f"import {{ a }} from '{prefix}/a';\na();\n"
+            used = "export const a = (): number => 1;\n"
+            rule = "export const rule = 1;\n"
+            cases = {
+                "test support": ("rules.test-support", 0),
+                "production module": ("rules", 1),
+            }
+            for name, (module, code) in cases.items():
+                files = {"a.ts": used, f"{module}.ts": rule, "rules.test.ts": test.format(module=module)}
+                with self.subTest(config=config, case=name):
+                    result = self.check(config, entry, files, use)
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

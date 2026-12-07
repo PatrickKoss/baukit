@@ -58,6 +58,20 @@ after(() => {
   for (const root of roots) rmSync(root, { recursive: true });
 });
 
+describe('packages that are not installed', () => {
+  it('reports a package whose ESLint config cannot load instead of stopping', async () => {
+    const found = await problemsOf({
+      'eslint.config.js': "import config from 'not-installed-config';\nexport default config;\n",
+    });
+    assert.ok(
+      found.some((line) =>
+        line.startsWith('src/a.ts: cannot load its ESLint config, install its package first'),
+      ),
+      found.join('\n'),
+    );
+  });
+});
+
 describe('rules for tests and apps', () => {
   it('reports every React rule that an app turns off', async () => {
     const names = [reactAppRules, reactNativeRules, boxShadowRules].flatMap(({ rules }) =>

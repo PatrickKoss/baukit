@@ -92,6 +92,11 @@ browser, such as `page.evaluate`, may cast `window`.
 Playwright specs and `e2e/` also get `missing-playwright-await` and `prefer-web-first-assertions` of
 `eslint-plugin-playwright`.
 
+`missing-playwright-await` follows a `waitFor*` promise through variables, ternaries, arrays and
+`Promise.all`, but not into an object property. A helper that starts `page.waitForResponse` before a
+click and returns the pending promise in an object is reported. Await the promise in that helper
+after the click and return the settled `Response`, or return the promise itself.
+
 ## Rules from ESLint and its plugins
 
 `adopted-rules.js` lists single rules and never a preset, so a plugin update adds no rule. They apply
@@ -131,7 +136,9 @@ JavaScript file and exits with 1 when
 - no package script runs `eslint . --max-warnings=0`.
 
 Files outside every package, such as `scripts/*.mjs` at the repository root, have no lint script. The
-audit lints them itself. It loads every package's config, so install the packages first.
+audit lints them itself. It loads every package's config. A package whose config does not load, such
+as a workspace that was never installed, shows up as `cannot load its ESLint config` on each of its
+files. Run `pnpm install` there and audit again.
 
 ## `baukit-format`
 
@@ -147,6 +154,15 @@ and ignores `.prettierignore` and other prettier configs. For editors, set this 
 ```json
 { "prettier": "@baukit/eslint-config/prettier" }
 ```
+
+The app gets no `prettier` binary of its own, because pnpm links only the bins of direct
+dependencies. Format from the command line with `pnpm exec baukit-format --write [PATH...]`, which
+runs the prettier this package depends on. An editor extension that loads prettier from the
+project needs `prettier` as a devDependency of the app, pinned to the version in this package's
+`dependencies`.
+
+ESLint 10 has no `unix` formatter, and no template script uses one. For one finding per line, run
+`eslint . -f json` and read `filePath`, `line` and `ruleId` from the output.
 
 ## Exports
 

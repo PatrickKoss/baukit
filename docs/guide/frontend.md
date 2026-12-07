@@ -158,6 +158,8 @@ Each one covers sources, tests, e2e specs, scripts and config files, so the lint
 
 Each app has a `knip.json`. `corepack pnpm exec knip --production` fails on files, exports and types that only tests use, and on import cycles. The strict gate runs it as `ts-unused`, other products in CI. The strict gate's `ts-duplicates` step fails when a branch adds a copy of existing code, and passes for clones the merge base already has.
 
+A module only tests import, such as a TypeScript copy of a backend rule that a conformance test runs against shared fixtures, is test code. Name it `*.test-support.ts` or `*.test-support.tsx` and knip skips it in production mode. Vitest does not run it as a test, and lint treats it as production code. The web app also skips `src/test-*.ts` and the mobile app `src/test/**`. An existing product adds `"!**/*.test-support.*!"` to `project` in each `knip.json`.
+
 ## Multi-step onboarding
 
 Baukit ships no onboarding flow engine. Two pieces of shared code apply when you build one:

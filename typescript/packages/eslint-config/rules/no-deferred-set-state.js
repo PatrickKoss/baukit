@@ -39,7 +39,7 @@ export default {
     docs: { description: 'Disallow setting state in a microtask of an effect' },
     messages: {
       deferred:
-        'The microtask only hides this state update from `react-hooks/set-state-in-effect`. Load data with `useAsyncData` from `@baukit/async/react`, read a store with `useSyncExternalStore`, or compute the value while rendering.',
+        "The microtask only hides this state update from `react-hooks/set-state-in-effect`. Load data with `useAsyncData` from `@baukit/async/react`, read a store with `useSyncExternalStore`, or compute the value while rendering. If the microtask keeps StrictMode from disposing a resource the second run still needs, create the resource inside the effect and dispose it in that effect's cleanup, so each run owns its own.",
     },
     schema: [],
   },

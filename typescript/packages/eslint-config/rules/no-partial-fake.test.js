@@ -28,5 +28,6 @@ test('no-partial-fake names the cast-free forms and no suppression', () => {
   assert.match(fake, /validator take `unknown`/);
   assert.match(fake, /Reflect\.set/);
   assert.match(fake, /spyOn/);
+  assert.match(fake, /as JSON through the parser/);
   assert.doesNotMatch(fake, /@ts-expect-error/);
 });

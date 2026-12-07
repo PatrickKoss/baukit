@@ -42,14 +42,14 @@ class SharedConfigs {
   }
 }
 
+/** The config ESLint applies to `path`, or the reason it cannot load it. */
 async function effectiveConfig(eslint, path) {
   try {
-    return await eslint.calculateConfigForFile(path);
+    return { config: await eslint.calculateConfigForFile(path) };
   } catch (error) {
-    if (error.messageTemplate === 'config-file-missing') return undefined;
-    throw new Error(`cannot load the ESLint config of ${path}; install its package first`, {
-      cause: error,
-    });
+    if (error.messageTemplate === 'config-file-missing') return { config: undefined };
+    const [reason] = String(error.message).split('\n');
+    return { problem: `cannot load its ESLint config, install its package first: ${reason}` };
   }
 }
 
@@ -58,7 +58,8 @@ function missingRules(actual, required) {
 }
 
 async function lintProblems({ eslint, shared }, path, kind) {
-  const actual = await effectiveConfig(eslint, path);
+  const { config: actual, problem } = await effectiveConfig(eslint, path);
+  if (problem !== undefined) return [problem];
   if (actual?.rules === undefined) return ['no lint config covers the file, or it is ignored'];
   const required = await shared.rulesFor(path, kind, dirname(await eslint.findConfigFile(path)));
   const missing = missingRules(actual.rules, required);

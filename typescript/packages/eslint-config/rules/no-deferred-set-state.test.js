@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import rule from './no-deferred-set-state.js';
 import { testRule } from './rule-tester.js';
 
@@ -24,4 +26,8 @@ testRule('no-deferred-set-state', rule, {
       'deferred',
     ],
   ],
+});
+
+test('no-deferred-set-state names the form for a resource StrictMode would dispose', () => {
+  assert.match(rule.meta.messages.deferred, /create the resource inside the effect/);
 });

@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import rule from './prefer-async-action.js';
 import { testRule } from './rule-tester.js';
 
@@ -18,4 +20,8 @@ testRule('prefer-async-action', rule, {
       'busyFlag',
     ],
   ],
+});
+
+test('prefer-async-action names the form for awaited actions', () => {
+  assert.match(rule.meta.messages.busyFlag, /`mutateAsync`/);
 });

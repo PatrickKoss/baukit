@@ -23,6 +23,7 @@
     "{app,src}/**/*.{ts,tsx}!",
     "{plugins,scripts}/**/*.{mjs,cjs}!",
     "!**/*.test.*!",
+    "!**/*.test-support.*!",
     "!src/test/**!"
   ],
   "expo": false,
