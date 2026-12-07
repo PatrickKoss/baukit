@@ -61,7 +61,7 @@ the helper to use instead.
 | `baukit/no-deferred-set-state`  | a state update that an effect puts in a microtask            | `useAsyncData`, `useSyncExternalStore` |
 | `baukit/no-discarded-error`     | a `catch` that sets state or does nothing, without the error | `useAsyncData`, `ignoreFailure`        |
 | `baukit/no-error-message-text`  | `error.message` as a text for users, in apps only            | error codes, `hasErrorCode`            |
-| `baukit/no-hook-result-prop`    | a prop typed `ReturnType<typeof useX>`                       | the fields the component uses          |
+| `baukit/no-hook-result-prop`    | a prop typed `ReturnType<typeof useX>` when it has a method  | the fields the component uses          |
 | `baukit/no-local-type-guard`    | a local copy of `isRecord`                                   | `@baukit/type-guards`                  |
 | `baukit/no-number-fallback`     | `Number(x) \|\| y`, which replaces a 0                       | parse, then check                      |
 | `baukit/no-setter-bag`          | a type with 3 or more `Dispatch` fields                      | `useReducer`, named functions          |
@@ -71,7 +71,7 @@ the helper to use instead.
 | `baukit/no-utc-day`             | `created_at.slice(0, 10)`                                    | `civilDateForInstant`                  |
 | `baukit/prefer-async-action`    | `setBusy(true)` with `finally { setBusy(false) }`            | `useAsyncAction`                       |
 | `baukit/stable-async-load`      | a load function that is new on every render                  | `useCallback`                          |
-| `baukit/typed-error-code`       | `new Error('some_code')` and comparing `error.message`       | `CodedError`, `hasErrorCode`           |
+| `baukit/typed-error-code`       | `new Error('some_code')` and `error.message === 'some_code'` | `CodedError`, `hasErrorCode`           |
 
 `mobileApp` also turns on `baukit/no-cast-env`. It reports `(process.env as Env).EXPO_PUBLIC_X`, which Expo
 does not inline. Write `process.env.EXPO_PUBLIC_X`.

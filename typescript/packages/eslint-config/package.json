@@ -49,6 +49,7 @@
     "rules",
     "!**/*.test.js",
     "!rules/rule-tester.js",
+    "!rules/fixtures",
     "tsconfig",
     "README.md",
     "LICENSE"
