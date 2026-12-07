@@ -17,7 +17,7 @@ request).
 |---|---|---|
 | `<plan>` | the only file in `docs/plans/` | Plan or review doc to ship. Name it when there are several. |
 | `--merge` | off | Merge the PR once CI is green. Without it, stop after CI with the PR open. |
-| `--release patch\|minor` | off | Release after the merge through the repo's documented release path. Needs `--merge`. |
+| `--release patch\|minor` | off | Bump versions before the PR and tag after the merge, in the order of the repo's documented release path. Needs `--merge`. |
 | `--branch NAME` | from the plan's Progress | Integration branch to ship. |
 
 ## Steps
@@ -27,40 +27,51 @@ request).
 Every task in the plan is `[x]` or `[-]`, and every `[-]` has a reason in the Log. Any `[ ]` or `[~]` stops
 the skill: report the open IDs and hand back to `baukit-orchestrate`.
 
-### 2. Run the full gate
+### 2. Prepare the release commit (only with `--release`)
 
-Run the repo's full gate on the integration branch head: `scripts/ci-gate.sh` in baukit,
-`scripts/quality-gate.sh` in a strict product, otherwise every command its CI workflow runs. Follow the
-machine's slot or lock protocol if the repo's CLAUDE.md defines one. Check the exit code itself; do not pipe
-the gate into `tail` and read success from the last line. A red step stops the skill. Log the result.
+A release bumps versions before the PR, so the gate and CI run on the commit that ships. Follow the order the
+repo's release doc gives. No documented path means no release: report that and stop. In baukit the path is
+`docs/releasing.md`, "Cut a train":
 
-### 3. Delete the finished plan
+1. On a clean tree, run `scripts/release-train.sh patch` or `minor` (or the "Release train" workflow). It
+   commits versions, changelogs and lockfiles.
+2. Refresh the compatibility matrix the doc names, and read the generated changelogs.
+
+### 3. Run the full gate
+
+Run the repo's full gate on the branch head, which is the release commit when `--release` is set:
+`scripts/ci-gate.sh` in baukit, `scripts/quality-gate.sh` in a strict product, otherwise every command its CI
+workflow runs. Follow the machine's slot or lock protocol if the repo's CLAUDE.md defines one. Check the exit
+code itself; do not pipe the gate into `tail` and read success from the last line. A red step stops the
+skill. Log the result.
+
+### 4. Delete the finished plan
 
 `git rm docs/plans/<slug>.md` and commit (`docs: remove the finished <slug> plan`). Copy it into the state dir
 first, so the record survives outside the repo. Decisions worth keeping belong in an ADR, not in the plan.
 
-### 4. Open the PR and wait for CI
+### 5. Open the PR and wait for CI
 
-1. Push the integration branch and open a PR with `gh pr create`. The body summarizes the workstreams, the
-   gate result and what was dropped.
+1. Push the branch and open a PR with `gh pr create`. The body summarizes the workstreams, the gate result,
+   what was dropped and, with `--release`, the version.
 2. Wait for CI on the pushed commit. Use the full sha (`git rev-parse HEAD`); `gh run list --commit` returns
    nothing for a short sha. Poll `gh run list --commit <full sha> --json status,conclusion` with a sleep
    between polls and an iteration cap (for example 60 polls of one minute). On the cap, stop and report.
 3. A red run: read the failing log (`gh run view <id> --log-failed`), fix it on the branch, rerun the gate
    steps it maps to, push, and wait again.
 
-### 5. Merge and release
+### 6. Merge, tag and check the publish
 
 - Without `--merge`, stop here and report the PR URL and the green run.
 - With `--merge`: ask the user and wait unless the caller already holds their approval (the second checkpoint
   of `baukit-factory`). Then merge with the repo's merge style (`gh pr merge --merge` when CLAUDE.md does not
   name one).
-- With `--release`: follow the release path the repo documents, and only that. In baukit that is
-  `docs/releasing.md`: `scripts/release-train.sh` with the bump, `scripts/check-version-coherence.py --tag`,
-  then the tag push. In a product, use the path its CLAUDE.md or `docs/` names. No documented path means no
-  release: report that and stop.
+- With `--release`, finish the steps the release doc puts after the merge. In baukit: on the merged main run
+  `scripts/check-version-coherence.py --tag vX.Y.Z`, create an annotated tag, and push it.
+- After the tag, wait for the release workflow the same way as for CI (full sha, iteration cap) and check
+  that it and every publish it runs succeeded. A failed publish stops the skill; report it.
 
-### 6. Clean up
+### 7. Clean up
 
 1. `git worktree remove` every worktree of this plan whose branch is merged, then `git worktree prune`.
    Delete merged agent branches. Ask before forcing removal of a worktree with uncommitted work.
@@ -68,6 +79,6 @@ first, so the record survives outside the repo. Decisions worth keeping belong i
    touch resources that existed before the run.
 3. Delete the state dir after the copied plan and reports are no longer needed, or tell the user where it is.
 
-### 7. Report
+### 8. Report
 
 PR URL, merge commit, release tag if any, the gate result, and what was cleaned up.
