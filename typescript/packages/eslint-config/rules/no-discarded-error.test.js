@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import rule from './no-discarded-error.js';
 import { testRule } from './rule-tester.js';
 
@@ -21,4 +23,11 @@ testRule('no-discarded-error', rule, {
     ['load()?.catch(() => {});', 'ignored'],
     ['load().then(show).catch(() => { /* optional */ });', 'ignored'],
   ],
+});
+
+test('no-discarded-error names the handling it accepts', () => {
+  assert.match(
+    Object.values(rule.meta.messages).join(' '),
+    /read the caught error: choose the user message from it/,
+  );
 });

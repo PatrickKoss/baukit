@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+- `baukit/prefer-async-action` names the form for an action its callers await: `runAsync` of `useAsyncAction`, or `useMutation` with `mutateAsync`.
+- `baukit-format` skips `@baukit/ui-tokens` output by its `@generated` header; a test pins both token headers.
+- `baukit-lint-audit` compares a file against the factory called with the `tokenFiles` its config passed, so a token file such as `src/palette.ts` no longer reports `expo/prefer-box-shadow` as missing.
+- `webApp`, `mobileApp` and `extension` take `stableQueryDeps`, the upstream `allowlist` of `@tanstack/query/exhaustive-deps`, for an injected API client. The audit accepts it. The README says how to handle `no-unstable-default-props` on a call that returns a string and a query derived from local data.
+- `jsx-a11y/label-has-associated-control` finds label text 3 elements deep, as in `label > span > strong`.
+- `baukit/no-error-message-text` names the form for a worker protocol: send an error code and map it on the page. `baukit/no-discarded-error` says what counts as handling: a message chosen from the caught error, or a telemetry report.
 - `baukit-format` and `baukit-lint-audit` read paths from the directory they run in, so `pnpm exec baukit-format --write src/a.ts` works inside an app.
 - `baukit-lint-audit` reports a package whose ESLint config does not load, such as a workspace that was never installed, as a finding on its files instead of stopping.
-- `baukit/no-partial-fake` names the form for a value the server may send that the type does not list: JSON through the app's parser, or a wider type. `baukit/no-deferred-set-state` names the form for a resource StrictMode would dispose: create it in the effect and dispose it in that effect's cleanup. `baukit/prefer-async-action` names `useMutation` with `mutateAsync` for an action its callers await.
+- `baukit/no-partial-fake` names the form for a value the server may send that the type does not list: JSON through the app's parser, or a wider type. `baukit/no-deferred-set-state` names the form for a resource StrictMode would dispose: create it in the effect and dispose it in that effect's cleanup.
 - The README says how to format without a `prettier` binary in the app, what replaces ESLint's removed `unix` formatter, and which form `playwright/missing-playwright-await` cannot follow.
 - Breaking: `base` and `react` are no longer exported, because they carry none of the new rules. Replace them with `webApp`, `mobileApp` or `library` and pass `{ root: import.meta.dirname }`.
 - The factories give service worker globals to `sw.js`, `*service-worker.js` and `*pwa-worker.js`, Jest globals to `jest.setup.*`, Maestro globals to `.maestro/**/*.js`, and browser globals to `*.browser.{js,mjs}` Playwright scripts.

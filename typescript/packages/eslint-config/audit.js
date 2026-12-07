@@ -6,6 +6,8 @@ import { kinds } from './factories.js';
 import { CODE_FILE, findPackage, isGenerated, readJson, trackedFiles } from './repository.js';
 import { weakness } from './rule-strength.js';
 
+const RAW_COLOR_RULE = '@baukit/ui-tokens/no-raw-color';
+const QUERY_DEPS_RULE = '@tanstack/query/exhaustive-deps';
 const TYPESCRIPT_FILE = /\.[cm]?tsx?$/;
 const TSCONFIG_FILE = /(^|\/)tsconfig[^/]*\.json$/;
 const UNUSED_DIRECTIVE_LEVEL = 2;
@@ -27,14 +29,14 @@ function packageKind(directory, { dependencies = {} }) {
 class SharedConfigs {
   #configs = new Map();
 
-  async rulesFor(path, kind, directory) {
-    const key = `${kind}:${directory}`;
+  async rulesFor(path, kind, directory, options) {
+    const key = `${kind}:${directory}:${JSON.stringify(options)}`;
     const eslint =
       this.#configs.get(key) ??
       new ESLint({
         cwd: directory,
         overrideConfigFile: true,
-        overrideConfig: kinds[kind]({ root: directory }),
+        overrideConfig: kinds[kind]({ ...options, root: directory }),
       });
     this.#configs.set(key, eslint);
     const config = await eslint.calculateConfigForFile(path);
@@ -53,6 +55,19 @@ async function effectiveConfig(eslint, path) {
   }
 }
 
+/**
+ * The factory options a product config passed, read back from the rules they set. `rule-strength.js`
+ * checks that `tokenFiles` names files, not globs.
+ */
+function factoryOptions(rules) {
+  const tokenFiles = rules[RAW_COLOR_RULE]?.[1]?.allowedFiles;
+  const stableQueryDeps = rules[QUERY_DEPS_RULE]?.[1]?.allowlist;
+  return {
+    ...(tokenFiles === undefined ? {} : { tokenFiles }),
+    ...(stableQueryDeps === undefined ? {} : { stableQueryDeps }),
+  };
+}
+
 function missingRules(actual, required) {
   return Object.keys(required).filter((rule) => required[rule][0] > 0 && !(rule in actual));
 }
@@ -61,7 +76,8 @@ async function lintProblems({ eslint, shared }, path, kind) {
   const { config: actual, problem } = await effectiveConfig(eslint, path);
   if (problem !== undefined) return [problem];
   if (actual?.rules === undefined) return ['no lint config covers the file, or it is ignored'];
-  const required = await shared.rulesFor(path, kind, dirname(await eslint.findConfigFile(path)));
+  const directory = dirname(await eslint.findConfigFile(path));
+  const required = await shared.rulesFor(path, kind, directory, factoryOptions(actual.rules));
   const missing = missingRules(actual.rules, required);
   return [
     ...(missing.length > 0 ? [`lint rules are missing: ${missing.join(', ')}`] : []),
