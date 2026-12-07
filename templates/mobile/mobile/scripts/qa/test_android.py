@@ -458,6 +458,7 @@ touch "$apk"
                 "expo prebuild --clean --platform android --no-install",
                 "node scripts/check-data-protection.mjs android",
                 f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
+                f"--init-script {self.scripts}/build-cache.init.gradle "
                 "-PreactNativeDevServerIp=127.0.0.1 -PreactNativeArchitectures=x86_64 assembleRelease",
                 "java-options -Dqa.test=1 --enable-native-access=ALL-UNNAMED",
             ],
@@ -538,7 +539,11 @@ touch "$apk"
         self.run_script("build-android.sh")
         events = self.events.read_text().splitlines()
         self.assertEqual(events.count("expo prebuild --clean --platform android --no-install"), 1)
-        common = f"gradle -p {self.root}/mobile/android --no-daemon --build-cache -PreactNativeDevServerIp=127.0.0.1 --max-workers 3"
+        common = (
+            f"gradle -p {self.root}/mobile/android --no-daemon --build-cache "
+            f"--init-script {self.scripts}/build-cache.init.gradle "
+            "-PreactNativeDevServerIp=127.0.0.1 --max-workers 3"
+        )
         self.assertEqual(
             [event for event in events if event.startswith("gradle")],
             [
@@ -567,6 +572,23 @@ touch "$apk"
         self.assertIn(f"--init-script {init_script} ", self.events.read_text())
         self.assertIn("jobs=2", self.events.read_text())
         self.assertIn("-DCMAKE_JOB_POOLS=native=${nativeJobs}", init_script.read_text())
+
+    def test_the_gradle_build_cache_stays_inside_the_checkout(self) -> None:
+        self.fake_build_tools()
+        self.executable(
+            self.root / "mobile/android/gradlew",
+            r"""
+printf 'cache=%s\n' "$BAUKIT_QA_GRADLE_BUILD_CACHE" >> "$EVENTS"
+apk="$(dirname "$0")/app/build/outputs/apk/release/app-release.apk"
+mkdir -p "$(dirname "$apk")"
+touch "$apk"
+""",
+        )
+        self.run_script("build-android.sh")
+        self.assertIn(f"cache={self.root}/mobile/.qa/gradle-build-cache", self.events.read_text())
+        init_script = (self.scripts / "build-cache.init.gradle").read_text()
+        self.assertIn("System.getenv('BAUKIT_QA_GRADLE_BUILD_CACHE')", init_script)
+        self.assertIn("setDirectory(new File(directory))", init_script)
 
     def fake_build_tools(self) -> None:
         bin_dir = self.root / "bin"
