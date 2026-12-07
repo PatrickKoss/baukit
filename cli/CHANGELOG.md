@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit doctor` no longer requires `web/src/api.ts`. It checks that some file in `web/src` passes `traceparentProvider: telemetry.traceparentProvider` to the API runtime. Point `[doctor.sources] web_api` at the file to check only that one.
 - New mobile products have a generated Maestro flow that opens every static screen, and new web products a Playwright spec that opens every static page. `baukit doctor` requires the spec.
 - New products with a web or mobile client run knip, which fails on unused exports and import cycles. Strict products also fail on new code clones. The steps are `ts-unused` and `ts-duplicates`.
 - `baukit doctor` no longer requires `web/src/limits.ts`, and requires `mobile/src/limits.ts` only in products without auth.

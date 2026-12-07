@@ -1360,8 +1360,40 @@ fn doctor_requires_the_vite_client_for_a_vite_web_app() -> anyhow::Result<()> {
     let error = doctor(parent.path())
         .expect_err("a Vite web app without its client must fail")
         .to_string();
-    assert!(error.contains("web/src/api.ts"), "{error}");
+    assert!(error.contains("missing web_api wiring"), "{error}");
     assert!(error.contains("web/src/runtime-config.ts"), "{error}");
     assert!(error.contains("`@baukit/auth-web`"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn doctor_accepts_the_web_api_client_in_another_file() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = parent.path();
+    clerk_product(root, CLERK_PORTS)?;
+    fs::create_dir_all(root.join("web/src/http"))?;
+    fs::rename(
+        root.join("web/src/api.ts"),
+        root.join("web/src/http/client.ts"),
+    )?;
+    doctor(root)?;
+    Ok(())
+}
+
+#[test]
+fn doctor_requires_the_web_api_client_to_pass_the_trace_context() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = parent.path();
+    clerk_product(root, CLERK_PORTS)?;
+    let path = root.join("web/src/api.ts");
+    let source = fs::read_to_string(&path)?;
+    fs::write(
+        &path,
+        source.replace("traceparentProvider: telemetry.traceparentProvider,", ""),
+    )?;
+    let error = doctor(root)
+        .expect_err("a web API client without the trace context must fail")
+        .to_string();
+    assert!(error.contains("missing web_api wiring"), "{error}");
     Ok(())
 }

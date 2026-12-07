@@ -396,6 +396,7 @@ Each key points one wiring check at one file. The file must still contain the wi
 | `mobile_auth_tests` | `signIn` or `signInWithOidc` in a test |
 | `mobile_local_data` | `ScopedPersistenceRegistryStore` |
 | `mobile_persistence` | `ScopedPersistenceLifecycle` |
+| `web_api` | `traceparentProvider: telemetry.traceparentProvider` in the web API client |
 | `keycloak_policy_tests` | unittest coverage of `validate_realm` |
 | `keycloak_reconcile_tests` | unittest coverage of `load_reconcile_config`, `validate_inputs` or `RealmReconciler` |
 | `mcp_router`, `mcp_config`, `mcp_tools`, `mcp_drift` | The remote MCP router, config, tool registration and drift test |

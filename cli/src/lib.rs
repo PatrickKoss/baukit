@@ -173,7 +173,6 @@ const EXPECTED_WEB_FILES: &[&str] = &[
     "web/eslint.config.js",
     "web/vitest.config.ts",
     "web/src/App.tsx",
-    "web/src/api.ts",
     "web/src/runtime-config.ts",
     "web/src/tokens.css",
     "web/e2e/playwright.config.ts",

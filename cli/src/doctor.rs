@@ -392,6 +392,9 @@ fn validate_web(
             EXPECTED_WEB_AUTH_DEPENDENCIES
         });
     }
+    if !web_renders_expo_routes(root)? {
+        doctor_layout::validate_web_api_wiring(root, manifest, failures)?;
+    }
     validate_frontend_capability(root, "web", &dependencies, successes, failures)
 }
 
