@@ -49,7 +49,11 @@ the failure names it, and importing the function by name fixes the check. The ca
 the result, directly or through a helper function that merges the router parameter it receives. A
 merge counts when the router is wrapped in `rate_limited(...)` or `protect_routes(...)` under any
 path or `use` rename, such as `crate::rate_limits::rate_limited(...)`, or in
-`baukit_ratelimit::layers(...)`. A router that is never merged, or merged inside any other wrapper,
+`baukit_ratelimit::layers(...)`. A helper may also take a collection of routers and merge each
+one, in a `for router in routers` loop or in a `routers.into_iter().fold(..)` or `.for_each(..)`
+closure that calls `.merge(rate_limited(router, ..))`. The caller then passes the MCP router in an
+array or `vec!` literal, or in a local array binding, optionally through `.into_iter()`, `.iter()`
+and `.chain(..)`. A router that is never merged, or merged inside any other wrapper,
 fails the check.
 
 The server runs on rmcp 3.9.0 in stateless HTTP mode. It speaks protocol revision 2026-07-28 and

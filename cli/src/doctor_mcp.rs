@@ -202,16 +202,125 @@ fn passed_to_merging_function(caller: &str, bindings: &[&str], graph: &str) -> b
             let Some((parameter, _)) = parameter.split_once(':') else {
                 return false;
             };
-            if !body.contains(&format!(".merge({parameter})")) {
+            let direct = body.contains(&format!(".merge({parameter})"));
+            if !direct && !merges_each(body, parameter) {
                 return false;
             }
             caller.split(&format!("{name}(")).skip(1).any(|call| {
                 block(call, '(', ')')
-                    .and_then(|arguments| arguments.split(',').nth(index))
-                    .is_some_and(|argument| bindings.contains(&argument))
+                    .and_then(|arguments| top_level_parts(arguments, ',').nth(index))
+                    .is_some_and(|argument| {
+                        bindings.contains(&argument)
+                            || (!direct
+                                && bindings
+                                    .iter()
+                                    .any(|binding| carries(caller, argument, binding)))
+                    })
             })
         })
     })
+}
+
+const ITERATORS: [&str; 2] = [".into_iter()", ".iter()"];
+
+/// Whether `body` merges every element of the iterable `parameter`: `for x in parameter { ..merge(x).. }`
+/// or `parameter.into_iter()` followed by a `.fold`/`.for_each` closure whose element is merged.
+fn merges_each(body: &str, parameter: &str) -> bool {
+    let looped = [
+        String::new(),
+        ITERATORS[0].to_owned(),
+        ITERATORS[1].to_owned(),
+    ]
+    .iter()
+    .any(|iterator| {
+        body.split(&format!("in{parameter}{iterator}{{"))
+            .take(body.matches(&format!("in{parameter}{iterator}{{")).count())
+            .any(|before| {
+                before.rsplit_once("for").is_some_and(|(_, element)| {
+                    identifier(element) && body.contains(&format!(".merge({element})"))
+                })
+            })
+    });
+    if looped {
+        return true;
+    }
+    ITERATORS.iter().any(|iterator| {
+        body.split_once(&format!("{parameter}{iterator}"))
+            .is_some_and(|(before, after)| {
+                !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                    && closure_merges_element(after)
+            })
+    })
+}
+
+fn closure_merges_element(chain: &str) -> bool {
+    [".fold(", ".for_each("].iter().any(|method| {
+        chain.split(method).skip(1).any(|call| {
+            call.split_once('|')
+                .and_then(|(_, header)| header.split_once('|'))
+                .is_some_and(|(parameters, closure)| {
+                    let element = parameters.rsplit(',').next().unwrap_or(parameters);
+                    identifier(element) && closure.contains(&format!(".merge({element})"))
+                })
+        })
+    })
+}
+
+fn identifier(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether the iterable `argument` yields `binding`: an array, `vec!` or local array binding that
+/// lists it, also through `.into_iter()`, `.iter()` and `.chain(..)`.
+fn carries(caller: &str, argument: &str, binding: &str) -> bool {
+    let mut items = Vec::new();
+    let mut rest = argument;
+    let head_end = rest.find(".").unwrap_or(rest.len());
+    items.push(&rest[..head_end]);
+    rest = &rest[head_end..];
+    while !rest.is_empty() {
+        if let Some(next) = ITERATORS
+            .iter()
+            .find_map(|iterator| rest.strip_prefix(iterator))
+        {
+            rest = next;
+            continue;
+        }
+        let Some(chained) = rest.strip_prefix(".chain(") else {
+            return false;
+        };
+        let Some(inner) = block(chained, '(', ')') else {
+            return false;
+        };
+        items.push(inner);
+        rest = &chained[inner.len() + 1..];
+    }
+    items.iter().any(|item| {
+        let item = ITERATORS
+            .iter()
+            .find_map(|iterator| item.strip_suffix(iterator))
+            .unwrap_or(item);
+        item == binding || lists(item, binding) || bound_array_lists(caller, item, binding)
+    })
+}
+
+fn lists(array: &str, binding: &str) -> bool {
+    let array = array.strip_prefix("vec!").unwrap_or(array);
+    array
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .is_some_and(|inner| top_level_parts(inner, ',').any(|element| element == binding))
+}
+
+fn bound_array_lists(caller: &str, name: &str, binding: &str) -> bool {
+    identifier(name)
+        && top_level_parts(caller, ';').any(|statement| {
+            ["let", "letmut"].iter().any(|keyword| {
+                statement
+                    .strip_prefix(&format!("{keyword}{name}="))
+                    .is_some_and(|array| lists(array, binding))
+            })
+        })
 }
 
 fn top_level_parts(code: &str, delimiter: char) -> impl Iterator<Item = &str> {
@@ -835,5 +944,41 @@ fn validate(config: &McpConfig) { config.validate(); }
             "compose::mcp::router",
             &outside
         ));
+    }
+
+    #[test]
+    fn helper_that_merges_each_router_of_a_collection_counts() {
+        let fold = unwrap_rate_limited(
+            "fnmerge_rate_limited(core:&Core,api:Router,routers:implIntoIterator<Item=Router>)->Router{routers.into_iter().fold(api,|api,router|{api.merge(rate_limited(router,core.redis.clone(),&core.rate_limit))})}",
+        );
+        let looped = unwrap_rate_limited(
+            "fnmerge_rate_limited(mutapi:Router,routers:Vec<Router>)->Router{forrouterinrouters{api=api.merge(rate_limited(router,late));}api}",
+        );
+        for caller in [
+            "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,[platform,mcp])}",
+            "asyncfnrun(){letmcp=baukit_mcp::router(config);letlate=[platform,mcp];merge_rate_limited(core,api,late.into_iter().chain(browser))}",
+            "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,other.into_iter().chain(vec![mcp]))}",
+        ] {
+            assert!(router_merged(caller, &fold), "{caller}");
+        }
+        assert!(router_merged(
+            "fnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(api,vec![mcp])}",
+            &looped
+        ));
+        for caller in [
+            "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,[platform])}",
+            "asyncfnrun(){letmcp=baukit_mcp::router(config);letlate=[platform];merge_rate_limited(core,api,late.into_iter().chain(browser))}",
+            "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,[mcp].into_iter().filter(keep))}",
+            "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,mcp,[platform])}",
+        ] {
+            assert!(!router_merged(caller, &fold), "{caller}");
+        }
+        let unmerged = unwrap_rate_limited(
+            "fnmerge_rate_limited(core:&Core,api:Router,routers:implIntoIterator<Item=Router>)->Router{routers.into_iter().fold(api,|api,router|api.merge(cors(router)))}",
+        );
+        let dropped = "fnmerge_rate_limited(core:&Core,api:Router,routers:implIntoIterator<Item=Router>)->Router{routers.into_iter().fold(api,|api,router|api)}";
+        let caller = "asyncfnrun(){letmcp=baukit_mcp::router(config);merge_rate_limited(core,api,[platform,mcp])}";
+        assert!(!router_merged(caller, &unmerged));
+        assert!(!router_merged(caller, dropped));
     }
 }

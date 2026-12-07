@@ -212,7 +212,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `--root` | Directory to check. Default `.`. |
 | `--verbose` | Also prints hint-level `patterns` matches. |
 | `--fix` | `agent-docs` writes the managed `CLAUDE.md` block and the `AGENTS.md` symlink. |
-| `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. `security-txt` sets `Expires` 364 days from today. |
+| `--update` | `suppressions` lowers the maxima in `baukit-check.toml` to the current counts. `template-files` rewrites the recorded hashes. `security-txt` sets `Expires` 364 days from today in every `security.txt`, the backend and web copies alike. |
 
 ### Rules
 
@@ -244,7 +244,9 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 - `.merge(x)` in a crate whose directory ends in `-bin` where `x` is not a call to
   `rate_limited(`, `protect_routes(` or `baukit_ratelimit::layers(`. The first two count under any
   path, such as `crate::rate_limits::rate_limited(`, and through the file's `use` items, renames
-  included. A `use` that binds `rate_limited` to another function does not count.
+  included. A `use` that binds `rate_limited` to another function does not count. `x` may also
+  be a call to a function defined in the same file whose tail expression is one such call, for
+  example `fn limited(router: Router) -> Router { rate_limited(router, &limits) }`.
 - `opsService.type` in YAML set to anything but `ClusterIP`.
 - A CORS origin that is `null`. A CORS origin is a string under a key such as `allowedOrigins`,
   `cors_allowed_origins` or `publicApiOrigin`. A bare `origin` key does not count, and YAML files

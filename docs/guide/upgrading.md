@@ -72,8 +72,9 @@ same change:
 - A baukit commit that `scripts/quality-gate.local.sh` pins moves to the commit of the tag that
   `scripts/quality-gate.sh` checks out (`v<template_version>`), or the gate's preconditions fail.
 - `ref.tag` in `deploy/gitops/base/chart-source.yaml` names the target tag. Bump it together with
-  the crates: `deploy-model-values` reads the chart version from `baukit.toml`, so a tag on its
-  own, or crates on their own, fail with "expected Baukit chart X, found Y".
+  the crates. A product test that compares the chart against the Baukit version fails on either
+  bump alone. Such a test reads `template_version` from `baukit.toml` or the `ref.tag` above, not
+  `[dependencies.baukit] version`: a product with a path source has no version there.
 - The chart values follow the chart's migrations. From 0.40 the chart refuses an `ingress` block.
   [Move from ingress to HTTPRoutes](#move-from-ingress-to-httproutes) lists every file.
 
@@ -90,7 +91,11 @@ index. Give those elements a `testID` and tap by id. Run the linter with
 
 A product created before the root error boundary reported crashes needs the client telemetry relay
 in its backend. Mount `client_telemetry_router` with the late routers inside the IP rate limiter,
-the way a fresh render does, and add its row to `docs/threat-model.md`. A web product whose e2e
+the way a fresh render does, and add its row to `docs/threat-model.md`. A product whose
+route-observability conformance test (`baukit_test::assert_route_observability`) probes the
+composed API router lists `POST /telemetry/v1/logs` with its other undocumented routes and passes
+it to `without_forced_failure`: the relay has no port to fail, so it answers the forced-failure
+probe with 400. A fresh render probes only the API crate's router, which does not mount the relay. A web product whose e2e
 helpers predate `collectPageErrors` copies `web/e2e/tests/console-warnings.ts` before the smoke
 spec. Under `"type": "module"` an e2e helper uses `import.meta.dirname`, because `__dirname` does
 not exist there.
@@ -109,7 +114,7 @@ make lockfiles
 ```
 
 `agent-docs --fix` rewrites the managed rules block in `CLAUDE.md`. `template-files --update`
-records the new hashes, and fails on a template-owned file the re-render did not write or that still differs from the template. `security-txt --update` sets `Expires` in every `security.txt` to 364 days
+records the new hashes, and fails on a template-owned file the re-render did not write or that still differs from the template. `security-txt --update` sets `Expires` in every `security.txt`, the backend and web copies alike, to 364 days
 from today; re-rendering never touches those files, because the product owns them, and keeps any `Policy` or `Canonical` lines you added. A product
 created before `security.txt` existed gets the files from the re-render. Keep unrelated dependency bumps out of this change.
 

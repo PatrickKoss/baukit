@@ -120,6 +120,78 @@ pub(crate) fn limiting_wrapper(call: &str, imports: &Imports) -> Option<usize> {
     (limited && call.get(length..)?.starts_with('(')).then_some(length + 1)
 }
 
+/// Names of the functions in whitespace-free `code` whose tail expression is one call to an
+/// IP-limiting wrapper, optionally inside `Ok(..)` and followed by `?`. Their result is a
+/// rate-limited router.
+pub(crate) fn limiting_helpers(code: &str, imports: &Imports) -> Vec<String> {
+    let mut helpers = Vec::new();
+    for (index, _) in code.match_indices("fn") {
+        let before = code.get(..index).unwrap_or_default();
+        if before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let rest = code.get(index + "fn".len()..).unwrap_or_default();
+        let Some(length) = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) else {
+            continue;
+        };
+        let (name, signature) = rest.split_at(length);
+        let Some(body) = signature
+            .split_once('{')
+            .and_then(|(_, body)| closing(body, '{', '}').and_then(|end| body.get(..end)))
+        else {
+            continue;
+        };
+        if !name.is_empty() && tail_is_limited(body, imports) {
+            helpers.push(name.to_owned());
+        }
+    }
+    helpers
+}
+
+fn tail_is_limited(body: &str, imports: &Imports) -> bool {
+    let Some(tail) = top_level_tail(body) else {
+        return false;
+    };
+    let inner = tail
+        .strip_prefix("Ok(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or(tail);
+    let Some(wrapper) = limiting_wrapper(inner, imports) else {
+        return false;
+    };
+    let arguments = inner.get(wrapper..).unwrap_or_default();
+    closing(arguments, '(', ')')
+        .and_then(|end| arguments.get(end + 1..))
+        .is_some_and(|suffix| matches!(suffix, "" | "?"))
+}
+
+fn top_level_tail(body: &str) -> Option<&str> {
+    let mut depth = 0_usize;
+    let mut start = 0;
+    for (offset, character) in body.char_indices() {
+        match character {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ';' if depth == 0 => start = offset + 1,
+            _ => {}
+        }
+    }
+    body.get(start..).filter(|tail| !tail.is_empty())
+}
+
+/// Offset of the bracket that closes the one opened just before `code`.
+fn closing(code: &str, open: char, close: char) -> Option<usize> {
+    let mut depth = 1_usize;
+    code.char_indices().find_map(|(offset, character)| {
+        if character == open {
+            depth += 1;
+        } else if character == close {
+            depth -= 1;
+        }
+        (depth == 0).then_some(offset)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +215,22 @@ mod tests {
             ]
         );
         assert_eq!(imports.globs, [path("self::wiring")]);
+    }
+
+    #[test]
+    fn limiting_helpers_are_functions_whose_tail_is_a_limiting_call() {
+        let code = concat!(
+            "fnlimited(router:Router,late:&Late)->Router{rate_limited(router,late)}",
+            "fnprotected(r:Router)->Result<Router,Error>{letx=1;Ok(protect_routes(r,x)?)}",
+            "fnunwrapped(router:Router)->Router{router}",
+            "fndiscarded(router:Router)->Router{rate_limited(router.clone(),late);router}",
+            "fnpartial(router:Router)->Router{rate_limited(a,late).merge(router)}",
+            "fncors_only(router:Router)->Router{cors(router)}",
+        );
+        assert_eq!(
+            limiting_helpers(code, &Imports::default()),
+            ["limited", "protected"]
+        );
     }
 
     #[test]
