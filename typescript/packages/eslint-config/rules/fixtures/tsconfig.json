@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "strict": true, "jsx": "preserve", "noEmit": true },
+  "include": ["file.tsx"]
+}
