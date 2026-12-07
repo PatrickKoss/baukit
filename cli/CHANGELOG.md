@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `baukit check model-traces` counts a trace test that a crate declares as a `[[test]]` target outside its directory (`path = "../../tests/flows.rs"`), and that target's modules. It also counts a test in a crate that depends on the emitting crate, and one that writes traces through a helper such as `ModelTrace::to_dir(` instead of calling `TraceRun::new(` itself. Before, a workspace `tests/` layout reported "no test writes traces" even though its trace tests ran.
+
 ## [0.41.0] - 2026-12-07
 
 - `baukit doctor` fails an `@baukit/*` pin to a packed tarball (`file:...tgz`) or a `link:` in `package.json` or `pnpm-workspace.yaml`, under every dependency source, and names the registry version to pin. A registry product's pins in `pnpm-workspace.yaml` are now checked too.
