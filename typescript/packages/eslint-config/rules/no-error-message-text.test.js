@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import rule from './no-error-message-text.js';
 import { testRule } from './rule-tester.js';
 
@@ -19,4 +21,11 @@ testRule('no-error-message-text', rule, {
     [`const textOf = (error: unknown) => ${text};`, 'text'],
     [`const state = { status: "failed", message: ${text} };`, 'text'],
   ],
+});
+
+test('no-error-message-text names the handling it accepts', () => {
+  assert.match(
+    Object.values(rule.meta.messages).join(' '),
+    /A worker or another channel sends the code/,
+  );
 });

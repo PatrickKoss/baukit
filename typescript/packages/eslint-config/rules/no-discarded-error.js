@@ -21,7 +21,7 @@ export default {
     docs: { description: 'Disallow failure handling that drops the error' },
     messages: {
       state:
-        'The error is lost after this state change. Use `useAsyncAction` from `@baukit/async/react`, which keeps it, or report the error.',
+        'The error is lost after this state change. Use `useAsyncAction` from `@baukit/async/react`, which keeps it, or read the caught error: choose the user message from it, such as with `hasErrorCode` from `@baukit/type-guards`, or report it to telemetry. A fixed message without the error does not count.',
       ignored:
         'This hides every failure. Use `ignoreFailure(promise, reason)` from `@baukit/async`, or handle the error.',
     },

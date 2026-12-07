@@ -103,3 +103,26 @@ describe('@baukit/eslint-config', () => {
     assert.equal(await eslint.isPathIgnored('public/sw.js'), false);
   });
 });
+
+describe('reactWeb', () => {
+  it('finds label text three elements deep', async () => {
+    const eslint = new ESLint({
+      overrideConfigFile: true,
+      overrideConfig: [
+        ...reactWeb(),
+        { ...tseslint.configs.disableTypeChecked, files: ['**/*.tsx'] },
+      ],
+    });
+    const label = (text) => `export const A = () => <label>${text}<input /></label>;\n`;
+    const lint = async (code) => {
+      const [result] = await eslint.lintText(code, { filePath: 'src/A.tsx' });
+      return result.messages
+        .map(({ ruleId }) => ruleId)
+        .filter((id) => id?.startsWith('jsx-a11y/'));
+    };
+    assert.deepEqual(await lint(label('<span><strong>Name</strong></span>')), []);
+    assert.deepEqual(await lint(label('<span><span><strong>Name</strong></span></span>')), [
+      'jsx-a11y/label-has-associated-control',
+    ]);
+  });
+});

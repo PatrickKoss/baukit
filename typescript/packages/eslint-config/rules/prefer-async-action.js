@@ -1,5 +1,7 @@
 import { ancestor, isFunction, isStateUpdate, some } from './ast.js';
 
+const returnsValue = (node) => node.type === 'ReturnStatement' && node.argument !== null;
+
 const setsFlag = (value) => (node) =>
   isStateUpdate(node) && node.arguments.length === 1 && node.arguments[0].value === value;
 
@@ -9,7 +11,7 @@ export default {
     docs: { description: 'Disallow a hand-written busy flag around `try` and `finally`' },
     messages: {
       busyFlag:
-        'Use `useAsyncAction` from `@baukit/async/react`, or `useMutation` in apps with React Query. Both track the pending run. When a caller awaits the action, use `useMutation` and `mutateAsync`, or let the caller read `state` instead of awaiting.',
+        'Use `useAsyncAction` from `@baukit/async/react`, or `useMutation` in apps with React Query. Both track the pending run.',
     },
     schema: [],
   },
@@ -29,7 +31,8 @@ export default {
         );
         const body = ancestor(node, isFunction);
         const raises = (child) => setsFlag(true)(child) && cleared.includes(child.callee.name);
-        if (body !== undefined && some(sourceCode, body, raises)) {
+        if (body === undefined || some(sourceCode, body.body, returnsValue, isFunction)) return;
+        if (some(sourceCode, body, raises)) {
           context.report({ node, messageId: 'busyFlag' });
         }
       },

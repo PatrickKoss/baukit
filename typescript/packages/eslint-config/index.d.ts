@@ -23,6 +23,11 @@ export interface ProjectOptions {
   readonly tsconfigs?: string[];
   /** Plain JavaScript that runs in a browser. The default is `public/` and `*.browser.{js,mjs}`. */
   readonly browserFiles?: string[];
+  /**
+   * Variables and types `@tanstack/query/exhaustive-deps` accepts outside the query key, such as an
+   * injected API client. Only for values that never change what the query returns.
+   */
+  readonly stableQueryDeps?: { readonly variables?: string[]; readonly types?: string[] };
 }
 
 export interface AppOptions extends ProjectOptions {
