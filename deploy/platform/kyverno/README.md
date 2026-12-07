@@ -27,6 +27,14 @@ Settings that matter:
   93% of its allocations there, with a live heap near 40 MiB. Kyverno sets `GOMEMLIMIT` to 0.9 of the
   container limit (`--autoMemLimitRatio`), so at 144Mi the GC ran thousands of times a minute and
   spikes still hit the limit. The platform e2e suites peak at 134 MiB with 192Mi.
+- the admission controller has 448Mi and shows about 400 MiB in the e2e memory peaks. That is
+  Kyverno's `GOMEMLIMIT` (0.9 of the limit) at work, not need: the GC lets the heap grow to the soft
+  limit. A heap profile under eight parallel suites showed a live heap of 146-175 MiB and 60 GCs in
+  13 minutes. About 114 MiB of it is the compiled `ValidatingPolicy` set, which the reconciler builds
+  once per policy change (`pkg/cel/policies/vpol/engine/reconciler.go`), each with its own base CEL
+  environment. `resource.List` goes to the API server uncached (`pkg/cel/libs/context.go`) and
+  allocated 35 MiB in the whole run; the image verification cache held under 2 MiB. Raise the limit
+  only when the live heap, not the working set, nears the soft limit.
 - the admission and reports controllers may open HTTPS connections to the internet. Both fetch
   image signatures for `verify-baukit-images`, at admission and in background scans.
 - webhooks skip `kube-system`, `flux-system` and `kyverno`, so a broken policy cannot block the

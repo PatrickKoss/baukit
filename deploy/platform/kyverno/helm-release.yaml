@@ -97,6 +97,8 @@ spec:
         enabled: true
         namespace: kyverno
     admissionController:
+      # The working set sits near 400 MiB because Kyverno sets GOMEMLIMIT to 0.9 of the limit and
+      # the GC lets the heap grow to it. The live heap is 175 MiB, two thirds compiled policies.
       priorityClassName: platform-critical
       replicas: 1
       podDisruptionBudget:
