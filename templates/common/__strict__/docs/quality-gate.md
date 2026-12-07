@@ -70,7 +70,7 @@ step_dashboard_coverage() {
 
 A product step that runs Node code from `web/` or `mobile/`, such as `node --test` inside an overridden `step_scripts_tests`, starts with `require_node_modules web web-install` (or `mobile mobile-install`). `--step` runs one step without its dependencies, and fast-lane steps cannot wait for the install steps, so on a fresh checkout the step otherwise fails with only `Cannot find module`. The helper exits 1 and names the install step to run first.
 
-{% if context.web or context.mobile %}The `ts-format` step runs `baukit-format` from `@baukit/eslint-config`. It fails when a tracked file of an app, or a TypeScript or JavaScript file elsewhere, differs from the prettier format of `@baukit/eslint-config/prettier`. It skips files with `@generated` in the first lines, `pnpm-lock.yaml` and `privacy-manifest.json`. `corepack pnpm --dir {{ "web" if context.web else "mobile" }} exec baukit-format --write` formats the rest.
+{% if context.web or context.mobile %}The `ts-format` step runs `baukit-format` from `@baukit/eslint-config`. It fails when a tracked file of an app, or a TypeScript or JavaScript file elsewhere, differs from the prettier format of `@baukit/eslint-config/prettier`. It skips the directories the lint ignores (`dist/`, `coverage/`, `generated/`, `.expo/`, `.turbo/`), files with `@generated` in the first lines, `pnpm-lock.yaml` and `privacy-manifest.json`. `corepack pnpm --dir {{ "web" if context.web else "mobile" }} exec baukit-format --write` formats the rest.
 
 The `ts-unused` step runs `knip --production` in each app. It fails on a file, export or type that only tests use, and on an import cycle. When a tool loads a file that no other file imports, add the file to `entry` in the app's `knip.json`.
 

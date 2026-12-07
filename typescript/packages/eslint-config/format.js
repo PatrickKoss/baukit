@@ -2,7 +2,13 @@ import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { format, getFileInfo } from 'prettier';
 import config from './prettier.js';
-import { CODE_FILE, findPackage, isGenerated, trackedFiles } from './repository.js';
+import {
+  CODE_FILE,
+  findPackage,
+  isGenerated,
+  isGeneratedOutput,
+  trackedFiles,
+} from './repository.js';
 
 /** Generated files that cannot hold an `@generated` comment. */
 const GENERATED_FILES = new Set(['pnpm-lock.yaml', 'privacy-manifest.json']);
@@ -26,7 +32,7 @@ export async function unformatted(root, paths, { write = false } = {}) {
   const files = [];
   for (const file of trackedFiles(root, paths)) {
     const path = join(root, file);
-    if (!isCovered(root, path)) continue;
+    if (isGeneratedOutput(file) || !isCovered(root, path)) continue;
     const { inferredParser } = await getFileInfo(path, { resolveConfig: false });
     if (inferredParser === null || isGenerated(path)) continue;
     const source = readFileSync(path, 'utf8');

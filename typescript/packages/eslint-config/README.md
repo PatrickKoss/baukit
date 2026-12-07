@@ -165,7 +165,9 @@ files. Run `pnpm install` there and audit again.
 - every file type prettier formats in a package below the repository root,
 - TypeScript and JavaScript files outside the packages.
 
-It skips `pnpm-lock.yaml`, `privacy-manifest.json` and files with `@generated` in their first 5 lines,
+It skips the directories lint ignores (`dist/`, `coverage/`, `generated/`, `.expo/`, `.turbo/`), so generated
+JSON that cannot hold a comment keeps its generator's layout. It also skips `pnpm-lock.yaml`,
+`privacy-manifest.json` and files with `@generated` in their first 5 lines,
 and ignores `.prettierignore` and other prettier configs. Both commands read each `PATH` from the
 directory they run in and check the whole repository without one. For editors, set this in `package.json`:
 
