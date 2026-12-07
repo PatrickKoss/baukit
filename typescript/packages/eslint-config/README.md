@@ -184,13 +184,13 @@ ESLint 10 has no `unix` formatter, and no template script uses one. For one find
 
 ## Exports
 
-| Export                                                      | What it is                                                                           |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `scripts(options)`                                          | Plain JavaScript without type information. `globals` defaults to Node's.             |
-| `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`, label text up to 3 levels deep. |
-| `baseRules`, `testRelaxedRules`                             | The rule records the factories add.                                                  |
-| `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                                   |
-| `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                               |
+| Export                                                      | What it is                                                                                                              |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `scripts(options)`                                          | Plain JavaScript without type information. `globals` defaults to Node's.                                                |
+| `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`, label text up to 3 levels deep, `tabIndex={0}` on `role="region"`. |
+| `baseRules`, `testRelaxedRules`                             | The rule records the factories add.                                                                                     |
+| `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                                                                      |
+| `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                                                                  |
 
 - The factories start from `@eslint/js` recommended, typescript-eslint `strictTypeChecked` and
   `stylisticTypeChecked`, and the Baukit limits: 80 lines per function, 500 lines per file,

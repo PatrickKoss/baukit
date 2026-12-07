@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `jsx-a11y/no-noninteractive-tabindex` lets an element with `role="region"` take `tabIndex={0}`, so a scrollable region with an accessible name can get keyboard focus, as axe's `scrollable-region-focusable` rule requires.
+
 ## 0.41.0
 
 - Breaking: `baukit/no-error-message-text` fails `error instanceof Error ? error.message : ...` as a value the app uses, and that includes a property of a message a worker posts. Such a worker sends a code instead, for example `{ type: 'failed', requestId, code: 'analysis_failed' }`, and the page rejects with `new CodedError(code)` from `@baukit/type-guards` and maps the code to a text.
