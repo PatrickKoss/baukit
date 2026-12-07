@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check observability` no longer asks for a product dashboard or alert for an emitted catalog metric such as `db_pool_acquire_timeouts_total`. Baukit's own dashboards and alerts query every catalog metric, and a test keeps it so.
 - `baukit check security` accepts `.merge(x)` in a bin crate when `x` calls a function of the same file whose tail expression is `rate_limited(..)`, `protect_routes(..)` or `baukit_ratelimit::layers(..)`. A merge through any other helper still fails.
 - `baukit doctor`'s MCP wiring check accepts a helper that merges each router of a collection through `.merge(rate_limited(router, ..))` in a `for` loop or a `.fold`/`.for_each` closure, when the caller passes the MCP router in an array, `vec!` or local array binding, also through `.into_iter()` and `.chain(..)`. Before, it needed the literal `.merge(rate_limited(mcp`.
 - `baukit check security-txt --update` says in its help that it renews every `security.txt`, the backend and web copies alike.
