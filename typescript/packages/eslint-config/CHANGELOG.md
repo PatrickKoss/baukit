@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `baukit/prefer-async-action` skips a function that returns a value, because `useAsyncAction` cannot hand a result to a caller that awaits it.
+- `baukit/prefer-async-action` names the form for an action its callers await: `runAsync` of `useAsyncAction`, or `useMutation` with `mutateAsync`.
 - `baukit-format` skips `@baukit/ui-tokens` output by its `@generated` header; a test pins both token headers.
 - `baukit-lint-audit` compares a file against the factory called with the `tokenFiles` its config passed, so a token file such as `src/palette.ts` no longer reports `expo/prefer-box-shadow` as missing.
 - `webApp`, `mobileApp` and `extension` take `stableQueryDeps`, the upstream `allowlist` of `@tanstack/query/exhaustive-deps`, for an injected API client. The audit accepts it. The README says how to handle `no-unstable-default-props` on a call that returns a string and a query derived from local data.

@@ -158,4 +158,32 @@ describe('useAsyncAction', () => {
     });
     expect(result.current.state).toEqual({ status: 'running' });
   });
+
+  it('resolves runAsync with the value and tracks the pending run', async () => {
+    const answer = Promise.withResolvers<boolean>();
+    const { result } = renderHook(() => useAsyncAction((_id: string) => answer.promise));
+    let first: Promise<unknown> = Promise.resolve();
+    let second: Promise<unknown> = Promise.resolve();
+    act(() => {
+      first = result.current.runAsync('a');
+      second = result.current.runAsync('b');
+    });
+    expect(result.current.state).toEqual({ status: 'running' });
+    await expect(second).resolves.toEqual({ status: 'skipped' });
+    await settle(() => {
+      answer.resolve(true);
+    });
+    await expect(first).resolves.toEqual({ status: 'done', value: true });
+    expect(result.current.state).toEqual({ status: 'done', value: true });
+  });
+
+  it('resolves runAsync with a rejected run instead of rejecting', async () => {
+    const { result } = renderHook(() => useAsyncAction(() => Promise.reject(failure)));
+    let outcome: Promise<unknown> = Promise.resolve();
+    await settle(() => {
+      outcome = result.current.runAsync();
+    });
+    await expect(outcome).resolves.toEqual({ status: 'failed', error: failure });
+    expect(result.current.state).toEqual({ status: 'failed', error: failure });
+  });
 });

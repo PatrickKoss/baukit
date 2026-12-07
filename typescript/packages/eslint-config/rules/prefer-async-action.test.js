@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import rule from './prefer-async-action.js';
 import { testRule } from './rule-tester.js';
 
@@ -7,10 +9,16 @@ testRule('prefer-async-action', rule, {
     'async function run() { try { await save(); } finally { release(); } }',
     'async function run() { try { await save(); } finally { setOpen(false); } }',
     'async function run(id) { setBusy(id); try { await save(); } finally { setBusy(undefined); } }',
-    'async function decide() { setBusy(true); try { return await save(); } finally { setBusy(false); } }',
-    'async function decide() { setBusy(true); try { await save(); return true; } catch { return false; } finally { setBusy(false); } }',
   ],
   invalid: [
+    [
+      'async function decide() { setBusy(true); try { return await save(); } finally { setBusy(false); } }',
+      'busyFlag',
+    ],
+    [
+      'async function decide() { if (!ready) return false; setBusy(true); try { await save(); return true; } finally { setBusy(false); } }',
+      'busyFlag',
+    ],
     [
       'async function run() { setBusy(true); try { await save(); } finally { setBusy(false); } }',
       'busyFlag',
@@ -24,4 +32,8 @@ testRule('prefer-async-action', rule, {
       'busyFlag',
     ],
   ],
+});
+
+test('prefer-async-action names runAsync and mutateAsync', () => {
+  assert.match(rule.meta.messages.busyFlag, /`runAsync`.*`mutateAsync`/);
 });

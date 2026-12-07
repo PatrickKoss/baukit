@@ -16,15 +16,27 @@ export interface AsyncData<T> {
   readonly reload: () => void;
 }
 
+/** How a `runAsync` call ended. `skipped` means an earlier run was still pending. */
+export type AsyncOutcome<T> =
+  | { readonly status: 'skipped' }
+  | { readonly status: 'failed'; readonly error: unknown }
+  | { readonly status: 'done'; readonly value: T };
+
 export interface AsyncAction<Args extends readonly unknown[], T> {
   readonly state: AsyncState<T>;
   /** Starts the action. Does nothing while an earlier run is pending. */
   readonly run: (...args: Args) => void;
+  /**
+   * Starts the action like `run` and resolves with its outcome for a caller that needs it. It never
+   * rejects: a failure is in the outcome and in `state`.
+   */
+  readonly runAsync: (...args: Args) => Promise<AsyncOutcome<T>>;
   /** Returns to `idle` and drops the result of a pending run. */
   readonly reset: () => void;
 }
 
 const IDLE = { status: 'idle' } as const;
+const SKIPPED = { status: 'skipped' } as const;
 const RUNNING = { status: 'running' } as const;
 
 /** Reports how `work` ends to `onSettled`, also when `work` throws before it returns a promise. */
@@ -87,15 +99,19 @@ export function useAsyncAction<Args extends readonly unknown[], T>(
   const [state, setState] = useState<AsyncState<T>>(IDLE);
   const pending = useRef<symbol>(undefined);
 
-  const run = useCallback(
-    (...args: Args) => {
-      if (pending.current !== undefined) return;
+  const start = useCallback(
+    (args: Args, onOutcome: (outcome: AsyncOutcome<T>) => void) => {
+      if (pending.current !== undefined) {
+        onOutcome(SKIPPED);
+        return;
+      }
       const current = Symbol('run');
       pending.current = current;
       setState(RUNNING);
       settle(
         () => action(...args),
         (outcome) => {
+          if (outcome.status === 'done' || outcome.status === 'failed') onOutcome(outcome);
           if (pending.current !== current) return;
           pending.current = undefined;
           setState(outcome);
@@ -105,10 +121,25 @@ export function useAsyncAction<Args extends readonly unknown[], T>(
     [action],
   );
 
+  const run = useCallback(
+    (...args: Args) => {
+      start(args, () => undefined);
+    },
+    [start],
+  );
+
+  const runAsync = useCallback(
+    async (...args: Args) =>
+      new Promise<AsyncOutcome<T>>((resolve) => {
+        start(args, resolve);
+      }),
+    [start],
+  );
+
   const reset = useCallback(() => {
     pending.current = undefined;
     setState(IDLE);
   }, []);
 
-  return { state, run, reset };
+  return { state, run, runAsync, reset };
 }
