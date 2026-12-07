@@ -1,0 +1,72 @@
+# Review lanes
+
+Give each lane agent its section, the scope, the tool output from step 2 and the finding format. Each lane
+reads code and runs read-only commands. Skip a check whose subject the repo lacks (no backend, no mobile app)
+and say so.
+
+## adoption
+
+Hand-rolled code where a baukit crate or package already does the job.
+
+- Read [adoption-catalog.md](adoption-catalog.md). For each entry, search the scope for code that does what
+  the unit does without using it: a raw `reqwest::Client`, a local retry loop, a homemade rate limiter, a
+  local type guard, a token store in `localStorage`.
+- The evidence command is a `grep -rn` or `rg -n` that prints the hand-rolled lines. The acceptance command
+  is the same search returning nothing plus the tests of the touched module.
+
+## maintainability
+
+- `baukit check file-size suppressions lints` output.
+- Functions with deep nesting, long parameter lists or mixed I/O and domain logic. Domain code that imports a
+  framework or does I/O without a port.
+- Duplicate logic in two places that will drift. Dead code the compiler or linter misses (unused exports,
+  unreachable branches).
+
+## security
+
+- The threat model (`docs/threat-model.md` or the repo's equivalent) lists every route group, webhook,
+  integration, queue and upload in scope. A boundary without a row is a finding.
+- The suites from the `baukit-security-testing` skill exist for each boundary: cross-tenant denial per route
+  that takes an id, fuzz targets for decoders of untrusted bytes, SSRF tests for outbound URLs, limit tests.
+- SQL on tenant data puts the owner in the `WHERE`. Every route sits inside the rate limiter. Outbound HTTP
+  goes through `baukit-egress`. Secret types do not derive `Debug`. Browser code keeps tokens out of storage.
+- `baukit check security security-txt policy` output.
+
+## reliability
+
+- Every outbound call has a timeout, a bounded retry with backoff and, for a dependency that can be down, a
+  circuit breaker (`baukit-resilience`).
+- Handlers and jobs that can run twice are idempotent: an idempotency key, a unique constraint, or a claim.
+- Jobs go through the outbox (`baukit-jobs`), not a spawned task that dies with the process.
+- `baukit check continuity` output, and readiness checks for each backing service.
+
+## correctness
+
+- Critical paths (money, authorization, idempotency, parsers, erasure) have a model or a proof where the
+  `baukit-critical-proofs` and `baukit-model` skills say they need one. `baukit check proofs model-traces`
+  output.
+- Each fail case of a changed function has a test: invalid input, not found, conflict, timeout, a second
+  principal.
+- Run the tests of the scope and record failures as findings with the test command as evidence.
+
+## observability
+
+- `baukit check operability observability` output.
+- Every route and job kind produces a span. Errors are logged once, with the request id. New metrics follow
+  the naming rules and appear on a dashboard or alert.
+- Alerts have a runbook.
+
+## docs
+
+- `baukit check` with the `docs` rule in CLIs that ship it. Otherwise check by hand: finished plans left in
+  `docs/plans/`, plan or audit files outside it, a missing `docs/README.md` index, a runbook per alert.
+- The README and guide pages describe what the scope changed. Commands named in docs exist.
+
+## qa (optional)
+
+Run the `qa` skill against the running app and turn its report entries into findings. The evidence command
+is the reproduction step.
+
+## accessibility (optional)
+
+Use the `baukit-accessibility` skill's checks on the screens in scope.
