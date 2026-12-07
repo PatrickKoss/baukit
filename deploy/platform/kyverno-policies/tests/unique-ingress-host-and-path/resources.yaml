@@ -51,3 +51,39 @@ spec:
                 name: web
                 port:
                   name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: own-http-route
+  namespace: shop
+spec:
+  rules:
+    - host: moving.example.test
+      http:
+        paths:
+          - path: /blog
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: http-route-clash
+  namespace: blog
+spec:
+  rules:
+    - host: gateway.example.test
+      http:
+        paths:
+          - path: /blog
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  name: http

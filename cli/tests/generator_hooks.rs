@@ -199,20 +199,13 @@ fn gitops_overlays_take_domain_registry_and_realm_from_the_manifest() -> anyhow:
         "[gitops]\ndomain = \"lab.home.test\"\nregistry = \"ghcr.io/owner\"\nrealm = \"shared\"\n",
     )?;
     let testing = fs::read_to_string(root.join("deploy/gitops/testing/kustomization.yaml"))?;
-    assert!(testing.contains("Host(`lab-app-testing.lab.home.test`)"));
+    assert!(testing.contains("value: lab-app-testing.lab.home.test\n"));
     assert!(testing.contains("namespace: lab-app-testing"));
     let production = fs::read_to_string(root.join("deploy/gitops/production/kustomization.yaml"))?;
-    assert!(production.contains("Host(`lab-app.lab.home.test`)"));
+    assert!(production.contains("value: lab-app.lab.home.test\n"));
     let environment = fs::read_to_string(root.join("deploy/gitops/production/environment.yaml"))?;
     assert!(environment.contains("value: https://id.lab.home.test/realms/shared"));
     assert!(environment.contains("value: lab-app-production"));
-    let edge = fs::read_to_string(root.join("deploy/gitops/base/edge.yaml"))?;
-    assert!(
-        edge.contains(
-            "      - main: lab.home.test\n        sans:\n          - \"*.lab.home.test\"\n"
-        )
-    );
-    assert!(!edge.contains("tls: {}"));
     let base = fs::read_to_string(root.join("deploy/gitops/base/helmrelease.yaml"))?;
     assert!(base.contains("repository: ghcr.io/owner/lab-app-api"));
     let release = fs::read_to_string(root.join("scripts/release.sh"))?;
@@ -539,11 +532,11 @@ fn generate_gitops_deploys_the_web_image_only_for_web_products() -> anyhow::Resu
             ),
             (
                 "testing/kustomization.yaml",
-                format!("Host(`{app}-web-testing.lab.example.com`)"),
+                format!("value: {app}-web-testing.lab.example.com\n"),
             ),
             (
                 "production/kustomization.yaml",
-                format!("Host(`{app}-web.lab.example.com`)"),
+                format!("value: {app}-web.lab.example.com\n"),
             ),
             (
                 "testing/environment.yaml",

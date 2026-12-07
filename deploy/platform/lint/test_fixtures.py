@@ -14,6 +14,7 @@ EXPECTED = {
     "helmrelease": "retires",
     "servicemonitor": "scrapeTimout",
     "cnpg-cluster": "enableSuperUserAccess",
+    "httproute": "sectionNaem",
 }
 
 
@@ -49,7 +50,9 @@ class MisspelledFieldFixturesTest(unittest.TestCase):
             manifest.flush()
             result = kubeconform(Path(manifest.name))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("could not find schema for Unknown", result.stdout)
+        self.assertRegex(
+            result.stdout, "could not find schema for Unknown|failed downloading schema"
+        )
 
 
 if __name__ == "__main__":

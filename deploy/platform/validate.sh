@@ -24,12 +24,12 @@ schema_template="$schema_dir/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json"
 
 # Core kinds come from the default kubernetes-json-schema location, cached offline.
 # Every custom resource kind needs a schema generated from its CRD, so a kind
-# without one is an error.
+# without one is an error. The generated schemas come first, because kubeconform caches no 404.
 run_kubeconform() {
   kubeconform -strict -summary \
     -cache "$cache_dir/kubeconform-schemas" \
-    -schema-location default \
     -schema-location "$schema_template" \
+    -schema-location default \
     "$@"
 }
 
@@ -229,6 +229,31 @@ chart_ref_field() {
   ' "$document"
 }
 
+# Checks out config/crd of the commit that the gateway-api GitRepository pins, unless cached. Git
+# verifies the content against the commit hash.
+ensure_gateway_api() {
+  local source_file="$platform_dir/gateway-api/git-repository.yaml"
+  local commit url checkout
+  commit=$(spec_ref_field "$source_file" commit)
+  url=$(spec_url "$source_file")
+  if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'ERROR: %s pins no commit\n' "$source_file" >&2
+    return 1
+  fi
+  gateway_api_dir="$cache_dir/gateway-api-$commit"
+  [[ -d $gateway_api_dir ]] && return 0
+  printf '==> fetching %s at %s\n' "$url" "$commit"
+  checkout="$work_dir/gateway-api"
+  if ! git init --quiet --bare "$checkout.git" ||
+    ! git -C "$checkout.git" fetch --quiet --depth 1 "$url" "$commit" ||
+    ! mkdir "$checkout" ||
+    ! git -C "$checkout.git" archive "$commit" config/crd | tar -x -C "$checkout"; then
+    printf 'ERROR: Gateway API %s is not cached and could not be fetched\n' "$commit" >&2
+    return 1
+  fi
+  mv -- "$checkout" "$gateway_api_dir"
+}
+
 # Pulls one chart archive to $4 unless it is cached. An OCI pull must report the pinned digest $5.
 fetch_chart() {
   local release_label=$1
@@ -296,6 +321,7 @@ status=0
 rendered_bases=0
 rendered_charts=0
 rendered_overlays=0
+ensure_gateway_api || exit 1
 
 mapfile -d '' bases < <(
   find "$platform_dir" -mindepth 1 -maxdepth 1 -type d ! -name overlays \
@@ -485,7 +511,7 @@ if [[ -d "$platform_dir/overlays" ]]; then
     ((rendered_overlays += 1))
     # The spec.path of each Flux Kustomization the overlay renders, built together: what Flux applies.
     if ! applied_paths="$(PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/flux_applied.py" \
-      "$rendered_dir/overlay-${overlay##*/}.yaml" | tr '\0' '\n')"; then
+      --source-root "gateway-api=$gateway_api_dir" "$rendered_dir/overlay-${overlay##*/}.yaml" | tr '\0' '\n')"; then
       status=1
       continue
     fi
@@ -504,6 +530,14 @@ fi
 # policies see the platform pods it runs there.
 printf '==> tenant universe: kustomize build\n'
 if kustomize build "$platform_dir/lint/tenant-universe" >"$rendered_dir/overlay-tenant-universe.yaml"; then
+  ((rendered_overlays += 1))
+else
+  status=1
+fi
+
+# The product Gateway a platform repository stamps per tenant namespace.
+printf '==> product gateway universe: kustomize build\n'
+if kustomize build "$platform_dir/lint/product-gateway-universe" >"$rendered_dir/overlay-product-gateway-universe.yaml"; then
   ((rendered_overlays += 1))
 else
   status=1

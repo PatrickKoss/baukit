@@ -7,6 +7,17 @@
 - A reset that the queue dropped or the transport rejected is sent again, also after a restart. It is always alone in its batch, and later envelopes wait for it. A `Transport` must reject a reset its provider did not apply.
 - New `analyticsIdentityKeys(prefix)` lists the keys a persistent storage must keep. Use it for `persistentKeys` instead of a list by hand, which misses the new `owedReset` key.
 
+## 0.40.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.40.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.40.0
+
 ## 0.39.0
 
 ### Minor Changes

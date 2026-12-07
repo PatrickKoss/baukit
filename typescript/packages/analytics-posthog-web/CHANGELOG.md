@@ -5,6 +5,17 @@
 - A PostHog client that failed to start is started again on the next send. Before, every later send failed too.
 - `send` rejects a batch with a reset that PostHog did not apply, so `AnalyticsClient` sends the reset again. Before, the reset was lost.
 
+## 0.40.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.40.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/analytics-core@0.40.0
+
 ## 0.39.0
 
 ### Minor Changes

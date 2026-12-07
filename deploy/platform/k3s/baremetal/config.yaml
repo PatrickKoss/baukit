@@ -6,6 +6,7 @@
 token-file: /etc/baukit/k3s/token
 disable:
   - traefik
+  - gateway-api-crd
 secrets-encryption: true
 protect-kernel-defaults: true
 kube-apiserver-arg:

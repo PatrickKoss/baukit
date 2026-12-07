@@ -21,16 +21,13 @@ migration:
 networkPolicy:
   dns:
     k3sCompatible: true
-ingress:
+route:
   enabled: true
   hosts:
     - host: echo-ingress.localhost
       paths:
         - path: /
           pathType: Prefix
-  # No secretName: Traefik serves its default certificate, and require-ingress-tls needs the host listed.
-  tls:
-    - hosts: [echo-ingress.localhost]
 # A stand-in for a product web image (../../web): the chart's web component on its own host, with the
 # runtime value the chart requires.
 web:
@@ -43,9 +40,7 @@ web:
   terminationGracePeriodSeconds: 11
   runtime:
     API_URL: https://echo-ingress.localhost
-  ingress:
+  route:
     enabled: true
     hosts:
       - host: echo-web.localhost
-    tls:
-      - hosts: [echo-web.localhost]

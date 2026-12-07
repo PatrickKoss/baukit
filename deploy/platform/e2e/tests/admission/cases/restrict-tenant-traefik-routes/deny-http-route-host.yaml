@@ -1,0 +1,13 @@
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: admission-http-route-host
+  namespace: e2e-tenant
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`admission-gateway.example.test`)
+      services:
+        - name: echo
+          port: 80

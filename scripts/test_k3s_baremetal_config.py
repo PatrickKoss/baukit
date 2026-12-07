@@ -62,8 +62,9 @@ class BaremetalK3sConfigTest(unittest.TestCase):
             arg.split("=", 1)[1] for arg in local if arg.startswith("--kube-apiserver-arg=")
         ]
         self.assertEqual(config["kube-apiserver-arg"], apiserver)
-        self.assertIn("--disable=traefik", local)
-        self.assertEqual(config["disable"], ["traefik"])
+        disabled = [arg.split("=", 1)[1] for arg in local if arg.startswith("--disable=")]
+        self.assertEqual(disabled, ["traefik", "gateway-api-crd"])
+        self.assertEqual(config["disable"], disabled)
         for flag in ("secrets-encryption", "protect-kernel-defaults"):
             with self.subTest(flag=flag):
                 self.assertIn(f"--{flag}", local)

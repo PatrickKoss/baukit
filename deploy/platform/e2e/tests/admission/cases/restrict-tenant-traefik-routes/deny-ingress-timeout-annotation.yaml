@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: admission-timeout-annotation
+  namespace: e2e-tenant
+  annotations:
+    traefik.ingress.kubernetes.io/router.respondingTimeouts.writeTimeout: 0s
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [admission-timeouts.example.test]
+      secretName: admission-timeouts-tls
+  rules:
+    - host: admission-timeouts.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: echo
+                port: {number: 80}

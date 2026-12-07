@@ -109,3 +109,60 @@ spec:
                 name: app
                 port:
                   name: ops
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: app-route
+  namespace: apps
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ops-route
+  namespace: apps
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - {name: web, port: 9090}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ops-mirror
+  namespace: apps
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - filters:
+        - {type: RequestMirror, requestMirror: {backendRef: {name: web, port: 9090}}}
+      backendRefs:
+        - {name: web, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ops-backend-mirror
+  namespace: apps
+spec:
+  parentRefs:
+    - {name: platform, namespace: traefik, sectionName: https}
+  hostnames: [shop.example.test]
+  rules:
+    - backendRefs:
+        - name: web
+          port: 80
+          filters:
+            - {type: RequestMirror, requestMirror: {backendRef: {name: web, port: 9090}}}

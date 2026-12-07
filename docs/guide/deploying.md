@@ -11,7 +11,7 @@ A deploy combines four things from baukit:
 - `deploy/gitops/` in the product, with a shared `base/` and one overlay each for `testing/` and `production/`. Flux applies them.
 - `.github/workflows/release.yml` and `promote.yml` in the product, with `scripts/release.sh` and `scripts/promote.sh` behind them.
 
-The cluster side, meaning Flux, the tenant namespace, the shared PostgreSQL and the age identity, lives in a separate platform repository. [Run the local platform](local-platform.md) covers a cluster you can try this on.
+The cluster side, meaning Flux, the tenant namespace, its product Gateway, the shared PostgreSQL and the age identity, lives in a separate platform repository. The platform stamps one Gateway per environment with `deploy/platform/components/product-gateway`: `traefik/<app>-testing` and `traefik/<app>-production`, each with listener `api` for the API host and `web` for the web host. The generated routes attach only there, and each Gateway has its own Traefik rate and connection budget per client. [Run the local platform](local-platform.md) covers a cluster you can try this on.
 
 ## Build the image
 
@@ -85,7 +85,7 @@ Testing runs one replica of each process and production runs two of the API, wor
 A product with the web component deploys its web app next to the API, from one image in both environments. The release builds `web/Dockerfile` with the repository root as context and pushes `<registry>/<app>-web:<sha12>`. The image carries its nginx config and the CSP, so nothing about an environment is in it. The overlays add:
 
 - `web.enabled: true` and the image repository in `base/helmrelease.yaml`, and a `# web image` pin line in each `release.yaml`, which release and promote treat like the other pins.
-- An `<app>-web` IngressRoute in `base/edge.yaml` on `<app>-web-testing.<domain>` and `<app>-web.<domain>`, with a Middleware that adds only HSTS, because the image sends its own security headers.
+- An `<app>-web` HTTPRoute in `base/edge.yaml` on `<app>-web-testing.<domain>` and `<app>-web.<domain>`. It attaches to listener `web` of the product Gateway `traefik/<app>-<environment>`, which holds the certificate.
 - `web.runtime` in each `environment.yaml`. The chart passes every entry as `BAUKIT_WEB_<NAME>`, and the image validates the values at start and serves them as `/runtime-config.json`.
 
 | Name | Value in the overlays |

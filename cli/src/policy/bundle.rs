@@ -43,21 +43,25 @@ const BUILT_IN_GROUPS: [&str; 15] = [
     "rbac.authorization.k8s.io",
     "scheduling.k8s.io",
 ];
-const CLUSTER_SCOPED: [&str; 6] = [
+const CLUSTER_SCOPED: [&str; 7] = [
     "ClusterRole",
     "ClusterRoleBinding",
     "CustomResourceDefinition",
+    "GatewayClass",
     "Namespace",
     "PriorityClass",
     "StorageClass",
 ];
 /// `(plural, kind)` for kinds a policy may list that a render need not contain.
-const KNOWN_KINDS: [(&str, &str); 14] = [
+const KNOWN_KINDS: [(&str, &str); 17] = [
     ("configmaps", "ConfigMap"),
     ("cronjobs", "CronJob"),
     ("daemonsets", "DaemonSet"),
     ("deployments", "Deployment"),
+    ("gatewayclasses", "GatewayClass"),
+    ("gateways", "Gateway"),
     ("horizontalpodautoscalers", "HorizontalPodAutoscaler"),
+    ("httproutes", "HTTPRoute"),
     ("ingresses", "Ingress"),
     ("ingressroutes", "IngressRoute"),
     ("ingressroutetcps", "IngressRouteTCP"),
@@ -294,6 +298,7 @@ fn stub_crds(objects: &[Value]) -> Vec<Value> {
         .filter_map(|(api_version, kind)| {
             let (group, version) = api_version.rsplit_once('/')?;
             let plural = plural_of(kind);
+            let scope = if CLUSTER_SCOPED.contains(&kind) { "Cluster" } else { "Namespaced" };
             Some(json!({
                 "apiVersion": "apiextensions.k8s.io/v1",
                 "kind": "CustomResourceDefinition",
@@ -301,7 +306,7 @@ fn stub_crds(objects: &[Value]) -> Vec<Value> {
                 "spec": {
                     "group": group,
                     "names": {"kind": kind, "listKind": format!("{kind}List"), "plural": plural, "singular": kind.to_lowercase()},
-                    "scope": "Namespaced",
+                    "scope": scope,
                     "versions": [{
                         "name": version,
                         "served": true,
@@ -410,6 +415,18 @@ mod tests {
             crds.first().and_then(|crd| crd.pointer("/metadata/name")),
             Some(&json!("canaries.flagger.app"))
         );
+    }
+
+    #[test]
+    fn gateway_kinds_get_stub_crds_with_their_scope() {
+        let scopes: Vec<Value> = ["GatewayClass", "Gateway", "HTTPRoute"]
+            .iter()
+            .flat_map(|kind| {
+                stub_crds(&[json!({"apiVersion": "gateway.networking.k8s.io/v1", "kind": kind})])
+            })
+            .filter_map(|crd| crd.pointer("/spec/scope").cloned())
+            .collect();
+        assert_eq!(scopes, ["Cluster", "Namespaced", "Namespaced"]);
     }
 
     #[test]

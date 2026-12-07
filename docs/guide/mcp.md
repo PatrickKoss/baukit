@@ -106,8 +106,8 @@ mcp:
 
 With `enabled: true` the chart sets `MCP__RESOURCE_URL`, `MCP__ISSUER`, `MCP__ALLOWED_HOSTS`,
 `MCP__ALLOWED_ORIGINS`, `MCP__MAX_REQUEST_BODY_BYTES`, `MCP__REQUESTS_PER_MINUTE` and, when set,
-`MCP__JWKS_URI`. Rendering fails when `resourceUrl`, `issuer` or `allowedHosts` is empty. When ingress
-is enabled, the chart adds exact paths for `/mcp`, `/.well-known/oauth-protected-resource` and
+`MCP__JWKS_URI`. Rendering fails when `resourceUrl`, `issuer` or `allowedHosts` is empty. When `route.enabled`
+is true, the chart adds exact paths for `/mcp`, `/.well-known/oauth-protected-resource` and
 `/.well-known/oauth-protected-resource/mcp`. A generated product's `deploy/values.yaml` turns MCP on
 with example hosts, while the runtime default stays off.
 

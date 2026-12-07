@@ -18,7 +18,8 @@ spec:
     Deployment passes require-baukit-labels. Prometheus writes the tenant's namespace
     label after the tenant's relabelings, and every non-tenant namespace with monitors or rules is
     excluded from that enforcement. A tenant ServiceMonitor in a namespace without the platform label
-    is scraped, and a spoofed exporter namespace label is stored as the tenant namespace. Needs the
+    is scraped, and a spoofed exporter namespace label is stored as the tenant namespace. The tenant's
+    product Gateway accepts its route and refuses the same route from another namespace. Needs the
     controllers installed with components/flux-lockdown and the snapshot server at BAUKIT_E2E_GIT_URL
     (default http://host.k3d.internal:9418/baukit.git).
   timeouts:
@@ -26,6 +27,9 @@ spec:
     exec: 4m
   steps:
     - name: create-tenant-from-component
+      cleanup:
+        - script:
+            content: kubectl -n traefik delete gateway "$NAMESPACE" --ignore-not-found
       try:
         - script:
             content: |
@@ -96,6 +100,7 @@ spec:
               YAML
               done
               kubectl kustomize "$dir" | kubectl apply -f -
+              bash ../../product-gateway.sh "$NAMESPACE" "$NAMESPACE.localhost" "$NAMESPACE-web.localhost"
               kubectl apply -f - <<YAML
               apiVersion: kustomize.toolkit.fluxcd.io/v1
               kind: Kustomization
@@ -178,7 +183,7 @@ spec:
               as=system:serviceaccount:e2e-tenant:flux-reconciler
               for resource in canaries.flagger.app metrictemplates.flagger.app \
                 ingressroutes.traefik.io middlewares.traefik.io traefikservices.traefik.io \
-                servicemonitors.monitoring.coreos.com; do
+                httproutes.gateway.networking.k8s.io servicemonitors.monitoring.coreos.com; do
                 for verb in get list watch create update patch delete deletecollection; do
                   kubectl auth can-i "$verb" "$resource" -n e2e-tenant --as="$as" >/dev/null ||
                     { printf '%s cannot %s %s\n' "$as" "$verb" "$resource" >&2; exit 1; }
@@ -210,13 +215,15 @@ spec:
               metadata:
                 name: api
               spec:
-                provider: traefik
+                provider: gatewayapi:v1
                 targetRef:
                   apiVersion: apps/v1
                   kind: Deployment
                   name: api
                 service:
                   port: 80
+                  gatewayRefs:
+                    - {name: $NAMESPACE, namespace: traefik, sectionName: api}
                 analysis:
                   interval: 1m
                   threshold: 1
@@ -263,6 +270,21 @@ spec:
                       - kind: TraefikService
                         name: api
               ---
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: api
+              spec:
+                parentRefs:
+                  - name: $NAMESPACE
+                    namespace: traefik
+                    sectionName: api
+                hostnames: [$NAMESPACE-http.flux-tenancy.invalid]
+                rules:
+                  - backendRefs:
+                      - name: api
+                        port: 80
+              ---
               apiVersion: monitoring.coreos.com/v1
               kind: ServiceMonitor
               metadata:
@@ -274,11 +296,48 @@ spec:
                 endpoints:
                   - port: metrics
               YAML
-              count=$(kubectl -n "$NAMESPACE" get canaries,metrictemplates,ingressroutes,middlewares,traefikservices,servicemonitors \
+              count=$(kubectl -n "$NAMESPACE" get canaries,metrictemplates,ingressroutes,middlewares,traefikservices,httproutes,servicemonitors \
                 -o name | wc -l)
               printf '%d' "$count"
             check:
-              ($stdout): "6"
+              ($stdout): "7"
+    - name: tenant-admin-cannot-write-platform-gateway-kinds
+      try:
+        - script:
+            content: |
+              set -eu
+              as="system:serviceaccount:$NAMESPACE:flux-reconciler"
+              for entry in Gateway:gateways GatewayClass:gatewayclasses ListenerSet:listenersets \
+                ReferenceGrant:referencegrants BackendTLSPolicy:backendtlspolicies \
+                GRPCRoute:grpcroutes TLSRoute:tlsroutes TCPRoute:tcproutes UDPRoute:udproutes; do
+                kind=${entry%%:*}
+                resource=${entry#*:}.gateway.networking.k8s.io
+                scope="-n $NAMESPACE"
+                [ "$kind" != GatewayClass ] || scope=
+                if output=$(kubectl $scope create --dry-run=server --validate=false --as="$as" -f - 2>&1 <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: $kind
+              metadata:
+                name: escape
+              spec: {}
+              YAML
+                ); then
+                  printf '%s created %s\n' "$as" "$kind" >&2
+                  exit 1
+                fi
+                case $output in
+                  *"cannot create resource \"${entry#*:}\""*) ;;
+                  *) printf '%s: unexpected error: %s\n' "$kind" "$output" >&2; exit 1 ;;
+                esac
+                for verb in update patch delete deletecollection; do
+                  answer=$(kubectl $scope auth can-i "$verb" "$resource" --as="$as" 2>/dev/null) || true
+                  [ "$answer" = no ] ||
+                    { printf '%s %s %s: %s\n' "$as" "$verb" "$resource" "$answer" >&2; exit 1; }
+                done
+              done
+              printf refused
+            check:
+              ($stdout): refused
     - name: flagger-primary-passes-tenant-policies
       try:
         - script:
@@ -346,7 +405,7 @@ spec:
               metadata:
                 name: labelled
               spec:
-                provider: traefik
+                provider: gatewayapi:v1
                 targetRef:
                   apiVersion: apps/v1
                   kind: Deployment
@@ -354,6 +413,9 @@ spec:
                 service:
                   port: 80
                   targetPort: http
+                  gatewayRefs:
+                    - {name: $NAMESPACE, namespace: traefik, sectionName: api}
+                  hosts: [$NAMESPACE-canary.flux-tenancy.invalid]
                 analysis:
                   interval: 1m
                   threshold: 1
@@ -373,6 +435,17 @@ spec:
                 -o jsonpath='{.metadata.labels.app\.kubernetes\.io/name}/{.metadata.labels.app\.kubernetes\.io/part-of}/{.metadata.labels.baukit\.dev/process}'
             check:
               ($stdout): labelled/e2e-flux-tenancy/api
+        # restrict-tenant-http-routes admits the route Flagger writes.
+        - assert:
+            timeout: 4m
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: labelled
+                ownerReferences:
+                  - kind: Canary
+                    name: labelled
     - name: tenant-guards-deny-escapes
       try:
         - script:
@@ -390,6 +463,23 @@ spec:
                   *) printf '%s: unexpected error: %s\n' "$policy" "$output" >&2; exit 1 ;;
                 esac
               }
+              expect_denied restrict-tenant-http-routes <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: internal-api
+              spec:
+                parentRefs:
+                  - name: $NAMESPACE
+                    namespace: traefik
+                    sectionName: api
+                hostnames: [internal-api.flux-tenancy.invalid]
+                rules:
+                  - backendRefs:
+                      - group: traefik.io
+                        kind: TraefikService
+                        name: api@internal
+              YAML
               expect_denied restrict-tenant-servicemonitors <<YAML
               apiVersion: monitoring.coreos.com/v1
               kind: ServiceMonitor
@@ -477,13 +567,15 @@ spec:
               metadata:
                 name: platform-template
               spec:
-                provider: traefik
+                provider: gatewayapi:v1
                 targetRef:
                   apiVersion: apps/v1
                   kind: Deployment
                   name: api
                 service:
                   port: 80
+                  gatewayRefs:
+                    - {name: $NAMESPACE, namespace: traefik, sectionName: api}
                 analysis:
                   interval: 1m
                   threshold: 1
@@ -582,6 +674,65 @@ spec:
               printf denied
             check:
               ($stdout): denied
+    - name: product-gateway-refuses-other-namespaces
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              set -eu
+              outside=$NAMESPACE-outside
+              kubectl create -f - >/dev/null <<YAML
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: $outside
+                labels:
+                  pod-security.kubernetes.io/enforce: restricted
+                  pod-security.kubernetes.io/enforce-version: v1.37
+                  pod-security.kubernetes.io/audit: restricted
+                  pod-security.kubernetes.io/warn: restricted
+              YAML
+              trap 'kubectl delete namespace "$outside" --wait=false >/dev/null' EXIT
+              route() {
+                kubectl -n "$1" apply -f - >/dev/null <<YAML
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: gateway-attach
+              spec:
+                parentRefs:
+                  - name: $NAMESPACE
+                    namespace: traefik
+                    sectionName: api
+                hostnames: [$NAMESPACE.localhost]
+                rules:
+                  - backendRefs:
+                      - name: tenant-metrics-proxy
+                        port: 8080
+              YAML
+              }
+              accepted() {
+                kubectl -n "$1" get httproute gateway-attach \
+                  -o jsonpath='{range .status.parents[*].conditions[?(@.type=="Accepted")]}{.status}/{.reason}{end}'
+              }
+              expect() {
+                deadline=$(($(date +%s) + 60))
+                until [ "$(accepted "$1")" = "$2" ]; do
+                  [ "$(date +%s)" -lt "$deadline" ] || {
+                    printf 'HTTPRoute in %s is "%s", want %s\n' "$1" "$(accepted "$1")" "$2" >&2
+                    exit 1
+                  }
+                  sleep 2
+                done
+              }
+              route "$NAMESPACE"
+              route "$outside"
+              expect "$NAMESPACE" True/Accepted
+              expect "$outside" False/NotAllowedByListeners
+              kubectl -n "$NAMESPACE" delete httproute gateway-attach >/dev/null
+              printf refused
+            check:
+              ($stdout): refused
     - name: namespace-label-is-enforced
       try:
         - script:

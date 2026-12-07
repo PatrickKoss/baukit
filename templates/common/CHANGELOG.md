@@ -18,6 +18,10 @@
 {% endif %}{% if context.quality_strict and context.mobile %}- Breaking: the strict gate has a `maestro-lint` step, which checks flow syntax and rejects taps by coordinate or index, `optional` and `waitForAnimationToEnd`, and a `native-lint` step, which runs ktlint and detekt on your own Kotlin code. Replace the rejected Maestro steps, and run `ktlint --format` on the Kotlin files.
 {% endif %}{% if context.backend %}- `scripts/openapi-client.sh` writes `@generated` as the first line of the client. Run it once and commit the result.
 {% endif %}
+## [0.40.0] - 2026-12-06
+
+{% if context.backend %}- Breaking: `deploy/gitops` routes through the product Gateways `traefik/{{ context.app_name }}-testing` and `traefik/{{ context.app_name }}-production`, which the platform creates, with one `HTTPRoute` per Service on listener `api` or `web`. Copy `deploy/gitops/base/edge.yaml` and the route patches in `deploy/gitops/{testing,production}/kustomization.yaml` from a fresh render, and delete the `IngressRoute` and its Middlewares in the same commit. Traefik sets the security headers and the retry for every route. Delete the `ingress` block from `deploy/values.yaml` and `deploy/gitops/base/helmrelease.yaml`, because the chart refuses it.
+{% endif %}
 ## [0.39.0] - 2026-12-05
 
 {% if context.web or context.mobile %}- `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml` move the `minimatch@10` and `minimatch@11` overrides to 11.0.10 (GHSA-3924-r96c-gp9w). Change both lines in a forked workspace file and run `corepack pnpm install`.

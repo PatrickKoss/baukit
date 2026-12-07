@@ -131,6 +131,14 @@ class RenovatePresetTests(unittest.TestCase):
             (groups["repository"], groups["currentValue"]), ("ghcr.io/example/app", "1.2.3")
         )
 
+    def test_gateway_api_tag_and_commit_update_together(self):
+        found = matches(manager("Flux GitRepository"))
+        self.assertEqual(len(found), 1)
+        groups = found[0][1]
+        self.assertEqual(groups["packageName"], "kubernetes-sigs/gateway-api")
+        self.assertRegex(groups["currentValue"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(groups["currentDigest"], r"^[a-f0-9]{40}$")
+
     def test_k3s_strings_are_found_in_patches_scripts_and_docs(self):
         found = {name for name, _ in matches(manager("Kustomize patches"))}
         found |= {name for name, _ in matches(manager("k3s image"))}

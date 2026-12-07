@@ -356,8 +356,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (service) (rate(traefik_service_requests_total{code=~\"5..\"}[5m])) / clamp_min(sum by (service) (rate(traefik_service_requests_total[5m])), 1e-9)",
-          "legendFormat": "{{service}}",
+          "expr": "sum by (backend) (rate(traefik_service_requests_total{code=~\"5..\"}[5m])) / clamp_min(sum by (backend) (rate(traefik_service_requests_total[5m])), 1e-9)",
+          "legendFormat": "{{backend}}",
           "refId": "A",
           "range": true
         }
@@ -418,8 +418,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le, service) (rate(traefik_service_request_duration_seconds_bucket[5m])))",
-          "legendFormat": "{{service}}",
+          "expr": "histogram_quantile(0.95, sum by (le, backend) (rate(traefik_service_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{backend}}",
           "refId": "A",
           "range": true
         }
@@ -467,8 +467,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le, service) (rate(traefik_service_request_duration_seconds_bucket[5m])))",
-          "legendFormat": "{{service}}",
+          "expr": "histogram_quantile(0.99, sum by (le, backend) (rate(traefik_service_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{backend}}",
           "refId": "A",
           "range": true
         }

@@ -18,6 +18,25 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: e2e-gateway-api
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  dependsOn:
+    - name: e2e-baseline
+  interval: 10m
+  retryInterval: 30s
+  timeout: 5m
+  path: ./deploy/platform/gateway-api
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: baukit
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: e2e-foundation
   namespace: flux-system
 spec:
@@ -148,6 +167,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
+    - name: e2e-gateway-api
     - name: e2e-observability
     - name: e2e-issuer
   interval: 10m
@@ -280,6 +300,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
+    - name: e2e-gateway-api
     - name: e2e-kyverno
   interval: 10m
   retryInterval: 30s
@@ -321,6 +342,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
+    - name: e2e-gateway-api
     - name: e2e-observability
     - name: e2e-traefik
   interval: 10m

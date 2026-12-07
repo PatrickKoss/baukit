@@ -25,8 +25,8 @@ certmanager_certificate_expiration_timestamp_seconds - time()
 ## Fix
 
 - cert-manager has not renewed: follow `cert-manager-certificate-expiry-critical`.
-- cert-manager renewed but Traefik serves the old one: check that the IngressRoute or TLSStore points at
-  the right Secret, then `kubectl -n traefik rollout restart deploy/traefik`.
+- cert-manager renewed but Traefik serves the old one: check that the listener of Gateway
+  `platform` names the right Secret, then `kubectl -n traefik rollout restart deploy/traefik`.
 
 ## Escalation
 

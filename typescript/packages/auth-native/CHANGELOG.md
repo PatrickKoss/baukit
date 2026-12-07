@@ -5,6 +5,17 @@
 - Errors that replace a caught error keep it in `cause`.
 - New dependency `@baukit/async`. Its `retryableOnce` replaces the internal `SharedLoad`.
 
+## 0.40.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.40.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.40.0
+
 ## 0.39.0
 
 - Retry OIDC discovery and the first secure storage read after a failed attempt. Sign-in stayed broken until an app restart.

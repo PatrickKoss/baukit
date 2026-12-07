@@ -91,13 +91,5 @@ browserSession:
 # PLATFORM_CLIENT__API_URL in config.overrides and puts PLATFORM_CLIENT__TOKEN in
 # the runtime Secret with the product prefix.
 
-{% endif %}ingress:
-  enabled: false{% if context.mcp %}
-  hosts:
-    - host: mcp.example.com
-      paths:
-        - path: /v1
-          pathType: Prefix{% endif %}
-
-serviceMonitor:
+{% endif %}serviceMonitor:
   enabled: false

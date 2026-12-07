@@ -18,6 +18,25 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: local-gateway-api
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  dependsOn:
+    - name: local-baseline
+  interval: 10m
+  retryInterval: 30s
+  timeout: 5m
+  path: ./deploy/platform/gateway-api
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: baukit
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: local-foundation
   namespace: flux-system
 spec:
@@ -147,6 +166,7 @@ metadata:
 spec:
   serviceAccountName: kustomize-controller
   dependsOn:
+    - name: local-gateway-api
     - name: local-issuer
     - name: local-observability
   interval: 10m

@@ -30,7 +30,7 @@ let telemetry = Arc::new(telemetry_builder.init()?);
 The ops listener is separate from the API listener. It binds
 `ops.bind_address` and `ops.port`, default `0.0.0.0:9090`, and serves
 `/healthz`, `/readyz` and `/metrics` through `baukit-ops`. The public API
-listener answers `/metrics` with 404. Keep the ops port off the ingress.
+listener answers `/metrics` with 404. Do not route to the ops port.
 
 Telemetry config keys, read from `<PREFIX>__TELEMETRY__<KEY>`:
 

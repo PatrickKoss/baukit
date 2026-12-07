@@ -30,11 +30,20 @@ class AppliedDirsTest(unittest.TestCase):
             flux_kustomization("b", "./deploy/platform/redis"),
             {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization"},
         ]
-        self.assertEqual(fa.applied_dirs(objects, self.platform), [self.platform / "redis"])
+        self.assertEqual(fa.applied_dirs(objects, {}, self.platform), [self.platform / "redis"])
 
     def test_missing_path_is_an_error(self) -> None:
         with self.assertRaises(fs.SourceError):
-            fa.applied_dirs([flux_kustomization("a", "./deploy/platform/gone")], self.platform)
+            fa.applied_dirs([flux_kustomization("a", "./deploy/platform/gone")], {}, self.platform)
+
+    def test_other_sources_resolve_under_their_checkout(self) -> None:
+        crds = self.platform / "checkout/config/crd"
+        crds.mkdir(parents=True)
+        objects = [flux_kustomization("crds", "./config/crd", "gateway-api")]
+        roots = {"gateway-api": self.platform / "checkout"}
+        self.assertEqual(fa.applied_dirs(objects, roots, self.platform), [crds])
+        with self.assertRaises(fs.SourceError):
+            fa.applied_dirs(objects, {}, self.platform)
 
 
 if __name__ == "__main__":

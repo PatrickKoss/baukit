@@ -5,13 +5,16 @@ metadata:
   labels:
     app.kubernetes.io/part-of: baukit-platform
   annotations:
-    policies.kyverno.io/title: Keep tenant Canary metrics in the tenant namespace
+    policies.kyverno.io/title: Keep tenant Canaries on their product Gateway and their own metrics
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
       Flagger runs a Canary metric's inline query, and a MetricTemplate in another namespace, against
       that template's provider or its own metricsServer, both unscoped. A tenant Canary metric uses a
       templateRef in the Canary's own namespace, whose address restrict-tenant-metric-templates pins
       to the tenant metrics proxy, or a builtin metric without a query.
+      Flagger writes the HTTPRoute, so the provider is `gatewayapi:v1`, which is also the platform's
+      default, and every gatewayRef names a listener of the tenant's product Gateway: the Gateway in
+      namespace traefik named after the tenant namespace.
 spec:
   validationActions:
     - Deny
@@ -36,7 +39,23 @@ spec:
           m.?query.orValue("") != "" ||
           !(string(m.?templateRef.?namespace.orValue("")) in ["", variables.namespace]))
         .map(m, m.?name.orValue(""))
+    - name: gatewayRefs
+      expression: object.spec.?service.gatewayRefs.orValue([])
+    - name: foreignGateways
+      expression: >-
+        variables.gatewayRefs.filter(p, !(
+          p.?group.orValue("gateway.networking.k8s.io") == "gateway.networking.k8s.io" &&
+          p.?kind.orValue("Gateway") == "Gateway" &&
+          p.?namespace.orValue(variables.namespace) == "traefik" &&
+          p.name == variables.namespace &&
+          p.?sectionName.orValue("") != ""))
   validations:
+    - expression: object.spec.?provider.orValue("") in ["", "gatewayapi:v1"]
+      message: "Set spec.provider to gatewayapi:v1 or leave it out."
+    - expression: size(variables.gatewayRefs) > 0 && size(variables.foreignGateways) == 0
+      messageExpression: >-
+        "Set spec.service.gatewayRefs to the product Gateway: name: " + variables.namespace +
+        ", namespace: traefik and a sectionName."
     - expression: size(variables.escaping) == 0
       messageExpression: >-
         "Canary " + object.metadata.name + " metrics " + variables.escaping.join(", ") +

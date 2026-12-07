@@ -8,7 +8,7 @@ metadata:
     policies.kyverno.io/title: Protect operations ports
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
-      Public Services and Ingresses must not reach the private operations range 9000-9999 or ports
+      Public Services, Ingresses and HTTPRoutes must not reach the private operations range 9000-9999 or ports
       named ops or metrics.
 spec:
   validationActions:
@@ -26,6 +26,10 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [ingresses]
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: [v1, v1beta1]
+        operations: [CREATE, UPDATE]
+        resources: [httproutes]
   variables:
     - name: opsNames
       expression: "['ops', 'metrics']"
@@ -42,6 +46,16 @@ spec:
           .map(r, r.?http.paths.orValue([]))
           .map(paths, paths.map(p, p.backend.?service.?port.orValue({})))
           .flatten()
+    - name: httpRouteBackends
+      expression: >-
+        object.kind != 'HTTPRoute' ? [] :
+        object.spec.?rules.orValue([]).map(r, r.?backendRefs.orValue([])).flatten()
+    - name: httpRouteMirrors
+      expression: >-
+        object.kind != 'HTTPRoute' ? [] :
+        (object.spec.?rules.orValue([]).map(r, r.?filters.orValue([])).flatten() +
+         variables.httpRouteBackends.map(b, b.?filters.orValue([])).flatten())
+          .map(f, [?f.?requestMirror.backendRef]).flatten()
   validations:
     - expression: "!variables.servicePorts.exists(p, p.port >= 9000 && p.port <= 9999)"
       message: >-
@@ -60,3 +74,8 @@ spec:
     - expression: "!variables.ingressBackends.exists(b, b.?name.orValue('') in variables.opsNames)"
       message: >-
         Ingresses must not route to Service ports named ops or metrics. Route to the public application port.
+    - expression: >-
+        !(variables.httpRouteBackends + variables.httpRouteMirrors)
+          .exists(b, b.?port.orValue(0) >= 9000 && b.?port.orValue(0) <= 9999)
+      message: >-
+        HTTPRoutes must not route or mirror to Service ports 9000-9999. Route to the public application port.

@@ -688,7 +688,7 @@ then merges forward into `task/assurance`.
 - [x] PV-5 strict-profile `kani` lane and example harness
 - [x] PV-6 Verus guidance in the skill
 - [ ] OB-L13 every emitted metric is used by a dashboard or an alert (rule and Baukit's own metrics done; products follow in the bump wave)
-- [ ] release 0.39.0
+- [x] release 0.39.0
 - [ ] PV-7 product rollout
 
 ### Later
@@ -1101,6 +1101,13 @@ A finished plan leaves the repository (user, 2026-12-04).
   30. The browser connect timeouts and the postgres-failover RTO miss came at load 196. Gate 3 on
   f049e450e passed in 1988 s with no cache, all fixture flavors and every cluster suite. PV-2 and PV-5
   done; their nightly jobs run in hosted CI after the push.
+- 2026-12-06, baukit 0.39.0 released: PR #58 merged as 981638d1, tag v0.39.0, release workflow
+  47653931855 published crates.io, npm and the GitHub release. Before the tag, flaky039 gave P-16 and
+  P-05 strategies that reach their mutants (15/15 and 10/10). Hosted Platform e2e attempt 1 hit two
+  502s in api-disruption during a Traefik rollout; cause: kube-router adds a new Traefik pod to the
+  backends' NetworkPolicy ipsets after the pod is Ready (1 of 10 rollouts locally, 6 s gap). The user
+  chose to ship with it listed as a known issue in deploy/platform/CHANGELOG.md and to fix it in
+  0.40.0 with a Traefik startupProbe (gateway plan GW-9).
 
 ## Sources
 

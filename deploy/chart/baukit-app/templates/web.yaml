@@ -122,46 +122,28 @@ spec:
       port: {{ .Values.web.service.port }}
       targetPort: http
       protocol: TCP
-{{- if .Values.web.ingress.enabled }}
-{{- $annotations := deepCopy .Values.ingress.annotations }}
-{{- with .Values.ingress.certManager.clusterIssuer }}
-{{- $_ := set $annotations "cert-manager.io/cluster-issuer" . }}
-{{- end }}
-{{- with .Values.ingress.rateLimitMiddleware }}
-{{- $_ := set $annotations "traefik.ingress.kubernetes.io/router.middlewares" . }}
-{{- end }}
+{{- if .Values.web.route.enabled }}
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
 metadata:
   name: {{ $name }}
   labels:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "web") | nindent 4 }}
-  {{- with $annotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
 spec:
-  {{- with .Values.ingress.className }}
-  ingressClassName: {{ . }}
-  {{- end }}
-  {{- with .Values.web.ingress.tls }}
-  tls:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
-  rules:
-    {{- range .Values.web.ingress.hosts }}
-    - host: {{ .host | quote }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ $name }}
-                port:
-                  number: {{ $.Values.web.service.port }}
+  parentRefs:
+    - {{ include "baukit-app.parentRef" (dict "root" . "sectionName" .Values.web.route.sectionName) | nindent 6 | trim }}
+  hostnames:
+    {{- range .Values.web.route.hosts }}
+    - {{ .host | quote }}
     {{- end }}
+  rules:
+    - backendRefs:
+        - name: {{ $name }}
+          port: {{ .Values.web.service.port }}
+      {{- with include "baukit-app.routeFilters" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
 {{- end }}
 {{- if .Values.networkPolicy.enabled }}
 ---

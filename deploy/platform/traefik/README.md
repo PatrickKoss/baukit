@@ -1,6 +1,6 @@
 # Traefik
 
-This base installs Traefik chart `43.0.0` (Traefik `v3.8.0`) as a Deployment
+This base installs Traefik chart `43.1.0` (Traefik `v3.8.0`) as a Deployment
 in the `traefik` namespace behind a `LoadBalancer` Service. On k3s, ServiceLB
 (klipper-lb) answers that Service: its `svclb-traefik` pods in `kube-system`
 hold host ports 80 and 443 and forward to the Traefik pods. Traefik itself uses
@@ -22,15 +22,18 @@ Keep ServiceLB enabled on k3s (do not pass `--disable=servicelb`). A cluster
 without ServiceLB needs another LoadBalancer implementation, for example the
 Hetzner CCM with a managed Load Balancer.
 
-Before applying this base, disable k3s's packaged Traefik on every server:
+Before applying this base, disable k3s's packaged Traefik and Gateway API CRDs
+on every server:
 
 ```yaml
 # /etc/rancher/k3s/config.yaml
-disable: [traefik]
+disable: [traefik, gateway-api-crd]
 ```
 
 Restart k3s after changing that file and remove any old packaged Traefik
-resources before Flux reconciles this release.
+resources before Flux reconciles this release. On an existing cluster the
+order of the restart and the `gateway-api` base does not matter for the CRDs,
+see `../gateway-api/README.md`.
 
 The chart release ships `default-rate-limit` and `default-connection-limit`
 Middleware objects and attaches them to both public entrypoints, so every route
@@ -39,6 +42,50 @@ entrypoint middleware list with a reviewed alternative. The objects are
 rendered through the chart so Helm installs the Traefik CRDs before creating
 them.
 
+## Startup waits for the NetworkPolicy sync
+
+k3s enforces NetworkPolicies with kube-router. It adds a new pod's IP to the
+ipsets of every policy that admits it in one full sync, which runs
+asynchronously once the pod has an IP, and Ready plays no part in it
+(`OnPodUpdate` in k3s-io/kube-router `pkg/controllers/netpol/pod.go`). Until
+that sync lands, every backend's chain rejects the new Traefik pod's dials, and
+Traefik answers `502 Bad Gateway` with `connect: connection refused`. Without a
+gate the pod went Ready up to 6 s before its sync in 1 of 10 rollouts under
+load.
+
+The chart release adds Deployment and Service `traefik-sync-target`, one pod
+that runs the Traefik binary with a single entrypoint on port 8090 and nothing
+on it but `/ping`. It uses the Traefik image, so it needs no image of its own
+and moves with the Traefik pin, and it starts no other program. A busybox
+`nc -lk -e /bin/true` listener did the same job, but Falco's upstream rule
+"Netcat Remote Code Execution in Container" rightly fires on `nc -e`, and
+busybox `nc -k` works only with `-e`. The pod requests and limits 32 MiB with
+`GOMEMLIMIT=20MiB`: 30 parallel clients drove the heap to 32 MiB without the
+limit and to 18 MiB with it. NetworkPolicy `allow-sync-target-from-traefik` admits only pods
+labelled `app.kubernetes.io/name: traefik` on that port, and
+`allow-traefik-to-sync-target` lets Traefik dial it. Traefik's `startupProbe`
+runs `nc -z -w 2 traefik-sync-target 8090` inside the Traefik pod every second.
+The dial gets through only after the sync that writes the target's set, and that
+same sync writes the backends' sets, so readiness starts only after the backends
+admit the pod. kubelet's `httpGet` and `tcpSocket` probes come from the node and
+would prove nothing here.
+
+The probe allows 120 failures at 1 s, so a sync that takes tens of seconds
+still starts the pod. It is a startup probe, not a readiness probe: a running
+pod never runs it again, so a dead target cannot take a serving Traefik out of
+service. If the target is down or its policy is wrong during a rollout, the new
+pod never starts. kubelet restarts its container after 120 s with back-off, the
+Deployment sees no progress after `progressDeadlineSeconds`, and helm-controller
+fails the upgrade after its 5 m timeout. With `maxUnavailable: 0` the old pods
+keep serving all along. A Traefik container that restarts inside a running pod
+runs the startup probe again and waits for the target too.
+
+The target is not a trust boundary: it answers `/ping` with `OK` and serves
+nothing else, and only Traefik pods and the node's kubelet probes reach it. e2e `api-disruption` step
+`traefik-start-waits-for-sync` empties the target's policy, rolls Traefik under
+load, checks that the new pod stays unstarted for 45 s while the old pod serves
+every request, then restores the policy and waits for the rollout.
+
 ## Edge hardening
 
 Every TLS router uses the `default` TLSOption in the `traefik` namespace,
@@ -46,6 +93,14 @@ which the chart renders from `tlsOptions.default`: TLS 1.2 is the minimum,
 `sniStrict` rejects handshakes whose SNI matches no certificate, curves are
 X25519, P-256 and P-384, and TLS 1.2 offers only ECDHE AES-GCM and
 ChaCha20-Poly1305 suites. Go fixes the TLS 1.3 suites.
+
+Traefik `v3.8.0` applies no TLSOption to Gateway listeners
+([traefik#13818](https://github.com/traefik/traefik/issues/13818)), so the base
+sets `GODEBUG=fips140=on`. Go then refuses CBC and ChaCha20 suites and clients
+that offer only X25519, and it allows P-521. The setting covers every TLS
+connection of the process, outgoing ones too, so the `default` TLSOption's
+ChaCha20 suites and plain X25519 no longer apply. Replace `GODEBUG` with
+`tlsOptions` once a Traefik release applies them to Gateway listeners.
 
 The `web` entrypoint answers every request with a permanent redirect to
 `websecure` (`ports.web.http.redirections.entryPoint`). The `websecure`
@@ -59,6 +114,66 @@ Access logs are JSON, drop every request header and drop the query string from
 `RequestPath` (`accessLog.fields.queryParameters.defaultMode: drop`, Traefik
 3.7.3 or newer), so OAuth codes and tokens in URLs never reach Loki.
 `global.checkNewVersion` and `global.sendAnonymousUsage` are off.
+
+### Gateway `platform`
+
+Gateway `platform` has one HTTPS listener, `https`, on one named platform host,
+never a wildcard. It accepts routes from
+namespaces labelled `baukit.dev/ingress-backend: "true"`, which
+`components/tenant` sets on tenant namespaces. A ListenerSet is refused.
+
+| Overlay | `hostname` | Certificate Secret in `traefik` |
+|---|---|---|
+| local, e2e | `platform.localhost` | `local-default-tls` |
+| baremetal, hetzner | `platform.example.com`, a placeholder | `platform-wildcard-tls`, which the consumer creates |
+
+On baremetal and hetzner the consumer replaces both values with a Flux
+`spec.patches` entry on its Traefik Kustomization:
+
+```yaml
+patches:
+  - target: {group: gateway.networking.k8s.io, kind: Gateway, name: platform}
+    patch: |-
+      - op: replace
+        path: /spec/listeners/0/hostname
+        value: platform.apps.example.org
+```
+
+The listener names one host because a wildcard listener breaks every
+`IngressRoute` and `Ingress` under it once product Gateways exist. Traefik's
+Gateway provider (`buildListenerRule` in `pkg/provider/kubernetes/gateway`)
+turns `*.example.org` into a root router `Host("**.example.org") &&
+!(Host(<product host>) || ...)`, with one exclusion per product listener, and
+gives it TLS options of its own. A router's priority is the length of its rule,
+so with a few product listeners that router outranks an `IngressRoute` rule like
+``Host(`shop.example.org`)`` and takes its requests. The TLS handshake for that
+host still picks the `default` options, because the `IngressRoute`'s exact SNI
+entry wins over the wildcard one. The `snicheck` middleware on the listener
+router then sees different TLS options and answers 421 Misdirected Request.
+With only `platform` the rule stayed shorter than any host rule, so nothing broke
+until the second Gateway.
+
+Keep a hostname on every HTTPS listener, because Traefik mishandles one without
+([traefik#14386](https://github.com/traefik/traefik/issues/14386)). Every
+`HTTPRoute` sets `sectionName: https`
+([traefik#14418](https://github.com/traefik/traefik/issues/14418)).
+
+All HTTPRoutes of a listener hostname share one root router, and the entrypoint
+middlewares run per root router. A client IP has one budget of 100 requests per
+second and 100 open requests per listener hostname. Products therefore attach to
+their own Gateway, not to `platform`.
+
+### Product Gateways
+
+`../components/product-gateway` stamps one Gateway per tenant namespace, in
+`traefik`, with listeners `api` and `web` on the product's hosts and the same
+certificate Secret as `platform`. Its listeners admit routes only from that
+namespace. All Gateways live in `traefik` next to the Secret, so none needs a
+ReferenceGrant. The e2e suite `traefik-route-budgets` measures that one
+product's exhausted budget leaves the other product and `platform` at 200. It
+is the one suite with `concurrent: false`: Traefik resets the budget counters
+on every configuration reload, and the other suites change routes and
+EndpointSlices, so chainsaw runs it alone before the concurrent suites start.
 
 ### Client IP
 
@@ -126,8 +241,13 @@ The chart emits a ServiceMonitor. The observability stack must install the
 Prometheus Operator CRDs before the HelmRelease reconciles (typically by a Flux
 `dependsOn` in the consuming overlay). The API check is disabled only so Helm
 can render before that CRD exists; Kubernetes still requires the CRD at apply
-time. The overlay supplies Ingresses, domains, TLS references, trusted proxy
+time. The overlay supplies domains, the wildcard certificate, trusted proxy
 CIDRs if a proxy is later introduced (see Client IP), and the replica count.
+
+The ServiceMonitor adds a `backend` label, `<namespace>-<service>` for an
+HTTPRoute. Traefik's service name contains a hash of the match rule, so a route
+edit renames it. Prometheus stores that name as `exported_service`, because
+`service` is the scraped Service. Group by `backend`.
 
 No dashboard route, ops route, Certificate, domain, credential, or Secret is
 created here.
@@ -143,13 +263,15 @@ request timeout so the app answers its own timeout first. Idle upstream
 connections close after 5 s (`idleConnTimeout`). The API's 10 s header read
 timeout also runs while a keep-alive connection sits idle, so the API closes it
 after 10 s. With Traefik's 90 s default, Traefik would reuse a connection the API
-had just closed and answer 502, even for a `POST` it must not retry. Chart `43.0.0` maps
+had just closed and answer 502, even for a `POST` it must not retry. Chart `43.1.0` maps
 its `serversTransport` value only to the v3.8 read and write timeouts, so these
 two go in through `additionalArguments`.
 
-Retries belong to the app, not the entrypoint. The `baukit-app` chart and the
-generated IngressRoute attach a `retry` Middleware (2 attempts, 100ms initial
-interval) to the API route only. Traefik `v3.8.0` retries only when it cannot
-reach a pod, stops once a pod answers whatever the status, and never retries
-`POST`, `PATCH` or `LOCK`. There is no circuit-breaker Middleware: with one or
+The `websecure` entrypoint retries every route through `default-retry` (2
+attempts, 100 ms initial interval). It is the last entrypoint middleware, so a
+retry costs no second token of the rate limit. Traefik `v3.8.0` retries only
+when it cannot reach a pod, stops once a pod answers whatever the status, and
+never retries `POST`, `PATCH` or `LOCK`.
+
+There is no circuit-breaker Middleware: with one or
 two API pods it would turn a partial failure into a full outage.
