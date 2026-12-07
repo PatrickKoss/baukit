@@ -254,7 +254,7 @@ describe('packages and compiler flags', () => {
       'src/a.ts: tsconfig.json does not set noUnusedLocals, strictNullChecks',
     ]);
     assert.deepEqual(await problemsOf({ 'tool.ts': 'export const tool = 1;\n' }), [
-      'tool.ts: no tsconfig includes the file',
+      "tool.ts: no tsconfig includes the file; add it to the package tsconfig's `include`, as the templates do with `*.config.ts`",
     ]);
   });
 

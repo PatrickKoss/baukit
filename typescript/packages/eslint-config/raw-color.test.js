@@ -28,3 +28,10 @@ describe('no-raw-color scope', () => {
     });
   }
 });
+
+describe('mobileApp token files', () => {
+  it('allows raw colors in src/theme/tokens.ts', async () => {
+    const [, { allowedFiles }] = await ruleFor(mobileApp, 'src/theme/tokens.ts');
+    assert.ok(allowedFiles.includes('src/theme/tokens.ts'));
+  });
+});

@@ -14,8 +14,6 @@ export declare const scriptFiles: string[];
 export declare const consoleSinkFiles: string[];
 export declare const baseRules: Linter.RulesRecord;
 export declare const testRelaxedRules: Linter.RulesRecord;
-export declare function base(options?: ConfigOptions): Linter.Config[];
-export declare function react(options?: ConfigOptions): Linter.Config[];
 export declare function scripts(options?: ScriptConfigOptions): Linter.Config[];
 
 export interface ProjectOptions {
@@ -23,7 +21,7 @@ export interface ProjectOptions {
   readonly root: string;
   /** tsconfig globs for type information. The nearest `tsconfig.json` is the default. */
   readonly tsconfigs?: string[];
-  /** Plain JavaScript that runs in a browser. The default is `public/`. */
+  /** Plain JavaScript that runs in a browser. The default is `public/` and `*.browser.{js,mjs}`. */
   readonly browserFiles?: string[];
 }
 

@@ -17,9 +17,32 @@ import { specFiles, testRules } from './rules-for-tests.js';
 const jsxFiles = ['**/*.tsx'];
 const e2eFiles = ['**/e2e/**'];
 const servedFiles = ['public/**'];
+/** Node scripts whose Playwright callbacks run in the page. */
+const browserScriptFiles = ['**/*.browser.{js,mjs}'];
+const serviceWorkerFiles = [
+  '**/sw.{js,mjs}',
+  '**/*service-worker.{js,mjs}',
+  '**/*pwa-worker.{js,mjs}',
+];
+const jestSetupFiles = ['**/jest.setup.{js,cjs,mjs}'];
+const maestroFiles = ['**/.maestro/**/*.js'];
+
+/** What Maestro's JavaScript engine gives a `runScript` file. Flow `env` values are globals too. */
+const maestroGlobals = {
+  http: 'readonly',
+  json: 'readonly',
+  maestro: 'readonly',
+  output: 'writable',
+};
+
+const runtimeGlobals = [
+  { files: serviceWorkerFiles, languageOptions: { globals: globals.serviceworker } },
+  { files: jestSetupFiles, languageOptions: { globals: globals.jest } },
+  { files: maestroFiles, languageOptions: { globals: maestroGlobals } },
+];
 
 const WEB_TOKEN_FILES = ['src/tokens.css', 'src/styles.css'];
-const MOBILE_TOKEN_FILES = ['src/tokens.ts', 'src/theme.ts'];
+const MOBILE_TOKEN_FILES = ['src/tokens.ts', 'src/theme.ts', 'src/theme/tokens.ts'];
 
 /** Build output and generated code. The audit fails on a tracked file here without `@generated`. */
 const generatedOutput = [
@@ -108,9 +131,10 @@ function shared(options) {
     typed(options),
     ...scripts(),
     {
-      files: options.browserFiles ?? servedFiles,
+      files: options.browserFiles ?? [...servedFiles, ...browserScriptFiles],
       languageOptions: { globals: globals.browser },
     },
+    ...runtimeGlobals,
   ];
 }
 

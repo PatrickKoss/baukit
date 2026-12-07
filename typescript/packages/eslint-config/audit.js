@@ -9,6 +9,9 @@ import { weakness } from './rule-strength.js';
 const TYPESCRIPT_FILE = /\.[cm]?tsx?$/;
 const TSCONFIG_FILE = /(^|\/)tsconfig[^/]*\.json$/;
 const UNUSED_DIRECTIVE_LEVEL = 2;
+/** typescript-eslint cannot parse such a file with type information either. */
+const UNCOMPILED =
+  "no tsconfig includes the file; add it to the package tsconfig's `include`, as the templates do with `*.config.ts`";
 /** A workspace root may leave its packages to their own scripts. Other flags could hide files. */
 const LINTS_EVERYTHING = /\beslint \.( --ignore-pattern 'packages\/\*\*')? --max-warnings=0($| &&)/;
 
@@ -92,7 +95,7 @@ function scriptProblems(root, { directory, manifest }) {
 
 async function fileProblems(context, path, owner) {
   const kind = packageKind(owner.directory, owner.manifest ?? {});
-  const uncompiled = TYPESCRIPT_FILE.test(path) ? ['no tsconfig includes the file'] : [];
+  const uncompiled = TYPESCRIPT_FILE.test(path) ? [UNCOMPILED] : [];
   return [
     ...(await lintProblems(context, path, kind)),
     ...(context.compiled.get(path) ?? uncompiled),

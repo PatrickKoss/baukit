@@ -1,8 +1,6 @@
 export {
-  base,
   baseRules,
   consoleSinkFiles,
-  react,
   scriptFiles,
   scripts,
   sourceFiles,

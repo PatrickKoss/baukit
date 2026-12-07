@@ -18,7 +18,32 @@ export default mobileApp({ root: import.meta.dirname, tokenFiles: ['src/theme/to
 A factory covers sources, tests, e2e specs, scripts and config files, so lint with
 `eslint . --max-warnings=0`. It ignores build output, `generated/` directories and what the
 `.gitignore` in `root` lists. Types come from the nearest `tsconfig.json` unless `tsconfigs` names
-others. `browserFiles` names plain JavaScript that runs in a browser.
+others.
+
+Every TypeScript file needs a tsconfig that includes it, config files and Expo plugins too, or the parser
+fails on it. The web template lists `"include": ["src", "csp", "*.config.ts"]` and the mobile template
+names `app.config.ts`. Add `vitest.config.ts`, `plugins/**/*.ts` or another directory the same way. The
+factories do not use `allowDefaultProject`: it rejects a file a tsconfig also includes, and it takes no `**`.
+
+Plain JavaScript gets the globals of where it runs:
+
+| Files                                                        | Globals                                       |
+| ------------------------------------------------------------ | --------------------------------------------- |
+| `public/**`, `**/*.browser.{js,mjs}`                         | browser; `browserFiles` replaces this list    |
+| `**/sw.{js,mjs}`, `**/*service-worker.*`, `**/*pwa-worker.*` | service worker                                |
+| `**/jest.setup.{js,cjs,mjs}`                                 | Jest                                          |
+| `**/.maestro/**/*.js`                                        | Maestro's `http`, `json`, `maestro`, `output` |
+| other `*.js`, `*.mjs`, `*.cjs`                               | Node                                          |
+
+A Maestro script names the flow `env` values it reads in a `/* global NAME */` comment.
+
+To skip a vendored bundle, add an ignore after the factory and mark the file `@generated` in its first 5
+lines, or keep it out of git and copy it from `node_modules` at build time. Do not ignore all of
+`public/`, which holds the service worker.
+
+```js
+export default [...webApp({ root: import.meta.dirname }), { ignores: ['public/pdfjs/**'] }];
+```
 
 Extend the compiler flags in `tsconfig.json`:
 
@@ -127,28 +152,25 @@ and ignores `.prettierignore` and other prettier configs. For editors, set this 
 
 | Export                                                      | What it is                                                               |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `base(options)`                                             | Type-checked TypeScript rules for `files`, default `sourceFiles`.        |
-| `react(options)`                                            | `base` plus `eslint-plugin-react-hooks` recommended.                     |
 | `scripts(options)`                                          | Plain JavaScript without type information. `globals` defaults to Node's. |
 | `reactWeb(options)`, from `@baukit/eslint-config/react-web` | `eslint-plugin-jsx-a11y` recommended for `domFiles`.                     |
-| `baseRules`, `testRelaxedRules`                             | The rule records `base` adds.                                            |
+| `baseRules`, `testRelaxedRules`                             | The rule records the factories add.                                      |
 | `sourceFiles`, `testFiles`, `scriptFiles`                   | The default globs.                                                       |
 | `consoleSinkFiles`                                          | The telemetry package globs where `no-console` is off.                   |
 
-- `base` is `@eslint/js` recommended, typescript-eslint `strictTypeChecked` and
+- The factories start from `@eslint/js` recommended, typescript-eslint `strictTypeChecked` and
   `stylisticTypeChecked`, and the Baukit limits: 80 lines per function, 500 lines per file,
   depth 4, 4 parameters, complexity 15, no object literal type assertions,
   `strict-boolean-expressions` and explicit module boundary types. Test files (`*.test.ts(x)`,
   `__tests__/`) drop the function, file and parameter limits.
-- `react` adds `eslint-plugin-react-hooks` recommended.
-- `reactWeb` from `@baukit/eslint-config/react-web` adds `eslint-plugin-jsx-a11y` recommended for
-  `domFiles`.
+- `reactWeb` from `@baukit/eslint-config/react-web` adds React hooks and `eslint-plugin-jsx-a11y`
+  recommended for `domFiles`, for a library with a few DOM files.
 - `scripts` lints plain JavaScript without type information and with Node globals. It keeps the
   `baseRules` limits that are not typescript-eslint rules.
-- `base` sets `no-console` to `error`: app code reports through the telemetry packages, not the
+- The factories set `no-console` to `error`: app code reports through the telemetry packages, not the
   console (OB-L9). Files matching `consoleSinkFiles` (`**/packages/telemetry-*/**`) are exempt, and
   `scripts` allows the console because command-line tools print.
-- `base` and `scripts` also require a rule name and a `-- reason` on every `eslint-disable`, and
+- The factories and `scripts` also require a rule name and a `-- reason` on every `eslint-disable`, and
   report unused disable directives as errors.
 
 `baukit check lints` requires every `eslint.config.{js,mjs,ts}` in a product to import this package,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Breaking: `base` and `react` are no longer exported, because they carry none of the new rules. Replace them with `webApp`, `mobileApp` or `library` and pass `{ root: import.meta.dirname }`.
+- The factories give service worker globals to `sw.js`, `*service-worker.js` and `*pwa-worker.js`, Jest globals to `jest.setup.*`, Maestro globals to `.maestro/**/*.js`, and browser globals to `*.browser.{js,mjs}` Playwright scripts.
+- `mobileApp` allows raw colors in `src/theme/tokens.ts` by default.
+- `baukit-lint-audit` says how to fix a TypeScript file no tsconfig includes. The README shows how to skip a vendored bundle.
 - `@baukit/ui-tokens/no-raw-color` in `webApp` and `mobileApp` skips tests, so a test may hold color values as data.
 - Breaking only for apps with domain code: `webApp` and `mobileApp` reject imports of React, React Native, Expo, Dexie, `@baukit/api-runtime` and HTTP clients such as `axios`, `ky` and `openapi-fetch` in `**/src/domain/**` and `**/packages/*domain*/**`, type-only imports and subpaths included. The same files may not use the globals `fetch`, `window`, `document`, `localStorage` and `sessionStorage`. An app without such a directory changes nothing. `baukit-lint-audit` reports an app that turns these rules off or weakens them for some of its domain files.
 - Breaking: `baukit-lint-audit` fails when the root of an app does not render `AppErrorBoundary` from `@baukit/telemetry-web` or `@baukit/telemetry-native`.
@@ -9,7 +13,7 @@
 - Breaking: five new `baukit` rules and two `playwright` rules apply to tests. Replace `as unknown as T` fakes with typed ones, or let the code under test ask for fewer fields. Parse JSON fixtures with `parseJson` from `@baukit/type-guards`. Render components instead of mocking `react`.
 - Breaking: `webApp` and `mobileApp` turn on 4 more React rules, and `mobileApp` turns on 4 React Native rules. Give every `<button>` a `type`, put `key` before a spread, take `ref` as a prop instead of `forwardRef`, and write `boxShadow` instead of the `shadow*` and `elevation` styles. Read `process.env.EXPO_PUBLIC_X` without a type assertion, because Expo does not inline it otherwise.
 - The factories turn on more rules from ESLint, typescript-eslint, `@eslint-react` and unicorn. Apps also get `no-unsafe-type-assertion`, and the `@tanstack/query` rules when they depend on React Query.
-- New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package. The existing exports keep working.
+- New factories `webApp`, `mobileApp`, `extension` and `library` return the whole config of a package.
 - New `tsconfig/strict.json` holds the strict compiler flags.
 - New command `baukit-lint-audit` fails on tracked files without a lint config, with weaker rules or without the strict compiler flags.
 - New export `@baukit/eslint-config/prettier` and new command `baukit-format`, which checks every tracked file prettier formats in an app.

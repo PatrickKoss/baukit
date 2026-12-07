@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ESLint } from 'eslint';
 import tseslint from 'typescript-eslint';
-import { base, baseRules, consoleSinkFiles, react, scripts, testFiles } from './index.js';
+import * as entry from './index.js';
+import { base, baseRules, consoleSinkFiles, react, scripts, testFiles } from './presets.js';
 import { reactWeb } from './react-web.js';
 
 async function lintSource(code, filePath) {
@@ -81,5 +82,24 @@ describe('@baukit/eslint-config', () => {
     const a11y = reactWeb({ domFiles: ['src/web.tsx'] }).at(-1);
     assert.deepEqual(a11y.files, ['src/web.tsx']);
     assert.ok(Object.keys(a11y.rules).some((rule) => rule.startsWith('jsx-a11y/')));
+  });
+
+  it('exports the factories instead of the base and react presets', () => {
+    assert.equal('base' in entry, false);
+    assert.equal('react' in entry, false);
+    assert.equal(typeof entry.webApp, 'function');
+  });
+
+  it('lets a product ignore a vendored bundle without ignoring service workers', async () => {
+    const eslint = new ESLint({
+      cwd: import.meta.dirname,
+      overrideConfigFile: true,
+      overrideConfig: [
+        ...entry.webApp({ root: import.meta.dirname }),
+        { ignores: ['public/pdfjs/**'] },
+      ],
+    });
+    assert.equal(await eslint.isPathIgnored('public/pdfjs/pdf.worker-1a2b.mjs'), true);
+    assert.equal(await eslint.isPathIgnored('public/sw.js'), false);
   });
 });
