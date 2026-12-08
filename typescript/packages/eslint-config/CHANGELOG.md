@@ -6,6 +6,8 @@
 
 - `baukit-format` skips files in the directories the lint factories ignore: `dist/`, `coverage/`, `generated/`, `.expo/` and `.turbo/`. A generator's JSON output under `generated/` cannot hold an `@generated` comment, and `--write` rewrote it, so the product's regenerate-and-diff check failed.
 
+- `webApp` takes `tanstackRouteFiles`, globs of TanStack Router file routes. On those files a route may export `Route` next to its component and throw router-core's `Redirect` or `NotFoundError`. `baukit lint-audit` accepts these options and nothing looser. Until now a product had to relax both rules in its own block, and the audit reported each route file twice.
+
 ## 0.41.0
 
 - Breaking: `baukit/no-error-message-text` fails `error instanceof Error ? error.message : ...` as a value the app uses, and that includes a property of a message a worker posts. Such a worker sends a code instead, for example `{ type: 'failed', requestId, code: 'analysis_failed' }`, and the page rejects with `new CodedError(code)` from `@baukit/type-guards` and maps the code to a text.

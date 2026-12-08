@@ -14,6 +14,7 @@ import { boxShadowRules, reactAppRules, reactNativeRules } from './react-rules.j
 import { GENERATED_DIRECTORIES } from './repository.js';
 import { specFiles, testRules } from './rules-for-tests.js';
 import { domAccessibility } from './react-web.js';
+import { tanstackRoutes } from './router-rules.js';
 
 const jsxFiles = ['**/*.tsx'];
 const e2eFiles = ['**/e2e/**'];
@@ -150,12 +151,13 @@ const nativeAccessibility = {
 
 /** The rules of each kind of package, without the ignores. The audit compares against these. */
 export const kinds = {
-  webApp: ({ tokenFiles = WEB_TOKEN_FILES, ...options }) => [
+  webApp: ({ tokenFiles = WEB_TOKEN_FILES, tanstackRouteFiles, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
     ...appRules(options),
     { ...productionFiles, ...reactAppRules },
     domAccessibility(jsxFiles),
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
+    ...tanstackRoutes(tanstackRouteFiles),
     noRawColor(tokenFiles),
     domainLayerRules,
   ],

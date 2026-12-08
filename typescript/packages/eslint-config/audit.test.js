@@ -262,6 +262,38 @@ describe('factory options', () => {
   });
 });
 
+describe('TanStack Router file routes', () => {
+  const web = {
+    'package.json': JSON.stringify({
+      type: 'module',
+      scripts: { lint: LINT },
+      dependencies: { 'react-dom': '19.0.0' },
+    }),
+    'src/routes/index.tsx': 'export const a = 1;\n',
+  };
+  const routes = "tanstackRouteFiles: ['src/routes/**/*.tsx'], root:";
+
+  it('accepts the route rules the factory sets', async () => {
+    const withRoutes = config('webApp').replace('root:', routes);
+    assert.deepEqual(await problemsOf({ ...web, 'eslint.config.js': withRoutes }), []);
+  });
+
+  it('reports a route block that allows more than the factory', async () => {
+    const looser = `{ files: ['src/routes/**'], rules: {
+      'react-refresh/only-export-components': ['error', { allowExportNames: ['Route', 'loader'] }],
+      '@typescript-eslint/only-throw-error': ['error', { allow: [{ from: 'lib', name: 'Error' }] }],
+    } }`;
+    const found = await problemsOf({
+      ...web,
+      'eslint.config.js': config('webApp', looser).replace('root:', routes),
+    });
+    assert.deepEqual(found.sort(), [
+      'src/routes/index.tsx: lint rule @typescript-eslint/only-throw-error has weaker options than the shared config',
+      'src/routes/index.tsx: lint rule react-refresh/only-export-components has weaker options than the shared config',
+    ]);
+  });
+});
+
 describe('rules from ESLint and its plugins', () => {
   it('reports an adopted rule that is off', async () => {
     const weaker = "{ files: ['src/**'], rules: { 'no-nested-ternary': 'off', eqeqeq: 'off' } }";

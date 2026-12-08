@@ -129,6 +129,21 @@ A query derived from local data, such as a summary computed from thousands of en
 belong in React Query. Compute it with `useMemo`, or key it on a version of the data, such as a
 revision number, instead of on the data itself.
 
+### TanStack Router file routes
+
+A TanStack Router file route exports `Route = createFileRoute(...)` next to its component, and a
+loader or `beforeLoad` redirects with `throw redirect(...)` or `throw notFound()`. Name the route
+files in `tanstackRouteFiles`:
+
+```js
+export default webApp({ root: import.meta.dirname, tanstackRouteFiles: ['src/routes/**/*.tsx'] });
+```
+
+On those files `react-refresh/only-export-components` also accepts an export named `Route`, and
+`@typescript-eslint/only-throw-error` accepts the `Redirect` and `NotFoundError` types of
+`@tanstack/router-core`. The audit accepts exactly these options. A file that allows another export
+name or another thrown type still fails.
+
 ### Domain layer
 
 `webApp` and `mobileApp` apply two more rules to `**/src/domain/**` and `**/packages/*domain*/**`,
@@ -148,7 +163,7 @@ JavaScript file and exits with 1 when
 
 - no config covers the file, or the config ignores it and its first 5 lines lack `@generated`,
 - a rule is missing, weaker or has weaker options than in the factory for the package, called with
-  the `tokenFiles` and `stableQueryDeps` the package's config passed,
+  the `tokenFiles`, `stableQueryDeps` and `tanstackRouteFiles` the package's config passed,
 - no tsconfig includes a TypeScript file, or one that does lacks a flag of `strict.json`,
 - no package script runs `eslint . --max-warnings=0`.
 

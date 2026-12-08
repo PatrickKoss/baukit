@@ -4,6 +4,7 @@ import { compilerProblems } from './compiler-flags.js';
 import { errorBoundaryProblems } from './error-boundary.js';
 import { kinds } from './factories.js';
 import { CODE_FILE, findPackage, isGenerated, readJson, trackedFiles } from './repository.js';
+import { hasTanstackRouteRules } from './router-rules.js';
 import { weakness } from './rule-strength.js';
 
 const RAW_COLOR_RULE = '@baukit/ui-tokens/no-raw-color';
@@ -57,7 +58,8 @@ async function effectiveConfig(eslint, path) {
 
 /**
  * The factory options a product config passed, read back from the rules they set. `rule-strength.js`
- * checks that `tokenFiles` names files, not globs.
+ * checks that `tokenFiles` names files, not globs. A file with the TanStack route options is held to
+ * the config `tanstackRouteFiles` gives a route file.
  */
 function factoryOptions(rules) {
   const tokenFiles = rules[RAW_COLOR_RULE]?.[1]?.allowedFiles;
@@ -65,6 +67,7 @@ function factoryOptions(rules) {
   return {
     ...(tokenFiles === undefined ? {} : { tokenFiles }),
     ...(stableQueryDeps === undefined ? {} : { stableQueryDeps }),
+    ...(hasTanstackRouteRules(rules) ? { tanstackRouteFiles: ['**/*'] } : {}),
   };
 }
 
