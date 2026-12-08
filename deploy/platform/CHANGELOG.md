@@ -4,6 +4,8 @@
 
 ## [0.41.1] - 2026-12-08
 
+- CVE-2026-140118 and CVE-2026-140119, node-tar heap exhaustion from a deeply nested linkpath, join the image findings of `posthog/posthog:release-1.43.1`. The image bundles tar 6.1.12 and 6.1.13, and no newer PostHog release exists.
+
 ## [0.41.0] - 2026-12-07
 
 - The Kyverno reports controller gets 192Mi instead of 144Mi. Its background scan recompiles each `ValidatingPolicy` per scanned resource, and at 144Mi it was OOMKilled during the e2e smoke suite. The suites now peak at 134 MiB.
