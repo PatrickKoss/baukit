@@ -224,7 +224,8 @@ failures into typed errors: `SyncAuthError` for 401, `SyncRateLimitError` for 42
 `SyncNetworkError` for transport failures and timeouts, `SyncServerError` for other statuses, and
 `SyncPartitionMismatchError` when the body carries the partition-mismatch code. Every request has
 a 30 second deadline by default, `DEFAULT_REQUEST_TIMEOUT_MS`. Pass `partitionId` to send the
-partition header with a push.
+partition header with a push. `request` resolves to `unknown`; narrow it with a guard from
+`@baukit/type-guards`.
 
 ### Push in dependency order
 
