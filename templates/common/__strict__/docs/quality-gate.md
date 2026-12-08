@@ -74,7 +74,7 @@ A product step that runs Node code from `web/` or `mobile/`, such as `node --tes
 
 The `ts-unused` step runs `knip --production` in each app. It fails on a file, export or type that only tests use, and on an import cycle. When a tool loads a file that no other file imports, add the file to `entry` in the app's `knip.json`.
 
-The `ts-duplicates` step runs jscpd through `scripts/new-clones.py`. It fails when the branch adds a copy of existing code. Clones that the merge base already has pass, also when you edit them.{% if context.web and context.mobile %} It does not compare `web/` with `mobile/`, because the two apps share no package.{% endif %} List generated files under `ignore` in `.jscpd.json`.
+The `ts-duplicates` step runs jscpd through `scripts/new-clones.py`. It fails when the branch adds a copy of existing code. Clones that the merge base already has pass, also when you edit them. A line that a commit listed in `.git-blame-ignore-revs` reformatted counts for the commit that changed it before, so a `baukit-format --write` commit adds no clones.{% if context.web and context.mobile %} It does not compare `web/` with `mobile/`, because the two apps share no package.{% endif %} List generated files under `ignore` in `.jscpd.json`.
 
 The `lint-audit` step runs `baukit-lint-audit` from `@baukit/eslint-config`. It fails when a tracked TypeScript or JavaScript file has no lint config, a rule weaker than the shared one, or a missing compiler flag. Only files with `@generated` in the first lines may be ignored. It loads the ESLint config of every package, so a product with another package, such as a browser extension, names the steps that install it: `lint_audit_after=extension-install`.
 
