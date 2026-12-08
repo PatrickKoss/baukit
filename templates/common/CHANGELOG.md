@@ -1,8 +1,8 @@
 # Changelog
 
 ## [Unreleased]
-{% if context.quality_strict and (context.web or context.mobile) %}
-- `scripts/new-clones.py` skips the commits listed in `.git-blame-ignore-revs`. A `baukit-format --write` commit on the branch changed the tokens of clones the base already had, and the check counted every reflowed line as added, so those clones failed as new. Copy the script.
+
+{% if context.quality_strict and (context.web or context.mobile) %}- `scripts/new-clones.py` skips the commits listed in `.git-blame-ignore-revs`. A `baukit-format --write` commit on the branch changed the tokens of clones the base already had, and the check counted every reflowed line as added, so those clones failed as new. Copy the script.
 {% endif %}
 ## [0.41.0] - 2026-12-07
 
