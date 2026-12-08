@@ -2,11 +2,19 @@
 
 ## Unreleased
 
+## 0.41.1
+
 - `jsx-a11y/no-noninteractive-tabindex` lets an element with `role="region"` take `tabIndex={0}`, so a scrollable region with an accessible name can get keyboard focus, as axe's `scrollable-region-focusable` rule requires.
 
 - `baukit-format` skips files in the directories the lint factories ignore: `dist/`, `coverage/`, `generated/`, `.expo/` and `.turbo/`. A generator's JSON output under `generated/` cannot hold an `@generated` comment, and `--write` rewrote it, so the product's regenerate-and-diff check failed.
 
 - `webApp` takes `tanstackRouteFiles`, globs of TanStack Router file routes. On those files a route may export `Route` next to its component and throw router-core's `Redirect` or `NotFoundError`. `baukit lint-audit` accepts these options and nothing looser. Until now a product had to relax both rules in its own block, and the audit reported each route file twice.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/ui-tokens@0.41.1
 
 ## 0.41.0
 

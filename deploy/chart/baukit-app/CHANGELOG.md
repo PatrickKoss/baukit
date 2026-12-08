@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-08
+
 ## [0.41.0] - 2026-12-07
 
 - Values with an `ingress` block fail with a message that points at "Move from ingress to HTTPRoutes" in `docs/guide/upgrading.md`, instead of the schema's "additional properties 'ingress' not allowed".

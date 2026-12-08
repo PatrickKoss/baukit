@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-08
+
 - `baukit check model-traces` counts a trace test that a crate declares as a `[[test]]` target outside its directory (`path = "../../tests/flows.rs"`), and that target's modules. It also counts a test in a crate that depends on the emitting crate, and one that writes traces through a helper such as `ModelTrace::to_dir(` instead of calling `TraceRun::new(` itself. Before, a workspace `tests/` layout reported "no test writes traces" even though its trace tests ran.
 
 ## [0.41.0] - 2026-12-07

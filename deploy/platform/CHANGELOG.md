@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-08
+
 ## [0.41.0] - 2026-12-07
 
 - The Kyverno reports controller gets 192Mi instead of 144Mi. Its background scan recompiles each `ValidatingPolicy` per scanned resource, and at 144Mi it was OOMKilled during the e2e smoke suite. The suites now peak at 134 MiB.

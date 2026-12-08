@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/type-guards@0.41.1
+
 ## 0.41.0
 
 - `AppErrorBoundary` reports a render error and shows `FailureScreen`.
