@@ -1401,8 +1401,9 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("==> a (4 cores)", lines)
         first = next(line for line in lines if line.endswith(" first"))
         second = next(line for line in lines if line.endswith(" second"))
-        self.assertRegex(first, r"^\[\+0\.\ds\] first$")
-        self.assertRegex(second, r"^\[\+0\.[3-9]s\] second$")
+        self.assertRegex(first, r"^\[\+\d+\.\ds\] first$")
+        seconds = float(second.removeprefix("[+").split("s]", 1)[0])
+        self.assertGreaterEqual(seconds, 0.3, second)
         self.assertNotIn("[+", result.stdout)
 
     def test_a_lane_over_its_budget_is_a_finding_that_does_not_fail(self):

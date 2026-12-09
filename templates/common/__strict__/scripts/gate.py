@@ -1259,7 +1259,9 @@ class Runner:
             read_end, write_end = os.pipe()
             try:
                 prefixer = start_process(
-                    [sys.executable, str(PREFIXER), "prefix"], stdin=read_end, stdout=output
+                    [sys.executable, str(PREFIXER), "prefix", str(time.monotonic())],
+                    stdin=read_end,
+                    stdout=output,
                 )
             finally:
                 os.close(read_end)

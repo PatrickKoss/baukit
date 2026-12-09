@@ -1,7 +1,8 @@
 """Gate run records: timings.json, step-relative lane log prefixes and lane budgets.
 
-`python3 gate_timing.py prefix` copies stdin to stdout and starts each line with the
-seconds since it started, as `[+12.3s] `. gate.py pipes every step's output through it.
+`python3 gate_timing.py prefix STARTED` copies stdin to stdout and starts each line with the
+seconds since STARTED, a `time.monotonic()` reading, as `[+12.3s] `. gate.py pipes every
+step's output through it and passes the step's start, so the prefixer's own startup does not count.
 """
 
 from __future__ import annotations
@@ -83,9 +84,11 @@ def write_timings(path: Path, run: RunRecord, steps: list[StepRecord]) -> None:
 
 
 def prefix_lines(
-    source: BinaryIO, target: BinaryIO, clock: Callable[[], float] = time.monotonic
+    source: BinaryIO,
+    target: BinaryIO,
+    started: float,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    started = clock()
     for line in iter(source.readline, b""):
         target.write(f"[+{clock() - started:.1f}s] ".encode() + line)
         target.flush()
@@ -154,13 +157,25 @@ def lane_budget_verdict(
     return findings, [f"lane budget ({', '.join(over)} over {budget.seconds} s)"]
 
 
+def prefix_start(argv: list[str]) -> float | None:
+    match argv:
+        case [command, started] if command == PREFIX_COMMAND:
+            try:
+                return float(started)
+            except ValueError:
+                return None
+        case _:
+            return None
+
+
 def main(argv: list[str]) -> int:
-    if argv != [PREFIX_COMMAND]:
-        print(f"usage: gate_timing.py {PREFIX_COMMAND}", file=sys.stderr)
+    started = prefix_start(argv)
+    if started is None:
+        print(f"usage: gate_timing.py {PREFIX_COMMAND} STARTED", file=sys.stderr)
         return 2
     # Ctrl-C reaches the whole foreground group; the step's exit ends this copy instead.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    prefix_lines(sys.stdin.buffer, sys.stdout.buffer)
+    prefix_lines(sys.stdin.buffer, sys.stdout.buffer, started)
     return 0
 
 
