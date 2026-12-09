@@ -97,7 +97,7 @@ HelmRelease disagrees with this table.
 | `falco` | OCI `oci://ghcr.io/falcosecurity/charts/falco` | keyless | cosign | `^https://token\.actions\.githubusercontent\.com$` `^https://github\.com/falcosecurity/charts/\.github/workflows/release\.yml@refs/heads/master$` |  |
 | `flagger` | OCI `oci://ghcr.io/fluxcd/charts/flagger` | keyless | cosign | `^https://token\.actions\.githubusercontent\.com$` `^https://github\.com/fluxcd/flagger/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$` |  |
 | `hcloud-cloud-controller-manager` | HelmRepository `https://charts.hetzner.cloud` | no | none |  | Hetzner publishes no OCI chart. 1.39.3 is not on `ghcr.io/hetznercloud` or Docker Hub, and the release workflows run no `helm push`. |
-| `hcloud-csi` | HelmRepository `https://charts.hetzner.cloud` | no | none |  | Same as the cloud controller: 2.24.3 exists only in the HTTPS index. |
+| `hcloud-csi` | HelmRepository `https://charts.hetzner.cloud` | no | none |  | Same as the cloud controller: 2.25.0 exists only in the HTTPS index. |
 | `kured` | OCI `oci://ghcr.io/kubereboot/charts/kured` | no | none |  | No cosign signature or Sigstore bundle exists for the 6.1.0 digest. |
 | `kyverno` | OCI `oci://ghcr.io/kyverno/charts/kyverno` | no | none |  | Kyverno signs its images, not the 3.10.0 chart: no signature tag or bundle for the digest. |
 | `kyverno-policies` | OCI `oci://ghcr.io/kyverno/charts/kyverno-policies` | no | none |  | Same as the kyverno chart. |

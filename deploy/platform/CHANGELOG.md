@@ -4,6 +4,8 @@
 
 - CVE-2026-136270, the glibc flaw that hands an unsanitized `OUTPUT_CHARSET` to setuid programs, joins the image findings of Alloy, keycloak-config-cli, the CNPG PostgreSQL, PgBouncer and barman-cloud sidecar images, Redpanda and ZooKeeper. Debian and Ubuntu ship fixed glibc packages, but no upstream image rebuilt on them exists yet, and none of these containers runs a setuid program.
 - `curlimages/curl` leaves the image findings. Its 2026-12-09 rebuild on Alpine 3.25 has no fixable finding.
+- hcloud-csi chart and driver 2.25.0, the newest stable release, pinned by version and multi-arch index digest (`sha256:feecb2cb…`). The chart values are unchanged. The new driver image drops the libexpat findings of v2.24.3.
+- CVE-2026-115791, the Python tarfile and zipfile command line interfaces running a script that the extracted archive wrote into the current directory, joins the image findings of the hcloud CSI driver. Alpine fixed it in python3 3.14.11-r0, but v2.25.0 still ships 3.14.10-r2 and no newer driver image exists. python3 is in the image only as a dependency of xfsprogs-extra, and the driver never runs it. The entry expires with the image's existing entry on 2026-12-31.
 
 ## [0.41.1] - 2026-12-08
 
