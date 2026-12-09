@@ -459,6 +459,9 @@ jobs:
           version: 2026.8.11
           cache: false
           install_args: aqua:ast-grep/ast-grep aqua:astral-sh/ruff
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-nextest@0.9.140
       - run: scripts/ci-gate.sh --step cli-fmt
       - run: scripts/ci-gate.sh --step cli-clippy
       - run: scripts/ci-gate.sh --step cli-tests

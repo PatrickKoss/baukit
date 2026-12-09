@@ -234,6 +234,7 @@ migrations = 30
 "scripts/vector-generators.toml" = ["vectors"]
 "rust/fuzz/**" = ["fuzz"]
 "scripts/fuzz.sh" = ["fuzz"]
+"scripts/cli-tests.sh" = ["cli"]
 "cli/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "templates/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
