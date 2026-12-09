@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import yaml
-from process_runner import run_process
+from helm_render import helm_template
 
 CHART = Path(__file__).resolve().parent.parent / "deploy/chart/baukit-app"
 API_URL = "https://api.example.com"
@@ -14,21 +14,16 @@ NGINX_CACHE = "/var/cache/nginx"
 
 
 def render(*args: str) -> subprocess.CompletedProcess[str]:
-    return run_process(
-        [
-            "helm",
-            "template",
-            "web-test",
-            str(CHART),
-            "-f",
-            str(CHART / "tests/images-values.yaml"),
-            "--set",
-            "web.enabled=true",
-            *args,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    return helm_template(
+        "helm",
+        "template",
+        "web-test",
+        str(CHART),
+        "-f",
+        str(CHART / "tests/images-values.yaml"),
+        "--set",
+        "web.enabled=true",
+        *args,
     )
 
 

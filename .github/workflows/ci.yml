@@ -416,6 +416,15 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/ci-gate.sh --step scripts-tests
 
+  scripts-slow-tests:
+    name: Slow script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci-gate.sh --step scripts-slow-tests
+
   media-grants:
     name: Media grant njs verifier
     runs-on: ubuntu-latest
