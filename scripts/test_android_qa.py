@@ -638,7 +638,7 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         result = self.sharded(
             'probes() { grep -c " get-state$" "$EVENTS" || true; }\n'
             'rm -f "$ATTACHED"\nbefore=$(probes)\n'
-            'until (( $(probes) >= before + 2 )); do sleep 0.05; done\n'
+            "until (( $(probes) >= before + 2 )); do sleep 0.05; done\n"
             'touch "$ATTACHED"\nsleep 0.5\necho finished >> "$EVENTS"\n',
             BAUKIT_QA_DETACH_GRACE_SECONDS="30",
         )
