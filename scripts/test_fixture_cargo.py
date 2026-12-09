@@ -1,3 +1,4 @@
+import os
 import shutil
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ class FixtureBuildDirTests(unittest.TestCase):
         (self.root / "rust").mkdir()
         self.lock = self.root / "rust/Cargo.lock"
         self.lock.write_text("version = 4\n")
-        self.build = self.root / ".generated-fixture/target"
+        self.build = self.root / ".generated-fixture/target/flavors"
         self.compiled = self.build / "debug/deps/libdependency.rlib"
 
     def prepare(self):
@@ -60,6 +61,22 @@ class FixtureBuildDirTests(unittest.TestCase):
             text=True,
         ).stdout.strip()
         self.assertEqual(output, str(self.build.resolve()))
+
+    def test_each_build_name_gets_its_own_build_dir(self):
+        output = run_process(
+            [
+                "bash",
+                "-c",
+                '. scripts/fixture-cargo.sh && cargo() { echo "$CARGO_BUILD_BUILD_DIR"; } '
+                "&& fixture_cargo build",
+            ],
+            cwd=self.root,
+            env={**os.environ, "BAUKIT_FIXTURE_BUILD_NAME": "fixture-2"},
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        self.assertEqual(output, str((self.root / ".generated-fixture/target/fixture-2").resolve()))
 
 
 if __name__ == "__main__":

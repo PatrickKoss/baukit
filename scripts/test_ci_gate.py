@@ -128,6 +128,17 @@ class CiGateTests(unittest.TestCase):
             self.assertIn("fixtures", step.tokens)
             self.assertEqual(step.after, ("fixture-ts-packages",))
 
+    def test_parallel_fixture_steps_keep_separate_cargo_build_dirs(self):
+        gate = GATE_SCRIPT.read_text()
+        step = r"^step_fixture_{}\(\) {{ run_fixture_flavors \S+ (\S+); }}"
+        names = [
+            re.search(step.format(number), gate, re.MULTILINE).group(1)
+            for number in shard_flavors()
+        ]
+        mcp = (ROOT / "scripts/mcp-remote-fixture.sh").read_text()
+        names.append(re.search(r"BAUKIT_FIXTURE_BUILD_NAME=(\S+)", mcp).group(1))
+        self.assertEqual(len(names), len(set(names)), names)
+
     def test_fixture_lanes_wait_for_the_fixture_packages_not_ts_check(self):
         steps = {step.name: step for step in listed_steps()}
         packages = steps["fixture-ts-packages"]

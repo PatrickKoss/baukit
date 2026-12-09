@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
+export BAUKIT_FIXTURE_BUILD_NAME=affected
 # shellcheck source=scripts/fixture-cargo.sh
 . scripts/fixture-cargo.sh
 fixture_parent="$repo_root/.generated-fixture/affected"

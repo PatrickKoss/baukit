@@ -4,6 +4,7 @@ set -euo pipefail
 export CI=true CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6} VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS:-4}
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
+export BAUKIT_FIXTURE_BUILD_NAME=mcp-remote
 # shellcheck source=scripts/fixture-cargo.sh
 . scripts/fixture-cargo.sh
 fixture_name=long-product-name-fixture

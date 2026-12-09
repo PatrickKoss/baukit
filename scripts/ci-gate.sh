@@ -402,12 +402,12 @@ fixture_shard_2="workos combined platform platform-standalone mcp mobile-pwa mob
 run_fixture_flavors() {
   typescript_built fixture-ts-packages
   # shellcheck disable=SC2086 # the flavor list is space-separated words, one argument each
-  ./scripts/generated-fixture-gate.sh $1
+  BAUKIT_FIXTURE_BUILD_NAME=${2:-flavors} ./scripts/generated-fixture-gate.sh $1
 }
 step_generated_fixture() { run_fixture_flavors "${BAUKIT_FIXTURE_FLAVORS:-$generated_flavors}"; }
 step_platform_fixture() { run_fixture_flavors "platform-standalone platform"; }
-step_fixture_1() { run_fixture_flavors "$fixture_shard_1"; }
-step_fixture_2() { run_fixture_flavors "$fixture_shard_2"; }
+step_fixture_1() { run_fixture_flavors "$fixture_shard_1" fixture-1; }
+step_fixture_2() { run_fixture_flavors "$fixture_shard_2" fixture-2; }
 step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
 step_mcp_fixture() {
   typescript_built fixture-ts-packages

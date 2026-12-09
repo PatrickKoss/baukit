@@ -133,9 +133,11 @@ subset.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `mcp-remote`, `affected` and `native-android`.
-Generated backends share the cargo build dir `.generated-fixture/target`, which
-outlives the run so later runs reuse the compiled dependencies. The scripts clear
-it when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
+The generated backends of one lane share a cargo build dir under
+`.generated-fixture/target/` (`fixture-1`, `fixture-2`, `mcp-remote`, `affected`,
+`flavors` for `make generated-fixture-gate`). It outlives the run so later runs reuse the
+compiled dependencies. Cargo locks a build dir for a whole build, so parallel lanes keep
+separate ones. The scripts clear a build dir when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
 `.generated-fixture/`. In the gate, the fixture lanes start after the
 `fixture-ts-packages` step, not after `ts-check`.
 
