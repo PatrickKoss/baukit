@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- CVE-2026-136270, the glibc flaw that hands an unsanitized `OUTPUT_CHARSET` to setuid programs, joins the image findings of Alloy, keycloak-config-cli, the CNPG PostgreSQL, PgBouncer and barman-cloud sidecar images, Redpanda and ZooKeeper. Debian and Ubuntu ship fixed glibc packages, but no upstream image rebuilt on them exists yet, and none of these containers runs a setuid program.
+- `curlimages/curl` leaves the image findings. Its 2026-12-09 rebuild on Alpine 3.25 has no fixable finding.
+
 ## [0.41.1] - 2026-12-08
 
 - The local alert sink, the netpol ipset check and the trace fixtures run on `python:3.15.3-alpine3.24`, rebuilt with the fixed Alpine OpenSSL and SQLite packages. BusyBox stays on the allowlist, because the rebuild still ships 1.37.0-r31.
