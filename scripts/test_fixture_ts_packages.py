@@ -15,7 +15,6 @@ CLI_DEPENDENCY_SOURCES = ("cli/src/lib.rs", "cli/src/generate/dependencies.rs")
 PREBUILD_CALLERS = (
     "Makefile",
     "scripts/generated-fixture-gate.sh",
-    "scripts/mcp-remote-fixture.sh",
     "CLAUDE.md",
 )
 

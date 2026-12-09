@@ -101,7 +101,7 @@ ci-gate:
 	sh scripts/ci-gate.sh
 
 mcp-fixture-gate:
-	./scripts/mcp-remote-fixture.sh
+	./scripts/generated-fixture-gate.sh auth
 
 install-skills:
 	@test -n "$(TARGET)" || (echo "TARGET is required: make install-skills TARGET=<product-dir>" >&2; exit 2)

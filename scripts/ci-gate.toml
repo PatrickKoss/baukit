@@ -82,7 +82,7 @@ fuzz = 6
 # about 2 GiB; charged 2 cores, 4 GiB. verus: the Z3 solver runs beside the verifier,
 # charged 2 cores, 4 GiB.
 # Fixture steps run Testcontainers PostgreSQL and Keycloak beside their builds: 2 cores and
-# 4 GiB for the containers; mcp-fixture also starts Keycloak, the same cost.
+# 4 GiB for the containers.
 [quality.step_costs.platform-e2e]
 cores = 6
 memory_gb = 12
@@ -124,10 +124,6 @@ memory_gb = 4
 cores = 2
 memory_gb = 4
 
-[quality.step_costs.mcp-fixture]
-cores = 2
-memory_gb = 4
-
 # The default full tier runs these only when a path changed since the merge base with origin/main
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
@@ -157,7 +153,6 @@ rust-tests = 60
 fixture-1 = 60
 fixture-2 = 60
 affected-fixture = 60
-mcp-fixture = 60
 migrations = 30
 
 [quality.affected]
@@ -173,22 +168,22 @@ migrations = 30
 # version-coherence read every lockfile. check-suite-features.sh copies rust/Cargo.lock.
 # The workspace manifest sets versions, lints and profiles that every path dependency on
 # rust/crates inherits: fuzz, verus, examples-test, the --baukit-path fixtures, and trace-e2e.sh
-# (fixtures, platform-e2e) and mcp-remote-smoke.py (mcp-fixture) build the workspace itself.
-"rust/Cargo.toml" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
-"rust/Cargo.lock" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
-"cli/Cargo.lock" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+# (platform-e2e) and mcp-remote-smoke.py (fixtures) build the workspace itself.
+"rust/Cargo.toml" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
+"rust/Cargo.lock" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
+"cli/Cargo.lock" = ["cli", "fixtures", "native-android"]
 "rust/fuzz/Cargo.lock" = ["fuzz"]
 "rust/verus/**/Cargo.lock" = ["verus", "proof-mutants"]
 "examples/minimal-api/Cargo.lock" = ["examples-test"]
-# TypeScript manifests: every lane that installs or builds the workspace packages. fixtures and
-# mcp-fixture build them through build-fixture-ts-packages.sh, the android lane links them into
+# TypeScript manifests: every lane that installs or builds the workspace packages. fixtures build
+# them through build-fixture-ts-packages.sh, the android lane links them into
 # the native fixture and the Expo examples, and trace-e2e.sh (platform-e2e) builds them.
 # scripts-tests reads typescript/node_modules and runs in the fast lane. The root package.json
 # pins pnpm for every lane and stays shared.
-"typescript/package.json" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
-"typescript/pnpm-lock.yaml" = ["ts", "cli", "fixtures", "mcp-fixture", "android", "platform-e2e"]
-"typescript/pnpm-workspace.yaml" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
-"typescript/packages/*/package.json" = ["ts", "cli", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/package.json" = ["ts", "fixtures", "android", "platform-e2e"]
+"typescript/pnpm-lock.yaml" = ["ts", "cli", "fixtures", "android", "platform-e2e"]
+"typescript/pnpm-workspace.yaml" = ["ts", "fixtures", "android", "platform-e2e"]
+"typescript/packages/*/package.json" = ["ts", "cli", "fixtures", "android", "platform-e2e"]
 "examples/expo-sqlite-conformance/package.json" = ["ts", "expo-sqlite"]
 "examples/expo-sqlite-conformance/pnpm-lock.yaml" = ["ts", "expo-sqlite"]
 "examples/expo-sqlite-conformance/pnpm-workspace.yaml" = ["ts", "expo-sqlite"]
@@ -197,8 +192,8 @@ migrations = 30
 "examples/expo-notifications-conformance/pnpm-workspace.yaml" = ["ts", "expo-notifications"]
 "deploy/media-grants/njs/package.json" = ["ts"]
 # Template manifests land in generated products, like the rest of templates/**.
-"templates/**/package.json" = ["cli", "fixtures", "mcp-fixture", "native-android"]
-"templates/**/pnpm-workspace.yaml" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"templates/**/package.json" = ["cli", "fixtures", "native-android"]
+"templates/**/pnpm-workspace.yaml" = ["cli", "fixtures", "native-android"]
 # Only scripts-tests (test_renovate_preset.py) reads the Renovate configs.
 "renovate*.json" = []
 # The fast lane always runs workflow-lint and workflows. ci.yml runs every step, so it stays
@@ -214,18 +209,18 @@ migrations = 30
 # baukit-ratelimit, whose normal dependencies reach most crates.
 # Every crate path but tests/: fixtures, fuzz targets and proofs build a
 # crate's library, never its integration tests. An unlisted directory runs the full gate.
-"rust/crates/*/*" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/src/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/examples/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/schema/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/consumer-recipe/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/proptest-regressions/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/*" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/src/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/examples/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/schema/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/consumer-recipe/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/proptest-regressions/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 # Integration tests run in the rust lane, and proof-mutants runs those that are test proofs. The trace tests of baukit-sync, -jobs, -suite and -erasure
 # get models and model-traces from their crate globs below; vectors runs baukit-events' generated test.
 "rust/crates/*/tests/**" = ["rust", "proof-mutants"]
 "rust/crates/baukit-events/tests/**" = ["vectors"]
 # cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
-"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/src/**/*.rs" = ["cli"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]
@@ -236,7 +231,7 @@ migrations = 30
 "scripts/proof-mutants.py" = ["proof-mutants"]
 "rust/verus/**" = ["verus", "proof-mutants"]
 # The CLI embeds models/ and the trace converter for `baukit models`.
-"models/**" = ["models", "model-traces", "cli", "fixtures", "mcp-fixture", "native-android"]
+"models/**" = ["models", "model-traces", "cli", "fixtures", "native-android"]
 # Code each TLA+ model describes; a change there re-checks the models and the
 # traces its paired tests write.
 "rust/crates/baukit-sync/**" = ["models", "model-traces"]
@@ -246,14 +241,14 @@ migrations = 30
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
 "typescript/packages/data-contracts/**" = ["models", "model-traces"]
 "typescript/packages/trace-validation/**" = ["model-traces"]
-"scripts/trace_to_tla.py" = ["model-traces", "cli", "fixtures", "mcp-fixture", "native-android"]
+"scripts/trace_to_tla.py" = ["model-traces", "cli", "fixtures", "native-android"]
 "scripts/regenerate-vectors.py" = ["vectors"]
 "scripts/vector-generators.toml" = ["vectors"]
 "rust/fuzz/**" = ["fuzz"]
 "scripts/fuzz.sh" = ["fuzz"]
 "scripts/cli-tests.sh" = ["cli"]
-"cli/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
-"templates/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"cli/**" = ["cli", "fixtures", "native-android"]
+"templates/**" = ["cli", "fixtures", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
 "templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants"]
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
@@ -273,26 +268,25 @@ migrations = 30
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
 "scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
-"scripts/fixture-cargo.sh" = ["fixtures", "mcp-fixture"]
+"scripts/fixture-cargo.sh" = ["fixtures"]
 "scripts/check-gitops-fixture.py" = ["fixtures"]
 "scripts/check-deploy-values.py" = ["fixtures"]
 "scripts/check-production-bundle.test.mjs" = ["fixtures"]
 "scripts/check-web-headers.sh" = ["fixtures"]
 "scripts/web-session-stack.py" = ["fixtures"]
 # native-android and trace-e2e.sh (platform-e2e) build the fixture packages too.
-"scripts/build-fixture-ts-packages.sh" = ["fixtures", "mcp-fixture", "native-android", "platform-e2e"]
-"scripts/fixture-ts-packages.txt" = ["fixtures", "mcp-fixture", "native-android", "platform-e2e"]
+"scripts/build-fixture-ts-packages.sh" = ["fixtures", "native-android", "platform-e2e"]
+"scripts/fixture-ts-packages.txt" = ["fixtures", "native-android", "platform-e2e"]
 "scripts/affected-fixture-gate.sh" = ["affected-fixture"]
-"scripts/mcp-remote-fixture.sh" = ["mcp-fixture"]
-"scripts/mcp-remote-smoke.py" = ["mcp-fixture"]
+"scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
 "scripts/check_docs_links.py" = ["docs-links"]
 # platform-validate in the fast lane runs it too.
 "scripts/kyverno-policies.sh" = ["kyverno-policies", "platform-e2e"]
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.
-"lint/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
-"baukit-check.toml" = ["cli", "fixtures", "mcp-fixture", "native-android"]
-"typescript/**" = ["ts", "fixtures", "mcp-fixture", "android"]
+"lint/**" = ["cli", "fixtures", "native-android"]
+"baukit-check.toml" = ["cli", "fixtures", "native-android"]
+"typescript/**" = ["ts", "fixtures", "android"]
 "examples/minimal-api/**" = ["examples-test"]
 "examples/expo-sqlite-conformance/**" = ["ts", "expo-sqlite"]
 "examples/expo-notifications-conformance/**" = ["ts", "expo-notifications"]
@@ -304,7 +298,7 @@ migrations = 30
 "deploy/platform/**" = ["platform-e2e", "platform-images"]
 "deploy/observability/**" = ["platform-e2e"]
 # cli/src/check/observability/promql.rs include_str!s the metric-name linter.
-"deploy/observability/lint/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"deploy/observability/lint/**" = ["cli", "fixtures", "native-android"]
 "deploy/observability-platform/**" = ["platform-e2e"]
 "deploy/chart/**" = ["platform-e2e", "platform-images", "fixtures", "kyverno-policies"]
 # Matching globs add up, so these policy paths also get deploy/platform/**'s lanes: platform-e2e
@@ -312,8 +306,8 @@ migrations = 30
 "deploy/platform/kyverno-policies/**" = ["kyverno-policies"]
 "deploy/platform/lint/ci-policies/**" = ["kyverno-policies"]
 # cli/src/policy/embedded.rs include_dir!s these for `baukit policy check`.
-"deploy/platform/kyverno-policies/policies/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
-"deploy/platform/lint/ci-policies/bundle/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
-"deploy/platform/components/tenant/kustomization.yaml" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"deploy/platform/kyverno-policies/policies/**" = ["cli", "fixtures", "native-android"]
+"deploy/platform/lint/ci-policies/bundle/**" = ["cli", "fixtures", "native-android"]
+"deploy/platform/components/tenant/kustomization.yaml" = ["cli", "fixtures", "native-android"]
 "deploy/media-grants/**" = ["ts"]
 "deploy/eslint.config.mjs" = ["ts"]

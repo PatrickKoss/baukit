@@ -133,16 +133,14 @@ class CiGateTests(unittest.TestCase):
             re.search(step.format(number), gate, re.MULTILINE).group(1)
             for number in shard_flavors()
         ]
-        mcp = (ROOT / "scripts/mcp-remote-fixture.sh").read_text()
-        names.append(re.search(r"BAUKIT_FIXTURE_BUILD_NAME=(\S+)", mcp).group(1))
         self.assertEqual(len(names), len(set(names)), names)
 
     def test_fixture_lanes_wait_for_the_fixture_packages_not_ts_check(self):
         steps = {step.name: step for step in listed_steps()}
         packages = steps["fixture-ts-packages"]
         self.assertEqual((packages.lane, packages.after), ("ts", ("ts-install",)))
-        self.assertTrue({"fixtures", "mcp-fixture", "native-android"} <= packages.tokens)
-        for name in ("fixture-1", "fixture-2", "mcp-fixture", "native-android"):
+        self.assertTrue({"fixtures", "native-android"} <= packages.tokens)
+        for name in ("fixture-1", "fixture-2", "native-android"):
             with self.subTest(step=name):
                 self.assertEqual(steps[name].after, ("fixture-ts-packages",))
         order = [step.name for step in listed_steps() if step.lane == "ts"]
@@ -231,7 +229,7 @@ class CiGateTests(unittest.TestCase):
             selection = gate.select([path], affected, shared)
             return {item.step.name for item in gate.plan(steps, selection)}
 
-        build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "mcp", "android"}
+        build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "android"}
         for path in (
             "deploy/platform/lint/ci-policies/run_cluster_policies.py",
             "deploy/platform/kyverno-policies/tests/require-probes/kyverno-test.yaml",
@@ -328,7 +326,7 @@ class CiGateTests(unittest.TestCase):
             self.assertFalse(selection.full, selection.reasons)
             return {item.step.name for item in gate.plan(steps, selection)}
 
-        heavy = {"fixture-1", "mcp-fixture", "fuzz", "kani", "verus", "vectors"}
+        heavy = {"fixture-1", "fixture-2", "fuzz", "kani", "verus", "vectors"}
         test_only = planned("rust/crates/baukit-egress/tests/host_allowlist.rs")
         self.assertIn("rust-tests", test_only)
         self.assertFalse(test_only & (heavy | {"models", "model-traces"}))
@@ -430,7 +428,7 @@ class SelectionTests(unittest.TestCase):
     def test_each_lockfile_selects_its_workspace(self):
         expected = {
             "rust/Cargo.lock": {"rust-tests", "suite-features", "fuzz", "kani", "migrations"},
-            "cli/Cargo.lock": {"cli-tests", "fixture-1", "mcp-fixture", "native-android"},
+            "cli/Cargo.lock": {"cli-tests", "fixture-1", "native-android"},
             "rust/fuzz/Cargo.lock": {"fuzz"},
             "rust/verus/Cargo.lock": {"verus"},
             "rust/verus/equivalence/Cargo.lock": {"verus", "proof-mutants"},
@@ -455,13 +453,13 @@ class SelectionTests(unittest.TestCase):
                 self.assertIsNone(self.planned(path))
 
     def test_manifests_select_every_lane_that_installs_them(self):
-        typescript = {"ts-check", "fixture-1", "mcp-fixture", "native-android", "platform-e2e"}
+        typescript = {"ts-check", "fixture-1", "native-android", "platform-e2e"}
         expected = {
             "rust/Cargo.toml": {"rust-tests", "examples-test", "fixture-1", "fuzz", "platform-e2e"},
             "typescript/pnpm-lock.yaml": typescript,
             "typescript/pnpm-workspace.yaml": typescript,
             "typescript/packages/async/package.json": typescript,
-            "templates/web/web/package.json": {"cli-tests", "fixture-1", "mcp-fixture"},
+            "templates/web/web/package.json": {"cli-tests", "fixture-1"},
             "examples/expo-sqlite-conformance/pnpm-lock.yaml": {"ts-check", "expo-sqlite"},
             "renovate.json": set(),
         }

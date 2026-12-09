@@ -48,7 +48,7 @@ cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
-fixture-ts-packages ts ts-install selected fixtures,mcp-fixture,native-android
+fixture-ts-packages ts ts-install selected fixtures,native-android
 ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
@@ -57,7 +57,6 @@ ts-browser ts package-dependencies selected -
 fixture-1 fixtures-1 fixture-ts-packages selected fixtures
 fixture-2 fixtures-2 fixture-ts-packages selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
-mcp-fixture mcp fixture-ts-packages selected -
 native-android android fixture-ts-packages selected -
 expo-sqlite android native-android,ts-check selected -
 expo-notifications android expo-sqlite,ts-check selected -
@@ -432,10 +431,6 @@ step_platform_fixture() { run_fixture_flavors "platform-standalone platform"; }
 step_fixture_1() { run_fixture_flavors "$fixture_shard_1" fixture-1; }
 step_fixture_2() { run_fixture_flavors "$fixture_shard_2" fixture-2; }
 step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
-step_mcp_fixture() {
-  typescript_built fixture-ts-packages
-  ./scripts/mcp-remote-fixture.sh
-}
 step_native_android() {
   typescript_built fixture-ts-packages
   make native-android-gate

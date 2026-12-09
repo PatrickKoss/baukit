@@ -151,10 +151,16 @@ backends with web clients, including signed-event PostgreSQL tests and the daily
 worker purge. Use `FIXTURE_FLAVORS="backend platform"` with the full target for a
 subset.
 
+The backend, web and mobile flavors generate the same `backend/`, `web/` and `mobile/` trees as
+combined, so they run lint, fmt, clippy, typecheck and build but leave the test suites to
+combined (mobile still runs `privacy-manifest.test.ts`, whose manifest differs). The auth flavor
+adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP over HTTP with a real
+Keycloak token. `make mcp-fixture-gate` runs only that flavor.
+
 The fixture scripts regenerate each product from scratch on every run, into
-`.generated-fixture/flavors/<flavor>`, `mcp-remote`, `affected` and `native-android`.
+`.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.
 The generated backends of one lane share a cargo build dir under
-`.generated-fixture/target/` (`fixture-1`, `fixture-2`, `mcp-remote`, `affected`,
+`.generated-fixture/target/` (`fixture-1`, `fixture-2`, `affected`,
 `flavors` for `make generated-fixture-gate`). It outlives the run so later runs reuse the
 compiled dependencies. Cargo locks a build dir for a whole build, so parallel lanes keep
 separate ones. The scripts clear a build dir when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
@@ -175,7 +181,7 @@ cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml"
 cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" -p "$fixture_name-bin" --test openapi_drift
 # web:    cd ".generated-fixture/$fixture_name/web" && corepack pnpm install && corepack pnpm build && corepack pnpm lint && corepack pnpm test && corepack pnpm run test:coverage
 # mobile: cd ".generated-fixture/$fixture_name/mobile" && corepack pnpm install && corepack pnpm run typecheck && corepack pnpm lint && corepack pnpm run test:coverage
-# MCP:    `make mcp-fixture-gate` generates this combined OIDC fixture, checks
+# MCP:    `make mcp-fixture-gate` generates this fixture with `--worker`, checks
 #         the backend, web and mobile, runs tool_drift, and calls MCP over HTTP
 #         with a real Keycloak token.
 ```
