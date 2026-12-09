@@ -344,7 +344,10 @@ class SelectionTests(unittest.TestCase):
         gate = load_gate()
         settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
         selection = gate.select(
-            [path], settings["quality"]["affected"], gate.shared_paths(settings)
+            [path],
+            settings["quality"]["affected"],
+            gate.shared_paths(settings),
+            gate.docs_only_paths(settings),
         )
         if selection.full:
             return None
@@ -400,6 +403,29 @@ class SelectionTests(unittest.TestCase):
                 planned = self.planned(path)
                 self.assertIsNotNone(planned)
                 self.assertFalse({"rust-tests", "cli-tests", "ts-check"} & planned)
+
+    def test_unread_markdown_selects_fast_checks_only(self):
+        for path in (
+            "rust/crates/baukit-core/CHANGELOG.md",
+            "typescript/packages/async/CHANGELOG.md",
+            "cli/CHANGELOG.md",
+            "deploy/platform/kyverno/README.md",
+            "deploy/platform/CHANGELOG.md",
+        ):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                always = {step.name for step in listed_steps() if step.mode == "always"}
+                self.assertLessEqual(planned, always)
+
+    def test_markdown_a_step_reads_keeps_its_lanes(self):
+        for path, step in (
+            ("rust/crates/baukit-core/README.md", "rust-tests"),
+            ("typescript/packages/async/README.md", "ts-check"),
+        ):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertTrue(planned is None or step in planned, planned)
 
     def test_workflow_files_select_the_steps_they_call(self):
         self.assertLessEqual(

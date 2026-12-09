@@ -155,6 +155,24 @@ class MatcherTests(unittest.TestCase):
                 selection = gate.select(["scripts/x.sh"], {glob: ["backend"]}, SHARED)
                 self.assertTrue(selection.full)
 
+    def test_docs_only_paths_skip_shared_and_affected_globs(self):
+        docs_only = ("scripts/**/README.md", "backend/CHANGELOG.md")
+        changed = ["scripts/README.md", "backend/CHANGELOG.md"]
+        selection = gate.select(changed, AFFECTED, SHARED, docs_only)
+        self.assertFalse(selection.full, selection.reasons)
+        self.assertEqual(selection.tokens, set())
+        self.assertIn("docs_only", selection.reasons[0])
+
+    def test_docs_only_leaves_other_changed_paths_alone(self):
+        selection = gate.select(
+            ["scripts/README.md", "scripts/x.sh"], AFFECTED, SHARED, ("scripts/**/*.md",)
+        )
+        self.assertTrue(selection.full)
+
+    def test_docs_only_paths_read_the_quality_setting(self):
+        self.assertEqual(gate.docs_only_paths({}), ())
+        self.assertEqual(gate.docs_only_paths({"quality": {"docs_only": ["a.md"]}}), ("a.md",))
+
     def test_narrows_compares_wildcards_by_reach(self):
         self.assertTrue(gate.narrows("scripts/fuzz.sh", "scripts/**"))
         self.assertTrue(gate.narrows("rust/verus/**/Cargo.lock", "**/Cargo.lock"))

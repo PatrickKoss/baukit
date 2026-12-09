@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 {% if context.quality_strict %}- `scripts/gate.py --affected` lets a `quality.affected` glob that lies inside a shared path win over it. A product that maps `backend/Cargo.lock` or `scripts/seed.sh` no longer runs the full gate for a change to that file alone; `backend/**` does not count, because it does not lie inside `**/Cargo.lock`. Copy `scripts/gate.py`.
+- `scripts/gate.py --affected` reads `quality.docs_only`, a glob list checked before shared and affected globs. A changed file that matches it selects only the fast lane. It defaults to empty. Copy `scripts/gate.py`.
 {% endif %}## [0.41.1] - 2026-12-08
 
 {% if context.quality_strict and (context.web or context.mobile) %}- `scripts/new-clones.py` skips the commits listed in `.git-blame-ignore-revs`. A `baukit-format --write` commit on the branch changed the tokens of clones the base already had, and the check counted every reflowed line as added, so those clones failed as new. Copy the script.

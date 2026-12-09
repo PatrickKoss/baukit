@@ -228,12 +228,21 @@ def base_token(token: str) -> str:
     return token.partition(":")[0]
 
 
-def select(changed: list[str], affected: dict[str, list[str]], shared: list[str]) -> Selection:
+def select(
+    changed: list[str],
+    affected: dict[str, list[str]],
+    shared: list[str],
+    docs_only: tuple[str, ...] = (),
+) -> Selection:
     if not changed:
         return Selection(False, ["no changed files: fast checks only"])
     tokens: set[str] = set()
     reasons = []
     for path in changed:
+        docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
+        if docs_glob is not None:
+            reasons.append(f"{path} matches docs_only {docs_glob}: fast checks only")
+            continue
         globs = [glob for glob in affected if matches(glob, path)]
         shared_glob = next(
             (
@@ -569,6 +578,10 @@ def shared_paths(settings: dict) -> list[str]:
     paths.extend(openapi.get("consumers", []))
     paths.extend(quality.get("shared", []))
     return paths
+
+
+def docs_only_paths(settings: dict) -> tuple[str, ...]:
+    return tuple(settings.get("quality", {}).get("docs_only", []))
 
 
 def light_settings(settings: dict) -> frozenset[str]:
@@ -1619,7 +1632,7 @@ def run_command(arguments: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        selection = select(changed, affected, shared_paths(settings))
+        selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
     else:
         changed = []
         selection = Selection(True, ["full gate requested"])

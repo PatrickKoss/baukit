@@ -15,6 +15,27 @@ shared = [
   "fixtures/**",
   "rust/deny.toml",
 ]
+# Markdown no gate step reads: these select only the fast checks, docs-links among them,
+# before any shared or affected glob. Left out on purpose: rust/crates/*/README.md (rustdoc
+# include_str! and version coherence), typescript/packages/*/README.md (prettier
+# format:check and the npm files list), cli/README.md (version coherence),
+# deploy/platform/README.md (check_chart_sources), the README and CHANGELOG of the Helm
+# charts deploy/chart/baukit-app and deploy/observability-platform (packaged with the
+# chart), and everything under templates/ (generated into fixtures and snapshots).
+docs_only = [
+  "cli/CHANGELOG.md",
+  "rust/crates/*/CHANGELOG.md",
+  "typescript/packages/*/CHANGELOG.md",
+  "deploy/platform/CHANGELOG.md",
+  "deploy/platform/*/README.md",
+  "deploy/platform/components/*/README.md",
+  "deploy/platform/lint/*/README.md",
+  "deploy/media-grants/README.md",
+  "deploy/observability/README.md",
+  "deploy/observability/alerts/README.md",
+  "deploy/smoke/**/*.md",
+  "docs/migrations/**",
+]
 
 # gate.py skips a step that passed on the same inputs. These steps read data that changes
 # without a commit: advisory databases (cargo-deny, osv, trivy in platform-images), the
