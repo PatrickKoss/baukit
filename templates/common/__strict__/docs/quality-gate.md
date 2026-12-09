@@ -213,7 +213,7 @@ test('sticky header stays visible', { tag: '@browser' }, async ({ page }) => { /
 
 `sh scripts/quality-gate.sh --affected <base>` compares the merge base of `<base>` and `HEAD` with the working tree, including untracked files, and runs a subset:
 
-1. A changed file that matches a shared path runs the full gate.
+1. A changed file that matches a shared path runs the full gate, unless a `quality.affected` glob that lies inside that shared path also matches it. `scripts/seed.sh` lies inside `scripts/**` and `backend/Cargo.lock` inside `**/Cargo.lock`, but `backend/**` lies inside neither, and a glob equal to the shared path does not count.
 2. A changed file that matches no glob in `quality.affected` runs the full gate.
 3. Otherwise every matching glob adds its lanes or steps. With no changes, only the fast checks run.
 

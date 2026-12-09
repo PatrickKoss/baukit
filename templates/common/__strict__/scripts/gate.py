@@ -214,6 +214,16 @@ def matches(glob: str, path: str) -> bool:
     return glob_pattern(glob).fullmatch(path) is not None
 
 
+def glob_as_path(glob: str) -> str:
+    """Spell a glob as a path whose wildcards only an equal or wider wildcard matches."""
+    return glob.replace("**", "\x02/\x02").replace("*", "\x01\x01").replace("?", "\x01")
+
+
+def narrows(specific: str, broad: str) -> bool:
+    """Whether every path `specific` matches also matches `broad`, and the two differ."""
+    return specific != broad and matches(broad, glob_as_path(specific))
+
+
 def base_token(token: str) -> str:
     return token.partition(":")[0]
 
@@ -224,10 +234,17 @@ def select(changed: list[str], affected: dict[str, list[str]], shared: list[str]
     tokens: set[str] = set()
     reasons = []
     for path in changed:
-        shared_glob = next((glob for glob in shared if matches(glob, path)), None)
+        globs = [glob for glob in affected if matches(glob, path)]
+        shared_glob = next(
+            (
+                glob
+                for glob in shared
+                if matches(glob, path) and not any(narrows(own, glob) for own in globs)
+            ),
+            None,
+        )
         if shared_glob is not None:
             return Selection(True, [f"{path} matches shared path {shared_glob}: full gate"])
-        globs = [glob for glob in affected if matches(glob, path)]
         if not globs:
             return Selection(True, [f"{path} matches no quality.affected glob: full gate"])
         for glob in globs:
