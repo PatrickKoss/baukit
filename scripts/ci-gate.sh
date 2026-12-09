@@ -196,7 +196,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full and fuzz-nightly are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, fuzz-nightly and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -359,6 +359,9 @@ step_cli_clippy() {
 }
 step_cli_tests() {
   cargo test --manifest-path cli/Cargo.toml -- --include-ignored --skip policy_check_ --test-threads "$workers"
+}
+step_cli_image_matrix() {
+  BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
   scripts/install-deploy-tools.sh --only helm,kustomize,kyverno

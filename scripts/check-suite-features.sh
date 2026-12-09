@@ -20,7 +20,7 @@ for feature in none postgres runtime delivery http jobs platform all; do
   cargo clippy "${args[@]}" -- -D warnings
 done
 
-cargo check --manifest-path rust/Cargo.toml -p baukit-test --features suite --lib
+cargo clippy --manifest-path rust/Cargo.toml -p baukit-test --features suite --lib -- -D warnings
 
 # A separate consumer keeps the suite's test adapters from enabling runtime features.
 consumer=$(mktemp -d)
