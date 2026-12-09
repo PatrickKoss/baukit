@@ -1,13 +1,14 @@
 """Scheduling inputs for gate.py: step history, start order, step costs and the jobserver.
 
 `step-seconds.txt` keeps the last `HISTORY_RUNS` passed times of every step; the median is
-the step's expected time. Waiting heavy steps take cores longest first, and a step whose
-minimum does not fit yet lets a shorter one that fits fill the gap until the top waiter has
-waited `STARVATION_SECONDS`. `[quality.step_costs]` charges work that runs outside the step's
-own workers (Docker, k3d, emulators, Gradle, TLC): its cores are a debt taken once the workers'
-share fits, and its memory counts against
-`MemAvailable` at admission for its first `MEMORY_RAMP_SECONDS`: a k3d cluster or an
-emulator takes that long to grow to its size, and after it MemAvailable shows the memory.
+the step's expected time. Waiting heavy steps take cores in order of the time left from their
+start: their own median plus the longest chain of medians of the steps that start after them.
+A step whose minimum does not fit yet lets a lower one that fits fill the gap until the top
+waiter has waited `STARVATION_SECONDS`. `[quality.step_costs]` charges work that runs outside
+the step's own workers (Docker, k3d, emulators, Gradle, TLC): its cores are a debt taken once
+the workers' share fits, and its memory counts against `MemAvailable` at admission for its
+first `MEMORY_RAMP_SECONDS`: a k3d cluster or an emulator takes that long to grow to its size,
+and after it MemAvailable shows the memory.
 `quality.jobserver = true` shares one GNU make jobserver FIFO between every cargo process
 the gate starts.
 """
@@ -15,12 +16,13 @@ the gate starts.
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import statistics
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,9 +65,31 @@ def median_seconds(runs: list[int]) -> int:
     return round(statistics.median(runs)) if runs else 0
 
 
+def remaining_seconds(
+    name: str, before: Mapping[str, Iterable[str]], expected: Mapping[str, int]
+) -> int:
+    """The median of `name` plus the longest chain of medians among the steps that start after
+    it: the rest of its lane and the steps of other lanes that wait for it. 0 when `name` has
+    no history; later steps without history add nothing."""
+    if name not in expected:
+        return 0
+    after: dict[str, list[str]] = {}
+    for step, earlier in before.items():
+        for dependency in earlier:
+            after.setdefault(dependency, []).append(step)
+
+    @functools.cache
+    def chain(step: str) -> int:
+        return expected.get(step, 0) + max(
+            (chain(later) for later in after.get(step, ())), default=0
+        )
+
+    return chain(name)
+
+
 @dataclass(frozen=True)
 class Priority:
-    """Longer expected steps first; among equals, the earlier lane."""
+    """More expected time left first; among equals, the earlier lane."""
 
     seconds: int = 0
     lane_order: int = 0

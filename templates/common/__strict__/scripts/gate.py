@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import enum
+import functools
 import json
 import os
 import re
@@ -80,6 +81,7 @@ from gate_sched import (
     merge_history,
     parse_history,
     ramping_memory,
+    remaining_seconds,
     render_history,
     step_costs,
     step_costs_error,
@@ -883,6 +885,10 @@ class Runner:
         self.started_at = time.time()
         self.update_reserve()
 
+    @functools.cached_property
+    def before(self) -> dict[str, list[str]]:
+        return predecessors([item.step for item in self.planned], self.waits)
+
     def lanes(self) -> dict[str, list[Step]]:
         lanes: dict[str, list[Step]] = {}
         for item in self.planned:
@@ -1079,8 +1085,8 @@ class Runner:
         return self.budget.weighted_share(lanes, seconds, total)
 
     def priority(self, step: Step) -> Priority:
-        lanes = list(self.lanes())
-        return Priority(self.expected.get(step.name, 0), lanes.index(step.lane))
+        seconds = remaining_seconds(step.name, self.before, self.expected)
+        return Priority(seconds, list(self.lanes()).index(step.lane))
 
     def cores_for(self, step: Step) -> tuple[int, bool]:
         """Return the step's cores, its cost included, and whether they came out of the
@@ -1158,7 +1164,7 @@ class Runner:
             reserve = self.context.costs.get(step.name, StepCost()).memory_kib + ramping_memory(
                 self.memory_running.values(), time.monotonic()
             )
-        admitted = self.admission.admit(announce, reserve)
+        admitted = self.admission.admit(announce, reserve, own_cores=self.own_cores)
         if admitted.forced:
             print(
                 f"gate: [{lane}] {step.name} starts after the {admitted.waited:.0f} s maximum "
@@ -1168,6 +1174,19 @@ class Runner:
         elif admitted.waited >= 1:
             print(f"gate: [{lane}] {step.name} admitted after {admitted.waited:.0f} s", flush=True)
         return admitted.waited
+
+    def own_cores(self) -> int:
+        """The cores this gate's running heavy steps drew from the budget."""
+        records = [
+            self.records[item.step.name]
+            for item in self.planned
+            if not is_light(item.step, self.light)
+        ]
+        return sum(
+            record.cores or 0
+            for record in records
+            if record.started_at is not None and record.ended_at is None
+        )
 
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
         self.asked[step.name] = time.monotonic()
