@@ -533,8 +533,10 @@ class RustcWrapperTests(unittest.TestCase):
         wrapper.write_text(FAKE_WRAPPER.format(name=name))
         wrapper.chmod(0o755)
 
-    def run_step(self, step):
+    def run_step(self, step, wrapper=None):
         environment = {k: v for k, v in os.environ.items() if k not in GATE_VARIABLES}
+        if wrapper is not None:
+            environment["RUSTC_WRAPPER"] = wrapper
         environment["PATH"] = f"{self.bin}{os.pathsep}{environment.get('PATH', '')}"
         return run_process(
             ["sh", "scripts/ci-gate.sh", "--step", step],
@@ -545,10 +547,16 @@ class RustcWrapperTests(unittest.TestCase):
             timeout=600,
         )
 
-    def test_step_builds_with_sccache_over_the_cargo_config_wrapper(self):
-        result = self.run_step("rust-check")
+    def test_step_builds_with_the_named_wrapper_over_the_cargo_config_wrapper(self):
+        result = self.run_step("rust-check", wrapper="sccache")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.bin / "sccache.used").exists())
+        self.assertFalse((self.bin / "kache.used").exists())
+
+    def test_an_unset_wrapper_builds_without_one_even_with_sccache_on_path(self):
+        result = self.run_step("rust-check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.bin / "sccache.used").exists())
         self.assertFalse((self.bin / "kache.used").exists())
 
     def test_read_only_target_files_fail_the_step_before_cargo_runs(self):
@@ -556,7 +564,7 @@ class RustcWrapperTests(unittest.TestCase):
         stale.parent.mkdir(parents=True)
         stale.write_text("")
         stale.chmod(stat.S_IRUSR)
-        result = self.run_step("rust-check")
+        result = self.run_step("rust-check", wrapper="sccache")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rust/target holds read-only build outputs", result.stderr)
         self.assertIn("rm -rf rust/target", result.stderr)

@@ -18,7 +18,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -1334,11 +1333,24 @@ def cache_environment(environment: dict[str, str]) -> list[str]:
         f"CARGO_HOME {environment['CARGO_HOME']}",
         f"GRADLE_USER_HOME {environment['GRADLE_USER_HOME']}",
     ]
-    if "RUSTC_WRAPPER" not in environment and shutil.which("sccache"):
-        environment["RUSTC_WRAPPER"] = "sccache"
-    wrapper = environment.get("RUSTC_WRAPPER", "")
-    lines.append("sccache on" if Path(wrapper).name == "sccache" else "sccache off (not on PATH)")
+    lines.append(rustc_wrapper_line(environment))
     return [f"cache: {line}" for line in lines]
+
+
+WRAPPER_CACHE_DIRS = {"sccache": ("SCCACHE_DIR", "sccache"), "kache": ("KACHE_CACHE_DIR", "kache")}
+
+
+def rustc_wrapper_line(environment: dict[str, str]) -> str:
+    wrapper = environment.setdefault("RUSTC_WRAPPER", "")
+    if not wrapper:
+        return "rustc wrapper none (set RUSTC_WRAPPER to use a compiler cache)"
+    known = WRAPPER_CACHE_DIRS.get(Path(wrapper).name)
+    if known is None:
+        return f"rustc wrapper {wrapper}"
+    variable, folder = known
+    cache_home = Path(environment.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    cache_dir = environment.get(variable) or str(cache_home / folder)
+    return f"rustc wrapper {wrapper}, cache dir {cache_dir}"
 
 
 WORKER_VARIABLES = (

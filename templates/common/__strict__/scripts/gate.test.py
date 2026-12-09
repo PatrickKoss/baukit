@@ -313,6 +313,33 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(gate.worker_caps(settings), {})
 
 
+class RustcWrapperTests(unittest.TestCase):
+    def test_an_unset_wrapper_is_pinned_empty_even_with_sccache_on_path(self):
+        environment = {}
+        with unittest.mock.patch("shutil.which", return_value="/usr/bin/sccache"):
+            line = gate.rustc_wrapper_line(environment)
+        self.assertEqual(environment["RUSTC_WRAPPER"], "")
+        self.assertEqual(line, "rustc wrapper none (set RUSTC_WRAPPER to use a compiler cache)")
+
+    def test_sccache_prints_its_cache_dir(self):
+        environment = {"RUSTC_WRAPPER": "/opt/bin/sccache", "SCCACHE_DIR": "/cache/sc"}
+        self.assertEqual(
+            gate.rustc_wrapper_line(environment),
+            "rustc wrapper /opt/bin/sccache, cache dir /cache/sc",
+        )
+
+    def test_kache_defaults_to_the_xdg_cache_home(self):
+        environment = {"RUSTC_WRAPPER": "kache", "XDG_CACHE_HOME": "/xdg"}
+        self.assertEqual(
+            gate.rustc_wrapper_line(environment), "rustc wrapper kache, cache dir /xdg/kache"
+        )
+
+    def test_an_unknown_wrapper_prints_only_its_name(self):
+        self.assertEqual(
+            gate.rustc_wrapper_line({"RUSTC_WRAPPER": "ccwrap"}), "rustc wrapper ccwrap"
+        )
+
+
 class BudgetTests(unittest.TestCase):
     def test_within_budget(self):
         report = gate.budget_report(
