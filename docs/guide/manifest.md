@@ -182,6 +182,17 @@ against `MemAvailable` when admitting steps during the step's first five minutes
 step name the gate does not list, a negative value and a light step. Without the table nothing is
 charged.
 
+### `[quality.tiers]`
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `release_only` | list of step names | `[]` |
+
+Read by `scripts/gate.py`. The default full tier runs a listed step only when a path changed since
+the merge base with `origin/main` selects it through `[quality.affected]`, when a change forces the
+full gate, or when there is no merge base. `--tier release` runs it always. Doctor rejects a name the
+gate does not list, and the gate rejects a step whose mode is not `selected`.
+
 ### `[quality.affected]`
 
 Maps a relative glob to the lanes, steps or `playwright:@tag` tokens a change to it selects in

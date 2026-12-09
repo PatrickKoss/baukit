@@ -297,7 +297,9 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("needs: native-changes\n", body)
         self.assertIn("if: needs.native-changes.outputs.platform == 'true'\n", body)
         self.assertIn(
-            "platform: ${{ steps.filter.outputs.platform }}", workflow_jobs()["native-changes"]
+            "platform: ${{ github.event_name == 'schedule' && 'true' || "
+            "steps.filter.outputs.platform }}",
+            workflow_jobs()["native-changes"],
         )
 
     def test_platform_filter_matches_the_paths_that_select_platform_e2e(self):
@@ -310,6 +312,32 @@ class CiGateTests(unittest.TestCase):
             if "platform-e2e" in tokens
         ]
         self.assertEqual(globs, gate.shared_paths(settings) + mapped)
+
+    def test_crate_integration_tests_select_the_rust_lane_not_fixtures_fuzz_or_proofs(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        steps = listed_steps()
+
+        def planned(path):
+            selection = gate.select(
+                [path],
+                settings["quality"]["affected"],
+                gate.shared_paths(settings),
+                gate.docs_only_paths(settings),
+            )
+            self.assertFalse(selection.full, selection.reasons)
+            return {item.step.name for item in gate.plan(steps, selection)}
+
+        heavy = {"fixture-1", "mcp-fixture", "fuzz", "kani", "verus", "vectors"}
+        test_only = planned("rust/crates/baukit-egress/tests/host_allowlist.rs")
+        self.assertIn("rust-tests", test_only)
+        self.assertFalse(test_only & (heavy | {"models", "model-traces"}))
+        trace_test = planned("rust/crates/baukit-erasure/tests/keycloak.rs")
+        self.assertIn("model-traces", trace_test)
+        self.assertFalse(trace_test & heavy)
+        self.assertIn("vectors", planned("rust/crates/baukit-events/tests/generated.rs"))
+        self.assertTrue(heavy <= planned("rust/crates/baukit-egress/src/lib.rs"))
+        self.assertTrue(heavy <= planned("rust/crates/baukit-egress/Cargo.toml"))
 
     def test_path_filter_parser_reads_only_the_named_block(self):
         body = (

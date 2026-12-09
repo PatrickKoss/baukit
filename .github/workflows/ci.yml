@@ -4,12 +4,15 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The nightly run is the release tier on main: the path-filtered jobs run whatever changed.
+  schedule:
+    - cron: '47 1 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -25,15 +28,16 @@ jobs:
       contents: read
       pull-requests: read # paths-filter lists the PR's changed files
     outputs:
-      mobile: ${{ steps.filter.outputs.mobile }}
-      sqlite: ${{ steps.filter.outputs.sqlite }}
-      notifications: ${{ steps.filter.outputs.notifications }}
-      platform: ${{ steps.filter.outputs.platform }}
+      mobile: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.mobile }}
+      sqlite: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.sqlite }}
+      notifications: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.notifications }}
+      platform: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        if: github.event_name != 'schedule'
         id: filter
         with:
           filters: |

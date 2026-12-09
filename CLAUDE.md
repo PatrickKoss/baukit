@@ -61,6 +61,17 @@ A glob in `[quality.affected]` that lies inside a shared path wins over it, so `
 selects only fuzz while an unmapped script still runs the full gate. A file matching `[quality]
 docs_only` selects only the fast lane; keep markdown that a step reads (rustdoc, prettier,
 version coherence, Helm packaging) off that list.
+The gate has two tiers. The default full tier, run before a merge, leaves out the
+`[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, native-android,
+expo-sqlite, expo-notifications, platform-images (the trivy scan), kani, verus and fuzz. It runs
+one of them only when a path changed since the merge base with `origin/main` selects it through
+`[quality.affected]`, when a change forces the full gate, or when there is no merge base. So a
+change under deploy/, the Android paths or the proof code already brings in its steps.
+`--tier release` runs every step. Run it before a tag; passes from the result cache count, so after
+a green full run on the same commit it runs only what full skipped. `--plan` prints the tier and
+each skipped step with the reason. Hosted CI runs its jobs as before on pushes and pull requests, and
+a nightly scheduled `ci.yml` run on main is the release tier: platform-e2e and the Android jobs run
+whatever changed.
 `python3 scripts/gate-selection-history.py --since DATE` replays the selection over the merges to
 main since DATE and prints how many ran the full gate and why.
 
@@ -91,6 +102,7 @@ change:
 | MSRV (Rust 1.95) | `cargo +1.95 check --manifest-path rust/Cargo.toml --workspace --all-targets` (after using new language/std features) |
 | Observability metric names | `python3 deploy/observability/lint/check-metric-names.py` (after touching deploy/observability or metric names) |
 | Platform validation | `scripts/ci-gate.sh --step NAME` for `platform-validate`, `kyverno-policies`, `platform-images`, `observability-tests` and `observability-rules` (after touching deploy/; each step installs its pinned tools from `deploy/tools.toml` into `.tools/`) |
+| Release tier | `sh scripts/ci-gate.sh --tier release` (before a tag; adds the release-only steps a full run skipped) |
 | Platform e2e | `make platform-e2e` (after touching deploy/platform, deploy/chart or deploy/observability*; CI runs it when a changed path matches a `scripts/ci-gate.toml` shared path; needs Docker, with `BAUKIT_HEAVY_SLOT_DIR` set, leases a `docker-heavy` slot there, then takes a flock lock under `$XDG_CACHE_HOME/baukit`) |
 | Dexie real-browser conformance | `make ts-browser-test` |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
