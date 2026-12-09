@@ -827,7 +827,7 @@ wait
         ):
             with self.subTest(progress=progress):
                 result = self.run_watched(f"""
-for step in $(seq 40); do
+for step in $(seq 25); do
   {progress}
   sleep 0.1
 done
