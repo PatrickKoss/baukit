@@ -23,7 +23,7 @@ class FixtureMiseScopeTests(unittest.TestCase):
 
 
 class FixtureTargetDirTests(unittest.TestCase):
-    """Flavors in one run share a target dir, so only the first compiles the baukit crates."""
+    """Backends share one cargo build dir, and keep their own target dir for final binaries."""
 
     def setUp(self):
         self.code = [
@@ -33,22 +33,22 @@ class FixtureTargetDirTests(unittest.TestCase):
         ]
         self.loop_start = self.code.index('for flavor in "${flavors[@]}"; do')
 
-    def test_one_target_dir_is_exported_before_the_flavor_loop(self):
-        exports = [i for i, line in enumerate(self.code) if "CARGO_TARGET_DIR=" in line]
-        self.assertEqual(len(exports), 1, exports)
-        self.assertLess(exports[0], self.loop_start)
-        self.assertEqual(
-            self.code[exports[0]],
-            'export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$fixture_parent/target}"',
-        )
+    def test_the_shared_build_dir_is_prepared_before_the_flavor_loop(self):
+        self.assertIn(". scripts/fixture-cargo.sh", self.code)
+        self.assertLess(self.code.index("prepare_fixture_build_dir"), self.loop_start)
 
-    def test_no_backend_cargo_call_picks_its_own_target_dir(self):
-        cargo_calls = [line for line in self.code[self.loop_start :] if line.startswith("cargo ")]
+    def test_every_backend_cargo_call_uses_the_shared_build_dir(self):
+        loop = self.code[self.loop_start :]
+        self.assertFalse([line for line in loop if line.startswith("cargo ")])
+        cargo_calls = [line for line in loop if line.startswith("fixture_cargo ")]
         self.assertTrue(cargo_calls)
         for line in cargo_calls:
             with self.subTest(line=line):
                 self.assertNotIn("--target-dir", line)
                 self.assertNotIn("CARGO_TARGET_DIR", line)
+
+    def test_no_shared_target_dir_mixes_final_binaries_of_different_backends(self):
+        self.assertFalse([line for line in self.code if "CARGO_TARGET_DIR=" in line])
 
 
 class FixtureTraceTests(unittest.TestCase):

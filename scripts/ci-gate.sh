@@ -47,18 +47,19 @@ cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
+fixture-ts-packages ts ts-install selected fixtures,mcp-fixture,native-android
 ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
-fixture-1 fixtures-1 ts-check selected fixtures
-fixture-2 fixtures-2 ts-check selected fixtures
+fixture-1 fixtures-1 fixture-ts-packages selected fixtures
+fixture-2 fixtures-2 fixture-ts-packages selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
-mcp-fixture mcp ts-check selected -
-native-android android ts-check selected -
-expo-sqlite android native-android selected -
-expo-notifications android expo-sqlite selected -
+mcp-fixture mcp fixture-ts-packages selected -
+native-android android fixture-ts-packages selected -
+expo-sqlite android native-android,ts-check selected -
+expo-notifications android expo-sqlite,ts-check selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
@@ -72,9 +73,10 @@ platform-e2e platform-e2e - selected -
 STEPS
 }
 
+# Marks the TypeScript packages as built when the planned step that builds them ran first.
 typescript_built() {
   case " ${BAUKIT_GATE_STEPS:-} " in
-    *" ts-check "*) export BAUKIT_TYPESCRIPT_BUILT=1 ;;
+    *" $1 "*) export BAUKIT_TYPESCRIPT_BUILT=1 ;;
   esac
 }
 
@@ -135,7 +137,7 @@ step_observability_rules() {
   deploy/observability/lint/check-rules.sh deploy/observability deploy/observability-platform
 }
 step_platform_validate() {
-  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl
+  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl,tla2tools
   ./deploy/platform/validate.sh
 }
 step_kyverno_policies() {
@@ -154,7 +156,14 @@ step_media_grants() { make media-grants-test media-grants-njs-test; }
 step_scripts_tests() {
   scripts_tests_tools=$(mktemp -d)
   scripts_tests_status=0
-  BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' || scripts_tests_status=$?
+  if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
+    scripts_tests_report=$BAUKIT_GATE_TEST_REPORT_DIR/unittest-durations.txt
+    BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' \
+      --durations 0 2>"$scripts_tests_report" || scripts_tests_status=$?
+    cat "$scripts_tests_report" >&2
+  else
+    BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' || scripts_tests_status=$?
+  fi
   rm -rf "$scripts_tests_tools"
   return "$scripts_tests_status"
 }
@@ -175,7 +184,6 @@ step_rust_tests() {
 }
 
 step_rust_check() {
-  cargo check --manifest-path rust/Cargo.toml --workspace --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path rust/Cargo.toml --workspace --all-features --no-deps
 }
 step_suite_features() { ./scripts/check-suite-features.sh; }
@@ -239,7 +247,7 @@ step_kani() {
   python3 scripts/list-proofs.py --check
   set --
   for crate in $(kani_crates); do
-    if [ "$gate_mode" = affected ]; then
+    if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
       case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
         *" $crate "*) ;;
         *) continue ;;
@@ -357,7 +365,6 @@ step_cli_policy_tests() {
   cargo test --manifest-path cli/Cargo.toml --test policy_check -- --include-ignored --test-threads "$workers"
 }
 step_cli_check() {
-  cargo check --manifest-path cli/Cargo.toml --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
 }
 step_baukit_check() {
@@ -366,6 +373,7 @@ step_baukit_check() {
 }
 
 step_ts_install() { corepack pnpm --dir typescript install --frozen-lockfile; }
+step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }
 step_ts_check() {
   corepack pnpm --dir typescript run test:source-maps
   corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers"
@@ -392,29 +400,29 @@ fixture_shard_1="clerk auth backend mobile-pwa-auth web"
 fixture_shard_2="workos combined platform platform-standalone mcp mobile-pwa mobile"
 
 run_fixture_flavors() {
-  typescript_built
+  typescript_built fixture-ts-packages
   # shellcheck disable=SC2086 # the flavor list is space-separated words, one argument each
-  ./scripts/generated-fixture-gate.sh $1
+  BAUKIT_FIXTURE_BUILD_NAME=${2:-flavors} ./scripts/generated-fixture-gate.sh $1
 }
 step_generated_fixture() { run_fixture_flavors "${BAUKIT_FIXTURE_FLAVORS:-$generated_flavors}"; }
 step_platform_fixture() { run_fixture_flavors "platform-standalone platform"; }
-step_fixture_1() { run_fixture_flavors "$fixture_shard_1"; }
-step_fixture_2() { run_fixture_flavors "$fixture_shard_2"; }
+step_fixture_1() { run_fixture_flavors "$fixture_shard_1" fixture-1; }
+step_fixture_2() { run_fixture_flavors "$fixture_shard_2" fixture-2; }
 step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
 step_mcp_fixture() {
-  typescript_built
+  typescript_built fixture-ts-packages
   ./scripts/mcp-remote-fixture.sh
 }
 step_native_android() {
-  typescript_built
+  typescript_built fixture-ts-packages
   make native-android-gate
 }
 step_expo_sqlite() {
-  typescript_built
+  typescript_built ts-check
   make expo-sqlite-conformance
 }
 step_expo_notifications() {
-  typescript_built
+  typescript_built ts-check
   make expo-notifications-conformance
 }
 

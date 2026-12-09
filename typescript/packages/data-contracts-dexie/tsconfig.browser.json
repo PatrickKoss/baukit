@@ -3,7 +3,7 @@
   "compilerOptions": {
     "lib": ["ES2022", "DOM"],
     "types": ["vitest/globals"],
-    "rootDir": "."
+    "rootDir": "../.."
   },
   "include": ["src/**/*.browser.test.ts", "vitest.browser.config.ts"],
   "exclude": ["dist"]

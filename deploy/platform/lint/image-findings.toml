@@ -2,31 +2,6 @@
 # scripts/platform-images.sh fails on any finding missing here, on any listed ID trivy no longer
 # reports, and on any entry past its expiry, so this list only shrinks.
 
-[images."curlimages/curl"]
-expires = 2027-01-16
-reason = "curlimages/curl: no fixed upstream release exists as of 2026-11-17. falcosidekick chart 0.14.1 hardcodes this untagged image in its helm test pod and offers no values key, so it cannot be pinned or bumped (see image-digest-exempt.toml); the HelmRelease test filter excludes falco-falcosidekick-test-connection, so Flux never runs this image. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; Flux never runs this test pod. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (curlimages/curl:latest was last built on 2026-10-28); Flux never runs this test pod. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; curlimages/curl:latest was last built on 2026-10-28). Flux never runs this test pod, and the image runs curl, never busybox httpd. Follow-up RF29."
-ids = [
-  "CVE-2026-107364",
-  "CVE-2026-107494",
-  "CVE-2026-112315",
-  "CVE-2026-112316",
-  "CVE-2026-112317",
-  "CVE-2026-112318",
-  "CVE-2026-112319",
-  "CVE-2026-112320",
-  "CVE-2026-112321",
-  "CVE-2026-112322",
-  "CVE-2026-112323",
-  "CVE-2026-118380",
-  "CVE-2026-119079",
-  "CVE-2026-124709",
-  "CVE-2026-140044",
-  "CVE-2026-40355",
-  "CVE-2026-40356",
-  "CVE-2026-71199",
-  "CVE-2026-71200",
-]
-
 [images."docker.io/bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f"]
 expires = 2027-01-16
 reason = "docker.io/bats/bats:1.14.0: no fixed upstream release exists as of 2026-11-17. 1.14.0 is the newest bats image; the findings are Alpine openssl, musl, perl and zlib packages in the short-lived Grafana Helm test pod, which runs only against the in-cluster Grafana service. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (the tag still resolves to the pinned digest); bats makes no QUIC connections. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.14.0 is the newest tag and still resolves to the pinned digest, built 2026-07-21); bats makes no QUIC connections. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; 1.14.0 still resolves to the pinned digest, built 2026-07-21). The Grafana test pod runs bats against the Grafana service and never starts busybox httpd. Follow-up RF29."
@@ -79,8 +54,9 @@ ids = [
 
 [images."docker.io/grafana/alloy@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189"]
 expires = 2027-01-16
-reason = "docker.io/grafana/alloy:v1.22.0: no fixed upstream release exists as of 2026-11-19. v1.22.0 is the newest upstream release and still ships this. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. GHSA-vf52-ppm4-c35w is the OpenTelemetry Collector zstd decoder that lets an unauthenticated sender exhaust memory through a compressed gRPC or HTTP request, fixed in go.opentelemetry.io/collector/config/configgrpc and confighttp 1.71.0 (advisory published 2026-12-02). This image's alloy binary ships configgrpc v1.70.0 and confighttp v0.164.0; as of 2026-12-03 v1.22.0 (2026-11-13) is still the newest Alloy release, so no fixed image exists (https://github.com/grafana/alloy/releases). The platform's Alloy config only tails pod logs and defines no OTLP receiver, so nothing listens with that decoder. Follow-up RF29."
+reason = "docker.io/grafana/alloy:v1.22.0: no fixed upstream release exists as of 2026-11-19. v1.22.0 is the newest upstream release and still ships this. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. GHSA-vf52-ppm4-c35w is the OpenTelemetry Collector zstd decoder that lets an unauthenticated sender exhaust memory through a compressed gRPC or HTTP request, fixed in go.opentelemetry.io/collector/config/configgrpc and confighttp 1.71.0 (advisory published 2026-12-02). This image's alloy binary ships configgrpc v1.70.0 and confighttp v0.164.0; as of 2026-12-03 v1.22.0 (2026-11-13) is still the newest Alloy release, so no fixed image exists (https://github.com/grafana/alloy/releases). The platform's Alloy config only tails pod logs and defines no OTLP receiver, so nothing listens with that decoder. Follow-up RF29. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Ubuntu 24.04 libc6 and libc-bin 2.39-0ubuntu8.12, fixed in 2.39-0ubuntu8.13; as of 2026-12-09 no upstream image ships it (v1.22.0, built 2026-11-13, is still the newest Alloy release and resolves to the pinned digest). The DaemonSet sets allowPrivilegeEscalation: false, so the kernel ignores setuid bits and no AT_SECURE program runs."
 ids = [
+  "CVE-2026-136270",
   "CVE-2026-97054",
   "GHSA-vf52-ppm4-c35w",
 ]
@@ -1943,7 +1919,7 @@ ids = [
 
 [images."ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0"]
 expires = 2027-01-13
-reason = "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0: no fixed upstream release exists as of 2026-11-23. v0.16.0 is the newest plugin-barman-cloud release and its digest has not been rebuilt, so it still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.6, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-107364, CVE-2026-112315 to CVE-2026-112323, CVE-2026-118380, CVE-2026-119079, CVE-2026-71199 and CVE-2026-71200 are Debian trixie krb5 1.21.3-5+deb13u1 (libkrb5-3, libgssapi-krb5-2, libk5crypto3, libkrb5support0), fixed in 1.21.3-5+deb13u2. Every one of these advisories attacks the KDC or kadmind, which the image does not ship; it carries only the client libraries, and the sidecar authenticates to the object store with S3 keys and to Postgres over its local socket, never with Kerberos. CVE-2026-124851 is Debian trixie libzstd1 1.5.7+dfsg-1 reading an uninitialized buffer, fixed in 1.5.7+dfsg-1+deb13u1; no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64 3.5.7-1~deb13u3), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 v0.16.0 is still the newest release and resolves to the pinned digest, so no upstream image ships the fix. The sidecar talks to Postgres and the object store over TCP and never opens a QUIC connection. Follow-up RF29."
+reason = "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0: no fixed upstream release exists as of 2026-11-23. v0.16.0 is the newest plugin-barman-cloud release and its digest has not been rebuilt, so it still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.6, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-107364, CVE-2026-112315 to CVE-2026-112323, CVE-2026-118380, CVE-2026-119079, CVE-2026-71199 and CVE-2026-71200 are Debian trixie krb5 1.21.3-5+deb13u1 (libkrb5-3, libgssapi-krb5-2, libk5crypto3, libkrb5support0), fixed in 1.21.3-5+deb13u2. Every one of these advisories attacks the KDC or kadmind, which the image does not ship; it carries only the client libraries, and the sidecar authenticates to the object store with S3 keys and to Postgres over its local socket, never with Kerberos. CVE-2026-124851 is Debian trixie libzstd1 1.5.7+dfsg-1 reading an uninitialized buffer, fixed in 1.5.7+dfsg-1+deb13u1; no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64 3.5.7-1~deb13u3), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 v0.16.0 is still the newest release and resolves to the pinned digest, so no upstream image ships the fix. The sidecar talks to Postgres and the object store over TCP and never opens a QUIC connection. Follow-up RF29. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Debian trixie libc6 and libc-bin 2.41-12+deb13u4, fixed in 2.41-12+deb13u6; as of 2026-12-09 no upstream image ships it (v0.16.0, built 2026-11-09, is still the newest release and resolves to the pinned digest). The sidecar runs the plugin Go binary and the barman-cloud tools and starts no setuid program."
 ids = [
   "CVE-2026-107364",
   "CVE-2026-107494",
@@ -1961,6 +1937,7 @@ ids = [
   "CVE-2026-119079",
   "CVE-2026-124709",
   "CVE-2026-124851",
+  "CVE-2026-136270",
   "CVE-2026-71199",
   "CVE-2026-71200",
   "CVE-2026-78661",
@@ -1972,18 +1949,20 @@ ids = [
 
 [images."ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b"]
 expires = 2027-01-13
-reason = "ghcr.io/cloudnative-pg/pgbouncer:1.26.1: no fixed upstream release exists as of 2026-12-04. 1.26.1 is the newest PgBouncer image and still resolves to the pinned digest (1.26.1-202611251233-trixie). CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PgBouncer uses OpenSSL only for TLS over TCP and never opens a QUIC connection. Follow-up RF29."
+reason = "ghcr.io/cloudnative-pg/pgbouncer:1.26.1: no fixed upstream release exists as of 2026-12-04. 1.26.1 is the newest PgBouncer image and still resolves to the pinned digest (1.26.1-202611251233-trixie). CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PgBouncer uses OpenSSL only for TLS over TCP and never opens a QUIC connection. Follow-up RF29. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Debian trixie libc6 and libc-bin 2.41-12+deb13u5, fixed in 2.41-12+deb13u6; as of 2026-12-09 no upstream image ships it (1.26.1 still resolves to the pinned 2026-11-25 build). The pooler runs pgbouncer and starts no setuid program."
 ids = [
   "CVE-2026-107494",
   "CVE-2026-124709",
+  "CVE-2026-136270",
 ]
 
 [images."ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:bd21f0fc02b23e32e05f17102d6facd6c55c5fcde38687b2c1ccbeebd306788f"]
 expires = 2027-01-13
-reason = "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie: no fixed upstream release exists as of 2026-12-04. The pinned digest is the newest 18.7 trixie build (18.7-202611300810-system-trixie) and the tag still resolves to it. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PostgreSQL uses OpenSSL only for TLS over TCP and never opens a QUIC connection. Follow-up RF29."
+reason = "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie: no fixed upstream release exists as of 2026-12-04. The pinned digest is the newest 18.7 trixie build (18.7-202611300810-system-trixie) and the tag still resolves to it. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PostgreSQL uses OpenSSL only for TLS over TCP and never opens a QUIC connection. Follow-up RF29. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Debian trixie libc6, libc-bin, libc-l10n, locales and locales-all 2.41-12+deb13u5, fixed in 2.41-12+deb13u6; as of 2026-12-09 no upstream image ships it (the tag now resolves to the 2026-12-07 rebuild 18.7-202612070809-system-trixie, sha256:12865265f2a0f5bb63c3acd644bc8dc6c3bdf688e7c8a6cf77978d69bfbfca28, which still ships deb13u5). PostgreSQL starts no setuid program, and the Keycloak wait-for-database init container and the restore test set allowPrivilegeEscalation: false."
 ids = [
   "CVE-2026-107494",
   "CVE-2026-124709",
+  "CVE-2026-136270",
 ]
 
 [images."python:3.15.3-alpine3.24@sha256:315e3e6a49546e67c43efebfa20a946677288ac700f2361a1726d04ed202a18c"]
@@ -2142,10 +2121,11 @@ ids = [
 
 [images."redpandadata/redpanda:v26.2.8@sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d"]
 expires = 2027-01-13
-reason = "redpandadata/redpanda:v26.2.8: no fixed upstream release exists as of 2026-12-04. v26.2.8 is the newest 26.2 patch; v26.3.1, the next feature release, ships an older OpenSSL with the same findings. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PostHog's broker listens on plaintext TCP inside the cluster and never opens a QUIC connection. Follow-up RF29."
+reason = "redpandadata/redpanda:v26.2.8: no fixed upstream release exists as of 2026-12-04. v26.2.8 is the newest 26.2 patch; v26.3.1, the next feature release, ships an older OpenSSL with the same findings. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames and CVE-2026-124709 the OpenSSL QUIC stream memory leak (Debian trixie libssl3t64, openssl and openssl-provider-legacy 3.5.9-1~deb13u1), both fixed in 3.5.10-1~deb13u1; as of 2026-12-04 no upstream image ships the fix. PostHog's broker listens on plaintext TCP inside the cluster and never opens a QUIC connection. Follow-up RF29. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Debian trixie libc6 and libc-bin 2.41-12+deb13u5, fixed in 2.41-12+deb13u6; as of 2026-12-09 no upstream image ships it (v26.2.8, built 2026-12-03, still resolves to the pinned digest, and v26.3.1, built 2026-11-19, ships deb13u4). The broker container sets allowPrivilegeEscalation: false, so the kernel ignores setuid bits."
 ids = [
   "CVE-2026-107494",
   "CVE-2026-124709",
+  "CVE-2026-136270",
 ]
 
 [images."reg.kyverno.io/kyverno/background-controller:v1.20.0@sha256:c72df38320a48fc9de10f9d23d087a117853bb08207b7f60f6d1e8457fb3ddb7"]
@@ -2310,10 +2290,11 @@ ids = [
 
 [images."zookeeper:3.9.7@sha256:7654645af057c76db8facc77c5d6fc0749f0f566bdd5c41efe6e3b824d1248c0"]
 expires = 2027-01-16
-reason = "zookeeper:3.9.7: no fixed upstream release exists as of 2026-11-24. 3.9.7 is the newest upstream release, and its 2026-11-20 rebuild (sha256:23f7fe549a6be53e39f9bf90cfa82542b4c7df8e8a19374ce4f3625cd11fa86b) still ships these. CVE-2026-77422 and CVE-2026-77423 are ReDoS in the grep and less builtins of lib/jline-3.30.14-jdk8.jar, which only the interactive zkCli shell uses, not the server PostHog runs. Follow-up RF29."
+reason = "zookeeper:3.9.7: no fixed upstream release exists as of 2026-11-24. 3.9.7 is the newest upstream release, and its 2026-11-20 rebuild (sha256:23f7fe549a6be53e39f9bf90cfa82542b4c7df8e8a19374ce4f3625cd11fa86b) still ships these. CVE-2026-77422 and CVE-2026-77423 are ReDoS in the grep and less builtins of lib/jline-3.30.14-jdk8.jar, which only the interactive zkCli shell uses, not the server PostHog runs. Follow-up RF29. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Ubuntu 22.04 libc6, libc-bin and locales 2.35-0ubuntu3.15, fixed in 2.35-0ubuntu3.19; as of 2026-12-09 no upstream image ships it (the tag's 2026-11-30 rebuild, sha256:3b6f2194309c5db3314a1c3a27ac6698b3e1145679983782a9402510b8789086, ships 2.35-0ubuntu3.18). The container sets allowPrivilegeEscalation: false, so the kernel ignores setuid bits."
 ids = [
   "CVE-2026-10050",
   "CVE-2026-108106",
+  "CVE-2026-136270",
   "CVE-2026-2332",
   "CVE-2026-77422",
   "CVE-2026-77423",
@@ -2365,11 +2346,12 @@ ids = [
 
 [images."docker.io/adorsys/keycloak-config-cli:6.5.1-26.5.5@sha256:0955d98c8a341898b7aa177477edf8a1e90569ae50bbe7598141c1270b773274"]
 expires = 2027-01-20
-reason = "keycloak-config-cli 6.5.1-26.5.5: no fixed upstream release exists as of 2026-11-21. 6.5.1 is the newest release; the findings are its bundled Jackson, Spring Boot and Spring Expression jars and Ubuntu 26.04 openssl, curl, apt and brotli packages. The image runs only as the keycloak-realm-import Job, as uid 65534 on a read-only root, with egress limited to Keycloak on 8080 and DNS, and reads only the realm ConfigMap. Follow-up K2."
+reason = "keycloak-config-cli 6.5.1-26.5.5: no fixed upstream release exists as of 2026-11-21. 6.5.1 is the newest release; the findings are its bundled Jackson, Spring Boot and Spring Expression jars and Ubuntu 26.04 openssl, curl, apt and brotli packages. The image runs only as the keycloak-realm-import Job, as uid 65534 on a read-only root, with egress limited to Keycloak on 8080 and DNS, and reads only the realm ConfigMap. Follow-up K2. CVE-2026-136270 is the glibc flaw that passes an unsanitized OUTPUT_CHARSET environment variable to setuid (AT_SECURE) programs (GLIBC-SA-2026-0033), a local privilege escalation that needs an attacker who already controls a process's environment in the container and a setuid program to run; Ubuntu 26.04 libc6, libc-bin, libc-gconv-modules-extra and locales 2.43-2ubuntu2, fixed in 2.43-2ubuntu2.8; as of 2026-12-09 no upstream image ships it (6.6.0-26.5.5, built 2026-11-24, ships 2.43-2ubuntu2.7). The Job sets allowPrivilegeEscalation: false, so the kernel ignores setuid bits."
 ids = [
   "CVE-2026-109518",
   "CVE-2026-111497",
   "CVE-2026-111943",
+  "CVE-2026-136270",
   "CVE-2026-25681",
   "CVE-2026-27136",
   "CVE-2026-27145",

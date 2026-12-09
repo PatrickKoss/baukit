@@ -6,6 +6,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -74,10 +75,18 @@ class Repository:
         self.git("add", "-A")
         self.git("commit", "-qm", "change")
 
-    def request(self, settings=None, environment=None, no_cache=False):
+    def request(self, settings=None, environment=None, no_cache=False, prober=None):
         machinery = results.Machinery(self.root / "settings.toml", ())
         environment = {"XDG_CACHE_HOME": str(self.root / "cache"), **(environment or {})}
-        return results.CacheRequest(STEPS, settings or {}, INPUTS, machinery, environment, no_cache)
+        return results.CacheRequest(
+            STEPS,
+            settings or {},
+            INPUTS,
+            machinery,
+            environment,
+            no_cache,
+            prober or (lambda command: f"0:{command} 1.0"),
+        )
 
     def open(self, clock=None, **request):
         cache, line = results.open_cache(
@@ -133,16 +142,65 @@ class KeyTests(unittest.TestCase):
             self.changed_keys("settings.toml", "[quality]\n"), {"rust-tests", "playwright", "lint"}
         )
 
-    def test_the_run_context_changes_every_key(self):
+    def test_a_baukit_setting_changes_every_key(self):
         before = self.repository.keys()
+        after = self.repository.keys(environment={"BAUKIT_FUZZ_SECONDS": "1"})
+        self.assertTrue(all(before[name] != after[name] for name in before))
+
+    def test_the_run_scope_changes_only_scoped_steps(self):
+        self.repository.write("docs/a.md", "second commit")
+        self.repository.commit()
+        full = {"BAUKIT_GATE_MODE": "full", "BAUKIT_GATE_BASE": "", "BAUKIT_GATE_TOKENS": ""}
+        before = self.repository.keys(environment=full)
         for environment in (
             {"BAUKIT_GATE_MODE": "affected"},
+            {"BAUKIT_GATE_BASE": "HEAD"},
             {"BAUKIT_GATE_TOKENS": "backend"},
             {"BAUKIT_GATE_RUST_PACKAGES": "core"},
-            {"BAUKIT_FUZZ_SECONDS": "1"},
         ):
-            after = self.repository.keys(environment=environment)
-            self.assertTrue(all(before[name] != after[name] for name in before), environment)
+            after = self.repository.keys(environment={**full, **environment})
+            changed = {name for name in before if before[name] != after[name]}
+            self.assertEqual(changed, {"rust-tests", "playwright"}, environment)
+
+    def test_scoped_steps_come_from_the_settings_too(self):
+        settings = {"quality": {"cache": {"scoped": ["lint"]}}}
+        before = self.repository.keys(settings=settings)
+        after = self.repository.keys(
+            settings=settings, environment={"BAUKIT_GATE_MODE": "affected"}
+        )
+        self.assertNotEqual(before["lint"], after["lint"])
+
+    def test_a_tool_version_change_misses(self):
+        before = self.repository.keys()
+        after = self.repository.keys(prober=lambda command: f"0:{command} 2.0")
+        self.assertTrue(all(before[name] != after[name] for name in before))
+
+    def test_a_missing_tool_is_part_of_the_key(self):
+        before = self.repository.keys()
+        after = self.repository.keys(prober=lambda command: results.ABSENT)
+        self.assertTrue(all(before[name] != after[name] for name in before))
+
+    def test_step_probes_limit_a_step_to_its_tools(self):
+        probes = {"node": "node --version", "rustc": "rustc -vV"}
+        settings = {"quality": {"cache": {"probes": probes, "step_probes": {"lint": ["node"]}}}}
+
+        def prober(version):
+            return lambda command: f"0:{version if command.startswith('rustc') else '20'}"
+
+        before = self.repository.keys(settings=settings, prober=prober("1.95"))
+        after = self.repository.keys(settings=settings, prober=prober("1.96"))
+        changed = {name for name in before if before[name] != after[name]}
+        self.assertEqual(changed, {"rust-tests", "playwright"})
+
+    def test_each_probe_runs_once(self):
+        calls = []
+
+        def prober(command):
+            calls.append(command)
+            return "0:1"
+
+        self.repository.keys(prober=prober)
+        self.assertEqual(sorted(calls), sorted(results.DEFAULT_PROBES.values()))
 
     def test_host_sharing_variables_leave_the_keys_alone(self):
         environment = {
@@ -155,8 +213,17 @@ class KeyTests(unittest.TestCase):
 
     def test_the_base_resolves_to_a_commit(self):
         head = self.repository.git("rev-parse", "HEAD")
-        context = results.run_context({"BAUKIT_GATE_BASE": "HEAD"}, self.repository.git)
-        self.assertEqual(context, [f"BAUKIT_GATE_BASE={head}"])
+        scope = results.run_scope({"BAUKIT_GATE_BASE": "HEAD"}, self.repository.git)
+        self.assertIn(f"BAUKIT_GATE_BASE={head}", scope)
+
+    def test_an_empty_base_resolves_like_the_step_scripts(self):
+        root = self.repository.git("rev-list", "--max-parents=0", "HEAD")
+        scope = results.run_scope({}, self.repository.git)
+        self.assertIn(f"BAUKIT_GATE_BASE={root}", scope)
+        self.repository.write("docs/a.md", "next")
+        self.repository.commit()
+        scope = results.run_scope({}, self.repository.git)
+        self.assertIn(f"BAUKIT_GATE_BASE={root}", scope)
 
     def test_never_steps_get_no_key(self):
         settings = {"quality": {"cache": {"never": ["rust-tests"]}}}
@@ -214,24 +281,15 @@ class StoreTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
-    def test_a_stored_pass_is_found_until_it_expires(self):
+    def test_a_stored_pass_does_not_expire(self):
         self.assertIsNone(self.cache.lookup("rust-tests"))
         self.assertTrue(self.cache.store("rust-tests", 42, Path("logs/backend.log")))
+        self.assertEqual(self.cache.stored, ["rust-tests"])
         entry = self.cache.lookup("rust-tests")
         self.assertEqual((entry.step, entry.seconds), ("rust-tests", 42))
         self.assertEqual(entry.commit, self.repository.git("rev-parse", "HEAD"))
-        self.now += results.DEFAULT_MAX_AGE_DAYS * DAY
+        self.now += 365 * DAY
         self.assertIsNotNone(self.cache.lookup("rust-tests"))
-        self.now += 1
-        self.assertIsNone(self.cache.lookup("rust-tests"))
-
-    def test_max_age_comes_from_the_settings(self):
-        cache, _ = self.repository.open(
-            settings={"quality": {"cache": {"max_age_days": 1}}}, clock=lambda: self.now
-        )
-        cache.store("lint", 1, Path("log"))
-        self.now += DAY + 1
-        self.assertIsNone(cache.lookup("lint"))
 
     def test_entries_are_shared_by_worktrees_of_one_repository(self):
         self.cache.store("lint", 1, Path("log"))
@@ -247,6 +305,7 @@ class StoreTests(unittest.TestCase):
                 INPUTS,
                 results.Machinery(worktree / "settings.toml", ()),
                 request.environment,
+                prober=request.prober,
             ),
             other.git,
             lambda: self.now,
@@ -258,6 +317,7 @@ class StoreTests(unittest.TestCase):
     def test_a_tree_that_changed_during_the_run_is_not_stored(self):
         self.repository.write("backend/lib.rs", "edited")
         self.assertFalse(self.cache.store("rust-tests", 1, Path("log")))
+        self.assertEqual(self.cache.stored, [])
         self.assertIn("rust-tests not stored", self.cache.notes[0])
         self.assertIsNone(self.cache.lookup("rust-tests"))
 
@@ -310,15 +370,66 @@ class ProviderTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
-    def test_unknown_never_names_and_bad_ages_are_errors(self):
+    def test_unknown_names_are_errors(self):
         self.assertIsNone(results.settings_error({}, ["a"]))
-        never = {"quality": {"cache": {"never": ["b"]}}}
-        self.assertEqual(
-            results.settings_error(never, ["a"]),
-            "gate: quality.cache.never names unknown steps: b",
+        cases = (
+            ({"never": ["b"]}, "gate: quality.cache.never names unknown steps: b"),
+            ({"scoped": ["b"]}, "gate: quality.cache.scoped names unknown steps: b"),
+            ({"step_probes": {"b": []}}, "gate: quality.cache.step_probes names unknown steps: b"),
+            (
+                {"step_probes": {"a": ["gcc"]}},
+                "gate: quality.cache.step_probes names unknown probes: gcc",
+            ),
+            (
+                {"probes": {"x": ""}},
+                "gate: quality.cache.probes maps each probe name to a shell command",
+            ),
         )
-        age = {"quality": {"cache": {"max_age_days": "7"}}}
-        self.assertIn("max_age_days", results.settings_error(age, ["a"]))
+        for cache, error in cases:
+            self.assertEqual(results.settings_error({"quality": {"cache": cache}}, ["a"]), error)
+
+
+class ScopedStepTests(unittest.TestCase):
+    def test_finds_steps_that_read_the_run_scope(self):
+        script = textwrap.dedent("""\
+            step_lint() { cargo clippy; }
+            step_unit() { vitest --changed "$BAUKIT_GATE_BASE"; }
+            step_rust_tests() {
+              if [ "$gate_mode" = affected ]; then
+                echo narrow
+              fi
+            }
+            step_build() {
+              cargo build
+            }
+        """)
+        self.assertEqual(results.scope_reading_steps(script), {"unit", "rust-tests"})
+
+    def test_every_step_of_this_gate_that_reads_the_scope_is_scoped(self):
+        script = SCRIPTS / "quality-gate.sh"
+        if not script.exists():
+            self.skipTest("no quality-gate.sh next to the gate")
+        manifest = SCRIPTS.parent / "baukit.toml"
+        settings = tomllib.loads(manifest.read_text()) if manifest.exists() else {}
+        covered = results.scoped_steps(settings) | results.never_steps(settings)
+        self.assertEqual(results.scope_reading_steps(script.read_text()) - covered, set())
+
+
+class ProbeTests(unittest.TestCase):
+    def test_output_and_exit_status_are_recorded(self):
+        self.assertEqual(results.run_probe("echo 1.2.3"), "0:1.2.3")
+        self.assertEqual(results.run_probe("echo partial; exit 1"), "1:partial")
+
+    def test_a_missing_tool_is_absent(self):
+        self.assertEqual(results.run_probe("no-such-tool-for-the-gate --version"), results.ABSENT)
+
+    def test_a_hanging_probe_times_out(self):
+        original = results.PROBE_TIMEOUT_SECONDS
+        results.PROBE_TIMEOUT_SECONDS = 0.2
+        try:
+            self.assertEqual(results.run_probe("sleep 5"), "timeout")
+        finally:
+            results.PROBE_TIMEOUT_SECONDS = original
 
     def test_age_text(self):
         self.assertEqual(results.age_text(5), "5 s ago")
@@ -339,15 +450,19 @@ class GateRunTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.repository = Repository(self.root / "repo")
         self.repository.write(".gitignore", "logs/\nran\n")
-        self.repository.write(
-            "settings.toml",
-            '[quality.affected]\n"docs/**" = []\n"web/**" = ["web"]\n"backend/**" = ["backend"]\n',
-        )
+        self.write_settings()
         self.repository.write("steps.sh", self.script())
         self.repository.commit()
 
     def tearDown(self):
         self.directory.cleanup()
+
+    def write_settings(self, cache="", backend='"backend/**" = ["backend"]\n'):
+        self.repository.write(
+            "settings.toml",
+            f'[quality.affected]\n"docs/**" = []\n"web/**" = ["web"]\n{backend}'
+            f'[quality.cache]\n{cache}[quality.cache.probes]\ntool = "echo $GATE_TOOL_VERSION"\n',
+        )
 
     def script(self):
         lines = " ".join(repr(line) for line in self.STEPS)
@@ -388,6 +503,7 @@ class GateRunTests(unittest.TestCase):
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "BAUKIT_GATE_CORES": "2",
                 "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                "GATE_TOOL_VERSION": "1.0",
                 **(environment or {}),
             },
         )
@@ -425,6 +541,41 @@ class GateRunTests(unittest.TestCase):
         fourth, order = self.run_gate()
         self.assertEqual(order, ["install"])
         self.assertRegex(fourth.stdout, r"\[web\] build cached")
+
+    def test_an_affected_pass_counts_for_the_next_full_run(self):
+        self.write_settings(backend="")
+        self.repository.commit()
+        self.repository.write("web/app.ts", "edited")
+        self.repository.commit()
+        affected, order = self.run_gate("--affected", "HEAD~1")
+        self.assertEqual(affected.returncode, 0, affected.stdout + affected.stderr)
+        self.assertEqual(order, ["install", "build", "unit"])
+        self.assertIn("gate: mode affected", affected.stdout)
+        full, order = self.run_gate()
+        self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+        self.assertEqual(order, [])
+        self.assertIn("gate: 3 of 3 steps came from the result cache, 0 passes stored", full.stdout)
+        stats = json.loads((self.repository.root / "logs/cache-stats.json").read_text())
+        self.assertEqual(stats["cached"], ["build", "install", "unit"])
+        self.assertEqual(stats["planned"], 3)
+
+    def test_a_tool_version_change_reruns_every_step(self):
+        first, _ = self.run_gate()
+        self.assertIn(
+            "gate: 0 of 3 steps came from the result cache, 3 passes stored", first.stdout
+        )
+        _, order = self.run_gate()
+        self.assertEqual(order, [])
+        _, order = self.run_gate(environment={"GATE_TOOL_VERSION": "1.1"})
+        self.assertEqual(order, ["install", "build", "unit"])
+
+    def test_never_cached_steps_always_run(self):
+        self.write_settings('never = ["install"]\n')
+        self.repository.commit()
+        self.run_gate()
+        second, order = self.run_gate()
+        self.assertEqual(order, ["install"])
+        self.assertNotIn("gate: install pass stored", second.stdout)
 
     def test_failures_are_not_stored(self):
         self.repository.write("fail-unit", "")

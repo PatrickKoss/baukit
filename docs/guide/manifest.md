@@ -149,6 +149,17 @@ blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its b
 
 The gate prints a warning over budget and never fails on it.
 
+### `[quality.lane_budget_seconds]`
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `full` | integer above 0 | none |
+| `affected` | integer above 0 | none |
+| `enforce` | boolean | `false` |
+
+A lane that runs longer than the budget for the run's mode gets a warning next to the gate budget
+line. With `enforce = true` the gate also fails and lists `lane budget` among the failed lanes.
+
 ### `[quality.affected]`
 
 Maps a relative glob to the lanes, steps or `playwright:@tag` tokens a change to it selects in
@@ -180,11 +191,17 @@ generated product describes when it skips a step.
 | Key | Type | Default |
 | --- | --- | --- |
 | `never` | list of step names | `[]` |
-| `max_age_days` | integer 0 to 65535 | `7` |
+| `scoped` | list of step names | `[]` |
+| `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Playwright browsers, Android SDK |
+| `step_probes` | table of step name to list of probe names | `{}` |
 
 `never` lists steps that always run because they read data outside the tree. `baukit new` writes
-`secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend. Doctor
-rejects a name the product's gate does not list. A cached pass older than `max_age_days` runs again.
+`secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend.
+`scoped` adds steps that narrow their work in an affected run to the gate's own list, so their key
+holds the mode, base, tokens and Rust packages. `probes` replaces the default host tool probes,
+whose output goes into the key; passes do not expire. `step_probes` limits a step to the probes it
+runs. Doctor rejects a step name the product's gate does not list and a probe name `probes` does
+not define.
 
 ### `[quality.admission]`
 

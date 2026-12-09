@@ -70,7 +70,11 @@ class FixtureTypescriptPackagesTest(unittest.TestCase):
         self.assertEqual(set(), required - selected)
 
     def test_build_script_selects_workspace_dependencies(self) -> None:
-        self.assertIn('--filter "$package..."', BUILD_SCRIPT.read_text())
+        text = BUILD_SCRIPT.read_text()
+        self.assertIn("turbo run build", text)
+        self.assertIn('--filter "$package"', text)
+        turbo = json.loads((ROOT / "typescript/turbo.json").read_text())
+        self.assertIn("^build", turbo["tasks"]["build"]["dependsOn"])
 
     def test_fixture_prebuilds_use_the_shared_script(self) -> None:
         for caller in PREBUILD_CALLERS:

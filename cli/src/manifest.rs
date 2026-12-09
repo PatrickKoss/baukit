@@ -325,6 +325,8 @@ pub struct QualityManifest {
     #[serde(default)]
     pub shared: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docs_only: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub light: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resources: BTreeMap<String, Vec<String>>,
@@ -363,6 +365,7 @@ impl Default for QualityManifest {
             gate_budget_minutes: gate_settings::GateBudgetMinutes::default(),
             affected: BTreeMap::new(),
             shared: Vec::new(),
+            docs_only: Vec::new(),
             light: Vec::new(),
             resources: BTreeMap::new(),
             shared_resources: BTreeMap::new(),

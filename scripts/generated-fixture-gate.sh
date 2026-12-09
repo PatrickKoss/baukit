@@ -5,13 +5,13 @@ set -euo pipefail
 export CI=true CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6} VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS:-4}
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
-mkdir -p .generated-fixture
-fixture_parent=$(mktemp -d "$repo_root/.generated-fixture/gate-XXXXXX")
-trap 'rm -rf "$fixture_parent"' EXIT
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$fixture_parent/target}"
+# shellcheck source=scripts/fixture-cargo.sh
+. scripts/fixture-cargo.sh
+fixture_parent="$repo_root/.generated-fixture/flavors"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescript/.playwright-browsers}"
 
 cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+prepare_fixture_build_dir
 if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]]; then
     corepack pnpm --dir typescript install --frozen-lockfile
     scripts/build-fixture-ts-packages.sh
@@ -49,6 +49,7 @@ for flavor in "${flavors[@]}"; do
         *) echo "unknown fixture flavor: $flavor" >&2; exit 2 ;;
     esac
     echo "Checking generated fixture: $flavor"
+    fresh_fixture_dir "$fixture_parent/$flavor"
     cli/target/debug/baukit new "$name" "${flags[@]}" --dir "$fixture_parent/$flavor" --baukit-path rust
     fixture="$fixture_parent/$flavor/$name"
     # The fixture sits inside this checkout; stop mise at its parent so it reads only the fixture's mise.toml.
@@ -58,10 +59,10 @@ for flavor in "${flavors[@]}"; do
         (cd "$fixture" && MISE_CEILING_PATHS="$mise_ceiling" mise exec -- sh scripts/repo-lint.sh "$step")
     done
     if "$backend"; then
-        cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
-        cargo clippy --manifest-path "$fixture/backend/Cargo.toml" --all-targets -- -D warnings
-        cargo test --manifest-path "$fixture/backend/Cargo.toml" -- --include-ignored
-        cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --test openapi_drift
+        fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
+        fixture_cargo clippy --manifest-path "$fixture/backend/Cargo.toml" --all-targets -- -D warnings
+        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -- --include-ignored
+        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --test openapi_drift
         helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
         helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null
         python3 scripts/check-gitops-fixture.py "$fixture"
@@ -70,25 +71,25 @@ for flavor in "${flavors[@]}"; do
         python3 "$fixture/scripts/release-dry-run.test.py"
     fi
     if [[ "$flavor" == platform* ]]; then
-        cp "$fixture/generated/openapi.d.ts" "$fixture_parent/openapi-before.d.ts"
+        cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
         (cd "$fixture" && sh scripts/openapi-client.sh)
-        diff -u "$fixture_parent/openapi-before.d.ts" "$fixture/generated/openapi.d.ts"
-        helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" > "$fixture_parent/platform-rendered.yaml"
-        if grep -q 'PLATFORM__RECEIVER_SECRET\|PLATFORM__PREVIOUS_RECEIVER_SECRET' "$fixture_parent/platform-rendered.yaml"; then
+        diff -u "$fixture_parent/$flavor/openapi-before.d.ts" "$fixture/generated/openapi.d.ts"
+        helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" > "$fixture_parent/$flavor/platform-rendered.yaml"
+        if grep -q 'PLATFORM__RECEIVER_SECRET\|PLATFORM__PREVIOUS_RECEIVER_SECRET' "$fixture_parent/$flavor/platform-rendered.yaml"; then
             echo "standalone platform values unexpectedly inject receiver secrets" >&2
             exit 1
         fi
         # The trace build of this backend runs a sync and job workload; a rejected trace fails the flavor.
         BAUKIT_BIN="$repo_root/cli/target/debug/baukit" TLA2TOOLS_JAR="$tla2tools_jar" \
-            scripts/trace-e2e.sh run "$fixture" "$fixture_parent/$flavor-traces" fixture-gate
+            scripts/trace-e2e.sh run "$fixture" "$fixture_parent/$flavor/traces" fixture-gate
     fi
     if "$web"; then
         corepack pnpm --dir "$fixture/web" install --frozen-lockfile
         corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
         corepack pnpm --dir "$fixture/web" build
         corepack pnpm --dir "$fixture/web" lint
-        corepack pnpm --dir "$fixture/web" test
         corepack pnpm --dir "$fixture/web" run test:coverage
+        corepack pnpm --dir "$fixture/web" run test:scripts
         scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
         (cd "$fixture" && "$repo_root/cli/target/debug/baukit" generate dockerfile --check)
         if [[ "$flavor" == web ]]; then
@@ -127,11 +128,11 @@ for flavor in "${flavors[@]}"; do
         corepack pnpm --dir "$fixture/mobile" run csp
     fi
     if [[ "$flavor" == auth || "$flavor" == clerk || "$flavor" == workos ]]; then
-        cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
+        fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
         python3 scripts/web-session-stack.py "$fixture"
     fi
     if "$mcp"; then
-        cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift
+        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift
     fi
 done
 report_flavor

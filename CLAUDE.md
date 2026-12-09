@@ -52,16 +52,31 @@ Before declaring any task done, run the same checks CI runs, locally.
 and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
-without running it. Timings, lane logs and host pressure samples (`host.log`) land in `.ci-gate/`.
+without running it. Timings (`timings.txt`, `timings.json`), lane logs and host pressure samples
+(`host.log`) land in `.ci-gate/`; per-test reports land in `.ci-gate/tests/<step>/`.
+`python3 scripts/gate-report.py .ci-gate [OTHER_DIR...]` prints the slowest tests, the slowest
+steps and the waits. Set `BAUKIT_GATE_REQUESTED_AT` (epoch seconds) in a wrapper that waits for a
+slot or lock before the gate starts, and `timings.json` records that wait as `pre_gate_wait_s`.
+A glob in `[quality.affected]` that lies inside a shared path wins over it, so `scripts/fuzz.sh`
+selects only fuzz while an unmapped script still runs the full gate. A file matching `[quality]
+docs_only` selects only the fast lane; keep markdown that a step reads (rustdoc, prettier,
+version coherence, Helm packaging) off that list.
+`python3 scripts/gate-selection-history.py --since DATE` replays the selection over the merges to
+main since DATE and prints how many ran the full gate and why.
 
 On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked
-files `--affected` would send to it, the same gate scripts and settings, and the same
-`BAUKIT_*` run settings, within the last 7 days. It did not run again, so host tool
-upgrades since then go unseen. `cargo-deny`, `osv`, `secret-scan`, `platform-images`,
-`migrations` and `ts-duplicates` never come from the cache (`[quality.cache] never` in
-`scripts/ci-gate.toml`). Pass `--no-cache` or set `BAUKIT_GATE_CACHE=off` to run every
-step; CI never uses the cache.
+files `--affected` would send to it, the same gate scripts and settings, the same
+`BAUKIT_*` run settings and the same host tool versions (`[quality.cache.probes]` in
+`scripts/ci-gate.toml`: rustc and cargo for the stable, MSRV and nightly toolchains,
+node, corepack, Docker, Playwright browsers, the Android SDK). A pass in an affected run
+counts for a full run on the same inputs. Steps that narrow their work in an affected run
+(`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
+not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations` and
+`ts-duplicates` never come from the cache (`[quality.cache] never`). The run ends with
+the number of cached steps and writes `.ci-gate/cache-stats.json`. A wrong cached pass
+is a bug in the key: fix the key. Hosted CI sets `CI`, which turns the cache off, so
+every push still gets an uncached run.
 
 `make ci` covers most of it (fmt, clippy `-D warnings`, tests, and cargo check
 for `rust/` and `cli/`, plus pnpm build/format/lint/test/check for
@@ -115,6 +130,16 @@ platform. `make platform-fixture-gate` checks standalone and OIDC platform
 backends with web clients, including signed-event PostgreSQL tests and the daily
 worker purge. Use `FIXTURE_FLAVORS="backend platform"` with the full target for a
 subset.
+
+The fixture scripts regenerate each product from scratch on every run, into
+`.generated-fixture/flavors/<flavor>`, `mcp-remote`, `affected` and `native-android`.
+The generated backends of one lane share a cargo build dir under
+`.generated-fixture/target/` (`fixture-1`, `fixture-2`, `mcp-remote`, `affected`,
+`flavors` for `make generated-fixture-gate`). It outlives the run so later runs reuse the
+compiled dependencies. Cargo locks a build dir for a whole build, so parallel lanes keep
+separate ones. The scripts clear a build dir when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
+`.generated-fixture/`. In the gate, the fixture lanes start after the
+`fixture-ts-packages` step, not after `ts-check`.
 
 CI scaffolds a product with the CLI and verifies the output builds clean. If
 you changed `cli/`, `templates/`, or a public API that generated code consumes:

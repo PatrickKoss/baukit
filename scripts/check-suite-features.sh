@@ -17,7 +17,6 @@ for feature in none postgres runtime delivery http jobs platform all; do
     all) args+=(--all-features) ;;
     *) args+=(--features "$feature") ;;
   esac
-  cargo check "${args[@]}"
   cargo clippy "${args[@]}" -- -D warnings
 done
 

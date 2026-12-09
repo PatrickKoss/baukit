@@ -37,7 +37,7 @@ def run(*args: str, env: dict[str, str] | None = None) -> tuple[int, str]:
 
 FAKE_CARGO = """#!/usr/bin/env bash
 printf 'cargo wrapper=%s %s\\n' "${RUSTC_WRAPPER-unset}" "$*" >>"$FAKE_LOG"
-[ "$1" = clean ] && [ -n "${FAKE_CLEAN_FAILS:-}" ] && exit 1
+[ "$1" = build ] && [ -n "${FAKE_BUILD_FAILS:-}" ] && exit 1
 if [ "$1" = build ]; then
   mkdir -p "$TRACE_E2E_CLI_TARGET/debug"
   printf '#!/bin/sh\\necho "baukit $*" >>"$FAKE_LOG"\\n' >"$TRACE_E2E_CLI_TARGET/debug/baukit"
@@ -166,7 +166,7 @@ class TraceE2eFixtureTest(unittest.TestCase):
         self.tools = FakeTools(self)
         self.parent = self.tools.root / "fixtures"
 
-    def test_fixture_builds_the_cli_from_clean_without_a_wrapper(self) -> None:
+    def test_fixture_builds_the_cli_without_a_wrapper_or_a_clean(self) -> None:
         code, output = run(
             "fixture", str(self.parent), "tvx", env=self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1")
         )
@@ -177,7 +177,6 @@ class TraceE2eFixtureTest(unittest.TestCase):
         self.assertEqual(
             self.tools.calls(),
             [
-                f"cargo wrapper= clean -p baukit-cli --manifest-path {manifest} {target}",
                 f"cargo wrapper= build --manifest-path {manifest} --bin baukit {target}",
                 f"baukit new tvx --backend --worker --web --auth oidc --dir {self.parent} "
                 f"--baukit-path {ROOT / 'rust'}",
@@ -187,20 +186,20 @@ class TraceE2eFixtureTest(unittest.TestCase):
         )
 
     def test_fixture_leaves_the_shared_cli_build_alone(self) -> None:
-        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_CLEAN_FAILS="1")
+        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_BUILD_FAILS="1")
         del env["TRACE_E2E_CLI_TARGET"]
         run("fixture", str(self.parent), "tvx", env=env)
         self.assertEqual(
             self.tools.calls()[0].rpartition(" ")[2], str(ROOT / "cli/target/trace-e2e")
         )
 
-    def test_fixture_stops_when_the_clean_fails(self) -> None:
-        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_CLEAN_FAILS="1")
+    def test_fixture_stops_when_the_build_fails(self) -> None:
+        env = self.tools.env(BAUKIT_TYPESCRIPT_BUILT="1", FAKE_BUILD_FAILS="1")
         code, output = run("fixture", str(self.parent), "tvx", env=env)
         self.assertNotEqual(code, 0, output)
         calls = self.tools.calls()
         self.assertEqual(len(calls), 1, calls)
-        self.assertIn("clean -p baukit-cli", calls[0])
+        self.assertIn("build --manifest-path", calls[0])
         self.assertFalse((self.tools.cli_target / "debug/baukit").exists())
 
 
@@ -252,17 +251,16 @@ class TraceE2ePlatformTest(unittest.TestCase):
         code, output = run("platform-fixture", str(self.parent), "tvp", env=self.tools.env())
         self.assertEqual(code, 0, output)
         calls = self.tools.calls()
-        self.assertEqual(len(calls), 3, calls)
-        self.assertIn("clean -p baukit-cli", calls[0])
-        self.assertTrue(calls[1].startswith("cargo wrapper= build"), calls)
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(calls[0].startswith("cargo wrapper= build"), calls)
         self.assertEqual(
-            calls[2],
+            calls[1],
             f"baukit new tvp --backend --platform --worker --web --auth oidc --dir {self.parent} "
             f"--baukit-path {ROOT / 'rust'}",
         )
 
-    def test_platform_fixture_stops_when_the_clean_fails(self) -> None:
-        env = self.tools.env(FAKE_CLEAN_FAILS="1")
+    def test_platform_fixture_stops_when_the_build_fails(self) -> None:
+        env = self.tools.env(FAKE_BUILD_FAILS="1")
         code, output = run("platform-fixture", str(self.parent), "tvp", env=env)
         self.assertNotEqual(code, 0, output)
         self.assertEqual(len(self.tools.calls()), 1)
