@@ -312,19 +312,45 @@ step_models() {
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
 # tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
 trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
+# Every call names the same packages and features, so cargo builds the trace tests once into their
+# own target dir and the filtered calls reuse that build. Usage: trace_cargo_test FILTER TARGET_ARGS...
+trace_cargo_test() {
+  filter=$1
+  shift
+  features=
+  for pair in $trace_tests; do
+    case ",$features," in *",${pair%%:*}/trace-validation,"*) continue ;; esac
+    features="$features${features:+,}${pair%%:*}/trace-validation"
+    set -- "$@" -p "${pair%%:*}"
+  done
+  BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml --target-dir rust/target/model-traces \
+    --features "$features" "$@" -- --include-ignored ${filter:+"$filter"}
+}
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
   trap 'rm -rf "$traces"' EXIT
+  set --
   for pair in $trace_tests; do
     target=${pair#*:}
     case $target in
-      lib/*) set -- --lib "${target#lib/}" ;;
-      */*) set -- --test "${target%%/*}" "${target#*/}" ;;
-      *) set -- --test "$target" ;;
+      lib/*) set -- "$@" --lib ;;
+      */*) set -- "$@" --test "${target%%/*}" ;;
+      *) set -- "$@" --test "$target" ;;
     esac
-    BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
-      --features trace-validation "$@" -- --include-ignored
+  done
+  trace_cargo_test "" --no-run "$@"
+  set --
+  for pair in $trace_tests; do
+    case ${pair#*:} in */*) ;; *) set -- "$@" --test "${pair#*:}" ;; esac
+  done
+  trace_cargo_test "" "$@"
+  for pair in $trace_tests; do
+    target=${pair#*:}
+    case $target in
+      lib/*) trace_cargo_test "${target#lib/}" --lib ;;
+      */*) trace_cargo_test "${target#*/}" --test "${target%%/*}" ;;
+    esac
   done
   # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
   corepack pnpm --dir typescript install --frozen-lockfile
@@ -440,7 +466,9 @@ step_target_dirs() {
     return
   fi
   case "$1" in
-    rust-* | suite-features | model-traces | kani | kani-full) echo rust/target ;;
+    rust-* | suite-features | kani | kani-full) echo rust/target ;;
+    model-traces) echo rust/target/model-traces ;;
+    vectors) echo rust/target/vectors ;;
     cli-* | baukit-check) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
