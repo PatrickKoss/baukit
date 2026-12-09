@@ -13,7 +13,8 @@ cd "$repository_root"
 
 postgres_image="postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 postgres_ready_attempts=120
-test_threads=${BAUKIT_GATE_WORKERS:-2}
+# The tests mostly wait on containers, so the thread count does not follow the core grant.
+test_threads=${BAUKIT_RUST_TEST_THREADS:-8}
 
 nextest_pin=$(sed -n 's/^"cargo:cargo-nextest" = "\([^"]*\)"$/\1/p' mise.toml)
 nextest_version=$(cargo nextest --version 2>/dev/null | sed -n 's/^cargo-nextest \([^ ]*\).*/\1/p')

@@ -532,7 +532,13 @@ fn buildkit_checks_and_builds_every_binary_with_stage_specific_files() -> Result
         check_dockerfile(&root, SHARED_BUILDER)?;
         for image in image_matrix(std::env::var_os(FULL_IMAGE_MATRIX).is_some()) {
             let tag = format!("{repository}:{}", image.tag());
-            build_image(&root, SHARED_BUILDER, &image.stage(), &tag, image.cache_prefix)?;
+            build_image(
+                &root,
+                SHARED_BUILDER,
+                &image.stage(),
+                &tag,
+                image.cache_prefix,
+            )?;
             resources.images.push(tag.clone());
             verify_runtime_commands(&tag, image.binary, image.variant.is_some())?;
             let container = String::from_utf8(docker(&["create", &tag])?.stdout)?
