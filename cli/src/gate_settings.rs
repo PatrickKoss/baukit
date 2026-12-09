@@ -542,6 +542,7 @@ pub fn validate(
         failures,
     );
     admission::validate_admission(&quality.admission, failures);
+    step_costs::validate_step_costs(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     deploy_values::validate_deploy_glob(quality, capabilities, gate, failures);
     validate_resources("resources", &quality.resources, &lanes_and_steps, failures);
     validate_resources(
@@ -571,9 +572,11 @@ pub fn validate(
 mod admission;
 mod cache;
 mod deploy_values;
+mod step_costs;
 
 pub use admission::AdmissionSettings;
 pub use cache::CacheSettings;
+pub use step_costs::StepCost;
 
 #[cfg(test)]
 mod tests {

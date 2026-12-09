@@ -210,6 +210,7 @@ step_scripts_tests() {
   python3 scripts/gate.test.py
   python3 scripts/gate_disk.test.py
   python3 scripts/gate_admission.test.py
+  python3 scripts/gate_sched.test.py
   python3 scripts/gate_host.test.py
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py

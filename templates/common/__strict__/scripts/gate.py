@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,6 +65,23 @@ from gate_results import (
     write_cache_stats,
 )
 from gate_results import settings_error as cache_settings_error
+from gate_sched import (
+    JOBSERVER_JOBS_VARIABLE,
+    Priority,
+    StartOrder,
+    StepCost,
+    add_run,
+    jobserver,
+    jobserver_enabled,
+    jobserver_environment,
+    jobserver_error,
+    median_seconds,
+    parse_history,
+    ramping_memory,
+    render_history,
+    step_costs,
+    step_costs_error,
+)
 from gate_timing import (
     TEST_REPORT_DIRECTORY,
     TEST_REPORT_VARIABLE,
@@ -144,6 +162,8 @@ class RunContext:
     environment: dict[str, str]
     worker_caps: dict[str, int] = field(default_factory=dict)
     cached: CachedRun = field(default_factory=CachedRun)
+    costs: dict[str, StepCost] = field(default_factory=dict)
+    jobserver_jobs: int = 0
 
 
 @dataclass(frozen=True)
@@ -414,6 +434,7 @@ class CoreBudget:
         self.reserved = 0
         self.minimums: dict[str, int] = {}
         self.held_for_minimums = 0
+        self.order = StartOrder()
         self.condition = threading.Condition()
         self.cancelled = threading.Event()
 
@@ -457,38 +478,56 @@ class CoreBudget:
         return max(even, min(ceiling, weighted, max(1, self.available())))
 
     def acquire(
-        self, want: int, minimum: int = 1, *, emulator: bool = False, minimum_step: bool = False
+        self,
+        want: int,
+        minimum: int = 1,
+        *,
+        emulator: bool = False,
+        minimum_step: bool = False,
+        priority: Priority | None = None,
     ) -> int:
         """Steps with a configured minimum skip each other's holds, so two of them
-        never wait on cores held for the other."""
+        never wait on cores held for the other. Waiting steps take cores in priority order."""
         want = min(self.cores, max(1, want))
         minimum = min(want, max(1, minimum))
-        if self.pool is not None:
-            return self.acquire_from_pool(want, minimum, emulator or minimum_step)
-        with self.condition:
 
-            def usable() -> int:
-                return self.free if emulator else self.free - self.held_back(minimum_step)
+        def usable() -> int:
+            return self.free if emulator else self.free - self.held_back(minimum_step)
 
-            self.condition.wait_for(lambda: usable() >= minimum or self.cancelled.is_set())
-            granted = max(0, min(want, usable()))
-            self.free -= granted
-            return granted
+        def fits() -> bool:
+            return usable() >= minimum
 
-    def acquire_from_pool(self, want: int, minimum: int, exempt: bool) -> int:
+        local = self.pool is None
+        ticket = self.order.join(priority or Priority(), fits if local else None)
+        try:
+            if not local:
+                return self.acquire_from_pool(want, minimum, emulator or minimum_step, ticket)
+            with self.condition:
+                self.condition.wait_for(
+                    lambda: (fits() and self.order.turn(ticket)) or self.cancelled.is_set()
+                )
+                granted = max(0, min(want, usable()))
+                self.free -= granted
+                return granted
+        finally:
+            self.order.leave(ticket)
+            with self.condition:
+                self.condition.notify_all()
+
+    def acquire_from_pool(self, want: int, minimum: int, exempt: bool, ticket: int) -> int:
         """Leave the cores held for waiting minimums in the shared pool; the emulator
         reserve stays local to this gate, as before."""
         pool = self.pool
         if pool is None:
             return 0
-        while not exempt:
+        while not self.cancelled.is_set():
             with self.condition:
-                held = self.held_for_minimums
-                if held == 0:
-                    break
-                usable = pool.available() - min(self.cores - 1, held)
-                if usable >= minimum:
-                    want = min(want, usable)
+                held = 0 if exempt else min(self.cores - 1, self.held_for_minimums)
+                usable = pool.available() - held
+                self.order.report(ticket, usable >= minimum)
+                if usable >= minimum and self.order.turn(ticket):
+                    if held:
+                        want = min(want, usable)
                     break
                 self.condition.wait(POOL_POLL_SECONDS)
         return pool.acquire(want, minimum)
@@ -508,17 +547,20 @@ class CoreBudget:
             self.condition.notify_all()
 
 
-def read_expected_seconds(path: Path, names: set[str] | None = None) -> dict[str, int]:
+def read_history(path: Path) -> dict[str, list[int]]:
     try:
-        lines = path.read_text().splitlines()
+        return parse_history(path.read_text())
     except (OSError, UnicodeDecodeError):
         return {}
-    expected: dict[str, int] = {}
-    for line in lines:
-        name, _, value = line.partition(" ")
-        if name and (names is None or name in names) and value.isdecimal() and int(value) > 0:
-            expected[name] = int(value)
-    return expected
+
+
+def read_expected_seconds(path: Path, names: set[str] | None = None) -> dict[str, int]:
+    """Map each step to the median of its last passed times."""
+    return {
+        name: median_seconds(runs)
+        for name, runs in read_history(path).items()
+        if names is None or name in names
+    }
 
 
 def budget_report(
@@ -734,6 +776,7 @@ class Runner:
         sharing: HostSharing | None = None,
     ):
         self.planned = planned
+        self.context = context
         self.result_cache = context.cached.cache
         self.cached = context.cached.passes
         running = [item for item in planned if item.step.name not in self.cached]
@@ -776,8 +819,9 @@ class Runner:
         self.lock = threading.Lock()
         self.timings_file = context.log_directory / "timings.txt"
         self.history_file = context.log_directory / "step-seconds.txt"
-        self.history = read_expected_seconds(self.history_file)
-        self.expected = {n: v for n, v in self.history.items() if n in self.names}
+        self.history = read_history(self.history_file)
+        self.expected = read_expected_seconds(self.history_file, self.names)
+        self.memory_running: dict[str, tuple[int, float]] = {}
         self.pending = {item.step.name for item in running if not is_light(item.step, light)}
         self.emulators_waiting = {
             item.step.name for item in running if item.step.name in self.budget.emulator_steps
@@ -797,6 +841,15 @@ class Runner:
         for item in self.planned:
             lanes.setdefault(item.step.lane, []).append(item.step)
         return lanes
+
+    def lanes_longest_first(self) -> list[tuple[str, list[Step]]]:
+        """Lanes by their longest expected heavy step, lane order among equals."""
+
+        def longest(item: tuple[str, list[Step]]) -> int:
+            heavy = [s for s in item[1] if not is_light(s, self.light)]
+            return max((self.expected.get(s.name, 0) for s in heavy), default=0)
+
+        return sorted(self.lanes().items(), key=lambda item: -longest(item))
 
     def record(self, name: str, seconds: int, status: str) -> None:
         with self.lock:
@@ -840,9 +893,9 @@ class Runner:
         )
 
     def save_history(self, name: str, seconds: int) -> None:
-        self.history[name] = max(1, seconds)
+        add_run(self.history, name, seconds)
         scratch = self.history_file.with_name(self.history_file.name + ".tmp")
-        scratch.write_text("".join(f"{key} {value}\n" for key, value in self.history.items()))
+        scratch.write_text(render_history(self.history))
         os.replace(scratch, self.history_file)
 
     def wait_done(self, name: str) -> bool:
@@ -970,15 +1023,24 @@ class Runner:
         self.pending.discard(step.name)
         return self.budget.weighted_share(lanes, seconds, total)
 
+    def priority(self, step: Step) -> Priority:
+        lanes = list(self.lanes())
+        return Priority(self.expected.get(step.name, 0), lanes.index(step.lane))
+
     def cores_for(self, step: Step) -> tuple[int, bool]:
-        """Return the step's workers and whether they came out of the shared budget."""
+        """Return the step's cores, its cost included, and whether they came out of the
+        shared budget."""
         with self.lock:
             share = self.step_share(step)
         if is_light(step, self.light):
             return share, False
+        extra = self.context.costs.get(step.name, StepCost()).cores
+        priority = self.priority(step)
         if step.name in self.budget.emulator_steps:
-            reserve = self.budget.emulator_cores
-            cores = self.budget.acquire(max(share, reserve), reserve, emulator=True)
+            reserve = self.budget.emulator_cores + extra
+            cores = self.budget.acquire(
+                max(share + extra, reserve), reserve, emulator=True, priority=priority
+            )
             with self.lock:
                 self.emulators_waiting.discard(step.name)
                 self.emulators_running += 1
@@ -986,11 +1048,17 @@ class Runner:
             return cores, True
         minimum = self.budget.minimums.get(step.name)
         if minimum is not None:
-            return self.minimum_cores(step, share, minimum), True
-        return self.budget.acquire(share), True
+            return self.minimum_cores(step, share + extra, minimum + extra), True
+        return self.budget.acquire(share + extra, 1 + extra, priority=priority), True
+
+    def workers(self, step: Step, cores: int) -> int:
+        """The cores left for the step's own workers once its external work is charged."""
+        return max(1, cores - self.context.costs.get(step.name, StepCost()).cores)
 
     def minimum_cores(self, step: Step, share: int, minimum: int) -> int:
-        cores = self.budget.acquire(max(share, minimum), minimum, minimum_step=True)
+        cores = self.budget.acquire(
+            max(share, minimum), minimum, minimum_step=True, priority=self.priority(step)
+        )
         with self.lock:
             self.minimums_waiting.discard(step.name)
             self.update_reserve()
@@ -1026,7 +1094,11 @@ class Runner:
                 f"gate: [{lane}] {step.name} waits for the host: {', '.join(reasons)}", flush=True
             )
 
-        admitted = self.admission.admit(announce)
+        with self.lock:
+            reserve = self.context.costs.get(step.name, StepCost()).memory_kib + ramping_memory(
+                self.memory_running.values(), time.monotonic()
+            )
+        admitted = self.admission.admit(announce, reserve)
         if admitted.forced:
             print(
                 f"gate: [{lane}] {step.name} starts after the {admitted.waited:.0f} s maximum "
@@ -1057,7 +1129,9 @@ class Runner:
         asked = time.monotonic()
         cores, drawn = self.cores_for(step)
         environment = held_environment(self.environment, waits)
-        worker_environment(environment, cores, self.worker_caps)
+        worker_environment(environment, self.workers(step, cores), self.worker_caps)
+        if self.context.jobserver_jobs:
+            environment[JOBSERVER_JOBS_VARIABLE] = str(self.context.jobserver_jobs)
         self.note_grant(step, cores, waits, environment)
         emulator_grant_environment(environment, step.name in self.budget.emulator_steps, cores)
         print(
@@ -1070,9 +1144,15 @@ class Runner:
         started = time.monotonic()
         started_at = time.time()
         self.records[step.name].started_at = round(started_at, 3)
+        memory = self.context.costs.get(step.name, StepCost()).memory_kib
+        with self.lock:
+            if memory and drawn:
+                self.memory_running[step.name] = (memory, time.monotonic())
         try:
             returncode = self.run_step_process(step, environment, log, cores)
         finally:
+            with self.lock:
+                self.memory_running.pop(step.name, None)
             if drawn:
                 self.release_cores(step, cores)
             self.records[step.name].ended_at = round(time.time(), 3)
@@ -1205,7 +1285,7 @@ class Runner:
         self.timings_file.write_text("")
         threads = [
             threading.Thread(target=self.run_lane, args=(lane, steps), name=lane, daemon=True)
-            for lane, steps in self.lanes().items()
+            for lane, steps in self.lanes_longest_first()
         ]
         started: list[threading.Thread] = []
         try:
@@ -1448,6 +1528,7 @@ def worker_budget(
         pool,
     )
     budget.require_minimums(min_cores(settings))
+    extras.extend(cost_lines(step_costs(settings)))
     if pool is not None:
         extras.append(f"cores: {budget.cores} slots shared through {pool.directory}")
     workers = budget.share(len(lanes))
@@ -1519,6 +1600,12 @@ def prepare_log_directory(path: Path) -> Path:
     for stale in directory.glob("*.log"):
         stale.unlink()
     return directory
+
+
+def log_directory_for(arguments: argparse.Namespace, environment: dict[str, str]) -> Path:
+    log_directory = prepare_log_directory(Path(arguments.log_dir))
+    environment["BAUKIT_GATE_LOG_DIR"] = str(log_directory)
+    return log_directory
 
 
 def lock_lines(planned: list[PlannedStep], sharing: HostSharing) -> list[str]:
@@ -1703,6 +1790,30 @@ def save_run_record(runner: Runner, mode: str, base: str | None, wall: int) -> N
     )
 
 
+@contextlib.contextmanager
+def shared_jobserver(
+    settings: dict, environment: dict[str, str], budget: CoreBudget, directory: Path
+) -> Iterator[int]:
+    """Yield the job count every cargo step gets, or 0 with the jobserver off."""
+    if not jobserver_enabled(settings, environment):
+        yield 0
+        return
+    jobs = budget.share(1)
+    with jobserver(jobs - 1, directory) as fifo:
+        jobserver_environment(environment, fifo, jobs - 1)
+        print(f"gate: cargo steps share a jobserver of {jobs} jobs at {fifo}", flush=True)
+        yield jobs
+
+
+def cost_lines(costs: dict[str, StepCost]) -> list[str]:
+    if not costs:
+        return []
+    listed = ", ".join(
+        f"{name} {cost.cores} cores {cost.memory_gb} GiB" for name, cost in sorted(costs.items())
+    )
+    return [f"costs: external work charged on top of workers: {listed}"]
+
+
 def run_command(arguments: argparse.Namespace) -> int:
     script = shlex.split(arguments.script)
     listing = run_process(
@@ -1718,6 +1829,8 @@ def run_command(arguments: argparse.Namespace) -> int:
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
         or min_cores_error(settings, steps)
+        or step_costs_error(settings, {step.name for step in steps}, set(light))
+        or jobserver_error(settings)
         or admission_error(settings)
         or cache_settings_error(settings, [step.name for step in steps])
         or lane_budget_error(settings)
@@ -1753,17 +1866,25 @@ def run_command(arguments: argparse.Namespace) -> int:
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
     if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
         return stop
-    log_directory = prepare_log_directory(Path(arguments.log_dir))
-    environment["BAUKIT_GATE_LOG_DIR"] = str(log_directory)
+    log_directory = log_directory_for(arguments, environment)
     started = time.monotonic()
-    runner = Runner(
-        planned,
-        RunContext([*script, "--step"], log_directory, environment, worker_caps(settings), cached),
-        budget=budget,
-        light=light,
-        sharing=sharing,
-    )
-    failures = run_interruptible(runner)
+    with shared_jobserver(settings, environment, budget, log_directory) as jobs:
+        runner = Runner(
+            planned,
+            RunContext(
+                [*script, "--step"],
+                log_directory,
+                environment,
+                worker_caps(settings),
+                cached,
+                step_costs(settings),
+                jobs,
+            ),
+            budget=budget,
+            light=light,
+            sharing=sharing,
+        )
+        failures = run_interruptible(runner)
     wall = round(time.monotonic() - started)
     save_run_record(runner, mode, arguments.affected, wall)
     if failures is None:

@@ -340,6 +340,10 @@ pub struct QualityManifest {
     pub cache: gate_settings::CacheSettings,
     #[serde(default, skip_serializing_if = "is_default_admission")]
     pub admission: gate_settings::AdmissionSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_costs: BTreeMap<String, gate_settings::StepCost>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub jobserver: bool,
 }
 
 fn is_default_admission(admission: &gate_settings::AdmissionSettings) -> bool {
@@ -373,6 +377,8 @@ impl Default for QualityManifest {
             ci: gate_settings::CiSettings::default(),
             cache: gate_settings::CacheSettings::default(),
             admission: gate_settings::AdmissionSettings::default(),
+            step_costs: BTreeMap::new(),
+            jobserver: false,
         }
     }
 }
