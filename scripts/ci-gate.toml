@@ -63,6 +63,21 @@ migrations = 30
 "CLAUDE.md" = []
 "AGENTS.md" = []
 "docs/**" = ["docs-links"]
+# An affected glob that lies inside a shared glob wins over it, so these paths stop forcing the
+# full gate. Shared paths without such a glob, such as ci.yml or an unmapped script, still do.
+"docs/migrations/**" = ["docs-links"]
+"deploy/smoke/**/*.md" = ["docs-links"]
+# Each lockfile selects the lanes that build its workspace; the fast lane's cargo-deny, osv and
+# version-coherence read every lockfile. check-suite-features.sh copies rust/Cargo.lock.
+"rust/Cargo.lock" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations"]
+"cli/Cargo.lock" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"rust/fuzz/Cargo.lock" = ["fuzz"]
+"rust/verus/**/Cargo.lock" = ["verus", "proof-mutants"]
+"examples/minimal-api/Cargo.lock" = ["examples-test"]
+# The fast lane always runs workflow-lint and workflows. ci.yml runs every step, so it stays
+# shared; the other workflows add the lanes of the steps they call.
+".github/workflows/nightly.yml" = ["workflow-lint", "fuzz", "kani", "proof-mutants"]
+".github/workflows/release.yml" = ["workflow-lint", "ts"]
 "**/*.md" = ["docs-links"]
 ".gitleaks.toml" = []
 "osv-scanner.toml" = []
@@ -103,6 +118,16 @@ migrations = 30
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
 "docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
+# Only scripts-tests runs the script unit tests and only the release workflow runs the release
+# scripts; scripts-tests, python-lint and shell-lint cover them in the fast lane.
+"scripts/test_*.py" = []
+"scripts/release-train.sh" = []
+"scripts/release_packages.py" = []
+"scripts/publish-crates.sh" = []
+"scripts/publish-packages.sh" = []
+"scripts/aggregate-release-notes.sh" = []
+"scripts/check-version-coherence.py" = ["version-coherence"]
+"scripts/check-release-shape.py" = ["workflows"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
 "scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
@@ -112,8 +137,16 @@ migrations = 30
 "scripts/check-production-bundle.test.mjs" = ["fixtures"]
 "scripts/check-web-headers.sh" = ["fixtures"]
 "scripts/web-session-stack.py" = ["fixtures"]
-"scripts/build-fixture-ts-packages.sh" = ["fixtures", "mcp-fixture"]
-"scripts/fixture-ts-packages.txt" = ["fixtures", "mcp-fixture"]
+# native-android and trace-e2e.sh (platform-e2e) build the fixture packages too.
+"scripts/build-fixture-ts-packages.sh" = ["fixtures", "mcp-fixture", "native-android", "platform-e2e"]
+"scripts/fixture-ts-packages.txt" = ["fixtures", "mcp-fixture", "native-android", "platform-e2e"]
+"scripts/affected-fixture-gate.sh" = ["affected-fixture"]
+"scripts/mcp-remote-fixture.sh" = ["mcp-fixture"]
+"scripts/mcp-remote-smoke.py" = ["mcp-fixture"]
+"scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
+"scripts/check_docs_links.py" = ["docs-links"]
+# platform-validate in the fast lane runs it too.
+"scripts/kyverno-policies.sh" = ["kyverno-policies", "platform-e2e"]
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.
 "lint/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "baukit-check.toml" = ["cli", "fixtures", "mcp-fixture", "native-android"]

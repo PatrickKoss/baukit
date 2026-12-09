@@ -53,6 +53,10 @@ and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
 without running it. Timings, lane logs and host pressure samples (`host.log`) land in `.ci-gate/`.
+A glob in `[quality.affected]` that lies inside a shared path wins over it, so `scripts/fuzz.sh`
+selects only fuzz while an unmapped script still runs the full gate.
+`python3 scripts/gate-selection-history.py --since DATE` replays the selection over the merges to
+main since DATE and prints how many ran the full gate and why.
 
 On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked

@@ -239,7 +239,7 @@ step_kani() {
   python3 scripts/list-proofs.py --check
   set --
   for crate in $(kani_crates); do
-    if [ "$gate_mode" = affected ]; then
+    if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
       case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
         *" $crate "*) ;;
         *) continue ;;

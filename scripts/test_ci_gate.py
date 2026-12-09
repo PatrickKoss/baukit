@@ -310,6 +310,87 @@ class ProofMutantsBaseTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "--changed-since abc123")
 
 
+class KaniSelectionTests(unittest.TestCase):
+    def kani_crates(self, **env):
+        function = re.search(
+            r"^step_kani\(\) \{\n.*?^\}\n", GATE_SCRIPT.read_text(), re.M | re.S
+        ).group(0)
+        stubs = (
+            "python3() { :; }\n"
+            "kani_crates() { printf 'baukit-core\\nbaukit-sync\\n'; }\n"
+            'run_kani() { echo "$*"; }\n'
+        )
+        script = f"gate_mode=${{BAUKIT_GATE_MODE:-full}}\n{stubs}{function}step_kani"
+        result = run_process(
+            ["sh", "-c", script],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"PATH": os.environ["PATH"], **env},
+        )
+        return result.stdout.strip()
+
+    def test_affected_run_without_a_package_list_verifies_every_crate(self):
+        # gate.py fills BAUKIT_GATE_RUST_PACKAGES only for a `backend` lane, which baukit lacks.
+        self.assertEqual(self.kani_crates(BAUKIT_GATE_MODE="affected"), "baukit-core baukit-sync")
+
+    def test_affected_run_with_a_package_list_verifies_those_crates(self):
+        packages = {"BAUKIT_GATE_MODE": "affected", "BAUKIT_GATE_RUST_PACKAGES": "baukit-sync"}
+        self.assertEqual(self.kani_crates(**packages), "baukit-sync")
+
+
+class SelectionTests(unittest.TestCase):
+    def planned(self, path):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        selection = gate.select(
+            [path], settings["quality"]["affected"], gate.shared_paths(settings)
+        )
+        if selection.full:
+            return None
+        return {item.step.name for item in gate.plan(listed_steps(), selection)}
+
+    def test_each_lockfile_selects_its_workspace(self):
+        expected = {
+            "rust/Cargo.lock": {"rust-tests", "suite-features", "fuzz", "kani", "migrations"},
+            "cli/Cargo.lock": {"cli-tests", "fixture-1", "mcp-fixture", "native-android"},
+            "rust/fuzz/Cargo.lock": {"fuzz"},
+            "rust/verus/Cargo.lock": {"verus"},
+            "rust/verus/equivalence/Cargo.lock": {"verus", "proof-mutants"},
+            "examples/minimal-api/Cargo.lock": {"examples-test"},
+        }
+        for path, steps in expected.items():
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                self.assertLessEqual(steps, planned)
+        self.assertNotIn("cli-tests", self.planned("rust/fuzz/Cargo.lock"))
+
+    def test_unmapped_paths_under_shared_globs_still_run_the_full_gate(self):
+        for path in (
+            "scripts/ci-gate.sh",
+            ".github/workflows/ci.yml",
+            "typescript/pnpm-lock.yaml",
+            "rust/Cargo.toml",
+            "templates/backend/backend/Cargo.lock",
+        ):
+            with self.subTest(path=path):
+                self.assertIsNone(self.planned(path))
+
+    def test_docs_paths_under_shared_globs_select_fast_checks_only(self):
+        for path in ("docs/migrations/generic-ports.md", "deploy/smoke/README.md"):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                self.assertFalse({"rust-tests", "cli-tests", "ts-check"} & planned)
+
+    def test_workflow_files_select_the_steps_they_call(self):
+        self.assertLessEqual(
+            {"fuzz", "kani", "proof-mutants"}, self.planned(".github/workflows/nightly.yml")
+        )
+        self.assertIn("ts-check", self.planned(".github/workflows/release.yml"))
+
+
 class RustcWrapperTests(unittest.TestCase):
     """Runs the gate's rust-check step on a one-file crate under a cargo config naming kache."""
 
