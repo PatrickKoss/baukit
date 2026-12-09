@@ -328,7 +328,7 @@ class CiGateTests(unittest.TestCase):
             self.assertFalse(selection.full, selection.reasons)
             return {item.step.name for item in gate.plan(steps, selection)}
 
-        heavy = {"fixture-1", "mcp-fixture", "fuzz", "kani", "verus", "proof-mutants", "vectors"}
+        heavy = {"fixture-1", "mcp-fixture", "fuzz", "kani", "verus", "vectors"}
         test_only = planned("rust/crates/baukit-egress/tests/host_allowlist.rs")
         self.assertIn("rust-tests", test_only)
         self.assertFalse(test_only & (heavy | {"models", "model-traces"}))

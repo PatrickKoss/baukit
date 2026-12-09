@@ -212,17 +212,17 @@ migrations = 30
 "zizmor.yml" = ["workflows"]
 # vectors runs generators in workspace crates; verus/equivalence path-depends on baukit-sync and
 # baukit-ratelimit, whose normal dependencies reach most crates.
-# Every crate path but tests/ and proptest-regressions/: fixtures, fuzz targets and proofs build a
+# Every crate path but tests/: fixtures, fuzz targets and proofs build a
 # crate's library, never its integration tests. An unlisted directory runs the full gate.
 "rust/crates/*/*" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/src/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/examples/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/schema/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/consumer-recipe/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-# Integration tests run in the rust lane. The trace tests of baukit-sync, -jobs, -suite and -erasure
+"rust/crates/*/proptest-regressions/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+# Integration tests run in the rust lane, and proof-mutants runs those that are test proofs. The trace tests of baukit-sync, -jobs, -suite and -erasure
 # get models and model-traces from their crate globs below; vectors runs baukit-events' generated test.
-"rust/crates/*/tests/**" = ["rust"]
-"rust/crates/*/proptest-regressions/**" = ["rust"]
+"rust/crates/*/tests/**" = ["rust", "proof-mutants"]
 "rust/crates/baukit-events/tests/**" = ["vectors"]
 # cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
 "rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
