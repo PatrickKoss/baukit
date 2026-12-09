@@ -26,6 +26,7 @@ TESTCASE = re.compile(r"<testcase\b([^>]*?)/?>")
 ATTRIBUTE = re.compile(r'([\w:-]+)="([^"]*)"')
 UNITTEST_DURATION = re.compile(r"^(\d+(?:\.\d+)?)s\s+(\S+) \((.+)\)$")
 MISSING = "-"
+NUMBER = re.compile(r"^\d+(?:\.\d+)?$")
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,8 @@ def table(rows: list[list[str]]) -> list[str]:
     return [
         "  "
         + "  ".join(
-            cell.rjust(widths[i]) if i else cell.ljust(widths[i]) for i, cell in enumerate(row)
+            cell.rjust(widths[i]) if NUMBER.match(cell) else cell.ljust(widths[i])
+            for i, cell in enumerate(row)
         ).rstrip()
         for row in rows
     ]

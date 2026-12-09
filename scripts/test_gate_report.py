@@ -91,7 +91,7 @@ class GateReportTests(unittest.TestCase):
         lines = output.splitlines()
         tests = lines[: lines.index("")]
         self.assertEqual(tests[0], "slowest 6 tests")
-        self.assertRegex(tests[2], r"^  6\.80\s+rust-tests\s+cargo binary tests/flows\.rs$")
+        self.assertRegex(tests[2], r"^\s+6\.80\s+rust-tests\s+cargo binary tests/flows\.rs$")
         self.assertRegex(tests[3], r"3\.50\s+scripts-tests\s+test_x\.XTests\.test_slow$")
         self.assertRegex(tests[4], r"1\.25\s+ts-check\s+src/a\.test\.ts parses & keeps$")
         self.assertIn("cargo binary unittests src/lib.rs", output)
@@ -109,7 +109,7 @@ class GateReportTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertRegex(output, r"(?m)^  rust-tests\s+300\s+200$")
         self.assertIn(f"waits in {after}", output)
-        self.assertRegex(output, rf"(?m)^  6\.80\s+rust-tests\s+{before}\s+cargo binary")
+        self.assertRegex(output, rf"(?m)^\s+6\.80\s+rust-tests\s+{before}\s+cargo binary")
 
     def test_an_empty_directory_says_what_is_missing(self):
         with tempfile.TemporaryDirectory() as directory:
