@@ -42,7 +42,7 @@ KEYCLOAK_URL=http://localhost:8081
 # One row a page, so every pull of the sync scenario crosses page boundaries.
 SYNC_PAGE=1
 ADMIN_PROXY_PORT=8099
-PROXY_IMAGE=python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+PROXY_IMAGE=python:3.15.3-alpine3.24@sha256:315e3e6a49546e67c43efebfa20a946677288ac700f2361a1726d04ed202a18c
 # Not cli/target: build_cli cleans it, and the gate's other lanes run the CLI from cli/target meanwhile.
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target/trace-e2e}
 

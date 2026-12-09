@@ -4,6 +4,8 @@
 
 ## [0.41.1] - 2026-12-08
 
+- The local alert sink, the netpol ipset check and the trace fixtures run on `python:3.15.3-alpine3.24`, rebuilt with the fixed Alpine OpenSSL and SQLite packages. BusyBox stays on the allowlist, because the rebuild still ships 1.37.0-r31.
+- CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379, SQLite flaws in FTS5 and session changesets, join the image findings of the hcloud CSI driver, the Flux kustomize-controller and k8s-sidecar. None of them loads SQLite, and no rebuilt upstream image exists yet.
 - CVE-2026-140118 and CVE-2026-140119, node-tar heap exhaustion from a deeply nested linkpath, join the image findings of `posthog/posthog:release-1.43.1`. The image bundles tar 6.1.12 and 6.1.13, and no newer PostHog release exists.
 
 ## [0.41.0] - 2026-12-07
