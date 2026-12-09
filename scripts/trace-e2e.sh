@@ -43,7 +43,7 @@ KEYCLOAK_URL=http://localhost:8081
 SYNC_PAGE=1
 ADMIN_PROXY_PORT=8099
 PROXY_IMAGE=python:3.15.3-alpine3.24@sha256:315e3e6a49546e67c43efebfa20a946677288ac700f2361a1726d04ed202a18c
-# Not cli/target: build_cli cleans it, and the gate's other lanes run the CLI from cli/target meanwhile.
+# Not cli/target: build_cli builds without the compiler wrapper, and the gate's other lanes build cli/target with it.
 CLI_TARGET=${TRACE_E2E_CLI_TARGET:-$REPO/cli/target/trace-e2e}
 
 usage() {
@@ -123,9 +123,8 @@ apply_revert() {
 }
 
 # The global cargo wrapper can keep serving a CLI whose include_dir! holds old templates, so the CLI
-# is rebuilt from clean without a wrapper.
+# builds without a wrapper. cli/build.rs watches templates/, so cargo rebuilds it when they change.
 build_cli() {
-  RUSTC_WRAPPER='' cargo clean -p baukit-cli --manifest-path "$REPO/cli/Cargo.toml" --target-dir "$CLI_TARGET"
   RUSTC_WRAPPER='' cargo build --manifest-path "$REPO/cli/Cargo.toml" --bin baukit --target-dir "$CLI_TARGET"
 }
 

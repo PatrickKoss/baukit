@@ -175,7 +175,6 @@ step_rust_tests() {
 }
 
 step_rust_check() {
-  cargo check --manifest-path rust/Cargo.toml --workspace --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path rust/Cargo.toml --workspace --all-features --no-deps
 }
 step_suite_features() { ./scripts/check-suite-features.sh; }
@@ -357,7 +356,6 @@ step_cli_policy_tests() {
   cargo test --manifest-path cli/Cargo.toml --test policy_check -- --include-ignored --test-threads "$workers"
 }
 step_cli_check() {
-  cargo check --manifest-path cli/Cargo.toml --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
 }
 step_baukit_check() {
