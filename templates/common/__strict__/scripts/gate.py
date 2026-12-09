@@ -214,20 +214,46 @@ def matches(glob: str, path: str) -> bool:
     return glob_pattern(glob).fullmatch(path) is not None
 
 
+def glob_as_path(glob: str) -> str:
+    """Spell a glob as a path whose wildcards only an equal or wider wildcard matches."""
+    return glob.replace("**", "\x02/\x02").replace("*", "\x01\x01").replace("?", "\x01")
+
+
+def narrows(specific: str, broad: str) -> bool:
+    """Whether every path `specific` matches also matches `broad`, and the two differ."""
+    return specific != broad and matches(broad, glob_as_path(specific))
+
+
 def base_token(token: str) -> str:
     return token.partition(":")[0]
 
 
-def select(changed: list[str], affected: dict[str, list[str]], shared: list[str]) -> Selection:
+def select(
+    changed: list[str],
+    affected: dict[str, list[str]],
+    shared: list[str],
+    docs_only: tuple[str, ...] = (),
+) -> Selection:
     if not changed:
         return Selection(False, ["no changed files: fast checks only"])
     tokens: set[str] = set()
     reasons = []
     for path in changed:
-        shared_glob = next((glob for glob in shared if matches(glob, path)), None)
+        docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
+        if docs_glob is not None:
+            reasons.append(f"{path} matches docs_only {docs_glob}: fast checks only")
+            continue
+        globs = [glob for glob in affected if matches(glob, path)]
+        shared_glob = next(
+            (
+                glob
+                for glob in shared
+                if matches(glob, path) and not any(narrows(own, glob) for own in globs)
+            ),
+            None,
+        )
         if shared_glob is not None:
             return Selection(True, [f"{path} matches shared path {shared_glob}: full gate"])
-        globs = [glob for glob in affected if matches(glob, path)]
         if not globs:
             return Selection(True, [f"{path} matches no quality.affected glob: full gate"])
         for glob in globs:
@@ -552,6 +578,10 @@ def shared_paths(settings: dict) -> list[str]:
     paths.extend(openapi.get("consumers", []))
     paths.extend(quality.get("shared", []))
     return paths
+
+
+def docs_only_paths(settings: dict) -> tuple[str, ...]:
+    return tuple(settings.get("quality", {}).get("docs_only", []))
 
 
 def light_settings(settings: dict) -> frozenset[str]:
@@ -1602,7 +1632,7 @@ def run_command(arguments: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        selection = select(changed, affected, shared_paths(settings))
+        selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
     else:
         changed = []
         selection = Selection(True, ["full gate requested"])

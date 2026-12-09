@@ -14,8 +14,27 @@ shared = [
   "deploy/smoke/**",
   "fixtures/**",
   "rust/deny.toml",
-  "rust/Cargo.toml",
-  "renovate*.json",
+]
+# Markdown no gate step reads: these select only the fast checks, docs-links among them,
+# before any shared or affected glob. Left out on purpose: rust/crates/*/README.md (rustdoc
+# include_str! and version coherence), typescript/packages/*/README.md (prettier
+# format:check and the npm files list), cli/README.md (version coherence),
+# deploy/platform/README.md (check_chart_sources), the README and CHANGELOG of the Helm
+# charts deploy/chart/baukit-app and deploy/observability-platform (packaged with the
+# chart), and everything under templates/ (generated into fixtures and snapshots).
+docs_only = [
+  "cli/CHANGELOG.md",
+  "rust/crates/*/CHANGELOG.md",
+  "typescript/packages/*/CHANGELOG.md",
+  "deploy/platform/CHANGELOG.md",
+  "deploy/platform/*/README.md",
+  "deploy/platform/components/*/README.md",
+  "deploy/platform/lint/*/README.md",
+  "deploy/media-grants/README.md",
+  "deploy/observability/README.md",
+  "deploy/observability/alerts/README.md",
+  "deploy/smoke/**/*.md",
+  "docs/migrations/**",
 ]
 
 # gate.py skips a step that passed on the same inputs. These steps read data that changes
@@ -63,6 +82,46 @@ migrations = 30
 "CLAUDE.md" = []
 "AGENTS.md" = []
 "docs/**" = ["docs-links"]
+# An affected glob that lies inside a shared glob wins over it, so these paths stop forcing the
+# full gate. Shared paths without such a glob, such as ci.yml or an unmapped script, still do.
+"docs/migrations/**" = ["docs-links"]
+"deploy/smoke/**/*.md" = ["docs-links"]
+# Each lockfile selects the lanes that build its workspace; the fast lane's cargo-deny, osv and
+# version-coherence read every lockfile. check-suite-features.sh copies rust/Cargo.lock.
+# The workspace manifest sets versions, lints and profiles that every path dependency on
+# rust/crates inherits: fuzz, verus, examples-test, the --baukit-path fixtures, and trace-e2e.sh
+# (fixtures, platform-e2e) and mcp-remote-smoke.py (mcp-fixture) build the workspace itself.
+"rust/Cargo.toml" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
+"rust/Cargo.lock" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
+"cli/Cargo.lock" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"rust/fuzz/Cargo.lock" = ["fuzz"]
+"rust/verus/**/Cargo.lock" = ["verus", "proof-mutants"]
+"examples/minimal-api/Cargo.lock" = ["examples-test"]
+# TypeScript manifests: every lane that installs or builds the workspace packages. fixtures and
+# mcp-fixture build them through build-fixture-ts-packages.sh, the android lane links them into
+# the native fixture and the Expo examples, and trace-e2e.sh (platform-e2e) builds them.
+# scripts-tests reads typescript/node_modules and runs in the fast lane. The root package.json
+# pins pnpm for every lane and stays shared.
+"typescript/package.json" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/pnpm-lock.yaml" = ["ts", "cli", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/pnpm-workspace.yaml" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/packages/*/package.json" = ["ts", "cli", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"examples/expo-sqlite-conformance/package.json" = ["ts", "expo-sqlite"]
+"examples/expo-sqlite-conformance/pnpm-lock.yaml" = ["ts", "expo-sqlite"]
+"examples/expo-sqlite-conformance/pnpm-workspace.yaml" = ["ts", "expo-sqlite"]
+"examples/expo-notifications-conformance/package.json" = ["ts", "expo-notifications"]
+"examples/expo-notifications-conformance/pnpm-lock.yaml" = ["ts", "expo-notifications"]
+"examples/expo-notifications-conformance/pnpm-workspace.yaml" = ["ts", "expo-notifications"]
+"deploy/media-grants/njs/package.json" = ["ts"]
+# Template manifests land in generated products, like the rest of templates/**.
+"templates/**/package.json" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"templates/**/pnpm-workspace.yaml" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+# Only scripts-tests (test_renovate_preset.py) reads the Renovate configs.
+"renovate*.json" = []
+# The fast lane always runs workflow-lint and workflows. ci.yml runs every step, so it stays
+# shared; the other workflows add the lanes of the steps they call.
+".github/workflows/nightly.yml" = ["workflow-lint", "fuzz", "kani", "proof-mutants"]
+".github/workflows/release.yml" = ["workflow-lint", "ts"]
 "**/*.md" = ["docs-links"]
 ".gitleaks.toml" = []
 "osv-scanner.toml" = []
@@ -71,7 +130,9 @@ migrations = 30
 # vectors runs generators in workspace crates; verus/equivalence path-depends on baukit-sync and
 # baukit-ratelimit, whose normal dependencies reach most crates.
 "rust/crates/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/migrations/**" = ["migrations"]
+# cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
+"rust/crates/*/migrations/**" = ["migrations", "cli"]
+"rust/crates/*/src/**/*.rs" = ["cli"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]
 "scripts/migrations-old-binary.sh" = ["migrations"]
@@ -103,6 +164,16 @@ migrations = 30
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
 "docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
+# Only scripts-tests runs the script unit tests and only the release workflow runs the release
+# scripts; scripts-tests, python-lint and shell-lint cover them in the fast lane.
+"scripts/test_*.py" = []
+"scripts/release-train.sh" = []
+"scripts/release_packages.py" = []
+"scripts/publish-crates.sh" = []
+"scripts/publish-packages.sh" = []
+"scripts/aggregate-release-notes.sh" = []
+"scripts/check-version-coherence.py" = ["version-coherence"]
+"scripts/check-release-shape.py" = ["workflows"]
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
 "scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
@@ -112,8 +183,16 @@ migrations = 30
 "scripts/check-production-bundle.test.mjs" = ["fixtures"]
 "scripts/check-web-headers.sh" = ["fixtures"]
 "scripts/web-session-stack.py" = ["fixtures"]
-"scripts/build-fixture-ts-packages.sh" = ["fixtures", "mcp-fixture"]
-"scripts/fixture-ts-packages.txt" = ["fixtures", "mcp-fixture"]
+# native-android and trace-e2e.sh (platform-e2e) build the fixture packages too.
+"scripts/build-fixture-ts-packages.sh" = ["fixtures", "mcp-fixture", "native-android", "platform-e2e"]
+"scripts/fixture-ts-packages.txt" = ["fixtures", "mcp-fixture", "native-android", "platform-e2e"]
+"scripts/affected-fixture-gate.sh" = ["affected-fixture"]
+"scripts/mcp-remote-fixture.sh" = ["mcp-fixture"]
+"scripts/mcp-remote-smoke.py" = ["mcp-fixture"]
+"scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
+"scripts/check_docs_links.py" = ["docs-links"]
+# platform-validate in the fast lane runs it too.
+"scripts/kyverno-policies.sh" = ["kyverno-policies", "platform-e2e"]
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.
 "lint/**" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "baukit-check.toml" = ["cli", "fixtures", "mcp-fixture", "native-android"]

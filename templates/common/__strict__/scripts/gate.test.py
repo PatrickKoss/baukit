@@ -129,6 +129,61 @@ class MatcherTests(unittest.TestCase):
                 self.assertNotIn("drift-only", names(gate.plan(STEPS, selection)))
                 self.assertIn("android-e2e", names(gate.plan(STEPS, selection)))
 
+    def test_specific_affected_glob_wins_over_a_shared_glob(self):
+        affected = {**AFFECTED, "scripts/fuzz.sh": ["fuzz"], "backend/Cargo.lock": ["backend"]}
+        for path, token in (("scripts/fuzz.sh", "fuzz"), ("backend/Cargo.lock", "backend")):
+            with self.subTest(path=path):
+                selection = gate.select([path], affected, SHARED)
+                self.assertFalse(selection.full, selection.reasons)
+                self.assertEqual(selection.tokens, {token})
+
+    def test_unmapped_scripts_file_still_runs_the_full_gate(self):
+        affected = {**AFFECTED, "scripts/fuzz.sh": ["fuzz"]}
+        selection = gate.select(["scripts/quality-gate.sh"], affected, SHARED)
+        self.assertTrue(selection.full)
+        self.assertIn("matches shared path scripts/**", selection.reasons[0])
+
+    def test_lockfile_escalates_unless_its_own_glob_names_it(self):
+        affected = {**AFFECTED, "backend/**": ["backend"], "backend/Cargo.lock": ["backend"]}
+        self.assertFalse(gate.select(["backend/Cargo.lock"], affected, SHARED).full)
+        self.assertTrue(gate.select(["backend/fuzz/Cargo.lock"], affected, SHARED).full)
+        self.assertTrue(gate.select(["backend/.cargo/config.toml"], affected, SHARED).full)
+
+    def test_an_equal_or_wider_affected_glob_does_not_override_a_shared_glob(self):
+        for glob in ("scripts/**", "**", "*/**"):
+            with self.subTest(glob=glob):
+                selection = gate.select(["scripts/x.sh"], {glob: ["backend"]}, SHARED)
+                self.assertTrue(selection.full)
+
+    def test_docs_only_paths_skip_shared_and_affected_globs(self):
+        docs_only = ("scripts/**/README.md", "backend/CHANGELOG.md")
+        changed = ["scripts/README.md", "backend/CHANGELOG.md"]
+        selection = gate.select(changed, AFFECTED, SHARED, docs_only)
+        self.assertFalse(selection.full, selection.reasons)
+        self.assertEqual(selection.tokens, set())
+        self.assertIn("docs_only", selection.reasons[0])
+
+    def test_docs_only_leaves_other_changed_paths_alone(self):
+        selection = gate.select(
+            ["scripts/README.md", "scripts/x.sh"], AFFECTED, SHARED, ("scripts/**/*.md",)
+        )
+        self.assertTrue(selection.full)
+
+    def test_docs_only_paths_read_the_quality_setting(self):
+        self.assertEqual(gate.docs_only_paths({}), ())
+        self.assertEqual(gate.docs_only_paths({"quality": {"docs_only": ["a.md"]}}), ("a.md",))
+
+    def test_narrows_compares_wildcards_by_reach(self):
+        self.assertTrue(gate.narrows("scripts/fuzz.sh", "scripts/**"))
+        self.assertTrue(gate.narrows("rust/verus/**/Cargo.lock", "**/Cargo.lock"))
+        self.assertTrue(gate.narrows("docs/migrations/**", "**/migrations/**"))
+        self.assertTrue(gate.narrows("a/*/b", "a/**"))
+        self.assertFalse(gate.narrows("a/**", "a/*"))
+        self.assertFalse(gate.narrows("a/*", "a/*.py"))
+        self.assertFalse(gate.narrows("a/*", "a/?"))
+        self.assertFalse(gate.narrows("backend/**", "**/Cargo.lock"))
+        self.assertFalse(gate.narrows("scripts/**", "scripts/**"))
+
     def test_unmatched_path_runs_the_full_gate(self):
         selection = gate.select(["README.md"], AFFECTED, SHARED)
         self.assertTrue(selection.full)
