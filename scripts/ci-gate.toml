@@ -70,6 +70,64 @@ docker-heavy = ["platform-e2e"]
 [quality.min_cores]
 fuzz = 6
 
+# Work that runs outside a step's own workers. Its cores come out of the budget on top of
+# the workers, and its memory counts against MemAvailable at admission while it runs.
+# platform-e2e: one k3d cluster plus image builds and chainsaw suites; the 0.41.1 gate ran
+# three clusters at load 934 with 0.8 GiB free, so one cluster is charged 6 cores, 12 GiB.
+# The Android steps: emulator_cores already charges the two emulators' cores, so only
+# memory: two emulators at about 3 GiB plus the Gradle daemon at about 4 GiB.
+# models and model-traces: TLC runs in a JVM with -Xmx4g and TLC_WORKERS=4 outside cargo's
+# jobs, so 4 cores and 5 GiB (heap plus JVM overhead).
+# kani: CBMC solves each harness outside cargo's jobs, one solver per harness at up to
+# about 2 GiB; charged 2 cores, 4 GiB. verus: the Z3 solver runs beside the verifier,
+# charged 2 cores, 4 GiB.
+# Fixture steps run Testcontainers PostgreSQL and Keycloak beside their builds: 2 cores and
+# 4 GiB for the containers; mcp-fixture also starts Keycloak, the same cost.
+[quality.step_costs.platform-e2e]
+cores = 6
+memory_gb = 12
+
+[quality.step_costs.native-android]
+memory_gb = 10
+
+[quality.step_costs.expo-sqlite]
+memory_gb = 10
+
+[quality.step_costs.expo-notifications]
+memory_gb = 10
+
+[quality.step_costs.models]
+cores = 4
+memory_gb = 5
+
+[quality.step_costs.model-traces]
+cores = 4
+memory_gb = 5
+
+[quality.step_costs.kani]
+cores = 2
+memory_gb = 4
+
+[quality.step_costs.verus]
+cores = 2
+memory_gb = 4
+
+[quality.step_costs.fixture-1]
+cores = 2
+memory_gb = 4
+
+[quality.step_costs.fixture-2]
+cores = 2
+memory_gb = 4
+
+[quality.step_costs.affected-fixture]
+cores = 2
+memory_gb = 4
+
+[quality.step_costs.mcp-fixture]
+cores = 2
+memory_gb = 4
+
 [quality.gate_budget_minutes]
 full = 30
 affected = 15
