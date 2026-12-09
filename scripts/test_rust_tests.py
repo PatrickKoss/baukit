@@ -7,6 +7,8 @@ import time
 import unittest
 from pathlib import Path
 
+from process_runner import run_process, start_process
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "rust-tests.sh"
 
@@ -25,7 +27,10 @@ case "$1 $2" in
     echo "nextest $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$FAKE_LOG"
     mkdir -p "$FAKE_TARGET/nextest/gate"
     echo "<testsuites/>" > "$FAKE_TARGET/nextest/gate/junit.xml"
-    [ -z "${FAKE_NEXTEST_SLEEP:-}" ] || { touch "$FAKE_TARGET/running"; sleep "$FAKE_NEXTEST_SLEEP"; }
+    if [ -n "${FAKE_NEXTEST_SLEEP:-}" ]; then
+      touch "$FAKE_TARGET/running"
+      sleep "$FAKE_NEXTEST_SLEEP"
+    fi
     exit "${FAKE_NEXTEST_STATUS:-0}" ;;
   "metadata --manifest-path") echo "{\\"target_directory\\": \\"$FAKE_TARGET\\"}" ;;
   "test --manifest-path") echo "doctests $*" >> "$FAKE_LOG" ;;
@@ -34,7 +39,8 @@ esac
 
 
 def pinned_nextest() -> str:
-    match = re.search(r'^"cargo:cargo-nextest" = "([^"]+)"$', (ROOT / "mise.toml").read_text(), re.M)
+    mise = (ROOT / "mise.toml").read_text(encoding="utf-8")
+    match = re.search(r'^"cargo:cargo-nextest" = "([^"]+)"$', mise, re.M)
     assert match
     return match.group(1)
 
@@ -64,12 +70,11 @@ class RustTestsScriptTests(unittest.TestCase):
         }
 
     def run_script(self, **extra: str) -> subprocess.CompletedProcess:
-        return subprocess.run(
+        return run_process(
             ["sh", str(SCRIPT), "--workspace"],
             env={**self.environment, **extra},
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def logged(self) -> list[str]:
@@ -90,7 +95,7 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertEqual(self.logged()[-1], "rm --force --volumes shared-postgres")
 
     def test_an_interrupted_run_removes_the_server(self):
-        process = subprocess.Popen(
+        process = start_process(
             ["sh", str(SCRIPT), "--workspace"],
             env={**self.environment, "FAKE_NEXTEST_SLEEP": "30"},
             stdout=subprocess.DEVNULL,
@@ -118,7 +123,9 @@ class RustTestsScriptTests(unittest.TestCase):
         fixture = (ROOT / "rust/crates/baukit-test/src/postgres.rs").read_text(encoding="utf-8")
         tag = re.search(r'POSTGRES_IMAGE_TAG: &str =\s*"([^"]+)"', fixture)
         assert tag
-        self.assertIn(f'postgres_image="postgres:{tag.group(1)}"', SCRIPT.read_text(encoding="utf-8"))
+        self.assertIn(
+            f'postgres_image="postgres:{tag.group(1)}"', SCRIPT.read_text(encoding="utf-8")
+        )
 
 
 if __name__ == "__main__":
