@@ -62,7 +62,8 @@ def step_body(name):
 def required_tools(script):
     text = (ROOT / script).read_text()
     match = re.search(r'^\s*baukit_use_tools "\$repo_root" (.+)$', text, re.MULTILINE)
-    return set(match.group(1).split()) if match else set()
+    tools = set(match.group(1).split()) if match else set()
+    return tools | set(re.findall(r"install-deploy-tools\.sh --only ([a-z0-9-]+)\)", text))
 
 
 def workflow_jobs():

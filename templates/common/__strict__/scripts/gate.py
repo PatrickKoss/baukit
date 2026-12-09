@@ -1648,6 +1648,7 @@ def print_cache_notes(cached: CachedRun) -> None:
 
 
 def report_cache_hits(planned: list[PlannedStep], cached: CachedRun, log_directory: Path) -> None:
+    print_cache_notes(cached)
     stats = cache_stats([item.step.name for item in planned], cached)
     write_cache_stats(log_directory / CACHE_STATS, stats)
     print(
@@ -1785,7 +1786,6 @@ def run_command(arguments: argparse.Namespace) -> int:
         f"lane logs in {log_directory}; "
         f"host samples in {log_directory / HOST_LOG}"
     )
-    print_cache_notes(cached)
     report_cache_hits(planned, cached, log_directory)
     failures.extend(budget_failures)
     if failures:
