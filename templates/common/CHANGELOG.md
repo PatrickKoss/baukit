@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.web %}- `web/package.json` gains `test:scripts` with the `node --test` command that `test` ran, and `test` becomes `vitest run && pnpm run test:scripts`. A gate that runs `test:coverage` can add `test:scripts` instead of running vitest a second time through `test`. Products that copied the template move their `node --test` list into `test:scripts`.
+{% endif %}
 ## [0.41.1] - 2026-12-08
 
 {% if context.quality_strict and (context.web or context.mobile) %}- `scripts/new-clones.py` skips the commits listed in `.git-blame-ignore-revs`. A `baukit-format --write` commit on the branch changed the tokens of clones the base already had, and the check counted every reflowed line as added, so those clones failed as new. Copy the script.

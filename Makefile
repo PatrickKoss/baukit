@@ -116,8 +116,8 @@ NATIVE_EMULATORS ?= $(shell python3 -c 'import tomllib; print(tomllib.load(open(
 # EXPO_OFFLINE: Expo API "expected" versions move with upstream releases; the release-age cooldown blocks following them.
 native-android-gate: android-sdk-setup
 	@set -e; \
-	fixture_parent="$${NATIVE_FIXTURE_PARENT:-$$(mktemp -d)}"; \
-	if [ -z "$${NATIVE_FIXTURE_PARENT:-}" ]; then trap 'rm -rf "$$fixture_parent"' EXIT; fi; \
+	fixture_parent="$${NATIVE_FIXTURE_PARENT:-$(CURDIR)/.generated-fixture/native-android}"; \
+	if [ -z "$${NATIVE_FIXTURE_PARENT:-}" ]; then rm -rf "$(CURDIR)/.generated-fixture/native-android"; fi; \
 	mkdir -p "$$fixture_parent"; \
 	if [ "$${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then \
 		corepack pnpm@12.9.1 --dir $(TS_DIR) install --frozen-lockfile --ignore-scripts; \

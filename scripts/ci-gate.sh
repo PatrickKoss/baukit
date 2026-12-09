@@ -47,18 +47,19 @@ cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
+fixture-ts-packages ts ts-install selected fixtures,mcp-fixture,native-android
 ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
-fixture-1 fixtures-1 ts-check selected fixtures
-fixture-2 fixtures-2 ts-check selected fixtures
+fixture-1 fixtures-1 fixture-ts-packages selected fixtures
+fixture-2 fixtures-2 fixture-ts-packages selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
-mcp-fixture mcp ts-check selected -
-native-android android ts-check selected -
-expo-sqlite android native-android selected -
-expo-notifications android expo-sqlite selected -
+mcp-fixture mcp fixture-ts-packages selected -
+native-android android fixture-ts-packages selected -
+expo-sqlite android native-android,ts-check selected -
+expo-notifications android expo-sqlite,ts-check selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
@@ -72,9 +73,10 @@ platform-e2e platform-e2e - selected -
 STEPS
 }
 
+# Marks the TypeScript packages as built when the planned step that builds them ran first.
 typescript_built() {
   case " ${BAUKIT_GATE_STEPS:-} " in
-    *" ts-check "*) export BAUKIT_TYPESCRIPT_BUILT=1 ;;
+    *" $1 "*) export BAUKIT_TYPESCRIPT_BUILT=1 ;;
   esac
 }
 
@@ -366,6 +368,7 @@ step_baukit_check() {
 }
 
 step_ts_install() { corepack pnpm --dir typescript install --frozen-lockfile; }
+step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }
 step_ts_check() {
   corepack pnpm --dir typescript run test:source-maps
   corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers"
@@ -392,7 +395,7 @@ fixture_shard_1="clerk auth backend mobile-pwa-auth web"
 fixture_shard_2="workos combined platform platform-standalone mcp mobile-pwa mobile"
 
 run_fixture_flavors() {
-  typescript_built
+  typescript_built fixture-ts-packages
   # shellcheck disable=SC2086 # the flavor list is space-separated words, one argument each
   ./scripts/generated-fixture-gate.sh $1
 }
@@ -402,19 +405,19 @@ step_fixture_1() { run_fixture_flavors "$fixture_shard_1"; }
 step_fixture_2() { run_fixture_flavors "$fixture_shard_2"; }
 step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
 step_mcp_fixture() {
-  typescript_built
+  typescript_built fixture-ts-packages
   ./scripts/mcp-remote-fixture.sh
 }
 step_native_android() {
-  typescript_built
+  typescript_built fixture-ts-packages
   make native-android-gate
 }
 step_expo_sqlite() {
-  typescript_built
+  typescript_built ts-check
   make expo-sqlite-conformance
 }
 step_expo_notifications() {
-  typescript_built
+  typescript_built ts-check
   make expo-notifications-conformance
 }
 
