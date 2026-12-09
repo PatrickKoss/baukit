@@ -257,9 +257,8 @@ measured.
 | `max_wait_seconds` | number | `600` |
 
 Doctor and the gate reject an unknown key and a negative number. After `max_wait_seconds` the step
-starts anyway. The cores the gate's own running steps hold come off the load and runnable
-counts, at most one per host core, so a busy gate does not hold back its own next steps; load from
-other sessions still counts in full.
+starts anyway. The gate's own running steps count like any other load: their real use runs
+past the cores they were granted, from Gradle daemons, emulators and cluster controllers.
 
 ## `[gate]`
 

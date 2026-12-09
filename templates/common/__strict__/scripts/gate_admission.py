@@ -20,7 +20,7 @@ import os
 import secrets
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from gate_host import PROC_ROOT_ENV, HostProbe, HostSample, read_text
@@ -127,15 +127,6 @@ def pressure_reasons(
     return reasons
 
 
-def without_own_cores(sample: HostSample, own_cores: int) -> HostSample:
-    """Take the cores this gate's running steps hold off the load and runnable counts, at most
-    one per host core: the core budget already bounds them, and admission guards the host
-    against everything else."""
-    own = min(max(1, sample.cores), max(0, own_cores))
-    load1 = max(0.0, sample.load1 - own)
-    return replace(sample, load1=load1, runnable=max(0, sample.runnable - own))
-
-
 class SettleStamp:
     """The wall time of the last admission on this host, read and written under an flock."""
 
@@ -208,7 +199,7 @@ class Admission:
         stamp = SettleStamp(Path(directory or fallback) / STAMP_NAME)
         return cls(HostProbe(root), limits, stamp)
 
-    def pressure(self, reserved_kib: int = 0, own_cores: int = 0) -> tuple[list[str], bool]:
+    def pressure(self, reserved_kib: int = 0) -> tuple[list[str], bool]:
         """Return the values over their limit and whether the host is quiet."""
         try:
             sample = self.probe.sample()
@@ -216,7 +207,6 @@ class Admission:
             return [], True
         if sample is None:
             return [], True
-        sample = without_own_cores(sample, own_cores)
         reasons = pressure_reasons(sample, self.mem_total_kib, self.limits, 1.0, reserved_kib)
         quiet = not pressure_reasons(
             sample, self.mem_total_kib, self.limits, QUIET_SCALE, reserved_kib
@@ -224,18 +214,14 @@ class Admission:
         return reasons, quiet
 
     def admit(
-        self,
-        on_wait: Callable[[list[str]], None] = lambda reasons: None,
-        reserved_kib: int = 0,
-        own_cores: Callable[[], int] = lambda: 0,
+        self, on_wait: Callable[[list[str]], None] = lambda reasons: None, reserved_kib: int = 0
     ) -> Admitted:
-        """Wait for room; `reserved_kib` counts as already taken from MemAvailable, and
-        `own_cores` returns the cores this gate's running steps hold at each sample."""
+        """Wait for room; `reserved_kib` counts as already taken from MemAvailable."""
         started = self.clock()
         deadline = started + self.limits.max_wait_seconds
         announced = False
         while True:
-            reasons, quiet = self.pressure(reserved_kib, own_cores())
+            reasons, quiet = self.pressure(reserved_kib)
             settle = 0.0 if quiet else self.limits.settle_seconds
             left = 0.0 if reasons else self.stamp.claim(settle)
             if not reasons and not left:

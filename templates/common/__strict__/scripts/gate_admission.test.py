@@ -115,27 +115,6 @@ class AdmissionTests(unittest.TestCase):
         reasons = admission.pressure_reasons(sample, 8 * GIB_KIB, limits, 1.0, 2 * GIB_KIB)
         self.assertEqual(reasons, ["MemAvailable 12%"])
 
-    def test_the_gates_own_cores_do_not_count_as_host_load(self):
-        self.proc.load(1.5 * CORES, runnable=2 * CORES)
-        sample = host.HostProbe(self.proc.root, cores=CORES).sample()
-        limits = admission.AdmissionLimits()
-        self.assertEqual(
-            admission.pressure_reasons(sample, None, limits),
-            ["load 1.50 per core", "runnable 2.00 per core"],
-        )
-        own = admission.without_own_cores(sample, CORES)
-        self.assertEqual(admission.pressure_reasons(own, None, limits), [])
-        self.proc.load(3.0 * CORES, runnable=CORES)
-        sample = host.HostProbe(self.proc.root, cores=CORES).sample()
-        capped = admission.without_own_cores(sample, 10 * CORES)
-        self.assertEqual((capped.load1, capped.runnable), (2.0 * CORES, 0))
-        self.assertEqual(admission.pressure_reasons(capped, None, limits), ["load 2.00 per core"])
-
-    def test_admit_leaves_out_the_cores_the_gate_holds(self):
-        self.proc.load(2.0 * CORES)
-        self.assertEqual(self.gate().admit(own_cores=lambda: CORES), admission.Admitted(0.0))
-        self.assertEqual(self.gate().admit().forced, "load 2.00 per core")
-
     def test_psi_counts_where_the_kernel_has_it(self):
         (self.proc.root / "pressure").mkdir()
         (self.proc.root / "pressure/cpu").write_text("some avg10=45.00 avg60=1 avg300=1 total=1\n")

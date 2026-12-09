@@ -1235,7 +1235,7 @@ class Runner:
             reserve = self.context.costs.get(step.name, StepCost()).memory_kib + ramping_memory(
                 self.memory_running.values(), time.monotonic()
             )
-        admitted = self.admission.admit(announce, reserve, own_cores=self.own_cores)
+        admitted = self.admission.admit(announce, reserve)
         if admitted.forced:
             print(
                 f"gate: [{lane}] {step.name} starts after the {admitted.waited:.0f} s maximum "
@@ -1245,19 +1245,6 @@ class Runner:
         elif admitted.waited >= 1:
             print(f"gate: [{lane}] {step.name} admitted after {admitted.waited:.0f} s", flush=True)
         return admitted.waited
-
-    def own_cores(self) -> int:
-        """The cores this gate's running heavy steps drew from the budget."""
-        records = [
-            self.records[item.step.name]
-            for item in self.planned
-            if not is_light(item.step, self.light)
-        ]
-        return sum(
-            record.cores or 0
-            for record in records
-            if record.started_at is not None and record.ended_at is None
-        )
 
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
         self.asked[step.name] = time.monotonic()
