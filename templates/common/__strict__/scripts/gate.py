@@ -128,6 +128,10 @@ INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
 # Also how often the main thread wakes: a signal that hits a lane thread runs its handler only then.
 CANCEL_POLL_SECONDS = 0.2
 FAST_LANE = "fast"
+TIERS = ("full", "release")
+# A full tier runs a release-only step when a path changed since the merge base with this ref
+# selects it.
+TIER_BASE = "origin/main"
 FAST_LANE_FAILED = f"{NOT_RUN} (fast lane failed)"
 LIGHT_LANES = frozenset({FAST_LANE})
 STEP_FIELD_COUNT = 5
@@ -332,6 +336,73 @@ def plan(steps: list[Step], selection: Selection) -> list[PlannedStep]:
         if hits:
             planned.append(PlannedStep(step, f"selected by {', '.join(hits)}"))
     return planned
+
+
+def release_only_steps(settings: dict) -> frozenset[str]:
+    return frozenset(settings.get("quality", {}).get("tiers", {}).get("release_only", []))
+
+
+def tiers_error(settings: dict, steps: list[Step]) -> str | None:
+    tiers = settings.get("quality", {}).get("tiers", {})
+    unknown_keys = sorted(set(tiers) - {"release_only"})
+    if unknown_keys:
+        return f"gate: quality.tiers has unknown keys: {', '.join(unknown_keys)}"
+    modes = {step.name: step.mode for step in steps}
+    unknown = sorted(name for name in release_only_steps(settings) if name not in modes)
+    if unknown:
+        return f"gate: quality.tiers.release_only names unknown steps: {', '.join(unknown)}"
+    unselected = sorted(name for name in release_only_steps(settings) if modes[name] != "selected")
+    if unselected:
+        return (
+            "gate: quality.tiers.release_only names steps that are not of mode selected: "
+            + ", ".join(unselected)
+        )
+    return None
+
+
+def merge_base_changes(base: str) -> list[str] | None:
+    """Paths changed since the merge base with `base`, or None when there is no merge base."""
+    result = run_process(
+        ["git", "merge-base", base, "HEAD"], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        return None
+    return changed_files(result.stdout.strip())
+
+
+def tier_selection(changed: list[str] | None, settings: dict, base: str) -> Selection:
+    """Which release-only steps a full tier runs: those the changed paths select."""
+    if changed is None:
+        return Selection(True, [f"no merge base with {base}: release-only steps run"])
+    selection = select(
+        changed,
+        settings.get("quality", {}).get("affected", {}),
+        shared_paths(settings),
+        docs_only_paths(settings),
+    )
+    if not changed:
+        selection.reasons = [f"no changes since the merge base with {base}"]
+    return selection
+
+
+def apply_tier(
+    planned: list[PlannedStep], release_only: frozenset[str], selection: Selection
+) -> tuple[list[PlannedStep], list[str]]:
+    """Keep the release-only steps the selection reaches; return the rest as skip lines."""
+    wanted = {base_token(token) for token in selection.tokens}
+    kept, skipped = [], []
+    for item in planned:
+        step = item.step
+        hits = sorted(step.tokens & wanted)
+        if step.name not in release_only:
+            kept.append(item)
+        elif selection.full:
+            kept.append(PlannedStep(step, "release-only, a change forces the full gate"))
+        elif hits:
+            kept.append(PlannedStep(step, f"release-only, selected by {', '.join(hits)}"))
+        else:
+            skipped.append(f"{step.lane}/{step.name} (release-only, no changed path maps to it)")
+    return kept, skipped
 
 
 def workspace_members(
@@ -1887,6 +1958,19 @@ def cost_lines(costs: dict[str, StepCost]) -> list[str]:
     return [f"costs: external work charged on top of workers: {listed}"]
 
 
+def tier_plan(
+    arguments: argparse.Namespace, settings: dict, steps: list[Step], selection: Selection
+) -> tuple[list[PlannedStep], list[str]]:
+    """Plan the run; a full tier without --affected leaves out unreached release-only steps."""
+    planned = plan(steps, selection)
+    release_only = release_only_steps(settings)
+    if arguments.affected or arguments.tier == "release" or not release_only:
+        return planned, []
+    reached = tier_selection(merge_base_changes(TIER_BASE), settings, TIER_BASE)
+    selection.reasons.extend(reached.reasons)
+    return apply_tier(planned, release_only, reached)
+
+
 def run_command(arguments: argparse.Namespace) -> int:
     script = shlex.split(arguments.script)
     listing = run_process(
@@ -1907,6 +1991,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or admission_error(settings)
         or cache_settings_error(settings, [step.name for step in steps])
         or lane_budget_error(settings)
+        or tiers_error(settings, steps)
         or capacity_error(dict(os.environ))
     )
     if name_error:
@@ -1925,13 +2010,13 @@ def run_command(arguments: argparse.Namespace) -> int:
         selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
     else:
         changed = []
-        selection = Selection(True, ["full gate requested"])
+        selection = Selection(True, [f"tier {arguments.tier}"])
     if selection.full:
         mode = "full"
-    planned = plan(steps, selection)
+    planned, skipped = tier_plan(arguments, settings, steps, selection)
     environment = run_environment(mode, arguments.affected, selection)
     packages = rust_packages(arguments.cargo_workspace, mode, selection, changed, environment)
-    extras = [packages] if packages else []
+    extras = [f"skipped {line}" for line in skipped] + ([packages] if packages else [])
     cached, running = result_cache(arguments, planned, settings, environment, extras)
     budget = worker_budget(running, light, settings, environment, extras)
     extras.extend(cache_environment(environment))
@@ -1998,7 +2083,9 @@ def main(argv: list[str]) -> int:
     run.add_argument("--settings", required=True)
     run.add_argument("--log-dir", required=True)
     run.add_argument("--name", default="quality gate")
-    run.add_argument("--affected", metavar="BASE")
+    scope = run.add_mutually_exclusive_group()
+    scope.add_argument("--affected", metavar="BASE")
+    scope.add_argument("--tier", choices=TIERS, default="full")
     run.add_argument("--cargo-workspace")
     run.add_argument("--plan", action="store_true")
     run.add_argument("--no-cache", action="store_true")

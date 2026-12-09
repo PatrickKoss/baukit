@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
+  # nightly.yml calls this with release = true, which runs the path-filtered jobs too.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,15 +31,16 @@ jobs:
       contents: read
       pull-requests: read # paths-filter lists the PR's changed files
     outputs:
-      mobile: ${{ steps.filter.outputs.mobile }}
-      sqlite: ${{ steps.filter.outputs.sqlite }}
-      notifications: ${{ steps.filter.outputs.notifications }}
-      platform: ${{ steps.filter.outputs.platform }}
+      mobile: ${{ inputs.release && 'true' || steps.filter.outputs.mobile }}
+      sqlite: ${{ inputs.release && 'true' || steps.filter.outputs.sqlite }}
+      notifications: ${{ inputs.release && 'true' || steps.filter.outputs.notifications }}
+      platform: ${{ inputs.release && 'true' || steps.filter.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        if: ${{ !inputs.release }}
         id: filter
         with:
           filters: |

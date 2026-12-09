@@ -16,6 +16,17 @@ env:
   MISE_HTTP_TIMEOUT: 120s
 
 jobs:
+  # The release tier on main: every CI job, with platform e2e, the Android conformance jobs and the
+  # trivy scan in platform-images whatever changed.
+  release-tier:
+    name: Release tier
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+    permissions:
+      contents: read # checkout
+      pull-requests: read # ci.yml's paths-filter job asks for it; the release input skips the filter
+
   kani-full:
     name: Every Kani harness
     runs-on: ubuntu-latest

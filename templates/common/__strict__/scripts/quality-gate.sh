@@ -7,7 +7,7 @@ PYTHONDONTWRITEBYTECODE=1
 export PYTHONDONTWRITEBYTECODE
 
 usage() {
-  echo "usage: sh scripts/quality-gate.sh [--affected BASE] [--plan] [--no-cache]" >&2
+  echo "usage: sh scripts/quality-gate.sh [--affected BASE | --tier full|release] [--plan] [--no-cache]" >&2
   exit 2
 }
 
@@ -892,7 +892,7 @@ case "${1:-}" in
     }
     "$step_function"
     ;;
-  "" | --affected | --plan | --no-cache)
+  "" | --affected | --tier | --plan | --no-cache)
     exec python3 scripts/gate.py run --script "sh scripts/quality-gate.sh" --settings baukit.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.quality-gate}"{% if context.backend %} --cargo-workspace backend/Cargo.toml{% endif %} "$@"
     ;;

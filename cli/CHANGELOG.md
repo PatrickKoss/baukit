@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit doctor` validates `[quality.tiers] release_only` in strict products and fails a name that `scripts/quality-gate.sh --list-steps` does not print.
 - `baukit doctor` requires `scripts/gate_timing.py` and `scripts/gate_timing.test.py` in strict products. The gate needs them to write `timings.json`, prefix lane log lines with the seconds since the step started and check `[quality.lane_budget_seconds]`.
 
 ## [0.41.1] - 2026-12-08
