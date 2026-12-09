@@ -14,8 +14,6 @@ shared = [
   "deploy/smoke/**",
   "fixtures/**",
   "rust/deny.toml",
-  "rust/Cargo.toml",
-  "renovate*.json",
 ]
 
 # gate.py skips a step that passed on the same inputs. These steps read data that changes
@@ -69,11 +67,36 @@ migrations = 30
 "deploy/smoke/**/*.md" = ["docs-links"]
 # Each lockfile selects the lanes that build its workspace; the fast lane's cargo-deny, osv and
 # version-coherence read every lockfile. check-suite-features.sh copies rust/Cargo.lock.
-"rust/Cargo.lock" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations"]
+# The workspace manifest sets versions, lints and profiles that every path dependency on
+# rust/crates inherits: fuzz, verus, examples-test, the --baukit-path fixtures, and trace-e2e.sh
+# (fixtures, platform-e2e) and mcp-remote-smoke.py (mcp-fixture) build the workspace itself.
+"rust/Cargo.toml" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
+"rust/Cargo.lock" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e"]
 "cli/Cargo.lock" = ["cli", "fixtures", "mcp-fixture", "native-android"]
 "rust/fuzz/Cargo.lock" = ["fuzz"]
 "rust/verus/**/Cargo.lock" = ["verus", "proof-mutants"]
 "examples/minimal-api/Cargo.lock" = ["examples-test"]
+# TypeScript manifests: every lane that installs or builds the workspace packages. fixtures and
+# mcp-fixture build them through build-fixture-ts-packages.sh, the android lane links them into
+# the native fixture and the Expo examples, and trace-e2e.sh (platform-e2e) builds them.
+# scripts-tests reads typescript/node_modules and runs in the fast lane. The root package.json
+# pins pnpm for every lane and stays shared.
+"typescript/package.json" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/pnpm-lock.yaml" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/pnpm-workspace.yaml" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/packages/*/package.json" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"examples/expo-sqlite-conformance/package.json" = ["ts", "expo-sqlite"]
+"examples/expo-sqlite-conformance/pnpm-lock.yaml" = ["ts", "expo-sqlite"]
+"examples/expo-sqlite-conformance/pnpm-workspace.yaml" = ["ts", "expo-sqlite"]
+"examples/expo-notifications-conformance/package.json" = ["ts", "expo-notifications"]
+"examples/expo-notifications-conformance/pnpm-lock.yaml" = ["ts", "expo-notifications"]
+"examples/expo-notifications-conformance/pnpm-workspace.yaml" = ["ts", "expo-notifications"]
+"deploy/media-grants/njs/package.json" = ["ts"]
+# Template manifests land in generated products, like the rest of templates/**.
+"templates/**/package.json" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+"templates/**/pnpm-workspace.yaml" = ["cli", "fixtures", "mcp-fixture", "native-android"]
+# Only scripts-tests (test_renovate_preset.py) reads the Renovate configs.
+"renovate*.json" = []
 # The fast lane always runs workflow-lint and workflows. ci.yml runs every step, so it stays
 # shared; the other workflows add the lanes of the steps they call.
 ".github/workflows/nightly.yml" = ["workflow-lint", "fuzz", "kani", "proof-mutants"]

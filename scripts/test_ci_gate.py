@@ -370,12 +370,29 @@ class SelectionTests(unittest.TestCase):
         for path in (
             "scripts/ci-gate.sh",
             ".github/workflows/ci.yml",
-            "typescript/pnpm-lock.yaml",
-            "rust/Cargo.toml",
+            "package.json",
+            "pnpm-lock.yaml",
             "templates/backend/backend/Cargo.lock",
         ):
             with self.subTest(path=path):
                 self.assertIsNone(self.planned(path))
+
+    def test_manifests_select_every_lane_that_installs_them(self):
+        typescript = {"ts-check", "fixture-1", "mcp-fixture", "native-android", "platform-e2e"}
+        expected = {
+            "rust/Cargo.toml": {"rust-tests", "examples-test", "fixture-1", "fuzz", "platform-e2e"},
+            "typescript/pnpm-lock.yaml": typescript,
+            "typescript/pnpm-workspace.yaml": typescript,
+            "typescript/packages/async/package.json": typescript,
+            "templates/web/web/package.json": {"cli-tests", "fixture-1", "mcp-fixture"},
+            "examples/expo-sqlite-conformance/pnpm-lock.yaml": {"ts-check", "expo-sqlite"},
+            "renovate.json": set(),
+        }
+        for path, steps in expected.items():
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                self.assertLessEqual(steps, planned)
 
     def test_docs_paths_under_shared_globs_select_fast_checks_only(self):
         for path in ("docs/migrations/generic-ports.md", "deploy/smoke/README.md"):
