@@ -34,15 +34,17 @@ for flavor in "${flavors[@]}"; do
     flavor_started=$SECONDS
     backend=false mobile=false web=false mcp=false
     name=fixture
+    # A flavor whose client trees equal those of `tests_in` leaves the test suites to that flavor.
+    tests_in=""
     case "$flavor" in
-        backend) flags=(--backend); backend=true ;;
-        web) flags=(--web); web=true ;;
-        mobile) flags=(--mobile); name="mobile-fixture"; mobile=true ;;
+        backend) flags=(--backend); backend=true tests_in=combined ;;
+        web) flags=(--web); web=true tests_in=combined ;;
+        mobile) flags=(--mobile); name="mobile-fixture"; mobile=true tests_in=combined ;;
         mobile-pwa) flags=(--mobile --pwa); mobile=true ;;
         mobile-pwa-auth) flags=(--backend --mobile --pwa --auth oidc); name="mobile-pwa-auth-fixture"; backend=true mobile=true ;;
         combined) flags=(--backend --mobile --web); backend=true mobile=true web=true ;;
         mcp) flags=(--backend --mcp --auth oidc); backend=true mcp=true ;;
-        auth) flags=(--backend --mobile --web --auth oidc --mcp); name=long-product-name-fixture; backend=true mobile=true web=true mcp=true ;;
+        auth) flags=(--backend --mobile --web --worker --auth oidc --mcp); name=long-product-name-fixture; backend=true mobile=true web=true mcp=true ;;
         clerk|workos) flags=(--backend --mobile --web --auth "$flavor" --mcp); name="$flavor-provider-fixture"; backend=true mobile=true web=true mcp=true ;;
         platform-standalone) flags=(--backend --platform --web); name=platform-standalone-fixture; backend=true web=true ;;
         platform) flags=(--backend --platform --worker --web --auth oidc); name=platform-fixture; backend=true web=true ;;
@@ -52,6 +54,18 @@ for flavor in "${flavors[@]}"; do
     fresh_fixture_dir "$fixture_parent/$flavor"
     cli/target/debug/baukit new "$name" "${flags[@]}" --dir "$fixture_parent/$flavor" --baukit-path rust
     fixture="$fixture_parent/$flavor/$name"
+    if [[ -n "$tests_in" ]]; then
+        # Prove the skipped suites run in combined: its client trees must match, except the files
+        # mobile's own checks below cover.
+        covering="$fixture_parent/$flavor-$tests_in"
+        fresh_fixture_dir "$covering"
+        cli/target/debug/baukit new "$name" --backend --mobile --web --dir "$covering" --baukit-path rust
+        for client in backend web mobile; do
+            if [[ -d "$fixture/$client" ]]; then
+                diff -r -x privacy-manifest.json -x qa "$fixture/$client" "$covering/$name/$client"
+            fi
+        done
+    fi
     # The fixture sits inside this checkout; stop mise at its parent so it reads only the fixture's mise.toml.
     mise_ceiling="$fixture_parent/$flavor"
     MISE_CEILING_PATHS="$mise_ceiling" mise trust --quiet "$fixture/mise.toml"
@@ -61,8 +75,10 @@ for flavor in "${flavors[@]}"; do
     if "$backend"; then
         fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
         fixture_cargo clippy --manifest-path "$fixture/backend/Cargo.toml" --all-targets -- -D warnings
-        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -- --include-ignored
-        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --test openapi_drift
+        if [[ -z "$tests_in" ]]; then
+            fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -- --include-ignored
+            fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --test openapi_drift
+        fi
         helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
         helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null
         python3 scripts/check-gitops-fixture.py "$fixture"
@@ -88,15 +104,17 @@ for flavor in "${flavors[@]}"; do
         corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
         corepack pnpm --dir "$fixture/web" build
         corepack pnpm --dir "$fixture/web" lint
-        corepack pnpm --dir "$fixture/web" run test:coverage
-        corepack pnpm --dir "$fixture/web" run test:scripts
-        scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
         (cd "$fixture" && "$repo_root/cli/target/debug/baukit" generate dockerfile --check)
         if [[ "$flavor" == web ]]; then
             sh "$fixture/web/scripts/image-smoke.sh"
         fi
-        corepack pnpm --dir "$fixture/web" exec playwright install chromium
-        scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
+        if [[ -z "$tests_in" ]]; then
+            corepack pnpm --dir "$fixture/web" run test:coverage
+            corepack pnpm --dir "$fixture/web" run test:scripts
+            scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
+            corepack pnpm --dir "$fixture/web" exec playwright install chromium
+            scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
+        fi
     fi
     if "$mobile"; then
         corepack pnpm --dir "$fixture/mobile" install --frozen-lockfile
@@ -105,7 +123,11 @@ for flavor in "${flavors[@]}"; do
         EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
         corepack pnpm --dir "$fixture/mobile" run typecheck
         corepack pnpm --dir "$fixture/mobile" lint
-        corepack pnpm --dir "$fixture/mobile" run test:coverage
+        if [[ -z "$tests_in" ]]; then
+            corepack pnpm --dir "$fixture/mobile" run test:coverage
+        else
+            corepack pnpm --dir "$fixture/mobile" exec jest src/privacy-manifest.test.ts
+        fi
     fi
     if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
         corepack pnpm --dir "$fixture/web" run check:bundle
@@ -133,6 +155,9 @@ for flavor in "${flavors[@]}"; do
     fi
     if "$mcp"; then
         fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift
+    fi
+    if [[ "$flavor" == auth ]]; then
+        python3 scripts/mcp-remote-smoke.py "$fixture"
     fi
 done
 report_flavor

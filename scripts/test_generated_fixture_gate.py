@@ -69,5 +69,60 @@ class FixtureTraceTests(unittest.TestCase):
         self.assertLess(install, self.code.index('for flavor in "${flavors[@]}"; do'))
 
 
+class FixtureSubsetFlavorTests(unittest.TestCase):
+    """Subset flavors skip only suites that combined runs on a tree the gate proves equal."""
+
+    def setUp(self):
+        self.code = GATE.read_text()
+
+    def flavor_case(self, flavor):
+        return re.search(rf"^\s+{re.escape(flavor)}\) (.*);;$", self.code, re.MULTILINE).group(1)
+
+    def test_only_backend_web_and_mobile_leave_their_tests_to_combined(self):
+        subsets = re.findall(r"^\s+([a-z|-]+)\) .*tests_in=(\S+) ;;$", self.code, re.MULTILINE)
+        self.assertCountEqual(
+            subsets, [("backend", "combined"), ("web", "combined"), ("mobile", "combined")]
+        )
+        self.assertEqual(
+            self.flavor_case("combined").split("; ")[0], "flags=(--backend --mobile --web)"
+        )
+
+    def test_the_covering_tree_is_generated_with_combined_flags_and_diffed(self):
+        start = self.code.index('if [[ -n "$tests_in" ]]; then')
+        block = self.code[start : self.code.index("\n    fi\n", start)]
+        self.assertIn('baukit new "$name" --backend --mobile --web --dir "$covering"', block)
+        self.assertIn(
+            'diff -r -x privacy-manifest.json -x qa "$fixture/$client" "$covering/$name/$client"',
+            block,
+        )
+        self.assertNotIn("||", block)
+
+    def test_every_suite_is_guarded_by_tests_in(self):
+        for suite in (
+            "-- --include-ignored",
+            "run test:coverage",
+            "test:e2e",
+            "check-web-headers.sh",
+        ):
+            with self.subTest(suite=suite):
+                before = self.code[: self.code.index(suite)]
+                self.assertGreater(
+                    before.rindex('if [[ -z "$tests_in" ]]; then'), before.rindex("\n    if ")
+                )
+
+    def test_mobile_subset_still_tests_its_own_privacy_manifest(self):
+        self.assertIn("exec jest src/privacy-manifest.test.ts", self.code)
+
+
+class FixtureMcpRemoteTests(unittest.TestCase):
+    """The auth flavor carries the remote MCP smoke that used to run in its own lane."""
+
+    def test_auth_generates_a_worker_and_runs_the_mcp_smoke(self):
+        code = GATE.read_text()
+        self.assertIn("auth) flags=(--backend --mobile --web --worker --auth oidc --mcp);", code)
+        smoke = code.index('python3 scripts/mcp-remote-smoke.py "$fixture"')
+        self.assertLess(code.index('-p "$name-bin" --bins'), smoke)
+
+
 if __name__ == "__main__":
     unittest.main()

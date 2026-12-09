@@ -31,7 +31,6 @@ INDIRECT_BUILDERS = {
         "fixture-1",
         "fixture-2",
         "affected-fixture",
-        "mcp-fixture",
         "native-android",
     },
     # `cd rust/verus/equivalence && cargo kani` in step_verus, and scripts/proof-mutants.py.

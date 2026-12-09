@@ -16,7 +16,7 @@ The tools need the same scopes and owner checks as the product's HTTP API, which
 ## Enforced by
 - `mcp_requires_a_backend_and_auth_provider` and `remote_mcp_requires_auth_and_backend` in `cli/tests/generator.rs`. Gate step `cli-tests`.
 - `metadata_and_oauth_errors_follow_the_resource_contract` and `body_limit_rate_limit_and_authority_rejection_are_enforced` in `rust/crates/baukit-mcp/tests/http.rs`. Gate step `rust-tests`.
-- The `mcp-fixture` gate step calls a generated server over HTTP with a real Keycloak token.
+- The auth flavor of the `fixture-1` gate step calls a generated server over HTTP with a real Keycloak token.
 
 ## Consequences
 Products get one MCP surface behind their own auth, limits and scopes. Clients need an OAuth flow or a personal access token. Offline local tools are product work.
