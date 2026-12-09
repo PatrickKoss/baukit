@@ -1789,6 +1789,8 @@ class TierPlanTests(unittest.TestCase):
         shared = []
         [quality.tiers]
         release_only = ["e2e"]
+        [quality.cache.probes]
+        shell = "echo fixed"
         [quality.affected]
         "deploy/**" = ["cluster"]
         "src/**" = ["backend"]
@@ -1799,51 +1801,60 @@ class TierPlanTests(unittest.TestCase):
 
     def plan_output(self, *extra, change=None, base=True):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            script = root / "steps.sh"
+            return self.gate_output(Path(directory), "--plan", *extra, change=change, base=base)
+
+    def gate_output(self, root, *extra, change=None, base=True, cache="off"):
+        script = root / "steps.sh"
+        if not script.exists():
             script.write_text(
-                "printf '%s\\n' 'lint fast - always -' 'tests backend - selected -' "
+                'if [ "$1" = --list-steps ]; then\n'
+                "  printf '%s\\n' 'lint fast - always -' 'tests backend - selected -' "
                 "'e2e cluster - selected -'\n"
+                "  exit 0\n"
+                "fi\n"
+                f'echo "ran $2" >> "{root}/ran"\n'
             )
+        if not (root / ".git").exists():
             (root / "settings.toml").write_text(self.SETTINGS)
-            (root / ".gitignore").write_text("logs/\nsteps.sh\nsettings.toml\n")
+            (root / ".gitignore").write_text("logs/\nsteps.sh\nsettings.toml\nran\nhome/\n")
             self.git(root, "init", "-q")
             self.git(root, "add", ".gitignore")
             self.git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
             if base:
                 self.git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
-            if change:
-                (root / change).parent.mkdir(parents=True, exist_ok=True)
-                (root / change).write_text("x\n")
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(SCRIPT),
-                    "run",
-                    "--script",
-                    f"sh {script}",
-                    "--settings",
-                    str(root / "settings.toml"),
-                    "--log-dir",
-                    str(root / "logs"),
-                    "--plan",
-                    *extra,
-                ],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=False,
-                env={
-                    "PATH": os.environ["PATH"],
-                    "HOME": directory,
-                    "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
-                    "BAUKIT_GATE_CORES": "4",
-                    "BAUKIT_GATE_CACHE": "off",
-                    "BAUKIT_GATE_ADMISSION": "off",
-                },
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            return result.stdout
+        if change:
+            (root / change).parent.mkdir(parents=True, exist_ok=True)
+            (root / change).write_text("x\n")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {script}",
+                "--settings",
+                str(root / "settings.toml"),
+                "--log-dir",
+                str(root / "logs"),
+                *extra,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(root / "home"),
+                "XDG_CACHE_HOME": str(root / "home/cache"),
+                "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
+                "BAUKIT_GATE_CORES": "4",
+                "BAUKIT_GATE_CACHE": cache,
+                "BAUKIT_GATE_ADMISSION": "off",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
 
     def test_clean_full_tier_lists_the_skipped_step_and_why(self):
         output = self.plan_output()
@@ -1865,6 +1876,17 @@ class TierPlanTests(unittest.TestCase):
         output = self.plan_output(base=False)
         self.assertIn("no merge base with origin/main: release-only steps run", output)
         self.assertIn("gate:   cluster/e2e (release-only, a change forces the full gate)", output)
+
+    def test_release_after_a_full_run_runs_only_the_skipped_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.gate_output(root, cache="on")
+            self.assertEqual(
+                sorted((root / "ran").read_text().splitlines()), ["ran lint", "ran tests"]
+            )
+            (root / "ran").unlink()
+            output = self.gate_output(root, "--tier", "release", cache="on")
+            self.assertEqual((root / "ran").read_text().split(), ["ran", "e2e"], output)
 
     def test_release_tier_runs_everything(self):
         output = self.plan_output("--tier", "release")

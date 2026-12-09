@@ -69,8 +69,9 @@ one of them only when a path changed since the merge base with `origin/main` sel
 change under deploy/, the Android paths or the proof code already brings in its steps.
 `--tier release` runs every step. Run it before a tag; passes from the result cache count, so after
 a green full run on the same commit it runs only what full skipped. `--plan` prints the tier and
-each skipped step with the reason. Hosted CI runs its jobs as before, and the nightly workflow
-calls `ci.yml` with `release: true`, which runs platform-e2e and the Android jobs whatever changed.
+each skipped step with the reason. Hosted CI runs its jobs as before on pushes and pull requests, and
+a nightly scheduled `ci.yml` run on main is the release tier: platform-e2e and the Android jobs run
+whatever changed.
 `python3 scripts/gate-selection-history.py --since DATE` replays the selection over the merges to
 main since DATE and prints how many ran the full gate and why.
 
