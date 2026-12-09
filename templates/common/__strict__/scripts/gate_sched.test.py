@@ -48,6 +48,45 @@ class StartOrderTests(unittest.TestCase):
         order.leave(long)
         self.assertTrue(order.turn(short))
 
+    def test_a_short_step_at_the_head_of_a_long_lane_starts_first(self):
+        expected = {"native-android": 300, "expo-sqlite": 90, "expo-notifications": 90}
+        expected |= {"cli-check": 5, "cli-tests": 320}
+        before = {
+            "native-android": [],
+            "expo-sqlite": ["native-android"],
+            "expo-notifications": ["expo-sqlite"],
+            "cli-check": [],
+            "cli-tests": ["cli-check"],
+        }
+        head = sched.remaining_seconds("native-android", before, expected)
+        tail = sched.remaining_seconds("cli-tests", before, expected)
+        self.assertEqual((head, tail), (480, 320))
+        order = sched.StartOrder()
+        longer_step = order.join(sched.Priority(tail, 0))
+        longer_lane = order.join(sched.Priority(head, 1))
+        order.report(longer_step, True)
+        order.report(longer_lane, True)
+        self.assertFalse(order.turn(longer_step))
+        self.assertTrue(order.turn(longer_lane))
+
+    def test_steps_of_other_lanes_that_wait_count_on_the_longest_chain(self):
+        expected = {"packages": 0, "check": 25, "browser": 20, "android": 400, "expo": 90}
+        before = {
+            "packages": [],
+            "check": [],
+            "browser": ["check"],
+            "android": ["packages"],
+            "expo": ["android", "check"],
+        }
+        self.assertEqual(sched.remaining_seconds("packages", before, expected), 490)
+        self.assertEqual(sched.remaining_seconds("check", before, expected), 115)
+
+    def test_a_step_without_history_keeps_the_lane_order_fallback(self):
+        before = {"a": [], "b": ["a"], "x": ["b"], "c": ["x"]}
+        expected = {"b": 40, "c": 60}
+        self.assertEqual(sched.remaining_seconds("a", before, expected), 0)
+        self.assertEqual(sched.remaining_seconds("b", before, expected), 100)
+
     def test_a_short_step_fills_the_gap_a_long_minimum_cannot_use(self):
         order = sched.StartOrder()
         long = order.join(sched.Priority(900, 0))

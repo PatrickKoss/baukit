@@ -651,6 +651,13 @@ class LongestFirstTests(unittest.TestCase):
         self.assertEqual(runner.priority(by_name["rust-tests"]), gate.Priority(200, 1))
         self.assertEqual(runner.priority(by_name["web-build"]), gate.Priority(0, 3))
 
+    def test_priority_counts_the_steps_left_in_the_lane(self):
+        runner = self.runner("web-build 10\nplaywright 500\nrust-tests 300\n")
+        by_name = {item.step.name: item.step for item in runner.planned}
+        self.assertEqual(runner.priority(by_name["web-build"]), gate.Priority(510, 3))
+        self.assertEqual(runner.priority(by_name["web-unit"]), gate.Priority(0, 3))
+        self.assertEqual(runner.priority(by_name["rust-tests"]), gate.Priority(300, 1))
+
 
 class StepCostTests(unittest.TestCase):
     def runner(self, costs, admission=None):
@@ -740,6 +747,21 @@ class StepCostTests(unittest.TestCase):
         runner.memory_running["playwright"] = (3 * GIB_KIB, ramped)
         runner.admit("images", by_name["images"])
         self.assertEqual(admission.admit.call_args.args[1], 2 * GIB_KIB)
+
+    def test_admission_subtracts_the_cores_of_running_steps(self):
+        admission = unittest.mock.Mock()
+        admission.admit.return_value = gate_admission.Admitted(0.0)
+        runner = self.runner({}, admission)
+        images = next(i.step for i in runner.planned if i.step.name == "images")
+        for name, cores in {"rust-tests": 6, "playwright": 4, "rust-fmt": 1, "web-unit": 3}.items():
+            runner.records[name].cores = cores
+            runner.records[name].started_at = time.time()
+        runner.records["web-unit"].ended_at = time.time()
+        runner.admit("images", images)
+        own_cores = admission.admit.call_args.kwargs["own_cores"]
+        self.assertEqual(own_cores(), 10)
+        runner.records["playwright"].ended_at = time.time()
+        self.assertEqual(own_cores(), 6)
 
 
 class EmulatorReserveTests(unittest.TestCase):

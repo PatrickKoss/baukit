@@ -137,6 +137,9 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
 | `jobserver` | bool | `false` | Read by `scripts/gate.py` only. Shares one cargo jobserver FIFO across steps; `BAUKIT_GATE_JOBSERVER=on` sets it for one run. |
+| `emulator_steps` | list of step names | `[]` | Read by `scripts/gate.py` only. Steps that boot emulators, on top of `android-boot` and `android-e2e`. |
+| `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
+| `min_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Cores a step waits for before it starts. |
 
 `baukit new` writes `android_emulator_port` from a hash of the product name into one of the 16
 blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its block.
@@ -172,7 +175,9 @@ workers: containers, clusters, emulators, a JVM or a solver.
 | `memory_gb` | number, 0 or more | `0` |
 
 The gate starts the step once its worker share fits and then charges `cores` as debt: the free
-count may go below zero, and later steps wait until the step ends and repays it. It counts `memory_gb`
+count may go below zero, and later steps wait until the step ends and repays it. The grant in the `started with N cores` line
+includes the cost: a step with a 4-core share and `cores = 6` starts with 10 and gets 4 workers. An
+emulator step's share is at least `emulator_cores`, so with no cost it starts with that many. It counts `memory_gb`
 against `MemAvailable` when admitting steps during the step's first five minutes. Doctor rejects a
 step name the gate does not list, a negative value and a light step. Without the table nothing is
 charged.
@@ -241,7 +246,9 @@ measured.
 | `max_wait_seconds` | number | `600` |
 
 Doctor and the gate reject an unknown key and a negative number. After `max_wait_seconds` the step
-starts anyway.
+starts anyway. The cores the gate's own running steps hold come off the load and runnable
+counts, at most one per host core, so a busy gate does not hold back its own next steps; load from
+other sessions still counts in full.
 
 ## `[gate]`
 
