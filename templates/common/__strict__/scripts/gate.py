@@ -57,9 +57,11 @@ from gate_results import (
     InputMap,
     Machinery,
     StepSpec,
+    cache_stats,
     cached_steps,
     open_cache,
     run_git,
+    write_cache_stats,
 )
 from gate_results import settings_error as cache_settings_error
 from gate_timing import (
@@ -97,6 +99,7 @@ PREFIX_DRAIN_SECONDS = 5
 TEARDOWNS = {"android-boot": ("android-e2e", "android-stop")}
 FAILURE_TAIL_LINES = 40
 HOST_LOG = "host.log"
+CACHE_STATS = "cache-stats.json"
 NOT_RUN = "not run"
 INTERRUPTED = "interrupted"
 # Seconds a step's process tree gets after SIGTERM before SIGKILL, and lanes get to wind down.
@@ -1624,7 +1627,7 @@ def result_cache(
     passes = cached_steps(cache, {item.step.name: item.step.after for item in planned})
     running = [item for item in planned if item.step.name not in passes]
     environment["BAUKIT_GATE_STEPS"] = " ".join(item.step.name for item in running)
-    return CachedRun(cache, passes), running
+    return CachedRun(cache, passes, line), running
 
 
 def mark_cached(planned: list[PlannedStep], cached: CachedRun) -> list[PlannedStep]:
@@ -1642,6 +1645,15 @@ def mark_cached(planned: list[PlannedStep], cached: CachedRun) -> list[PlannedSt
 def print_cache_notes(cached: CachedRun) -> None:
     for note in cached.cache.notes if cached.cache else []:
         print(f"gate: {note}")
+
+
+def report_cache_hits(planned: list[PlannedStep], cached: CachedRun, log_directory: Path) -> None:
+    stats = cache_stats([item.step.name for item in planned], cached)
+    write_cache_stats(log_directory / CACHE_STATS, stats)
+    print(
+        f"gate: {len(stats['cached'])} of {stats['planned']} steps came from the result cache, "
+        f"{len(stats['stored'])} passes stored; see {log_directory / CACHE_STATS}"
+    )
 
 
 def plan_or_disk_exit(
@@ -1774,6 +1786,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         f"host samples in {log_directory / HOST_LOG}"
     )
     print_cache_notes(cached)
+    report_cache_hits(planned, cached, log_directory)
     failures.extend(budget_failures)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))

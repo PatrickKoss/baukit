@@ -44,6 +44,20 @@ docs_only = [
 [quality.cache]
 never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates"]
 
+# A pass has no expiry; these probes put the host tools in every step's key instead.
+# mise.toml and deploy/tools.toml pin the rest and are tracked inputs already.
+[quality.cache.probes]
+python = "python3 --version"
+rustc = "rustc -vV"
+cargo = "cargo -vV"
+rustc-msrv = "rustc +1.95 -vV"
+rustc-nightly = "rustc +nightly -vV"
+node = "node --version"
+corepack = "corepack --version"
+docker = "docker version"
+playwright-browsers = 'ls "${PLAYWRIGHT_BROWSERS_PATH:-typescript/.playwright-browsers}"'
+android-sdk = 'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "$sdk"/system-images/*/*'
+
 # Counted machine-wide resources from gate_locks.py, leased per step under
 # BAUKIT_HEAVY_SLOT_DIR. The template defaults already put rust-tests on docker-heavy.
 [quality.resources]

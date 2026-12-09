@@ -536,7 +536,7 @@ pub fn validate(
             failures.push(format!("quality.light names unknown lane or step `{name}`"));
         }
     }
-    cache::validate_never(
+    cache::validate_cache(
         &quality.cache,
         gate.map_or(&known, |gate| &gate.steps),
         failures,
