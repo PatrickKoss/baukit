@@ -449,7 +449,9 @@ step_target_dirs() {
   esac
 }
 
+# kache hardlinks its cache entries into the target dir read-only and replaces them itself.
 require_writable_targets() {
+  [ "$(basename "${RUSTC_WRAPPER:-none}")" = kache ] && return 0
   for target in $(step_target_dirs "$1"); do
     [ -d "$target" ] || continue
     readonly_file=$(find "$target" ! -perm -u+w -print -quit)

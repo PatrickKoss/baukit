@@ -570,6 +570,15 @@ class RustcWrapperTests(unittest.TestCase):
         self.assertIn("rm -rf rust/target", result.stderr)
         self.assertFalse((self.bin / "sccache.used").exists())
 
+    def test_kache_builds_over_its_own_read_only_target_files(self):
+        stale = self.root / "rust/target/debug/.kache-probe"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("")
+        stale.chmod(stat.S_IRUSR)
+        result = self.run_step("rust-check", wrapper=str(self.bin / "kache"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.bin / "kache.used").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
