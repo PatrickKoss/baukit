@@ -154,7 +154,14 @@ step_media_grants() { make media-grants-test media-grants-njs-test; }
 step_scripts_tests() {
   scripts_tests_tools=$(mktemp -d)
   scripts_tests_status=0
-  BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' || scripts_tests_status=$?
+  if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
+    scripts_tests_report=$BAUKIT_GATE_TEST_REPORT_DIR/unittest-durations.txt
+    BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' \
+      --durations 0 2>"$scripts_tests_report" || scripts_tests_status=$?
+    cat "$scripts_tests_report" >&2
+  else
+    BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' || scripts_tests_status=$?
+  fi
   rm -rf "$scripts_tests_tools"
   return "$scripts_tests_status"
 }

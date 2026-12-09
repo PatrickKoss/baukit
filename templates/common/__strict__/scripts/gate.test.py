@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import signal
 import subprocess
@@ -1104,7 +1105,87 @@ class RunnerTests(unittest.TestCase):
                 if (root / "logs").exists()
                 else []
             )
+            self.log_files = {
+                str(path.relative_to(root / "logs")): path.read_text()
+                for path in (root / "logs").rglob("*")
+                if path.is_file()
+            }
             return result, ran, timings, lanes
+
+    def test_timings_json_records_each_step_and_the_run(self):
+        result, _, _, _ = self.run_gate(
+            ["a fast - always -", "b web a selected -", "c mobile - selected -"],
+            ["c"],
+            env={"BAUKIT_GATE_REQUESTED_AT": "1"},
+            script_body='echo "report $BAUKIT_GATE_TEST_REPORT_DIR" > "$BAUKIT_GATE_TEST_REPORT_DIR/r"\n',
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        document = json.loads(self.log_files["timings.json"])
+        run = document["run"]
+        self.assertEqual(run["mode"], "full")
+        self.assertIsNone(run["base"])
+        self.assertEqual(run["selected"], ["a", "b", "c"])
+        self.assertGreater(run["pre_gate_wait_s"], 0)
+        self.assertEqual(set(run["lane_seconds"]), {"fast", "web", "mobile"})
+        self.assertIsInstance(run["wall_s"], int)
+        steps = {step["name"]: step for step in document["steps"]}
+        self.assertEqual(steps["a"]["exit_code"], 0)
+        self.assertEqual(steps["a"]["status"], "passed")
+        self.assertEqual(steps["c"]["exit_code"], 3)
+        self.assertEqual(steps["c"]["lane"], "mobile")
+        self.assertFalse(steps["b"]["cached"])
+        for step in steps.values():
+            self.assertGreaterEqual(step["cores"], 1)
+            self.assertLessEqual(step["started_at"], step["ended_at"])
+            for key in ("queue_s", "admission_wait_s", "lock_waits_s", "lease_waits_s"):
+                self.assertIn(key, step)
+        self.assertIn("tests/a/r", self.log_files)
+        self.assertIn("timings.json", result.stdout)
+
+    def test_lane_log_lines_carry_the_seconds_since_the_step_started(self):
+        result, _, _, _ = self.run_gate(
+            ["a fast - always -"], [], script_body="echo first\nsleep 0.3\necho second\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = self.log_files["fast.log"].splitlines()
+        self.assertIn("==> a (4 cores)", lines)
+        first = next(line for line in lines if line.endswith(" first"))
+        second = next(line for line in lines if line.endswith(" second"))
+        self.assertRegex(first, r"^\[\+0\.\ds\] first$")
+        self.assertRegex(second, r"^\[\+0\.[3-9]s\] second$")
+        self.assertNotIn("[+", result.stdout)
+
+    def test_a_lane_over_its_budget_is_a_finding_that_does_not_fail(self):
+        result, _, _, _ = self.run_gate(
+            ["a web - always -"],
+            [],
+            settings_text="[quality.lane_budget_seconds]\nfull = 1\nenforce = false\n",
+            script_body="sleep 1.6\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "gate: warning: lane web took 2 s, over its 1 s full lane budget by 1 s; this does "
+            "not fail the gate while quality.lane_budget_seconds.enforce is false",
+            result.stdout,
+        )
+
+    def test_an_enforced_lane_budget_fails_the_gate(self):
+        result, _, _, _ = self.run_gate(
+            ["a web - always -"],
+            [],
+            settings_text="[quality.lane_budget_seconds]\nfull = 1\nenforce = true\n",
+            script_body="sleep 1.6\n",
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("gate: failed lanes: lane budget (web over 1 s)", result.stdout)
+
+    def test_a_bad_lane_budget_is_refused(self):
+        result, ran, _, _ = self.run_gate(
+            ["a web - always -"], [], settings_text="[quality.lane_budget_seconds]\nfull = 0\n"
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(ran, [])
+        self.assertIn("quality.lane_budget_seconds.full must be a positive integer", result.stderr)
 
     def test_lanes_run_and_write_timings_and_logs(self):
         result, ran, timings, lanes = self.run_gate(

@@ -149,6 +149,17 @@ blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its b
 
 The gate prints a warning over budget and never fails on it.
 
+### `[quality.lane_budget_seconds]`
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `full` | integer above 0 | none |
+| `affected` | integer above 0 | none |
+| `enforce` | boolean | `false` |
+
+A lane that runs longer than the budget for the run's mode gets a warning next to the gate budget
+line. With `enforce = true` the gate also fails and lists `lane budget` among the failed lanes.
+
 ### `[quality.affected]`
 
 Maps a relative glob to the lanes, steps or `playwright:@tag` tokens a change to it selects in
