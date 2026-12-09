@@ -1,0 +1,230 @@
+"""Scheduling inputs for gate.py: step history, start order, step costs and the jobserver.
+
+`step-seconds.txt` keeps the last `HISTORY_RUNS` passed times of every step; the median is
+the step's expected time. Waiting heavy steps take cores longest first, and a step whose
+minimum does not fit yet lets a shorter one that fits fill the gap until the top waiter has
+waited `STARVATION_SECONDS`. `[quality.step_costs]` charges work that runs outside the step's
+own workers (Docker, k3d, emulators, Gradle, TLC): its cores are a debt taken once the workers'
+share fits, and its memory counts against
+`MemAvailable` at admission for its first `MEMORY_RAMP_SECONDS`: a k3d cluster or an
+emulator takes that long to grow to its size, and after it MemAvailable shows the memory.
+`quality.jobserver = true` shares one GNU make jobserver FIFO between every cargo process
+the gate starts.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import statistics
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+HISTORY_RUNS = 5
+STARVATION_SECONDS = 60
+COST_KEYS = ("cores", "memory_gb")
+KIB_PER_GIB = 1024 * 1024
+MEMORY_RAMP_SECONDS = 300
+JOBSERVER_ENV = "BAUKIT_GATE_JOBSERVER"
+JOBSERVER_TOKEN = b"+"
+JOBSERVER_JOBS_VARIABLE = "CARGO_BUILD_JOBS"
+
+
+def parse_history(text: str) -> dict[str, list[int]]:
+    history: dict[str, list[int]] = {}
+    for line in text.splitlines():
+        name, *values = line.split() or [""]
+        runs = [int(value) for value in values if value.isdecimal() and int(value) > 0]
+        if name and values and len(runs) == len(values):
+            history[name] = runs[-HISTORY_RUNS:]
+    return history
+
+
+def render_history(history: dict[str, list[int]]) -> str:
+    return "".join(f"{name} {' '.join(map(str, runs))}\n" for name, runs in history.items())
+
+
+def add_run(history: dict[str, list[int]], name: str, seconds: int) -> None:
+    history[name] = [*history.get(name, []), max(1, seconds)][-HISTORY_RUNS:]
+
+
+def merge_history(
+    shared: dict[str, list[int]], local: dict[str, list[int]]
+) -> dict[str, list[int]]:
+    """The shared runs of every step, and the local runs of steps the shared file lacks."""
+    return {**local, **shared}
+
+
+def median_seconds(runs: list[int]) -> int:
+    return round(statistics.median(runs)) if runs else 0
+
+
+@dataclass(frozen=True)
+class Priority:
+    """Longer expected steps first; among equals, the earlier lane."""
+
+    seconds: int = 0
+    lane_order: int = 0
+
+    def key(self) -> tuple[int, int]:
+        return (self.seconds, -self.lane_order)
+
+
+@dataclass
+class Waiter:
+    priority: Priority
+    ticket: int
+    fits: bool = False
+    check: Callable[[], bool] | None = None
+    joined: float = 0.0
+
+    def fits_now(self) -> bool:
+        return self.check() if self.check is not None else self.fits
+
+    def rank(self) -> tuple[int, int, int]:
+        return (*self.priority.key(), -self.ticket)
+
+
+class StartOrder:
+    """Waiting steps in priority order. A waiter takes cores when no waiter ranked above it
+    fits too. A waiter with a `check` answers when asked, under the caller's lock; one
+    without reports its fit as it polls."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self.waiters: dict[int, Waiter] = {}
+        self.tickets = 0
+        self.guard = threading.Lock()
+        self.clock = clock
+
+    def join(self, priority: Priority, check: Callable[[], bool] | None = None) -> int:
+        with self.guard:
+            self.tickets += 1
+            self.waiters[self.tickets] = Waiter(
+                priority, self.tickets, check=check, joined=self.clock()
+            )
+            return self.tickets
+
+    def leave(self, ticket: int) -> None:
+        with self.guard:
+            self.waiters.pop(ticket, None)
+
+    def report(self, ticket: int, fits: bool) -> bool:
+        """Record whether the waiter fits; True when that changed."""
+        with self.guard:
+            waiter = self.waiters.get(ticket)
+            if waiter is None or waiter.fits == fits:
+                return False
+            waiter.fits = fits
+            return True
+
+    def turn(self, ticket: int) -> bool:
+        with self.guard:
+            own = self.waiters.get(ticket)
+            if own is None:
+                return True
+            if self.starving(own):
+                return False
+            return not any(
+                other.rank() > own.rank() and other.fits_now()
+                for other in self.waiters.values()
+                if other.ticket != ticket
+            )
+
+    def starving(self, own: Waiter) -> bool:
+        """True when the top waiter has waited past `STARVATION_SECONDS` without fitting:
+        no other waiter starts until it does, so freed cores collect for it."""
+        top = max(self.waiters.values(), key=Waiter.rank)
+        if top is own or self.clock() - top.joined < STARVATION_SECONDS:
+            return False
+        return not top.fits_now()
+
+
+@dataclass(frozen=True)
+class StepCost:
+    cores: int = 0
+    memory_gb: int = 0
+
+    @property
+    def memory_kib(self) -> int:
+        return self.memory_gb * KIB_PER_GIB
+
+
+def ramping_memory(running: Iterable[tuple[int, float]], now: float) -> int:
+    """Sum the memory costs of running steps that started within the ramp window."""
+    return sum(kib for kib, started in running if now - started < MEMORY_RAMP_SECONDS)
+
+
+def step_costs(settings: dict) -> dict[str, StepCost]:
+    table = settings.get("quality", {}).get("step_costs", {})
+    return {name: StepCost(**cost) for name, cost in table.items()}
+
+
+def cost_error(name: str, cost: object) -> str | None:
+    if not isinstance(cost, dict):
+        return f"gate: quality.step_costs.{name} must be a table with cores and memory_gb"
+    for key, value in cost.items():
+        if key not in COST_KEYS:
+            return f"gate: quality.step_costs.{name} names unknown key {key}"
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return (
+                f"gate: quality.step_costs.{name}.{key} must be an integer of at least 0, "
+                f"got {value!r}"
+            )
+    return None
+
+
+def step_costs_error(settings: dict, steps: set[str], light: set[str]) -> str | None:
+    table = settings.get("quality", {}).get("step_costs", {})
+    if not isinstance(table, dict):
+        return "gate: quality.step_costs must be a table of step names to cost tables"
+    for name, cost in table.items():
+        if name not in steps:
+            return f"gate: quality.step_costs names unknown step {name}"
+        if name in light:
+            return f"gate: quality.step_costs.{name} is a light step, which draws no cores"
+        if error := cost_error(name, cost):
+            return error
+    return None
+
+
+def jobserver_enabled(settings: dict, environment: dict[str, str]) -> bool:
+    configured = environment.get(JOBSERVER_ENV)
+    if configured in ("on", "off"):
+        return configured == "on"
+    return settings.get("quality", {}).get("jobserver", False) is True
+
+
+def jobserver_error(settings: dict) -> str | None:
+    value = settings.get("quality", {}).get("jobserver", False)
+    if isinstance(value, bool):
+        return None
+    return f"gate: quality.jobserver must be true or false, got {value!r}"
+
+
+def jobserver_environment(environment: dict[str, str], fifo: Path, tokens: int) -> None:
+    """Point make and cargo at the FIFO; cargo then takes a token per job past its first."""
+    jobs = tokens + 1
+    environment["MAKEFLAGS"] = f"-j{jobs} --jobserver-auth=fifo:{fifo}"
+    environment["CARGO_MAKEFLAGS"] = environment["MAKEFLAGS"]
+    environment[JOBSERVER_JOBS_VARIABLE] = str(jobs)
+
+
+@contextlib.contextmanager
+def jobserver(tokens: int, directory: Path | None = None) -> Iterator[Path]:
+    """Create a FIFO that holds `tokens` job tokens and keep it open while the gate runs,
+    so a client that dies with tokens in hand cannot close the pool."""
+    scratch = Path(tempfile.mkdtemp(prefix="gate-jobserver-", dir=directory))
+    fifo = scratch / "fifo"
+    os.mkfifo(fifo, 0o600)
+    descriptor = os.open(fifo, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        os.write(descriptor, JOBSERVER_TOKEN * max(0, tokens))
+        yield fifo
+    finally:
+        os.close(descriptor)
+        fifo.unlink(missing_ok=True)
+        scratch.rmdir()

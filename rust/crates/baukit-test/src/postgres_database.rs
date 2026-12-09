@@ -359,6 +359,11 @@ impl PostgresTestDatabase {
         self.owner_connection_url.as_deref()
     }
 
+    /// Leaves the database in place when this value drops.
+    pub(crate) fn keep(mut self) {
+        self.dropped = true;
+    }
+
     /// Drops the database, closing any connections still open to it.
     ///
     /// # Errors

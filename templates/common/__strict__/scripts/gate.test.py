@@ -18,6 +18,9 @@ gate = importlib.util.module_from_spec(spec)
 sys.modules["gate"] = gate
 spec.loader.exec_module(gate)
 gate_results = sys.modules["gate_results"]
+gate_admission = sys.modules["gate_admission"]
+gate_sched = sys.modules["gate_sched"]
+GIB_KIB = 1024 * 1024
 
 STEPS = gate.parse_steps(
     textwrap.dedent("""
@@ -313,6 +316,33 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(gate.worker_caps(settings), {})
 
 
+class RustcWrapperTests(unittest.TestCase):
+    def test_an_unset_wrapper_is_pinned_empty_even_with_sccache_on_path(self):
+        environment = {}
+        with unittest.mock.patch("shutil.which", return_value="/usr/bin/sccache"):
+            line = gate.rustc_wrapper_line(environment)
+        self.assertEqual(environment["RUSTC_WRAPPER"], "")
+        self.assertEqual(line, "rustc wrapper none (set RUSTC_WRAPPER to use a compiler cache)")
+
+    def test_sccache_prints_its_cache_dir(self):
+        environment = {"RUSTC_WRAPPER": "/opt/bin/sccache", "SCCACHE_DIR": "/cache/sc"}
+        self.assertEqual(
+            gate.rustc_wrapper_line(environment),
+            "rustc wrapper /opt/bin/sccache, cache dir /cache/sc",
+        )
+
+    def test_kache_defaults_to_the_xdg_cache_home(self):
+        environment = {"RUSTC_WRAPPER": "kache", "XDG_CACHE_HOME": "/xdg"}
+        self.assertEqual(
+            gate.rustc_wrapper_line(environment), "rustc wrapper kache, cache dir /xdg/kache"
+        )
+
+    def test_an_unknown_wrapper_prints_only_its_name(self):
+        self.assertEqual(
+            gate.rustc_wrapper_line({"RUSTC_WRAPPER": "ccwrap"}), "rustc wrapper ccwrap"
+        )
+
+
 class BudgetTests(unittest.TestCase):
     def test_within_budget(self):
         report = gate.budget_report(
@@ -454,7 +484,7 @@ class CoreBudgetTests(unittest.TestCase):
         other.start()
         other.join(0.1)
         self.assertEqual(granted, [])
-        self.assertEqual(budget.acquire(8, 4, emulator=True), 4)
+        self.assertEqual(budget.acquire(8, 4, holds=gate.Holds.NONE), 4)
         budget.reserve(0)
         budget.release(4)
         other.join(1)
@@ -490,6 +520,226 @@ class CoreBudgetTests(unittest.TestCase):
             gate.heavy_lanes(planned, frozenset({"images", "mobile"})), ["backend", "web"]
         )
         self.assertEqual(gate.unknown_light(frozenset({"images", "nope"}), STEPS), ["nope"])
+
+
+class LongestFirstTests(unittest.TestCase):
+    def test_a_freed_core_goes_to_the_longest_waiting_step(self):
+        budget = gate.CoreBudget(2, None, 1024, gate.EmulatorReserve(1))
+        self.assertEqual(budget.acquire(2), 2)
+        granted = []
+
+        def wait(name, seconds):
+            budget.acquire(1, priority=gate.Priority(seconds, 0))
+            granted.append(name)
+
+        short = threading.Thread(target=wait, args=("short", 10))
+        short.start()
+        time.sleep(0.05)
+        long = threading.Thread(target=wait, args=("long", 900))
+        long.start()
+        time.sleep(0.05)
+        budget.release(1)
+        long.join(1)
+        short.join(0.1)
+        self.assertEqual(granted, ["long"])
+        budget.release(1)
+        short.join(1)
+        self.assertEqual(granted, ["long", "short"])
+
+    def test_a_short_step_fills_cores_a_long_minimum_cannot_use(self):
+        budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1))
+        self.assertEqual(budget.acquire(3), 3)
+        granted = []
+        long = threading.Thread(
+            target=lambda: granted.append(
+                ("long", budget.acquire(4, 4, priority=gate.Priority(900, 0)))
+            )
+        )
+        long.start()
+        time.sleep(0.05)
+        self.assertEqual(budget.acquire(1, priority=gate.Priority(5, 1)), 1)
+        budget.release(4)
+        long.join(1)
+        self.assertEqual(granted, [("long", 4)])
+
+    def test_a_big_step_behind_a_stream_of_small_ones_starts_after_the_bound(self):
+        budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(4))
+        now = [0.0]
+        budget.order = gate.StartOrder(lambda: now[0])
+        for _ in range(4):
+            self.assertEqual(budget.acquire(1), 1)
+        granted = []
+
+        def wait(name, want, minimum, seconds):
+            granted.append(
+                (name, budget.acquire(want, minimum, priority=gate.Priority(seconds, 0)))
+            )
+
+        def start(*arguments):
+            thread = threading.Thread(target=wait, args=arguments, daemon=True)
+            thread.start()
+            time.sleep(0.05)
+            return thread
+
+        big = start("big", 4, 4, 900)
+        first = start("small", 1, 1, 10)
+        budget.release(1)
+        first.join(1)
+        self.assertEqual(granted, [("small", 1)])
+        now[0] = gate_sched.STARVATION_SECONDS
+        second = start("small", 1, 1, 10)
+        budget.release(1)
+        second.join(0.2)
+        self.assertEqual(granted, [("small", 1)])
+        budget.release(3)
+        big.join(1)
+        self.assertEqual(granted, [("small", 1), ("big", 4)])
+        budget.release(4)
+        second.join(1)
+        self.assertEqual(granted, [("small", 1), ("big", 4), ("small", 1)])
+
+    def runner(self, history, shared=None):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
+        if history is not None:
+            (directory / "step-seconds.txt").write_text(history)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
+        context = gate.RunContext([], directory, {}, shared_history=shared)
+        return gate.Runner(planned, context, budget=budget)
+
+    def test_a_fresh_worktree_reads_the_shared_history(self):
+        shared = Path(tempfile.mkdtemp()) / "repo" / "step-seconds.txt"
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(shared.parent.parent, ignore_errors=True)
+        )
+        first = self.runner("rust-tests 5\nplaywright 7\n", shared)
+        first.record("rust-tests", 900, "passed")
+        self.assertEqual(shared.read_text(), "rust-tests 5 900\n")
+        shared.write_text("rust-tests 100 300 200\n")
+        fresh = self.runner(None, shared)
+        self.assertEqual(fresh.expected, {"rust-tests": 200})
+        mixed = self.runner("rust-tests 5\nplaywright 7\n", shared)
+        self.assertEqual(mixed.expected, {"rust-tests": 200, "playwright": 7})
+        mixed.record("rust-tests", 400, "passed")
+        self.assertEqual(shared.read_text(), "rust-tests 100 300 200 400\n")
+        self.assertEqual(
+            gate.read_expected_seconds(mixed.history_file), {"rust-tests": 250, "playwright": 7}
+        )
+
+    def test_without_a_shared_history_the_local_file_decides(self):
+        blocked = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(blocked, ignore_errors=True))
+        (blocked / "file").write_text("")
+        runner = self.runner("rust-tests 50\n", blocked / "file" / "step-seconds.txt")
+        self.assertEqual(runner.expected, {"rust-tests": 50})
+        runner.record("rust-tests", 70, "passed")
+        self.assertEqual(gate.read_expected_seconds(runner.history_file), {"rust-tests": 60})
+        self.assertEqual(self.runner("rust-tests 50\n").expected, {"rust-tests": 50})
+
+    def test_lanes_start_longest_first_and_in_lane_order_without_history(self):
+        runner = self.runner(None)
+        lanes = [lane for lane, _ in runner.lanes_longest_first()]
+        self.assertEqual(lanes, ["fast", "backend", "images", "web", "mobile"])
+        runner = self.runner("android-e2e 50 60 2000\nrust-tests 900\nplaywright 40\n")
+        lanes = [lane for lane, _ in runner.lanes_longest_first()]
+        self.assertEqual(lanes, ["backend", "mobile", "web", "fast", "images"])
+
+    def test_priority_is_the_median_of_the_recorded_runs(self):
+        runner = self.runner("rust-tests 100 300 200\n")
+        by_name = {item.step.name: item.step for item in runner.planned}
+        self.assertEqual(runner.priority(by_name["rust-tests"]), gate.Priority(200, 1))
+        self.assertEqual(runner.priority(by_name["web-build"]), gate.Priority(0, 3))
+
+
+class StepCostTests(unittest.TestCase):
+    def runner(self, costs, admission=None):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(8))
+        context = gate.RunContext([], directory, {}, costs=costs)
+        sharing = gate.HostSharing(admission=admission)
+        return gate.Runner(planned, context, budget=budget, sharing=sharing)
+
+    def test_cost_cores_come_on_top_of_the_workers(self):
+        runner = self.runner({"images": gate.StepCost(cores=6)})
+        images = next(i.step for i in runner.planned if i.step.name == "images")
+        share = runner.budget.share(len(runner.open_lanes))
+        cores, drawn = runner.cores_for(images)
+        self.assertTrue(drawn)
+        self.assertEqual(cores, share + 6)
+        self.assertEqual(runner.workers(images, cores), share)
+        self.assertEqual(runner.budget.available(), 24 - share - 6)
+
+    def test_cost_cores_are_charged_as_debt_once_the_share_fits(self):
+        budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1))
+        self.assertEqual(budget.acquire(3), 3)
+        self.assertEqual(budget.acquire(1, debt=6), 7)
+        self.assertEqual(budget.available(), -6)
+        granted = []
+        other = threading.Thread(target=lambda: granted.append(budget.acquire(1)), daemon=True)
+        other.start()
+        other.join(0.1)
+        self.assertEqual(granted, [])
+        budget.release(3)
+        other.join(0.1)
+        self.assertEqual(granted, [])
+        budget.release(7, 6)
+        other.join(1)
+        self.assertEqual(granted, [1])
+
+    def test_pool_debt_holds_back_this_gates_later_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = gate.CorePool(Path(directory), 4)
+            budget = gate.CoreBudget(4, pool, 1024, gate.EmulatorReserve(1))
+            self.assertEqual(budget.acquire(2, debt=3), 5)
+            self.assertEqual(budget.available(), -1)
+            granted = []
+            other = threading.Thread(target=lambda: granted.append(budget.acquire(1)), daemon=True)
+            other.start()
+            other.join(0.5)
+            self.assertEqual(granted, [])
+            budget.release(5, 3)
+            other.join(3)
+            self.assertEqual(granted, [1])
+            budget.release(1)
+            self.assertEqual(pool.available(), 4)
+
+    def test_cost_cores_raise_an_emulator_steps_reserve(self):
+        runner = self.runner({"android-e2e": gate.StepCost(cores=4)})
+        runner.budget.acquire(10)
+        android = next(i.step for i in runner.planned if i.step.name == "android-e2e")
+        cores, _ = runner.cores_for(android)
+        self.assertEqual(cores, 12)
+        self.assertEqual(runner.workers(android, cores), 8)
+
+    def test_steps_without_costs_keep_their_share(self):
+        runner = self.runner({})
+        images = next(i.step for i in runner.planned if i.step.name == "images")
+        cores, _ = runner.cores_for(images)
+        self.assertEqual(cores, runner.budget.share(len(runner.open_lanes)))
+        self.assertEqual(runner.workers(images, cores), cores)
+
+    def test_admission_counts_the_memory_of_costed_steps(self):
+        admission = unittest.mock.Mock()
+        admission.admit.return_value = gate_admission.Admitted(0.0)
+        runner = self.runner(
+            {"images": gate.StepCost(memory_gb=2), "playwright": gate.StepCost(memory_gb=3)},
+            admission,
+        )
+        by_name = {item.step.name: item.step for item in runner.planned}
+        runner.admit("images", by_name["images"])
+        self.assertEqual(admission.admit.call_args.args[1], 2 * GIB_KIB)
+        runner.memory_running["playwright"] = (3 * GIB_KIB, time.monotonic())
+        runner.admit("web", by_name["web-unit"])
+        self.assertEqual(admission.admit.call_args.args[1], 3 * GIB_KIB)
+        runner.admit("images", by_name["images"])
+        self.assertEqual(admission.admit.call_args.args[1], 5 * GIB_KIB)
+        ramped = time.monotonic() - gate_sched.MEMORY_RAMP_SECONDS
+        runner.memory_running["playwright"] = (3 * GIB_KIB, ramped)
+        runner.admit("images", by_name["images"])
+        self.assertEqual(admission.admit.call_args.args[1], 2 * GIB_KIB)
 
 
 class EmulatorReserveTests(unittest.TestCase):
@@ -560,7 +810,7 @@ class MinimumCoresTests(unittest.TestCase):
             gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(2)), {"fuzz": 9}
         )
         self.assertEqual(budget.minimums, {"fuzz": 4})
-        self.assertEqual(budget.acquire(9, 9, minimum_step=True), 4)
+        self.assertEqual(budget.acquire(9, 9, holds=gate.Holds.RESERVE), 4)
 
     def test_hold_starts_when_the_step_is_ready(self):
         runner = self.runner({"rust-tests": 6})
@@ -596,7 +846,7 @@ class MinimumCoresTests(unittest.TestCase):
         blocked.start()
         blocked.join(0.1)
         self.assertEqual(other, [])
-        self.assertEqual(budget.acquire(8, 6, minimum_step=True), 6)
+        self.assertEqual(budget.acquire(8, 6, holds=gate.Holds.RESERVE), 6)
         budget.hold_for_minimums(0)
         budget.release(3)
         blocked.join(1)
@@ -610,7 +860,7 @@ class MinimumCoresTests(unittest.TestCase):
         budget.hold_for_minimums(6)
         granted = []
         waiter = threading.Thread(
-            target=lambda: granted.append(budget.acquire(6, 6, minimum_step=True))
+            target=lambda: granted.append(budget.acquire(6, 6, holds=gate.Holds.RESERVE))
         )
         waiter.start()
         waiter.join(0.1)
@@ -641,8 +891,8 @@ class MinimumCoresTests(unittest.TestCase):
         )
         budget.reserve(4)
         budget.hold_for_minimums(6)
-        self.assertEqual(budget.acquire(10, 6, minimum_step=True), 6)
-        self.assertEqual(budget.acquire(4, 4, emulator=True), 4)
+        self.assertEqual(budget.acquire(10, 6, holds=gate.Holds.RESERVE), 6)
+        self.assertEqual(budget.acquire(4, 4, holds=gate.Holds.NONE), 4)
 
     def test_pool_slots_stay_free_for_a_waiting_minimum(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -653,11 +903,11 @@ class MinimumCoresTests(unittest.TestCase):
             budget.hold_for_minimums(6)
             self.assertEqual(budget.acquire(8), 2)
             granted = []
-            other = threading.Thread(target=lambda: granted.append(budget.acquire(1)))
+            other = threading.Thread(target=lambda: granted.append(budget.acquire(1)), daemon=True)
             other.start()
             other.join(0.5)
             self.assertEqual(granted, [])
-            self.assertEqual(budget.acquire(8, 6, minimum_step=True), 6)
+            self.assertEqual(budget.acquire(8, 6, holds=gate.Holds.RESERVE), 6)
             budget.hold_for_minimums(0)
             budget.release(2)
             other.join(3)
@@ -1178,6 +1428,58 @@ class RunnerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("gate: failed lanes: lane budget (web over 1 s)", result.stdout)
+
+    def test_step_costs_charge_cores_on_top_of_the_workers(self):
+        result, ran, _, _ = self.run_gate(
+            ["a web - always -", "b mobile - always -"],
+            [],
+            settings_text="[quality.step_costs.a]\ncores = 2\nmemory_gb = 1\n",
+            script_body='echo "workers $2 $CARGO_BUILD_JOBS" >> "$(dirname "$0")/ran"\n',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "costs: external work charged on top of workers: a 2 cores 1 GiB", result.stdout
+        )
+        self.assertRegex(result.stdout, r"gate: \[web\] a started with 4 cores")
+        self.assertIn("workers a 2", ran)
+
+    def test_bad_step_costs_are_refused(self):
+        result, ran, _, _ = self.run_gate(
+            ["a web - always -"], [], settings_text="[quality.step_costs.a]\ncores = -2\n"
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(ran, [])
+        self.assertIn("quality.step_costs.a.cores must be an integer of at least 0", result.stderr)
+
+    def test_the_jobserver_reaches_every_step_when_turned_on(self):
+        body = 'echo "make $2 $CARGO_BUILD_JOBS $MAKEFLAGS" >> "$(dirname "$0")/ran"\n'
+        result, ran, _, _ = self.run_gate(
+            ["a web - always -", "b mobile - always -"],
+            [],
+            settings_text="[quality]\njobserver = true\n",
+            script_body=body,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("gate: cargo steps share a jobserver of 4 jobs", result.stdout)
+        flags = sorted(line for line in ran if line.startswith("make "))
+        self.assertEqual(len(flags), 2)
+        for line in flags:
+            self.assertRegex(line, r"^make [ab] 4 -j4 --jobserver-auth=fifo:\S+/fifo$")
+        result, ran, _, _ = self.run_gate(["a web - always -"], [], script_body=body)
+        self.assertIn("make a 4 ", ran)
+        self.assertNotIn("jobserver", result.stdout)
+
+    def test_passed_runs_keep_a_short_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            history = Path(directory) / "step-seconds.txt"
+            history.write_text("a 1 2 3 4 5\n")
+            runner = gate.Runner(
+                gate.plan(gate.parse_steps("a web - always -\n"), gate.Selection(True, [])),
+                gate.RunContext([], Path(directory), {}),
+            )
+            runner.record("a", 9, "passed")
+            self.assertEqual(history.read_text(), "a 2 3 4 5 9\n")
+            self.assertEqual(gate.read_expected_seconds(history), {"a": 4})
 
     def test_a_bad_lane_budget_is_refused(self):
         result, ran, _, _ = self.run_gate(

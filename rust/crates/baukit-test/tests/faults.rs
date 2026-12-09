@@ -35,7 +35,11 @@ async fn ping(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn postgres_query_stalls_while_paused_and_works_after_resume() -> TestResult {
-    let postgres = PostgresTestOptions::new().start().await?;
+    // Pauses the server, so a shared one would stall other tests.
+    let postgres = PostgresTestOptions::new()
+        .with_own_container()
+        .start()
+        .await?;
     let mut connection = PgConnection::connect(postgres.connection_url()).await?;
     assert_eq!(select_one(&mut connection).await?, 1);
 

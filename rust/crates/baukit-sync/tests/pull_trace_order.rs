@@ -74,7 +74,8 @@ async fn a_pull_blocked_by_an_erasure_does_not_stall_other_writes() -> Result<()
 async fn wait_for_lock_wait(pool: &PgPool) -> Result<(), TestError> {
     for _ in 0..WAIT_POLLS {
         let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
         )
         .fetch_one(pool)
         .await?;

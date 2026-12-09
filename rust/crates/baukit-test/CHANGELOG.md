@@ -4,6 +4,9 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+- `BAUKIT_TEST_POSTGRES_SERVER_URL` (`SHARED_SERVER_URL_VAR`) names a shared PostgreSQL server. `PostgresTestOptions::start` then creates, prepares and later drops one database per fixture on it instead of starting a container. `BAUKIT_TEST_DATABASE_URL` still wins when both are set.
+- `PostgresTestOptions::with_own_container` keeps a container for fixtures that pause, stop or network their server, or change roles. `with_stable_host_port` implies it.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

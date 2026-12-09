@@ -102,9 +102,14 @@ def parse_mem_total(text: str) -> int | None:
 
 
 def pressure_reasons(
-    sample: HostSample, mem_total_kib: int | None, limits: AdmissionLimits, scale: float = 1.0
+    sample: HostSample,
+    mem_total_kib: int | None,
+    limits: AdmissionLimits,
+    scale: float = 1.0,
+    reserved_kib: int = 0,
 ) -> list[str]:
-    """Name every value outside its limit tightened by the band and then by `scale`."""
+    """Name every value outside its limit tightened by the band and then by `scale`.
+    `reserved_kib` is memory that declared step costs will still take."""
     ceiling = (1 - limits.band) * scale
     reasons = []
     cores = max(1, sample.cores)
@@ -113,7 +118,7 @@ def pressure_reasons(
     if sample.runnable / cores > limits.max_runnable_per_core * ceiling:
         reasons.append(f"runnable {sample.runnable / cores:.2f} per core")
     if sample.mem_available_kib is not None and mem_total_kib:
-        available = sample.mem_available_kib / mem_total_kib * PERCENT
+        available = (sample.mem_available_kib - reserved_kib) / mem_total_kib * PERCENT
         if available < limits.min_mem_available_percent * (1 + limits.band) / scale:
             reasons.append(f"MemAvailable {available:.0f}%")
     for name, value in sample.psi.items():
@@ -194,7 +199,7 @@ class Admission:
         stamp = SettleStamp(Path(directory or fallback) / STAMP_NAME)
         return cls(HostProbe(root), limits, stamp)
 
-    def pressure(self) -> tuple[list[str], bool]:
+    def pressure(self, reserved_kib: int = 0) -> tuple[list[str], bool]:
         """Return the values over their limit and whether the host is quiet."""
         try:
             sample = self.probe.sample()
@@ -202,16 +207,21 @@ class Admission:
             return [], True
         if sample is None:
             return [], True
-        reasons = pressure_reasons(sample, self.mem_total_kib, self.limits)
-        quiet = not pressure_reasons(sample, self.mem_total_kib, self.limits, QUIET_SCALE)
+        reasons = pressure_reasons(sample, self.mem_total_kib, self.limits, 1.0, reserved_kib)
+        quiet = not pressure_reasons(
+            sample, self.mem_total_kib, self.limits, QUIET_SCALE, reserved_kib
+        )
         return reasons, quiet
 
-    def admit(self, on_wait: Callable[[list[str]], None] = lambda reasons: None) -> Admitted:
+    def admit(
+        self, on_wait: Callable[[list[str]], None] = lambda reasons: None, reserved_kib: int = 0
+    ) -> Admitted:
+        """Wait for room; `reserved_kib` counts as already taken from MemAvailable."""
         started = self.clock()
         deadline = started + self.limits.max_wait_seconds
         announced = False
         while True:
-            reasons, quiet = self.pressure()
+            reasons, quiet = self.pressure(reserved_kib)
             settle = 0.0 if quiet else self.limits.settle_seconds
             left = 0.0 if reasons else self.stamp.claim(settle)
             if not reasons and not left:

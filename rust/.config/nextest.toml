@@ -1,0 +1,6 @@
+# scripts/rust-tests.sh runs the gate's rust-tests step with this profile.
+[profile.gate]
+fail-fast = false
+
+[profile.gate.junit]
+path = "junit.xml"

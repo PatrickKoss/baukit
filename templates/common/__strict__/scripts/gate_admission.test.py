@@ -107,6 +107,14 @@ class AdmissionTests(unittest.TestCase):
         reasons = admission.pressure_reasons(sample, 8 * GIB_KIB, admission.AdmissionLimits())
         self.assertEqual(reasons, ["runnable 2.25 per core", "MemAvailable 12%"])
 
+    def test_reserved_memory_counts_as_taken(self):
+        self.proc.memory(8 * GIB_KIB, 3 * GIB_KIB)
+        sample = host.HostProbe(self.proc.root, cores=CORES).sample()
+        limits = admission.AdmissionLimits()
+        self.assertEqual(admission.pressure_reasons(sample, 8 * GIB_KIB, limits), [])
+        reasons = admission.pressure_reasons(sample, 8 * GIB_KIB, limits, 1.0, 2 * GIB_KIB)
+        self.assertEqual(reasons, ["MemAvailable 12%"])
+
     def test_psi_counts_where_the_kernel_has_it(self):
         (self.proc.root / "pressure").mkdir()
         (self.proc.root / "pressure/cpu").write_text("some avg10=45.00 avg60=1 avg300=1 total=1\n")

@@ -136,6 +136,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
+| `jobserver` | bool | `false` | Read by `scripts/gate.py` only. Shares one cargo jobserver FIFO across steps; `BAUKIT_GATE_JOBSERVER=on` sets it for one run. |
 
 `baukit new` writes `android_emulator_port` from a hash of the product name into one of the 16
 blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its block.
@@ -159,6 +160,22 @@ The gate prints a warning over budget and never fails on it.
 
 A lane that runs longer than the budget for the run's mode gets a warning next to the gate budget
 line. With `enforce = true` the gate also fails and lists `lane budget` among the failed lanes.
+
+### `[quality.step_costs]`
+
+One table per step, read by `scripts/gate.py` only, for work that runs outside the step's own
+workers: containers, clusters, emulators, a JVM or a solver.
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `cores` | integer, 0 or more | `0` |
+| `memory_gb` | number, 0 or more | `0` |
+
+The gate starts the step once its worker share fits and then charges `cores` as debt: the free
+count may go below zero, and later steps wait until the step ends and repays it. It counts `memory_gb`
+against `MemAvailable` when admitting steps during the step's first five minutes. Doctor rejects a
+step name the gate does not list, a negative value and a light step. Without the table nothing is
+charged.
 
 ### `[quality.affected]`
 

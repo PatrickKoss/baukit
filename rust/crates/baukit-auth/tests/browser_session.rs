@@ -184,6 +184,19 @@ async fn fixture(with_redis: bool) -> Result<Fixture, TestError> {
     })
 }
 
+/// Moves every open grace window into the past, as if its ten seconds had passed.
+async fn lapse_grace_windows(pool: &PgPool) -> TestResult {
+    let lapsed = sqlx::query(
+        "UPDATE baukit_auth_browser_sessions SET grace_until = now() - interval '1 second' \
+         WHERE grace_until > now()",
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+    assert!(lapsed > 0, "a rotation left an open grace window");
+    Ok(())
+}
+
 struct Authorization {
     code: String,
     verifier: String,
@@ -488,7 +501,7 @@ async fn reusing_a_rotated_cookie_after_the_grace_window_revokes_the_session() -
     let third = cookie_of(&used)?;
     let live_refresh = stored_refresh_token(&fixture.pool, session_id(&third)?).await?;
 
-    tokio::time::sleep(Duration::from_secs(11)).await;
+    lapse_grace_windows(&fixture.pool).await?;
     let reuse = refresh(&fixture, &first).await?;
     assert_eq!(reuse.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(json(reuse).await?["error"]["code"], "session_expired");

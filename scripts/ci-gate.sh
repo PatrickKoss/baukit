@@ -35,6 +35,7 @@ kyverno-policies kyverno - selected -
 platform-images images - selected -
 media-grants fast - always -
 scripts-tests fast ts-install always -
+scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
 rust-tests rust rust-clippy selected -
 rust-check rust rust-tests selected -
@@ -154,18 +155,10 @@ step_platform_images() {
 }
 step_media_grants() { make media-grants-test media-grants-njs-test; }
 step_scripts_tests() {
-  scripts_tests_tools=$(mktemp -d)
-  scripts_tests_status=0
-  if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
-    scripts_tests_report=$BAUKIT_GATE_TEST_REPORT_DIR/unittest-durations.txt
-    BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' \
-      --durations 0 2>"$scripts_tests_report" || scripts_tests_status=$?
-    cat "$scripts_tests_report" >&2
-  else
-    BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' || scripts_tests_status=$?
-  fi
-  rm -rf "$scripts_tests_tools"
-  return "$scripts_tests_status"
+  python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
+}
+step_scripts_slow_tests() {
+  python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py'
 }
 
 step_rust_clippy() {
@@ -180,7 +173,7 @@ step_rust_tests() {
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
-  cargo test --manifest-path rust/Cargo.toml "$@" -- --include-ignored --test-threads "$workers"
+  BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
 }
 
 step_rust_check() {
@@ -196,7 +189,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full and fuzz-nightly are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, fuzz-nightly and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -312,19 +305,45 @@ step_models() {
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
 # tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
 trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
+# Every call names the same packages and features, so cargo builds the trace tests once into their
+# own target dir and the filtered calls reuse that build. Usage: trace_cargo_test FILTER TARGET_ARGS...
+trace_cargo_test() {
+  filter=$1
+  shift
+  features=
+  for pair in $trace_tests; do
+    case ",$features," in *",${pair%%:*}/trace-validation,"*) continue ;; esac
+    features="$features${features:+,}${pair%%:*}/trace-validation"
+    set -- "$@" -p "${pair%%:*}"
+  done
+  BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml --target-dir rust/target/model-traces \
+    --features "$features" "$@" -- --include-ignored ${filter:+"$filter"}
+}
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
   trap 'rm -rf "$traces"' EXIT
+  set --
   for pair in $trace_tests; do
     target=${pair#*:}
     case $target in
-      lib/*) set -- --lib "${target#lib/}" ;;
-      */*) set -- --test "${target%%/*}" "${target#*/}" ;;
-      *) set -- --test "$target" ;;
+      lib/*) set -- "$@" --lib ;;
+      */*) set -- "$@" --test "${target%%/*}" ;;
+      *) set -- "$@" --test "$target" ;;
     esac
-    BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
-      --features trace-validation "$@" -- --include-ignored
+  done
+  trace_cargo_test "" --no-run "$@"
+  set --
+  for pair in $trace_tests; do
+    case ${pair#*:} in */*) ;; *) set -- "$@" --test "${pair#*:}" ;; esac
+  done
+  trace_cargo_test "" "$@"
+  for pair in $trace_tests; do
+    target=${pair#*:}
+    case $target in
+      lib/*) trace_cargo_test "${target#lib/}" --lib ;;
+      */*) trace_cargo_test "${target#*/}" --test "${target%%/*}" ;;
+    esac
   done
   # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
   corepack pnpm --dir typescript install --frozen-lockfile
@@ -359,6 +378,9 @@ step_cli_clippy() {
 }
 step_cli_tests() {
   cargo test --manifest-path cli/Cargo.toml -- --include-ignored --skip policy_check_ --test-threads "$workers"
+}
+step_cli_image_matrix() {
+  BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
   scripts/install-deploy-tools.sh --only helm,kustomize,kyverno
@@ -427,11 +449,10 @@ step_expo_notifications() {
 }
 
 # ~/.cargo/config.toml may name another rustc wrapper (kache). Two wrappers on one target dir
-# leave read-only outputs that the next build cannot overwrite, so every step pins one.
+# leave read-only outputs that the next build cannot overwrite, so every step pins the caller's
+# RUSTC_WRAPPER, and an unset one means no wrapper.
 pin_rustc_wrapper() {
-  if [ -z "${RUSTC_WRAPPER+set}" ]; then
-    RUSTC_WRAPPER=$(command -v sccache >/dev/null 2>&1 && echo sccache || true)
-  fi
+  RUSTC_WRAPPER=${RUSTC_WRAPPER-}
   export RUSTC_WRAPPER
 }
 
@@ -441,7 +462,9 @@ step_target_dirs() {
     return
   fi
   case "$1" in
-    rust-* | suite-features | model-traces | kani | kani-full) echo rust/target ;;
+    rust-* | suite-features | kani | kani-full) echo rust/target ;;
+    model-traces) echo rust/target/model-traces ;;
+    vectors) echo rust/target/vectors ;;
     cli-* | baukit-check) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
@@ -450,7 +473,9 @@ step_target_dirs() {
   esac
 }
 
+# kache hardlinks its cache entries into the target dir read-only and replaces them itself.
 require_writable_targets() {
+  [ "$(basename "${RUSTC_WRAPPER:-none}")" = kache ] && return 0
   for target in $(step_target_dirs "$1"); do
     [ -d "$target" ] || continue
     readonly_file=$(find "$target" ! -perm -u+w -print -quit)

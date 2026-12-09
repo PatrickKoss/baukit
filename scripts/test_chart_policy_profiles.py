@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+from helm_render import helm_template
 from process_runner import run_process
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
@@ -25,7 +26,7 @@ def render(values: Path, *settings: str) -> list[dict]:
     command = ["helm", "template", RELEASE, str(CHART), "-f", str(values)]
     for setting in settings:
         command += ["--set", setting]
-    result = run_process(command, capture_output=True, text=True, check=False)
+    result = helm_template(*command)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
