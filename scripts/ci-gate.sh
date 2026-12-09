@@ -332,6 +332,16 @@ step_model_traces() {
   trap 'rm -rf "$traces"' EXIT
   set --
   for pair in $trace_tests; do
+    target=${pair#*:}
+    case $target in
+      lib/*) set -- "$@" --lib ;;
+      */*) set -- "$@" --test "${target%%/*}" ;;
+      *) set -- "$@" --test "$target" ;;
+    esac
+  done
+  trace_cargo_test "" --no-run "$@"
+  set --
+  for pair in $trace_tests; do
     case ${pair#*:} in */*) ;; *) set -- "$@" --test "${pair#*:}" ;; esac
   done
   trace_cargo_test "" "$@"
