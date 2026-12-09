@@ -7,12 +7,16 @@ use baukit_erasure::{
 use baukit_test::StartContainer as _;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use std::{error::Error, path::PathBuf, process::Command};
+use std::{error::Error, path::PathBuf, process::Command, time::Duration};
 use testcontainers::{
     GenericBuildableImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
     runners::AsyncBuilder,
 };
+
+// Same bound as baukit-test's KeycloakTestContainer: a cold Keycloak start takes over the 60 s default when nextest
+// starts other containers beside it.
+const KEYCLOAK_STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 
 async fn admin(client: &Client, base: &str) -> Result<String, Box<dyn Error>> {
     let token: Value = client
@@ -238,6 +242,7 @@ async fn deletes_user_treats_404_as_success_and_requires_manage_users() -> Resul
             "--hostname-strict=false",
         ])
         .with_labels(baukit_test::container_labels())
+        .with_startup_timeout(KEYCLOAK_STARTUP_TIMEOUT)
         .start_container()
         .await?;
     let base = format!(
