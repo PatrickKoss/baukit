@@ -404,6 +404,22 @@ class SelectionTests(unittest.TestCase):
                 self.assertIsNotNone(planned)
                 self.assertFalse({"rust-tests", "cli-tests", "ts-check"} & planned)
 
+    def test_baukit_files_the_cli_reads_select_cli_tests(self):
+        literal = re.compile(r"(?:\.\./)+((?:rust|typescript)/[\w./-]+\.\w+)")
+        sources = [ROOT / "cli/build.rs", *(ROOT / "cli").glob("src/**/*.rs")]
+        sources += (ROOT / "cli").glob("tests/**/*.rs")
+        paths = {path for source in sources for path in literal.findall(source.read_text())}
+        paths |= {
+            "rust/crates/baukit-auth/migrations/0001_x.sql",
+            "rust/crates/baukit-egress/src/lib.rs",
+            "typescript/packages/async/package.json",
+        }
+        self.assertIn("typescript/pnpm-lock.yaml", paths)
+        for path in sorted(paths):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertTrue(planned is None or "cli-tests" in planned, planned)
+
     def test_unread_markdown_selects_fast_checks_only(self):
         for path in (
             "rust/crates/baukit-core/CHANGELOG.md",

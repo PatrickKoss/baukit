@@ -103,9 +103,9 @@ migrations = 30
 # scripts-tests reads typescript/node_modules and runs in the fast lane. The root package.json
 # pins pnpm for every lane and stays shared.
 "typescript/package.json" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
-"typescript/pnpm-lock.yaml" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/pnpm-lock.yaml" = ["ts", "cli", "fixtures", "mcp-fixture", "android", "platform-e2e"]
 "typescript/pnpm-workspace.yaml" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
-"typescript/packages/*/package.json" = ["ts", "fixtures", "mcp-fixture", "android", "platform-e2e"]
+"typescript/packages/*/package.json" = ["ts", "cli", "fixtures", "mcp-fixture", "android", "platform-e2e"]
 "examples/expo-sqlite-conformance/package.json" = ["ts", "expo-sqlite"]
 "examples/expo-sqlite-conformance/pnpm-lock.yaml" = ["ts", "expo-sqlite"]
 "examples/expo-sqlite-conformance/pnpm-workspace.yaml" = ["ts", "expo-sqlite"]
@@ -130,7 +130,9 @@ migrations = 30
 # vectors runs generators in workspace crates; verus/equivalence path-depends on baukit-sync and
 # baukit-ratelimit, whose normal dependencies reach most crates.
 "rust/crates/**" = ["rust", "fixtures", "mcp-fixture", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/migrations/**" = ["migrations"]
+# cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
+"rust/crates/*/migrations/**" = ["migrations", "cli"]
+"rust/crates/*/src/**/*.rs" = ["cli"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]
 "scripts/migrations-old-binary.sh" = ["migrations"]
