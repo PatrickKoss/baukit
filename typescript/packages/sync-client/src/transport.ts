@@ -1,3 +1,4 @@
+import { isRecord } from '@baukit/type-guards';
 import {
   SyncAuthError,
   SyncLocalApplyError,
@@ -19,8 +20,11 @@ export interface SyncRequestInit {
 
 export type SyncFetch = (input: string, init?: SyncRequestInit) => Promise<SyncFetchResponse>;
 
-/** A product API client's decoded request function. */
-export type SyncPrebuiltRequest = <T>(input: string, init?: SyncRequestInit) => Promise<T>;
+/**
+ * A product API client's decoded request function. It resolves to the parsed response, which the
+ * caller of {@link SyncTransport.request} narrows with a guard.
+ */
+export type SyncPrebuiltRequest = (input: string, init?: SyncRequestInit) => Promise<unknown>;
 
 export interface SyncResponseHeaders {
   get(name: string): string | null;
@@ -204,8 +208,8 @@ export async function commitCursorAfterLocalTransaction<TCursor, TResult>({
 
 function parseErrorBody(body: string): ServerErrorBody {
   try {
-    const decoded: ServerErrorBody | null = JSON.parse(body) as ServerErrorBody | null;
-    return typeof decoded === 'object' && decoded !== null ? decoded : {};
+    const decoded: unknown = JSON.parse(body);
+    return isRecord(decoded) ? decoded : {};
   } catch {
     return {};
   }
@@ -215,7 +219,7 @@ function parseErrorBody(body: string): ServerErrorBody {
  * Sync request plumbing for either a raw fetch or a product API client.
  *
  * Endpoint paths, request bodies, and response shapes stay product-defined:
- * callers name the path and the response type on every call.
+ * callers name the path and narrow the parsed response with a guard.
  */
 export class SyncTransport {
   private readonly baseUrl: string | null;
@@ -253,23 +257,23 @@ export class SyncTransport {
    * {@link SyncTransportError}. The prebuilt-request variant delegates response
    * decoding and failure policy to that request function.
    */
-  async request<T>(path: string, options: SyncRequestOptions = {}): Promise<T> {
+  async request(path: string, options: SyncRequestOptions = {}): Promise<unknown> {
     return this.withDeadline(options.signal, (signal) => {
       const bounded = { ...options, signal };
       if ('request' in this.options) {
-        return this.options.request<T>(this.path(path, options.query), this.init(bounded, {}));
+        return this.options.request(this.path(path, options.query), this.init(bounded, {}));
       }
-      return this.fetchJson<T>(path, bounded);
+      return this.fetchJson(path, bounded);
     });
   }
 
-  private async fetchJson<T>(path: string, options: SyncRequestOptions): Promise<T> {
+  private async fetchJson(path: string, options: SyncRequestOptions): Promise<unknown> {
     const response = await this.send(path, options);
     const body = await this.readBody(response);
     if (!response.ok) {
       throw this.asTransportError(response.status, body, response.headers?.get('Retry-After'));
     }
-    return this.decode(body) as T;
+    return this.decode(body);
   }
 
   private async withDeadline<T>(

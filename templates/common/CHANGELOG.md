@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-08
+
+{% if context.quality_strict and (context.web or context.mobile) %}- `scripts/new-clones.py` skips the commits listed in `.git-blame-ignore-revs`. A `baukit-format --write` commit on the branch changed the tokens of clones the base already had, and the check counted every reflowed line as added, so those clones failed as new. Copy the script.
+{% endif %}
 ## [0.41.0] - 2026-12-07
 
 {% if context.web %}- `@baukit/pwa-web/worker` starts with an `@generated` comment, so `baukit-format` and the lint skip `web/public/baukit-pwa-worker.js`. A product with `capabilities.pwa = true` runs `corepack pnpm --dir web run build:sw` after the bump and commits the worker; `build-sw --check` still compares it byte for byte.

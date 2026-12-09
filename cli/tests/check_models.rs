@@ -73,6 +73,73 @@ fn a_model_without_a_trace_test_fails() -> Result<()> {
 }
 
 #[test]
+fn a_trace_test_target_outside_the_crate_counts_for_the_crate_that_declares_it() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    lease_repo(root.path())?;
+    fs::remove_file(root.path().join("crates/lease/tests/trace.rs"))?;
+    write(
+        root.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/lease\"]\n",
+    )?;
+    write(root.path(), "tests/lease_trace.rs", TRACE_TEST)?;
+    write(
+        root.path(),
+        "crates/lease/Cargo.toml",
+        "[package]\nname = \"lease\"\n\n[[test]]\nname = \"lease_trace\"\npath = \"../../tests/lease_trace.rs\"\n",
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+const HELPER: &str = "impl ModelTrace {\n    pub fn to_dir(dir: &Path) -> Self {\n        let run = TraceRun::new(\"lease\", 0);\n    }\n}\n";
+const HELPER_TEST: &str =
+    "#[tokio::test]\nasync fn writes() {\n    let trace = ModelTrace::to_dir(dir);\n}\n";
+
+/// The emitter and its trace helper sit in `crates/lease`; the test is a module of a `[[test]]`
+/// target that `crates/app` declares in the workspace `tests/`.
+fn helper_repo(root: &Path, app_dependencies: &str) -> Result<()> {
+    lease_repo(root)?;
+    fs::remove_file(root.join("crates/lease/tests/trace.rs"))?;
+    write(root, "crates/lease/src/model_trace.rs", HELPER)?;
+    write(root, "tests/flows.rs", "mod lease_trace;\n")?;
+    write(root, "tests/flows/lease_trace.rs", HELPER_TEST)?;
+    write(
+        root,
+        "crates/app/Cargo.toml",
+        &format!(
+            "[package]\nname = \"app\"\n\n{app_dependencies}\n[[test]]\nname = \"flows\"\npath = \"../../tests/flows.rs\"\n"
+        ),
+    )
+}
+
+#[test]
+fn a_dependent_crate_test_that_calls_a_trace_helper_passes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    helper_repo(
+        root.path(),
+        "[dev-dependencies]\nlease = { path = \"../lease\" }\n",
+    )?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, CLEAN_EXIT, "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn a_trace_helper_test_in_a_crate_without_the_dependency_fails() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    helper_repo(root.path(), "[dependencies]\nserde = \"1\"\n")?;
+    let (code, stdout) = check(root.path())?;
+    assert_eq!(code, FINDINGS_EXIT, "{stdout}");
+    assert!(
+        stdout.contains("no test writes traces for Lease"),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_renamed_event_in_code_leaves_an_orphan() -> Result<()> {
     let root = tempfile::tempdir()?;
     lease_repo(root.path())?;

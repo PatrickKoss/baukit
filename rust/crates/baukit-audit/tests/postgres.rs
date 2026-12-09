@@ -106,7 +106,7 @@ async fn update_delete_and_truncate_are_denied() -> Result<(), Box<dyn Error>> {
         "DELETE FROM baukit_audit_entries WHERE seq = 1",
         "TRUNCATE baukit_audit_entries CASCADE",
         "UPDATE baukit_audit_heads SET seq = 1",
-        "UPDATE baukit_audit_heads SET hash = '\\x00'::bytea || substring(hash from 2)",
+        "UPDATE baukit_audit_heads SET hash = set_byte(hash, 0, get_byte(hash, 0) # 1)",
         "UPDATE baukit_audit_heads SET anchor_seq = 1, anchor_prev_hash = hash",
         "DELETE FROM baukit_audit_heads",
     ];

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/notifications-core@0.41.1
+
 ## 0.41.0
 
 - `ExpoNotificationsApi` declares only the fields the adapter reads, so a fake needs no cast. The `expo-notifications` module still fits it.

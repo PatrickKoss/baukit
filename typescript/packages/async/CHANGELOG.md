@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+
 ## 0.41.0
 
 - `useAsyncAction` returns `runAsync`, which starts the action like `run` and resolves with an `AsyncOutcome`: `done` with the value, `failed` with the error, or `skipped` while an earlier run is pending. It never rejects, and `state` tracks the run as before.

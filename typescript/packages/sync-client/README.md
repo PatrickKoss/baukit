@@ -203,8 +203,9 @@ its `fetch`. A caller's own `signal` still aborts the request.
 
 Auth headers resolve per attempt, so a token refreshed between retries is picked up. The
 partition header is sent only when the caller passes a `partitionId`, and both its name and the
-mismatch code are configurable. The transport never names an endpoint: callers pass the path and
-the response type.
+mismatch code are configurable. The transport never names an endpoint: callers pass the path.
+`request` resolves to `unknown`, and the caller narrows it with a guard from `@baukit/type-guards`
+instead of a cast.
 
 A product API client often already owns the base URL, token refresh, authentication recovery,
 response decoding, and its error policy. Pass its decoded request function instead of duplicating
@@ -216,12 +217,18 @@ const transport = new SyncTransport({
   partitionHeader: 'X-Product-Profile-Id',
 });
 
-await transport.request('/api/v1/sync/push', {
+const pushed = await transport.request('/api/v1/sync/push', {
   method: 'POST',
   body: { changes },
   partitionId: profileId,
 });
+if (!isRecord(pushed) || !isSafeInteger(pushed.accepted)) {
+  throw new SyncPayloadCompatibilityError('The push response has no accepted count.');
+}
 ```
+
+The request function resolves to the parsed response as `unknown` (`SyncPrebuiltRequest`), so a
+product client returns `JSON.parse(body)` without inventing a type.
 
 This mode builds the relative path, query string, JSON body, and partition header, then delegates.
 The request function owns decoding and errors, which keeps the product API client's existing auth

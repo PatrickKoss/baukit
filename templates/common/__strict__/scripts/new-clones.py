@@ -2,7 +2,8 @@
 """Fail on code clones the branch added: new-clones.py BASE JSCPD [JSCPD_OPTION...]
 
 jscpd reports a clone as new when its text is not in the base, so editing an old clone makes it new.
-This check also requires that the branch added at least half of the lines of one copy.
+This check also requires that the branch added at least half of the lines of one copy. A line that a
+commit in .git-blame-ignore-revs reformatted counts for the commit that last changed it before.
 """
 
 import json
@@ -15,11 +16,54 @@ from process_runner import run_process
 
 ADDED_SHARE = 0.5
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+BLAME_HEADER = re.compile(r"^[0-9a-f]{40,64} \d+ (\d+)")
+IGNORE_REVS = ".git-blame-ignore-revs"
 
 
 def git(*arguments):
     command = ["git", "-c", "core.quotepath=off", *arguments]
     return run_process(command, check=True, capture_output=True, text=True).stdout
+
+
+def branch_lines(base, root, path):
+    """Lines of `path` that blame, skipping the revisions in IGNORE_REVS, puts on the branch."""
+    blame = git(
+        "-C",
+        str(root),
+        "blame",
+        "--line-porcelain",
+        "--ignore-revs-file",
+        str(root / IGNORE_REVS),
+        "--contents",
+        str(path),
+        f"{base}..",
+        "--",
+        str(path.relative_to(root)),
+    )
+    lines, number, boundary = set(), 0, False
+    for line in blame.splitlines():
+        if line.startswith("\t"):
+            if not boundary:
+                lines.add(number)
+        elif match := BLAME_HEADER.match(line):
+            number, boundary = int(match[1]), False
+        elif line == "boundary":
+            boundary = True
+    return lines
+
+
+def without_ignored_revs(base, root, added):
+    """Drops the lines whose last change outside IGNORE_REVS is in the base."""
+    if not (root / IGNORE_REVS).is_file():
+        return added
+    committed = {
+        root / name
+        for name in git("-C", str(root), "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    }
+    return {
+        path: lines & branch_lines(base, root, path) if lines and path in committed else lines
+        for path, lines in added.items()
+    }
 
 
 def added_lines(base, root):
@@ -43,6 +87,7 @@ def added_lines(base, root):
         elif match := HUNK.match(line):
             start, count = int(match[1]), int(match[2] or 1)
             added.setdefault(path, set()).update(range(start, start + count))
+    added = without_ignored_revs(base, root, added)
     for name in git("-C", str(root), "ls-files", "--others", "--exclude-standard").splitlines():
         path = root / name
         added[path] = set(range(1, len(path.read_bytes().splitlines()) + 1))

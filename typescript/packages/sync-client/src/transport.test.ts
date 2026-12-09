@@ -48,7 +48,7 @@ describe('SyncTransport', () => {
   it('sends auth headers, the partition header, and a JSON body', async () => {
     const fetch = vi.fn<SyncFetch>(() => Promise.resolve(response(200, '{"accepted":1}')));
 
-    const result = await transport(fetch).request<{ accepted: number }>('/sync/push', {
+    const result = await transport(fetch).request('/sync/push', {
       method: 'POST',
       body: { changes: [] },
       partitionId: 'partition-1',
@@ -88,9 +88,9 @@ describe('SyncTransport', () => {
     const request = vi.fn((_input: string, _init?: SyncRequestInit) =>
       Promise.resolve({ accepted: 1 }),
     );
-    const client = new SyncTransport({ request: request as SyncPrebuiltRequest });
+    const client = new SyncTransport({ request });
 
-    const result = await client.request<{ accepted: number }>('/sync/push', {
+    const result = await client.request('/sync/push', {
       method: 'POST',
       query: { limit: '50' },
       body: { changes: [] },
@@ -178,10 +178,10 @@ describe('SyncTransport', () => {
       vi.useFakeTimers();
       try {
         let signal: AbortSignal | undefined;
-        const request = ((_input: string, init?: { signal?: AbortSignal }) => {
+        const request: SyncPrebuiltRequest = (_input, init) => {
           signal = init?.signal;
           return new Promise(() => undefined);
-        }) as SyncPrebuiltRequest;
+        };
         const pending = new SyncTransport({ request, requestTimeoutMs: 1_000 }).request(
           '/sync/pull',
         );

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/async@0.41.1
+  - @baukit/type-guards@0.41.1
+
 ## 0.41.0
 
 - **Breaking:** for apps that copied `mobile/src/network-connectivity.ts` from the template, `trackNetworkConnectivity` takes the network first and has no default. `trackNetworkConnectivity(onReconnect, network = Network)` becomes `trackNetworkConnectivity(Network, onReconnect)`, with `import * as Network from 'expo-network'`. `isUsableNetwork` is no longer exported.

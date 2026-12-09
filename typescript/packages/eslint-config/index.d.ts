@@ -35,7 +35,16 @@ export interface AppOptions extends ProjectOptions {
   readonly tokenFiles?: string[];
 }
 
-export declare function webApp(options: AppOptions): Linter.Config[];
+export interface WebAppOptions extends AppOptions {
+  /**
+   * Globs of TanStack Router file routes, usually every `.tsx` file under `src/routes`. These files may
+   * export `Route` next to the component and throw `redirect()` or `notFound()` from
+   * `@tanstack/router-core`.
+   */
+  readonly tanstackRouteFiles?: string[];
+}
+
+export declare function webApp(options: WebAppOptions): Linter.Config[];
 export declare function mobileApp(options: AppOptions): Linter.Config[];
 export declare function extension(options: ProjectOptions): Linter.Config[];
 export declare function library(options: ProjectOptions): Linter.Config[];
