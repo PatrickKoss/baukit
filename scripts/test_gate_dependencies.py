@@ -47,6 +47,17 @@ LIBRARY_ONLY_STEPS = {
     "examples-test",  # Builds examples/minimal-api against the libraries only.
 }
 
+TRACE_TESTS = re.compile(r'^trace_tests="([^"]*)"', re.MULTILINE)
+
+
+def trace_test_packages(script: str) -> set[str]:
+    """Crates whose tests/ targets model-traces builds. It names each paired target with --test, or
+    --lib for a `crate:lib/filter` pair, so no other crate's tests/ files reach its build."""
+    listed = TRACE_TESTS.search(script)
+    pairs = (pair.split(":", 1) for pair in (listed.group(1).split() if listed else []))
+    return {f"rust/crates/{crate}" for crate, target in pairs if not target.startswith("lib/")}
+
+
 # Inputs that are not tracked repository files, with the reason they need no map entry.
 UNTRACKED_INCLUDES = {
     # A string inside a generated test crate that the test writes to a temp dir.
@@ -228,6 +239,7 @@ class BuildInputTests(unittest.TestCase):
             manifest: steps & cls.specs.keys()
             for manifest, steps in manifest_builders(script).items()
         }
+        cls.trace_packages = trace_test_packages(script)
 
     def steps_seeing(self, path: str) -> set[str]:
         classes = self.results.classify([path], self.inputs)
@@ -270,7 +282,8 @@ class BuildInputTests(unittest.TestCase):
 
     def own_builders(self, package: str) -> set[str]:
         """Steps that compile the package's own test targets: those of its workspace."""
-        return self.builders.get(self.packages.workspace(package), set()) - LIBRARY_ONLY_STEPS
+        steps = self.builders.get(self.packages.workspace(package), set()) - LIBRARY_ONLY_STEPS
+        return steps if package in self.trace_packages else steps - {"model-traces"}
 
     def package_inputs(self, package: str) -> dict[str, bool]:
         """Each file the package's build reads, mapped to whether only its tests read it."""
@@ -328,6 +341,9 @@ class BuildInputTests(unittest.TestCase):
         self.assertIn("examples-test", builders["rust/crates/baukit-http"])
         self.assertIn("lint/agent-rules.md", self.package_inputs("cli"))
         self.assertIn("deploy/observability/lint/check-metric-names.py", self.package_inputs("cli"))
+        self.assertIn("model-traces", self.own_builders("rust/crates/baukit-erasure"))
+        self.assertNotIn("model-traces", self.own_builders("rust/crates/baukit-audit"))
+        self.assertNotIn("model-traces", self.own_builders("rust/crates/baukit-auth"))
 
 
 if __name__ == "__main__":
