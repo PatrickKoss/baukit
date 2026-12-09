@@ -1,19 +1,27 @@
 """Remember passed gate steps by their inputs, so a re-run can skip them.
 
 A step's key hashes its name, a format version, the gate machinery (settings file,
-step script, this directory's Python modules), the run context (`BAUKIT_GATE_MODE`,
-the resolved base, `BAUKIT_GATE_TOKENS`, `BAUKIT_GATE_RUST_PACKAGES` and every other
-`BAUKIT_*` variable outside `CONTEXT_EXCLUDED`) and the sorted (path, blob id) pairs of
-its inputs. The inputs are every tracked file that `--affected` would send to the
-step: files whose `[quality.affected]` globs name one of its tokens, files that match
-a shared glob, and files that match no affected glob, which `--affected` turns into a
-full gate. Steps of mode `always` or `affected` take the whole tracked tree.
+step script, this directory's Python modules), the `BAUKIT_*` variables outside
+`CONTEXT_EXCLUDED` and `SCOPE_VARIABLES`, the output of the host tool probes the step
+uses, and the sorted (path, blob id) pairs of its inputs. The inputs are every tracked
+file that `--affected` would send to the step: files whose `[quality.affected]` globs
+name one of its tokens, files that match a shared glob, and files that match no
+affected glob, which `--affected` turns into a full gate. Steps of mode `always` or
+`affected` take the whole tracked tree. The inputs come from the step's globs over the
+whole tree, not from the changed files, so a full run and an affected run on the same
+commit give a step the same key, and a pass in one counts for the other.
+
+A scoped step narrows its own work in an affected run (a package subset, tests changed
+since the base), so its key also holds the run scope: mode, tokens, Rust packages and
+the resolved base. `DEFAULT_SCOPED` plus `[quality.cache] scoped` name those steps.
 
 Only passes are stored, one JSON file per entry under
 `$XDG_CACHE_HOME/baukit/gate-results/<repo id>/`, and only from a clean tree whose
-HEAD did not move during the run. `[quality.cache] never` lists steps that read data
-from outside the tree, and `max_age_days` (default 7) bounds drift in host tools.
-The cache is off with `--no-cache`, when `CI` is set, or with `BAUKIT_GATE_CACHE=off`.
+HEAD did not move during the run. Passes do not expire: the probes in
+`[quality.cache.probes]` (default `DEFAULT_PROBES`) put host tool versions in the key,
+and `[quality.cache.step_probes]` narrows a step to the probes it runs. `[quality.cache]
+never` lists steps that read data from outside the tree. The cache is off with
+`--no-cache`, when `CI` is set, or with `BAUKIT_GATE_CACHE=off`.
 """
 
 from __future__ import annotations
@@ -22,16 +30,17 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from process_runner import run_process
 
-FORMAT_VERSION = "1"
-DEFAULT_MAX_AGE_DAYS = 7
+FORMAT_VERSION = "2"
 SECONDS_PER_MINUTE = 60
 SECONDS_PER_HOUR = 3600
 SECONDS_PER_DAY = 86400
@@ -41,6 +50,40 @@ CACHE_SWITCH = "BAUKIT_GATE_CACHE"
 EVERY_CHANGE_MODES = frozenset({"always", "affected"})
 CONTEXT_PREFIX = "BAUKIT_"
 BASE_VARIABLE = "BAUKIT_GATE_BASE"
+SCOPE_VARIABLES = frozenset(
+    {"BAUKIT_GATE_MODE", BASE_VARIABLE, "BAUKIT_GATE_TOKENS", "BAUKIT_GATE_RUST_PACKAGES"}
+)
+DEFAULT_SCOPED = frozenset(
+    {
+        "rust-tests",
+        "kani",
+        "web-unit",
+        "playwright",
+        "mobile-unit",
+        "openapi",
+        "migrations",
+        "proof-mutants",
+        "ts-duplicates",
+    }
+)
+DEFAULT_PROBES = {
+    "python": "python3 --version",
+    "rustc": "rustc -vV",
+    "cargo": "cargo -vV",
+    "rustc-nightly": "rustc +nightly -vV",
+    "node": "node --version",
+    "corepack": "corepack --version",
+    "docker": "docker version",
+    "playwright-browsers": (
+        'ls "${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"'
+    ),
+    "android-sdk": (
+        'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "$sdk"/system-images/*/*'
+    ),
+}
+PROBE_TIMEOUT_SECONDS = 30
+PROBE_WORKERS = 8
+ABSENT = "absent"
 CONTEXT_EXCLUDED = frozenset(
     {
         CACHE_SWITCH,
@@ -108,10 +151,10 @@ class ResultCache:
     directory: Path
     keys: dict[str, str]
     head: str
-    max_age_seconds: int
     git: Git
     clock: Clock = time.time
     notes: list[str] = field(default_factory=list)
+    stored: list[str] = field(default_factory=list)
 
     def entry_path(self, name: str) -> Path:
         return self.directory / f"{UNSAFE_NAME.sub('_', name)}-{self.keys[name]}.json"
@@ -121,8 +164,6 @@ class ResultCache:
             return None
         entry = read_entry(self.entry_path(name))
         if entry is None or entry.key != self.keys[name] or entry.step != name:
-            return None
-        if self.clock() - entry.finished > self.max_age_seconds:
             return None
         return entry
 
@@ -134,6 +175,7 @@ class ResultCache:
             return False
         entry = Entry(name, self.keys[name], self.head, self.clock(), seconds, str(log))
         write_entry(self.entry_path(name), entry)
+        self.stored.append(name)
         return True
 
 
@@ -185,18 +227,35 @@ def never_steps(settings: dict) -> frozenset[str]:
     return frozenset(cache_settings(settings).get("never", []))
 
 
-def max_age_seconds(settings: dict) -> int:
-    days = cache_settings(settings).get("max_age_days", DEFAULT_MAX_AGE_DAYS)
-    return int(days) * SECONDS_PER_DAY
+def scoped_steps(settings: dict) -> frozenset[str]:
+    return DEFAULT_SCOPED | frozenset(cache_settings(settings).get("scoped", []))
+
+
+def probe_commands(settings: dict) -> dict[str, str]:
+    return dict(cache_settings(settings).get("probes", DEFAULT_PROBES))
+
+
+def step_probe_names(settings: dict) -> dict[str, list[str]]:
+    return dict(cache_settings(settings).get("step_probes", {}))
 
 
 def settings_error(settings: dict, step_names: Iterable[str]) -> str | None:
-    unknown = sorted(never_steps(settings) - set(step_names))
+    names = set(step_names)
+    cache = cache_settings(settings)
+    for key in ("never", "scoped"):
+        unknown = sorted(set(cache.get(key, [])) - names)
+        if unknown:
+            return f"gate: quality.cache.{key} names unknown steps: {', '.join(unknown)}"
+    probes = probe_commands(settings)
+    if not all(isinstance(command, str) and command for command in probes.values()):
+        return "gate: quality.cache.probes maps each probe name to a shell command"
+    step_probes = step_probe_names(settings)
+    unknown = sorted(set(step_probes) - names)
     if unknown:
-        return f"gate: quality.cache.never names unknown steps: {', '.join(unknown)}"
-    days = cache_settings(settings).get("max_age_days", DEFAULT_MAX_AGE_DAYS)
-    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
-        return f"gate: quality.cache.max_age_days must be a whole number of days, got {days!r}"
+        return f"gate: quality.cache.step_probes names unknown steps: {', '.join(unknown)}"
+    missing = sorted({probe for listed in step_probes.values() for probe in listed} - set(probes))
+    if missing:
+        return f"gate: quality.cache.step_probes names unknown probes: {', '.join(missing)}"
     return None
 
 
@@ -284,16 +343,99 @@ def machinery_digest(machinery: Machinery) -> str:
     return digest.hexdigest()
 
 
-def run_context(environment: Mapping[str, str], git: Git) -> list[str]:
-    context = []
-    for name in sorted(environment):
-        if not name.startswith(CONTEXT_PREFIX) or name in CONTEXT_EXCLUDED:
-            continue
-        value = environment[name]
-        if name == BASE_VARIABLE and value:
-            value = git("merge-base", value, "HEAD") or git("rev-parse", value) or value
-        context.append(f"{name}={value}")
-    return context
+def run_context(environment: Mapping[str, str]) -> list[str]:
+    return [
+        f"{name}={environment[name]}"
+        for name in sorted(environment)
+        if name.startswith(CONTEXT_PREFIX)
+        and name not in CONTEXT_EXCLUDED
+        and name not in SCOPE_VARIABLES
+    ]
+
+
+def resolved_base(value: str, git: Git) -> str:
+    """The commit a scoped step compares with; without a base the scripts use origin/main."""
+    if value:
+        return git("merge-base", value, "HEAD") or git("rev-parse", value) or value
+    return (
+        git("merge-base", "HEAD", "origin/main")
+        or git("rev-parse", "--verify", "--quiet", "HEAD^")
+        or git("rev-list", "--max-parents=0", "HEAD")
+        or ""
+    )
+
+
+def run_scope(environment: Mapping[str, str], git: Git) -> list[str]:
+    scope = []
+    for name in sorted(SCOPE_VARIABLES):
+        value = environment.get(name, "")
+        if name == BASE_VARIABLE:
+            value = resolved_base(value, git)
+        scope.append(f"{name}={value}")
+    return scope
+
+
+SCOPE_READERS = re.compile(
+    r"gate_mode|has_token|use_base_revision|BAUKIT_BASE_REVISION|"
+    + "|".join(sorted(SCOPE_VARIABLES))
+)
+STEP_FUNCTION = re.compile(r"^step_(\w+)\(\) \{(.*)$")
+
+
+def step_bodies(script: str) -> dict[str, str]:
+    bodies: dict[str, str] = {}
+    current = None
+    for line in script.splitlines():
+        start = STEP_FUNCTION.match(line)
+        if start:
+            name, rest = start.group(1).replace("_", "-"), start.group(2)
+            bodies[name] = rest
+            current = None if rest.rstrip().endswith("}") else name
+        elif current is not None and line.startswith("}"):
+            current = None
+        elif current is not None:
+            bodies[current] += "\n" + line
+    return bodies
+
+
+def scope_reading_steps(script: str) -> set[str]:
+    """Steps whose shell function reads the run scope, so their key needs `scoped`."""
+    return {name for name, body in step_bodies(script).items() if SCOPE_READERS.search(body)}
+
+
+Prober = Callable[[str], str]
+
+
+def run_probe(command: str) -> str:
+    try:
+        result = run_process(
+            ["sh", "-c", command],
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    except OSError:
+        return ABSENT
+    output = result.stdout.strip()
+    if result.returncode != 0 and not output:
+        return ABSENT
+    return f"{result.returncode}:{output}"
+
+
+def probe_versions(commands: Mapping[str, str], prober: Prober = run_probe) -> dict[str, str]:
+    """Run each probe once, in parallel, and map its name to its output."""
+    names = sorted(commands)
+    with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
+        outputs = list(pool.map(lambda name: prober(commands[name]), names))
+    return dict(zip(names, outputs, strict=True))
+
+
+def step_tools(step: StepSpec, versions: Mapping[str, str], settings: dict) -> list[str]:
+    names = step_probe_names(settings).get(step.name, sorted(versions))
+    return [f"tool {name}={versions.get(name, ABSENT)}" for name in sorted(names)]
 
 
 def step_key(step: StepSpec, shared_parts: list[str], inputs: list[str], blobs: dict) -> str:
@@ -320,6 +462,7 @@ class CacheRequest:
     machinery: Machinery
     environment: Mapping[str, str]
     no_cache: bool = False
+    prober: Prober = run_probe
 
 
 def off_reason(request: CacheRequest, git: Git) -> str | None:
@@ -328,6 +471,13 @@ def off_reason(request: CacheRequest, git: Git) -> str | None:
         or path_dependency_reason(request.settings)
         or dirty_reason(git)
     )
+
+
+def used_probes(steps: Iterable[StepSpec], settings: dict) -> dict[str, str]:
+    commands = probe_commands(settings)
+    per_step = step_probe_names(settings)
+    names = {name for step in steps for name in per_step.get(step.name, commands)}
+    return {name: commands[name] for name in names if name in commands}
 
 
 def open_cache(
@@ -343,16 +493,28 @@ def open_cache(
     classes = classify(blobs, request.inputs)
     shared_parts = [
         machinery_digest(request.machinery),
-        *run_context(request.environment, git),
+        *run_context(request.environment),
     ]
     never = never_steps(request.settings)
+    keyed = [step for step in request.steps if step.name not in never]
+    versions = probe_versions(used_probes(keyed, request.settings), request.prober)
+    scoped = scoped_steps(request.settings)
+    scope = run_scope(request.environment, git) if any(s.name in scoped for s in keyed) else []
     keys = {
-        step.name: step_key(step, shared_parts, step_inputs(step, classes), blobs)
-        for step in request.steps
-        if step.name not in never
+        step.name: step_key(
+            step,
+            [
+                *shared_parts,
+                *(scope if step.name in scoped else []),
+                *step_tools(step, versions, request.settings),
+            ],
+            step_inputs(step, classes),
+            blobs,
+        )
+        for step in keyed
     }
     directory = cache_root(request.environment) / repo_id(git)
-    cache = ResultCache(directory, keys, head, max_age_seconds(request.settings), git, clock)
+    cache = ResultCache(directory, keys, head, git, clock)
     never_text = f"; never cached: {', '.join(sorted(never))}" if never else ""
     return cache, f"cache: on in {directory}{never_text}"
 
@@ -385,3 +547,20 @@ def cached_steps(
 class CachedRun:
     cache: ResultCache | None = None
     passes: dict[str, Entry] = field(default_factory=dict)
+    status: str = ""
+
+
+def cache_stats(planned: Iterable[str], cached: CachedRun) -> dict:
+    names = list(planned)
+    cache = cached.cache
+    return {
+        "status": cached.status,
+        "planned": len(names),
+        "cached": sorted(name for name in names if name in cached.passes),
+        "keyed": len(cache.keys) if cache else 0,
+        "stored": sorted(cache.stored) if cache else [],
+    }
+
+
+def write_cache_stats(path: Path, stats: dict) -> None:
+    path.write_text(json.dumps(stats, indent=2) + "\n")

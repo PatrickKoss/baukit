@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict %}- Breaking: the result cache drops the 7-day expiry and `[quality.cache] max_age_days`; delete that key from `baukit.toml`. The key holds host tool versions instead, from the probes in `[quality.cache.probes]` (default: Python, rustc, cargo, nightly rustc, node, corepack, Docker, Playwright browsers, Android SDK), and `[quality.cache.step_probes]` limits a step to its probes. A pass in an affected run now counts for a full run on the same inputs. Steps that narrow their work in an affected run keep the mode, base, tokens and Rust packages in their key; `[quality.cache] scoped` adds a forked step to that list. The run prints how many steps came from the cache and writes `cache-stats.json` in the log directory. Copy `scripts/gate.py`, `scripts/gate_results.py` and `scripts/gate_results.test.py`.
+{% endif %}
 ## [0.41.1] - 2026-12-08
 
 {% if context.quality_strict and (context.web or context.mobile) %}- `scripts/new-clones.py` skips the commits listed in `.git-blame-ignore-revs`. A `baukit-format --write` commit on the branch changed the tokens of clones the base already had, and the check counted every reflowed line as added, so those clones failed as new. Copy the script.

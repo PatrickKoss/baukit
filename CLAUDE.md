@@ -56,12 +56,17 @@ without running it. Timings, lane logs and host pressure samples (`host.log`) la
 
 On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked
-files `--affected` would send to it, the same gate scripts and settings, and the same
-`BAUKIT_*` run settings, within the last 7 days. It did not run again, so host tool
-upgrades since then go unseen. `cargo-deny`, `osv`, `secret-scan`, `platform-images`,
-`migrations` and `ts-duplicates` never come from the cache (`[quality.cache] never` in
-`scripts/ci-gate.toml`). Pass `--no-cache` or set `BAUKIT_GATE_CACHE=off` to run every
-step; CI never uses the cache.
+files `--affected` would send to it, the same gate scripts and settings, the same
+`BAUKIT_*` run settings and the same host tool versions (`[quality.cache.probes]` in
+`scripts/ci-gate.toml`: rustc and cargo for the stable, MSRV and nightly toolchains,
+node, corepack, Docker, Playwright browsers, the Android SDK). A pass in an affected run
+counts for a full run on the same inputs. Steps that narrow their work in an affected run
+(`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
+not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations` and
+`ts-duplicates` never come from the cache (`[quality.cache] never`). The run ends with
+the number of cached steps and writes `.ci-gate/cache-stats.json`. A wrong cached pass
+is a bug in the key: fix the key. Hosted CI sets `CI`, which turns the cache off, so
+every push still gets an uncached run.
 
 `make ci` covers most of it (fmt, clippy `-D warnings`, tests, and cargo check
 for `rust/` and `cli/`, plus pnpm build/format/lint/test/check for

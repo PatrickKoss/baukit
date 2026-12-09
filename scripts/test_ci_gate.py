@@ -150,6 +150,15 @@ class CiGateTests(unittest.TestCase):
             text,
         )
 
+    def test_every_step_that_reads_the_run_scope_keeps_it_in_its_cache_key(self):
+        load_gate()
+        results = sys.modules["gate_results"]
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        covered = results.scoped_steps(settings) | results.never_steps(settings)
+        readers = results.scope_reading_steps(GATE_SCRIPT.read_text())
+        self.assertIn("rust-tests", readers)
+        self.assertEqual(readers - covered, set())
+
     def test_platform_e2e_runs_for_deploy_changes_but_not_for_rust_changes(self):
         gate = load_gate()
         settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
