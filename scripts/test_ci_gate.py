@@ -126,13 +126,41 @@ class CiGateTests(unittest.TestCase):
             step = steps[f"fixture-{number}"]
             self.assertEqual(step.lane, f"fixtures-{number}")
             self.assertIn("fixtures", step.tokens)
-            self.assertEqual(step.after, ("ts-check",))
+            self.assertEqual(step.after, ("fixture-ts-packages",))
+
+    def test_fixture_lanes_wait_for_the_fixture_packages_not_ts_check(self):
+        steps = {step.name: step for step in listed_steps()}
+        packages = steps["fixture-ts-packages"]
+        self.assertEqual((packages.lane, packages.after), ("ts", ("ts-install",)))
+        self.assertTrue({"fixtures", "mcp-fixture", "native-android"} <= packages.tokens)
+        for name in ("fixture-1", "fixture-2", "mcp-fixture", "native-android"):
+            with self.subTest(step=name):
+                self.assertEqual(steps[name].after, ("fixture-ts-packages",))
+        order = [step.name for step in listed_steps() if step.lane == "ts"]
+        self.assertLess(order.index("fixture-ts-packages"), order.index("ts-check"))
+        self.assertIn(
+            "step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }",
+            GATE_SCRIPT.read_text(),
+        )
+
+    def test_steps_that_skip_their_typescript_build_wait_for_the_step_that_builds_it(self):
+        steps = {step.name: step for step in listed_steps()}
+        text = GATE_SCRIPT.read_text()
+        marker = r"\(\) \{\n  typescript_built (\S+)$"
+        for name, builder in re.findall(r"^step_(\w+)" + marker, text, re.M):
+            step = name.replace("_", "-")
+            with self.subTest(step=step):
+                self.assertIn(builder, steps[step].after)
+        run_fixture = re.search(r"^run_fixture_flavors" + marker, text, re.M)
+        self.assertIsNotNone(run_fixture)
+        for step in ("fixture-1", "fixture-2"):
+            self.assertIn(run_fixture.group(1), steps[step].after)
 
     def test_fixture_lanes_answer_to_the_fixtures_token(self):
         selected = {step.name for step in listed_steps() if "fixtures" in step.tokens}
         self.assertEqual(
             selected,
-            {"fixture-1", "fixture-2", "affected-fixture"},
+            {"fixture-1", "fixture-2", "affected-fixture", "fixture-ts-packages"},
         )
 
     def test_standalone_fixture_steps_stay_callable(self):
@@ -183,11 +211,16 @@ class CiGateTests(unittest.TestCase):
 
         def planned(path):
             selection = gate.select([path], affected, shared)
+            # The fixture lanes need the fixture packages, which build in the ts lane.
             return {
                 item.step.lane
                 for item in gate.plan(steps, selection)
-                if item.step.mode == "selected"
+                if item.step.mode == "selected" and item.step.name != "fixture-ts-packages"
             }
+
+        def planned_steps(path):
+            selection = gate.select([path], affected, shared)
+            return {item.step.name for item in gate.plan(steps, selection)}
 
         build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "mcp", "android"}
         for path in (
@@ -208,6 +241,7 @@ class CiGateTests(unittest.TestCase):
                 lanes = planned(path)
                 self.assertTrue({"kyverno", "cli"} <= lanes, lanes)
                 self.assertFalse(lanes & {"rust", "ts"}, lanes)
+                self.assertIn("fixture-ts-packages", planned_steps(path))
         self.assertIn(
             "platform-e2e", planned("deploy/platform/kyverno-policies/kustomization.yaml")
         )

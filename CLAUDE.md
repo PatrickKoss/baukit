@@ -131,6 +131,14 @@ backends with web clients, including signed-event PostgreSQL tests and the daily
 worker purge. Use `FIXTURE_FLAVORS="backend platform"` with the full target for a
 subset.
 
+The fixture scripts regenerate each product from scratch on every run, into
+`.generated-fixture/flavors/<flavor>`, `mcp-remote`, `affected` and `native-android`.
+Generated backends share the cargo build dir `.generated-fixture/target`, which
+outlives the run so later runs reuse the compiled dependencies. The scripts clear
+it when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
+`.generated-fixture/`. In the gate, the fixture lanes start after the
+`fixture-ts-packages` step, not after `ts-check`.
+
 CI scaffolds a product with the CLI and verifies the output builds clean. If
 you changed `cli/`, `templates/`, or a public API that generated code consumes:
 

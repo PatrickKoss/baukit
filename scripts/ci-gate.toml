@@ -197,6 +197,7 @@ migrations = 30
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
 "scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
+"scripts/fixture-cargo.sh" = ["fixtures", "mcp-fixture"]
 "scripts/check-gitops-fixture.py" = ["fixtures"]
 "scripts/check-deploy-values.py" = ["fixtures"]
 "scripts/check-production-bundle.test.mjs" = ["fixtures"]
