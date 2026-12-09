@@ -1,0 +1,6 @@
+# scripts/cli-tests.sh runs the gate's cli-tests step with this profile.
+[profile.gate]
+fail-fast = false
+
+[profile.gate.junit]
+path = "junit.xml"
