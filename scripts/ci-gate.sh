@@ -427,11 +427,10 @@ step_expo_notifications() {
 }
 
 # ~/.cargo/config.toml may name another rustc wrapper (kache). Two wrappers on one target dir
-# leave read-only outputs that the next build cannot overwrite, so every step pins one.
+# leave read-only outputs that the next build cannot overwrite, so every step pins the caller's
+# RUSTC_WRAPPER, and an unset one means no wrapper.
 pin_rustc_wrapper() {
-  if [ -z "${RUSTC_WRAPPER+set}" ]; then
-    RUSTC_WRAPPER=$(command -v sccache >/dev/null 2>&1 && echo sccache || true)
-  fi
+  RUSTC_WRAPPER=${RUSTC_WRAPPER-}
   export RUSTC_WRAPPER
 }
 
@@ -450,7 +449,9 @@ step_target_dirs() {
   esac
 }
 
+# kache hardlinks its cache entries into the target dir read-only and replaces them itself.
 require_writable_targets() {
+  [ "$(basename "${RUSTC_WRAPPER:-none}")" = kache ] && return 0
   for target in $(step_target_dirs "$1"); do
     [ -d "$target" ] || continue
     readonly_file=$(find "$target" ! -perm -u+w -print -quit)
