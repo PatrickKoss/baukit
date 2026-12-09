@@ -328,8 +328,27 @@ spec:
                 kubectl -n observability exec prometheus-kube-prometheus-stack-prometheus-0 -c prometheus -- \
                   promtool query instant http://127.0.0.1:9090 "$1"
               }
+              host=platform.localhost
+              dir=$(mktemp -d)
+              pf=
+              trap 'kill $pf 2>/dev/null; rm -rf "$dir"' EXIT
+              # api-disruption restarts Traefik while this suite runs, and a new pod has no series until it serves whoami.
+              request() {
+                kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
+                pf=$!
+                port=
+                for _ in 1 2 3 4 5 6 7 8 9 10; do
+                  port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$dir/pf.log")
+                  [ -z "$port" ] || break
+                  sleep 0.5
+                done
+                [ -z "$port" ] || curl -ksS -o /dev/null --max-time 5 --resolve "$host:$port:127.0.0.1" "https://$host:$port/" || true
+                kill "$pf" 2>/dev/null || true
+                wait "$pf" 2>/dev/null || true
+                pf=
+              }
               deadline=$(($(date +%s) + 150))
-              until series=$(query "traefik_service_requests_total{backend=\"$NAMESPACE-whoami\"}") && [ -n "$series" ]; do
+              until request && series=$(query "traefik_service_requests_total{backend=\"$NAMESPACE-whoami\"}") && [ -n "$series" ]; do
                 [ "$(date +%s)" -lt "$deadline" ] || {
                   echo "Prometheus has no Traefik series with backend $NAMESPACE-whoami" >&2
                   query 'count by (service, exported_service, backend) (traefik_service_requests_total)' >&2
