@@ -331,7 +331,7 @@ spec:
               host=platform.localhost
               dir=$(mktemp -d)
               pf=
-              trap 'kill $pf 2>/dev/null; rm -rf "$dir"' EXIT
+              trap 'if [ -n "$pf" ]; then kill "$pf" 2>/dev/null || true; fi; rm -rf "$dir"' EXIT
               # api-disruption restarts Traefik while this suite runs, and a new pod has no series until it serves whoami.
               request() {
                 kubectl -n traefik port-forward svc/traefik :443 >"$dir/pf.log" 2>&1 &
