@@ -34,7 +34,7 @@ tests = false
 crds = false
 tests = false
 
-["hcloud-csi@2.24.3"]
+["hcloud-csi@2.25.0"]
 crds = false
 tests = false
 
