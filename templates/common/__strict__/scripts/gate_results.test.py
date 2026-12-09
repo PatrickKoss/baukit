@@ -264,6 +264,19 @@ class SwitchTests(unittest.TestCase):
     def test_environment_switch(self):
         self.assert_off("BAUKIT_GATE_CACHE=off", environment={"BAUKIT_GATE_CACHE": "off"})
 
+    def test_step_history_is_shared_per_repository_unless_the_cache_is_off(self):
+        def git(*arguments):
+            return "https://example.invalid/repo.git" if "remote.origin.url" in arguments else None
+
+        environment = {"XDG_CACHE_HOME": "/xdg"}
+        path = results.shared_history_file(environment, git)
+        self.assertEqual(
+            path, Path("/xdg/baukit/gate-results") / results.repo_id(git) / "step-seconds.txt"
+        )
+        self.assertIsNone(results.shared_history_file({**environment, "CI": "true"}, git))
+        off = {**environment, "BAUKIT_GATE_CACHE": "off"}
+        self.assertIsNone(results.shared_history_file(off, git))
+
     def test_a_path_dependency_outside_the_repository(self):
         settings = {"dependencies": {"baukit": {"source": "path", "path": "../baukit/rust"}}}
         self.assert_off(

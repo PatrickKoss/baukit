@@ -171,7 +171,8 @@ workers: containers, clusters, emulators, a JVM or a solver.
 | `cores` | integer, 0 or more | `0` |
 | `memory_gb` | number, 0 or more | `0` |
 
-The gate charges `cores` to the core pool on top of the step's workers and counts `memory_gb`
+The gate starts the step once its worker share fits and then charges `cores` as debt: the free
+count may go below zero, and later steps wait until the step ends and repays it. It counts `memory_gb`
 against `MemAvailable` when admitting steps during the step's first five minutes. Doctor rejects a
 step name the gate does not list, a negative value and a light step. Without the table nothing is
 charged.

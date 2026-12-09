@@ -2,9 +2,10 @@
 
 `step-seconds.txt` keeps the last `HISTORY_RUNS` passed times of every step; the median is
 the step's expected time. Waiting heavy steps take cores longest first, and a step whose
-minimum does not fit yet lets a shorter one that fits fill the gap. `[quality.step_costs]` charges
-work that runs outside the step's own workers (Docker, k3d, emulators, Gradle, TLC): its
-cores come out of the budget on top of the workers, and its memory counts against
+minimum does not fit yet lets a shorter one that fits fill the gap until the top waiter has
+waited `STARVATION_SECONDS`. `[quality.step_costs]` charges work that runs outside the step's
+own workers (Docker, k3d, emulators, Gradle, TLC): its cores are a debt taken once the workers'
+share fits, and its memory counts against
 `MemAvailable` at admission for its first `MEMORY_RAMP_SECONDS`: a k3d cluster or an
 emulator takes that long to grow to its size, and after it MemAvailable shows the memory.
 `quality.jobserver = true` shares one GNU make jobserver FIFO between every cargo process
@@ -18,11 +19,13 @@ import os
 import statistics
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 HISTORY_RUNS = 5
+STARVATION_SECONDS = 60
 COST_KEYS = ("cores", "memory_gb")
 KIB_PER_GIB = 1024 * 1024
 MEMORY_RAMP_SECONDS = 300
@@ -49,6 +52,13 @@ def add_run(history: dict[str, list[int]], name: str, seconds: int) -> None:
     history[name] = [*history.get(name, []), max(1, seconds)][-HISTORY_RUNS:]
 
 
+def merge_history(
+    shared: dict[str, list[int]], local: dict[str, list[int]]
+) -> dict[str, list[int]]:
+    """The shared runs of every step, and the local runs of steps the shared file lacks."""
+    return {**local, **shared}
+
+
 def median_seconds(runs: list[int]) -> int:
     return round(statistics.median(runs)) if runs else 0
 
@@ -70,6 +80,7 @@ class Waiter:
     ticket: int
     fits: bool = False
     check: Callable[[], bool] | None = None
+    joined: float = 0.0
 
     def fits_now(self) -> bool:
         return self.check() if self.check is not None else self.fits
@@ -83,15 +94,18 @@ class StartOrder:
     fits too. A waiter with a `check` answers when asked, under the caller's lock; one
     without reports its fit as it polls."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.waiters: dict[int, Waiter] = {}
         self.tickets = 0
         self.guard = threading.Lock()
+        self.clock = clock
 
     def join(self, priority: Priority, check: Callable[[], bool] | None = None) -> int:
         with self.guard:
             self.tickets += 1
-            self.waiters[self.tickets] = Waiter(priority, self.tickets, check=check)
+            self.waiters[self.tickets] = Waiter(
+                priority, self.tickets, check=check, joined=self.clock()
+            )
             return self.tickets
 
     def leave(self, ticket: int) -> None:
@@ -112,11 +126,21 @@ class StartOrder:
             own = self.waiters.get(ticket)
             if own is None:
                 return True
+            if self.starving(own):
+                return False
             return not any(
                 other.rank() > own.rank() and other.fits_now()
                 for other in self.waiters.values()
                 if other.ticket != ticket
             )
+
+    def starving(self, own: Waiter) -> bool:
+        """True when the top waiter has waited past `STARVATION_SECONDS` without fitting:
+        no other waiter starts until it does, so freed cores collect for it."""
+        top = max(self.waiters.values(), key=Waiter.rank)
+        if top is own or self.clock() - top.joined < STARVATION_SECONDS:
+            return False
+        return not top.fits_now()
 
 
 @dataclass(frozen=True)

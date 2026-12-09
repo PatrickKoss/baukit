@@ -484,7 +484,7 @@ class CoreBudgetTests(unittest.TestCase):
         other.start()
         other.join(0.1)
         self.assertEqual(granted, [])
-        self.assertEqual(budget.acquire(8, 4, emulator=True), 4)
+        self.assertEqual(budget.acquire(8, 4, holds=gate.Holds.NONE), 4)
         budget.reserve(0)
         budget.release(4)
         other.join(1)
@@ -562,14 +562,80 @@ class LongestFirstTests(unittest.TestCase):
         long.join(1)
         self.assertEqual(granted, [("long", 4)])
 
-    def runner(self, history):
+    def test_a_big_step_behind_a_stream_of_small_ones_starts_after_the_bound(self):
+        budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(4))
+        now = [0.0]
+        budget.order = gate.StartOrder(lambda: now[0])
+        for _ in range(4):
+            self.assertEqual(budget.acquire(1), 1)
+        granted = []
+
+        def wait(name, want, minimum, seconds):
+            granted.append(
+                (name, budget.acquire(want, minimum, priority=gate.Priority(seconds, 0)))
+            )
+
+        def start(*arguments):
+            thread = threading.Thread(target=wait, args=arguments, daemon=True)
+            thread.start()
+            time.sleep(0.05)
+            return thread
+
+        big = start("big", 4, 4, 900)
+        first = start("small", 1, 1, 10)
+        budget.release(1)
+        first.join(1)
+        self.assertEqual(granted, [("small", 1)])
+        now[0] = gate_sched.STARVATION_SECONDS
+        second = start("small", 1, 1, 10)
+        budget.release(1)
+        second.join(0.2)
+        self.assertEqual(granted, [("small", 1)])
+        budget.release(3)
+        big.join(1)
+        self.assertEqual(granted, [("small", 1), ("big", 4)])
+        budget.release(4)
+        second.join(1)
+        self.assertEqual(granted, [("small", 1), ("big", 4), ("small", 1)])
+
+    def runner(self, history, shared=None):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
         if history is not None:
             (directory / "step-seconds.txt").write_text(history)
         planned = gate.plan(STEPS, gate.Selection(True, []))
         budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
-        return gate.Runner(planned, gate.RunContext([], directory, {}), budget=budget)
+        context = gate.RunContext([], directory, {}, shared_history=shared)
+        return gate.Runner(planned, context, budget=budget)
+
+    def test_a_fresh_worktree_reads_the_shared_history(self):
+        shared = Path(tempfile.mkdtemp()) / "repo" / "step-seconds.txt"
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(shared.parent.parent, ignore_errors=True)
+        )
+        first = self.runner("rust-tests 5\nplaywright 7\n", shared)
+        first.record("rust-tests", 900, "passed")
+        self.assertEqual(shared.read_text(), "rust-tests 5 900\n")
+        shared.write_text("rust-tests 100 300 200\n")
+        fresh = self.runner(None, shared)
+        self.assertEqual(fresh.expected, {"rust-tests": 200})
+        mixed = self.runner("rust-tests 5\nplaywright 7\n", shared)
+        self.assertEqual(mixed.expected, {"rust-tests": 200, "playwright": 7})
+        mixed.record("rust-tests", 400, "passed")
+        self.assertEqual(shared.read_text(), "rust-tests 100 300 200 400\n")
+        self.assertEqual(
+            gate.read_expected_seconds(mixed.history_file), {"rust-tests": 250, "playwright": 7}
+        )
+
+    def test_without_a_shared_history_the_local_file_decides(self):
+        blocked = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(blocked, ignore_errors=True))
+        (blocked / "file").write_text("")
+        runner = self.runner("rust-tests 50\n", blocked / "file" / "step-seconds.txt")
+        self.assertEqual(runner.expected, {"rust-tests": 50})
+        runner.record("rust-tests", 70, "passed")
+        self.assertEqual(gate.read_expected_seconds(runner.history_file), {"rust-tests": 60})
+        self.assertEqual(self.runner("rust-tests 50\n").expected, {"rust-tests": 50})
 
     def test_lanes_start_longest_first_and_in_lane_order_without_history(self):
         runner = self.runner(None)
@@ -605,6 +671,40 @@ class StepCostTests(unittest.TestCase):
         self.assertEqual(cores, share + 6)
         self.assertEqual(runner.workers(images, cores), share)
         self.assertEqual(runner.budget.available(), 24 - share - 6)
+
+    def test_cost_cores_are_charged_as_debt_once_the_share_fits(self):
+        budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1))
+        self.assertEqual(budget.acquire(3), 3)
+        self.assertEqual(budget.acquire(1, debt=6), 7)
+        self.assertEqual(budget.available(), -6)
+        granted = []
+        other = threading.Thread(target=lambda: granted.append(budget.acquire(1)), daemon=True)
+        other.start()
+        other.join(0.1)
+        self.assertEqual(granted, [])
+        budget.release(3)
+        other.join(0.1)
+        self.assertEqual(granted, [])
+        budget.release(7, 6)
+        other.join(1)
+        self.assertEqual(granted, [1])
+
+    def test_pool_debt_holds_back_this_gates_later_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = gate.CorePool(Path(directory), 4)
+            budget = gate.CoreBudget(4, pool, 1024, gate.EmulatorReserve(1))
+            self.assertEqual(budget.acquire(2, debt=3), 5)
+            self.assertEqual(budget.available(), -1)
+            granted = []
+            other = threading.Thread(target=lambda: granted.append(budget.acquire(1)), daemon=True)
+            other.start()
+            other.join(0.5)
+            self.assertEqual(granted, [])
+            budget.release(5, 3)
+            other.join(3)
+            self.assertEqual(granted, [1])
+            budget.release(1)
+            self.assertEqual(pool.available(), 4)
 
     def test_cost_cores_raise_an_emulator_steps_reserve(self):
         runner = self.runner({"android-e2e": gate.StepCost(cores=4)})
@@ -710,7 +810,7 @@ class MinimumCoresTests(unittest.TestCase):
             gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(2)), {"fuzz": 9}
         )
         self.assertEqual(budget.minimums, {"fuzz": 4})
-        self.assertEqual(budget.acquire(9, 9, minimum_step=True), 4)
+        self.assertEqual(budget.acquire(9, 9, holds=gate.Holds.RESERVE), 4)
 
     def test_hold_starts_when_the_step_is_ready(self):
         runner = self.runner({"rust-tests": 6})
@@ -746,7 +846,7 @@ class MinimumCoresTests(unittest.TestCase):
         blocked.start()
         blocked.join(0.1)
         self.assertEqual(other, [])
-        self.assertEqual(budget.acquire(8, 6, minimum_step=True), 6)
+        self.assertEqual(budget.acquire(8, 6, holds=gate.Holds.RESERVE), 6)
         budget.hold_for_minimums(0)
         budget.release(3)
         blocked.join(1)
@@ -760,7 +860,7 @@ class MinimumCoresTests(unittest.TestCase):
         budget.hold_for_minimums(6)
         granted = []
         waiter = threading.Thread(
-            target=lambda: granted.append(budget.acquire(6, 6, minimum_step=True))
+            target=lambda: granted.append(budget.acquire(6, 6, holds=gate.Holds.RESERVE))
         )
         waiter.start()
         waiter.join(0.1)
@@ -791,8 +891,8 @@ class MinimumCoresTests(unittest.TestCase):
         )
         budget.reserve(4)
         budget.hold_for_minimums(6)
-        self.assertEqual(budget.acquire(10, 6, minimum_step=True), 6)
-        self.assertEqual(budget.acquire(4, 4, emulator=True), 4)
+        self.assertEqual(budget.acquire(10, 6, holds=gate.Holds.RESERVE), 6)
+        self.assertEqual(budget.acquire(4, 4, holds=gate.Holds.NONE), 4)
 
     def test_pool_slots_stay_free_for_a_waiting_minimum(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -803,11 +903,11 @@ class MinimumCoresTests(unittest.TestCase):
             budget.hold_for_minimums(6)
             self.assertEqual(budget.acquire(8), 2)
             granted = []
-            other = threading.Thread(target=lambda: granted.append(budget.acquire(1)))
+            other = threading.Thread(target=lambda: granted.append(budget.acquire(1)), daemon=True)
             other.start()
             other.join(0.5)
             self.assertEqual(granted, [])
-            self.assertEqual(budget.acquire(8, 6, minimum_step=True), 6)
+            self.assertEqual(budget.acquire(8, 6, holds=gate.Holds.RESERVE), 6)
             budget.hold_for_minimums(0)
             budget.release(2)
             other.join(3)

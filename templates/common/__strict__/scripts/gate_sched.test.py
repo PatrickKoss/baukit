@@ -30,6 +30,12 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(sched.median_seconds([]), 0)
 
 
+class MergeHistoryTests(unittest.TestCase):
+    def test_shared_runs_win_and_local_runs_fill_the_gaps(self):
+        merged = sched.merge_history({"a": [100, 200]}, {"a": [5], "b": [7]})
+        self.assertEqual(merged, {"a": [100, 200], "b": [7]})
+
+
 class StartOrderTests(unittest.TestCase):
     def test_the_longest_fitting_waiter_goes_first(self):
         order = sched.StartOrder()
@@ -70,6 +76,21 @@ class StartOrderTests(unittest.TestCase):
         room.append(1)
         self.assertFalse(order.turn(short))
         self.assertTrue(order.turn(long))
+
+    def test_a_starved_top_waiter_stops_backfill_until_it_fits(self):
+        now = [0.0]
+        order = sched.StartOrder(lambda: now[0])
+        long = order.join(sched.Priority(900, 0))
+        short = order.join(sched.Priority(10, 1))
+        order.report(long, False)
+        order.report(short, True)
+        self.assertTrue(order.turn(short))
+        now[0] = sched.STARVATION_SECONDS
+        self.assertFalse(order.turn(short))
+        order.report(long, True)
+        self.assertTrue(order.turn(long))
+        order.leave(long)
+        self.assertTrue(order.turn(short))
 
     def test_report_says_when_the_fit_changed(self):
         order = sched.StartOrder()

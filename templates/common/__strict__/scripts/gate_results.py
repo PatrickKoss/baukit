@@ -454,6 +454,14 @@ def cache_root(environment: Mapping[str, str]) -> Path:
     return Path(base) / "baukit" / "gate-results"
 
 
+def shared_history_file(environment: Mapping[str, str], git: Git) -> Path | None:
+    """Step history shared by every worktree of the repo, beside its result cache. Off
+    where the cache is off for the run's settings; `--no-cache` runs still share it."""
+    if disabled_reason(environment, no_cache=False) is not None:
+        return None
+    return cache_root(environment) / repo_id(git) / "step-seconds.txt"
+
+
 @dataclass(frozen=True)
 class CacheRequest:
     steps: list[StepSpec]

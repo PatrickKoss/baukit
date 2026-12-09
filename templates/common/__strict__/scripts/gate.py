@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import enum
 import json
 import os
 import re
@@ -61,6 +62,7 @@ from gate_results import (
     cached_steps,
     open_cache,
     run_git,
+    shared_history_file,
     write_cache_stats,
 )
 from gate_results import settings_error as cache_settings_error
@@ -75,6 +77,7 @@ from gate_sched import (
     jobserver_environment,
     jobserver_error,
     median_seconds,
+    merge_history,
     parse_history,
     ramping_memory,
     render_history,
@@ -163,6 +166,7 @@ class RunContext:
     cached: CachedRun = field(default_factory=CachedRun)
     costs: dict[str, StepCost] = field(default_factory=dict)
     jobserver_jobs: int = 0
+    shared_history: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -412,6 +416,15 @@ class EmulatorReserve:
     steps: frozenset[str] = EMULATOR_STEPS
 
 
+class Holds(enum.Enum):
+    """The held-back cores a waiting step leaves alone: emulator steps take the reserve held
+    for them, steps with a minimum skip each other's holds."""
+
+    ALL = "all"
+    RESERVE = "reserve"
+    NONE = "none"
+
+
 class CoreBudget:
     """One pool of cores that every heavy step draws its workers from while it runs."""
 
@@ -433,6 +446,7 @@ class CoreBudget:
         self.reserved = 0
         self.minimums: dict[str, int] = {}
         self.held_for_minimums = 0
+        self.debt = 0
         self.order = StartOrder()
         self.condition = threading.Condition()
         self.cancelled = threading.Event()
@@ -458,8 +472,12 @@ class CoreBudget:
             self.held_for_minimums = max(0, cores)
             self.condition.notify_all()
 
-    def held_back(self, minimum_step: bool) -> int:
-        held = self.reserved if minimum_step else self.reserved + self.held_for_minimums
+    def held_back(self, holds: Holds) -> int:
+        held = {
+            Holds.ALL: self.reserved + self.held_for_minimums,
+            Holds.RESERVE: self.reserved,
+            Holds.NONE: 0,
+        }[holds]
         return min(self.cores - 1, held)
 
     def share(self, lanes: int) -> int:
@@ -481,17 +499,20 @@ class CoreBudget:
         want: int,
         minimum: int = 1,
         *,
-        emulator: bool = False,
-        minimum_step: bool = False,
+        debt: int = 0,
+        holds: Holds = Holds.ALL,
         priority: Priority | None = None,
     ) -> int:
         """Steps with a configured minimum skip each other's holds, so two of them
-        never wait on cores held for the other. Waiting steps take cores in priority order."""
+        never wait on cores held for the other. Waiting steps take cores in priority order.
+        `debt` cores are charged once the step starts, even past zero; later steps wait
+        until releases repay them. The grant includes the debt."""
         want = min(self.cores, max(1, want))
         minimum = min(want, max(1, minimum))
+        debt = max(0, debt)
 
         def usable() -> int:
-            return self.free if emulator else self.free - self.held_back(minimum_step)
+            return self.free - self.held_back(holds)
 
         def fits() -> bool:
             return usable() >= minimum
@@ -500,46 +521,60 @@ class CoreBudget:
         ticket = self.order.join(priority or Priority(), fits if local else None)
         try:
             if not local:
-                return self.acquire_from_pool(want, minimum, emulator or minimum_step, ticket)
+                return self.acquire_from_pool(want, minimum, holds is not Holds.ALL, ticket, debt)
             with self.condition:
                 self.condition.wait_for(
                     lambda: (fits() and self.order.turn(ticket)) or self.cancelled.is_set()
                 )
                 granted = max(0, min(want, usable()))
-                self.free -= granted
-                return granted
+                if granted == 0:
+                    return 0
+                self.free -= granted + debt
+                return granted + debt
         finally:
             self.order.leave(ticket)
             with self.condition:
                 self.condition.notify_all()
 
-    def acquire_from_pool(self, want: int, minimum: int, exempt: bool, ticket: int) -> int:
+    def acquire_from_pool(
+        self, want: int, minimum: int, exempt: bool, ticket: int, debt: int = 0
+    ) -> int:
         """Leave the cores held for waiting minimums in the shared pool; the emulator
-        reserve stays local to this gate, as before."""
+        reserve stays local to this gate, as before. The pool has no negative count, so
+        this gate keeps the debt and its other steps see the pool that much smaller."""
         pool = self.pool
         if pool is None:
             return 0
         while not self.cancelled.is_set():
             with self.condition:
                 held = 0 if exempt else min(self.cores - 1, self.held_for_minimums)
-                usable = pool.available() - held
+                usable = pool.available() - self.debt - held
                 self.order.report(ticket, usable >= minimum)
                 if usable >= minimum and self.order.turn(ticket):
                     if held:
                         want = min(want, usable)
                     break
                 self.condition.wait(POOL_POLL_SECONDS)
-        return pool.acquire(want, minimum)
+        granted = pool.acquire(want, minimum)
+        if granted == 0:
+            return 0
+        with self.condition:
+            self.debt += debt
+        return granted + debt
 
     def available(self) -> int:
         if self.pool is not None:
-            return self.pool.available()
+            return self.pool.available() - self.debt
         with self.condition:
             return self.free
 
-    def release(self, cores: int) -> None:
+    def release(self, cores: int, debt: int = 0) -> None:
+        """Return a grant from `acquire`, `debt` the same as asked for."""
         if self.pool is not None:
-            self.pool.release(cores)
+            self.pool.release(cores - debt)
+            with self.condition:
+                self.debt -= debt
+                self.condition.notify_all()
             return
         with self.condition:
             self.free += cores
@@ -551,6 +586,17 @@ def read_history(path: Path) -> dict[str, list[int]]:
         return parse_history(path.read_text())
     except (OSError, UnicodeDecodeError):
         return {}
+
+
+def read_histories(local: Path, shared: Path | None) -> dict[str, list[int]]:
+    return merge_history(read_history(shared) if shared else {}, read_history(local))
+
+
+def write_history(path: Path, history: dict[str, list[int]]) -> None:
+    """Replace the file whole, through a scratch file no other gate writes."""
+    scratch = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    scratch.write_text(render_history(history))
+    os.replace(scratch, path)
 
 
 def read_expected_seconds(path: Path, names: set[str] | None = None) -> dict[str, int]:
@@ -818,8 +864,10 @@ class Runner:
         self.lock = threading.Lock()
         self.timings_file = context.log_directory / "timings.txt"
         self.history_file = context.log_directory / "step-seconds.txt"
-        self.history = read_history(self.history_file)
-        self.expected = read_expected_seconds(self.history_file, self.names)
+        self.history = read_histories(self.history_file, context.shared_history)
+        self.expected = {
+            name: median_seconds(runs) for name, runs in self.history.items() if name in self.names
+        }
         self.memory_running: dict[str, tuple[int, float]] = {}
         self.pending = {item.step.name for item in running if not is_light(item.step, light)}
         self.emulators_waiting = {
@@ -892,10 +940,18 @@ class Runner:
         )
 
     def save_history(self, name: str, seconds: int) -> None:
+        earlier = self.history.get(name, [])
         add_run(self.history, name, seconds)
-        scratch = self.history_file.with_name(self.history_file.name + ".tmp")
-        scratch.write_text(render_history(self.history))
-        os.replace(scratch, self.history_file)
+        write_history(self.history_file, self.history)
+        shared_file = self.context.shared_history
+        if shared_file is None:
+            return
+        shared = read_history(shared_file)
+        shared.setdefault(name, earlier)
+        add_run(shared, name, seconds)
+        with contextlib.suppress(OSError):
+            shared_file.parent.mkdir(parents=True, exist_ok=True)
+            write_history(shared_file, shared)
 
     def wait_done(self, name: str) -> bool:
         """Wait for a step to end; False once the gate is cancelled first."""
@@ -1036,9 +1092,9 @@ class Runner:
         extra = self.context.costs.get(step.name, StepCost()).cores
         priority = self.priority(step)
         if step.name in self.budget.emulator_steps:
-            reserve = self.budget.emulator_cores + extra
+            reserve = self.budget.emulator_cores
             cores = self.budget.acquire(
-                max(share + extra, reserve), reserve, emulator=True, priority=priority
+                max(share, reserve), reserve, debt=extra, holds=Holds.NONE, priority=priority
             )
             with self.lock:
                 self.emulators_waiting.discard(step.name)
@@ -1047,16 +1103,20 @@ class Runner:
             return cores, True
         minimum = self.budget.minimums.get(step.name)
         if minimum is not None:
-            return self.minimum_cores(step, share + extra, minimum + extra), True
-        return self.budget.acquire(share + extra, 1 + extra, priority=priority), True
+            return self.minimum_cores(step, share, minimum, extra), True
+        return self.budget.acquire(share, debt=extra, priority=priority), True
 
     def workers(self, step: Step, cores: int) -> int:
         """The cores left for the step's own workers once its external work is charged."""
         return max(1, cores - self.context.costs.get(step.name, StepCost()).cores)
 
-    def minimum_cores(self, step: Step, share: int, minimum: int) -> int:
+    def minimum_cores(self, step: Step, share: int, minimum: int, debt: int) -> int:
         cores = self.budget.acquire(
-            max(share, minimum), minimum, minimum_step=True, priority=self.priority(step)
+            max(share, minimum),
+            minimum,
+            debt=debt,
+            holds=Holds.RESERVE,
+            priority=self.priority(step),
         )
         with self.lock:
             self.minimums_waiting.discard(step.name)
@@ -1064,7 +1124,8 @@ class Runner:
         return cores
 
     def release_cores(self, step: Step, cores: int) -> None:
-        self.budget.release(cores)
+        debt = self.context.costs.get(step.name, StepCost()).cores if cores else 0
+        self.budget.release(cores, debt)
         if step.name not in self.budget.emulator_steps:
             return
         with self.lock:
@@ -1891,6 +1952,7 @@ def run_command(arguments: argparse.Namespace) -> int:
                 cached,
                 step_costs(settings),
                 jobs,
+                shared_history_file(environment, run_git),
             ),
             budget=budget,
             light=light,
