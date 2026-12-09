@@ -52,7 +52,11 @@ Before declaring any task done, run the same checks CI runs, locally.
 and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
-without running it. Timings, lane logs and host pressure samples (`host.log`) land in `.ci-gate/`.
+without running it. Timings (`timings.txt`, `timings.json`), lane logs and host pressure samples
+(`host.log`) land in `.ci-gate/`; per-test reports land in `.ci-gate/tests/<step>/`.
+`python3 scripts/gate-report.py .ci-gate [OTHER_DIR...]` prints the slowest tests, the slowest
+steps and the waits. Set `BAUKIT_GATE_REQUESTED_AT` (epoch seconds) in a wrapper that waits for a
+slot or lock before the gate starts, and `timings.json` records that wait as `pre_gate_wait_s`.
 
 On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked

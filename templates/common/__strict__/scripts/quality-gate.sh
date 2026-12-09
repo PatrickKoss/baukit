@@ -213,6 +213,7 @@ step_scripts_tests() {
   python3 scripts/gate_host.test.py
   python3 scripts/gate_locks.test.py
   python3 scripts/gate_results.test.py
+  python3 scripts/gate_timing.test.py
 {% if context.web %}  python3 scripts/with-loopback-network.test.py
   python3 scripts/web-image-entrypoint.test.py
 {% endif %}}

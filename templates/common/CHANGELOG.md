@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict %}- `scripts/gate.py` writes `.quality-gate/timings.json` next to `timings.txt`: per step the queue time, admission wait, lock and slot waits, granted cores, start and end, exit code and whether the pass came from the result cache; per run the mode, base, selected steps, wall time, lane seconds, worst host sample and, when a wrapper sets `BAUKIT_GATE_REQUESTED_AT`, the wait before the gate started. Each lane log line now starts with `[+12.3s] `, the seconds since its step started. Each step gets `BAUKIT_GATE_TEST_REPORT_DIR` for per-test reports. `[quality.lane_budget_seconds]` with `full`, `affected` and `enforce` warns about a lane over its budget, and fails the gate only with `enforce = true`. Copy `scripts/gate.py`, `scripts/gate.test.py`, `scripts/gate_timing.py`, `scripts/gate_timing.test.py` and `scripts/quality-gate.sh`, and add `python3 scripts/gate_timing.test.py` to `step_scripts_tests` in a forked `scripts/quality-gate.sh`. `gate.py` now needs `scripts/gate_timing.py` next to it, and `baukit doctor` requires both files.
+{% endif %}
 ## [0.41.1] - 2026-12-08
 
 {% if context.quality_strict and (context.web or context.mobile) %}- `scripts/new-clones.py` skips the commits listed in `.git-blame-ignore-revs`. A `baukit-format --write` commit on the branch changed the tokens of clones the base already had, and the check counted every reflowed line as added, so those clones failed as new. Copy the script.

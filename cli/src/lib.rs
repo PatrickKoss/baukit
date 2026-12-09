@@ -117,6 +117,8 @@ const EXPECTED_STRICT_FILES: &[&str] = &[
     "scripts/gate_locks.test.py",
     "scripts/gate_results.py",
     "scripts/gate_results.test.py",
+    "scripts/gate_timing.py",
+    "scripts/gate_timing.test.py",
 ];
 
 const ENV_RECONCILIATION_FILES: &[&str] = &[

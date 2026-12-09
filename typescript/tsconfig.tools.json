@@ -4,5 +4,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["vitest.config.ts", "packages/*/vitest*.config.ts"]
+  "include": ["vitest.config.ts", "vitest.gate-reports.ts", "packages/*/vitest*.config.ts"]
 }

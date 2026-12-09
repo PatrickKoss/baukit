@@ -36,6 +36,8 @@ from gate_locks import (
     POOL_POLL_SECONDS,
     CorePool,
     CountedRule,
+    Lease,
+    LockWait,
     Need,
     ResourceLocks,
     ResourceRule,
@@ -60,6 +62,18 @@ from gate_results import (
     run_git,
 )
 from gate_results import settings_error as cache_settings_error
+from gate_timing import (
+    TEST_REPORT_DIRECTORY,
+    TEST_REPORT_VARIABLE,
+    TIMINGS_JSON,
+    RunRecord,
+    StepRecord,
+    lane_budget,
+    lane_budget_error,
+    lane_budget_verdict,
+    pre_gate_wait,
+    write_timings,
+)
 from process_runner import run_process, start_process
 
 MODES = ("always", "selected", "affected")
@@ -75,6 +89,10 @@ EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("backend", "fuzz", "images", "kani")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
 INTERRUPTED_EXIT = 130
+PREFIXER = Path(__file__).with_name("gate_timing.py")
+# Seconds the log prefixer gets to drain after its step ended; a background child that keeps
+# the pipe open leaves it running instead.
+PREFIX_DRAIN_SECONDS = 5
 # Starting step -> (step that stops the resource itself, unlisted step that stops it otherwise).
 TEARDOWNS = {"android-boot": ("android-e2e", "android-stop")}
 FAILURE_TAIL_LINES = 40
@@ -695,6 +713,9 @@ class Runner:
         self.counted = sharing.counted
         self.admission = sharing.admission
         self.queued: dict[str, int] = {}
+        self.records = {
+            item.step.name: StepRecord(item.step.name, item.step.lane) for item in planned
+        }
         self.asked: dict[str, float] = {}
         self.fast_done = threading.Event()
         self.fast_passed = True
@@ -735,6 +756,7 @@ class Runner:
             if item.step.name in self.budget.minimums and not is_light(item.step, light)
         }
         self.started = time.monotonic()
+        self.started_at = time.time()
         self.update_reserve()
 
     def lanes(self) -> dict[str, list[Step]]:
@@ -747,6 +769,8 @@ class Runner:
         with self.lock:
             self.timings[name] = seconds
             self.status[name] = status
+            self.records[name].seconds = seconds
+            self.records[name].status = status
             with self.timings_file.open("a") as output:
                 output.write(f"{name} {seconds}\n")
             if status == "passed":
@@ -857,6 +881,8 @@ class Runner:
         print(f"gate: [{lane}] {step.name} cached ({detail})", flush=True)
         with self.lock:
             self.status[step.name] = "passed"
+            self.records[step.name].cached = True
+            self.records[step.name].status = "passed"
         self.done[step.name].set()
 
     def remember_pass(self, step: Step, seconds: int, log: Path) -> None:
@@ -958,9 +984,9 @@ class Runner:
             return []
         return counted_for({step.name, step.lane}, self.counted)
 
-    def admit(self, lane: str, step: Step) -> None:
+    def admit(self, lane: str, step: Step) -> float:
         if self.admission is None or is_light(step, self.light):
-            return
+            return 0
 
         def announce(reasons: list[str]) -> None:
             print(
@@ -976,10 +1002,11 @@ class Runner:
             )
         elif admitted.waited >= 1:
             print(f"gate: [{lane}] {step.name} admitted after {admitted.waited:.0f} s", flush=True)
+        return admitted.waited
 
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
         self.asked[step.name] = time.monotonic()
-        self.admit(lane, step)
+        self.records[step.name].admission_wait_s = round(self.admit(lane, step))
         counted = self.step_counted(step)
         if self.leases is None or not counted:
             return self.run_locked_step(lane, step, log, [])
@@ -998,6 +1025,7 @@ class Runner:
         cores, drawn = self.cores_for(step)
         environment = held_environment(self.environment, waits)
         worker_environment(environment, cores, self.worker_caps)
+        self.note_grant(step, cores, waits, environment)
         emulator_grant_environment(environment, step.name in self.budget.emulator_steps, cores)
         print(
             f"gate: [{lane}] {step.name} started with {cores} "
@@ -1008,11 +1036,14 @@ class Runner:
         )
         started = time.monotonic()
         started_at = time.time()
+        self.records[step.name].started_at = round(started_at, 3)
         try:
             returncode = self.run_step_process(step, environment, log, cores)
         finally:
             if drawn:
                 self.release_cores(step, cores)
+            self.records[step.name].ended_at = round(time.time(), 3)
+        self.records[step.name].exit_code = returncode
         seconds = round(time.monotonic() - started)
         if returncode is None:
             self.record(step.name, seconds, INTERRUPTED)
@@ -1032,6 +1063,19 @@ class Runner:
         print("\n".join(f"  {line}" for line in tail), flush=True)
         return False
 
+    def note_grant(self, step: Step, cores: int, waits: list, environment: dict[str, str]) -> None:
+        record = self.records[step.name]
+        record.cores = cores
+        record.lock_waits_s = {
+            wait.resource: wait.seconds for wait in waits if isinstance(wait, LockWait)
+        }
+        record.lease_waits_s = {
+            wait.resource: wait.seconds for wait in waits if isinstance(wait, Lease)
+        }
+        reports = self.log_directory / TEST_REPORT_DIRECTORY / step.name
+        reports.mkdir(parents=True, exist_ok=True)
+        environment[TEST_REPORT_VARIABLE] = str(reports.resolve())
+
     def run_step_process(
         self, step: Step, environment: dict[str, str], log: Path, cores: int
     ) -> int | None:
@@ -1039,27 +1083,48 @@ class Runner:
         with log.open("a") as output:
             output.write(f"\n==> {step.name} ({cores} cores)\n")
             output.flush()
-            with self.lock:
-                if self.cancelled.is_set():
-                    return None
-                self.queued[step.name] = round(
-                    time.monotonic() - self.asked.get(step.name, time.monotonic())
+            read_end, write_end = os.pipe()
+            try:
+                prefixer = start_process(
+                    [sys.executable, str(PREFIXER), "prefix"], stdin=read_end, stdout=output
                 )
-                process = start_process(
-                    [*self.command, step.name],
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                    env=environment,
-                )
-                self.processes[step.name] = process
-                self.launched.add(step.name)
-            returncode = process.wait()
+            finally:
+                os.close(read_end)
+            try:
+                process = self.start_step_process(step, environment, write_end)
+            finally:
+                os.close(write_end)
+            returncode = process.wait() if process is not None else None
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                prefixer.wait(PREFIX_DRAIN_SECONDS)
+        if process is None:
+            return None
         with self.lock:
             del self.processes[step.name]
             if step.name in self.killed:
                 return None
             self.completed.add(step.name)
         return returncode
+
+    def start_step_process(
+        self, step: Step, environment: dict[str, str], output: int
+    ) -> subprocess.Popen | None:
+        with self.lock:
+            if self.cancelled.is_set():
+                return None
+            self.queued[step.name] = round(
+                time.monotonic() - self.asked.get(step.name, time.monotonic())
+            )
+            self.records[step.name].queue_s = self.queued[step.name]
+            process = start_process(
+                [*self.command, step.name],
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                env=environment,
+            )
+            self.processes[step.name] = process
+            self.launched.add(step.name)
+        return process
 
     def cancel(self, grace: float) -> None:
         """Stop starting steps, then end every running step's process tree."""
@@ -1570,6 +1635,31 @@ def run_environment(mode: str, base: str | None, selection: Selection) -> dict[s
     return environment
 
 
+def host_summary(sampler: HostSampler | None, started_at: float) -> str | None:
+    if sampler is None:
+        return None
+    worst = sampler.worst_since(started_at)
+    return f"worst sample {worst.describe()}" if worst else None
+
+
+def save_run_record(runner: Runner, mode: str, base: str | None, wall: int) -> None:
+    started_at = runner.started_at
+    write_timings(
+        runner.log_directory / TIMINGS_JSON,
+        RunRecord(
+            mode,
+            base,
+            [item.step.name for item in runner.planned],
+            round(started_at, 3),
+            wall,
+            pre_gate_wait(runner.environment, started_at),
+            host_summary(runner.sampler, started_at),
+            dict(runner.lane_seconds),
+        ),
+        list(runner.records.values()),
+    )
+
+
 def run_command(arguments: argparse.Namespace) -> int:
     script = shlex.split(arguments.script)
     listing = run_process(
@@ -1587,6 +1677,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or min_cores_error(settings, steps)
         or admission_error(settings)
         or cache_settings_error(settings, [step.name for step in steps])
+        or lane_budget_error(settings)
         or capacity_error(dict(os.environ))
     )
     if name_error:
@@ -1630,9 +1721,10 @@ def run_command(arguments: argparse.Namespace) -> int:
         sharing=sharing,
     )
     failures = run_interruptible(runner)
+    wall = round(time.monotonic() - started)
+    save_run_record(runner, mode, arguments.affected, wall)
     if failures is None:
         return INTERRUPTED_EXIT
-    wall = round(time.monotonic() - started)
     with runner.timings_file.open("a") as output:
         output.write(f"total {wall}\n")
     report = budget_report(
@@ -1642,12 +1734,17 @@ def run_command(arguments: argparse.Namespace) -> int:
         wall,
         BudgetLimit(budget_minutes(settings, mode), mode),
     )
-    print("\n".join([*report, *queue_report(runner.queued)]))
+    over_lanes, budget_failures = lane_budget_verdict(
+        runner.lane_seconds, lane_budget(settings, mode), mode
+    )
+    print("\n".join([*report, *over_lanes, *queue_report(runner.queued)]))
     print(
-        f"gate: timings in {runner.timings_file}; lane logs in {log_directory}; "
+        f"gate: timings in {runner.timings_file} and {log_directory / TIMINGS_JSON}; "
+        f"lane logs in {log_directory}; "
         f"host samples in {log_directory / HOST_LOG}"
     )
     print_cache_notes(cached)
+    failures.extend(budget_failures)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))
         return 1

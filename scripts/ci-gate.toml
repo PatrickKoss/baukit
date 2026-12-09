@@ -41,6 +41,11 @@ fuzz = 6
 full = 30
 affected = 15
 
+# Lanes over budget print a warning; enforce = true makes them fail the gate.
+[quality.lane_budget_seconds]
+full = 600
+enforce = false
+
 # gate.py refuses to start below the highest floor of the planned steps. The 0.26.2 gate
 # failed at 91% disk: a full gate grows a worktree by about 19 GB, and platform-e2e's k3d
 # kubelet evicts pods below about 50 GiB free, so it needs that plus the build, cluster and
