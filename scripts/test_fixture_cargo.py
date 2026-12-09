@@ -51,7 +51,7 @@ class FixtureBuildDirTests(unittest.TestCase):
             [
                 "bash",
                 "-c",
-                ". scripts/fixture-cargo.sh && cargo() { echo \"$CARGO_BUILD_BUILD_DIR\"; } "
+                '. scripts/fixture-cargo.sh && cargo() { echo "$CARGO_BUILD_BUILD_DIR"; } '
                 "&& fixture_cargo build",
             ],
             cwd=self.root,
