@@ -166,7 +166,7 @@ def manifest_builders(script: str) -> dict[str, set[str]]:
         for manifest in MANIFEST_FLAG.findall(body):
             builders.setdefault(manifest, set()).add(step)
     generators = tomllib.loads((REPOSITORY / "scripts/vector-generators.toml").read_text())
-    for generator in generators["generator"]:
+    for generator in generators["generator"] + generators.get("build", []):
         for manifest in MANIFEST_FLAG.findall(" ".join(generator["command"])):
             builders.setdefault(manifest, set()).add("vectors")
     for manifest, steps in INDIRECT_BUILDERS.items():
@@ -187,8 +187,11 @@ def include_targets(packages: Packages, source: str) -> Iterable[str]:
         yield normalize(target)
 
 
-def generator_source(command: list[str]) -> str:
+def generator_source(generator: dict) -> str:
     """The file whose change must rerun a generator: the crate's lib.rs or the Python script."""
+    command = generator["command"]
+    if "package" in generator:
+        return f"rust/crates/{generator['package']}/src/lib.rs"
     if "-p" in command:
         return f"rust/crates/{command[command.index('-p') + 1]}/src/lib.rs"
     if command[0] == "python3":
@@ -309,7 +312,7 @@ class BuildInputTests(unittest.TestCase):
         generators = tomllib.loads((REPOSITORY / "scripts/vector-generators.toml").read_text())
         for generator in generators["generator"]:
             sources = (
-                generator_source(generator["command"]),
+                generator_source(generator),
                 "scripts/regenerate-vectors.py",
                 "scripts/vector-generators.toml",
             )
