@@ -102,6 +102,14 @@ Docker is available locally — never skip Docker-gated (`#[ignore]`) tests; run
 `cargo test --manifest-path rust/Cargo.toml -- --include-ignored` when your
 change touches anything they cover.
 
+The gate's `rust-tests` step runs `scripts/rust-tests.sh`: cargo-nextest (pinned in `mise.toml`,
+installed by CI at the same version) with every ignored test, then the doctests. The script starts
+one PostgreSQL server, exports it as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the run
+ends, also on failure or interrupt. Each `baukit-test` PostgreSQL fixture then gets its own database
+on that server. A fixture that pauses, stops or networks its server, or creates roles, calls
+`with_own_container()` and says why. Without the variable, as under plain `cargo test`, every fixture
+starts its own container.
+
 On a new Linux workstation, run `make ts-browser-deps` once to install the
 Playwright browsers and their OS packages. `make ts-browser-test` installs only
 the browser binaries, so routine checks do not run the system package manager.

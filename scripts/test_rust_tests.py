@@ -1,0 +1,125 @@
+import os
+import re
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "rust-tests.sh"
+
+FAKE_DOCKER = """#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+case "$1" in
+  run) echo shared-postgres ;;
+  port) echo 127.0.0.1:55432 ;;
+esac
+"""
+
+FAKE_CARGO = """#!/bin/sh
+case "$1 $2" in
+  "nextest --version") echo "cargo-nextest ${FAKE_NEXTEST_VERSION} (abc 2026-01-01)" ;;
+  "nextest run")
+    echo "nextest $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$FAKE_LOG"
+    mkdir -p "$FAKE_TARGET/nextest/gate"
+    echo "<testsuites/>" > "$FAKE_TARGET/nextest/gate/junit.xml"
+    [ -z "${FAKE_NEXTEST_SLEEP:-}" ] || { touch "$FAKE_TARGET/running"; sleep "$FAKE_NEXTEST_SLEEP"; }
+    exit "${FAKE_NEXTEST_STATUS:-0}" ;;
+  "metadata --manifest-path") echo "{\\"target_directory\\": \\"$FAKE_TARGET\\"}" ;;
+  "test --manifest-path") echo "doctests $*" >> "$FAKE_LOG" ;;
+esac
+"""
+
+
+def pinned_nextest() -> str:
+    match = re.search(r'^"cargo:cargo-nextest" = "([^"]+)"$', (ROOT / "mise.toml").read_text(), re.M)
+    assert match
+    return match.group(1)
+
+
+class RustTestsScriptTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.scratch = Path(directory.name)
+        bin_directory = self.scratch / "bin"
+        bin_directory.mkdir()
+        for name, body in (("docker", FAKE_DOCKER), ("cargo", FAKE_CARGO)):
+            path = bin_directory / name
+            path.write_text(body, encoding="utf-8")
+            path.chmod(0o755)
+        self.log = self.scratch / "log"
+        self.target = self.scratch / "target"
+        self.reports = self.scratch / "reports"
+        self.reports.mkdir()
+        self.environment = {
+            **os.environ,
+            "PATH": f"{bin_directory}:{os.environ['PATH']}",
+            "FAKE_LOG": str(self.log),
+            "FAKE_TARGET": str(self.target),
+            "FAKE_NEXTEST_VERSION": pinned_nextest(),
+            "BAUKIT_GATE_TEST_REPORT_DIR": str(self.reports),
+        }
+
+    def run_script(self, **extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["sh", str(SCRIPT), "--workspace"],
+            env={**self.environment, **extra},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def logged(self) -> list[str]:
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+    def test_passes_the_shared_server_and_removes_it(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = self.logged()
+        self.assertIn("nextest postgres://postgres:postgres@127.0.0.1:55432/postgres", lines)
+        self.assertEqual(lines[-1], "rm --force --volumes shared-postgres")
+        self.assertTrue(any(line.startswith("doctests ") for line in lines))
+        self.assertTrue((self.reports / "rust-tests.xml").is_file())
+
+    def test_a_failing_run_still_removes_the_server_and_fails(self):
+        result = self.run_script(FAKE_NEXTEST_STATUS="3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.logged()[-1], "rm --force --volumes shared-postgres")
+
+    def test_an_interrupted_run_removes_the_server(self):
+        process = subprocess.Popen(
+            ["sh", str(SCRIPT), "--workspace"],
+            env={**self.environment, "FAKE_NEXTEST_SLEEP": "30"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 10
+        while not (self.target / "running").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGTERM)
+        self.assertNotEqual(process.wait(timeout=10), 0)
+        self.assertEqual(self.logged()[-1], "rm --force --volumes shared-postgres")
+
+    def test_a_different_nextest_version_is_refused_before_docker(self):
+        result = self.run_script(FAKE_NEXTEST_VERSION="0.0.1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs cargo-nextest", result.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_ci_installs_the_pinned_nextest(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn(f"tool: cargo-nextest@{pinned_nextest()}", workflow)
+
+    def test_the_shared_server_uses_the_fixture_image(self):
+        fixture = (ROOT / "rust/crates/baukit-test/src/postgres.rs").read_text(encoding="utf-8")
+        tag = re.search(r'POSTGRES_IMAGE_TAG: &str =\s*"([^"]+)"', fixture)
+        assert tag
+        self.assertIn(f'postgres_image="postgres:{tag.group(1)}"', SCRIPT.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -94,7 +94,7 @@ async fn cancel_claim_and_recover(
         _ => tokio::spawn(worker.run(shutdown.clone())),
     };
     wait_until(|| async {
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE job_outbox SET status%')")
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE job_outbox SET status%')")
                 .fetch_one(pool).await.expect("claim lock probe")
         }).await;
     if matches!(cancellation, ClaimCancellation::ShutdownRunner) {

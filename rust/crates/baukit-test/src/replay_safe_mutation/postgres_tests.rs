@@ -316,7 +316,11 @@ fn inputs() -> ReplayConformanceInputs {
 }
 
 async fn prepared_pool() -> Result<(crate::PostgresTestContainer, PgPool), Box<dyn StdError>> {
-    let fixture = crate::start_postgres().await?;
+    // SCHEMA creates server-wide roles that a shared server would collide on.
+    let fixture = crate::PostgresTestOptions::new()
+        .with_own_container()
+        .start()
+        .await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     for statement in SCHEMA {
         sqlx::query(statement).execute(&pool).await?;

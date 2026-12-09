@@ -2,10 +2,73 @@ use super::*;
 #[cfg(feature = "sqlx-postgres")]
 use sqlx::Connection as _;
 
+async fn own_postgres() -> Result<PostgresTestContainer, PostgresTestError> {
+    PostgresTestOptions::new()
+        .with_own_container()
+        .start()
+        .await
+}
+
+#[cfg(feature = "sqlx-postgres")]
+#[test]
+fn only_fixtures_that_need_no_container_may_share_a_server() {
+    assert!(PostgresTestOptions::new().may_share());
+    assert!(!PostgresTestOptions::new().with_own_container().may_share());
+    assert!(
+        !PostgresTestOptions::new()
+            .with_stable_host_port()
+            .may_share()
+    );
+}
+
+#[cfg(feature = "sqlx-postgres")]
+#[tokio::test]
+#[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
+async fn shared_server_fixtures_get_their_own_migrated_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    let server = own_postgres().await?;
+    let directory = migrations(&[("0001_fixture.sql", "CREATE TABLE fixture (id INT);")])?;
+    let shared = || {
+        PostgresTestOptions::new()
+            .with_migrations(directory.path())
+            .start_shared(server.connection_url().to_owned())
+    };
+    let first = shared().await?;
+    let second = shared().await?;
+    assert!(first.container().is_none());
+    assert!(matches!(first.fault(), Err(FaultError::NoContainer)));
+    assert_ne!(first.connection_url(), second.connection_url());
+    assert_ne!(first.connection_url(), server.connection_url());
+    let pool = sqlx::PgPool::connect(first.connection_url()).await?;
+    sqlx::query("INSERT INTO fixture VALUES (1)")
+        .execute(&pool)
+        .await?;
+    pool.close().await;
+    let other = sqlx::PgPool::connect(second.connection_url()).await?;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM fixture")
+        .fetch_one(&other)
+        .await?;
+    other.close().await;
+    assert_eq!(rows, 0);
+
+    let name = database_name(first.connection_url())?;
+    drop(first);
+    assert!(!database_exists(server.connection_url(), &name).await?);
+    Ok(())
+}
+
+#[cfg(feature = "sqlx-postgres")]
+fn database_name(url: &str) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(reqwest::Url::parse(url)?
+        .path()
+        .trim_start_matches('/')
+        .to_owned())
+}
+
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn starts_postgres_container() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = start_postgres().await?;
+    let fixture = own_postgres().await?;
     assert!(
         fixture
             .connection_url()
@@ -23,7 +86,11 @@ async fn starts_postgres_and_applies_migrations() -> Result<(), Box<dyn std::err
         directory.path().join("0001_fixture.sql"),
         "CREATE TABLE fixture (id BIGINT PRIMARY KEY);",
     )?;
-    let fixture = start_postgres_with_migrations(directory.path()).await?;
+    let fixture = PostgresTestOptions::new()
+        .with_own_container()
+        .with_migrations(directory.path())
+        .start()
+        .await?;
     let pool = sqlx::PgPool::connect(fixture.connection_url()).await?;
     let version = sqlx::query("SELECT current_setting('server_version_num') AS version")
         .fetch_one(&pool)
@@ -58,7 +125,7 @@ async fn starts_postgres_and_applies_migrations() -> Result<(), Box<dyn std::err
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn starts_an_overridden_image_tag() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = PostgresTestOptions::new()
+    let fixture = PostgresTestOptions::new().with_own_container()
         .with_image("postgres", "18.7-alpine3.23@sha256:60aac580d8dbe3093c097bb1d11f9e62999814d3a1da2c1aaf729c0b7db117f2")
         .start()
         .await?;
@@ -90,9 +157,10 @@ async fn starts_an_overridden_image_tag() -> Result<(), Box<dyn std::error::Erro
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn prepares_an_external_server_without_a_container() -> Result<(), Box<dyn std::error::Error>>
 {
-    let server = start_postgres().await?;
+    let server = own_postgres().await?;
     let directory = migrations(&[("0001_fixture.sql", "CREATE TABLE fixture (id INT);")])?;
     let fixture = PostgresTestOptions::new()
+        .with_own_container()
         .with_migrations(directory.path())
         .start_on(Some(server.connection_url().to_owned()))
         .await?;
@@ -165,6 +233,7 @@ async fn assert_app_role_is_bound_by_rls(
 async fn app_role_is_subject_to_row_level_security() -> Result<(), Box<dyn std::error::Error>> {
     let migrations = rls_migrations()?;
     let fixture = PostgresTestOptions::new()
+        .with_own_container()
         .with_app_role(PostgresAppRole::new("app_user", "app-secret")?)
         .with_migrations(migrations.path())
         .start()
@@ -189,7 +258,12 @@ async fn start_as_owner(
     files: &[(&str, &str)],
 ) -> Result<PostgresTestContainer, Box<dyn std::error::Error>> {
     let directory = migrations(files)?;
-    Ok(start_postgres_with_owner_migrations(directory.path(), owner).await?)
+    Ok(PostgresTestOptions::new()
+        .with_own_container()
+        .with_migration_owner(owner)
+        .with_migrations(directory.path())
+        .start()
+        .await?)
 }
 
 #[cfg(feature = "sqlx-postgres")]
@@ -240,7 +314,11 @@ async fn superuser_only_migrations_fail_under_the_owner() -> Result<(), Box<dyn 
         "ALTER ROLE CURRENT_USER BYPASSRLS;",
     ];
     let superuser = migrations(&[("0001_su.sql", &statements.concat())])?;
-    start_postgres_with_migrations(superuser.path()).await?;
+    PostgresTestOptions::new()
+        .with_own_container()
+        .with_migrations(superuser.path())
+        .start()
+        .await?;
 
     for sql in statements {
         let result =
@@ -319,6 +397,7 @@ async fn app_role_reaches_owner_tables_in_new_databases() -> Result<(), Box<dyn 
 {
     let directory = rls_migrations()?;
     let fixture = PostgresTestOptions::new()
+        .with_own_container()
         .with_app_role(PostgresAppRole::new("app_user", "app-secret")?)
         .with_migration_owner(PostgresMigrationOwner::new(
             "product_owner",
@@ -349,7 +428,7 @@ async fn app_role_reaches_owner_tables_in_new_databases() -> Result<(), Box<dyn 
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn rejects_an_existing_owner_with_other_attributes() -> Result<(), Box<dyn std::error::Error>>
 {
-    let server = start_postgres().await?;
+    let server = own_postgres().await?;
     let databases = PostgresTestDatabases::new(server.connection_url());
     databases
         .clone()
@@ -382,6 +461,7 @@ async fn database_exists(admin_url: &str, name: &str) -> Result<bool, sqlx::Erro
 async fn creates_and_drops_a_database_per_test() -> Result<(), Box<dyn std::error::Error>> {
     let migrations = rls_migrations()?;
     let fixture = PostgresTestOptions::new()
+        .with_own_container()
         .with_app_role(PostgresAppRole::new("app_user", "app-secret")?)
         .with_migrations(migrations.path())
         .start()
@@ -411,7 +491,7 @@ async fn creates_and_drops_a_database_per_test() -> Result<(), Box<dyn std::erro
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn external_server_databases_are_dropped() -> Result<(), Box<dyn std::error::Error>> {
-    let server = start_postgres().await?;
+    let server = own_postgres().await?;
     let databases = PostgresTestDatabases::new(server.connection_url());
     let database = databases.create().await?;
     let name = database.name().to_owned();
@@ -428,7 +508,7 @@ async fn external_server_databases_are_dropped() -> Result<(), Box<dyn std::erro
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn rejects_an_existing_superuser_as_app_role() -> Result<(), Box<dyn std::error::Error>> {
-    let server = start_postgres().await?;
+    let server = own_postgres().await?;
     let result = PostgresTestDatabases::new(server.connection_url())
         .with_app_role(PostgresAppRole::new("postgres", "postgres")?)
         .create()
@@ -441,7 +521,7 @@ async fn rejects_an_existing_superuser_as_app_role() -> Result<(), Box<dyn std::
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn audits_direct_user_root_foreign_keys() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = start_postgres().await?;
+    let fixture = own_postgres().await?;
     let pool = sqlx::PgPool::connect(fixture.connection_url()).await?;
     sqlx::query("CREATE TABLE erasure_users (id BIGINT PRIMARY KEY)")
         .execute(&pool)
@@ -502,7 +582,7 @@ async fn audits_direct_user_root_foreign_keys() -> Result<(), Box<dyn std::error
 #[tokio::test]
 #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
 async fn audits_same_named_tables_in_different_schemas() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = start_postgres().await?;
+    let fixture = own_postgres().await?;
     let pool = sqlx::PgPool::connect(fixture.connection_url()).await?;
     sqlx::raw_sql(
         "CREATE TABLE public.erasure_users (id BIGINT PRIMARY KEY); \

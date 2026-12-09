@@ -30,6 +30,10 @@ const JOBS_PER_PEER: usize = 10;
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 const LISTEN_LATENCY_BOUND: Duration = Duration::from_millis(500);
+/// Far beyond the latency bound, so only a wake-up can meet it.
+const IDLE_POLL: Duration = Duration::from_secs(60);
+/// Lets the runner finish its first, empty claim before the enqueue.
+const RUNNER_SETTLE: Duration = Duration::from_millis(500);
 
 struct PeerHandler {
     completed: AtomicUsize,
@@ -264,8 +268,8 @@ async fn listen_wakes_an_idle_runner_within_half_a_second() -> Result<(), Box<dy
     let wakeup = JobWakeup::new();
     let listener = spawn_enqueue_listener(pool.clone(), wakeup.clone(), shutdown.clone());
     let config = WorkerConfig {
-        poll_interval: Duration::from_millis(250),
-        idle_poll_max: Duration::from_secs(5),
+        poll_interval: IDLE_POLL,
+        idle_poll_max: IDLE_POLL,
         ..worker("listener")
     };
     let runner = WorkerRunner::new(
@@ -275,7 +279,8 @@ async fn listen_wakes_an_idle_runner_within_half_a_second() -> Result<(), Box<dy
     )?
     .with_wakeup(wakeup);
     let task = tokio::spawn(runner.run(shutdown.clone()));
-    tokio::time::sleep(Duration::from_secs(10)).await;
+    wait_for_listen(&pool).await?;
+    tokio::time::sleep(RUNNER_SETTLE).await;
     let enqueued = Instant::now();
     store.enqueue(NewJob::new(DELIVERY, json!({}), 1)).await?;
     wait_until(|| handler.completed.load(Ordering::SeqCst) == 1).await;
@@ -382,6 +387,25 @@ async fn status(pool: &PgPool, id: Uuid) -> Result<String, sqlx::Error> {
         .bind(id)
         .fetch_one(pool)
         .await
+}
+
+async fn wait_for_listen(pool: &PgPool) -> Result<(), Box<dyn Error>> {
+    tokio::time::timeout(WAIT_LIMIT, async {
+        loop {
+            let listening: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                 WHERE datname = current_database() AND query LIKE 'LISTEN %')",
+            )
+            .fetch_one(pool)
+            .await?;
+            if listening {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await??;
+    Ok(())
 }
 
 async fn wait_until(mut condition: impl FnMut() -> bool) {

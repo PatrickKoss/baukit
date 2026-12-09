@@ -15,6 +15,12 @@ const OTHER_KIND: &str = "other.job";
 const LEASE: Duration = Duration::from_secs(30);
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(20);
+/// The outage outlasts several store call timeouts and ends inside the lease, while the
+/// attempt still runs.
+const PAUSED_STORE_CALL_TIMEOUT: Duration = Duration::from_secs(1);
+const PAUSED_OUTAGE: Duration = Duration::from_secs(3);
+const PAUSED_ATTEMPT: Duration = Duration::from_secs(8);
+const PAUSED_LEASE: Duration = Duration::from_secs(20);
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
@@ -410,7 +416,12 @@ async fn postgres_shutdown_hands_a_long_final_attempt_to_another_worker()
 async fn postgres_pause_mid_run_keeps_the_runner_and_its_attempt_alive()
 -> Result<(), Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
+    // Pauses the server, so a shared one would stall other tests.
+    let fixture = baukit_test::PostgresTestOptions::new()
+        .with_own_container()
+        .with_migrations(migrations)
+        .start()
+        .await?;
     let pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_secs(1))
         .connect(fixture.connection_url())
@@ -420,10 +431,11 @@ async fn postgres_pause_mid_run_keeps_the_runner_and_its_attempt_alive()
     let shutdown = ShutdownToken::new(WAIT_LIMIT);
     let runner = WorkerRunner::new(
         Arc::new(store.clone()),
-        Arc::new(SleepingHandler(Duration::from_secs(15))),
+        Arc::new(SleepingHandler(PAUSED_ATTEMPT)),
         WorkerConfig {
-            lease_duration: Duration::from_secs(60),
+            lease_duration: PAUSED_LEASE,
             queue_sample_interval: Duration::from_secs(1),
+            store_call_timeout: PAUSED_STORE_CALL_TIMEOUT,
             ..config("paused-worker")
         },
     )?;
@@ -443,7 +455,7 @@ async fn postgres_pause_mid_run_keeps_the_runner_and_its_attempt_alive()
     })
     .await
     .expect("store health turns red while Postgres is paused");
-    tokio::time::sleep(Duration::from_secs(10)).await;
+    tokio::time::sleep(PAUSED_OUTAGE).await;
     assert!(!task.is_finished(), "the runner survives the outage");
     fixture
         .container()

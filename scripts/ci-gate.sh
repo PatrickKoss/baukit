@@ -180,7 +180,7 @@ step_rust_tests() {
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
-  cargo test --manifest-path rust/Cargo.toml "$@" -- --include-ignored --test-threads "$workers"
+  BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
 }
 
 step_rust_check() {

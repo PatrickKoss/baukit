@@ -35,7 +35,12 @@ struct Fixture {
 
 async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let postgres = baukit_test::start_postgres_with_migrations(migrations).await?;
+    // PgBouncer reaches the server over the container's bridge address.
+    let postgres = baukit_test::PostgresTestOptions::new()
+        .with_own_container()
+        .with_migrations(migrations)
+        .start()
+        .await?;
     let container = postgres
         .container()
         .ok_or("the PgBouncer test needs a Docker PostgreSQL container")?;
