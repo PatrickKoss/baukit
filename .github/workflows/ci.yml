@@ -377,6 +377,14 @@ jobs:
       - name: Host sysctls for local k3s
         run: sudo sysctl -w vm.overcommit_memory=1 vm.panic_on_oom=0 kernel.panic=10 kernel.panic_on_oops=1 fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
       - run: scripts/ci-gate.sh --step platform-e2e
+      - name: Upload platform e2e diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: platform-e2e-failure
+          if-no-files-found: warn
+          retention-days: 7
+          path: .ci-gate/platform-e2e/
 
   openapi-compatibility:
     name: OpenAPI compatibility check

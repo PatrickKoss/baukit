@@ -200,7 +200,7 @@ expo_android_launch() {
   expo_adb shell am force-stop "$app_id"
   expo_adb shell run-as "$app_id" rm -f "$RESULT_FILE" || return 1
   expo_adb logcat -c
-  expo_adb shell monkey -p "$app_id" -c android.intent.category.LAUNCHER 1 >/dev/null
+  expo_adb shell monkey -p "$app_id" -c android.intent.category.LAUNCHER 1 >"$artifacts/launch.txt" 2>&1
 }
 
 # Arguments: the failure marker, then every marker this launch must report.
