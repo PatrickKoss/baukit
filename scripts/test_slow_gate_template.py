@@ -57,7 +57,6 @@ class GateTemplateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("OK", result.stderr)
 
-
     def test_template_gate_disk_suite_passes(self):
         with tempfile.TemporaryDirectory() as directory:
             for source in SCRIPTS:
