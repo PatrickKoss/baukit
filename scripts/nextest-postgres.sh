@@ -1,3 +1,4 @@
+#!/bin/sh
 # Sourced by the scripts that run Rust tests under cargo-nextest against one shared PostgreSQL
 # server (rust-tests.sh, generated-fixture-gate.sh). The caller sets the traps: an EXIT trap
 # that calls remove_shared_postgres, and INT and TERM traps that exit, so the server goes on
