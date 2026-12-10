@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from typing import NamedTuple
 
+import yaml
+
 FALCO_DIR = Path(__file__).resolve().parent
 REPO_ROOT = FALCO_DIR.parents[2]
 SCRIPT = FALCO_DIR / "validate-rules.sh"
@@ -279,36 +281,135 @@ def rule_condition(text: str, name: str) -> str:
     return " ".join(match.group(1).split())
 
 
-def matches_comparisons(condition: str, event: dict[str, str]) -> bool:
-    # Evaluates and/or of "field = value" and "field startswith value" terms, the subset
-    # baukit_runc_init uses, left to right without precedence, so every or sits in parentheses.
-    # A field the event lacks never matches.
-    tokens = re.findall(r"\(|\)|\band\b|\bor\b|[^\s()]+ (?:=|startswith) [^\s()]+", condition)
+CONDITION_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|[(),]|[^\s(),"\']+')
+OPERATORS = {"=", "!=", "startswith", "in", "exists"}
 
-    def term(position: int) -> tuple[bool, int]:
-        if tokens[position] == "(":
-            value, position = expression(position + 1)
-            return value, position + 1
-        field, operator, expected = tokens[position].split(" ", 2)
-        actual = event.get(field)
-        if actual is None:
-            return False, position + 1
-        if operator == "=":
-            return actual == expected, position + 1
-        return actual.startswith(expected), position + 1
 
-    def expression(position: int) -> tuple[bool, int]:
-        value, position = term(position)
-        while position < len(tokens) and tokens[position] in ("and", "or"):
-            operator = tokens[position]
-            right, position = term(position + 1)
-            value = (value and right) if operator == "and" else (value or right)
+class FalcoDefinitions(NamedTuple):
+    macros: dict[str, str]
+    lists: dict[str, list[str]]
+
+
+NO_DEFINITIONS = FalcoDefinitions({}, {})
+
+
+def falco_definitions(*rules_texts: str) -> FalcoDefinitions:
+    macros: dict[str, str] = {}
+    lists: dict[str, list[str]] = {}
+    for text in rules_texts:
+        for item in yaml.safe_load(text):
+            if "override" in item:
+                continue
+            if "macro" in item:
+                macros[item["macro"]] = item["condition"]
+            elif "list" in item:
+                lists[item["list"]] = [str(value) for value in item["items"]]
+    return FalcoDefinitions(macros, lists)
+
+
+QUOTES = ('"', "'")
+
+
+def unquote(value: str) -> str:
+    quote = value[:1]
+    if quote in QUOTES and len(value) > 1 and value.endswith(quote):
+        return value[1:-1]
+    return value
+
+
+def compare(actual: str | None, operator: str, expected: str) -> bool:
+    if actual is None:
+        return False
+    if operator == "=":
+        return actual == expected
+    if operator == "!=":
+        return actual != expected
+    return actual.startswith(expected)
+
+
+class ConditionEvaluator:
+    """Evaluates the subset of Falco's condition language the baukit rules use on one event.
+
+    As in Falco, a field the event lacks fails every comparison, not binds tighter than and, and
+    and binds tighter than or. A term this subset does not know raises instead of guessing.
+    """
+
+    def __init__(self, definitions: FalcoDefinitions, event: dict[str, str]) -> None:
+        self.definitions = definitions
+        self.event = event
+
+    def evaluate(self, condition: str) -> bool:
+        tokens = CONDITION_TOKEN.findall(condition)
+        value, position = self.disjunction(tokens, 0)
+        if position != len(tokens):
+            raise AssertionError(f"unparsed condition: {condition}")
+        return value
+
+    def disjunction(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        value, position = self.conjunction(tokens, position)
+        while position < len(tokens) and tokens[position] == "or":
+            right, position = self.conjunction(tokens, position + 1)
+            value = value or right
         return value, position
 
-    value, position = expression(0)
-    if position != len(tokens):
-        raise AssertionError(f"unparsed condition: {condition}")
-    return value
+    def conjunction(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        value, position = self.negation(tokens, position)
+        while position < len(tokens) and tokens[position] == "and":
+            right, position = self.negation(tokens, position + 1)
+            value = value and right
+        return value, position
+
+    def negation(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        if tokens[position] != "not":
+            return self.term(tokens, position)
+        value, position = self.negation(tokens, position + 1)
+        return not value, position
+
+    def term(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        token = tokens[position]
+        if token == "(":
+            value, position = self.disjunction(tokens, position + 1)
+            if tokens[position] != ")":
+                raise AssertionError(f"unbalanced parentheses at {tokens[position:]}")
+            return value, position + 1
+        operator = tokens[position + 1] if position + 1 < len(tokens) else ""
+        if operator in OPERATORS:
+            return self.comparison(tokens, position)
+        if token not in self.definitions.macros:
+            raise AssertionError(f"no macro {token} and no known operator after it")
+        return self.evaluate(self.definitions.macros[token]), position + 1
+
+    def comparison(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        actual = self.event.get(tokens[position])
+        operator = tokens[position + 1]
+        if operator == "exists":
+            return actual is not None, position + 2
+        if operator == "in":
+            expected, position = self.values(tokens, position + 2)
+            return actual in expected, position
+        return compare(actual, operator, unquote(tokens[position + 2])), position + 3
+
+    def values(self, tokens: list[str], position: int) -> tuple[set[str], int]:
+        if tokens[position] != "(":
+            raise AssertionError(f"in needs a parenthesized list at {tokens[position:]}")
+        expected: set[str] = set()
+        position += 1
+        while tokens[position] != ")":
+            if tokens[position] != ",":
+                expected |= self.expand(tokens[position])
+            position += 1
+        return expected, position + 1
+
+    def expand(self, item: str) -> set[str]:
+        if item not in self.definitions.lists:
+            return {unquote(item)}
+        return {value for nested in self.definitions.lists[item] for value in self.expand(nested)}
+
+
+def matches(
+    condition: str, event: dict[str, str], definitions: FalcoDefinitions = NO_DEFINITIONS
+) -> bool:
+    return ConditionEvaluator(definitions, event).evaluate(condition)
 
 
 def config_maps(rendered: str) -> dict[str, str]:
@@ -377,9 +478,9 @@ class RuntimeExecTest(unittest.TestCase):
 
         for exe in ("runc", "/proc/self/fd/6"):
             with self.subTest(exe=exe):
-                self.assertTrue(matches_comparisons(condition, {**base, "proc.exe": exe}))
+                self.assertTrue(matches(condition, {**base, "proc.exe": exe}))
         memfd = {**base, "proc.exe": "6", "proc.exepath": "memfd:runc_cloned:/proc/self/exe"}
-        self.assertTrue(matches_comparisons(condition, memfd))
+        self.assertTrue(matches(condition, memfd))
 
     def test_a_command_started_by_an_exec_is_not_runc_init(self) -> None:
         condition = macro_condition(self.rules, "baukit_runc_init")
@@ -406,7 +507,7 @@ class RuntimeExecTest(unittest.TestCase):
 
         for name, event in exec_events.items():
             with self.subTest(name):
-                self.assertFalse(matches_comparisons(condition, event))
+                self.assertFalse(matches(condition, event))
 
     def test_serving_container_rule_skips_only_runc_init(self) -> None:
         condition = rule_condition(self.rules, "Baukit unexpected process in api or worker")
@@ -530,6 +631,124 @@ class RuntimeExecTest(unittest.TestCase):
             self.assertTrue(item.startswith("readiness-check check-http "), item)
             self.assertIn("--namespace=kyverno ", item)
         self.assertIn("and not baukit_kyverno_chart_test", condition)
+
+
+def upstream_falco_rules() -> str:
+    image = tomllib.loads((REPO_ROOT / "deploy/tools.toml").read_text(encoding="utf-8"))["images"][
+        "falco"
+    ]
+    reference = f"docker.io/{image.split(':', 1)[0]}@{image.split('@', 1)[1]}"
+    result = PROCESS_RUNNER.run_process(
+        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "cat"]
+        + [reference, "/etc/falco/falco_rules.yaml"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise AssertionError(result.stderr)
+    return result.stdout
+
+
+PROTECTED_EXEC_RULE = "Baukit exec into protected platform namespace"
+POSTGRES_PROCESS = {
+    "evt.type": "execve",
+    "k8s.ns.name": "postgres",
+    "k8s.pod.name": "postgres-cluster-1",
+    "container.name": "postgres",
+    "container.image.repository": "ghcr.io/cloudnative-pg/postgresql",
+}
+# The instance manager is PID 1 of the postgres container and leads process group 1 there.
+INSTANCE_MANAGER_CHILD = {
+    **POSTGRES_PROCESS,
+    "proc.pgid": "2650",
+    "proc.vpgid": "1",
+}
+PG_CTL_STOP = {
+    "proc.name": "pg_ctl",
+    "proc.cmdline": "pg_ctl -D /var/lib/postgresql/data/pgdata -m smart stop -w -t 180",
+    "proc.pid": "2771",
+}
+# runc calls setsid() before it starts the exec'd command, which leads its own process group.
+PROTECTED_EXEC = {
+    **POSTGRES_PROCESS,
+    "proc.name": "sh",
+    "proc.cmdline": "sh -c echo falco-e2e-protected-exec",
+    "proc.pid": "4200",
+    "proc.pgid": "4200",
+    "proc.vpgid": "57",
+}
+
+
+class ProtectedExecTest(unittest.TestCase):
+    """Runs the protected exec rule over process starts as Falco reported them.
+
+    Falco reads pid, pgid and vpgid from the execve event. It takes proc.pname and proc.vpid from
+    its thread table, which on a shared-kernel cluster loses parents and mixes them up, and then
+    reports the host pid as proc.vpid.
+    """
+
+    definitions: FalcoDefinitions
+    condition: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        rules = BAUKIT_RULES.read_text(encoding="utf-8")
+        cls.definitions = falco_definitions(upstream_falco_rules(), rules)
+        cls.condition = next(
+            item["condition"]
+            for item in yaml.safe_load(rules)
+            if item.get("rule") == PROTECTED_EXEC_RULE
+        )
+
+    def fires(self, event: dict[str, str]) -> bool:
+        leader = str(event["proc.pid"] == event["proc.pgid"]).lower()
+        return matches(self.condition, {**event, "proc.is_pgid_leader": leader}, self.definitions)
+
+    def test_a_child_of_the_instance_manager_with_a_lost_parent_is_not_an_exec(self) -> None:
+        # Full gate 2026-12-10: CNPG's instance manager stops PostgreSQL with pg_ctl on SIGTERM
+        # (TryShuttingDownSmartFast, smartShutdownTimeout 180) and Falco had lost the parent.
+        event = {
+            **INSTANCE_MANAGER_CHILD,
+            **PG_CTL_STOP,
+            "k8s.pod.name": "postgres-cluster-restore-test-1",
+            "proc.vpid": "2771",
+        }
+
+        self.assertFalse(self.fires(event))
+
+    def test_a_child_whose_parent_falco_names_runc_is_not_an_exec(self) -> None:
+        event = {**INSTANCE_MANAGER_CHILD, **PG_CTL_STOP, "proc.vpid": "88", "proc.pname": "runc"}
+
+        self.assertFalse(self.fires(event))
+
+    def test_a_container_entrypoint_with_a_lost_thread_is_not_an_exec(self) -> None:
+        event = {
+            **POSTGRES_PROCESS,
+            "proc.name": "manager",
+            "proc.cmdline": "manager instance run --status-port-tls --log-level=info",
+            "proc.pid": "2650",
+            "proc.pgid": "2650",
+            "proc.vpgid": "1",
+            "proc.vpid": "2650",
+        }
+
+        self.assertFalse(self.fires(event))
+
+    def test_a_kubectl_exec_fires_whatever_falco_knows_of_its_parent(self) -> None:
+        parents = {
+            "runc": {"proc.pname": "runc", "proc.vpid": "57"},
+            "lost": {"proc.vpid": "4200"},
+            "shim after runc exited": {"proc.pname": "containerd-shim", "proc.vpid": "57"},
+        }
+
+        for name, parent in parents.items():
+            with self.subTest(name):
+                self.assertTrue(self.fires({**PROTECTED_EXEC, **parent}))
+
+    def test_an_exec_of_the_instance_manager_command_fires(self) -> None:
+        event = {**PROTECTED_EXEC, **PG_CTL_STOP, "proc.pgid": "2771", "proc.vpid": "57"}
+
+        self.assertTrue(self.fires(event))
 
 
 if __name__ == "__main__":
