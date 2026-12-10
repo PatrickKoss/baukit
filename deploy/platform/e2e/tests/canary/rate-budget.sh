@@ -6,9 +6,8 @@
 # One client floods https://HOST for at least flood_seconds from two loops that open a new connection
 # per round, while it asks https://OTHER/OTHER_PATH, a route on another Gateway, a few times a second
 # on fresh connections. It passes when the rate limit on HOST refused the client, all connections
-# together got no more than one client's budget for the time the flood ran, and OTHER answered every
-# request with 200. A limit keyed per connection instead of per client would let the flood through
-# at least rate * flood_seconds past that budget.
+# together got no more than the token buckets Traefik can have handed that client for the time the
+# flood ran, and OTHER answered every request with 200.
 #
 # Every request through PORT comes from one address, so the counts hold however slow the runner is.
 # A single request's answer from HOST does not: the flood reaches Traefik in waves, one per round
@@ -77,17 +76,19 @@ codes() { sort | uniq -c | tr -s ' \n' ' '; }
 accepted=$(cat "$dir"/flood-* | grep -c '^200 ' || true)
 refused=$(cat "$dir"/flood-* | grep -c '^429 [0-9]' || true)
 reloaded=$((reloads_after - reloads_before))
-# Each reload starts a new bucket with a full burst. One more burst covers a bucket that Traefik
-# dropped after a second without requests and started again full:
-# https://github.com/traefik/traefik/blob/v3.8.0/pkg/middlewares/ratelimiter/rate_limiter.go
+# Each reload starts a new bucket with a full burst. Traefik also drops a bucket that saw no request
+# for more than a second (its expiry is a whole second), and the next request starts a full one. A
+# port-forward stall of a second does that, and the dropped bucket would have refilled by `rate`
+# tokens over the gap, so each drop adds at most burst - rate, and at most one fits in each second:
+# https://github.com/traefik/traefik/blob/v3.8.0/pkg/middlewares/ratelimiter/ttlmap/ttlmap.go
 budget=$(awk -v burst="$burst" -v rate="$average_per_second" -v seconds="$seconds" -v reloaded="$reloaded" \
-  'BEGIN { printf "%d", burst * (reloaded + 2) + rate * seconds }')
+  'BEGIN { printf "%d", burst * (reloaded + 1) + rate * seconds + (burst - rate) * int(seconds) }')
 echo "flood on $host from $flooders loops: $accepted accepted, $refused refused by the rate limit," \
   "$(cut -d ' ' -f 1 "$dir"/flood-* | codes)in ${seconds}s with $reloaded reloads, budget $budget;" \
   "$other on fresh connections: $(cat "$dir"/sibling-* | codes)"
 [ "$refused" -gt 0 ] || { echo "the rate limit on $host never refused the client over its budget" >&2; exit 1; }
 [ "$accepted" -le "$budget" ] ||
-  { echo "$host accepted $accepted requests, more than one client's budget of $budget" >&2; exit 1; }
+  { echo "$host accepted $accepted requests, more than the buckets Traefik can have handed one client, $budget" >&2; exit 1; }
 [ "${#probes[@]}" -gt 0 ] || { echo "$other was never asked during the flood" >&2; exit 1; }
 if [ -n "$(cat "$dir"/sibling-* | grep -v '^200$' || true)" ]; then
   echo "$other did not answer 200 to every request while $host was over its budget" >&2
