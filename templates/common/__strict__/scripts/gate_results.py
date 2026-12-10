@@ -88,6 +88,7 @@ CONTEXT_EXCLUDED = frozenset(
     {
         CACHE_SWITCH,
         "BAUKIT_GATE_LOG_DIR",
+        "BAUKIT_GATE_REQUESTED_AT",
         "BAUKIT_GATE_STEPS",
         "BAUKIT_GATE_CORES",
         "BAUKIT_GATE_WORKERS",

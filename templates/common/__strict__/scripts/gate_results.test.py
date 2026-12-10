@@ -211,6 +211,11 @@ class KeyTests(unittest.TestCase):
         }
         self.assertEqual(self.repository.keys(), self.repository.keys(environment=environment))
 
+    def test_runs_requested_at_different_times_share_the_keys(self):
+        first = self.repository.keys(environment={"BAUKIT_GATE_REQUESTED_AT": "1000"})
+        second = self.repository.keys(environment={"BAUKIT_GATE_REQUESTED_AT": "2000"})
+        self.assertEqual(first, second)
+
     def test_the_base_resolves_to_a_commit(self):
         head = self.repository.git("rev-parse", "HEAD")
         scope = results.run_scope({"BAUKIT_GATE_BASE": "HEAD"}, self.repository.git)
