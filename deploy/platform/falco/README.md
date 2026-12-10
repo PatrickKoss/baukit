@@ -27,6 +27,11 @@ label `k8s_audit`).
 next to the upstream `falco_rules.yaml`. It adds the baukit app and platform rules and the noise macros
 from the FA0 spike. Falco reloads the directory when the ConfigMap changes.
 
+Falco runs with `rule_matching: all`, so every rule that matches an event fires. With Falco's default,
+`first`, the upstream rules load first and an upstream Notice hides a baukit rule on the same event.
+In one CI run, Falco gave a `kubectl exec` shell in `postgres` a stale `nginx` grandparent. "Run shell
+untrusted" matched first, and "Baukit exec into protected platform namespace" never fired.
+
 `k8saudit-rules/baukit.k8saudit.rules.yaml` becomes `falco-k8saudit-rules` for the k8saudit release:
 
 | Rule | Priority | Fires on |
