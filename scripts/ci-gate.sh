@@ -5,7 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 usage() {
-  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -494,17 +494,24 @@ require_writable_targets() {
   done
 }
 
+uncached_step_note() {
+  if [ -z "${BAUKIT_GATE_RUN_ID:-}" ] && [ -z "${CI:-}" ]; then
+    echo "gate: --step $1 neither reads nor stores the result cache; scripts/ci-gate.sh --only $1 does" >&2
+  fi
+}
+
 case "${1:-}" in
   --list-steps)
     list_steps
     ;;
   --step)
     [ "$#" -eq 2 ] || usage
+    uncached_step_note "$2"
     pin_rustc_wrapper
     require_writable_targets "$2"
     "step_$(printf %s "$2" | tr - _)"
     ;;
-  "" | --affected | --tier | --plan | --no-cache)
+  "" | --affected | --tier | --only | --plan | --no-cache)
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"
