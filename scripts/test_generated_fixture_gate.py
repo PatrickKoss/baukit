@@ -126,12 +126,13 @@ class FixtureBackendTestRunTests(unittest.TestCase):
         self.assertIn("fixture_cargo nextest run", self.body)
         self.assertIn("--workspace", self.body)
         self.assertIn("--all-targets --run-ignored all", self.body)
-        self.assertIn('--workspace --doc', self.body)
+        self.assertIn("--workspace --doc", self.body)
         self.assertNotIn("--include-ignored", self.code)
         self.assertNotIn("--test openapi_drift", self.code)
 
     def test_the_server_is_named_per_lane_and_removed_on_exit(self):
-        self.assertIn('"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"', self.body)
+        name = '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"'
+        self.assertIn(name, self.body)
         self.assertIn("trap remove_shared_postgres EXIT", self.code)
         self.assertIn("trap 'exit 130' INT", self.code)
 

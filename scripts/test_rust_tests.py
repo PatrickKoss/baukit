@@ -15,7 +15,9 @@ SCRIPT = ROOT / "scripts" / "rust-tests.sh"
 FAKE_DOCKER = """#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
-  run) [ -z "${FAKE_DOCKER_RUN_STATUS:-}" ] || exit "$FAKE_DOCKER_RUN_STATUS"; echo shared-postgres ;;
+  run)
+    [ -z "${FAKE_DOCKER_RUN_STATUS:-}" ] || exit "$FAKE_DOCKER_RUN_STATUS"
+    echo shared-postgres ;;
   port) echo 127.0.0.1:55432 ;;
 esac
 """
