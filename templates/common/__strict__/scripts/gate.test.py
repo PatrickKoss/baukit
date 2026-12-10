@@ -939,6 +939,83 @@ class MinimumCoresTests(unittest.TestCase):
         self.assertIn("must be a table", error([1]))
 
 
+class MaxCoresTests(unittest.TestCase):
+    def runner(self, maximums, history=None, cores=24):
+        if history is None:
+            history = "".join(f"{step.name} 1\n" for step in STEPS) + "playwright 1500\n"
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
+        (directory / "step-seconds.txt").write_text(history)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        budget = gate.CoreBudget(cores, None, 1024, gate.EmulatorReserve(2))
+        budget.cap_cores(maximums)
+        context = gate.RunContext([], directory, {}, costs={"playwright": gate.StepCost(cores=2)})
+        return gate.Runner(planned, context, budget=budget)
+
+    def step(self, runner, name):
+        return next(item.step for item in runner.planned if item.step.name == name)
+
+    def test_the_grant_never_exceeds_the_cap_plus_the_step_cost(self):
+        runner = self.runner({"playwright": 5})
+        cores, drawn = runner.cores_for(self.step(runner, "playwright"))
+        self.assertTrue(drawn)
+        self.assertEqual(cores, 5 + 2)
+        self.assertEqual(runner.workers(self.step(runner, "playwright"), cores), 5)
+        self.assertEqual(runner.budget.available(), 24 - 7)
+
+    def test_the_even_share_and_the_emulator_reserve_are_capped_too(self):
+        runner = self.runner({"rust-tests": 1, "android-e2e": 3}, history="")
+        self.assertEqual(runner.step_share(self.step(runner, "rust-tests")), 1)
+        cores, _ = runner.cores_for(self.step(runner, "android-e2e"))
+        self.assertLessEqual(cores, 3)
+
+    def test_the_remainder_lets_a_waiting_short_step_start(self):
+        uncapped = self.runner({}, cores=8)
+        uncapped.cores_for(self.step(uncapped, "playwright"))
+        self.assertLessEqual(uncapped.budget.available(), 0)
+
+        capped = self.runner({"playwright": 2}, cores=8)
+        capped.cores_for(self.step(capped, "playwright"))
+        self.assertEqual(capped.budget.available(), 8 - 2 - 2)
+        started = []
+        short = threading.Thread(
+            target=lambda: started.append(capped.cores_for(self.step(capped, "mobile-unit"))[0]),
+            daemon=True,
+        )
+        short.start()
+        short.join(2)
+        self.assertEqual(len(started), 1)
+        self.assertGreaterEqual(started[0], 1)
+
+    def test_settings_are_read_and_checked(self):
+        self.assertEqual(gate.max_cores({}), {})
+        self.assertEqual(gate.max_cores({"quality": {"max_cores": {"images": 6}}}), {"images": 6})
+
+        def error(value, minimums=None):
+            quality = {"max_cores": value}
+            if minimums is not None:
+                quality["min_cores"] = minimums
+            return gate.max_cores_error({"quality": quality}, STEPS)
+
+        self.assertIsNone(gate.max_cores_error({}, STEPS))
+        self.assertIsNone(error({"images": 6}, {"images": 6}))
+        self.assertIn("quality.max_cores names unknown step gone", error({"gone": 2}))
+        self.assertIn("max_cores.images must be a positive integer, got 0", error({"images": 0}))
+        self.assertIn("got True", error({"images": True}))
+        self.assertIn("quality.max_cores must be a table", error([1]))
+        self.assertIn("images 4 is below its min_cores 6", error({"images": 4}, {"images": 6}))
+
+
+class RunIdTests(unittest.TestCase):
+    def test_each_run_gets_its_own_id_even_under_an_outer_gate(self):
+        selection = gate.Selection(True, [])
+        with unittest.mock.patch.dict(os.environ, {"BAUKIT_GATE_RUN_ID": "outer"}):
+            first = gate.run_environment("full", None, selection)["BAUKIT_GATE_RUN_ID"]
+            second = gate.run_environment("full", None, selection)["BAUKIT_GATE_RUN_ID"]
+        self.assertNotIn("outer", (first, second))
+        self.assertNotEqual(first, second)
+
+
 class WaitsForTests(unittest.TestCase):
     def waits(self, settings=None, steps=STEPS):
         return gate.step_waits(steps, gate.waits_for_settings(settings or {}))

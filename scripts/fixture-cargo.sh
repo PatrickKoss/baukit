@@ -35,3 +35,11 @@ fresh_fixture_dir() {
     rm -rf "${1:?}"
     mkdir -p "$1"
 }
+
+# With BAUKIT_FIXTURE_QUEUE set, lanes share the flavors: mkdir is atomic, so exactly one lane
+# claims each flavor. Without it every flavor is this lane's.
+claim_fixture_flavor() {
+    [[ -z "${BAUKIT_FIXTURE_QUEUE:-}" ]] && return 0
+    mkdir -p "$BAUKIT_FIXTURE_QUEUE"
+    mkdir "$BAUKIT_FIXTURE_QUEUE/$1" 2>/dev/null
+}

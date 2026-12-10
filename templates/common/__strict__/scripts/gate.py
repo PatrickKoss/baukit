@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import tomllib
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,6 +110,7 @@ CORES_PER_EMULATOR = 2
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
 # android-broker.sh keeps device leases while this PID lives, so they outlast the boot step.
 DEVICE_OWNER_VARIABLE = "BAUKIT_QA_DEVICE_OWNER_PID"
+RUN_ID_VARIABLE = "BAUKIT_GATE_RUN_ID"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("backend", "fuzz", "images", "kani")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
@@ -518,6 +520,7 @@ class CoreBudget:
         self.emulator_steps = emulators.steps
         self.reserved = 0
         self.minimums: dict[str, int] = {}
+        self.maximums: dict[str, int] = {}
         self.held_for_minimums = 0
         self.debt = 0
         self.order = StartOrder()
@@ -539,6 +542,13 @@ class CoreBudget:
         """Set each named step's minimum cores, clamped to the budget."""
         self.minimums = {name: min(self.cores, max(1, cores)) for name, cores in minimums.items()}
 
+    def cap_cores(self, maximums: dict[str, int]) -> None:
+        """Set each named step's most worker cores; the rest stays free for other steps."""
+        self.maximums = {name: max(1, cores) for name, cores in maximums.items()}
+
+    def capped(self, name: str, cores: int) -> int:
+        return min(cores, self.maximums.get(name, cores))
+
     def hold_for_minimums(self, cores: int) -> None:
         """Hold cores back from other steps while steps with a minimum wait for it."""
         with self.condition:
@@ -559,13 +569,16 @@ class CoreBudget:
             cores = max(1, cores // self.pool.live_gates())
         return split_workers(cores, lanes, self.memory_mb, self.worker_memory_mb)
 
-    def weighted_share(self, lanes: int, seconds: int, total_seconds: int) -> int:
+    def weighted_share(
+        self, lanes: int, seconds: int, total_seconds: int, cap: int | None = None
+    ) -> int:
         even = self.share(lanes)
         if seconds <= 0 or total_seconds <= 0:
-            return even
+            return even if cap is None else min(even, cap)
         ceiling = self.share(1)
         weighted = -(-ceiling * seconds // total_seconds)
-        return max(even, min(ceiling, weighted, max(1, self.available())))
+        share = max(even, min(ceiling, weighted, max(1, self.available())))
+        return share if cap is None else min(share, cap)
 
     def acquire(
         self,
@@ -785,16 +798,35 @@ def min_cores(settings: dict) -> dict[str, int]:
     return dict(settings.get("quality", {}).get("min_cores", {}))
 
 
-def min_cores_error(settings: dict, steps: list[Step]) -> str | None:
-    configured = settings.get("quality", {}).get("min_cores", {})
+def max_cores(settings: dict) -> dict[str, int]:
+    return dict(settings.get("quality", {}).get("max_cores", {}))
+
+
+def core_table_error(settings: dict, steps: list[Step], key: str) -> str | None:
+    configured = settings.get("quality", {}).get(key, {})
     if not isinstance(configured, dict):
-        return "gate: quality.min_cores must be a table of step names to positive integers"
+        return f"gate: quality.{key} must be a table of step names to positive integers"
     names = {step.name for step in steps}
     for name, cores in configured.items():
         if name not in names:
-            return f"gate: quality.min_cores names unknown step {name}"
+            return f"gate: quality.{key} names unknown step {name}"
         if isinstance(cores, bool) or not isinstance(cores, int) or cores < 1:
-            return f"gate: quality.min_cores.{name} must be a positive integer, got {cores!r}"
+            return f"gate: quality.{key}.{name} must be a positive integer, got {cores!r}"
+    return None
+
+
+def min_cores_error(settings: dict, steps: list[Step]) -> str | None:
+    return core_table_error(settings, steps, "min_cores")
+
+
+def max_cores_error(settings: dict, steps: list[Step]) -> str | None:
+    error = core_table_error(settings, steps, "max_cores")
+    if error is not None:
+        return error
+    minimums = min_cores(settings)
+    for name, cap in max_cores(settings).items():
+        if minimums.get(name, 0) > cap:
+            return f"gate: quality.max_cores.{name} {cap} is below its min_cores {minimums[name]}"
     return None
 
 
@@ -1147,13 +1179,14 @@ class Runner:
     def step_share(self, step: Step) -> int:
         lanes = len(self.open_lanes)
         seconds = self.expected.get(step.name, 0)
+        cap = self.budget.maximums.get(step.name)
         if seconds == 0 or step.name not in self.pending:
             self.pending.discard(step.name)
-            return self.budget.share(lanes)
+            return self.budget.capped(step.name, self.budget.share(lanes))
         mean = sum(self.expected.values()) // len(self.expected)
         total = sum(self.expected.get(name, mean) for name in self.pending)
         self.pending.discard(step.name)
-        return self.budget.weighted_share(lanes, seconds, total)
+        return self.budget.weighted_share(lanes, seconds, total, cap)
 
     def priority(self, step: Step) -> Priority:
         seconds = remaining_seconds(step.name, self.before, self.expected)
@@ -1171,7 +1204,11 @@ class Runner:
         if step.name in self.budget.emulator_steps:
             reserve = self.budget.emulator_cores
             cores = self.budget.acquire(
-                max(share, reserve), reserve, debt=extra, holds=Holds.NONE, priority=priority
+                self.budget.capped(step.name, max(share, reserve)),
+                reserve,
+                debt=extra,
+                holds=Holds.NONE,
+                priority=priority,
             )
             with self.lock:
                 self.emulators_waiting.discard(step.name)
@@ -1680,6 +1717,7 @@ def worker_budget(
         pool,
     )
     budget.require_minimums(min_cores(settings))
+    budget.cap_cores(max_cores(settings))
     extras.extend(cost_lines(step_costs(settings)))
     if pool is not None:
         extras.append(f"cores: {budget.cores} slots shared through {pool.directory}")
@@ -1698,6 +1736,9 @@ def worker_budget(
     if budget.minimums:
         minimums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.minimums.items()))
         extras.append(f"workers: minimum cores, held back until the step starts: {minimums}")
+    if budget.maximums:
+        maximums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.maximums.items()))
+        extras.append(f"workers: most cores a step gets, step costs on top: {maximums}")
     return budget
 
 
@@ -1911,6 +1952,7 @@ def plan_or_disk_exit(
 def run_environment(mode: str, base: str | None, selection: Selection) -> dict[str, str]:
     environment = dict(os.environ)
     environment.setdefault(DEVICE_OWNER_VARIABLE, str(os.getpid()))
+    environment[RUN_ID_VARIABLE] = uuid.uuid4().hex
     environment["BAUKIT_GATE_MODE"] = mode
     environment["BAUKIT_GATE_BASE"] = base or ""
     environment["BAUKIT_GATE_TOKENS"] = " ".join(sorted(selection.tokens))
@@ -1994,6 +2036,7 @@ def run_command(arguments: argparse.Namespace) -> int:
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
         or min_cores_error(settings, steps)
+        or max_cores_error(settings, steps)
         or step_costs_error(settings, {step.name for step in steps}, set(light))
         or jobserver_error(settings)
         or admission_error(settings)

@@ -207,6 +207,7 @@ class KeyTests(unittest.TestCase):
             "BAUKIT_GATE_CORES": "3",
             "BAUKIT_GATE_LOG_DIR": "/x",
             "BAUKIT_QA_DEVICE_OWNER_PID": "4242",
+            "BAUKIT_GATE_RUN_ID": "0f3c",
             "CARGO_HOME": "/y",
         }
         self.assertEqual(self.repository.keys(), self.repository.keys(environment=environment))

@@ -39,10 +39,13 @@ def listed_steps():
     return load_gate().parse_steps(output)
 
 
-def shard_flavors():
+def queue_flavors():
     text = GATE_SCRIPT.read_text()
-    shards = dict(re.findall(r'^fixture_shard_(\d+)="([^"]+)"$', text, re.MULTILINE))
-    return {number: flavors.split() for number, flavors in shards.items()}
+    return re.search(r'^fixture_queue_order="([^"]+)"$', text, re.MULTILINE).group(1).split()
+
+
+def fixture_lane_numbers():
+    return sorted(re.findall(r"^step_fixture_(\d+)\(\)", GATE_SCRIPT.read_text(), re.MULTILINE))
 
 
 def fixture_script_flavors():
@@ -114,13 +117,13 @@ class CiGateTests(unittest.TestCase):
         for step in listed_steps():
             self.assertIn(step.name.replace("-", "_"), functions, step.name)
 
-    def test_shards_cover_every_fixture_flavor_exactly_once(self):
-        assigned = [flavor for flavors in shard_flavors().values() for flavor in flavors]
-        self.assertCountEqual(assigned, fixture_script_flavors())
+    def test_the_queue_holds_every_fixture_flavor_exactly_once(self):
+        self.assertCountEqual(queue_flavors(), fixture_script_flavors())
 
-    def test_each_shard_has_its_own_step_and_lane(self):
+    def test_three_fixture_lanes_share_the_queue(self):
+        self.assertEqual(fixture_lane_numbers(), ["1", "2", "3"])
         steps = {step.name: step for step in listed_steps()}
-        for number in shard_flavors():
+        for number in fixture_lane_numbers():
             step = steps[f"fixture-{number}"]
             self.assertEqual(step.lane, f"fixtures-{number}")
             self.assertIn("fixtures", step.tokens)
@@ -128,10 +131,10 @@ class CiGateTests(unittest.TestCase):
 
     def test_parallel_fixture_steps_keep_separate_cargo_build_dirs(self):
         gate = GATE_SCRIPT.read_text()
-        step = r"^step_fixture_{}\(\) {{ run_fixture_flavors \S+ (\S+); }}"
+        step = r"^step_fixture_{}\(\) {{ run_fixture_queue (\S+); }}"
         names = [
             re.search(step.format(number), gate, re.MULTILINE).group(1)
-            for number in shard_flavors()
+            for number in fixture_lane_numbers()
         ]
         self.assertEqual(len(names), len(set(names)), names)
 
@@ -140,7 +143,7 @@ class CiGateTests(unittest.TestCase):
         packages = steps["fixture-ts-packages"]
         self.assertEqual((packages.lane, packages.after), ("ts", ("ts-install",)))
         self.assertTrue({"fixtures", "native-android"} <= packages.tokens)
-        for name in ("fixture-1", "fixture-2", "native-android"):
+        for name in ("fixture-1", "fixture-2", "fixture-3", "native-android"):
             with self.subTest(step=name):
                 self.assertEqual(steps[name].after, ("fixture-ts-packages",))
         order = [step.name for step in listed_steps() if step.lane == "ts"]
@@ -160,20 +163,24 @@ class CiGateTests(unittest.TestCase):
                 self.assertIn(builder, steps[step].after)
         run_fixture = re.search(r"^run_fixture_flavors" + marker, text, re.M)
         self.assertIsNotNone(run_fixture)
-        for step in ("fixture-1", "fixture-2"):
+        for step in ("fixture-1", "fixture-2", "fixture-3"):
             self.assertIn(run_fixture.group(1), steps[step].after)
 
     def test_fixture_lanes_answer_to_the_fixtures_token(self):
         selected = {step.name for step in listed_steps() if "fixtures" in step.tokens}
         self.assertEqual(
             selected,
-            {"fixture-1", "fixture-2", "affected-fixture", "fixture-ts-packages"},
+            {"fixture-1", "fixture-2", "fixture-3", "affected-fixture", "fixture-ts-packages"},
         )
 
     def test_standalone_fixture_steps_stay_callable(self):
         text = GATE_SCRIPT.read_text()
         self.assertIn("step_generated_fixture()", text)
         self.assertIn("step_platform_fixture()", text)
+
+    def test_platform_validate_runs_in_its_own_lane_on_every_run(self):
+        step = {step.name: step for step in listed_steps()}["platform-validate"]
+        self.assertEqual((step.lane, step.after, step.mode), ("platform-validate", (), "always"))
 
     def test_platform_e2e_is_its_own_selected_lane(self):
         step = {step.name: step for step in listed_steps()}["platform-e2e"]
@@ -229,7 +236,7 @@ class CiGateTests(unittest.TestCase):
             selection = gate.select([path], affected, shared)
             return {item.step.name for item in gate.plan(steps, selection)}
 
-        build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "android"}
+        build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "fixtures-3", "android"}
         for path in (
             "deploy/platform/lint/ci-policies/run_cluster_policies.py",
             "deploy/platform/kyverno-policies/tests/require-probes/kyverno-test.yaml",
@@ -326,7 +333,7 @@ class CiGateTests(unittest.TestCase):
             self.assertFalse(selection.full, selection.reasons)
             return {item.step.name for item in gate.plan(steps, selection)}
 
-        heavy = {"fixture-1", "fixture-2", "fuzz", "kani", "verus", "vectors"}
+        heavy = {"fixture-1", "fixture-2", "fixture-3", "fuzz", "kani", "verus", "vectors"}
         test_only = planned("rust/crates/baukit-egress/tests/host_allowlist.rs")
         self.assertIn("rust-tests", test_only)
         self.assertFalse(test_only & (heavy | {"models", "model-traces"}))
