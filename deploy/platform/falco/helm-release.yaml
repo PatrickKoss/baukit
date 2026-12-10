@@ -94,6 +94,10 @@ spec:
       # Capture only the syscalls the loaded rules need plus the state Falco tracks for them.
       base_syscalls:
         repair: true
+      # Falco stops at the first matching rule by default and the upstream rules load first, so an
+      # upstream Notice would hide a Baukit Critical on the same event.
+      # https://falco.org/docs/reference/daemon/config-options/
+      rule_matching: all
       json_output: true
       json_include_output_property: true
       http_output:

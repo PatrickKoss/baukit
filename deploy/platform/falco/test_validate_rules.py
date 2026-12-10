@@ -434,6 +434,13 @@ def kustomize_build(directory: Path) -> str:
     return result.stdout
 
 
+class RuleMatchingTest(unittest.TestCase):
+    def test_upstream_rules_cannot_shadow_baukit_rules(self) -> None:
+        release = (FALCO_DIR / "helm-release.yaml").read_text(encoding="utf-8")
+
+        self.assertRegex(release, r"\n    falco:\n(?:      .*\n)*?      rule_matching: all\n")
+
+
 class SharedKernelFilterTest(unittest.TestCase):
     def test_base_watches_host_processes(self) -> None:
         rules = BAUKIT_RULES.read_text(encoding="utf-8")
