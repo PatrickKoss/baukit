@@ -9,7 +9,8 @@ root="${1:-}"
 sources="$root/etc/apt/sources.list.d/ubuntu.sources"
 [[ -f "$sources" && ! -s "$sources" ]] || exit 0
 
-codename="$(. "$root/etc/os-release" && echo "${VERSION_CODENAME:?}")"
+codename=$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([a-z]*\)"\{0,1\}$/\1/p' "$root/etc/os-release")
+[[ -n "$codename" ]] || { echo "no VERSION_CODENAME in $root/etc/os-release" >&2; exit 1; }
 archive=http://archive.ubuntu.com/ubuntu
 [[ -s "$root/etc/apt/apt-mirrors.txt" ]] && archive=mirror+file:/etc/apt/apt-mirrors.txt
 keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
