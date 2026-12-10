@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import helm_yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 LIBRARY = REPO_ROOT / "deploy/lib/chart-pull.sh"
 FAKE_HELM = """#!/usr/bin/env bash
@@ -39,13 +41,13 @@ class ChartPullTest(unittest.TestCase):
         }
 
     def pull(self, succeed_on: int) -> subprocess.CompletedProcess[str]:
-        script = f'. "{LIBRARY}" && baukit_pull_chart oci://example/chart 1.0.0 "{self.root}" "{self.log}"'
-        return subprocess.run(
-            ["bash", "-c", script],
+        script = f'. "{LIBRARY}" && baukit_pull_chart "$@"'
+        arguments = ["oci://example/chart", "1.0.0", str(self.root), str(self.log)]
+        return helm_yaml.process_runner.run_process(
+            ["bash", "-c", script, "pull", *arguments],
             env={**self.environment, "SUCCEED_ON": str(succeed_on)},
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def test_a_dropped_request_is_retried_until_the_pull_succeeds(self) -> None:
