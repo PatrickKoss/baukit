@@ -2,6 +2,14 @@
 # scripts/platform-images.sh fails on any finding missing here, on any listed ID trivy no longer
 # reports, and on any entry past its expiry, so this list only shrinks.
 
+[images."amazon/aws-cli:2.43.6@sha256:79f6b42c51f4a3666db5f387a68c997e68910d2f1224183381cf6f39e947bbb9"]
+expires = 2027-01-16
+reason = "amazon/aws-cli:2.43.6: no fixed upstream release exists as of 2026-12-10. 2.43.6 is the newest aws-cli image (built 2026-12-09 on Amazon Linux 2023.12.20261204) and still ships the affected packages. CVE-2026-136270 is glibc not sanitizing OUTPUT_CHARSET (glibc, glibc-common, glibc-minimal-langpack 2.34-231.amzn2023.0.7), fixed in 2.34-231.amzn2023.0.8; the rustfs-create-bucket Job sets its own environment, so a caller who controls OUTPUT_CHARSET already controls the pod. CVE-2026-44842 is in libyaml 0.2.5-5.amzn2023.0.2, fixed in 0.2.5-5.amzn2023.0.3; the Job runs only aws s3api head-bucket and create-bucket against the in-cluster RustFS and passes no YAML to the CLI. Follow-up RF29."
+ids = [
+  "CVE-2026-136270",
+  "CVE-2026-44842",
+]
+
 [images."docker.io/bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f"]
 expires = 2027-01-16
 reason = "docker.io/bats/bats:1.14.0: no fixed upstream release exists as of 2026-11-17. 1.14.0 is the newest bats image; the findings are Alpine openssl, musl, perl and zlib packages in the short-lived Grafana Helm test pod, which runs only against the in-cluster Grafana service. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it (the tag still resolves to the pinned digest); bats makes no QUIC connections. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (1.14.0 is the newest tag and still resolves to the pinned digest, built 2026-07-21); bats makes no QUIC connections. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; 1.14.0 still resolves to the pinned digest, built 2026-07-21). The Grafana test pod runs bats against the Grafana service and never starts busybox httpd. Follow-up RF29."
