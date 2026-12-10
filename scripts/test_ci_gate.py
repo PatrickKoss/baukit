@@ -193,7 +193,9 @@ class CiGateTests(unittest.TestCase):
             "--target-dir cli/target; }",
             text,
         )
-        run_fixture = re.search(r"^run_fixture_flavors\(\) \{\n(?:  .*\n)*?  cli_built (\S+)$", text, re.M)
+        run_fixture = re.search(
+            r"^run_fixture_flavors\(\) \{\n(?:  .*\n)*?  cli_built (\S+)$", text, re.M
+        )
         self.assertIsNotNone(run_fixture)
         for name in ("fixture-1", "fixture-2", "fixture-3"):
             with self.subTest(step=name):

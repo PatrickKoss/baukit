@@ -52,7 +52,9 @@ class FixtureTargetDirTests(unittest.TestCase):
         self.assertLess(self.code.index("prepare_fixture_build_dir"), self.loop_start)
 
     def test_every_backend_cargo_call_uses_the_shared_build_dir(self):
-        cli_build = "cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target"
+        cli_build = (
+            "cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target"
+        )
         self.assertEqual([line for line in self.code if line.startswith("cargo ")], [cli_build])
         cargo_calls = [line for line in self.code if line.startswith("fixture_cargo ")]
         self.assertTrue(cargo_calls)
@@ -199,8 +201,12 @@ class FixtureBranchOrderTests(unittest.TestCase):
     def test_each_check_runs_in_its_own_branch(self):
         expected = {
             "backend_checks": ("fixture_backend_tests", "trace-e2e.sh run", "--test tool_drift"),
-            "web_checks": ("web\" run test:coverage", "web\" run check:bundle", "test:e2e"),
-            "mobile_checks": ("mobile\" run test:coverage", "mobile\" run check:bundle", "expo export"),
+            "web_checks": ('web" run test:coverage', 'web" run check:bundle', "test:e2e"),
+            "mobile_checks": (
+                'mobile" run test:coverage',
+                'mobile" run check:bundle',
+                "expo export",
+            ),
         }
         for function, checks in expected.items():
             body = self.function_body(function)
@@ -209,8 +215,9 @@ class FixtureBranchOrderTests(unittest.TestCase):
                     self.assertIn(check, body)
 
     def test_branches_split_the_grant(self):
-        self.assertIn("--test-threads \"$backend_workers\"", self.code)
-        self.assertIn("export CARGO_BUILD_JOBS=$backend_workers", self.function_body("backend_checks"))
+        self.assertIn('--test-threads "$backend_workers"', self.code)
+        backend = self.function_body("backend_checks")
+        self.assertIn("export CARGO_BUILD_JOBS=$backend_workers", backend)
         self.assertIn(
             "export VITEST_MAX_WORKERS=$client_workers E2E_WORKERS=$client_workers",
             self.function_body("web_checks"),
@@ -220,10 +227,13 @@ class FixtureBranchOrderTests(unittest.TestCase):
         self.assertIn('--max-workers "$client_workers"', mobile)
 
     def split(self, grant, *branches):
-        flags = " ".join(f"{name}={str(name in branches).lower()}" for name in ("backend", "web", "mobile"))
+        flags = " ".join(
+            f"{name}={str(name in branches).lower()}" for name in ("backend", "web", "mobile")
+        )
         script = (
             f"{self.function_body('split_fixture_workers')}\n}}\n"
-            f'fixture_workers={grant} {flags}; split_fixture_workers; echo "$backend_workers $client_workers"'
+            f"fixture_workers={grant} {flags}; split_fixture_workers\n"
+            'echo "$backend_workers $client_workers"'
         )
         result = run_process(["bash", "-c", script], check=True, capture_output=True, text=True)
         return tuple(int(value) for value in result.stdout.split())
@@ -307,6 +317,7 @@ class FixtureBranchRunTests(unittest.TestCase):
 
     def test_term_stops_every_branch_before_the_exit_cleanup(self):
         sleeper = "sleep 30.4242"
+        branches = ("backend", "web")
         process = start_process(
             [
                 "bash",
@@ -316,8 +327,9 @@ class FixtureBranchRunTests(unittest.TestCase):
                     trap 'stop_fixture_branches; ps -eo args >"$dir/at-cleanup"' EXIT
                     trap 'exit 143' TERM
                     long() {{ touch "$dir/started"; {sleeper}; }}
-                    start_fixture_branch backend long "$dir"
-                    start_fixture_branch web long "$dir"
+                    for branch in {" ".join(branches)}; do
+                        start_fixture_branch "$branch" long "$dir"
+                    done
                     wait_fixture_branches
                     """
                 ),
@@ -327,9 +339,9 @@ class FixtureBranchRunTests(unittest.TestCase):
         )
         self.addCleanup(self.kill_leftovers, sleeper)
         deadline = time.monotonic() + 20
-        while self.running(sleeper) < 2 and time.monotonic() < deadline:
+        while self.running(sleeper) < len(branches) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertEqual(self.running(sleeper), 2)
+        self.assertEqual(self.running(sleeper), len(branches))
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(timeout=20), 143)
         at_cleanup = (self.directory / "at-cleanup").read_text().splitlines()
