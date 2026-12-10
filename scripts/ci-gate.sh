@@ -42,6 +42,7 @@ rust-check rust rust-tests selected -
 suite-features rust rust-check selected -
 rust-msrv rust suite-features selected -
 examples-test rust rust-msrv selected -
+fixture-cli cli - selected fixtures
 cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
 cli-policy-tests cli cli-tests selected -
@@ -54,9 +55,9 @@ ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
-fixture-1 fixtures-1 fixture-ts-packages selected fixtures
-fixture-2 fixtures-2 fixture-ts-packages selected fixtures
-fixture-3 fixtures-3 fixture-ts-packages selected fixtures
+fixture-1 fixtures-1 fixture-ts-packages,fixture-cli selected fixtures
+fixture-2 fixtures-2 fixture-ts-packages,fixture-cli selected fixtures
+fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
 native-android android fixture-ts-packages selected -
 expo-sqlite android native-android,ts-check selected -
@@ -78,6 +79,13 @@ STEPS
 typescript_built() {
   case " ${BAUKIT_GATE_STEPS:-} " in
     *" $1 "*) export BAUKIT_TYPESCRIPT_BUILT=1 ;;
+  esac
+}
+
+# Marks the baukit CLI as built when the planned step that builds it ran first.
+cli_built() {
+  case " ${BAUKIT_GATE_STEPS:-} " in
+    *" $1 "*) export BAUKIT_CLI_BUILT=1 ;;
   esac
 }
 
@@ -377,6 +385,8 @@ step_examples_test() {
 step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 }
+# The fixture lanes run this CLI. It builds once here, before they start, instead of in each lane.
+step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target; }
 step_cli_tests() {
   sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
 }
@@ -425,6 +435,7 @@ fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standal
 
 run_fixture_flavors() {
   typescript_built fixture-ts-packages
+  cli_built fixture-cli
   # shellcheck disable=SC2086 # the flavor list is space-separated words, one argument each
   BAUKIT_FIXTURE_BUILD_NAME=${2:-flavors} ./scripts/generated-fixture-gate.sh $1
 }
@@ -473,7 +484,7 @@ step_target_dirs() {
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
     model-traces) echo rust/target/model-traces ;;
     vectors) echo rust/target/vectors ;;
-    cli-* | baukit-check) echo cli/target ;;
+    cli-* | baukit-check | fixture-cli) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
     proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;

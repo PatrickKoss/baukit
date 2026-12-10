@@ -1,0 +1,7 @@
+{% if context.auth_clerk or context.auth_workos %}[[profile.default.overrides]]
+filter = 'binary(local_realm)'
+priority = 100
+
+{% endif %}[[profile.default.overrides]]
+filter = 'binary(postgres_outage) | binary(conformance)'
+priority = 50
