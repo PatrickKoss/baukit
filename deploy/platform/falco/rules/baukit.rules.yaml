@@ -107,8 +107,16 @@
 # kubectl exec and attach start the process from the runtime, never as PID 1 of the container.
 # container_entrypoint also matches a process whose parent Falco never saw, which keeps an exec with a
 # lost parent detected.
+# runc calls setsid() before it starts any container process, so an exec'd process leads its own
+# process group, and that group is not the container's init group (vpgid 1):
+# https://github.com/opencontainers/runc/blob/v1.6.0/libcontainer/nsenter/nsexec.c#L1199
+# Falco reads pid, pgid and vpgid from each execve event, but proc.pname and proc.vpid from its thread
+# table. In k3d Falco is not in the root PID namespace, so a thread it missed falls back to the wrong
+# /proc, and the table loses or mixes up parents. A child keeps its parent's process group, so a lost
+# parent no longer makes it an exec (full gate 2026-12-10: pg_ctl stop, a child of the CNPG instance
+# manager, in postgres-cluster-restore-test-1, Falco up for 6 minutes and never reloaded).
 - macro: baukit_runtime_exec
-  condition: (spawned_process and container_entrypoint and proc.vpid != 1 and not baukit_runc_init)
+  condition: (spawned_process and container_entrypoint and proc.is_pgid_leader = true and proc.vpgid != 1 and not baukit_runc_init)
 
 # The CNPG operator starts backups with an exec of "manager backup <name>" in the postgres container,
 # and the Barman Cloud plugin sidecar has an exec startup probe "/manager healthcheck unix"
@@ -269,7 +277,7 @@
     and not baukit_flux_controller_child
     and not baukit_kyverno_legacy_check
     and not baukit_kyverno_chart_test
-  output: Process started by kubectl exec or attach in a protected platform namespace | process=%proc.name command=%proc.cmdline exe=%proc.exe exepath=%proc.exepath args=%proc.args user=%user.name terminal=%proc.tty k8s_ns=%k8s.ns.name k8s_pod=%k8s.pod.name container=%container.name image=%container.image.repository:%container.image.tag
+  output: Process started by kubectl exec or attach in a protected platform namespace | process=%proc.name command=%proc.cmdline exe=%proc.exe exepath=%proc.exepath args=%proc.args parent=%proc.pname ppid=%proc.ppid pid=%proc.pid pgid=%proc.pgid vpid=%proc.vpid vpgid=%proc.vpgid user=%user.name terminal=%proc.tty k8s_ns=%k8s.ns.name k8s_pod=%k8s.pod.name container=%container.name image=%container.image.repository:%container.image.tag
   priority: CRITICAL
   tags: [baukit, baukit_platform, container, process, mitre_execution, T1609]
 

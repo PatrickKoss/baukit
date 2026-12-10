@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Falco's protected-namespace exec rule no longer fires on a child of a container's main process whose parent Falco lost, such as CNPG's own `pg_ctl ... stop` during a PostgreSQL shutdown. `baukit_runtime_exec` now requires a process that leads its own process group outside the container's init group, as runc sets up for every exec, instead of trusting the parent name from Falco's thread table. A real `kubectl exec` into `postgres`, `kyverno` or `flux-system` still raises Critical, and the alert now prints the parent and process group fields.
 - CVE-2026-136270, the glibc flaw that hands an unsanitized `OUTPUT_CHARSET` to setuid programs, joins the image findings of Alloy, keycloak-config-cli, the CNPG PostgreSQL, PgBouncer and barman-cloud sidecar images, Redpanda and ZooKeeper. Debian and Ubuntu ship fixed glibc packages, but no upstream image rebuilt on them exists yet, and none of these containers runs a setuid program.
 - `curlimages/curl` leaves the image findings. Its 2026-12-09 rebuild on Alpine 3.25 has no fixable finding.
 - hcloud-csi chart and driver 2.25.0, the newest stable release, pinned by version and multi-arch index digest (`sha256:feecb2cb…`). The chart values are unchanged. The new driver image drops the libexpat findings of v2.24.3.
