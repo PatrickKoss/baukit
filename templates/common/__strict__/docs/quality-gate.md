@@ -229,6 +229,10 @@ The shared paths are lockfiles, `package.json` files, `pnpm-workspace.yaml`, Rus
 
 The gate prints the mode, the reason for each changed file and the step list before it runs anything. `baukit doctor` rejects globs with `..` and absolute globs. It runs `sh scripts/quality-gate.sh --list-steps` and rejects names that are no lane, step or token in that listing, so a step the product adds to its gate can be named here.
 
+## Tiers
+
+`sh scripts/quality-gate.sh` runs the full tier. `[quality.tiers] release_only` in `baukit.toml` lists steps of mode `selected` that are too slow for every merge, such as an emulator suite or a long scan. The full tier runs such a step only when a file changed since the merge base with `origin/main`, untracked files included, selects it through `quality.affected` the way `--affected` would, or when a change forces the full gate. Without a merge base, as on a detached release commit with no `origin/main`, it runs them all. `sh scripts/quality-gate.sh --tier release` runs every step. Run it before a tag. Passes from the result cache count, so a release run after a green full run on the same commit runs only what the full tier skipped. `--plan` prints the tier and lists each skipped step with the reason. `--affected` ignores the tiers. The gate exits with status 2 when the list names an unknown step or a step whose mode is not `selected`. Without the table the full tier runs every step.
+
 ## Budget
 
 `quality.gate_budget_minutes` holds the target wall time for the full and the affected gate. New products start at 10 and 5 minutes, the small tier. Mid-size repositories set 20 and 10, large ones 30 and 15. At the end the gate prints whether it stayed within the budget. Over budget, it prints a warning with the lane that set the wall time and that lane's steps, slowest first. The gate doesn't fail over budget.

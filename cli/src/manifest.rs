@@ -344,6 +344,12 @@ pub struct QualityManifest {
     pub step_costs: BTreeMap<String, gate_settings::StepCost>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub jobserver: bool,
+    #[serde(default, skip_serializing_if = "is_default_tiers")]
+    pub tiers: gate_settings::tiers::TierSettings,
+}
+
+fn is_default_tiers(tiers: &gate_settings::tiers::TierSettings) -> bool {
+    *tiers == gate_settings::tiers::TierSettings::default()
 }
 
 fn is_default_admission(admission: &gate_settings::AdmissionSettings) -> bool {
@@ -379,6 +385,7 @@ impl Default for QualityManifest {
             admission: gate_settings::AdmissionSettings::default(),
             step_costs: BTreeMap::new(),
             jobserver: false,
+            tiers: gate_settings::tiers::TierSettings::default(),
         }
     }
 }

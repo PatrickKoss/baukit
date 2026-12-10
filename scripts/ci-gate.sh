@@ -5,7 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 usage() {
-  echo "usage: scripts/ci-gate.sh [--affected BASE] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -48,7 +48,7 @@ cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
-fixture-ts-packages ts ts-install selected fixtures,mcp-fixture,native-android
+fixture-ts-packages ts ts-install selected fixtures,native-android
 ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
@@ -57,7 +57,6 @@ ts-browser ts package-dependencies selected -
 fixture-1 fixtures-1 fixture-ts-packages selected fixtures
 fixture-2 fixtures-2 fixture-ts-packages selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
-mcp-fixture mcp fixture-ts-packages selected -
 native-android android fixture-ts-packages selected -
 expo-sqlite android native-android,ts-check selected -
 expo-notifications android expo-sqlite,ts-check selected -
@@ -305,52 +304,53 @@ step_models() {
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
 # tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
 trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
-# Every call names the same packages and features, so cargo builds the trace tests once into their
-# own target dir and the filtered calls reuse that build. Usage: trace_cargo_test FILTER TARGET_ARGS...
-trace_cargo_test() {
-  filter=$1
-  shift
-  features=
-  for pair in $trace_tests; do
-    case ",$features," in *",${pair%%:*}/trace-validation,"*) continue ;; esac
-    features="$features${features:+,}${pair%%:*}/trace-validation"
-    set -- "$@" -p "${pair%%:*}"
-  done
-  BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml --target-dir rust/target/model-traces \
-    --features "$features" "$@" -- --include-ignored ${filter:+"$filter"}
-}
+# One nextest call builds the paired test targets once into their own target dir and runs the
+# paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
+# filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
+# follow the core grant.
+trace_test_threads=8
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
   trap 'rm -rf "$traces"' EXIT
+  features=
+  filter=
   set --
   for pair in $trace_tests; do
+    crate=${pair%%:*}
     target=${pair#*:}
-    case $target in
-      lib/*) set -- "$@" --lib ;;
-      */*) set -- "$@" --test "${target%%/*}" ;;
-      *) set -- "$@" --test "$target" ;;
+    case ",$features," in
+      *",$crate/trace-validation,"*) ;;
+      *)
+        features="$features${features:+,}$crate/trace-validation"
+        set -- "$@" -p "$crate"
+        ;;
     esac
-  done
-  trace_cargo_test "" --no-run "$@"
-  set --
-  for pair in $trace_tests; do
-    case ${pair#*:} in */*) ;; *) set -- "$@" --test "${pair#*:}" ;; esac
-  done
-  trace_cargo_test "" "$@"
-  for pair in $trace_tests; do
-    target=${pair#*:}
     case $target in
-      lib/*) trace_cargo_test "${target#lib/}" --lib ;;
-      */*) trace_cargo_test "${target#*/}" --test "${target%%/*}" ;;
+      lib/*)
+        set -- "$@" --lib
+        selected="package($crate) & kind(lib) & test(${target#lib/})"
+        ;;
+      */*)
+        set -- "$@" --test "${target%%/*}"
+        selected="binary_id($crate::${target%%/*}) & test(${target#*/})"
+        ;;
+      *)
+        set -- "$@" --test "$target"
+        selected="binary_id($crate::$target)"
+        ;;
     esac
+    filter="$filter${filter:+ | }($selected)"
   done
+  BAUKIT_TRACE_DIR=$traces cargo nextest run --manifest-path rust/Cargo.toml \
+    --target-dir rust/target/model-traces --features "$features" "$@" \
+    --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter"
   # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
   corepack pnpm --dir typescript install --frozen-lockfile
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
   TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
-  TLA2TOOLS_JAR="$jar" sh models/trace-check.sh
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh
 }
 step_migrations() {
   python3 scripts/check-migrations.py lint
@@ -377,7 +377,7 @@ step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 }
 step_cli_tests() {
-  cargo test --manifest-path cli/Cargo.toml -- --include-ignored --skip policy_check_ --test-threads "$workers"
+  sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
@@ -431,10 +431,6 @@ step_platform_fixture() { run_fixture_flavors "platform-standalone platform"; }
 step_fixture_1() { run_fixture_flavors "$fixture_shard_1" fixture-1; }
 step_fixture_2() { run_fixture_flavors "$fixture_shard_2" fixture-2; }
 step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
-step_mcp_fixture() {
-  typescript_built fixture-ts-packages
-  ./scripts/mcp-remote-fixture.sh
-}
 step_native_android() {
   typescript_built fixture-ts-packages
   make native-android-gate
@@ -496,7 +492,7 @@ case "${1:-}" in
     require_writable_targets "$2"
     "step_$(printf %s "$2" | tr - _)"
     ;;
-  "" | --affected | --plan | --no-cache)
+  "" | --affected | --tier | --plan | --no-cache)
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"

@@ -148,7 +148,6 @@ class ExpoOfflineChecksTest(unittest.TestCase):
         ("templates/common/.github/workflows/ci.yml", "expo install --check"),
         ("Makefile", "expo install --check"),
         ("scripts/generated-fixture-gate.sh", "expo install --check"),
-        ("scripts/mcp-remote-fixture.sh", "expo install --check"),
     )
 
     def test_expo_validation_runs_offline(self):

@@ -489,15 +489,21 @@ impl<'a> Saga<'a> {
         }
     }
 
+    /// A failed attempt releases the reserved job before `erase` returns, so the runner can claim
+    /// it before the status read. A running job with a new attempt was pending after `Inline`.
     async fn inline(
         &mut self,
         call: oneshot::Sender<Answer>,
         task: EraseTask,
     ) -> Result<(), TestError> {
         let answer = self.answer();
+        let attempts = self.attempts().await?;
         send(call, answer)?;
         tokio::time::timeout(WAIT, task).await???;
-        self.log_saga("inline", "Inline", answer).await?;
+        let job = self.job().await?;
+        let claimed = job == "running" && self.attempts().await? > attempts;
+        let job = if claimed { "pending".into() } else { job };
+        self.log_job("inline", "Inline", answer, &job).await?;
         self.phase = Phase::Done;
         self.await_claim().await
     }
@@ -526,12 +532,13 @@ impl<'a> Saga<'a> {
         match requeued {
             // The runner requeued the job and a worker already claimed it again.
             AfterAnswer::Claimed(call) => {
-                self.log_job("WorkerDelete", answer, "pending").await?;
+                self.log_job("worker", "WorkerDelete", answer, "pending")
+                    .await?;
                 self.log_claim(call).await
             }
             // Logs the status the poll saw: a second read can already see the next claim.
             AfterAnswer::Settled(job) => {
-                self.log_job("WorkerDelete", answer, &job).await?;
+                self.log_job("worker", "WorkerDelete", answer, &job).await?;
                 self.await_claim().await
             }
         }
@@ -555,18 +562,15 @@ impl<'a> Saga<'a> {
         Ok(())
     }
 
-    async fn log_saga(&self, node: &str, event: &str, answer: Answer) -> Result<(), TestError> {
-        let job = self.job().await?;
+    async fn log_job(
+        &self,
+        node: &str,
+        event: &str,
+        answer: Answer,
+        job: &str,
+    ) -> Result<(), TestError> {
         let (op, account) = (self.op().await?, self.account());
         trace_event!(self.sink, model: MODEL, node: node, event: event,
-            args: { subject: self.subject.as_str(), answer: answer.name() },
-            state: { op: op, job: job, account: account });
-        Ok(())
-    }
-
-    async fn log_job(&self, event: &str, answer: Answer, job: &str) -> Result<(), TestError> {
-        let (op, account) = (self.op().await?, self.account());
-        trace_event!(self.sink, model: MODEL, node: "worker", event: event,
             args: { subject: self.subject.as_str(), answer: answer.name() },
             state: { op: op, job: job, account: account });
         Ok(())

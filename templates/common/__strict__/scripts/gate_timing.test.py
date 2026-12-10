@@ -33,7 +33,7 @@ class PrefixTests(unittest.TestCase):
     def test_each_line_gets_the_seconds_since_the_start(self):
         source = io.BytesIO(b"one\ntwo\nlast without newline")
         target = io.BytesIO()
-        timing.prefix_lines(source, target, Clock(100.0, 100.04, 112.35, 130.0))
+        timing.prefix_lines(source, target, 100.0, Clock(100.04, 112.35, 130.0))
         self.assertEqual(
             target.getvalue(),
             b"[+0.0s] one\n[+12.3s] two\n[+30.0s] last without newline",
@@ -41,11 +41,21 @@ class PrefixTests(unittest.TestCase):
 
     def test_bytes_that_are_not_utf8_pass_through(self):
         target = io.BytesIO()
-        timing.prefix_lines(io.BytesIO(b"\xff\xfe\n"), target, Clock(0.0, 1.0))
+        timing.prefix_lines(io.BytesIO(b"\xff\xfe\n"), target, 0.0, Clock(1.0))
         self.assertEqual(target.getvalue(), b"[+1.0s] \xff\xfe\n")
+
+    def test_lines_count_from_the_given_start_not_from_the_first_read(self):
+        target = io.BytesIO()
+        timing.prefix_lines(io.BytesIO(b"first\nsecond\n"), target, 10.0, Clock(10.25, 10.3))
+        self.assertEqual(target.getvalue(), b"[+0.2s] first\n[+0.3s] second\n")
 
     def test_main_refuses_other_arguments(self):
         self.assertEqual(timing.main([]), 2)
+        self.assertEqual(timing.main(["prefix"]), 2)
+        self.assertEqual(timing.main(["prefix", "soon"]), 2)
+
+    def test_the_start_argument_is_a_monotonic_reading(self):
+        self.assertEqual(timing.prefix_start(["prefix", "12.5"]), 12.5)
 
 
 class PreGateWaitTests(unittest.TestCase):

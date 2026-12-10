@@ -105,7 +105,9 @@ Not driven, so not in any trace:
 - `LeaseExpiry`. The runner renews its lease while the handler waits, so only a killed worker process lets
   it expire.
 - `Claim` before `Inline`. The enqueue reserves the job for the inline timeout plus 5 s, so the worker
-  claims it only after the inline attempt failed and released it.
+  claims it only after the inline attempt failed and released it. That claim can land before
+  `Saga::inline` reads the job. A `running` job with one more attempt than before the answer is the claim's
+  doing, so the `Inline` line logs `pending` and the `Claim` line follows it.
 - A login while the erase transaction is open. The model takes the fence time at the commit; the code writes
   `erased_at = now()`, which is the transaction start. A login between the two passes the fence in the code
   and not in the model. That is no hole: the session is still fenced while the operation is pending, and once

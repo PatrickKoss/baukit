@@ -137,9 +137,9 @@ checked against the model the directory is named after, so `sh models/trace-chec
 
 ### Paired tests in the gate
 
-`make model-traces` (gate step `model-traces`, CI job "TLA+ trace validation") runs each paired test
-with `--features trace-validation -- --include-ignored` and `BAUKIT_TRACE_DIR` set to a scratch
-directory, checks every fresh trace, then checks the golden traces. The tests start PostgreSQL through
+`make model-traces` (gate step `model-traces`, CI job "TLA+ trace validation") runs the paired tests
+in one parallel `cargo nextest run --features trace-validation --run-ignored all` with
+`BAUKIT_TRACE_DIR` set to a scratch directory, checks every fresh trace, then checks the golden traces. The tests start PostgreSQL through
 Testcontainers, so the step needs Docker. `trace_tests` in `scripts/ci-gate.sh` lists the pairs as
 `<crate>:<test>`; today that is P-10 (`baukit-jobs:postgres_state_machine`) and the two-worker merge
 (`baukit-jobs:postgres_trace_two_workers`) for JobLease. The second writes its merged trace, which must be

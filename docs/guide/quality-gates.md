@@ -45,6 +45,7 @@ Useful flags:
 sh scripts/quality-gate.sh --list-steps          # name lane deps always|selected tags
 sh scripts/quality-gate.sh --plan                # print the selection, run nothing
 sh scripts/quality-gate.sh --affected origin/main
+sh scripts/quality-gate.sh --tier release        # also the steps [quality.tiers] keeps out of a full run
 sh scripts/quality-gate.sh --step rust-clippy
 ```
 
@@ -88,6 +89,9 @@ defaults.
 
 - `[quality.affected]` maps globs to the lanes or steps `--affected` selects. `quality.shared`
   lists paths that force the full gate.
+- `[quality.tiers] release_only` lists slow steps the default full run skips unless a path changed
+  since the merge base with `origin/main` selects them. `--tier release` runs them, and `--plan`
+  prints each skipped step with the reason. Run the release tier before a tag.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
 - `[gate.worker-caps]` caps a worker variable such as `E2E_WORKERS`.

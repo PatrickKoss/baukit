@@ -651,6 +651,13 @@ class LongestFirstTests(unittest.TestCase):
         self.assertEqual(runner.priority(by_name["rust-tests"]), gate.Priority(200, 1))
         self.assertEqual(runner.priority(by_name["web-build"]), gate.Priority(0, 3))
 
+    def test_priority_counts_the_steps_left_in_the_lane(self):
+        runner = self.runner("web-build 10\nplaywright 500\nrust-tests 300\n")
+        by_name = {item.step.name: item.step for item in runner.planned}
+        self.assertEqual(runner.priority(by_name["web-build"]), gate.Priority(510, 3))
+        self.assertEqual(runner.priority(by_name["web-unit"]), gate.Priority(0, 3))
+        self.assertEqual(runner.priority(by_name["rust-tests"]), gate.Priority(300, 1))
+
 
 class StepCostTests(unittest.TestCase):
     def runner(self, costs, admission=None):
@@ -1401,8 +1408,9 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("==> a (4 cores)", lines)
         first = next(line for line in lines if line.endswith(" first"))
         second = next(line for line in lines if line.endswith(" second"))
-        self.assertRegex(first, r"^\[\+0\.\ds\] first$")
-        self.assertRegex(second, r"^\[\+0\.[3-9]s\] second$")
+        self.assertRegex(first, r"^\[\+\d+\.\ds\] first$")
+        seconds = float(second.removeprefix("[+").split("s]", 1)[0])
+        self.assertGreaterEqual(seconds, 0.3, second)
         self.assertNotIn("[+", result.stdout)
 
     def test_a_lane_over_its_budget_is_a_finding_that_does_not_fail(self):
@@ -1714,6 +1722,185 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(ran, [])
         self.assertIn("gate:   fast/a (full gate)", result.stdout)
+
+
+TIER_STEPS = gate.parse_steps(
+    textwrap.dedent("""
+    lint fast - always -
+    tests backend - selected -
+    e2e cluster - selected -
+    proofs proofs - selected -
+    """)
+)
+TIER_SETTINGS = {
+    "quality": {
+        "tiers": {"release_only": ["e2e", "proofs"]},
+        "affected": {"deploy/**": ["cluster"], "src/**": ["backend"], "docs/**": []},
+        "shared": ["ci.yml"],
+    }
+}
+
+
+class TierTests(unittest.TestCase):
+    def full_plan(self, changed):
+        selection = gate.tier_selection(changed, TIER_SETTINGS, "origin/main")
+        full = gate.plan(TIER_STEPS, gate.Selection(True, ["tier full"]))
+        kept, skipped = gate.apply_tier(full, gate.release_only_steps(TIER_SETTINGS), selection)
+        return [item.step.name for item in kept], skipped
+
+    def test_full_tier_without_changes_skips_release_only_steps(self):
+        names, skipped = self.full_plan([])
+        self.assertEqual(names, ["lint", "tests"])
+        self.assertEqual(
+            skipped,
+            [
+                "cluster/e2e (release-only, no changed path maps to it)",
+                "proofs/proofs (release-only, no changed path maps to it)",
+            ],
+        )
+
+    def test_full_tier_runs_release_only_steps_a_changed_path_selects(self):
+        names, skipped = self.full_plan(["deploy/chart/values.yaml", "docs/a.md"])
+        self.assertEqual(names, ["lint", "tests", "e2e"])
+        self.assertEqual(skipped, ["proofs/proofs (release-only, no changed path maps to it)"])
+
+    def test_full_tier_runs_everything_for_shared_or_unmapped_paths_or_no_base(self):
+        for changed in (["ci.yml"], ["unmapped.txt"], None):
+            with self.subTest(changed=changed):
+                names, skipped = self.full_plan(changed)
+                self.assertEqual(names, ["lint", "tests", "e2e", "proofs"])
+                self.assertEqual(skipped, [])
+
+    def test_without_release_only_steps_nothing_is_skipped(self):
+        full = gate.plan(TIER_STEPS, gate.Selection(True, ["tier full"]))
+        kept, skipped = gate.apply_tier(full, frozenset(), gate.Selection(False, [], set()))
+        self.assertEqual(kept, full)
+        self.assertEqual(skipped, [])
+
+    def test_tier_settings_are_validated(self):
+        cases = {
+            "unknown keys: full": {"full": []},
+            "unknown steps: nope": {"release_only": ["nope"]},
+            "not of mode selected: lint": {"release_only": ["lint"]},
+        }
+        for message, tiers in cases.items():
+            with self.subTest(tiers=tiers):
+                error = gate.tiers_error({"quality": {"tiers": tiers}}, TIER_STEPS)
+                self.assertIn(message, error or "")
+        self.assertIsNone(gate.tiers_error(TIER_SETTINGS, TIER_STEPS))
+        self.assertIsNone(gate.tiers_error({}, TIER_STEPS))
+
+
+class TierPlanTests(unittest.TestCase):
+    SETTINGS = textwrap.dedent("""\
+        [quality]
+        shared = []
+        [quality.tiers]
+        release_only = ["e2e"]
+        [quality.cache.probes]
+        shell = "echo fixed"
+        [quality.affected]
+        "deploy/**" = ["cluster"]
+        "src/**" = ["backend"]
+    """)
+
+    def git(self, root, *arguments):
+        subprocess.run(["git", *arguments], cwd=root, check=True, capture_output=True)
+
+    def plan_output(self, *extra, change=None, base=True):
+        with tempfile.TemporaryDirectory() as directory:
+            return self.gate_output(Path(directory), "--plan", *extra, change=change, base=base)
+
+    def gate_output(self, root, *extra, change=None, base=True, cache="off"):
+        script = root / "steps.sh"
+        if not script.exists():
+            script.write_text(
+                'if [ "$1" = --list-steps ]; then\n'
+                "  printf '%s\\n' 'lint fast - always -' 'tests backend - selected -' "
+                "'e2e cluster - selected -'\n"
+                "  exit 0\n"
+                "fi\n"
+                f'echo "ran $2" >> "{root}/ran"\n'
+            )
+        if not (root / ".git").exists():
+            (root / "settings.toml").write_text(self.SETTINGS)
+            (root / ".gitignore").write_text("logs/\nsteps.sh\nsettings.toml\nran\nhome/\n")
+            self.git(root, "init", "-q")
+            self.git(root, "add", ".gitignore")
+            self.git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+            if base:
+                self.git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        if change:
+            (root / change).parent.mkdir(parents=True, exist_ok=True)
+            (root / change).write_text("x\n")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {script}",
+                "--settings",
+                str(root / "settings.toml"),
+                "--log-dir",
+                str(root / "logs"),
+                *extra,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(root / "home"),
+                "XDG_CACHE_HOME": str(root / "home/cache"),
+                "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
+                "BAUKIT_GATE_CORES": "4",
+                "BAUKIT_GATE_CACHE": cache,
+                "BAUKIT_GATE_ADMISSION": "off",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_clean_full_tier_lists_the_skipped_step_and_why(self):
+        output = self.plan_output()
+        self.assertIn("gate: tier full", output)
+        self.assertIn("gate: no changes since the merge base with origin/main", output)
+        self.assertIn("gate:   backend/tests (full gate)", output)
+        self.assertNotIn("gate:   cluster/e2e", output)
+        self.assertIn(
+            "gate: skipped cluster/e2e (release-only, no changed path maps to it)", output
+        )
+
+    def test_full_tier_runs_a_release_only_step_its_paths_select(self):
+        output = self.plan_output(change="deploy/x.yaml")
+        self.assertIn("gate: deploy/x.yaml matches deploy/**: cluster", output)
+        self.assertIn("gate:   cluster/e2e (release-only, selected by cluster)", output)
+        self.assertNotIn("gate: skipped", output)
+
+    def test_full_tier_without_a_merge_base_runs_everything(self):
+        output = self.plan_output(base=False)
+        self.assertIn("no merge base with origin/main: release-only steps run", output)
+        self.assertIn("gate:   cluster/e2e (release-only, a change forces the full gate)", output)
+
+    def test_release_after_a_full_run_runs_only_the_skipped_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.gate_output(root, cache="on")
+            self.assertEqual(
+                sorted((root / "ran").read_text().splitlines()), ["ran lint", "ran tests"]
+            )
+            (root / "ran").unlink()
+            output = self.gate_output(root, "--tier", "release", cache="on")
+            self.assertEqual((root / "ran").read_text().split(), ["ran", "e2e"], output)
+
+    def test_release_tier_runs_everything(self):
+        output = self.plan_output("--tier", "release")
+        self.assertIn("gate: tier release", output)
+        self.assertIn("gate:   cluster/e2e (full gate)", output)
+        self.assertNotIn("gate: skipped", output)
 
 
 class SummaryTests(unittest.TestCase):

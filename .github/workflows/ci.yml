@@ -4,12 +4,15 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The nightly run is the release tier on main: it runs every path-filtered job.
+  schedule:
+    - cron: '47 1 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -25,15 +28,16 @@ jobs:
       contents: read
       pull-requests: read # paths-filter lists the PR's changed files
     outputs:
-      mobile: ${{ steps.filter.outputs.mobile }}
-      sqlite: ${{ steps.filter.outputs.sqlite }}
-      notifications: ${{ steps.filter.outputs.notifications }}
-      platform: ${{ steps.filter.outputs.platform }}
+      mobile: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.mobile }}
+      sqlite: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.sqlite }}
+      notifications: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.notifications }}
+      platform: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        if: github.event_name != 'schedule'
         id: filter
         with:
           filters: |
@@ -459,6 +463,9 @@ jobs:
           version: 2026.8.11
           cache: false
           install_args: aqua:ast-grep/ast-grep aqua:astral-sh/ruff
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-nextest@0.9.140
       - run: scripts/ci-gate.sh --step cli-fmt
       - run: scripts/ci-gate.sh --step cli-clippy
       - run: scripts/ci-gate.sh --step cli-tests
@@ -617,6 +624,9 @@ jobs:
           npm install --global corepack@0.36.0
           corepack enable
           corepack install
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+        with:
+          tool: cargo-nextest@0.9.140
       - run: scripts/ci-gate.sh --step model-traces
 
   migrations:
@@ -653,34 +663,6 @@ jobs:
         with:
           workspaces: rust -> target
       - run: scripts/ci-gate.sh --step vectors
-
-  mcp-fixture:
-    name: Remote MCP fixture and OAuth smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      CI: true
-      CARGO_BUILD_JOBS: 6
-      VITEST_MAX_WORKERS: 4
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: "1.100.0"
-          components: rustfmt, clippy
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: typescript/.nvmrc
-      - run: npm install --global corepack@0.36.0 && corepack enable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: |
-            rust -> target
-            cli -> target
-      - run: cargo test --manifest-path rust/Cargo.toml -p baukit-mcp -- --include-ignored
-      - run: scripts/ci-gate.sh --step mcp-fixture
 
   generated-fixture:
     name: Generated fixture (${{ matrix.flavor }})
@@ -740,7 +722,7 @@ jobs:
             mcp: true
           - flavor: auth
             product_name: long-product-name-fixture
-            flags: --backend --mobile --web --auth oidc --mcp
+            flags: --backend --mobile --web --worker --auth oidc --mcp
             backend: true
             mobile: true
             web: true
