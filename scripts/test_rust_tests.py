@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -110,6 +111,12 @@ class RustTestsScriptTests(unittest.TestCase):
         os.killpg(process.pid, signal.SIGTERM)
         self.assertNotEqual(process.wait(timeout=10), 0)
         self.assertEqual(self.logged()[-1], "rm --force --volumes shared-postgres")
+
+    def test_the_reaper_keeps_a_running_server(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        run = next(line for line in self.logged() if line.startswith("run "))
+        shell = Path(os.path.realpath(shutil.which("sh"))).name
+        self.assertIn(f"--label dev.baukit.test.binary={shell} ", run)
 
     def test_a_named_server_is_removed_even_when_docker_run_fails(self):
         caller = (

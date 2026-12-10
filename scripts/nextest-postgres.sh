@@ -18,6 +18,13 @@ require_pinned_nextest() {
   fi
 }
 
+# reap-test-containers.sh keeps a container while its pid label runs the executable its binary
+# label names, so the label holds the shell that sources this file.
+shell_executable() {
+  executable=$(readlink "/proc/$$/exe" 2>/dev/null || true)
+  printf '%s\n' "${executable##*/}"
+}
+
 # Starts the server with the testcontainers cleanup labels and exports its superuser URL as
 # BAUKIT_TEST_POSTGRES_SERVER_URL. $1 names the caller in the labels and errors; $2, when set,
 # names the container, so an interrupt during `docker run` still finds it.
@@ -29,7 +36,7 @@ start_shared_postgres() {
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
     --label "dev.baukit.test.started-at=$(date +%s)" \
-    --label "dev.baukit.test.binary=$1" \
+    --label "dev.baukit.test.binary=$(shell_executable)" \
     --label "dev.baukit.test.pid-ns=$(readlink /proc/self/ns/pid 2>/dev/null || true)" \
     --label "dev.baukit.test.host=$(uname -n)" \
     --env POSTGRES_PASSWORD=postgres \

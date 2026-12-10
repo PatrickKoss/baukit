@@ -347,6 +347,13 @@ PY
 test_postgres_image="postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
 test_postgres_ready_attempts=120
 
+# A test-container reaper keeps a container while its pid label runs the executable its binary
+# label names, so the label holds this shell.
+test_postgres_shell() {
+  shell_path=$(readlink "/proc/$$/exe" 2>/dev/null || true)
+  printf '%s\n' "${shell_path##*/}"
+}
+
 # Starts one PostgreSQL server for the test run. Each baukit-test PostgreSQL fixture creates its
 # own database on it instead of starting a container; fixtures that call with_own_container()
 # still start their own. The EXIT trap removes the server.
@@ -356,7 +363,7 @@ start_test_postgres() {
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
     --label "dev.baukit.test.started-at=$(date +%s)" \
-    --label dev.baukit.test.binary=quality-gate.sh \
+    --label "dev.baukit.test.binary=$(test_postgres_shell)" \
     --label "dev.baukit.test.pid-ns=$(readlink /proc/self/ns/pid 2>/dev/null || true)" \
     --label "dev.baukit.test.host=$(uname -n)" \
     --env POSTGRES_PASSWORD=postgres \
