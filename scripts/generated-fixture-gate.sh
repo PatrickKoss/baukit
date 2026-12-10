@@ -7,8 +7,31 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 # shellcheck source=scripts/fixture-cargo.sh
 . scripts/fixture-cargo.sh
+# shellcheck source=scripts/nextest-postgres.sh
+. scripts/nextest-postgres.sh
 fixture_parent="$repo_root/.generated-fixture/flavors"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescript/.playwright-browsers}"
+
+# The fixture step is granted few cores and shares the host, so nextest follows the grant.
+fixture_test_threads=${BAUKIT_GATE_WORKERS:-4}
+require_pinned_nextest generated-fixture-gate
+trap remove_shared_postgres EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Each backend flavor's tests, Docker-gated ones included, against the lane's shared PostgreSQL
+# server, then the doctests nextest skips. The MCP tool_drift test runs on its own below.
+fixture_backend_tests() {
+    local filter=()
+    if "$mcp"; then filter=(-E "not binary_id($name-mcp::tool_drift)"); fi
+    if [[ -z "$shared_postgres_container" ]]; then
+        start_shared_postgres generated-fixture-gate.sh \
+            "baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"
+    fi
+    fixture_cargo nextest run --manifest-path "$fixture/backend/Cargo.toml" --workspace \
+        --all-targets --run-ignored all --test-threads "$fixture_test_threads" "${filter[@]}"
+    fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
+}
 
 cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
 prepare_fixture_build_dir
@@ -77,8 +100,7 @@ for flavor in "${flavors[@]}"; do
         fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
         fixture_cargo clippy --manifest-path "$fixture/backend/Cargo.toml" --all-targets -- -D warnings
         if [[ -z "$tests_in" ]]; then
-            fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -- --include-ignored
-            fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --test openapi_drift
+            fixture_backend_tests
         fi
         helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
         helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null

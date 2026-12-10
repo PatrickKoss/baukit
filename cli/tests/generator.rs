@@ -589,7 +589,7 @@ fn strict_coverage_creates_lcov_parent_with_an_external_target() -> anyhow::Resu
         .expect("coverage gate end")
         + start;
     let commands = format!(
-        "set -eu\nmanifest_value() {{ echo 70; }}\ngate_mode=full\nworkers=2\n{}\nstep_rust_tests\n",
+        "set -eu\nmanifest_value() {{ echo 70; }}\nstart_test_postgres() {{ :; }}\ngate_mode=full\nworkers=2\n{}\nstep_rust_tests\n",
         &runner[start..end]
     );
     let tools = parent.path().join("tools");

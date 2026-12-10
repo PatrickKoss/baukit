@@ -171,7 +171,7 @@ Tests that must not run in parallel belong in a nextest test group in `backend/.
 
 ## Single runs
 
-Each suite runs once. nextest runs every Rust test, including ignored ones, under `cargo llvm-cov`, and the coverage floor comes from that run. `rust-doctests` runs `cargo test --doc` because nextest can't run doctests. Jest and Vitest coverage come from the only unit test run. `android-build` builds the debug and release APKs from one prebuild, and `android-e2e` installs that release APK for Maestro.
+Each suite runs once. nextest runs every Rust test, including ignored ones, under `cargo llvm-cov`, and the coverage floor comes from that run. `rust-doctests` runs `cargo test --doc` because nextest can't run doctests. `rust-tests` starts one PostgreSQL container, exports its URL as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the step ends; each `baukit-test` PostgreSQL fixture creates its own database there instead of starting a container. A fixture that stops, pauses or networks its server, or creates roles, calls `with_own_container()`. Jest and Vitest coverage come from the only unit test run. `android-build` builds the debug and release APKs from one prebuild, and `android-e2e` installs that release APK for Maestro.
 
 ## Caches
 

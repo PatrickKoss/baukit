@@ -153,7 +153,9 @@ subset.
 
 The backend, web and mobile flavors generate the same `backend/`, `web/` and `mobile/` trees as
 combined, so they run lint, fmt, clippy, typecheck and build but leave the test suites to
-combined (mobile still runs `privacy-manifest.test.ts`, whose manifest differs). The auth flavor
+combined (mobile still runs `privacy-manifest.test.ts`, whose manifest differs). The other backend
+flavors run their tests with cargo-nextest and every ignored test, against one PostgreSQL server
+per fixture-gate run (named after `BAUKIT_FIXTURE_BUILD_NAME`), removed on exit or interrupt. The auth flavor
 adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP over HTTP with a real
 Keycloak token. `make mcp-fixture-gate` runs only that flavor.
 

@@ -499,7 +499,9 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
 
 async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    // Stops and restarts the server, so it cannot share one.
     Ok(PostgresTestOptions::new()
+        .with_own_container()
         .with_stable_host_port()
         .with_migrations(migrations)
         .with_migration_owner(PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
