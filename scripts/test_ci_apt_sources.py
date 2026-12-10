@@ -15,8 +15,12 @@ class CiAptSourcesTest(unittest.TestCase):
         root = Path(directory) / "root"
         (root / "etc/apt/sources.list.d").mkdir(parents=True)
         (root / "etc/apt/sources.list.d/ubuntu.sources").write_text(sources)
-        (root / "etc/apt/apt-mirrors.txt").write_text("http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n")
-        (root / "etc/os-release").write_text('NAME="Ubuntu"\nVERSION_ID="26.04"\nVERSION_CODENAME=resolute\n')
+        (root / "etc/apt/apt-mirrors.txt").write_text(
+            "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+        )
+        (root / "etc/os-release").write_text(
+            'NAME="Ubuntu"\nVERSION_ID="26.04"\nVERSION_CODENAME=resolute\n'
+        )
         bin_dir = Path(directory) / "bin"
         bin_dir.mkdir()
         sudo = bin_dir / "sudo"
@@ -57,7 +61,8 @@ class CiAptSourcesTest(unittest.TestCase):
             result = self.run_script(root)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
-            self.assertEqual((root / "etc/apt/sources.list.d/ubuntu.sources").read_text(), configured)
+            sources = root / "etc/apt/sources.list.d/ubuntu.sources"
+            self.assertEqual(sources.read_text(), configured)
 
     def test_refuses_to_run_off_a_hosted_runner(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
