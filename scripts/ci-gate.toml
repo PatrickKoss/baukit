@@ -240,7 +240,7 @@ migrations = 30
 "rust/crates/*/tests/**" = ["rust", "proof-mutants"]
 "rust/crates/baukit-events/tests/**" = ["vectors"]
 # cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
-"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "native-android", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
 "rust/crates/*/src/**/*.rs" = ["cli"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]

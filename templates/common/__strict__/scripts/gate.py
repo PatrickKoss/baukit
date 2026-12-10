@@ -29,7 +29,7 @@ import threading
 import time
 import tomllib
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -244,6 +244,7 @@ def parse_steps(text: str) -> list[Step]:
     return steps
 
 
+@functools.cache
 def glob_pattern(glob: str) -> re.Pattern[str]:
     parts = []
     index = 0
@@ -284,6 +285,36 @@ def base_token(token: str) -> str:
     return token.partition(":")[0]
 
 
+@dataclass(frozen=True)
+class PathSelection:
+    reason: str
+    globs: tuple[str, ...] = ()
+    full: bool = False
+
+
+def select_path(
+    path: str, affected: Mapping[str, list[str]], shared: list[str], docs_only: tuple[str, ...]
+) -> PathSelection:
+    """Decide what one changed path selects: a full gate, the tokens of its globs, or no tokens."""
+    docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
+    if docs_glob is not None:
+        return PathSelection(f"{path} matches docs_only {docs_glob}: fast checks only")
+    globs = tuple(glob for glob in affected if matches(glob, path))
+    shared_glob = next(
+        (
+            glob
+            for glob in shared
+            if matches(glob, path) and not any(narrows(own, glob) for own in globs)
+        ),
+        None,
+    )
+    if shared_glob is not None:
+        return PathSelection(f"{path} matches shared path {shared_glob}: full gate", full=True)
+    if not globs:
+        return PathSelection(f"{path} matches no quality.affected glob: full gate", full=True)
+    return PathSelection("", globs)
+
+
 def select(
     changed: list[str],
     affected: dict[str, list[str]],
@@ -295,28 +326,32 @@ def select(
     tokens: set[str] = set()
     reasons = []
     for path in changed:
-        docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
-        if docs_glob is not None:
-            reasons.append(f"{path} matches docs_only {docs_glob}: fast checks only")
+        chosen = select_path(path, affected, shared, docs_only)
+        if chosen.full:
+            return Selection(True, [chosen.reason])
+        if not chosen.globs:
+            reasons.append(chosen.reason)
             continue
-        globs = [glob for glob in affected if matches(glob, path)]
-        shared_glob = next(
-            (
-                glob
-                for glob in shared
-                if matches(glob, path) and not any(narrows(own, glob) for own in globs)
-            ),
-            None,
-        )
-        if shared_glob is not None:
-            return Selection(True, [f"{path} matches shared path {shared_glob}: full gate"])
-        if not globs:
-            return Selection(True, [f"{path} matches no quality.affected glob: full gate"])
-        for glob in globs:
+        for glob in chosen.globs:
             tokens.update(affected[glob])
-            chosen = ", ".join(affected[glob]) or "fast checks only"
-            reasons.append(f"{path} matches {glob}: {chosen}")
+            names = ", ".join(affected[glob]) or "fast checks only"
+            reasons.append(f"{path} matches {glob}: {names}")
     return Selection(False, reasons, tokens)
+
+
+def input_map(settings: dict) -> InputMap:
+    """The cache's view of `select_path`: a path's base tokens, or None for a full gate."""
+    affected = settings.get("quality", {}).get("affected", {})
+    shared = shared_paths(settings)
+    docs_only = docs_only_paths(settings)
+
+    def tokens_of(path: str) -> frozenset[str] | None:
+        chosen = select_path(path, affected, shared, docs_only)
+        if chosen.full:
+            return None
+        return frozenset(base_token(token) for glob in chosen.globs for token in affected[glob])
+
+    return InputMap(tokens_of)
 
 
 def unknown_tokens(affected: dict[str, list[str]], steps: list[Step]) -> list[str]:
@@ -1896,12 +1931,7 @@ def result_cache(
     request = CacheRequest(
         [StepSpec(item.step.name, item.step.mode, item.step.tokens) for item in planned],
         settings,
-        InputMap(
-            settings.get("quality", {}).get("affected", {}),
-            shared_paths(settings),
-            glob_pattern,
-            base_token,
-        ),
+        input_map(settings),
         gate_machinery(arguments),
         environment,
         arguments.no_cache,
