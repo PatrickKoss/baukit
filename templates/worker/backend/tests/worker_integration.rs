@@ -265,7 +265,9 @@ impl Drop for RunningGuard<'_> {
 async fn a_postgres_pause_mid_job_neither_loses_nor_doubles_the_job() -> Result<(), Box<dyn Error>>
 {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    // Pauses the server, so it cannot share one.
     let fixture = baukit_test::PostgresTestOptions::new()
+        .with_own_container()
         .with_migrations(migrations)
         .with_migration_owner(baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
         .start()
@@ -350,7 +352,9 @@ async fn a_postgres_pause_mid_job_neither_loses_nor_doubles_the_job() -> Result<
 async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
 -> Result<(), Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    // Pauses the server, so it cannot share one.
     let fixture = baukit_test::PostgresTestOptions::new()
+        .with_own_container()
         .with_migrations(migrations)
         .with_migration_owner(baukit_test::PostgresMigrationOwner::default(){% if context.postgres_owner_create_role %}.with_create_role(){% endif %})
         .start()
