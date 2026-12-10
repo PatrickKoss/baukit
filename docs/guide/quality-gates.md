@@ -107,7 +107,9 @@ Product-only steps go in `scripts/quality-gate.local.sh`, which defines `local_s
 
 The backend coverage step runs `cargo llvm-cov nextest --run-ignored all` and fails below
 `quality.backend_coverage_lines`. It writes HTML and LCOV under `backend/target/llvm-cov/`, and CI
-uploads both. `quality.critical_paths` names Playwright specs the gate repeats
+uploads both. The step runs the tests against one PostgreSQL container that it starts and removes, and
+each `baukit-test` PostgreSQL fixture gets its own database there unless it calls
+`with_own_container()`. `quality.critical_paths` names Playwright specs the gate repeats
 `quality.webkit_repeats` times on WebKit. `quality.full_stack_e2e = true` adds
 `scripts/full-stack-e2e.sh`.
 

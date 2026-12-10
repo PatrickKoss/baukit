@@ -46,7 +46,13 @@ remove_temporary_paths() {
     rm -rf "$temporary_path"
   done
 }
-trap remove_temporary_paths EXIT
+test_postgres_container=
+remove_test_postgres() {
+  [ -z "$test_postgres_container" ] || docker rm --force --volumes "$test_postgres_container" >/dev/null 2>&1 || true
+}
+trap 'remove_temporary_paths; remove_test_postgres' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 baukit_remote=https://github.com/PatrickKoss/baukit.git
 baukit_clone_retry_seconds=5
@@ -338,7 +344,49 @@ PY
   cargo "+$rust_version" check --manifest-path backend/Cargo.toml --workspace --all-targets --locked
 }
 
+test_postgres_image="postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"
+test_postgres_ready_attempts=120
+
+# A test-container reaper keeps a container while its pid label runs the executable its binary
+# label names, so the label holds this shell.
+test_postgres_shell() {
+  shell_path=$(readlink "/proc/$$/exe" 2>/dev/null || true)
+  printf '%s\n' "${shell_path##*/}"
+}
+
+# Starts one PostgreSQL server for the test run. Each baukit-test PostgreSQL fixture creates its
+# own database on it instead of starting a container; fixtures that call with_own_container()
+# still start their own. The EXIT trap removes the server.
+start_test_postgres() {
+  test_postgres_container="{{ context.app_name }}-test-postgres-$$"
+  docker run --detach --name "$test_postgres_container" \
+    --label dev.baukit.test=true \
+    --label "dev.baukit.test.pid=$$" \
+    --label "dev.baukit.test.started-at=$(date +%s)" \
+    --label "dev.baukit.test.binary=$(test_postgres_shell)" \
+    --label "dev.baukit.test.pid-ns=$(readlink /proc/self/ns/pid 2>/dev/null || true)" \
+    --label "dev.baukit.test.host=$(uname -n)" \
+    --env POSTGRES_PASSWORD=postgres \
+    --publish 127.0.0.1::5432 \
+    "$test_postgres_image" \
+    -c max_connections=2000 -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
+  attempt=0
+  until docker exec "$test_postgres_container" pg_isready --host 127.0.0.1 --username postgres >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge "$test_postgres_ready_attempts" ]; then
+      echo "quality gate: the shared test PostgreSQL server never became ready" >&2
+      docker logs "$test_postgres_container" >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+  port=$(docker port "$test_postgres_container" 5432/tcp | sed -n '1s/.*://p')
+  BAUKIT_TEST_POSTGRES_SERVER_URL="postgres://postgres:postgres@127.0.0.1:$port/postgres"
+  export BAUKIT_TEST_POSTGRES_SERVER_URL
+}
+
 step_rust_tests() {
+  start_test_postgres
   if [ "$gate_mode" = affected ]; then
     set --
     for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do

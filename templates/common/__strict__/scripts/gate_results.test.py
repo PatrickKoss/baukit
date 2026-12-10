@@ -207,9 +207,15 @@ class KeyTests(unittest.TestCase):
             "BAUKIT_GATE_CORES": "3",
             "BAUKIT_GATE_LOG_DIR": "/x",
             "BAUKIT_QA_DEVICE_OWNER_PID": "4242",
+            "BAUKIT_GATE_RUN_ID": "0f3c",
             "CARGO_HOME": "/y",
         }
         self.assertEqual(self.repository.keys(), self.repository.keys(environment=environment))
+
+    def test_runs_requested_at_different_times_share_the_keys(self):
+        first = self.repository.keys(environment={"BAUKIT_GATE_REQUESTED_AT": "1000"})
+        second = self.repository.keys(environment={"BAUKIT_GATE_REQUESTED_AT": "2000"})
+        self.assertEqual(first, second)
 
     def test_the_base_resolves_to_a_commit(self):
         head = self.repository.git("rev-parse", "HEAD")

@@ -30,6 +30,7 @@ INDIRECT_BUILDERS = {
         "baukit-check",
         "fixture-1",
         "fixture-2",
+        "fixture-3",
         "affected-fixture",
         "native-android",
     },

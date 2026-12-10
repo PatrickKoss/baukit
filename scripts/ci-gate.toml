@@ -70,6 +70,21 @@ docker-heavy = ["platform-e2e"]
 [quality.min_cores]
 fuzz = 6
 
+# The weighted share gives a long step up to the whole pool when few lanes are left: the
+# full-tier gate on main granted fixture-2 20 of 24 cores, and with fixture-1's 4 the pool
+# stayed empty from 411 s to 990 s while package-dependencies, cli-policy-tests and rust-check,
+# each under 40 s of work, waited 560 to 640 s for one core. A fixture lane runs one command at
+# a time: cargo builds that reuse the lane's build dir, pnpm, eslint, vitest and docker compose.
+# Six workers match the CARGO_BUILD_JOBS the fixture script uses on its own and CI's fixture
+# recipe, so three lanes take 18 plus their containers' step costs. platform-e2e builds its
+# images and traced backend one at a time beside the cluster, whose 6 cores step_costs charges,
+# so 8 workers cover its builds.
+[quality.max_cores]
+fixture-1 = 6
+fixture-2 = 6
+fixture-3 = 6
+platform-e2e = 8
+
 # Work that runs outside a step's own workers. Its cores come out of the budget on top of
 # the workers, and its memory counts against MemAvailable at admission while it runs.
 # platform-e2e: one k3d cluster plus image builds and chainsaw suites; the 0.41.1 gate ran
@@ -120,6 +135,10 @@ memory_gb = 4
 cores = 2
 memory_gb = 4
 
+[quality.step_costs.fixture-3]
+cores = 2
+memory_gb = 4
+
 [quality.step_costs.affected-fixture]
 cores = 2
 memory_gb = 4
@@ -152,6 +171,7 @@ platform-e2e = 120
 rust-tests = 60
 fixture-1 = 60
 fixture-2 = 60
+fixture-3 = 60
 affected-fixture = 60
 migrations = 30
 
@@ -281,7 +301,7 @@ migrations = 30
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
 "scripts/check_docs_links.py" = ["docs-links"]
-# platform-validate in the fast lane runs it too.
+# platform-validate, which every run includes, runs it too.
 "scripts/kyverno-policies.sh" = ["kyverno-policies", "platform-e2e"]
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.
 "lint/**" = ["cli", "fixtures", "native-android"]
@@ -293,7 +313,7 @@ migrations = 30
 "templates/**/Dockerfile*" = ["platform-images"]
 "examples/**/Dockerfile*" = ["platform-images"]
 "scripts/platform-images.sh" = ["platform-images"]
-# The fast lane always runs platform-validate, the observability steps and media-grants, so
+# Every run includes platform-validate, the observability steps and media-grants, so
 # these paths add only the lanes that render or run them beyond that.
 "deploy/platform/**" = ["platform-e2e", "platform-images"]
 "deploy/observability/**" = ["platform-e2e"]

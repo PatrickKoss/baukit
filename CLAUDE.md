@@ -153,15 +153,19 @@ subset.
 
 The backend, web and mobile flavors generate the same `backend/`, `web/` and `mobile/` trees as
 combined, so they run lint, fmt, clippy, typecheck and build but leave the test suites to
-combined (mobile still runs `privacy-manifest.test.ts`, whose manifest differs). The auth flavor
+combined (mobile still runs `privacy-manifest.test.ts`, whose manifest differs). The other backend
+flavors run their tests with cargo-nextest and every ignored test, against one PostgreSQL server
+per fixture-gate run (named after `BAUKIT_FIXTURE_BUILD_NAME`), removed on exit or interrupt. The auth flavor
 adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP over HTTP with a real
 Keycloak token. `make mcp-fixture-gate` runs only that flavor.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.
 The generated backends of one lane share a cargo build dir under
-`.generated-fixture/target/` (`fixture-1`, `fixture-2`, `affected`,
-`flavors` for `make generated-fixture-gate`). It outlives the run so later runs reuse the
+`.generated-fixture/target/` (`fixture-1`, `fixture-2`, `fixture-3`, `affected`,
+`flavors` for `make generated-fixture-gate`). The three fixture lanes take flavors from one
+queue per gate run, longest first, under `.generated-fixture/queue/`, so each flavor runs once in
+whichever lane is free. `--step fixture-N` on its own runs every flavor. It outlives the run so later runs reuse the
 compiled dependencies. Cargo locks a build dir for a whole build, so parallel lanes keep
 separate ones. The scripts clear a build dir when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
 `.generated-fixture/`. In the gate, the fixture lanes start after the

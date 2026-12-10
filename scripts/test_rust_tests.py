@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -15,7 +16,9 @@ SCRIPT = ROOT / "scripts" / "rust-tests.sh"
 FAKE_DOCKER = """#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
-  run) echo shared-postgres ;;
+  run)
+    [ -z "${FAKE_DOCKER_RUN_STATUS:-}" ] || exit "$FAKE_DOCKER_RUN_STATUS"
+    echo shared-postgres ;;
   port) echo 127.0.0.1:55432 ;;
 esac
 """
@@ -109,6 +112,29 @@ class RustTestsScriptTests(unittest.TestCase):
         self.assertNotEqual(process.wait(timeout=10), 0)
         self.assertEqual(self.logged()[-1], "rm --force --volumes shared-postgres")
 
+    def test_the_reaper_keeps_a_running_server(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        run = next(line for line in self.logged() if line.startswith("run "))
+        shell = Path(os.path.realpath(shutil.which("sh"))).name
+        self.assertIn(f"--label dev.baukit.test.binary={shell} ", run)
+
+    def test_a_named_server_is_removed_even_when_docker_run_fails(self):
+        caller = (
+            "set -eu; . scripts/nextest-postgres.sh; trap remove_shared_postgres EXIT; "
+            "start_shared_postgres caller lane-postgres"
+        )
+        result = run_process(
+            ["sh", "-c", caller],
+            cwd=ROOT,
+            env={**self.environment, "FAKE_DOCKER_RUN_STATUS": "125"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        lines = self.logged()
+        self.assertIn("--name lane-postgres", lines[0])
+        self.assertEqual(lines[-1], "rm --force --volumes lane-postgres")
+
     def test_a_different_nextest_version_is_refused_before_docker(self):
         result = self.run_script(FAKE_NEXTEST_VERSION="0.0.1")
         self.assertNotEqual(result.returncode, 0)
@@ -123,8 +149,15 @@ class RustTestsScriptTests(unittest.TestCase):
         fixture = (ROOT / "rust/crates/baukit-test/src/postgres.rs").read_text(encoding="utf-8")
         tag = re.search(r'POSTGRES_IMAGE_TAG: &str =\s*"([^"]+)"', fixture)
         assert tag
+        helper = ROOT / "scripts" / "nextest-postgres.sh"
         self.assertIn(
-            f'postgres_image="postgres:{tag.group(1)}"', SCRIPT.read_text(encoding="utf-8")
+            f'shared_postgres_image="postgres:{tag.group(1)}"',
+            helper.read_text(encoding="utf-8"),
+        )
+        product_gate = ROOT / "templates/common/__strict__/scripts/quality-gate.sh"
+        self.assertIn(
+            f'test_postgres_image="postgres:{tag.group(1)}"',
+            product_gate.read_text(encoding="utf-8"),
         )
 
 

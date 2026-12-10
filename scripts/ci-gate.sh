@@ -30,7 +30,7 @@ shell-lint fast - always -
 metric-names fast - always -
 observability-tests fast - always -
 observability-rules fast - always -
-platform-validate fast - always -
+platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
 platform-images images - selected -
 media-grants fast - always -
@@ -56,6 +56,7 @@ package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
 fixture-1 fixtures-1 fixture-ts-packages selected fixtures
 fixture-2 fixtures-2 fixture-ts-packages selected fixtures
+fixture-3 fixtures-3 fixture-ts-packages selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
 native-android android fixture-ts-packages selected -
 expo-sqlite android native-android,ts-check selected -
@@ -418,8 +419,9 @@ step_ts_browser() {
   scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/navigation run test:browser
 }
 
-fixture_shard_1="clerk auth backend mobile-pwa-auth web"
-fixture_shard_2="workos combined platform platform-standalone mcp mobile-pwa mobile"
+# The fixture lanes take flavors from one queue per gate run, longest first, so the lanes
+# end close together however the flavor times shift.
+fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp web mobile-pwa mobile backend"
 
 run_fixture_flavors() {
   typescript_built fixture-ts-packages
@@ -428,8 +430,18 @@ run_fixture_flavors() {
 }
 step_generated_fixture() { run_fixture_flavors "${BAUKIT_FIXTURE_FLAVORS:-$generated_flavors}"; }
 step_platform_fixture() { run_fixture_flavors "platform-standalone platform"; }
-step_fixture_1() { run_fixture_flavors "$fixture_shard_1" fixture-1; }
-step_fixture_2() { run_fixture_flavors "$fixture_shard_2" fixture-2; }
+# Outside a gate run there is no run id, so the lane gets a queue of its own and runs every flavor.
+run_fixture_queue() {
+  queue_root="$repository_root/.generated-fixture/queue"
+  mkdir -p "$queue_root"
+  find "$queue_root" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} +
+  BAUKIT_FIXTURE_QUEUE="$queue_root/${BAUKIT_GATE_RUN_ID:-$1-$$}"
+  export BAUKIT_FIXTURE_QUEUE
+  run_fixture_flavors "$fixture_queue_order" "$1"
+}
+step_fixture_1() { run_fixture_queue fixture-1; }
+step_fixture_2() { run_fixture_queue fixture-2; }
+step_fixture_3() { run_fixture_queue fixture-3; }
 step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
 step_native_android() {
   typescript_built fixture-ts-packages

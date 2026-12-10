@@ -528,6 +528,17 @@ flux_goroutines() {
   kubectl get --raw "/api/v1/namespaces/flux-system/pods/$pod:8080/proxy/debug/pprof/goroutine?debug=2"
 }
 
+restarted_containers() {
+  python3 -c '
+import json, sys
+for pod in json.load(sys.stdin)["items"]:
+    status = pod.get("status", {})
+    for container in status.get("initContainerStatuses", []) + status.get("containerStatuses", []):
+        if container.get("restartCount", 0) > 0:
+            print(pod["metadata"]["namespace"], pod["metadata"]["name"], container["name"])
+'
+}
+
 collect_artifacts() {
   printf 'Collecting artifacts into %s\n' "$artifacts_dir"
   kubectl get events -A --sort-by=.lastTimestamp >"$artifacts_dir/events.txt" 2>&1 || true
@@ -548,6 +559,11 @@ collect_artifacts() {
     kubectl -n "$namespace" logs "$pod" --all-containers --prefix --tail=2000 \
       >"$artifacts_dir/logs/$namespace.$pod.log" 2>&1 || true
   done < <(kubectl get pods -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name)
+  local container
+  while read -r namespace pod container; do
+    kubectl -n "$namespace" logs "$pod" -c "$container" --previous --tail=2000 \
+      >"$artifacts_dir/logs/$namespace.$pod.$container.previous.log" 2>&1 || true
+  done < <(kubectl get pods -A -o json | restarted_containers)
 }
 
 # Signs continuity/*.json for `baukit evidence` when BAUKIT_EVIDENCE_COSIGN_KEY names a cosign key.

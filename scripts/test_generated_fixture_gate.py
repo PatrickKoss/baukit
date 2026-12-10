@@ -33,6 +33,11 @@ class FixtureTargetDirTests(unittest.TestCase):
         ]
         self.loop_start = self.code.index('for flavor in "${flavors[@]}"; do')
 
+    def test_each_flavor_is_claimed_from_the_queue_before_it_runs(self):
+        self.assertEqual(
+            self.code[self.loop_start + 1], 'claim_fixture_flavor "$flavor" || continue'
+        )
+
     def test_the_shared_build_dir_is_prepared_before_the_flavor_loop(self):
         self.assertIn(". scripts/fixture-cargo.sh", self.code)
         self.assertLess(self.code.index("prepare_fixture_build_dir"), self.loop_start)
@@ -99,7 +104,7 @@ class FixtureSubsetFlavorTests(unittest.TestCase):
 
     def test_every_suite_is_guarded_by_tests_in(self):
         for suite in (
-            "-- --include-ignored",
+            "fixture_backend_tests\n",
             "run test:coverage",
             "test:e2e",
             "check-web-headers.sh",
@@ -112,6 +117,33 @@ class FixtureSubsetFlavorTests(unittest.TestCase):
 
     def test_mobile_subset_still_tests_its_own_privacy_manifest(self):
         self.assertIn("exec jest src/privacy-manifest.test.ts", self.code)
+
+
+class FixtureBackendTestRunTests(unittest.TestCase):
+    """Backend tests run once under nextest against one PostgreSQL server per lane."""
+
+    def setUp(self):
+        self.code = GATE.read_text()
+        start = self.code.index("fixture_backend_tests() {")
+        self.body = self.code[start : self.code.index("\n}\n", start)]
+
+    def test_nextest_runs_every_target_and_every_ignored_test(self):
+        self.assertIn("fixture_cargo nextest run", self.body)
+        self.assertIn("--workspace", self.body)
+        self.assertIn("--all-targets --run-ignored all", self.body)
+        self.assertIn("--workspace --doc", self.body)
+        self.assertNotIn("--include-ignored", self.code)
+        self.assertNotIn("--test openapi_drift", self.code)
+
+    def test_the_server_is_named_per_lane_and_removed_on_exit(self):
+        name = '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"'
+        self.assertIn(name, self.body)
+        self.assertIn("trap remove_shared_postgres EXIT", self.code)
+        self.assertIn("trap 'exit 130' INT", self.code)
+
+    def test_tool_drift_runs_once(self):
+        self.assertIn('-E "not binary_id($name-mcp::tool_drift)"', self.body)
+        self.assertEqual(self.code.count("--test tool_drift"), 1)
 
 
 class FixtureMcpRemoteTests(unittest.TestCase):
