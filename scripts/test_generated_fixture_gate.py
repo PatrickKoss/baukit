@@ -33,6 +33,11 @@ class FixtureTargetDirTests(unittest.TestCase):
         ]
         self.loop_start = self.code.index('for flavor in "${flavors[@]}"; do')
 
+    def test_each_flavor_is_claimed_from_the_queue_before_it_runs(self):
+        self.assertEqual(
+            self.code[self.loop_start + 1], 'claim_fixture_flavor "$flavor" || continue'
+        )
+
     def test_the_shared_build_dir_is_prepared_before_the_flavor_loop(self):
         self.assertIn(". scripts/fixture-cargo.sh", self.code)
         self.assertLess(self.code.index("prepare_fixture_build_dir"), self.loop_start)

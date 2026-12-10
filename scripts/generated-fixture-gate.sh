@@ -29,6 +29,7 @@ report_flavor() {
 previous=""
 flavor_started=$SECONDS
 for flavor in "${flavors[@]}"; do
+    claim_fixture_flavor "$flavor" || continue
     report_flavor
     previous=$flavor
     flavor_started=$SECONDS
