@@ -90,6 +90,10 @@ for flavor in "$@"; do
     [[ "$flavor" != "${FAIL:-}" ]]
 done
 """
+MKDIR_WITHOUT_EXCLUSIVE_CREATE = """#!/bin/sh
+for target; do :; done
+command -p mkdir "$@" 2>/dev/null || [ -d "$target" ]
+"""
 
 
 class FixtureQueueTests(unittest.TestCase):
@@ -103,8 +107,10 @@ class FixtureQueueTests(unittest.TestCase):
         self.ran = self.root / "ran"
         self.ran.mkdir()
 
-    def lanes(self, count, queue, fail=""):
+    def lanes(self, count, queue, fail="", bin_dir=None):
         environment = {**os.environ, "RAN": str(self.ran), "FAIL": fail}
+        if bin_dir:
+            environment["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
         if queue:
             environment["BAUKIT_FIXTURE_QUEUE"] = str(self.root / "queue/run")
         lanes = [
@@ -134,6 +140,16 @@ class FixtureQueueTests(unittest.TestCase):
         self.assertNotEqual(codes[failed[0]], 0)
         self.assertEqual({codes[lane] for lane in codes if lane != failed[0]}, {0})
         ran = [flavor for flavors in by_lane.values() for flavor in flavors]
+        self.assertCountEqual(ran, FLAVORS)
+
+    def test_a_mkdir_that_accepts_an_existing_directory_claims_nothing_twice(self):
+        fake = self.root / "bin/mkdir"
+        fake.parent.mkdir()
+        fake.write_text(MKDIR_WITHOUT_EXCLUSIVE_CREATE)
+        fake.chmod(0o755)
+        codes = self.lanes(3, queue=True, bin_dir=fake.parent)
+        self.assertEqual(set(codes.values()), {0})
+        ran = [flavor for flavors in self.ran_by_lane().values() for flavor in flavors]
         self.assertCountEqual(ran, FLAVORS)
 
     def test_without_a_queue_a_lane_runs_every_flavor(self):
