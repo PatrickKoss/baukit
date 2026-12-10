@@ -1,10 +1,19 @@
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
+from process_runner import run_process, start_process
+
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "generated-fixture-gate.sh"
+BRANCHES = GATE.with_name("fixture-branches.sh")
 MISE_CALL = re.compile(r"(?:^|[\s(&;])mise\s")
 
 
@@ -43,9 +52,9 @@ class FixtureTargetDirTests(unittest.TestCase):
         self.assertLess(self.code.index("prepare_fixture_build_dir"), self.loop_start)
 
     def test_every_backend_cargo_call_uses_the_shared_build_dir(self):
-        loop = self.code[self.loop_start :]
-        self.assertFalse([line for line in loop if line.startswith("cargo ")])
-        cargo_calls = [line for line in loop if line.startswith("fixture_cargo ")]
+        cli_build = "cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target"
+        self.assertEqual([line for line in self.code if line.startswith("cargo ")], [cli_build])
+        cargo_calls = [line for line in self.code if line.startswith("fixture_cargo ")]
         self.assertTrue(cargo_calls)
         for line in cargo_calls:
             with self.subTest(line=line):
@@ -137,9 +146,18 @@ class FixtureBackendTestRunTests(unittest.TestCase):
 
     def test_the_server_is_named_per_lane_and_removed_on_exit(self):
         name = '"baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"'
-        self.assertIn(name, self.body)
-        self.assertIn("trap remove_shared_postgres EXIT", self.code)
+        start = self.code.index("ensure_shared_postgres() {")
+        self.assertIn(name, self.code[start : self.code.index("\n}\n", start)])
+        self.assertIn("trap 'stop_fixture_branches; remove_shared_postgres' EXIT", self.code)
         self.assertIn("trap 'exit 130' INT", self.code)
+
+    def test_the_server_starts_in_the_gate_shell_before_the_branches(self):
+        loop = self.code[self.code.index('for flavor in "${flavors[@]}"; do') :]
+        self.assertLess(
+            loop.index("        ensure_shared_postgres\n"),
+            loop.index("start_fixture_branch backend"),
+        )
+        self.assertNotIn("ensure_shared_postgres", self.body)
 
     def test_tool_drift_runs_once(self):
         self.assertIn('-E "not binary_id($name-mcp::tool_drift)"', self.body)
@@ -154,6 +172,190 @@ class FixtureMcpRemoteTests(unittest.TestCase):
         self.assertIn("auth) flags=(--backend --mobile --web --worker --auth oidc --mcp);", code)
         smoke = code.index('python3 scripts/mcp-remote-smoke.py "$fixture"')
         self.assertLess(code.index('-p "$name-bin" --bins'), smoke)
+
+
+class FixtureBranchOrderTests(unittest.TestCase):
+    """Backend, web and mobile checks overlap; steps that need several branches follow them."""
+
+    def setUp(self):
+        self.code = GATE.read_text()
+        self.loop = self.code[self.code.index('for flavor in "${flavors[@]}"; do') :]
+
+    def function_body(self, name):
+        start = self.code.index(f"{name}() {{")
+        return self.code[start : self.code.index("\n}\n", start)]
+
+    def test_branches_start_after_the_repo_lint_loop_and_end_before_the_shared_steps(self):
+        lint = self.loop.index("scripts/repo-lint.sh")
+        wait = self.loop.index("    wait_fixture_branches\n")
+        for branch in ("backend backend_checks", "web web_checks", "mobile mobile_checks"):
+            with self.subTest(branch=branch):
+                self.assertLess(lint, self.loop.index(f"start_fixture_branch {branch}"))
+                self.assertLess(self.loop.index(f"start_fixture_branch {branch}"), wait)
+        for shared in ("exec baukit-format", "web-session-stack.py", "mcp-remote-smoke.py"):
+            with self.subTest(step=shared):
+                self.assertLess(wait, self.loop.index(shared))
+
+    def test_each_check_runs_in_its_own_branch(self):
+        expected = {
+            "backend_checks": ("fixture_backend_tests", "trace-e2e.sh run", "--test tool_drift"),
+            "web_checks": ("web\" run test:coverage", "web\" run check:bundle", "test:e2e"),
+            "mobile_checks": ("mobile\" run test:coverage", "mobile\" run check:bundle", "expo export"),
+        }
+        for function, checks in expected.items():
+            body = self.function_body(function)
+            for check in checks:
+                with self.subTest(function=function, check=check):
+                    self.assertIn(check, body)
+
+    def test_branches_split_the_grant(self):
+        self.assertIn("--test-threads \"$backend_workers\"", self.code)
+        self.assertIn("export CARGO_BUILD_JOBS=$backend_workers", self.function_body("backend_checks"))
+        self.assertIn(
+            "export VITEST_MAX_WORKERS=$client_workers E2E_WORKERS=$client_workers",
+            self.function_body("web_checks"),
+        )
+        mobile = self.function_body("mobile_checks")
+        self.assertIn('--maxWorkers="$client_workers"', mobile)
+        self.assertIn('--max-workers "$client_workers"', mobile)
+
+    def split(self, grant, *branches):
+        flags = " ".join(f"{name}={str(name in branches).lower()}" for name in ("backend", "web", "mobile"))
+        script = (
+            f"{self.function_body('split_fixture_workers')}\n}}\n"
+            f'fixture_workers={grant} {flags}; split_fixture_workers; echo "$backend_workers $client_workers"'
+        )
+        result = run_process(["bash", "-c", script], check=True, capture_output=True, text=True)
+        return tuple(int(value) for value in result.stdout.split())
+
+    def test_the_backend_takes_half_and_the_clients_share_the_rest(self):
+        self.assertEqual(self.split(6, "backend", "web", "mobile"), (3, 2))
+        self.assertEqual(self.split(6, "backend", "web"), (3, 3))
+        self.assertEqual(self.split(6, "backend"), (6, 1))
+        self.assertEqual(self.split(6, "web", "mobile")[1], 3)
+        self.assertEqual(self.split(2, "backend", "web", "mobile"), (1, 1))
+
+
+class FixtureBranchRunTests(unittest.TestCase):
+    """Runs fixture-branches.sh with stand-in branches."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+
+    def script(self, body):
+        return f"set -euo pipefail\n. {BRANCHES}\ndir={self.directory}\n{body}"
+
+    def run_branches(self, body):
+        return run_process(
+            ["bash", "-c", self.script(body)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_a_failing_branch_fails_the_run_and_names_the_branch_and_command(self):
+        result = self.run_branches(
+            """
+            broken() { echo building; false the-failing-check; echo unreachable; }
+            slow() { sleep 1; touch "$dir/slow-finished"; }
+            start_fixture_branch web broken "$dir"
+            start_fixture_branch mobile slow "$dir"
+            wait_fixture_branches
+            echo after-the-branches
+            """
+        )
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("[web] building", output)
+        self.assertIn("[web] fixture branch web: exit 1 from `false the-failing-check`", output)
+        self.assertIn("[web] fixture branch web:   in broken, called at", output)
+        self.assertIn("fixture branches failed: web", output)
+        self.assertIn("Fixture branch mobile ended after", output)
+        self.assertNotIn("unreachable", output)
+        self.assertNotIn("after-the-branches", output)
+        self.assertIn("[web] building", (self.directory / "web.log").read_text())
+
+    def test_a_failing_branch_does_not_leave_the_others_running(self):
+        result = self.run_branches(
+            """
+            broken() { false; }
+            slow() { sleep 1; touch "$dir/slow-finished"; }
+            start_fixture_branch backend broken "$dir"
+            start_fixture_branch web slow "$dir"
+            wait_fixture_branches || { ls "$dir" >"$dir/seen-on-return"; exit 1; }
+            """
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("slow-finished", (self.directory / "seen-on-return").read_text())
+
+    def test_passing_branches_pass_the_run(self):
+        result = self.run_branches(
+            """
+            one() { echo one; }
+            two() { echo two; }
+            start_fixture_branch backend one "$dir"
+            start_fixture_branch mobile two "$dir"
+            wait_fixture_branches
+            echo after-the-branches
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[backend] one", result.stdout)
+        self.assertIn("[mobile] two", result.stdout)
+        self.assertIn("after-the-branches", result.stdout)
+
+    def test_term_stops_every_branch_before_the_exit_cleanup(self):
+        sleeper = "sleep 30.4242"
+        process = start_process(
+            [
+                "bash",
+                "-c",
+                self.script(
+                    f"""
+                    trap 'stop_fixture_branches; ps -eo args >"$dir/at-cleanup"' EXIT
+                    trap 'exit 143' TERM
+                    long() {{ touch "$dir/started"; {sleeper}; }}
+                    start_fixture_branch backend long "$dir"
+                    start_fixture_branch web long "$dir"
+                    wait_fixture_branches
+                    """
+                ),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(self.kill_leftovers, sleeper)
+        deadline = time.monotonic() + 20
+        while self.running(sleeper) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.running(sleeper), 2)
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(timeout=20), 143)
+        at_cleanup = (self.directory / "at-cleanup").read_text().splitlines()
+        self.assertNotIn(sleeper, [line.strip() for line in at_cleanup])
+        self.assertEqual(self.running(sleeper), 0)
+
+    @staticmethod
+    def pids_running(command):
+        pids = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                arguments = (entry / "cmdline").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if b" ".join(part for part in arguments if part).decode(errors="replace") == command:
+                pids.append(int(entry.name))
+        return pids
+
+    def running(self, command):
+        return len(self.pids_running(command))
+
+    def kill_leftovers(self, command):
+        for pid in self.pids_running(command):
+            os.kill(pid, signal.SIGKILL)
 
 
 if __name__ == "__main__":

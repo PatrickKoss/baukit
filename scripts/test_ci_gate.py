@@ -127,7 +127,7 @@ class CiGateTests(unittest.TestCase):
             step = steps[f"fixture-{number}"]
             self.assertEqual(step.lane, f"fixtures-{number}")
             self.assertIn("fixtures", step.tokens)
-            self.assertEqual(step.after, ("fixture-ts-packages",))
+            self.assertEqual(step.after, ("fixture-ts-packages", "fixture-cli"))
 
     def test_parallel_fixture_steps_keep_separate_cargo_build_dirs(self):
         gate = GATE_SCRIPT.read_text()
@@ -145,7 +145,8 @@ class CiGateTests(unittest.TestCase):
         self.assertTrue({"fixtures", "native-android"} <= packages.tokens)
         for name in ("fixture-1", "fixture-2", "fixture-3", "native-android"):
             with self.subTest(step=name):
-                self.assertEqual(steps[name].after, ("fixture-ts-packages",))
+                self.assertEqual(steps[name].after[0], "fixture-ts-packages")
+                self.assertNotIn("ts-check", steps[name].after)
         order = [step.name for step in listed_steps() if step.lane == "ts"]
         self.assertLess(order.index("fixture-ts-packages"), order.index("ts-check"))
         self.assertIn(
@@ -170,8 +171,33 @@ class CiGateTests(unittest.TestCase):
         selected = {step.name for step in listed_steps() if "fixtures" in step.tokens}
         self.assertEqual(
             selected,
-            {"fixture-1", "fixture-2", "fixture-3", "affected-fixture", "fixture-ts-packages"},
+            {
+                "fixture-1",
+                "fixture-2",
+                "fixture-3",
+                "affected-fixture",
+                "fixture-ts-packages",
+                "fixture-cli",
+            },
         )
+
+    def test_the_cli_builds_once_before_the_fixture_lanes(self):
+        steps = {step.name: step for step in listed_steps()}
+        build = steps["fixture-cli"]
+        self.assertEqual((build.lane, build.after, build.mode), ("cli", (), "selected"))
+        cli_lane = [step.name for step in listed_steps() if step.lane == "cli"]
+        self.assertEqual(cli_lane[0], "fixture-cli")
+        text = GATE_SCRIPT.read_text()
+        self.assertIn(
+            "step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit "
+            "--target-dir cli/target; }",
+            text,
+        )
+        run_fixture = re.search(r"^run_fixture_flavors\(\) \{\n(?:  .*\n)*?  cli_built (\S+)$", text, re.M)
+        self.assertIsNotNone(run_fixture)
+        for name in ("fixture-1", "fixture-2", "fixture-3"):
+            with self.subTest(step=name):
+                self.assertIn(run_fixture.group(1), steps[name].after)
 
     def test_standalone_fixture_steps_stay_callable(self):
         text = GATE_SCRIPT.read_text()
