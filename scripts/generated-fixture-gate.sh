@@ -20,7 +20,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Each backend flavor's tests, Docker-gated ones included, against the lane's shared PostgreSQL
-# server. The MCP tool_drift test runs on its own below.
+# server, then the doctests nextest skips. The MCP tool_drift test runs on its own below.
 fixture_backend_tests() {
     local filter=()
     if "$mcp"; then filter=(-E "not binary_id($name-mcp::tool_drift)"); fi
@@ -30,6 +30,7 @@ fixture_backend_tests() {
     fi
     fixture_cargo nextest run --manifest-path "$fixture/backend/Cargo.toml" --workspace \
         --all-targets --run-ignored all --test-threads "$fixture_test_threads" "${filter[@]}"
+    fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
 }
 
 cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target

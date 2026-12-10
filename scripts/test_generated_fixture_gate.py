@@ -126,6 +126,7 @@ class FixtureBackendTestRunTests(unittest.TestCase):
         self.assertIn("fixture_cargo nextest run", self.body)
         self.assertIn("--workspace", self.body)
         self.assertIn("--all-targets --run-ignored all", self.body)
+        self.assertIn('--workspace --doc', self.body)
         self.assertNotIn("--include-ignored", self.code)
         self.assertNotIn("--test openapi_drift", self.code)
 
