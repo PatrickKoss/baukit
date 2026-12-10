@@ -140,6 +140,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `emulator_steps` | list of step names | `[]` | Read by `scripts/gate.py` only. Steps that boot emulators, on top of `android-boot` and `android-e2e`. |
 | `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
 | `min_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Cores a step waits for before it starts. |
+| `max_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. |
 
 `baukit new` writes `android_emulator_port` from a hash of the product name into one of the 16
 blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its block.
