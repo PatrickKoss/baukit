@@ -1,6 +1,6 @@
 # Quality gate
 
-`sh scripts/quality-gate.sh` runs the strict gate. `make ci` runs the same script and nothing else. `scripts/gate.py` is the runner. It reads the step table from `sh scripts/quality-gate.sh --list-steps`, starts one thread per lane, and calls `sh scripts/quality-gate.sh --step NAME` for each step.
+`sh scripts/quality-gate.sh` runs the strict gate. `make ci` runs the same script and nothing else. `scripts/gate.py` is the runner. It reads the step table from `sh scripts/quality-gate.sh --list-steps`, starts one thread per lane, and calls `sh scripts/quality-gate.sh --step NAME` for each step. `--step` runs one step without the runner, so it neither reads nor stores the result cache. `sh scripts/quality-gate.sh --only NAME[,NAME...]` runs the named steps and the steps they list as `after` through the runner, with its locks, timings and cache, so a rerun of a failed step counts for the next full or affected run on the same inputs. `--only` combines with `--affected`, where it keeps the affected scope and fails when the selection leaves a named step out, and with `--plan` and `--no-cache`; it exits 2 with `--tier`.
 
 ## Lanes
 

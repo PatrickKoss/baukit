@@ -50,6 +50,9 @@ Before declaring any task done, run the same checks CI runs, locally.
 
 `sh scripts/ci-gate.sh` (or `make ci-gate`) runs every CI job's checks in parallel lanes,
 and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
+`--step` neither reads nor stores the result cache. To rerun a failed step locally, use
+`--only NAME[,NAME...]`: it runs the named steps and the steps they list as `after` through the
+gate, with its locks, timings and cache, so the pass counts for the next full or affected run.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
 without running it. Timings (`timings.txt`, `timings.json`), lane logs and host pressure samples

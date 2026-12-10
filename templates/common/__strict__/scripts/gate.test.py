@@ -1980,6 +1980,146 @@ class TierPlanTests(unittest.TestCase):
         self.assertNotIn("gate: skipped", output)
 
 
+ONLY_STEPS = (
+    "lint fast - always -",
+    "drift fast - affected -",
+    "install ts - always -",
+    "build ts install selected -",
+    "fixture fixtures build selected -",
+    "rust-tests backend - selected -",
+    "e2e cluster - selected -",
+)
+
+
+class OnlyTests(unittest.TestCase):
+    SETTINGS = textwrap.dedent("""\
+        [quality]
+        shared = []
+        [quality.tiers]
+        release_only = ["e2e"]
+        [quality.cache.probes]
+        shell = "echo fixed"
+        [quality.affected]
+        "deploy/**" = ["cluster"]
+        "src/**" = ["backend"]
+        "web/**" = ["fixtures"]
+    """)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        lines = " ".join(repr(line) for line in ONLY_STEPS)
+        (self.root / "steps.sh").write_text(
+            f"if [ \"$1\" = --list-steps ]; then printf '%s\\n' {lines}; exit 0; fi\n"
+            f'echo "$2" >> "{self.root}/ran"\n'
+        )
+        (self.root / "settings.toml").write_text(self.SETTINGS)
+        (self.root / ".gitignore").write_text("logs/\nsteps.sh\nsettings.toml\nran\nhome/\n")
+        self.git("init", "-q")
+        self.commit(".gitignore")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def git(self, *arguments):
+        subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True)
+
+    def commit(self, path):
+        file = self.root / path
+        if not file.exists():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"{path}\n")
+        self.git("add", path)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", path)
+
+    def gate(self, *extra, status=0):
+        (self.root / "ran").unlink(missing_ok=True)
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {self.root / 'steps.sh'}",
+                "--settings",
+                str(self.root / "settings.toml"),
+                "--log-dir",
+                str(self.root / "logs"),
+                *extra,
+            ],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(self.root / "home"),
+                "XDG_CACHE_HOME": str(self.root / "home/cache"),
+                "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                "PYTHONPATH": str(Path(sys.modules["process_runner"].__file__).parent),
+                "BAUKIT_GATE_CORES": "4",
+                "BAUKIT_GATE_ADMISSION": "off",
+            },
+        )
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        ran = self.root / "ran"
+        return result, sorted(ran.read_text().split()) if ran.exists() else []
+
+    def test_an_only_pass_is_stored_and_a_full_run_takes_it_from_the_cache(self):
+        result, ran = self.gate("--only", "lint")
+        self.assertEqual(ran, ["lint"])
+        self.assertIn("gate:   fast/lint (named by --only)", result.stdout)
+        self.assertIn("gate: lint pass stored in the result cache", result.stdout)
+        result, ran = self.gate()
+        self.assertIn("gate: [fast] lint cached (passed at", result.stdout)
+        self.assertNotIn("lint", ran)
+
+    def test_a_named_release_only_step_runs_in_the_full_tier(self):
+        result, ran = self.gate("--only", "e2e")
+        self.assertEqual(ran, ["e2e"])
+        self.assertNotIn("gate: skipped", result.stdout)
+        result, ran = self.gate("--tier", "release")
+        self.assertIn("gate: [cluster] e2e cached (passed at", result.stdout)
+        self.assertNotIn("e2e", ran)
+
+    def test_the_steps_a_named_step_runs_after_run_too(self):
+        result, ran = self.gate("--only", "fixture")
+        self.assertEqual(ran, ["build", "fixture", "install"])
+        self.assertIn("gate:   ts/install (runs before build)", result.stdout)
+        self.assertIn("gate:   ts/build (runs before fixture)", result.stdout)
+        self.assertIn("gate: only fixture and the steps they run after", result.stdout)
+        _, ran = self.gate("--only", "fixture")
+        self.assertEqual(ran, [])
+
+    def test_a_scoped_pass_counts_only_for_the_scope_it_ran(self):
+        self.commit("src/lib.rs")
+        _, ran = self.gate("--only", "rust-tests", "--affected", "HEAD~1")
+        self.assertEqual(ran, ["rust-tests"])
+        result, ran = self.gate("--affected", "HEAD~1")
+        self.assertIn("gate: [backend] rust-tests cached (passed at", result.stdout)
+        _, ran = self.gate()
+        self.assertIn("rust-tests", ran)
+        self.commit("src/main.rs")
+        _, ran = self.gate("--only", "rust-tests")
+        self.assertEqual(ran, ["rust-tests"])
+        _, ran = self.gate("--affected", "HEAD~1")
+        self.assertIn("rust-tests", ran)
+
+    def test_bad_combinations_fail_with_the_reason(self):
+        cases = {
+            ("--only", "lint", "--tier", "release"): "drop --tier",
+            ("--only", "lint", "--tier", "full"): "drop --tier",
+            ("--only", ","): "needs one or more step names",
+            ("--only", "lint,nope"): "unknown steps: nope",
+            ("--only", "drift"): "leaves out: drift (steps of mode affected run only",
+            ("--only", "rust-tests", "--affected", "HEAD"): "--affected HEAD does not select",
+        }
+        for arguments, message in cases.items():
+            with self.subTest(arguments=arguments):
+                result, ran = self.gate(*arguments, status=2)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(ran, [])
+
+
 class SummaryTests(unittest.TestCase):
     def test_unrun_steps_are_listed_as_not_run(self):
         with tempfile.TemporaryDirectory() as directory:

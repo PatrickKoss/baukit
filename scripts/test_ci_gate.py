@@ -117,6 +117,34 @@ class CiGateTests(unittest.TestCase):
         for step in listed_steps():
             self.assertIn(step.name.replace("-", "_"), functions, step.name)
 
+    def test_only_reaches_the_gate_runner(self):
+        result = run_process(
+            ["sh", str(GATE_SCRIPT), "--only", "no-such-step", "--plan"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=ROOT,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("gate: --only names unknown steps: no-such-step", result.stderr)
+
+    def test_step_by_hand_points_at_only_and_stays_quiet_under_the_gate_and_ci(self):
+        function = re.search(
+            r"^uncached_step_note\(\) \{\n.*?^\}\n", GATE_SCRIPT.read_text(), re.M | re.S
+        )
+        self.assertIsNotNone(function)
+        for exported, noted in (("", True), ("BAUKIT_GATE_RUN_ID=run", False), ("CI=true", False)):
+            with self.subTest(exported=exported):
+                script = "unset BAUKIT_GATE_RUN_ID CI\n"
+                script += f"export {exported}\n" if exported else ""
+                script += function.group(0) + "uncached_step_note python-lint\n"
+                result = run_process(
+                    ["sh", "-c", script], capture_output=True, text=True, check=True
+                )
+                note = "result cache; scripts/ci-gate.sh --only python-lint does"
+                self.assertEqual(note in result.stderr, noted, result.stderr)
+                self.assertEqual(bool(result.stderr), noted, result.stderr)
+
     def test_the_queue_holds_every_fixture_flavor_exactly_once(self):
         self.assertCountEqual(queue_flavors(), fixture_script_flavors())
 
