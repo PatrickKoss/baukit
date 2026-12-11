@@ -1503,6 +1503,13 @@ fn platform_openapi_describes_signature_headers_and_delivery_responses() {
     for status in ["204", "401", "409", "413", "415", "422", "503"] {
         assert!(route["responses"].get(status).is_some(), "{status}");
     }
+    for status in ["401", "409", "413", "415", "422", "503"] {
+        assert_eq!(
+            route["responses"][status]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/ErrorEnvelope",
+            "{status}"
+        );
+    }
     assert_eq!(route["parameters"].as_array().expect("headers").len(), 4);
     assert!(
         route["requestBody"]["content"]

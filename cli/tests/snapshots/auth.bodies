@@ -10996,12 +10996,18 @@ export const tokens = {
 
 export type Tokens = typeof tokens;
 
-=== 551 mobile/stryker.config.json
+=== 575 mobile/stryker.config.json
 {
   "testRunner": "jest",
   "jest": { "configFile": "jest.config.cjs" },
   "coverageAnalysis": "perTest",
-  "mutate": ["src/**/*.ts", "src/**/*.tsx", "!src/**/*.test.ts", "!src/**/*.test.tsx", "!src/**/*.d.ts"],
+  "mutate": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/**/*.d.ts"
+  ],
   "incremental": true,
   "incrementalFile": "reports/stryker-incremental.json",
   "reporters": ["json", "clear-text", "progress"],
@@ -17373,12 +17379,18 @@ export function validationAccessibilityProps({
   };
 }
 
-=== 556 web/stryker.config.json
+=== 580 web/stryker.config.json
 {
   "testRunner": "vitest",
   "vitest": { "configFile": "vitest.config.ts" },
   "coverageAnalysis": "perTest",
-  "mutate": ["src/**/*.ts", "src/**/*.tsx", "!src/**/*.test.ts", "!src/**/*.test.tsx", "!src/**/*.d.ts"],
+  "mutate": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/**/*.d.ts"
+  ],
   "incremental": true,
   "incrementalFile": "reports/stryker-incremental.json",
   "reporters": ["json", "clear-text", "progress"],
