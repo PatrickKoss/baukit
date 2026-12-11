@@ -5030,7 +5030,7 @@ mcp:
 serviceMonitor:
   enabled: false
 
-=== 2427 docs/README.md
+=== 2543 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
@@ -5044,6 +5044,8 @@ done.
 - [Runbooks](runbooks/) hold one page per alert in `deploy/observability/rules/`.
   - [ApiHighErrorRatio](runbooks/api-high-error-ratio.md)
   - [Disaster recovery](runbooks/disaster-recovery.md)
+  - [Canary aborted](runbooks/canary-aborted.md)
+  - [Canary manual promotion](runbooks/canary-manual-promotion.md)
 
 ## Security and compliance
 
@@ -5499,6 +5501,119 @@ increase(db_pool_acquire_timeouts_total{product="snapshot-app", environment="<en
 ## Escalation
 
 Page the snapshot-app owner if the ratio stays above 5% for 15 minutes after a rollback.
+
+=== 2673 docs/runbooks/canary-aborted.md
+# Canary aborted
+
+No alert links this page. Use it when Flagger rolled a canary back: the Canary shows `Failed`, the
+deploy pipeline reports a failed rollout, or `flagger_canary_status` is `2`.
+
+## Meaning
+
+Flagger shifted part of the traffic to the new API revision, and one of the Canary's metric checks
+failed more often than `canary.analysis.threshold` allows. The chart's checks are the error-budget
+burn rate, the 5xx percentage and the p95 latency of the canary pods. Flagger then routed all
+traffic back to the primary, scaled the canary to zero and set the Canary to `Failed`.
+
+## Impact
+
+Users are back on the previous revision. While the analysis ran, up to `canary.analysis.maxWeight`
+percent of requests reached the failing revision. The new release is not live, and Flux keeps
+trying it on every reconcile until the release in Git changes.
+
+## First checks
+
+Canaries that failed in the namespace (`2` is failed, `1` succeeded, `0` running):
+
+```promql triage id=canary-failed expect="== 2"
+max by (name, namespace) (flagger_canary_status{namespace="<namespace>"})
+```
+
+Which check failed, and the error ratio the canary pods served:
+
+```bash
+kubectl -n <namespace> get canary
+kubectl -n <namespace> describe canary <release>-api
+kubectl -n <namespace> get events --field-selector involvedObject.kind=Canary --sort-by=.lastTimestamp
+```
+
+The events name the metric and the value, such as `Halt advancement no values found for metric
+error-percent` or `Rolling back <release>-api failed checks threshold reached 5`.
+
+```promql
+100 * sum(rate(http_requests_total{namespace="<namespace>", status=~"5..", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m]))
+  / clamp_min(sum(rate(http_requests_total{namespace="<namespace>", pod=~"<release>-api-[a-z0-9]+-[a-z0-9]+"}[5m])), 0.001)
+```
+
+`no values found` means the canary pods served no traffic or Prometheus did not scrape them, not
+that the release is bad. Check the ServiceMonitor and the loadtester before you blame the code.
+
+## Fix
+
+- The release is bad: revert or fix it in Git. Flagger starts a new analysis when the Deployment's
+  pod template changes. Do not delete the Canary to force the release through.
+- The check had no data: fix the scrape or the load the analysis needs, then trigger a new
+  analysis with a change to the release in Git.
+- The release is good and the check is wrong for this one release: follow
+  [Canary manual promotion](canary-manual-promotion.md), with a second person's approval.
+
+## Escalation
+
+Escalate to the product owner when the same release fails twice and nobody can name the failing
+check, and to the platform owner when Flagger events show a provider or Gateway error.
+
+=== 2342 docs/runbooks/canary-manual-promotion.md
+# Canary manual promotion
+
+No alert links this page. Use it when a release must go live although its canary analysis cannot
+pass: the checks have no traffic in a quiet environment, or a known false signal blocks an urgent
+fix. Two people agree on it first, and the reason goes into the incident or change log.
+
+## Meaning
+
+Flagger promotes a canary only after every metric check passed for `maxWeight / stepWeight`
+intervals. `spec.skipAnalysis: true` on the Canary tells Flagger to promote the next revision
+without checks. The chart does not set the field, so a person sets it for one release and removes
+it right after.
+
+## Impact
+
+The new revision takes all traffic at once, with no automated rollback. A bad release then reaches
+every user until someone rolls it back by hand.
+
+## First checks
+
+The Canary's state before you change it:
+
+```promql triage id=canary-state expect=">= 0"
+max by (name, namespace) (flagger_canary_status{namespace="<namespace>"})
+```
+
+```bash
+kubectl -n <namespace> get canary <release>-api -o jsonpath='{.status.phase} {.status.lastAppliedSpec}{"\n"}'
+kubectl -n <namespace> get events --field-selector involvedObject.kind=Canary --sort-by=.lastTimestamp
+flux -n <namespace> get helmreleases
+```
+
+Confirm the failing check is the false signal you expect, and that the new image is the one you
+mean to ship. If the HelmRelease has `spec.driftDetection.mode: enabled`, Flux reverts a hand
+patch of the Canary; suspend that HelmRelease for the promotion and resume it afterwards.
+
+## Fix
+
+1. Set the field: `kubectl -n <namespace> patch canary <release>-api --type merge -p '{"spec":{"skipAnalysis":true}}'`.
+2. Watch the promotion: `kubectl -n <namespace> get canary <release>-api -w` until the phase is
+   `Succeeded`.
+3. Remove the field again: `kubectl -n <namespace> patch canary <release>-api --type merge -p '{"spec":{"skipAnalysis":false}}'`.
+   Every later release runs the analysis again.
+4. Watch the error ratio and the p95 latency of the API for 30 minutes. Roll back with a Git revert
+   if they rise.
+5. Fix the reason the analysis could not pass, so the next release does not need this page.
+
+## Escalation
+
+Stop and page the product owner when the promoted release raises the error ratio. Escalate to the
+platform owner when Flagger ignores `skipAnalysis` or the Canary stays in `Progressing`.
 
 === 613 flags.toml
 # Feature flags this product evaluates. `baukit check flags` holds this file and the code equal:

@@ -39,3 +39,19 @@ Set `BAUKIT_BASE_REVISION` to the pull request base commit when the local branch
 - `baukit check`, clippy and eslint failures mean the code breaks a shared rule. Fix the code with the `baukit-code-conformance` skill. Do not add a suppression or raise a number in `baukit-check.toml` to get green.
 
 When a local machine lacks a required tool, use the generated CI job as the authoritative run and report the missing local prerequisite. Keep the gate blocking.
+
+## Bless snapshots only after reading every diff
+
+A snapshot test fails when the output changed. Blessing it (accepting the new output) turns whatever the code now prints into the expected result, so a bless without reading is a deleted test.
+
+1. Run the failing suite without updating: `INSTA_UPDATE=no cargo test` for insta, `jest --ci` or `vitest run` for TypeScript. A missing snapshot then fails instead of being written.
+2. Read every changed snapshot as a diff: `cargo insta review` (or `cargo insta pending-snapshots` and the `.snap.new` files), `git diff -- '*.snap'` for Jest and Vitest.
+3. For each hunk, name the code change that explains it. A hunk you cannot explain is a bug or an unstable value (a timestamp, a UUID, a map order). Fix that first: redact it with an insta redaction or a fixed clock, never by blessing it.
+4. Accept only then: `cargo insta accept`, `jest --ci -u` for the named test file, `vitest run -u` for the named file. Never update every suite at once.
+5. Commit the snapshot with the code that changed it, and say in the commit message why the output changed.
+
+`cargo insta test --unreferenced=reject` fails on a snapshot no test reads anymore; delete those files instead of keeping them. `baukit check snapshots` fails a snapshot over 200 lines, one that holds an unredacted timestamp or UUID, `toMatchSnapshot` on a rendered component tree, and a Jest script without `--ci`. Split or narrow the snapshot; do not suppress the rule. The [snapshots and contracts guide](../../../docs/guide/snapshots-and-contracts.md) covers when to use a snapshot at all.
+
+## Test stateful code against a model
+
+When a gate failure or a bug report comes down to an order of calls (a retry after a timeout, a release before a consume), an example test for that one order leaves the next one open. Write a model-based test with the `baukit-model-based-testing` skill: it compares the component with a small reference model over random sequences and shrinks a failure to the shortest one. Run it against the memory and the real adapter of the port, the real one under `--include-ignored`.

@@ -1,0 +1,20 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "triage",
+  "groupLabels": {"alertname": "BaukitDatabaseAcquireTimeouts"},
+  "commonLabels": {"alertname": "BaukitDatabaseAcquireTimeouts"},
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "BaukitDatabaseAcquireTimeouts",
+        "severity": "critical",
+        "service": "orders-api",
+        "environment": "production"
+      },
+      "annotations": {"summary": "Database acquire timeouts"},
+      "startsAt": "2026-12-10T10:03:00Z"
+    }
+  ]
+}

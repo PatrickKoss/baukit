@@ -1,0 +1,23 @@
+{
+  "alert": "BaukitWorkerQueueOldestAgeHigh",
+  "cause": "invoice.render jobs retry at once in a loop from 06:40, the retry storm fires first, and the queue backs up behind them until the oldest-age alert fires at 06:55",
+  "runbooks": ["docs/runbooks/app"],
+  "steps": [
+    ["alerts"],
+    ["triage", "--alert", "BaukitWorkerQueueOldestAgeHigh"],
+    ["query", "--template", "oldest-job-age", "--set", "service=orders-worker", "--set", "environment=production"],
+    ["query", "--template", "retry-rate", "--set", "service=orders-worker", "--set", "environment=production"]
+  ],
+  "responses": [
+    {"path": "/api/v2/alerts", "file": "responses/alerts.json"},
+    {"path": "/api/v1/query", "contains": "worker_queue_oldest_age_seconds", "file": "responses/oldest-age.json"},
+    {"path": "/api/v1/query", "contains": "outcome=\"retry\"", "file": "responses/retry-rate.json"}
+  ],
+  "must_name": [
+    "BaukitWorkerRetryStorm [active] severity=warning service=orders-worker environment=production since 2026-12-10T06:40:00Z",
+    "since 2026-12-10T06:55:00Z",
+    "expect > 300: met",
+    "{job_kind=invoice.render} 6.5"
+  ],
+  "must_not_name": ["erin@example.com"]
+}

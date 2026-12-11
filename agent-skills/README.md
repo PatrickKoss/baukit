@@ -38,6 +38,12 @@ create.
 | [`baukit-ship`](skills/baukit-ship/SKILL.md) | gating, opening the PR, merging and releasing a finished plan, then cleaning up |
 | [`baukit-factory`](skills/baukit-factory/SKILL.md) | taking a goal from plan to shipped change with two human checkpoints |
 | [`baukit-correct`](skills/baukit-correct/SKILL.md) | the same correction keeps coming back and should become a check, type, test or rule |
+| [`baukit-alert-triage`](skills/baukit-alert-triage/SKILL.md) | an alert fires and needs hypotheses, evidence, blast radius and a report, without changing state |
+| [`baukit-log-analysis`](skills/baukit-log-analysis/SKILL.md) | the errors behind an alert need LogQL queries, `trace_id` correlation into Tempo and redaction |
+| [`baukit-metrics-analysis`](skills/baukit-metrics-analysis/SKILL.md) | a metric needs a RED or USE breakdown, a burn rate or a comparison with last week |
+| [`baukit-postmortem`](skills/baukit-postmortem/SKILL.md) | an incident is over and needs a blameless postmortem with roles, timeline and legal clocks |
+| [`baukit-model-based-testing`](skills/baukit-model-based-testing/SKILL.md) | a stateful component needs random call sequences compared against a reference model |
+| [`baukit-flags`](skills/baukit-flags/SKILL.md) | adding a feature flag, flipping a kill switch or deleting a flag at expiry |
 | [`qa`](skills/qa/SKILL.md) | auditing a running app through its UI before a release |
 
 Every skill lives in `skills/<name>/SKILL.md`. Add a row here when you add one.

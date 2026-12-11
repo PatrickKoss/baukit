@@ -165,9 +165,13 @@ fn label_set(metric: &Value) -> String {
     format!("{{{labels}}}")
 }
 
-/// Summary of a Loki `query_range` body: the line count and the first lines.
+/// Summary of a Loki `query_range` body: the line count and the first lines, or the series of a
+/// LogQL metric query.
 #[must_use]
 pub fn loki_summary(body: &Value) -> Summary {
+    if body.pointer("/data/resultType").and_then(Value::as_str) != Some("streams") {
+        return prometheus_summary(body);
+    }
     let streams = body
         .get("data")
         .and_then(|data| data.get("result"))
@@ -327,6 +331,16 @@ mod tests {
         assert!(!is_safe_label_value("a\"} or vector(1)"));
         assert!(is_trace_id("4bf92f3577b34da6a3ce929d0e0e4736"));
         assert!(!is_trace_id("../../api/v1/admin"));
+    }
+
+    #[test]
+    fn observe_summarizes_a_logql_metric_query_as_series() {
+        let summary = loki_summary(&json!({"status": "success", "data": {
+            "resultType": "matrix",
+            "result": [{"metric": {"msg": "pool timed out"}, "values": [[1, "3"], [2, "7"]]}]
+        }}));
+        assert_eq!(summary.lines, ["1 series", "{msg=pool timed out} 7"]);
+        assert_eq!(summary.first_value, Some(7.0));
     }
 
     #[test]

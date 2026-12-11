@@ -1,0 +1,22 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "triage",
+  "groupLabels": {"alertname": "BaukitEgressCircuitOpen"},
+  "commonLabels": {"alertname": "BaukitEgressCircuitOpen", "service": "orders-api"},
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "BaukitEgressCircuitOpen",
+        "severity": "warning",
+        "service": "orders-api",
+        "environment": "production",
+        "namespace": "orders-production"
+      },
+      "annotations": {"description": "paged by ana.lopez@example.com"},
+      "startsAt": "2026-12-10T08:00:00Z",
+      "fingerprint": "0a1b2c3d4e5f6789"
+    }
+  ]
+}

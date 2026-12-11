@@ -1,0 +1,4 @@
+{"status": "success", "data": {"resultType": "matrix", "result": [
+  {"metric": {"msg": "pool timed out while waiting for an open connection"}, "values": [[1765360700, "12"], [1765361000, "37"]]},
+  {"metric": {"msg": "export query exceeded statement_timeout"}, "values": [[1765360700, "1"], [1765361000, "4"]]}
+]}}

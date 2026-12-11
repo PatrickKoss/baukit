@@ -11,6 +11,8 @@ done.
 {% if context.backend %}- [Runbooks](runbooks/) hold one page per alert in `deploy/observability/rules/`.
   - [ApiHighErrorRatio](runbooks/api-high-error-ratio.md)
   - [Disaster recovery](runbooks/disaster-recovery.md)
+  - [Canary aborted](runbooks/canary-aborted.md)
+  - [Canary manual promotion](runbooks/canary-manual-promotion.md)
 {% endif %}
 ## Security and compliance
 
