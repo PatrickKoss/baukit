@@ -310,8 +310,8 @@ class DocsInventoryCheckTests(unittest.TestCase):
         self.write(
             "docs/guide/ok.md",
             "baukit does not certify anything, and no release is compliant with a standard.\n"
-            "Nothing here is formally verified beyond the stated bounds. No SLSA level is claimed.\n"
-            "It attests a SLSA v1 provenance predicate. Tie the evidence to the certified version.\n"
+            "Nothing here is formally verified past its bounds. No SLSA level is claimed.\n"
+            "It attests a SLSA v1 provenance predicate. Keep the certified version.\n"
             "Your provider is PCI DSS compliant. Use a standards-compliant issuer.\n",
         )
         self.assertEqual(
