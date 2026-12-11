@@ -1469,6 +1469,11 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
+=== 101 backend/.config/nextest.toml
+[[profile.default.overrides]]
+filter = 'binary(postgres_outage) | binary(conformance)'
+priority = 50
+
 === 12 backend/.dockerignore
 target
 .git
