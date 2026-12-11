@@ -36,8 +36,11 @@ from the FA0 spike. Falco reloads the directory when the ConfigMap changes.
 | Baukit ClusterRoleBinding changed outside GitOps | Critical | create, update, patch or delete of a ClusterRoleBinding by anyone but Flux's kustomize- and helm-controller or k3s, dry runs excluded |
 
 An overlay adds an expected secret reader with
-`- macro: baukit_expected_secret_reader` and `override: condition: append` in a rules file of its own
-mounted into the k8saudit release.
+`- macro: baukit_expected_secret_reader` and `override: condition: append` in a ConfigMap
+`falco-k8saudit-overlay-rules` in namespace `falco`. The k8saudit release mounts it as an optional source
+next to `falco-k8saudit-rules`. Falco loads the directory in name order, so name each key so it sorts
+after `baukit.k8saudit.rules.yaml` (`platform-infra.k8saudit.rules.yaml`); its lists, macros and rules
+can then add to or override the baukit audit rules.
 
 Validate rules locally with `./validate-rules.sh` (Docker). The syscall rules run without network; the
 k8saudit rules need the plugin, which the script downloads once per digest with the pinned falcoctl into
@@ -49,11 +52,13 @@ rule fails `scripts/ci-gate.sh --step platform-validate`.
 ## Overlay contract
 
 The base owns the HelmRelease, the `falco-baukit-rules` ConfigMap and the network policies. An
-overlay changes Falco through two things only:
+overlay changes Falco through three things only:
 
 - a ConfigMap `falco-overlay-rules` in namespace `falco`. The projected volume marks it optional, so
   the base runs without it. Its files load after `baukit.rules.yaml`, so they can override any list,
   macro or rule from upstream or from baukit;
+- a ConfigMap `falco-k8saudit-overlay-rules` in namespace `falco` for the k8saudit release, optional in
+  the same way, whose files load after `baukit.k8saudit.rules.yaml`;
 - the receivers of the `alertmanager-routing` Secret. Falcosidekick posts every Warning+ event to
   Alertmanager with `component: falco`, and `BaukitFalcoCriticalEvent` carries the same label, so
   route `component=falco` to whoever answers security pages.

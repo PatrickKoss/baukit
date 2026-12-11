@@ -293,6 +293,23 @@ class ImagePinTest(unittest.TestCase):
         self.assertIn("indexes: []", release)
 
 
+class OverlayRulesMountTest(unittest.TestCase):
+    def rule_sources(self, release: Path, volume: str) -> list[dict[str, object]]:
+        values = yaml.safe_load(release.read_text(encoding="utf-8"))["spec"]["values"]
+        volumes = {item["name"]: item for item in values["mounts"]["volumes"]}
+        return [source["configMap"] for source in volumes[volume]["projected"]["sources"]]
+
+    def test_each_release_mounts_an_optional_overlay_config_map(self) -> None:
+        releases = {
+            "falco-k8saudit-overlay-rules": (K8SAUDIT_RELEASE, "k8saudit-rules"),
+            "falco-overlay-rules": (FALCO_DIR / "helm-release.yaml", "baukit-rules"),
+        }
+
+        for overlay, (release, volume) in releases.items():
+            with self.subTest(overlay):
+                sources = self.rule_sources(release, volume)
+                self.assertIn({"name": overlay, "optional": True}, sources)
+
 def macro_condition(text: str, name: str) -> str:
     match = re.search(
         rf"^- macro: {name}\n  condition: (>\n(?:    .*\n)+|.*\n)", text, re.MULTILINE

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The k8saudit release mounts an optional ConfigMap `falco-k8saudit-overlay-rules` next to `falco-k8saudit-rules`, so an overlay adds or overrides audit lists, macros and rules without patching the base ConfigMap. Name its keys so they sort after `baukit.k8saudit.rules.yaml`.
 - `Baukit secret read by unexpected service account` expects the Tailscale operator's Secret reads in `tailscale`, a Tailscale proxy getting its `ts-*` state Secret, and a dedicated CNPG cluster's instances getting any `*-postgres-*` Secret of their namespace, which covers the `passwordSecret` of a managed role named `<cluster>-<role>`.
 - The shared-kernel filter covers every enabled rule of the upstream `falco_rules.yaml`, not seven of them. On k3d on WSL2, Docker containers and the host raised `Drop and execute new binary in container`, `Create Hardlink Over Sensitive Files` and `Netcat Remote Code Execution in Container`. A test now fails when the pinned Falco image ships an enabled rule without the `baukit_known_noise` append.
 - Flux 2.10.2 (source-controller and kustomize-controller v1.10.3, helm-controller v1.7.3, notification-controller v1.10.2), k3s v1.37.3+k3s1, Grafana 13.4.0 and Tempo 3.1.2, each the newest stable release, pinned by version and multi-arch index digest. They clear CVE-2026-116591 (klauspost/compress zstd decoder denial of service) in source-controller, Grafana, Tempo and k3s, and drop the findings that the new builds no longer report.
