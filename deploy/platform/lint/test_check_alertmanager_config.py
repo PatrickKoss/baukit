@@ -34,13 +34,16 @@ receivers:
   - name: heartbeat
     webhook_configs:
       - url: https://heartbeat.test/ping
+        max_alerts: 50
   - name: blackhole
   - name: pager
     webhook_configs:
       - url: https://pager.test/
+        max_alerts: 50
   - name: tickets
     webhook_configs:
       - url: http://alert-sink.observability.svc.cluster.local:8080/alerts
+        max_alerts: 50
 """
 
 CHART = """apiVersion: monitoring.coreos.com/v1
@@ -184,6 +187,11 @@ class AlertmanagerConfigTest(unittest.TestCase):
         case = Case(self)
         case.example.write_text(CONFIG.replace("receiver: pager", "receiver: blackhole"))
         self.assert_one_problem(case, "routes[2] sends alerts to receiver 'blackhole'")
+
+    def test_webhook_without_max_alerts_fails(self) -> None:
+        case = Case(self)
+        case.overlays["local"] = secret(CONFIG.replace("        max_alerts: 50\n", "", 1))
+        self.assert_one_problem(case, "receiver 'heartbeat' webhook has no positive max_alerts")
 
     def test_root_route_to_null_fails(self) -> None:
         case = Case(self)

@@ -87,10 +87,40 @@ groups:
       - alert: BaukitCnpgVolumeFilling
         expr: |
           (
-            label_replace(
-              kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes,
-              "pod", "$1", "persistentvolumeclaim", "(.+?)(-wal)?"
-            ) > 0.8
+            (
+              label_replace(
+                kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes,
+                "pod", "$1", "persistentvolumeclaim", "(.+?)(-wal)?"
+              ) > 0.8
+            )
+            unless on (namespace, persistentvolumeclaim)
+            (
+              kube_persistentvolumeclaim_info
+              * on (storageclass) group_left ()
+              max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
+            )
+            or
+            (
+              (
+                sum by (namespace, pod) (cnpg_pg_database_size_bytes)
+                + on (namespace, pod)
+                max by (namespace, pod) (cnpg_collector_pg_wal{value="size"})
+              )
+              / on (namespace, pod)
+              sum by (namespace, pod) (
+                label_replace(
+                  kube_persistentvolumeclaim_resource_requests_storage_bytes
+                  * on (namespace, persistentvolumeclaim) group_left ()
+                  max by (namespace, persistentvolumeclaim) (
+                    kube_persistentvolumeclaim_info
+                    * on (storageclass) group_left ()
+                    max by (storageclass) (kube_storageclass_info{provisioner=~"rancher.io/local-path|openebs.io/local"})
+                  ),
+                  "pod", "$1", "persistentvolumeclaim", "(.+?)(-wal)?"
+                )
+              )
+              > 0.8
+            )
           )
           and on (namespace, pod) cnpg_collector_up
         for: 15m
@@ -98,10 +128,12 @@ groups:
           severity: warning
           component: cnpg
         annotations:
-          summary: PostgreSQL volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is over 80% full
+          summary: PostgreSQL storage of {{ $labels.namespace }}/{{ $labels.pod }} is over 80% full
           description: >-
-            The CNPG volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is
-            {{ $value | humanizePercentage }} full. PostgreSQL stops accepting writes when it fills.
+            The CNPG instance {{ $labels.namespace }}/{{ $labels.pod }} has filled
+            {{ $value | humanizePercentage }} of its volume. On storage classes that do not enforce
+            capacity, such as local-path, this compares database size plus WAL with the PVC request.
+            PostgreSQL stops accepting writes when a capacity-enforcing volume fills.
           runbook_url: RUNBOOK_BASE_URL/cnpg-volume-filling
       - alert: BaukitPostgresRestoreTestStale
         expr: |

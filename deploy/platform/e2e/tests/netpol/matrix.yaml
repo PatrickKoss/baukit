@@ -127,6 +127,9 @@
   to: {pod: {namespace: postgres, labels: {cnpg.io/cluster: postgres-cluster, cnpg.io/podRole: instance}}, port: 9187}
   expect: allow
 - from: {namespace: observability, labels: {app.kubernetes.io/name: prometheus}}
+  to: {pod: {namespace: postgres, labels: {cnpg.io/poolerName: postgres-cluster-pooler-rw}}, port: 9127}
+  expect: allow
+- from: {namespace: observability, labels: {app.kubernetes.io/name: prometheus}}
   to: {service: restore-test-pushgateway.postgres, port: 9091}
   expect: allow
 - from: {namespace: observability, labels: {app.kubernetes.io/name: prometheus}}
