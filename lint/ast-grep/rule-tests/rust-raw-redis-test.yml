@@ -1,0 +1,18 @@
+id: rust-raw-redis
+valid:
+  - |
+    async fn f(store: &SharedRateLimitStore) { store.check(key).await; }
+  - |
+    fn f() { let name = "redis::Client"; }
+  - |
+    #[cfg(test)]
+    mod tests { fn f() { let c = redis::Client::open(url); } }
+invalid:
+  - |
+    fn f() { let c = redis::Client::open(url); }
+  - |
+    use redis::AsyncCommands;
+  - |
+    use redis;
+  - |
+    async fn f() { redis::cmd("GET").arg(key).query_async(&mut conn).await; }

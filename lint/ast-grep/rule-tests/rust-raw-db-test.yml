@@ -1,0 +1,22 @@
+id: rust-raw-db
+valid:
+  - |
+    async fn f(store: &impl NoteStore) { store.list(owner).await; }
+  - |
+    fn f(pool: PgPool) -> Backend { Backend::new(pool) }
+  - |
+    #[cfg(test)]
+    mod tests { async fn f() { sqlx::query("SELECT 1").execute(&pool).await; } }
+invalid:
+  - |
+    async fn f() { sqlx::query("SELECT 1").execute(&pool).await; }
+  - |
+    async fn f() { let n: i64 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?; }
+  - |
+    async fn f() { let row = sqlx::query_as::<_, Row>("SELECT a FROM t").fetch_one(&pool).await?; }
+  - |
+    async fn f() { sqlx::query!("SELECT 1").execute(&pool).await; }
+  - |
+    async fn f() { let pool = PgPool::connect(url).await?; }
+  - |
+    async fn f() { let pool = PgPoolOptions::new().connect(url).await?; }

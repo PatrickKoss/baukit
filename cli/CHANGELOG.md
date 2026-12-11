@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- New `baukit check patterns` rules `rust-raw-server`, `rust-raw-db`, `rust-raw-redis` and `rust-raw-net-client`. They fail on `axum::serve` outside baukit-runtime, `sqlx` queries or pool construction outside a Postgres adapter, the `redis` crate outside an adapter, and `TcpStream::connect`, `hyper` clients or `tonic` channels outside baukit-egress.
+- Generated backends depend on `baukit-egress` and `url` in every flavor. The readiness probe (`--probe-readiness`) sends `GET /readyz` through a `GuardedClient` that reaches only the local operations port, instead of a raw `TcpStream`.
+- The generated worker serves its operations listener with `baukit_runtime::serve_listener` instead of `axum::serve`.
 - New `baukit check docs` rule for products. It fails on a doc under `docs/` that `docs/README.md` does not reach, an ADR outside the format or missing from `docs/adr/README.md`, a finished plan or a plan outside `docs/plans/`, an upgrade, adoption or audit tracker, a Linux or macOS home directory path, and, once `baukit.toml` sets `[release] live = true`, a `TODO(owner)` left in the threat model. Waivers go in `baukit-check.toml` under `[[docs.waivers]]` with a reason.
 - `baukit.toml` takes `[release] live`, default `false`.
 - New products render `docs/README.md` and `docs/adr/README.md`, and `baukit doctor` expects both. `docs/adr/0001-backend-boundaries.md` has the ADR sections.
