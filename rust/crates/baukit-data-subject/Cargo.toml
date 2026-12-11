@@ -16,8 +16,8 @@ workspace = true
 
 [features]
 default = ["server", "consent"]
-consent = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-http", "dep:sqlx", "dep:jiff-sqlx", "dep:tracing", "dep:utoipa"]
-server = ["dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-config", "dep:baukit-erasure", "dep:baukit-http", "dep:baukit-jobs", "dep:sqlx", "dep:jiff-sqlx", "dep:metrics", "dep:tracing"]
+consent = ["dep:baukit-core", "dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-http", "dep:sqlx", "dep:jiff-sqlx", "dep:tracing", "dep:utoipa"]
+server = ["dep:baukit-core", "dep:baukit-audit", "dep:axum", "dep:baukit-auth", "dep:baukit-config", "dep:baukit-erasure", "dep:baukit-http", "dep:baukit-jobs", "dep:sqlx", "dep:jiff-sqlx", "dep:metrics", "dep:tracing"]
 
 [dependencies]
 metrics = { workspace = true, optional = true }
@@ -27,6 +27,7 @@ axum = { workspace = true, optional = true }
 baukit-audit = { workspace = true, optional = true, features = ["postgres"] }
 baukit-auth = { workspace = true, optional = true }
 baukit-config = { workspace = true, optional = true }
+baukit-core = { workspace = true, optional = true }
 baukit-erasure = { workspace = true, optional = true }
 baukit-http = { workspace = true, optional = true }
 baukit-jobs = { workspace = true, optional = true }

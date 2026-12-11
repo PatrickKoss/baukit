@@ -43,11 +43,13 @@ pub(in crate::server) async fn start_identity_deletion(
     id: Uuid,
     categories: Value,
     restrictions: Value,
+    now: Timestamp,
 ) -> sqlx::Result<Timestamp> {
-    let started_at: jiff_sqlx::Timestamp = sqlx::query_scalar("UPDATE data_subject_operations SET categories = $2, restrictions = $3, identity_deletion_started_at = clock_timestamp() WHERE id = $1 RETURNING identity_deletion_started_at")
+    let started_at: jiff_sqlx::Timestamp = sqlx::query_scalar("UPDATE data_subject_operations SET categories = $2, restrictions = $3, identity_deletion_started_at = $4 WHERE id = $1 RETURNING identity_deletion_started_at")
         .bind(id)
         .bind(categories)
         .bind(restrictions)
+        .bind(now.to_sqlx())
         .fetch_one(connection)
         .await?;
     Ok(started_at.to_jiff())

@@ -630,6 +630,12 @@ impl<D, A, C> ErasureService<D, A, C> {
         &self.audit
     }
 }
+impl<D, A, C: Clock> ErasureService<D, A, C> {
+    /// The clock the service and its store read time from.
+    pub const fn clock(&self) -> &C {
+        self.store.clock()
+    }
+}
 impl<D: IdentityAccountDeleter, C: Clock> ErasureService<D, NoAuditEvents, C> {
     /// Builds a service with an explicit identity retention mode.
     /// Delete mode requires a nonempty provider id, nonzero timeout and attempts.
@@ -733,10 +739,11 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
         {
             PostgresJobStore::new(self.store.pool.clone()).enqueue_in_transaction(
                 transaction,
-                NewJob::new(
+                NewJob::new_at(
                     IDENTITY_DELETE_JOB_TYPE,
                     serde_json::json!({"subject": subject, "providerId": provider_id, "operationId": outcome.operation_id}),
                     *max_attempts,
+                    self.store.clock().now(),
                 ).idempotency_key(outcome.operation_id.to_string()),
             ).await?;
             Ok(outcome)
@@ -855,9 +862,14 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
             let job = PostgresJobStore::new(self.store.pool.clone())
                 .enqueue_in_transaction(
                     &mut transaction,
-                    NewJob::new(IDENTITY_DELETE_JOB_TYPE, payload, *max_attempts)
-                        .idempotency_key(outcome.operation_id.to_string())
-                        .run_after(reservation_end(self.store.clock().now(), *inline_timeout)?),
+                    NewJob::new_at(
+                        IDENTITY_DELETE_JOB_TYPE,
+                        payload,
+                        *max_attempts,
+                        self.store.clock().now(),
+                    )
+                    .idempotency_key(outcome.operation_id.to_string())
+                    .run_after(reservation_end(self.store.clock().now(), *inline_timeout)?),
                 )
                 .await?
                 .job;
