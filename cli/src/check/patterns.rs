@@ -5,7 +5,7 @@ use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 
 use super::{
-    CheckContext, Finding, Rule,
+    CONFIG_FILE, CheckContext, Finding, Rule,
     comments::SuppressionKind,
     relative,
     suppressions::{missing_reason, scan_tree},
@@ -17,6 +17,9 @@ const AST_GREP: &str = "ast-grep";
 const AST_GREP_VERSION: &str = "0.51.1";
 const SCANNED_EXTENSIONS: [&str; 5] = ["rs", "ts", "tsx", "mts", "cts"];
 const FILES_PER_SCAN: usize = 400;
+/// The rule that `[patterns] adapter-crates` in `baukit-check.toml` exempts crates from.
+const AMBIENT_RULE_ID: &str = "rust-ambient-time-rng";
+const BACKEND_CRATES: &str = "backend/crates";
 /// The general pattern rules; the `ob-` rules belong to `baukit check operability`.
 const PATTERN_RULE_IDS: &str = "^(rust|ts)-";
 static RULES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../lint/ast-grep");
@@ -29,7 +32,8 @@ impl Rule for Patterns {
     }
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        let mut findings = ast_grep_findings(context, NAME, PATTERN_RULE_IDS)?;
+        let mut findings = unknown_adapter_crates(context);
+        findings.extend(ast_grep_findings(context, NAME, PATTERN_RULE_IDS)?);
         findings.extend(
             scan_tree(context.root)?
                 .iter()
@@ -43,6 +47,41 @@ impl Rule for Patterns {
         );
         Ok(findings)
     }
+}
+
+fn unknown_adapter_crates(context: &CheckContext<'_>) -> Vec<Finding> {
+    context
+        .config
+        .patterns
+        .adapter_crates
+        .iter()
+        .filter(|name| {
+            name.is_empty()
+                || name.contains('/')
+                || !context.root.join(BACKEND_CRATES).join(name).is_dir()
+        })
+        .map(|name| {
+            Finding::error(
+                NAME,
+                CONFIG_FILE,
+                format!(
+                    "[patterns] adapter-crates names `{name}`, but {BACKEND_CRATES}/{name} is not a crate directory"
+                ),
+            )
+        })
+        .collect()
+}
+
+fn is_declared_adapter(context: &CheckContext<'_>, found: &Match) -> bool {
+    found.rule_id == AMBIENT_RULE_ID
+        && context.config.patterns.adapter_crates.iter().any(|name| {
+            found
+                .file
+                .strip_prefix(BACKEND_CRATES)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .and_then(|rest| rest.strip_prefix(name.as_str()))
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
 }
 
 /// Runs the embedded ast-grep rules whose id matches `rule_ids` (a regex) and reports them under
@@ -63,6 +102,9 @@ pub(super) fn ast_grep_findings(
     };
     let mut findings = Vec::new();
     for found in scan(context.root, &scan_config)? {
+        if is_declared_adapter(context, &found) {
+            continue;
+        }
         let is_error = found.severity == "error";
         if !is_error && !context.options.verbose {
             continue;

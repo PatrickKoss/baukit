@@ -109,6 +109,33 @@ fn check_ambient_time_rng() -> Result<()> {
     Ok(())
 }
 
+/// A product declares its bank client crate an adapter and keeps a fake bank server outside
+/// `backend/crates`: only the services crate fails, and an undeclared crate name is an error.
+#[test]
+fn check_ambient_time_rng_adapter_crates() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let now = "pub fn now() -> jiff::Timestamp {\n    jiff::Timestamp::now()\n}\n";
+    write(root.path(), "backend/crates/app-banking/src/lib.rs", now)?;
+    write(root.path(), "backend/crates/app-services/src/lib.rs", now)?;
+    write(root.path(), "infra/fake-bank/src/main.rs", now)?;
+    let root_text = root.path().display().to_string();
+    write(
+        root.path(),
+        "baukit-check.toml",
+        "[patterns]\nadapter-crates = [\"app-banking\"]\n",
+    )?;
+    let declared = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;
+    write(
+        root.path(),
+        "baukit-check.toml",
+        "[patterns]\nadapter-crates = [\"app-banking\", \"app-bank\"]\n",
+    )?;
+    let unknown = baukit(root.path(), &["check", "patterns", "--root", &root_text])?;
+    let output = format!("## declared\n{declared}\n## unknown crate\n{unknown}");
+    snapshot_settings(root.path()).bind(|| insta::assert_snapshot!(output));
+    Ok(())
+}
+
 #[test]
 fn check_errors() -> Result<()> {
     let root = tempfile::tempdir()?;
