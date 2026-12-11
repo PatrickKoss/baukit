@@ -2,7 +2,13 @@
   "testRunner": "jest",
   "jest": { "configFile": "jest.config.cjs" },
   "coverageAnalysis": "perTest",
-  "mutate": ["src/**/*.ts", "src/**/*.tsx", "!src/**/*.test.ts", "!src/**/*.test.tsx", "!src/**/*.d.ts"],
+  "mutate": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/**/*.d.ts"
+  ],
   "incremental": true,
   "incrementalFile": "reports/stryker-incremental.json",
   "reporters": ["json", "clear-text", "progress"],
