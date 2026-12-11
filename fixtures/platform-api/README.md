@@ -6,11 +6,11 @@ schemas they reference. The `fixtures/platform-api/v1/openapi.json` entry in
 `scripts/vector-generators.toml` pins the exported file by commit and SHA-256,
 and `info.x-source` in the cut records the same pin.
 
-`generate.py` runs in the `vectors` step. It checks the pin, validates every
+`generate.py` runs in the `vectors` step. It checks the pin and validates every
 recorded body in `v1/responses.json` that names a `method` and `path` against
-the schema of that route and status, and runs `oasdiff breaking` from the cut
-at the merge base with `origin/main` to the cut in the tree, printing what a
-pin change breaks. To move the pin, export the hub's document at the new
+the schema of that route and status. The `openapi-breaking` step diffs the cut
+against the last release tag with oasdiff, so the upgrade notes list what a pin
+change breaks. To move the pin, export the hub's document at the new
 commit, set `commit` and `sha256` in the registry, then run
 `python3 fixtures/platform-api/generate.py --source PATH/TO/openapi.json`.
 

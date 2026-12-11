@@ -3,9 +3,9 @@
 
 `v1/openapi.json` holds the `/platform/v1` paths, and the schemas they reference, cut from the
 hub's `backend/openapi.json` at the commit and SHA-256 pinned in scripts/vector-generators.toml.
-Every run checks that pin, validates each recorded request and response body in
-`v1/responses.json` against the schema of its route and status, and runs `oasdiff breaking` from
-the cut at the merge base with origin/main to the cut in the tree and prints what breaks.
+Every run checks that pin and validates each recorded request and response body in
+`v1/responses.json` against the schema of its route and status. The `openapi-breaking` step diffs
+the cut against the last release tag with oasdiff.
 
 `--source FILE` rewrites the cut from an exported hub document whose SHA-256 matches the pin.
 """
@@ -14,11 +14,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import re
 import sys
-import tempfile
 import tomllib
 from pathlib import Path
 
@@ -35,20 +33,6 @@ TITLE = "Platform API v1"
 
 class ContractError(Exception):
     pass
-
-
-def load_process_runner():
-    spec = importlib.util.spec_from_file_location(
-        "process_runner", ROOT / "scripts" / "process_runner.py"
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError("cannot load scripts/process_runner.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-run_process = load_process_runner().run_process
 
 
 def pin() -> dict:
@@ -246,50 +230,6 @@ def pin_errors(document: dict, source: dict) -> list[str]:
     ]
 
 
-def git(*args: str):
-    return run_process(["git", *args], cwd=ROOT, capture_output=True, text=True)
-
-
-def base_cut() -> tuple[str, str] | None:
-    merge_base = git("merge-base", "HEAD", "origin/main")
-    if merge_base.returncode != 0:
-        return None
-    commit = merge_base.stdout.strip()
-    shown = git("show", f"{commit}:{SPEC_PATH}")
-    if shown.returncode != 0:
-        return None
-    return commit, shown.stdout
-
-
-def oasdiff_breaking() -> None:
-    base = base_cut()
-    if base is None:
-        print(f"platform-api: {SPEC_PATH} is new since the merge base, nothing to diff")
-        return
-    commit, text = base
-    with tempfile.TemporaryDirectory() as work:
-        base_file = Path(work) / "base.json"
-        base_file.write_text(text, encoding="utf-8")
-        script = (
-            '. "$0/deploy/lib/tools.sh" && baukit_use_tools "$0" oasdiff && '
-            'oasdiff breaking "$1" "$2" --format singleline --fail-on WARN --color never'
-        )
-        result = run_process(
-            ["sh", "-c", script, str(ROOT), str(base_file), str(SPEC)],
-            capture_output=True,
-            text=True,
-        )
-    if result.returncode == 0:
-        print(f"platform-api: no breaking changes since {commit[:12]}")
-        return
-    if result.returncode == 1:
-        print(f"platform-api: breaking changes since {commit[:12]}, update the clients:")
-        print(result.stdout, end="")
-        return
-    print(result.stdout + result.stderr, end="", file=sys.stderr)
-    raise ContractError(f"oasdiff failed with exit code {result.returncode}")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, help="the hub's exported backend/openapi.json")
@@ -301,7 +241,6 @@ def main(argv: list[str] | None = None) -> int:
         document = json.loads(SPEC.read_text(encoding="utf-8"))
         recorded = json.loads(RECORDED.read_text(encoding="utf-8"))
         errors = pin_errors(document, source) + recorded_errors(document, recorded)
-        oasdiff_breaking()
     except ContractError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1

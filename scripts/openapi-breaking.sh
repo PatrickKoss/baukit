@@ -1,6 +1,6 @@
 #!/bin/sh
-# Diffs the tracked template OpenAPI documents against the last release tag with oasdiff and
-# writes the breaking changes to a markdown report for the release changeset's upgrade notes.
+# Diffs the tracked template OpenAPI documents and the platform API cut in fixtures/platform-api
+# against the last release tag with oasdiff and writes the breaking changes to a markdown report for the release changeset's upgrade notes.
 # While the workspace version is 0.x the script reports and passes; from 1.0 on a breaking
 # change fails it.
 set -eu
@@ -14,7 +14,7 @@ script_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
-specs="templates/backend/backend/openapi.json templates/backend/__auth__/backend/openapi.json"
+specs="templates/backend/backend/openapi.json templates/backend/__auth__/backend/openapi.json fixtures/platform-api/v1/openapi.json"
 app_name_placeholder='{{ context.app_name }}'
 fixture_app_name=openapi-breaking-fixture
 report=.ci-gate/openapi-breaking.md
