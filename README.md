@@ -87,7 +87,7 @@ baukit's own releases are not signed and carry no provenance attestation. [`rele
 You need Docker, because `make test` runs the Docker-backed integration tests.
 
 ```bash
-cargo install --git https://github.com/PatrickKoss/baukit --tag v0.42.0 --locked baukit-cli
+cargo install --git https://github.com/PatrickKoss/baukit --tag v0.41.1 --locked baukit-cli
 baukit new orders --backend --web
 cd orders && make check
 ```
