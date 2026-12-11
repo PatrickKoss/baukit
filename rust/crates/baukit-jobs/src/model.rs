@@ -1,3 +1,4 @@
+use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_telemetry::TraceContext;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -106,8 +107,22 @@ impl NewJob {
     ///
     /// It captures the current span's trace context and request id, so the
     /// runner can link the job's span to the trace that enqueued it.
+    ///
+    /// It reads the time from [`SystemClock`]; code that holds a clock calls
+    /// [`Self::new_at`].
     pub fn new(job_type: impl Into<String>, payload: Value, max_attempts: u32) -> Self {
-        let now = Timestamp::now();
+        Self::new_at(job_type, payload, max_attempts, SystemClock.now())
+    }
+
+    /// Creates a job created at `now` and ready to run from then on.
+    ///
+    /// It captures the current span's trace context and request id like [`Self::new`].
+    pub fn new_at(
+        job_type: impl Into<String>,
+        payload: Value,
+        max_attempts: u32,
+        now: Timestamp,
+    ) -> Self {
         Self {
             id: Uuid::now_v7(),
             job_type: job_type.into(),

@@ -9,7 +9,6 @@ use std::{
 };
 
 use baukit_runtime::ShutdownToken;
-use jiff::Timestamp;
 use tokio::{
     task::{JoinError, JoinHandle, JoinSet},
     time::Instant,
@@ -18,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_resilience::Rng;
 
 use crate::{
@@ -173,8 +173,9 @@ impl Default for WorkerConfig {
 ///
 /// A handler that serves several job types dispatches on
 /// [`ClaimedJob::job_type`] itself, for example with an enum.
-pub struct WorkerRunner<H, S = PostgresJobStore> {
+pub struct WorkerRunner<H, S = PostgresJobStore, C = SystemClock> {
     store: Arc<S>,
+    clock: C,
     handler: Arc<H>,
     config: WorkerConfig,
     health: StoreHealth,
@@ -183,10 +184,11 @@ pub struct WorkerRunner<H, S = PostgresJobStore> {
     wakeup: Option<JobWakeup>,
 }
 
-impl<H, S> Clone for WorkerRunner<H, S> {
+impl<H, S, C: Clone> Clone for WorkerRunner<H, S, C> {
     fn clone(&self) -> Self {
         Self {
             store: Arc::clone(&self.store),
+            clock: self.clock.clone(),
             handler: Arc::clone(&self.handler),
             config: self.config.clone(),
             health: self.health.clone(),
@@ -215,6 +217,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
         metrics::initialize(handler.job_types(), config.queue);
         Ok(Self {
             store,
+            clock: SystemClock,
             handler,
             config,
             health: StoreHealth::new(),
@@ -222,6 +225,23 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
             recurring: Vec::new(),
             wakeup: None,
         })
+    }
+}
+
+impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
+    /// Reads claim, lease, retry and recurring-slot times from `clock`.
+    #[must_use]
+    pub fn with_clock<D: Clock + Clone>(self, clock: D) -> WorkerRunner<H, S, D> {
+        WorkerRunner {
+            store: self.store,
+            clock,
+            handler: self.handler,
+            config: self.config,
+            health: self.health,
+            jitter: self.jitter,
+            recurring: self.recurring,
+            wakeup: self.wakeup,
+        }
     }
 
     /// Replaces the random source for retry and store-error backoff.
@@ -312,6 +332,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
     /// [`RunnerError::InvalidConfig`] when a retry deadline overflows the timestamp range.
     pub async fn run(self, shutdown: ShutdownToken) -> Result<(), RunnerError> {
         let context = Arc::new(AttemptContext {
+            clock: self.clock.clone(),
             store: Arc::clone(&self.store),
             handler: Arc::clone(&self.handler),
             config: self.config.clone(),
@@ -365,7 +386,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
         let limit = self.config.store_call_timeout;
         let age = bounded(
             limit,
-            self.store.oldest_pending_age(job_types, Timestamp::now()),
+            self.store.oldest_pending_age(job_types, self.clock.now()),
         )
         .await?;
         let depth = bounded(limit, self.store.queue_depth(job_types)).await?;
@@ -378,7 +399,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
     async fn claim_available(
         &self,
         running: &mut JoinSet<Result<(), RunnerError>>,
-        context: &Arc<AttemptContext<H, S>>,
+        context: &Arc<AttemptContext<H, S, C>>,
         shutdown: &ShutdownToken,
     ) -> Result<bool, ClaimError> {
         let mut claimed_any = false;
@@ -438,6 +459,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
         let job_types = self.handler.job_types();
         let lease_duration = self.config.lease_duration;
         let max_per_key = self.config.max_per_key;
+        let now = self.clock.now();
         // Jobs enqueued during this loop must not be claimed before their creation time.
         tokio::spawn(
             async move {
@@ -445,7 +467,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
                     .claim_with_key_limit(
                         &worker_id,
                         job_types,
-                        Timestamp::now(),
+                        now,
                         lease_duration,
                         max_per_key,
                     )
@@ -474,8 +496,8 @@ fn claim_result(
 }
 
 /// A claim that commits after shutdown began goes straight back to pending.
-async fn release_late_claim<H, S: JobStore>(
-    context: &AttemptContext<H, S>,
+async fn release_late_claim<H, S: JobStore, C: Clock>(
+    context: &AttemptContext<H, S, C>,
     claim: JoinHandle<Result<Option<ClaimedJob>, StoreError>>,
     release_at: Instant,
 ) {
@@ -493,8 +515,11 @@ async fn release_late_claim<H, S: JobStore>(
     }
 }
 
-async fn release_claimed<H, S: JobStore>(context: &AttemptContext<H, S>, job: &ClaimedJob) {
-    let now = Timestamp::now();
+async fn release_claimed<H, S: JobStore, C: Clock>(
+    context: &AttemptContext<H, S, C>,
+    job: &ClaimedJob,
+) {
+    let now = context.clock.now();
     match context
         .store
         .release(
@@ -538,7 +563,7 @@ async fn wait_for_attempt_or_delay(
 }
 
 /// Whether process shutdown began or a handler asked the worker to stop.
-fn stopping<H, S>(shutdown: &ShutdownToken, context: &AttemptContext<H, S>) -> bool {
+fn stopping<H, S, C>(shutdown: &ShutdownToken, context: &AttemptContext<H, S, C>) -> bool {
     shutdown.is_cancelled() || context.drain.is_cancelled()
 }
 
@@ -557,9 +582,9 @@ fn release_deadline(shutdown: &ShutdownToken, config: &WorkerConfig) -> Instant 
         .unwrap_or_else(Instant::now)
 }
 
-async fn drain_attempts<H, S>(
+async fn drain_attempts<H, S, C>(
     mut running: JoinSet<Result<(), RunnerError>>,
-    context: &AttemptContext<H, S>,
+    context: &AttemptContext<H, S, C>,
     shutdown: &ShutdownToken,
 ) -> Result<(), RunnerError> {
     context.drain.cancel();
