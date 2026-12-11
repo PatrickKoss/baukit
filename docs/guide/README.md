@@ -26,9 +26,11 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Navigation](navigation.md): `@baukit/navigation`, routes, back buttons, focus and reduced motion.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
 - [Alert triage](triage.md): run a runbook's triage queries and write new ones.
+- [Feature flags](feature-flags.md): declare a flag, read it in Rust and TypeScript, flip it with flagd and delete it at expiry.
 - [Deploying](deploying.md): images, release workflows, GitOps and the Helm chart.
 - [Local platform](local-platform.md): run the platform on k3d.
 - [Quality gates](quality-gates.md): standard and strict gates, lanes and budgets.
+- [Snapshots and contracts](snapshots-and-contracts.md): when to snapshot, how to bless, and OpenAPI response and breaking checks.
 - [Security](security.md): what the gates and inherited suites check, and what a product still owns.
 - [Upgrading](upgrading.md): move a product to a new baukit release.
 - [Agent skills](agent-skills.md): install the skills and what each one does.

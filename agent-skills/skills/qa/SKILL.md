@@ -25,18 +25,29 @@ Do not change product behavior to make a test pass. Temporary test users, record
 
 If part of the application cannot run, document the exact blocker and continue with every area that remains testable.
 
-## Map the product before deep testing
+## Keep a feature map between runs
 
-Build a feature and state map from both the running UI and the source tree. Include routes or states that normal navigation may hide:
+The product keeps a map of its user-facing features in `docs/qa/`. It turns each run into a check of the whole product instead of a new tour.
 
-- entry points, authentication, account recovery, onboarding, and sign-out
-- primary and secondary navigation, deep links, overlays, dialogs, and multi-step flows
-- the product's main workflows and repeated-use workflows
-- search, filtering, forms, uploads, editing, deletion, import, export, or sharing where present
-- dashboards, history, reports, recommendations, notifications, settings, billing, and account management where present
-- loading, empty, error, offline, permission-denied, expired-session, completion, and partial-progress states
+### First run: write the map
 
-Replace this list with the application's actual features in the coverage plan. Do not report absent features as missing unless the product or repository claims to provide them.
+Build the map from both the running UI and the source tree, including routes and states that normal navigation hides: entry points, sign-in and recovery, onboarding, navigation, deep links, dialogs, the main and repeated workflows, search, forms, uploads, import and export, settings, billing and account management, and the loading, empty, error, offline, permission-denied and expired-session states. List only features the product has.
+
+Write `docs/qa/README.md` as the index: one line per feature with a link to its file. Link it from `docs/README.md` so `baukit check docs` reaches it. Then write one file per user-facing feature, `docs/qa/<feature>.md`, with these headings:
+
+- `## Sub-features`: the parts a user can use on their own.
+- `## How a user gets there`: the navigation path from sign-in, and any deep link.
+- `## How to drive it`: the steps, the seed data and the account it needs, and the observable end state that proves it worked (a row in a list, a toast, a persisted value after reload), not "it looks fine".
+- `## Gotchas`: what makes it hard to drive: timing, flags, a precondition the seed lacks.
+
+### Later runs: read the map first
+
+1. Read `docs/qa/README.md` and every feature file before you open the app.
+2. Drive every feature in the map to its observable end state.
+3. Fix the map where the product changed: a new feature gets a file, a removed one loses its file and index line, a changed path or end state gets rewritten.
+4. When the seed lacks a precondition a journey needs, record that as a finding and under the feature's `## Gotchas`. Never drive a weaker journey that skips the missing state and call the feature tested.
+
+Commit map changes with the run's other changes, if the user wants commits; the map is product documentation, the report is not.
 
 ## Test with different user behaviors
 
@@ -166,11 +177,11 @@ Use these priorities:
 
 Track each product area as thoroughly tested, partially tested, blocked, or not applicable. A visited screen does not count as tested without meaningful interaction and state coverage.
 
-Before writing the final assessment, compare the coverage list with the routes, components, and feature flags again. Run one more exploratory pass for missed features, accumulated-data failures, persistence defects, and inconsistencies between related workflows. Add every new result to the report.
+Before writing the final assessment, compare the coverage list with the feature map, the routes, components, and feature flags again. Run one more exploratory pass for missed features, accumulated-data failures, persistence defects, and inconsistencies between related workflows. Add every new result to the report.
 
 ## Write the audit report
 
-Write the report to `docs/QA_UX_AUDIT.md` unless the user or repository specifies another path. Create `docs/` if needed. Keep raw screenshots and traces in a stable repository location only when the user wants them committed. Otherwise record their local path and do not add large generated artifacts to version control.
+Write the report to `.qa/report-<YYYY-MM-DD>.md` unless the user or repository specifies another path, and keep `.qa/` out of version control. Do not write it under `docs/`: a run report there is a tracker document, and `baukit check docs` fails on files named like `*AUDIT*.md`. Findings that should outlive the run go into issues or the feature map's `## Gotchas`. Keep raw screenshots and traces in a stable repository location only when the user wants them committed. Otherwise record their local path and do not add large generated artifacts to version control.
 
 Use this report structure:
 

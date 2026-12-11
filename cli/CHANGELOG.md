@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `baukit observe` prints a LogQL metric query (`count_over_time`, `rate`) as one line per series with its labels, like a PromQL result. Before, it printed the sample values as log lines and dropped the labels.
+- New skills `baukit-alert-triage`, `baukit-log-analysis`, `baukit-metrics-analysis`, `baukit-postmortem`, `baukit-model-based-testing` and `baukit-flags`. The triage skills carry recorded `evals/` cases, and the nightly `skill-evals` step replays them through `baukit observe` against a local server that plays Alertmanager, Prometheus, Loki and Tempo.
+- `baukit-model` covers Apalache inductive invariants and the upkeep after `baukit models stale` lists a commit; `baukit-quality-gates` covers blessing snapshots; `baukit-add-endpoint` covers the oasdiff breaking check and `assert_response_matches_openapi`; `qa` keeps a feature map in `docs/qa/` and writes its report to `.qa/` instead of `docs/`.
 - New `baukit check mutants`: every `exclude_re` and `exclude_globs` entry in a `.cargo/mutants.toml` needs a `# reason` comment, and their count fits `[mutants] max-excludes` in `baukit-check.toml`, which only goes down. A workspace without a cargo-mutants or Stryker config gets a note until the template adds one.
 - New `baukit check snapshots`: fails on `.snap` files over 200 lines, unredacted ISO timestamps and UUIDs in them, `toMatchSnapshot()` in tests that render components, and Jest scripts without `--ci`. The mobile template runs Jest with `--ci`.
 - `baukit check lints` treats a crate that names its workspace root in `package.workspace` as a member, even outside the workspace directory. Such a crate must set `[lints] workspace = true` and gets the workspace's lints.

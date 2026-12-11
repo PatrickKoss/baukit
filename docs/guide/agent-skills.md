@@ -63,6 +63,12 @@ re-render the product as [upgrading.md](upgrading.md) describes to bring the ski
 | `baukit-fix-review` | Fixing the findings of a review doc and proving each fix. |
 | `baukit-ship` | Gating, opening the PR, merging and releasing a finished plan, then cleaning up. |
 | `baukit-factory` | Taking a goal from plan to shipped change with two human checkpoints. |
+| `baukit-alert-triage` | An alert fires and needs hypotheses, evidence, blast radius and a report, without changing state. |
+| `baukit-log-analysis` | The errors behind an alert need LogQL queries, `trace_id` correlation into Tempo and redaction. |
+| `baukit-metrics-analysis` | A metric needs a RED or USE breakdown, a burn rate or a comparison with last week. |
+| `baukit-postmortem` | An incident is over and needs a blameless postmortem with roles, timeline and legal clocks. |
+| `baukit-model-based-testing` | A stateful component needs random call sequences compared against a reference model. |
+| `baukit-flags` | Adding a feature flag, flipping a kill switch or deleting a flag at expiry. |
 | `qa` | Auditing a running app through its UI before a release. |
 
 Each skill is `agent-skills/skills/<name>/SKILL.md`. Its front matter `description` is what the
