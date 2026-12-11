@@ -1,24 +1,41 @@
 #![cfg(test)]
-//! The jobs lifecycle as a random state machine on PostgreSQL.
+//! The jobs lifecycle as a proptest state machine on PostgreSQL.
 //!
-//! `LIVE` jobs in the queue at once and three runner slots: two share worker id
-//! `w1`, one is `w2`, the slots of `models/JobLease`. Actions are claim,
-//! complete, fail, expire (the clock passes every lease), cancel of a random
-//! job, and stall (a slot keeps a lease it never acts on). A terminal job is
-//! replaced by a new one, up to `JOBS` per seed; slots keep their leases.
-//! Invariant: a job only reaches `succeeded` through a completion by its latest
-//! attempt.
+//! A reference model of `job_outbox` runs beside the real `PostgresJobStore`.
+//! `LIVE` jobs sit in the queue at once and three runner slots act on them:
+//! two share worker id `w1`, one is `w2`, the slots of `models/JobLease`.
+//! Transitions are claim, complete, fail, a clock tick of a second or a minute
+//! (a minute passes every lease), and a cancel of any job. A slot that never
+//! acts on its lease stalls. A terminal job is replaced by a new one, up to
+//! `JOBS` per case. After every step each call's result and every row's status,
+//! attempts and cancel flag must match the model. A failure shrinks to the
+//! shortest transition sequence that still diverges.
 //!
-//! With `--features trace-validation` and `BAUKIT_TRACE_DIR` set, each seed
-//! writes `JobLease/postgres_state_machine-<seed>.ndjson`: its trace file
+//! With `--features trace-validation` and `BAUKIT_TRACE_DIR` set, each case
+//! writes `JobLease/postgres_state_machine-<case>.ndjson`: its trace file
 //! merged with its rows of `baukit_trace_events`. `models/trace-check.sh`
 //! checks each job's events in it against the model.
-use std::{collections::BTreeMap, error::Error, path::PathBuf, time::Duration};
+use std::{
+    cell::Cell,
+    error::Error,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
-use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore};
+use baukit_jobs::{FailureDisposition, JobLease, JobStore as _, NewJob, PostgresJobStore};
 use jiff::{SignedDuration, Timestamp};
+use proptest::{
+    prelude::*,
+    test_runner::{Config, TestCaseError, TestError, TestRunner},
+};
+use proptest_state_machine::ReferenceStateMachine;
 use serde_json::json;
 use sqlx::PgPool;
+use tokio::runtime::Runtime;
 use uuid::Uuid;
 
 const WORKERS: [&str; 3] = ["w1", "w1", "w2"];
@@ -28,116 +45,533 @@ const MAX_ATTEMPTS: u32 = 3;
 const LIVE: usize = 4;
 const JOBS: usize = 16;
 const STEPS: usize = 120;
-const SEEDS: u64 = 8;
+const CASES: u32 = 8;
+const LEASE_MS: i64 = 30_000;
 const LEASE: Duration = Duration::from_secs(30);
+const SECOND_MS: i64 = 1_000;
+const MINUTE_MS: i64 = 60_000;
+/// Model times are milliseconds after this instant; `created_at` orders jobs inside its first second.
+const EPOCH_SECONDS: i64 = 1_900_000_000;
+const START_MS: i64 = 1_000;
 
-struct Random(u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
 
-impl Random {
-    fn below(&mut self, bound: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        usize::try_from(self.0 % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
+impl Status {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
     }
+
+    const fn terminal(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Job {
+    status: Status,
+    attempts: u32,
+    run_after: i64,
+    locked_by: Option<&'static str>,
+    locked_until: i64,
+    cancel_requested: bool,
+}
+
+impl Job {
+    const fn new(now: i64) -> Self {
+        Self {
+            status: Status::Pending,
+            attempts: 0,
+            run_after: now,
+            locked_by: None,
+            locked_until: 0,
+            cancel_requested: false,
+        }
+    }
+
+    const fn release(&mut self, status: Status) {
+        self.status = status;
+        self.locked_by = None;
+        self.cancel_requested = false;
+    }
+
+    fn owned_by(&self, worker: &str, attempt: u32, now: i64) -> bool {
+        self.status == Status::Running
+            && self.locked_by == Some(worker)
+            && self.locked_until > now
+            && self.attempts == attempt
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Lease {
+    job: usize,
+    attempt: u32,
+}
+
+/// What the store must answer for the step the model just took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expected {
+    Nothing,
+    Claimed(Option<usize>),
+    Completed(bool),
+    Released(Option<FailureDisposition>),
+    Cancellation {
+        requested: bool,
+        cancelled: Option<(usize, bool)>,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct Model {
+    now: i64,
+    jobs: Vec<Job>,
+    slots: [Option<Lease>; SLOTS],
+    expected: Expected,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Transition {
+    Claim(usize),
+    Complete(usize),
+    Fail { slot: usize, retryable: bool },
+    Tick(i64),
+    Cancel(usize),
+}
+
+impl Model {
+    fn refill(&mut self) {
+        while self.jobs.len() < JOBS
+            && self
+                .jobs
+                .iter()
+                .filter(|job| !job.status.terminal())
+                .count()
+                < LIVE
+        {
+            self.jobs.push(Job::new(self.now));
+        }
+    }
+
+    fn sweep_expired(&mut self) {
+        let now = self.now;
+        for job in &mut self.jobs {
+            if job.status != Status::Running || job.locked_until > now {
+                continue;
+            }
+            if job.cancel_requested {
+                job.release(Status::Cancelled);
+            } else if job.attempts >= MAX_ATTEMPTS {
+                job.release(Status::Failed);
+            }
+        }
+    }
+
+    fn next_candidate(&self) -> Option<usize> {
+        let now = self.now;
+        self.jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, job)| {
+                job.attempts < MAX_ATTEMPTS
+                    && !job.cancel_requested
+                    && match job.status {
+                        Status::Pending => job.run_after <= now,
+                        Status::Running => job.locked_until <= now,
+                        Status::Succeeded | Status::Failed | Status::Cancelled => false,
+                    }
+            })
+            .min_by_key(|(index, job)| (job.run_after, *index))
+            .map(|(index, _)| index)
+    }
+
+    fn claim(&mut self, slot: usize) -> Expected {
+        if self.slots.get(slot).copied().flatten().is_some() {
+            return Expected::Nothing;
+        }
+        self.sweep_expired();
+        let now = self.now;
+        let worker = WORKERS.get(slot).copied();
+        let Some((index, worker)) = self.next_candidate().zip(worker) else {
+            return Expected::Claimed(None);
+        };
+        let Some(job) = self.jobs.get_mut(index) else {
+            return Expected::Claimed(None);
+        };
+        job.status = Status::Running;
+        job.attempts += 1;
+        job.locked_by = Some(worker);
+        job.locked_until = now + LEASE_MS;
+        let attempt = job.attempts;
+        if let Some(held) = self.slots.get_mut(slot) {
+            *held = Some(Lease {
+                job: index,
+                attempt,
+            });
+        }
+        Expected::Claimed(Some(index))
+    }
+
+    fn take_lease(&mut self, slot: usize) -> Option<(Lease, &'static str)> {
+        let lease = self.slots.get_mut(slot)?.take()?;
+        Some((lease, WORKERS.get(slot).copied()?))
+    }
+
+    fn complete(&mut self, slot: usize) -> Expected {
+        let now = self.now;
+        let Some((lease, worker)) = self.take_lease(slot) else {
+            return Expected::Nothing;
+        };
+        let Some(job) = self.jobs.get_mut(lease.job) else {
+            return Expected::Nothing;
+        };
+        let owned = job.owned_by(worker, lease.attempt, now) && !job.cancel_requested;
+        if owned {
+            job.release(Status::Succeeded);
+        }
+        Expected::Completed(owned)
+    }
+
+    fn fail(&mut self, slot: usize, retryable: bool) -> Expected {
+        let now = self.now;
+        let Some((lease, worker)) = self.take_lease(slot) else {
+            return Expected::Nothing;
+        };
+        let Some(job) = self.jobs.get_mut(lease.job) else {
+            return Expected::Nothing;
+        };
+        if !job.owned_by(worker, lease.attempt, now) {
+            return Expected::Released(None);
+        }
+        if retryable && job.attempts < MAX_ATTEMPTS {
+            job.release(Status::Pending);
+            job.run_after = now;
+            Expected::Released(Some(FailureDisposition::Retry))
+        } else {
+            job.release(Status::Failed);
+            Expected::Released(Some(FailureDisposition::Failed))
+        }
+    }
+
+    fn request_cancellation(&mut self, index: usize) -> bool {
+        let Some(job) = self.jobs.get_mut(index) else {
+            return false;
+        };
+        match job.status {
+            Status::Pending => {
+                job.release(Status::Cancelled);
+                true
+            }
+            Status::Running => {
+                job.cancel_requested = true;
+                true
+            }
+            Status::Succeeded | Status::Failed | Status::Cancelled => false,
+        }
+    }
+
+    fn cancel(&mut self, pick: usize) -> Expected {
+        let now = self.now;
+        let index = pick % self.jobs.len().max(1);
+        let requested = self.request_cancellation(index);
+        if !self.jobs.get(index).is_some_and(|job| job.cancel_requested) {
+            return Expected::Cancellation {
+                requested,
+                cancelled: None,
+            };
+        }
+        let holder = self
+            .slots
+            .iter()
+            .position(|held| held.is_some_and(|lease| lease.job == index));
+        let cancelled = holder.and_then(|slot| {
+            let (lease, worker) = self.take_lease(slot)?;
+            let job = self.jobs.get_mut(index)?;
+            let owned = job.owned_by(worker, lease.attempt, now);
+            if owned {
+                job.release(Status::Cancelled);
+            }
+            Some((slot, owned))
+        });
+        Expected::Cancellation {
+            requested,
+            cancelled,
+        }
+    }
+}
+
+struct JobMachine;
+
+impl ReferenceStateMachine for JobMachine {
+    type State = Model;
+    type Transition = Transition;
+
+    fn init_state() -> BoxedStrategy<Model> {
+        let mut model = Model {
+            now: START_MS,
+            jobs: Vec::new(),
+            slots: [None; SLOTS],
+            expected: Expected::Nothing,
+        };
+        model.refill();
+        Just(model).boxed()
+    }
+
+    fn transitions(_: &Model) -> BoxedStrategy<Transition> {
+        prop_oneof![
+            2 => (0..SLOTS).prop_map(Transition::Claim),
+            2 => (0..SLOTS).prop_map(Transition::Complete),
+            1 => (0..SLOTS, any::<bool>())
+                .prop_map(|(slot, retryable)| Transition::Fail { slot, retryable }),
+            1 => Just(Transition::Tick(MINUTE_MS)),
+            1 => (0..JOBS).prop_map(Transition::Cancel),
+            1 => Just(Transition::Tick(SECOND_MS)),
+        ]
+        .boxed()
+    }
+
+    fn apply(mut model: Model, transition: &Transition) -> Model {
+        model.refill();
+        model.expected = match *transition {
+            Transition::Claim(slot) => model.claim(slot),
+            Transition::Complete(slot) => model.complete(slot),
+            Transition::Fail { slot, retryable } => model.fail(slot, retryable),
+            Transition::Tick(by) => {
+                model.now += by;
+                Expected::Nothing
+            }
+            Transition::Cancel(pick) => model.cancel(pick),
+        };
+        model
+    }
+}
+
+/// The store side of one case: the lease each slot holds and the job ids in enqueue order.
+struct System {
+    store: PostgresJobStore,
+    slots: [Option<JobLease>; SLOTS],
+    ids: Vec<Uuid>,
 }
 
 /// P-10: a job only reaches `succeeded` through a completion by its latest attempt.
 /// Guards: baukit_jobs::store::lease::finish_on
 /// Mutant: crates/baukit-jobs/src/store/lease.rs: `owned_lease_predicate!("$5")` -> `owned_lease_predicate!("GREATEST($5, attempts)")`
-#[tokio::test]
+#[test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), Box<dyn Error>> {
+fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), Box<dyn Error>> {
+    let runtime = Runtime::new()?;
+    let _context = runtime.enter();
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let fixture = baukit_test::start_postgres_with_migrations(migrations).await?;
-    let pool = PgPool::connect(fixture.connection_url()).await?;
-    for seed in 1..=SEEDS {
-        let store = traced_store(&pool, seed)?;
-        run(&pool, &store, seed).await?;
-        finish_trace(&pool, &store).await?;
-    }
-    pool.close().await;
+    let fixture = runtime.block_on(baukit_test::start_postgres_with_migrations(migrations))?;
+    let pool = runtime.block_on(PgPool::connect(fixture.connection_url()))?;
+    let case = Cell::new(0_u64);
+    let mut runner = TestRunner::new(Config {
+        cases: CASES,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let outcome = runner.run(
+        &JobMachine::sequential_strategy(1..=STEPS),
+        |(model, transitions, seen)| {
+            case.set(case.get() + 1);
+            runtime.block_on(run_case(&pool, case.get(), model, &transitions, seen))
+        },
+    );
+    runtime.block_on(pool.close());
     drop(fixture);
-    baukit_test::assertions::check();
+    match outcome {
+        Ok(()) => {
+            baukit_test::assertions::check();
+            Ok(())
+        }
+        Err(TestError::Fail(reason, (_, transitions, _))) => {
+            Err(format!("{reason}\nminimal sequence: {transitions:?}").into())
+        }
+        Err(error) => Err(error.to_string().into()),
+    }
+}
+
+async fn run_case(
+    pool: &PgPool,
+    case: u64,
+    mut model: Model,
+    transitions: &[Transition],
+    seen: Option<Arc<AtomicUsize>>,
+) -> Result<(), TestCaseError> {
+    sqlx::query("DELETE FROM job_outbox")
+        .execute(pool)
+        .await
+        .map_err(fail)?;
+    let mut system = System {
+        store: traced_store(pool, case).map_err(fail)?,
+        slots: [const { None }; SLOTS],
+        ids: Vec::new(),
+    };
+    for (step, transition) in transitions.iter().enumerate() {
+        if let Some(seen) = &seen {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }
+        model = JobMachine::apply(model, transition);
+        let checked = match apply(&mut system, &model, *transition).await {
+            Ok(()) => assert_rows(pool, &system.ids, &model).await,
+            Err(error) => Err(error),
+        };
+        checked.map_err(|error| fail(format!("step {step} {transition:?}: {error}")))?;
+    }
+    finish_trace(pool, &system.store).await.map_err(fail)
+}
+
+fn fail(error: impl std::fmt::Display) -> TestCaseError {
+    TestCaseError::fail(error.to_string())
+}
+
+fn at(ms: i64) -> Result<Timestamp, Box<dyn Error>> {
+    Ok(Timestamp::from_second(EPOCH_SECONDS)?.checked_add(SignedDuration::from_millis(ms))?)
+}
+
+async fn apply(
+    system: &mut System,
+    model: &Model,
+    transition: Transition,
+) -> Result<(), Box<dyn Error>> {
+    enqueue_to(system, model).await?;
+    let now = at(model.now)?;
+    let found = match transition {
+        Transition::Claim(slot) => claim(system, slot, now).await?,
+        Transition::Complete(slot) => match take(system, slot) {
+            Some(lease) => Expected::Completed(system.store.complete(&lease, now).await?),
+            None => Expected::Nothing,
+        },
+        Transition::Fail { slot, retryable } => match take(system, slot) {
+            Some(lease) => Expected::Released(
+                system
+                    .store
+                    .record_failure(&lease, retryable, now, "failed", now)
+                    .await?,
+            ),
+            None => Expected::Nothing,
+        },
+        Transition::Tick(_) => Expected::Nothing,
+        Transition::Cancel(pick) => cancel(system, pick, now).await?,
+    };
+    if found != model.expected {
+        return Err(format!("store answered {found:?}, model {:?}", model.expected).into());
+    }
     Ok(())
 }
 
-async fn run(pool: &PgPool, store: &PostgresJobStore, seed: u64) -> Result<(), Box<dyn Error>> {
-    sqlx::query("DELETE FROM job_outbox").execute(pool).await?;
-    let mut enqueued = 0;
-    while enqueued < LIVE {
-        enqueue(store).await?;
-        enqueued += 1;
+/// Enqueues the jobs the model added, in its order, with its run times.
+async fn enqueue_to(system: &mut System, model: &Model) -> Result<(), Box<dyn Error>> {
+    while let Some(job) = model.jobs.get(system.ids.len()) {
+        let order = SignedDuration::from_micros(i64::try_from(system.ids.len())?);
+        let mut new = NewJob::new(KIND, json!({}), MAX_ATTEMPTS).run_after(at(job.run_after)?);
+        new.created_at = Timestamp::from_second(EPOCH_SECONDS)?.checked_add(order)?;
+        system.ids.push(system.store.enqueue(new).await?.job.id);
     }
-    let mut random = Random(seed);
-    let mut now = Timestamp::now();
-    let mut slots: Vec<Option<JobLease>> = vec![None; SLOTS];
-    let mut completed_by: BTreeMap<Uuid, u32> = BTreeMap::new();
-    for _ in 0..STEPS {
-        while enqueued < JOBS && live_jobs(pool).await? < LIVE {
-            enqueue(store).await?;
-            enqueued += 1;
-        }
-        let slot = random.below(SLOTS);
-        let worker = WORKERS.get(slot).copied().ok_or("slot out of range")?;
-        let held = slots.get_mut(slot).ok_or("slot out of range")?;
-        match random.below(8) {
-            0 | 1 => {
-                if held.is_none()
-                    && let Some(claimed) = store.claim(worker, &[KIND], now, LEASE).await?
-                {
-                    *held = Some(JobLease::of(&claimed, worker));
-                }
-            }
-            2 | 3 => {
-                if let Some(lease) = held.take() {
-                    let latest = attempts(pool, lease.job_id).await?;
-                    if store.complete(&lease, now).await? {
-                        assert_eq!(lease.attempt, latest, "seed {seed}: stale completion");
-                        completed_by.insert(lease.job_id, lease.attempt);
-                    }
-                }
-            }
-            4 => {
-                if let Some(lease) = held.take() {
-                    store
-                        .record_failure(&lease, random.below(2) == 0, now, "failed", now)
-                        .await?;
-                }
-            }
-            5 => now += SignedDuration::from_mins(1),
-            6 => {
-                let jobs = job_ids(pool).await?;
-                let job = *jobs.get(random.below(jobs.len())).ok_or("no jobs")?;
-                store.request_cancellation(job, now).await?;
-                if store.cancellation_requested(job).await?
-                    && let Some(lease) = slots
-                        .iter_mut()
-                        .find(|held| held.as_ref().is_some_and(|lease| lease.job_id == job))
-                        .and_then(Option::take)
-                {
-                    store.cancel(&lease, now).await?;
-                }
-            }
-            _ => now += SignedDuration::from_secs(1),
+    Ok(())
+}
+
+fn take(system: &mut System, slot: usize) -> Option<JobLease> {
+    system.slots.get_mut(slot)?.take()
+}
+
+async fn claim(
+    system: &mut System,
+    slot: usize,
+    now: Timestamp,
+) -> Result<Expected, Box<dyn Error>> {
+    let worker = WORKERS.get(slot).copied().ok_or("slot out of range")?;
+    let held = system.slots.get_mut(slot).ok_or("slot out of range")?;
+    if held.is_some() {
+        return Ok(Expected::Nothing);
+    }
+    let Some(claimed) = system.store.claim(worker, &[KIND], now, LEASE).await? else {
+        return Ok(Expected::Claimed(None));
+    };
+    *held = Some(JobLease::of(&claimed, worker));
+    let index = system.ids.iter().position(|id| *id == claimed.id);
+    Ok(Expected::Claimed(Some(
+        index.ok_or("claimed an unknown job")?,
+    )))
+}
+
+async fn cancel(
+    system: &mut System,
+    pick: usize,
+    now: Timestamp,
+) -> Result<Expected, Box<dyn Error>> {
+    let index = pick % system.ids.len().max(1);
+    let job = *system.ids.get(index).ok_or("no jobs")?;
+    let requested = system.store.request_cancellation(job, now).await?;
+    if !system.store.cancellation_requested(job).await? {
+        return Ok(Expected::Cancellation {
+            requested,
+            cancelled: None,
+        });
+    }
+    let holder = system
+        .slots
+        .iter()
+        .position(|held| held.as_ref().is_some_and(|lease| lease.job_id == job));
+    let cancelled = match holder.and_then(|slot| Some((slot, take(system, slot)?))) {
+        Some((slot, lease)) => Some((slot, system.store.cancel(&lease, now).await?)),
+        None => None,
+    };
+    Ok(Expected::Cancellation {
+        requested,
+        cancelled,
+    })
+}
+
+async fn assert_rows(pool: &PgPool, ids: &[Uuid], model: &Model) -> Result<(), Box<dyn Error>> {
+    let rows: Vec<(Uuid, String, i32, bool)> = sqlx::query_as(
+        "SELECT id, status, attempts, cancel_requested_at IS NOT NULL FROM job_outbox",
+    )
+    .fetch_all(pool)
+    .await?;
+    if rows.len() != model.jobs.len() {
+        return Err(format!("{} rows, model has {}", rows.len(), model.jobs.len()).into());
+    }
+    for (id, status, attempts, cancel_requested) in rows {
+        let index = ids
+            .iter()
+            .position(|known| *known == id)
+            .ok_or("unknown row")?;
+        let job = model.jobs.get(index).ok_or("job out of range")?;
+        let found = (status.as_str(), u32::try_from(attempts)?, cancel_requested);
+        let expected = (job.status.name(), job.attempts, job.cancel_requested);
+        if found != expected {
+            return Err(format!("job {index}: row {found:?}, model {expected:?}").into());
         }
     }
-    assert_succeeded_by_latest(pool, &completed_by, seed).await
+    Ok(())
 }
 
 #[cfg(feature = "trace-validation")]
-fn traced_store(pool: &PgPool, seed: u64) -> Result<PostgresJobStore, Box<dyn Error>> {
+fn traced_store(pool: &PgPool, case: u64) -> Result<PostgresJobStore, Box<dyn Error>> {
     use baukit_trace::{SelectedTraceSink, TraceRun};
-    let run = TraceRun::new("postgres_state_machine", seed)?;
+    let run = TraceRun::new("postgres_state_machine", case)?;
     Ok(PostgresJobStore::new(pool.clone()).with_trace_sink(SelectedTraceSink::from_env(run)))
 }
 
 #[cfg(not(feature = "trace-validation"))]
-fn traced_store(pool: &PgPool, _seed: u64) -> Result<PostgresJobStore, Box<dyn Error>> {
+fn traced_store(pool: &PgPool, _case: u64) -> Result<PostgresJobStore, Box<dyn Error>> {
     Ok(PostgresJobStore::new(pool.clone()))
 }
 
-/// Merges the seed's rows of `baukit_trace_events` into its trace file by `seq`.
+/// Merges the case's rows of `baukit_trace_events` into its trace file by `seq`.
 #[cfg(feature = "trace-validation")]
 async fn finish_trace(pool: &PgPool, store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
     use baukit_trace::{TRACE_DIR_ENV, TraceSink as _};
@@ -193,54 +627,4 @@ fn finish_trace(
     _store: &PostgresJobStore,
 ) -> std::future::Ready<Result<(), Box<dyn Error>>> {
     std::future::ready(Ok(()))
-}
-
-async fn assert_succeeded_by_latest(
-    pool: &PgPool,
-    completed_by: &BTreeMap<Uuid, u32>,
-    seed: u64,
-) -> Result<(), Box<dyn Error>> {
-    let succeeded: Vec<(Uuid, i32)> =
-        sqlx::query_as("SELECT id, attempts FROM job_outbox WHERE status = 'succeeded'")
-            .fetch_all(pool)
-            .await?;
-    for (id, attempts) in succeeded {
-        assert_eq!(
-            completed_by.get(&id).copied(),
-            Some(u32::try_from(attempts)?),
-            "seed {seed}: job {id} succeeded without its latest attempt completing it"
-        );
-    }
-    Ok(())
-}
-
-async fn attempts(pool: &PgPool, id: Uuid) -> Result<u32, Box<dyn Error>> {
-    let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM job_outbox WHERE id = $1")
-        .bind(id)
-        .fetch_one(pool)
-        .await?;
-    Ok(u32::try_from(attempts)?)
-}
-
-async fn enqueue(store: &PostgresJobStore) -> Result<Uuid, Box<dyn Error>> {
-    Ok(store
-        .enqueue(NewJob::new(KIND, json!({}), MAX_ATTEMPTS))
-        .await?
-        .job
-        .id)
-}
-
-async fn live_jobs(pool: &PgPool) -> Result<usize, Box<dyn Error>> {
-    let live: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM job_outbox WHERE status NOT IN ('succeeded', 'failed', 'cancelled')",
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok(usize::try_from(live)?)
-}
-
-async fn job_ids(pool: &PgPool) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM job_outbox ORDER BY created_at, id")
-        .fetch_all(pool)
-        .await
 }

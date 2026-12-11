@@ -49,6 +49,8 @@ baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 baukit-trace = { path = "../baukit-trace" }
 metrics-exporter-prometheus.workspace = true
 metrics-util.workspace = true
+proptest = "1.12.0"
+proptest-state-machine.workspace = true
 tempfile.workspace = true
 testcontainers.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

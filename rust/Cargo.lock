@@ -349,6 +349,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "psl",
  "reqwest",
  "serde",
@@ -492,6 +493,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "reqwest",
  "serde",
  "serde_json",
@@ -604,6 +606,8 @@ dependencies = [
  "jiff-sqlx",
  "metrics-exporter-prometheus",
  "metrics-util",
+ "proptest",
+ "proptest-state-machine",
  "serde",
  "serde_json",
  "sqlx",
@@ -732,6 +736,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "redis",
  "serde_json",
  "thiserror",
@@ -800,6 +805,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "rand 0.9.5",
  "reqwest",
  "serde",
@@ -832,6 +838,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "proptest",
+ "proptest-state-machine",
  "serde",
  "serde_json",
  "sqlx",
@@ -3356,6 +3363,15 @@ dependencies = [
  "rusty-fork",
  "tempfile",
  "unarray",
+]
+
+[[package]]
+name = "proptest-state-machine"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76fe42bc434fdb72020f41a6e9dbc6d29fdcc3ac43fb3470dba5147039cf5220"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]
