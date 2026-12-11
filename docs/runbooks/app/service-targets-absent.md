@@ -11,6 +11,12 @@ All application alerts are silent because they have no data. An outage would go 
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=reporting-services
+count by (service, environment) (up{product!=""})
+```
+
 Do any targets exist?
 
 ```promql

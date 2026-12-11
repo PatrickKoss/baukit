@@ -11,6 +11,12 @@ and Flux reconciles and Helm upgrades time out.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=admission-p99 expect="> 1"
+histogram_quantile(0.99, sum by (le) (rate(kyverno_admission_review_duration_seconds_bucket[5m])))
+```
+
 ```bash
 kubectl -n kyverno top pods
 kubectl -n kyverno logs deploy/kyverno-admission-controller --since=15m | grep -iE 'slow|timeout|context deadline'

@@ -15,6 +15,12 @@ records them.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=replicas-available expect="< 1"
+kube_deployment_status_replicas_available{namespace="falco", deployment="falco-k8saudit"}
+```
+
 ```bash
 kubectl -n falco get deployment falco-k8saudit
 kubectl -n falco get pods -l app.kubernetes.io/instance=falco-k8saudit -o wide

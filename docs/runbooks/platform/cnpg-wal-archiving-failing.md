@@ -12,6 +12,12 @@ fills it and eventually stops PostgreSQL.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=archive-failures expect="> 0"
+sum by (namespace, pod) (increase(cnpg_pg_stat_archiver_failed_count[<window>]))
+```
+
 ```bash
 kubectl cnpg status <cluster> -n <namespace>
 kubectl -n <namespace> logs <pod> -c plugin-barman-cloud --since=30m

@@ -11,6 +11,14 @@ migrations cannot connect.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=connection-usage expect="> 0.85"
+sum by (namespace, pod) (cnpg_backends_total)
+/ on (namespace, pod)
+max by (namespace, pod) (cnpg_pg_settings_setting{name="max_connections"})
+```
+
 ```bash
 kubectl -n <namespace> exec <pod> -c postgres -- psql -c \
   "select usename, application_name, state, count(*) from pg_stat_activity group by 1,2,3 order by 4 desc"

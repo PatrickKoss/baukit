@@ -13,6 +13,12 @@ alone it uses up the budget for the month.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=burn-rate-6h expect="> 6"
+baukit:http_requests_5xx:error_budget_burn_rate6h{service="<service>", environment="<environment>"}
+```
+
 The burn rate over the long windows:
 
 ```promql

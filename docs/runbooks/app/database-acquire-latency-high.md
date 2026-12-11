@@ -13,6 +13,12 @@ Every request that touches the database gets slower by the wait. If the wait rea
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=acquire-p95 expect="> 0.1"
+histogram_quantile(0.95, sum by (instance, le) (rate(db_pool_acquire_duration_seconds_bucket{service="<service>", environment="<environment>"}[5m])))
+```
+
 Wait per pod and pool usage:
 
 ```promql

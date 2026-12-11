@@ -12,6 +12,12 @@ A steady trickle of failed requests. Nobody notices one of them, but they add up
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=burn-rate-3d expect="> 1"
+baukit:http_requests_5xx:error_budget_burn_rate3d{service="<service>", environment="<environment>"}
+```
+
 Burn over the ticket windows, and how much of the month's budget is left (the "Availability error
 budget remaining" panel on the service overview dashboard shows the same):
 

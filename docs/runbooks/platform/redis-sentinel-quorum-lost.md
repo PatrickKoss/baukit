@@ -14,6 +14,12 @@ connections fail when no ready Sentinel answers.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=ready-sentinels expect="< 2"
+sum(kube_pod_container_status_ready{namespace="platform-redis", container="sentinel"})
+```
+
 ```bash
 kubectl -n platform-redis get pods -o wide
 kubectl -n platform-redis describe pod <pod> | grep -A5 sentinel

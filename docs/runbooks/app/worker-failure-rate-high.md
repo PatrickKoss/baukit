@@ -12,6 +12,14 @@ depends on the job: missed emails, unsynced data, stale exports.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failure-ratio expect="> 0.1"
+sum by (job_kind) (baukit:worker_job_runs:rate5m{service="<service>", environment="<environment>", outcome="failure"})
+/
+clamp_min(sum by (job_kind) (baukit:worker_job_runs:rate5m{service="<service>", environment="<environment>"}), 0.001)
+```
+
 Outcomes per job kind:
 
 ```promql

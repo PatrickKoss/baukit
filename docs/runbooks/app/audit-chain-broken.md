@@ -16,6 +16,12 @@ incident until you know the cause.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=broken-tenants expect="> 0"
+max(audit_chain_broken_tenants{service="<service>", environment="<environment>"})
+```
+
 Do not run retention or fix rows before you have a copy. Take a snapshot of the two tables first:
 
 ```sql
@@ -58,3 +64,8 @@ WHERE tgrelid IN ('baukit_audit_entries'::regclass, 'baukit_audit_heads'::regcla
 
 The alert stops once the next verification pass finds no broken chain. Record every firing and its
 cause in the incident log.
+
+## Escalation
+
+Page the security owner at once, and the product owner with them. Treat a chain that broke without a
+known restore as possible tampering and open an incident under `docs/incident-response.md`.

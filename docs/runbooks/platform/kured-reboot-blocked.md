@@ -11,6 +11,14 @@ The node takes no new pods. On a single-node cluster nothing new can start.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=cordoned-nodes expect="> 0"
+max by (node) (kube_node_spec_unschedulable)
+and on (node)
+max by (node) (kured_reboot_required) > 0
+```
+
 ```bash
 kubectl get node <node> -o jsonpath='{.spec.unschedulable} {.metadata.annotations}'
 kubectl -n kured logs -l app.kubernetes.io/name=kured --field-selector spec.nodeName=<node> --since=2h

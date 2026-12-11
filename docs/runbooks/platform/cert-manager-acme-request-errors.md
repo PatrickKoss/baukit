@@ -12,6 +12,12 @@ whole account.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=acme-errors expect="> 0"
+sum by (host, status) (increase(certmanager_http_acme_client_request_count{status=~"429|5.."}[<window>]))
+```
+
 ```bash
 kubectl get orders,challenges -A
 kubectl -n cert-manager logs deploy/cert-manager --since=30m | grep -i 'acme' | grep -iE '429|rateLimited|5[0-9][0-9]'

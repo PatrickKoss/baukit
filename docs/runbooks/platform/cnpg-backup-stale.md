@@ -12,6 +12,12 @@ means WAL retention must cover a longer window.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=hours-since-backup expect="> 26"
+(time() - max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)) / 3600
+```
+
 ```bash
 kubectl -n <namespace> get scheduledbackups,backups.postgresql.cnpg.io
 kubectl -n <namespace> describe backup <latest-backup>

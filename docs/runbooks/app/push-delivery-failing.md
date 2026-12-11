@@ -16,6 +16,14 @@ A `rejected` one is gone unless the rejection is retryable.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=push-failure-ratio expect="> 0.1"
+sum(rate(push_notifications_total{service="<service>", environment="<environment>", outcome=~"rejected|failed"}[15m]))
+/
+sum(rate(push_notifications_total{service="<service>", environment="<environment>"}[15m]))
+```
+
 Outcomes over time:
 
 ```promql

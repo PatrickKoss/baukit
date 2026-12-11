@@ -11,6 +11,12 @@ Rules never see the dropped events. An attacker who floods syscalls can hide act
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=drops-by-pod expect="> 0"
+sum by (namespace, pod) (increase(falcosecurity_scap_n_drops_total[<window>]))
+```
+
 ```promql
 sum by (pod, drop) (rate(falcosecurity_scap_n_drops_buffer_total[5m]))
 sum by (pod) (rate(falcosecurity_scap_n_evts_total[5m]))

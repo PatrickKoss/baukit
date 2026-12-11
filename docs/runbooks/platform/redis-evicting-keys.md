@@ -13,6 +13,12 @@ Nothing fails outright, which is why this is a warning.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=evictions expect="> 0"
+sum by (pod) (increase(redis_evicted_keys_total{namespace="platform-redis"}[<window>]))
+```
+
 ```bash
 kubectl -n platform-redis exec <pod> -c redis -- redis-cli info memory | grep -E 'used_memory_human|maxmemory_human'
 kubectl -n platform-redis exec <pod> -c redis -- redis-cli --bigkeys

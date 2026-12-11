@@ -12,6 +12,12 @@ replicas, CNPG fails over if the primary is affected.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=collector-up expect="== 0"
+min by (namespace, pod) (cnpg_collector_up)
+```
+
 ```bash
 kubectl -n <namespace> get cluster.postgresql.cnpg.io
 kubectl cnpg status <cluster> -n <namespace>

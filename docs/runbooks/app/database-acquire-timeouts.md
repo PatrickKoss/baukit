@@ -11,6 +11,12 @@ Each timeout is a failed request, usually a 5xx. This is an active outage for th
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=acquire-timeouts expect="> 0"
+sum by (instance) (increase(db_pool_acquire_timeouts_total{service="<service>", environment="<environment>"}[<window>]))
+```
+
 Timeouts per pod:
 
 ```promql

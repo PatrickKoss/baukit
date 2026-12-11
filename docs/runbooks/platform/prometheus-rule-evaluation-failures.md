@@ -11,6 +11,12 @@ Alerts and recording rules in that group do not run. An outage they should catch
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failing-groups expect="> 0"
+sum by (namespace, pod, rule_group) (increase(prometheus_rule_evaluation_failures_total[<window>]))
+```
+
 ```bash
 kubectl -n observability logs prometheus-<name>-0 -c prometheus --since=30m | grep -i 'rule'
 kubectl get prometheusrules -A

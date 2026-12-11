@@ -14,6 +14,12 @@ you know who did it.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=critical-matches expect="> 0"
+sum by (rule_name) (increase(falcosecurity_falco_rules_matches_total{priority=~"[0-2]"}[<window>]))
+```
+
 Find the event and its pod in Loki:
 
 ```logql

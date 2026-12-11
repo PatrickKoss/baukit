@@ -12,6 +12,12 @@ fills Loki.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=warning-matches expect="> 10"
+sum by (rule_name) (increase(falcosecurity_falco_rules_matches_total{priority=~"[34]"}[15m]))
+```
+
 ```promql
 topk(10, sum by (rule_name) (increase(falcosecurity_falco_rules_matches_total{priority=~"[34]"}[1h])))
 topk(10, sum by (rule, k8s_ns_name, k8s_pod_name) (increase(falcosecurity_falcosidekick_falco_events_total{priority_raw=~"warning|error"}[1h])))

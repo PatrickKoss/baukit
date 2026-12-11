@@ -12,6 +12,12 @@ checks.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=replicas-available expect="< 1"
+kube_deployment_status_replicas_available{namespace="kyverno", deployment="kyverno-admission-controller"}
+```
+
 ```bash
 kubectl -n kyverno get deploy,pods -o wide
 kubectl -n kyverno describe deploy kyverno-admission-controller
