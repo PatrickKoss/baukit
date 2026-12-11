@@ -142,3 +142,8 @@ publish = false
 name = "baukit-suite"
 version_group = "baukit-release-train"
 publish = false
+
+[[package]]
+name = "baukit-sim"
+version_group = "baukit-release-train"
+publish = false

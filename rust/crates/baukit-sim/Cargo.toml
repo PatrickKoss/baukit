@@ -1,0 +1,37 @@
+[package]
+name = "baukit-sim"
+description = "Seeded deterministic simulation for Baukit services: a fault-injecting driver on paused tokio time, seeds and NDJSON traces."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[features]
+# Writes each traced seed's NDJSON to BAUKIT_TRACE_DIR for models/trace-check.sh.
+trace-validation = []
+
+[dependencies]
+baukit-core.workspace = true
+baukit-test = { workspace = true, default-features = false }
+baukit-trace = { workspace = true, default-features = false }
+tokio = { workspace = true, features = ["test-util"] }
+
+[dev-dependencies]
+baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
+baukit-sync = { path = "../baukit-sync", features = ["test-support"] }
+http-body-util = "0.1.5"
+hyper = { workspace = true, features = ["client", "server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+jiff.workspace = true
+serde_json.workspace = true
+turmoil = "=0.7.2"
+uuid.workspace = true
+tempfile.workspace = true

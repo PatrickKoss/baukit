@@ -30,6 +30,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Deploying](deploying.md): images, release workflows, GitOps and the Helm chart.
 - [Local platform](local-platform.md): run the platform on k3d.
 - [Quality gates](quality-gates.md): standard and strict gates, lanes and budgets.
+- [Simulation](simulation.md): seeded simulations with crashes and clock jumps, replaying a seed, and traces checked against TLA+.
 - [Snapshots and contracts](snapshots-and-contracts.md): when to snapshot, how to bless, and OpenAPI response and breaking checks.
 - [Security](security.md): what the gates and inherited suites check, and what a product still owns.
 - [Upgrading](upgrading.md): move a product to a new baukit release.
@@ -63,6 +64,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-resilience`](../../rust/crates/baukit-resilience/README.md) | Circuit breaker, jittered backoff, deadlines and a stale-on-error cache. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-ratelimit`](../../rust/crates/baukit-ratelimit/README.md) | Redis token buckets keyed by identity or client IP. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-test`](../../rust/crates/baukit-test/README.md) | Docker PostgreSQL, Redis and Keycloak fixtures, a mock OIDC issuer and conformance suites. | [Backend](backend.md) |
+| [`baukit-sim`](../../rust/crates/baukit-sim/README.md) | Seeded simulation driver on paused tokio time with crashes, clock jumps, replayable seeds and NDJSON traces. | [Simulation](simulation.md) |
 | [`baukit-trace`](../../rust/crates/baukit-trace/README.md) | Trace events for TLA+ trace validation, written by tests and absent from production builds. | [Quality gates](quality-gates.md) |
 
 ## TypeScript packages
