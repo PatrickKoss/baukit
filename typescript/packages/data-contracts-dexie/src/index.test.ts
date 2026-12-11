@@ -4,6 +4,7 @@ import {
   describeRecordStoreContract,
   describeSchemaMetadataContract,
   describeScopedPersistenceContract,
+  describeStorageDifferentialContract,
   describeTransactionalStorageContract,
 } from '@baukit/data-contracts/vitest';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
@@ -32,6 +33,7 @@ describeKeyValueContract(async () => (await makeStore()).keyValues);
 describeRecordStoreContract(async () => (await makeStore()).records);
 describeSchemaMetadataContract(async () => (await makeStore()).schemaMetadata);
 describeTransactionalStorageContract(makeStore);
+describeStorageDifferentialContract(makeStore);
 describeScopedPersistenceContract(() => {
   const indexedDB = new IDBFactory();
   return {

@@ -3,6 +3,7 @@ import { ExpoSqliteStore } from '@baukit/data-contracts-expo-sqlite';
 import * as SQLite from 'expo-sqlite';
 
 import { connectionCases } from './connection-cases';
+import { differentialCases } from './differential-cases';
 import { identityCases } from './identity-cases';
 import { keyValueCases } from './key-value-cases';
 import { queueCases } from './queue-cases';
@@ -24,6 +25,7 @@ const cases: readonly Case[] = [
   ...connectionCases,
   ...storageCases,
   ...identityCases,
+  ...differentialCases,
 ];
 
 function caseContext(database: SQLite.SQLiteDatabase): CaseContext {

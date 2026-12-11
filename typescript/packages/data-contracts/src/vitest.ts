@@ -13,6 +13,7 @@ import {
 } from './contracts.js';
 
 export * from './import-envelope.vitest.js';
+export * from './differential.vitest.js';
 export * from './scoped-persistence.vitest.js';
 
 export type ContractStoreFactory<TStore> = () => Promise<TStore> | TStore;

@@ -2,6 +2,7 @@ import type { ContractTestRecord } from '@baukit/data-contracts/vitest';
 import {
   describeKeyValueContract,
   describeScopedPersistenceContract,
+  describeStorageDifferentialContract,
   describeTransactionalStorageContract,
 } from '@baukit/data-contracts/vitest';
 import { afterEach } from 'vitest';
@@ -24,6 +25,7 @@ afterEach(async () => {
 
 describeKeyValueContract(async () => (await makeStore()).keyValues);
 describeTransactionalStorageContract(makeStore);
+describeStorageDifferentialContract(makeStore);
 describeScopedPersistenceContract(() => {
   const prefix = `baukit-browser-identity-${crypto.randomUUID()}`;
   return {

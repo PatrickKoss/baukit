@@ -8,6 +8,7 @@ import {
   describeRecordStoreContract,
   describeSchemaMetadataContract,
   describeScopedPersistenceContract,
+  describeStorageDifferentialContract,
   describeTransactionalStorageContract,
 } from '@baukit/data-contracts/vitest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -186,6 +187,7 @@ describe('ExpoSqliteStore on NodeSqliteDatabase', () => {
   describeKeyValueContract(async () => (await makeStore()).keyValues);
   describeSchemaMetadataContract(async () => (await makeStore()).schemaMetadata);
   describeTransactionalStorageContract(makeStore);
+  describeStorageDifferentialContract(makeStore);
   describeScopedPersistenceContract(() => {
     const directory = temporaryDirectory();
     return {
