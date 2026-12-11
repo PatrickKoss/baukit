@@ -49,7 +49,11 @@ can print them:
 Each variable also has a `_FILE` form, such as `MEDIA_GRANT_SIGNING_KEY_FILE`, that names a file
 holding the value. Mount the Kubernetes Secret as files and pass the paths, so no secret sits in the
 pod's environment. The verifier drops one trailing newline from a file and reads the files on each
-request, because njs keeps no module state between requests. Setting a variable and its `_FILE` form
+request, because nginx creates one JavaScript VM per request and module state does not carry over
+([`js_import`](https://nginx.org/en/docs/http/ngx_http_js_module.html#js_import)). A
+`js_shared_dict_zone` could cache them, but it would keep the secret in shared memory that any
+other njs code in the server can read, and `js_preload_object` would need the key in a JSON file
+read at configure time. Setting a variable and its `_FILE` form
 together fails with `conflicting_key_source`, and a file it cannot read with `unreadable_key_file`.
 List the `_FILE` names in the `env` directives instead of the plain ones when you use them.
 

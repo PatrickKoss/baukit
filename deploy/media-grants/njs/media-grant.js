@@ -131,7 +131,6 @@ function readKeyFile(path) {
   return fs.readFileSync(path, 'utf8').replace(TRAILING_NEWLINE_PATTERN, '');
 }
 
-// NAME or NAME_FILE, never both. A file's single trailing newline is dropped.
 function keySetting(env, name, readFile) {
   const value = env[name] || '';
   const path = env[name + FILE_SUFFIX] || '';
@@ -144,6 +143,12 @@ function keySetting(env, name, readFile) {
   }
 }
 
+/**
+ * Loads the key ring from MEDIA_GRANT_* variables or their *_FILE forms.
+ * Setting a variable and its *_FILE form throws conflicting_key_source, an
+ * unreadable file throws unreadable_key_file. A file's single trailing newline
+ * is dropped. readFile defaults to fs.readFileSync.
+ */
 function loadMediaGrantKeyRingFromEnv(env, readFile) {
   const read = readFile || readKeyFile;
   const currentKeyId = keySetting(env, KEY_ENV.currentKeyId, read);
@@ -248,9 +253,13 @@ function nowSeconds() {
   return Math.floor(Date.now() / MILLISECONDS_PER_SECOND);
 }
 
-// nginx js_access handler. Keys come from process.env or the files it names,
-// never from nginx variables, so no log_format can print them. njs gives each
-// request a fresh VM, so module state cannot cache the files across requests.
+/**
+ * nginx js_access handler. Keys come from process.env or the files it names,
+ * never from nginx variables, so no log_format can print them. The key files
+ * are read on every request: nginx creates one VM per request, so module state
+ * cannot cache them across requests.
+ * https://nginx.org/en/docs/http/ngx_http_js_module.html#js_import
+ */
 async function authorize(r) {
   try {
     const rawTarget = requestTarget(r);
