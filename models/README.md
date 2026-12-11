@@ -69,10 +69,20 @@ catch:
 \* M-02: the lease and attempt fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `old` -> `new`
+\* Synced: 9e8376f60b1ede4589a89ada8c29132e4b862ce6
 ```
 
 `python3 scripts/list-proofs.py --check` and `baukit check proofs` check the header. The grammar is
 in [verification targets](../docs/verification.md#proof-headers).
+
+`Synced:` names the commit where the model last matched the code. A test run ties a model to the
+code only through the traces it happens to write, so a model can keep passing after the code
+moved on. `baukit models stale` and `python3 scripts/list-proofs.py --stale` list, per model and
+SMT check, the commits since that sha that touched a `Guards:` path or a file that emits the
+model's trace events. The report never fails: most such commits leave the model true. For each
+listed commit, decide whether the model still holds, update the model from the code if it
+describes old code, and move `Synced:` only after the model passes again. In a shallow clone that
+lacks the sha, the report says so and lists nothing for that model.
 
 ## Trace validation
 

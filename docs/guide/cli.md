@@ -42,6 +42,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit evidence --release TAG` | Collects SBOMs, VEX, provenance, the gate summary, policy reports, signed restore drill records and the control matrix into one archive signed with the product cosign key. Flags: `--root`, `--out`, `--repo`, `--attestations`, `--gate-dir`, `--policy-reports`, `--restore-drills`, `--key`, `--public-key`, `--signing-config`, `--allow-missing`. See [Compliance](compliance.md#collect-the-evidence-of-a-release). |
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
+| `baukit models stale` | Lists the commits since each model's `Synced:` sha that touched the code it guards. See [`baukit models stale`](#baukit-models-stale). |
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
 
@@ -440,6 +441,20 @@ expected verdict, 1 on the first rejected file, which it prints with the offendi
 2 when `DIR` is missing or a line lacks a merge field. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) gives the merge order
 and the tie rule, and [jobs](jobs.md#check-a-multi-process-run-against-the-model) shows a compose run.
+
+## `baukit models stale`
+
+```sh
+baukit models stale [--root DIR]
+```
+
+Reads the `Synced: <sha>` header line of every model under `models/` and every SMT check under
+`deploy/platform/lint/policy-smt`, and prints the commits since that sha that touched a `Guards:` path
+or a file that emits the model's trace events. A model with no such commit prints `in sync`. When the
+clone lacks the sha, as a shallow CI checkout does, the line says so and names no commits. The command
+is a report: it exits 0 whatever it lists and 1 only when git cannot run.
+`python3 scripts/list-proofs.py --stale` prints the same report. The
+[models README](../../models/README.md#proof-headers) says what to do with each listed commit.
 
 ## `baukit architecture`
 

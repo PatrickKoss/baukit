@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- New `baukit models stale` lists, per TLA+ model and SMT check, the commits since its `Synced: <sha>` header line that touched a `Guards:` path or a file that emits the model's trace events. It is a report and exits 0; a sha missing from a shallow clone is named, not failed. `scripts/list-proofs.py --stale` prints the same report.
 - `baukit check proofs` counts every bundled TLA+ module that declares its own state as one model, so a product can no longer fit several protocols under the model cap by keeping them in one directory. `baukit.toml` takes `[proofs.caps]` with `kani_harnesses`, `verus_twins`, `fuzz_targets`, `tla_models` and a `reason`, which a cap above its default requires.
 - In baukit, `baukit check proofs` also requires a header with an `M-` or `S-` plan id, `Guards:` and `Mutant:` on every TLA+ model and SMT policy check, the same grammar `scripts/list-proofs.py --check` applies.
 - New `baukit observe` with `alerts`, `query --template`, `runbook`, `trace` and `triage`. It sends only GET requests to Alertmanager, Prometheus, Loki and Tempo, runs the `triage` blocks of a runbook for an alert name or an Alertmanager webhook payload, redacts personal data and tokens from its output, and appends each query to an NDJSON evidence log. `--raw` works only on a terminal.

@@ -143,6 +143,13 @@ pub enum ModelsCommand {
         #[arg(long, requires = "collect")]
         out: Option<PathBuf>,
     },
+    /// List, per model and SMT check, the commits since its `Synced:` sha that touched the files it
+    /// guards or emits trace events from. A report: it always exits 0 once the history is readable.
+    Stale {
+        /// The repository root.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]

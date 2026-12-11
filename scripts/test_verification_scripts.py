@@ -319,6 +319,87 @@ class ListProofsTest(unittest.TestCase):
                 self.assertIn(f"malformed header line `{line[4:]}`", output)
 
 
+class ModelDriftTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.repo = Path(self.directory.name)
+        self.git("init", "--quiet")
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def git(self, *args: str) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        result = run_process(
+            ["git", "-C", str(self.repo), *identity, *args], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def write(self, name: str, text: str) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def model(self, synced: str) -> None:
+        self.write(
+            "models/Lease/Lease.tla",
+            "---- MODULE Lease ----\n\\* M-01: a lease.\n\\* Guards: src/lease.rs\n"
+            f"\\* Mutant: src/lease.rs: `a` -> `b`\n\\* Synced: {synced}\n====\n",
+        )
+
+    def stale(self) -> tuple[int, list[str]]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = list_proofs.main(["--stale", "--repo", str(self.repo)])
+        return status, output.getvalue().splitlines()
+
+    def test_lists_commits_on_guarded_and_emitting_files_until_synced_moves(self) -> None:
+        self.write("src/lease.rs", "fn a() {}\n")
+        self.write("src/emit.rs", "fn e() {}\n")
+        self.write("models/Lease/LeaseTrace.tla", "---- MODULE LeaseTrace ----\n====\n")
+        self.model("0000000")
+        self.model(self.commit("base"))
+        self.commit("sync the model")
+        self.write("src/lease.rs", "fn a() { b() }\n")
+        self.commit("change the lease")
+        self.write("src/emit.rs", 'fn e() { trace_event!("Lease", "Acquire") }\n')
+        self.commit("emit an event")
+        self.write("src/other.rs", "fn o() {}\n")
+        self.commit("unrelated")
+
+        status, lines = self.stale()
+
+        self.assertEqual(status, 0)
+        self.assertRegex(lines[0], r"^models/Lease/Lease.tla: 2 commits since \w+ touched")
+        self.assertEqual(
+            [line.split(" ", 3)[-1] for line in lines[1:3]], ["emit an event", "change the lease"]
+        )
+
+        head = self.git("rev-parse", "HEAD")
+        self.model(head)
+        self.commit("move Synced")
+        status, lines = self.stale()
+
+        self.assertEqual(status, 0)
+        self.assertEqual(lines[0], f"models/Lease/Lease.tla: in sync with {head}")
+
+    def test_a_sha_missing_from_a_shallow_clone_is_reported_not_failed(self) -> None:
+        self.write("src/lease.rs", "fn a() {}\n")
+        self.model("ab" * 20)
+        self.commit("base")
+
+        status, lines = self.stale()
+
+        self.assertEqual(status, 0)
+        self.assertIn("is not in this clone; fetch the full history", lines[0])
+
+
 class MigrationOrderTest(unittest.TestCase):
     def test_repository_order_is_consistent(self) -> None:
         plan = migrations.load_plan()

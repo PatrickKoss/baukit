@@ -40,6 +40,7 @@ use std::{
 use anyhow::{Result, bail};
 
 pub use config::{CONFIG_FILE, CheckConfig};
+pub use proofs::{GitHistory, History, model_drift};
 pub(crate) use template_files::{
     MANIFEST_PATH as TEMPLATE_FILES_MANIFEST, render_manifest, sha256_hex,
 };

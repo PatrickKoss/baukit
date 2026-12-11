@@ -18,6 +18,8 @@ pub struct Artifact {
     pub guards: Vec<String>,
     pub mutants: Vec<Mutant>,
     pub malformed: Vec<String>,
+    /// The commit named by `Synced: <sha>`: the model last matched the guarded code there.
+    pub synced: Option<String>,
 }
 
 pub struct ArtifactParser {
@@ -27,6 +29,7 @@ pub struct ArtifactParser {
     mutant: Regex,
     tla_comment: Regex,
     docstring: Regex,
+    synced: Regex,
 }
 
 impl ArtifactParser {
@@ -40,6 +43,7 @@ impl ArtifactParser {
             )?,
             tla_comment: Regex::new(r"^\s*\\\*\s?(?P<text>.*)$")?,
             docstring: Regex::new(r#"\A(?:#[^\n]*\n)*"""(?P<body>(?s:.*?))""""#)?,
+            synced: Regex::new(r"^Synced: (?P<sha>[0-9a-f]{7,40})$")?,
         })
     }
 
@@ -86,6 +90,11 @@ impl ArtifactParser {
             guards: Vec::new(),
             mutants: Vec::new(),
             malformed: Vec::new(),
+            synced: lines.iter().find_map(|line| {
+                self.synced
+                    .captures(line)
+                    .and_then(|found| group(&found, "sha"))
+            }),
         };
         for line in lines.iter().filter(|line| self.directive.is_match(line)) {
             if let Some(found) = self.guards.captures(line) {
