@@ -19,6 +19,7 @@ import type { TelemetryClient } from '@baukit/telemetry-native';
 
 import { loadAnalytics } from './analytics';
 import { ApiUnavailableBanner, ThemedErrorBoundary } from './app-status';
+import { AppFlags } from './flags';
 import type { ProductEvent } from './analytics-client';
 import {
   AppPreferenceRuntime,
@@ -261,9 +262,11 @@ export function AppShell({
       <AppThemeProvider mode={preferences.theme} persistMode={persistThemeMode}>
         <PurchasesProvider flow={purchases} productId={PRODUCT_NAME}>
           <ThemedErrorBoundary telemetry={telemetry}>
-            <ApiUnavailableBanner />
-            {children}
-            <ScreenMarker />
+            <AppFlags>
+              <ApiUnavailableBanner />
+              {children}
+              <ScreenMarker />
+            </AppFlags>
           </ThemedErrorBoundary>
         </PurchasesProvider>
       </AppThemeProvider>

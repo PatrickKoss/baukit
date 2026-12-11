@@ -1596,6 +1596,25 @@ export default library({
   browserFiles: ['keycloak/**', 'scripts/*.browser.mjs'],
 });
 
+=== 613 flags.toml
+# Feature flags this product evaluates. `baukit check flags` holds this file and the code equal:
+# every key the code evaluates is declared here, every declared key is evaluated, and an expired
+# release flag fails. `baukit generate flags` writes the outputs listed under [output].
+#
+# [output]
+# rust = "backend/crates/<product>-bin/src/flag_keys.rs"
+# typescript = ["web/src/flag-keys.ts"]
+# flagd = "deploy/flags.json"
+#
+# [[flag]]
+# key = "new-checkout"
+# type = "boolean"
+# default = false
+# owner = "team-checkout"
+# expires = "2027-03-31"
+# kind = "release"
+# description = "Serves the new checkout flow."
+
 === 472 limits.json
 {
   "$comment": "Example product resource limits. Replace these values with reviewed product policy.",
@@ -2106,7 +2125,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3305 mobile/package.json
+=== 3341 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -2146,6 +2165,7 @@ export default config;
     "@baukit/telemetry-native": "0.41.1",
     "@baukit/async": "0.41.1",
     "@baukit/type-guards": "0.41.1",
+    "@baukit/flags-core": "0.41.1",
     "@baukit/pwa-web": "0.41.1",
     "@expo/metro-runtime": "57.0.18",
     "@react-native-async-storage/async-storage": "2.2.0",
@@ -4549,6 +4569,61 @@ export function checkText(field: string, value: string): void {
   enforceLimit(field, 'text_too_long', () =>
     checkTrimmedUnicodeScalars(value, LIMITS_POLICY.text.max_characters),
   );
+}
+
+=== 849 mobile/src/flags.test.tsx
+import { Text } from 'react-native';
+import { useFlag } from '@baukit/flags-core/react';
+import { render, screen } from '@testing-library/react-native';
+
+import { AppFlags } from './flags';
+
+const EXAMPLE_FLAG = 'example-flag';
+const SERVED = { [EXAMPLE_FLAG]: true };
+
+function FlagProbe() {
+  return <Text testID="flag">{String(useFlag(EXAMPLE_FLAG, false))}</Text>;
+}
+
+describe('AppFlags', () => {
+  it('serves the values the server sent', async () => {
+    await render(
+      <AppFlags values={SERVED}>
+        <FlagProbe />
+      </AppFlags>,
+    );
+    expect(screen.getByTestId('flag')).toHaveTextContent('true');
+  });
+
+  it('reads the code default without values', async () => {
+    await render(
+      <AppFlags>
+        <FlagProbe />
+      </AppFlags>,
+    );
+    expect(screen.getByTestId('flag')).toHaveTextContent('false');
+  });
+});
+
+=== 837 mobile/src/flags.tsx
+import { useMemo, type ReactElement, type ReactNode } from 'react';
+import { createFlagStore, type FlagValue } from '@baukit/flags-core';
+import { FlagStoreProvider } from '@baukit/flags-core/react';
+
+type FlagValues = Readonly<Record<string, FlagValue>>;
+
+const NO_FLAG_VALUES: FlagValues = {};
+
+interface AppFlagsProps {
+  /** Values the server evaluated for this session. Without them every flag reads its default. */
+  readonly values?: FlagValues;
+  readonly children?: ReactNode;
+}
+
+/** Serves `useFlag` from `@baukit/flags-core/react` below it. The values stay in memory, never in storage. */
+export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): ReactElement {
+  const store = useMemo(() => createFlagStore(values), [values]);
+  return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
 === 450 mobile/src/localization/catalogs.test.ts

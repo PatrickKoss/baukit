@@ -1535,7 +1535,7 @@ priority = 50
 target
 .git
 
-=== 2986 backend/Cargo.toml
+=== 3010 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1562,6 +1562,7 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 baukit-core = "0.41.1"
 baukit-config = "0.41.1"
 baukit-egress = "0.41.1"
+baukit-flags = "0.41.1"
 baukit-http = "0.41.1"
 baukit-openapi = "0.41.1"
 baukit-ops = "0.41.1"
@@ -1826,7 +1827,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3753 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3858 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1848,6 +1849,7 @@ baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
 baukit-egress.workspace = true
+baukit-flags.workspace = true
 baukit-http.workspace = true
 baukit-ratelimit = { workspace = true, features = ["browser-session"] }
 baukit-config.workspace = true
@@ -1918,6 +1920,10 @@ path = "../../tests/conformance.rs"
 [[test]]
 name = "openapi_drift"
 path = "../../tests/openapi_drift.rs"
+
+[[test]]
+name = "adapter_vs_fake"
+path = "../../tests/adapter_vs_fake.rs"
 
 [[test]]
 name = "postgres_integration"
@@ -2141,6 +2147,76 @@ mod tests {
             assert!(config.validation_error().is_some(), "{config:?}");
         }
         assert!(ConsentConfig::default().validation_error().is_none());
+    }
+}
+
+=== 2276 backend/crates/snapshot-app-bin/src/flags.rs
+use std::error::Error;
+
+use baukit_flags::{FlagdOfrep, Flags, StaticFlags};
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+/// Where the API reads feature flags. The chart sets `ofrep_url` with `flags.enabled`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct FlagsConfig {
+    /// flagd's OFREP endpoint. Unset, flags come from `BAUKIT_FLAG_*` variables and otherwise
+    /// read their code defaults.
+    pub ofrep_url: Option<String>,
+}
+
+/// The flag adapter for `config`: flagd over OFREP when it names an endpoint, static flags
+/// from the `BAUKIT_FLAG_*` entries of `environment` otherwise.
+///
+/// # Errors
+///
+/// Returns an error when the OFREP URL does not parse or is not an endpoint the egress client
+/// can reach.
+pub fn feature_flags(
+    config: &FlagsConfig,
+    environment: impl IntoIterator<Item = (String, String)>,
+) -> Result<Flags, Box<dyn Error>> {
+    match &config.ofrep_url {
+        Some(url) => Ok(Flags::Flagd(Box::new(FlagdOfrep::in_cluster(Url::parse(
+            url,
+        )?)?))),
+        None => Ok(Flags::Static(
+            StaticFlags::new().with_env_overrides(environment),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use baukit_flags::{EvaluationContext, FlagPort as _, Reason};
+
+    use super::*;
+
+    const KEY: &str = "example-flag";
+
+    #[tokio::test]
+    async fn without_flagd_the_environment_overrides_the_code_default() -> Result<(), Box<dyn Error>>
+    {
+        let context = EvaluationContext::for_subject("user-1");
+        let unset = feature_flags(&FlagsConfig::default(), [])?;
+        assert!(!unset.evaluate(KEY, false, &context).await.value);
+
+        let environment = [("BAUKIT_FLAG_EXAMPLE_FLAG".to_owned(), "true".to_owned())];
+        let flags = feature_flags(&FlagsConfig::default(), environment)?;
+        let result = flags.evaluate(KEY, false, &context).await;
+        assert!(result.value);
+        assert_eq!(result.reason, Reason::Static);
+        Ok(())
+    }
+
+    #[test]
+    fn an_ofrep_url_selects_flagd() -> Result<(), Box<dyn Error>> {
+        let config = FlagsConfig {
+            ofrep_url: Some("http://flagd.local:8016".to_owned()),
+        };
+        assert!(matches!(feature_flags(&config, [])?, Flags::Flagd(_)));
+        Ok(())
     }
 }
 
@@ -3887,11 +3963,13 @@ async fn status_from(local: &str, server: SocketAddr) -> Result<u16, Box<dyn Err
     Ok(status.parse()?)
 }
 
-=== 155 backend/tests/composed/main.rs
+=== 222 backend/tests/composed/main.rs
 mod auth_order;
 mod client_telemetry;
 mod layer_coverage;
 mod limiter_socket;
+#[path = "../support/openapi_responses.rs"]
+mod openapi_responses;
 #[path = "../support/ports.rs"]
 mod ports;
 mod router_proptest;
@@ -4313,6 +4391,104 @@ fn consent_outage() -> baukit_data_subject::consent::ConsentError {
     baukit_data_subject::consent::ConsentError::Store(Box::new(std::io::Error::other(
         "forced outage in the test wiring",
     )))
+}
+
+=== 3317 backend/tests/support/openapi_responses.rs
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::{Request, State},
+    http::header,
+    middleware::{self, Next},
+    response::Response,
+};
+use baukit_test::{ObservedResponse, assert_response_matches_openapi};
+use serde_json::Value;
+
+const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
+
+/// Wraps `router` so that every response to a documented operation, error envelopes included,
+/// must match the operation's responses in `document`. Routes outside the document pass through.
+/// Object schemas that do not say otherwise are closed, so a field the document does not
+/// declare fails the test.
+pub fn conforming(router: Router, mut document: Value) -> Router {
+    close_objects(&mut document);
+    router.layer(middleware::from_fn_with_state(
+        Arc::new(document),
+        check_response,
+    ))
+}
+
+fn close_objects(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if fields.contains_key("properties") && !fields.contains_key("additionalProperties") {
+                fields.insert("additionalProperties".to_owned(), Value::Bool(false));
+            }
+            fields.values_mut().for_each(close_objects);
+        }
+        Value::Array(items) => items.iter_mut().for_each(close_objects),
+        _ => {}
+    }
+}
+
+async fn check_response(
+    State(document): State<Arc<Value>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let method = request.method().as_str().to_lowercase();
+    let template = documented_template(&document, request.uri().path(), &method);
+    let response = next.run(request).await;
+    let Some(template) = template else {
+        return response;
+    };
+    let (parts, body) = response.into_parts();
+    let body = to_bytes(body, RESPONSE_LIMIT).await;
+    assert!(
+        body.is_ok(),
+        "{method} {template}: unreadable body: {body:?}"
+    );
+    let body = body.unwrap_or_default();
+    let content_type = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok());
+    assert_response_matches_openapi(
+        &document,
+        &ObservedResponse {
+            method: &method,
+            path: &template,
+            status: parts.status.as_u16(),
+            content_type,
+            body: &body,
+        },
+    );
+    Response::from_parts(parts, Body::from(body))
+}
+
+fn documented_template(document: &Value, path: &str, method: &str) -> Option<String> {
+    let actual: Vec<&str> = path.split('/').collect();
+    document["paths"]
+        .as_object()?
+        .iter()
+        .filter_map(|(template, operations)| {
+            let expected: Vec<&str> = template.split('/').collect();
+            let matches = expected.len() == actual.len()
+                && expected.iter().zip(&actual).all(|(expected, actual)| {
+                    (expected.starts_with('{') && !actual.is_empty()) || expected == actual
+                });
+            let parameters = expected
+                .iter()
+                .filter(|segment| segment.starts_with('{'))
+                .count();
+            matches.then_some((parameters, template, operations))
+        })
+        .min_by_key(|(parameters, _, _)| *parameters)
+        .filter(|(_, _, operations)| operations.get(method).is_some())
+        .map(|(_, template, _)| template.clone())
 }
 
 === 2764 backend/tests/support/outbound_job.rs
@@ -5689,6 +5865,25 @@ export default library({
   root: import.meta.dirname,
   browserFiles: ['keycloak/**', 'scripts/*.browser.mjs'],
 });
+
+=== 613 flags.toml
+# Feature flags this product evaluates. `baukit check flags` holds this file and the code equal:
+# every key the code evaluates is declared here, every declared key is evaluated, and an expired
+# release flag fails. `baukit generate flags` writes the outputs listed under [output].
+#
+# [output]
+# rust = "backend/crates/<product>-bin/src/flag_keys.rs"
+# typescript = ["web/src/flag-keys.ts"]
+# flagd = "deploy/flags.json"
+#
+# [[flag]]
+# key = "new-checkout"
+# type = "boolean"
+# default = false
+# owner = "team-checkout"
+# expires = "2027-03-31"
+# kind = "release"
+# description = "Serves the new checkout flow."
 
 === 423 keycloak/realm-policy.json
 {
@@ -9135,7 +9330,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2224 web/package.json
+=== 2260 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -9166,6 +9361,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/auth-web": "0.41.1",
     "@baukit/telemetry-web": "0.41.1",
     "@baukit/type-guards": "0.41.1",
+    "@baukit/flags-core": "0.41.1",
     "@baukit/async": "0.41.1",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
@@ -10623,7 +10819,7 @@ export function createAuthenticatedApiRuntime(options: AuthenticatedApiOptions):
   });
 }
 
-=== 943 web/src/bootstrap.tsx
+=== 1026 web/src/bootstrap.tsx
 import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -10633,6 +10829,7 @@ import { App } from './App';
 import { telemetry } from './api';
 import { crashCopy } from './api-status';
 import { ApiUnavailableBanner } from './app-status';
+import { AppFlags } from './flags';
 import { createAppQueryClient } from './query-client';
 
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
@@ -10643,8 +10840,10 @@ export function renderApp(root: Root): void {
     <StrictMode>
       <AppErrorBoundary telemetry={telemetry} copy={crashCopy()}>
         <QueryClientProvider client={queryClient}>
-          <ApiUnavailableBanner />
-          <App />
+          <AppFlags>
+            <ApiUnavailableBanner />
+            <App />
+          </AppFlags>
         </QueryClientProvider>
       </AppErrorBoundary>
     </StrictMode>,
@@ -10945,6 +11144,65 @@ export const profileErasureMarker: ProfileErasureMarkerStore = {
     return Promise.resolve();
   },
 };
+
+=== 887 web/src/flags.test.tsx
+// @vitest-environment jsdom
+
+import { useFlag } from '@baukit/flags-core/react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { AppFlags } from './flags';
+
+const EXAMPLE_FLAG = 'example-flag';
+const SERVED = { [EXAMPLE_FLAG]: true };
+
+function FlagProbe() {
+  return <output>{String(useFlag(EXAMPLE_FLAG, false))}</output>;
+}
+
+afterEach(cleanup);
+
+describe('AppFlags', () => {
+  it('serves the values the server sent', () => {
+    render(
+      <AppFlags values={SERVED}>
+        <FlagProbe />
+      </AppFlags>,
+    );
+    expect(screen.getByRole('status').textContent).toBe('true');
+  });
+
+  it('reads the code default without values', () => {
+    render(
+      <AppFlags>
+        <FlagProbe />
+      </AppFlags>,
+    );
+    expect(screen.getByRole('status').textContent).toBe('false');
+  });
+});
+
+=== 837 web/src/flags.tsx
+import { useMemo, type ReactElement, type ReactNode } from 'react';
+import { createFlagStore, type FlagValue } from '@baukit/flags-core';
+import { FlagStoreProvider } from '@baukit/flags-core/react';
+
+type FlagValues = Readonly<Record<string, FlagValue>>;
+
+const NO_FLAG_VALUES: FlagValues = {};
+
+interface AppFlagsProps {
+  /** Values the server evaluated for this session. Without them every flag reads its default. */
+  readonly values?: FlagValues;
+  readonly children?: ReactNode;
+}
+
+/** Serves `useFlag` from `@baukit/flags-core/react` below it. The values stay in memory, never in storage. */
+export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): ReactElement {
+  const store = useMemo(() => createFlagStore(values), [values]);
+  return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
+}
 
 === 2202 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';

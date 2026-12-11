@@ -7,6 +7,7 @@ import { App } from './App';
 import { telemetry } from './api';
 import { crashCopy } from './api-status';
 import { ApiUnavailableBanner } from './app-status';
+import { AppFlags } from './flags';
 import { createAppQueryClient } from './query-client';
 
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
@@ -17,8 +18,10 @@ export function renderApp(root: Root): void {
     <StrictMode>
       <AppErrorBoundary telemetry={telemetry} copy={crashCopy()}>
         <QueryClientProvider client={queryClient}>
-          <ApiUnavailableBanner />
-          <App />
+          <AppFlags>
+            <ApiUnavailableBanner />
+            <App />
+          </AppFlags>
         </QueryClientProvider>
       </AppErrorBoundary>
     </StrictMode>,

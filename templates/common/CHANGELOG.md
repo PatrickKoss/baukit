@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+{% if context.backend %}- `backend/tests/support/openapi_responses.rs` adds `conforming`, which checks every response of a wrapped router against `openapi.json` with undeclared fields rejected. The composed suites and `tests/conformance.rs` use it. Copy the file and the changed tests from a fresh render.
+- `backend/openapi.json` documents 413 and 429 on every operation, since every route caps bodies and sits behind the rate limiter. Run the `openapi` binary and `baukit generate openapi-client`.
+- `InMemoryItemRepository` keys items by owner and id and lists them in creation order, as PostgreSQL does. New `backend/tests/adapter_vs_fake.rs` compares both with `baukit_test::assert_differential`; add its `[[test]]` entry to the `-bin` crate.
+- The backend depends on `baukit-flags`. `ProductConfig` gains `flags.ofrep_url`, and the router carries an `Extension<Arc<Flags>>` from `feature_flags`. Copy `src/flags.rs`, `src/lib.rs` and `src/compose.rs` from a fresh render.
+{% endif %}- New empty `flags.toml`.{% if context.web or context.mobile %} The web and mobile apps depend on `@baukit/flags-core` and wrap their tree in `AppFlags` from the new `src/flags.tsx`.{% endif %}
 {% if context.backend %}- `tests/conformance.rs` gains `every_documented_route_is_traced`{% if context.worker %} and `every_job_kind_is_traced`{% endif %}, which call `baukit_test::assert_routes_traced`{% if context.worker %} and `baukit_test::assert_jobs_traced`{% endif %}. Copy them from a fresh render{% if context.worker %} and add the `jobs` feature to the `baukit-test` dev-dependency of the `-bin` crate{% endif %}.
 {% endif %}- `baukit check docs` runs in every product. Copy `docs/README.md` and `docs/adr/README.md` from a fresh render, link every doc you keep from `docs/README.md`, and bring each ADR to the format in `docs/adr/README.md`.{% if context.backend %} Copy `docs/adr/0001-backend-boundaries.md` too.{% endif %} The `baukit-docs` agent skill walks through the cleanup.
 - `docs/threat-model.md` gains a `## Trust zones` table, the subgraphs of the container view in `docs/architecture.md`. Copy it from a fresh render.

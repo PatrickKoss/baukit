@@ -11,6 +11,7 @@
 @baukit/csp
 @baukit/data-contracts
 @baukit/data-contracts-expo-sqlite
+@baukit/flags-core
 @baukit/localization-core
 @baukit/navigation
 @baukit/preferences-core

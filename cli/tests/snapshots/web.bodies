@@ -1555,6 +1555,25 @@ export default library({
   browserFiles: ['keycloak/**', 'scripts/*.browser.mjs'],
 });
 
+=== 613 flags.toml
+# Feature flags this product evaluates. `baukit check flags` holds this file and the code equal:
+# every key the code evaluates is declared here, every declared key is evaluated, and an expired
+# release flag fails. `baukit generate flags` writes the outputs listed under [output].
+#
+# [output]
+# rust = "backend/crates/<product>-bin/src/flag_keys.rs"
+# typescript = ["web/src/flag-keys.ts"]
+# flagd = "deploy/flags.json"
+#
+# [[flag]]
+# key = "new-checkout"
+# type = "boolean"
+# default = false
+# owner = "team-checkout"
+# expires = "2027-03-31"
+# kind = "release"
+# description = "Serves the new checkout flow."
+
 === 472 limits.json
 {
   "$comment": "Example product resource limits. Replace these values with reviewed product policy.",
@@ -3674,7 +3693,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2124 web/package.json
+=== 2160 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -3704,6 +3723,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/ui-tokens": "0.41.1",
     "@baukit/telemetry-web": "0.41.1",
     "@baukit/type-guards": "0.41.1",
+    "@baukit/flags-core": "0.41.1",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
@@ -4837,7 +4857,7 @@ export function RuntimeConfigFailure(): ReactElement {
   );
 }
 
-=== 943 web/src/bootstrap.tsx
+=== 1026 web/src/bootstrap.tsx
 import { StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -4847,6 +4867,7 @@ import { App } from './App';
 import { telemetry } from './api';
 import { crashCopy } from './api-status';
 import { ApiUnavailableBanner } from './app-status';
+import { AppFlags } from './flags';
 import { createAppQueryClient } from './query-client';
 
 /** Renders the app. `main.tsx` imports this only after the runtime config loaded. */
@@ -4857,8 +4878,10 @@ export function renderApp(root: Root): void {
     <StrictMode>
       <AppErrorBoundary telemetry={telemetry} copy={crashCopy()}>
         <QueryClientProvider client={queryClient}>
-          <ApiUnavailableBanner />
-          <App />
+          <AppFlags>
+            <ApiUnavailableBanner />
+            <App />
+          </AppFlags>
         </QueryClientProvider>
       </AppErrorBoundary>
     </StrictMode>,
@@ -4886,6 +4909,65 @@ export function useConsent(): Consent {
       setConsent(next);
     },
   };
+}
+
+=== 887 web/src/flags.test.tsx
+// @vitest-environment jsdom
+
+import { useFlag } from '@baukit/flags-core/react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { AppFlags } from './flags';
+
+const EXAMPLE_FLAG = 'example-flag';
+const SERVED = { [EXAMPLE_FLAG]: true };
+
+function FlagProbe() {
+  return <output>{String(useFlag(EXAMPLE_FLAG, false))}</output>;
+}
+
+afterEach(cleanup);
+
+describe('AppFlags', () => {
+  it('serves the values the server sent', () => {
+    render(
+      <AppFlags values={SERVED}>
+        <FlagProbe />
+      </AppFlags>,
+    );
+    expect(screen.getByRole('status').textContent).toBe('true');
+  });
+
+  it('reads the code default without values', () => {
+    render(
+      <AppFlags>
+        <FlagProbe />
+      </AppFlags>,
+    );
+    expect(screen.getByRole('status').textContent).toBe('false');
+  });
+});
+
+=== 837 web/src/flags.tsx
+import { useMemo, type ReactElement, type ReactNode } from 'react';
+import { createFlagStore, type FlagValue } from '@baukit/flags-core';
+import { FlagStoreProvider } from '@baukit/flags-core/react';
+
+type FlagValues = Readonly<Record<string, FlagValue>>;
+
+const NO_FLAG_VALUES: FlagValues = {};
+
+interface AppFlagsProps {
+  /** Values the server evaluated for this session. Without them every flag reads its default. */
+  readonly values?: FlagValues;
+  readonly children?: ReactNode;
+}
+
+/** Serves `useFlag` from `@baukit/flags-core/react` below it. The values stay in memory, never in storage. */
+export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): ReactElement {
+  const store = useMemo(() => createFlagStore(values), [values]);
+  return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
 === 797 web/src/localization/de.ts
