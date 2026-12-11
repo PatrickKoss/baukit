@@ -48,6 +48,15 @@ The driver runs each seed on a fresh current-thread tokio runtime with paused ti
 or a jump past `SimConfig::long_jump` moves time with `tokio::time::advance`, so a 60 second lease
 expires without waiting. `crates/baukit-sim/tests/job_lease.rs` is a complete example.
 
+## In a generated product
+
+`baukit new` writes `backend/tests/simulation.rs`, which runs `ItemService` on
+`InMemoryItemRepository` with two writers and three sync clients that crash and pull again. It
+checks that the store holds what the writers wrote and that a client that pulled to the end holds
+the owner's items. `make sim` runs it. The `baukit-simulation` skill walks through adding an
+invariant, a fake and a second simulation. Rules one call can break also belong in an `always!`, so
+production counts them; [Runtime assertions](assertions.md) covers those.
+
 ## Replay a failing seed
 
 A failure prints the step, the violation and the last choices, and ends in a line like
