@@ -53,7 +53,7 @@ Every image needs `image.tag` or `image.digest`. The chart has no default tag, a
 
 ## Runtime contract
 
-For `product: minimal-api`, the chart normalizes the configuration prefix to `MINIMAL_API`. It injects `MINIMAL_API_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT` when configured, listener/drain values such as `MINIMAL_API__HTTP__PORT`, and every entry in `config.overrides` as `MINIMAL_API__<KEY>`. Override keys are suffixes, so `DATABASE__MAX_CONNECTIONS` becomes `MINIMAL_API__DATABASE__MAX_CONNECTIONS`.
+For `product: minimal-api`, the chart normalizes the configuration prefix to `MINIMAL_API`. It injects `MINIMAL_API_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` when configured, listener/drain values such as `MINIMAL_API__HTTP__PORT`, and every entry in `config.overrides` as `MINIMAL_API__<KEY>`. Override keys are suffixes, so `DATABASE__MAX_CONNECTIONS` becomes `MINIMAL_API__DATABASE__MAX_CONNECTIONS`.
 
 `config.secretDelivery` picks how the API, worker, migration and seed processes get their secrets. `env`, the default, uses `envFrom` for `config.existingSecretRefs` and `secretKeyRef` for the database URL, the browser-session keyring and the receiver secret. The platform policy `disallow-secrets-in-env` reports both. `files` mounts the same Secrets in one read-only volume at `/etc/baukit/secrets` and sets `<PREFIX>_SECRETS_DIR`, which `baukit-config` reads. Check three things before you switch a running product to `files`:
 
@@ -128,6 +128,8 @@ Most CNIs can apply the pod-selected CoreDNS rule. K3s installations may enforce
 | `tmpVolume.sizeLimit` | `64Mi` | `sizeLimit` of the `/tmp` `emptyDir` in every chart container. |
 | `config.envPrefix` | `""` | Explicit application config prefix; empty derives it from `product`. |
 | `config.otlpEndpoint` | `""` | Value for `OTEL_EXPORTER_OTLP_ENDPOINT`; omitted when empty. |
+| `config.tracesSampler` | `""` | Value for `OTEL_TRACES_SAMPLER`: `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`; omitted when empty. |
+| `config.tracesSamplerArg` | `""` | Value for `OTEL_TRACES_SAMPLER_ARG`, the ratio from 0 to 1 for the ratio samplers; omitted when empty. |
 | `config.overrides` | `{}` | Non-secret config suffix/value map rendered with the `<APP>__` prefix. |
 | `config.secretDelivery` | `env` | `env` passes secrets as environment variables. `files` mounts them and sets `<PREFIX>_SECRETS_DIR`. |
 | `config.existingSecretRefs` | `[]` | Existing Secrets whose keys are full variable names, with required `name` and optional `optional`. |

@@ -48,6 +48,7 @@ installed until you run the installer again.
 | `baukit-model` | A protocol spans transactions, processes or devices and needs a TLA+ model. |
 | `baukit-security-testing` | A threat-model row needs a test: fuzz, proptest, cross-tenant, SSRF or limits. |
 | `baukit-critical-proofs` | Money, authorization, idempotency, parser or erasure code may need a proof, or `baukit check proofs` fails. |
+| `baukit-correct` | The same correction keeps coming back and should become a check, type, test or agent rule. |
 | `qa` | Auditing a running app through its UI before a release. |
 
 Each skill is `agent-skills/skills/<name>/SKILL.md`. Its front matter `description` is what the

@@ -1,6 +1,6 @@
 [package]
 name = "baukit-trace"
-description = "Trace event emitter for TLA+ trace validation in tests."
+description = "Protocol events for TLA+ trace validation in tests and OpenTelemetry span events in production."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ readme = "README.md"
 workspace = true
 
 [features]
-# Turns trace_event! into a real emission. Without it the macro expands to nothing.
+# Makes trace_event! also write to its sink. Without it the macro only emits a tracing event.
 trace-validation = []
 # The shared PostgreSQL trace order: `baukit_trace_seq`, `baukit_trace_events`
 # and `DatabaseTrace`, for events several processes write.
@@ -24,8 +24,13 @@ postgres = ["trace-validation", "dep:sqlx"]
 [dependencies]
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true }
+opentelemetry.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true

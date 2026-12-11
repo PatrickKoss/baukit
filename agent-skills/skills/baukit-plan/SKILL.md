@@ -54,11 +54,16 @@ need.
 - Workstreams: one row each, ending in an enforceable artifact (a test, a rule, a gate step, a generated file),
   never "improve X".
 - Decisions: an ID, the decision, a default and the reason. Mark a decision **ask** only when no default is
-  sensible (cost, licensing, public wording, anything irreversible).
+  sensible (cost, licensing, public wording, anything irreversible). A decision an experiment can settle (a
+  benchmark, a prototype, a spike against the real dependency) gets a prototype task in wave 1 with the
+  experiment as its acceptance command, not an **ask** marker. (This rule and the wave-1 rule below are
+  adapted from `figure-it-out` and `attack-the-premise` in pstack, cursor/plugins, MIT.)
 - Tasks: an ID per task (`<WS>-<n>`), the files it owns, the steps, and an acceptance command that exits 0
   only when the task is done. Two tasks in the same wave never own the same file.
 - Verification: when to run which check, from the repo's gate (per task, per merge, before release).
-- Order and releases: waves with disjoint ownership, and the release each task lands in.
+- Order and releases: waves with disjoint ownership, and the release each task lands in. Wave 1 holds the
+  riskiest unknown, the task whose failure would change the rest of the plan, so it fails while the plan is
+  still cheap to change.
 - Progress, open questions and a dated Log. The Log gets one line per research claim you verified.
 
 Keep private details out if the repo is public: no private repo names, hosts, customer data or local paths.

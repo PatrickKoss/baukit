@@ -1,6 +1,9 @@
 # Refuter brief template
 
-One refuter per finding, or one per batch of findings from the same lane. Read-only.
+One refuter per finding, or one per batch of findings from the same lane. Read-only. The refuter runs on the
+second vendor (see "Second vendor" in SKILL.md), and the review doc names the model it ran on.
+
+A finding without a command that reproduces it is refuted. Do not repair the finding's command for it.
 
 ```markdown
 # Refute: RV-<n> (<severity>) <title>
@@ -17,7 +20,8 @@ Repository: <path> at <sha>. Scope: <all | diff base | path>.
 
 ## Do this
 
-1. Run the evidence command. Does it show the problem the finding claims?
+1. Run the evidence command. If there is none, or it does not reproduce the problem, answer `refuted`. For a
+   `break` finding, run the repro in `<state-dir>/repro/RV-<n>/`; it must fail today.
 2. Read the code around the evidence and everything that calls it. Look for a guard, a test, a config value,
    a wrapper or a later layer that already handles the case.
 3. Check the severity against the definitions: critical (data loss, auth bypass, secret leak), high (wrong

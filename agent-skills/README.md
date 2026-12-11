@@ -37,6 +37,7 @@ create.
 | [`baukit-fix-review`](skills/baukit-fix-review/SKILL.md) | fixing the findings of a review doc and proving each fix |
 | [`baukit-ship`](skills/baukit-ship/SKILL.md) | gating, opening the PR, merging and releasing a finished plan, then cleaning up |
 | [`baukit-factory`](skills/baukit-factory/SKILL.md) | taking a goal from plan to shipped change with two human checkpoints |
+| [`baukit-correct`](skills/baukit-correct/SKILL.md) | the same correction keeps coming back and should become a check, type, test or rule |
 | [`qa`](skills/qa/SKILL.md) | auditing a running app through its UI before a release |
 
 Every skill lives in `skills/<name>/SKILL.md`. Add a row here when you add one.

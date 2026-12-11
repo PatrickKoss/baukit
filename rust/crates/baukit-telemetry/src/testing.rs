@@ -17,7 +17,8 @@ use opentelemetry_sdk::{
 use serde_json::Value;
 use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::{
-    Registry, fmt::MakeWriter, fmt::format::JsonFields, layer::SubscriberExt as _,
+    Layer as _, Registry, filter::filter_fn, fmt::MakeWriter, fmt::format::JsonFields,
+    layer::SubscriberExt as _,
 };
 
 use crate::{JsonEventFormatter, SpanFieldLayer};
@@ -47,7 +48,8 @@ impl TraceCapture {
                 tracing_subscriber::fmt::layer()
                     .event_format(JsonEventFormatter)
                     .fmt_fields(JsonFields::new())
-                    .with_writer(logs.clone()),
+                    .with_writer(logs.clone())
+                    .with_filter(filter_fn(crate::protocol::is_log_event)),
             );
         let guard = crate::capture::capture_default(subscriber);
         Self {
