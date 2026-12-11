@@ -90,6 +90,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/a11y-core`](../../typescript/packages/a11y-core/README.md) | Focus traps, inert backgrounds, announcements and reduced motion on web and native. | [Frontend](frontend.md) |
 | [`@baukit/navigation`](../../typescript/packages/navigation/README.md) | Collapsible navigation for React DOM and React Native with product-owned routes and tokens. | [Frontend](frontend.md) |
 | [`@baukit/localization-core`](../../typescript/packages/localization-core/README.md) | Locale resolution, formatting policy and time-zone-safe civil-date math. | [Frontend](frontend.md) |
+| [`@baukit/flags-core`](../../typescript/packages/flags-core/README.md) | OFREP fetch provider, in-memory flag store bootstrapped by the server, and `useFlag`. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |
 | [`@baukit/preferences-core`](../../typescript/packages/preferences-core/README.md) | Identity-guarded preference controller. | [Frontend](frontend.md) |
 | [`@baukit/pwa-web`](../../typescript/packages/pwa-web/README.md) | Request classification and cache strategies for a service worker you own. | [Frontend](frontend.md) |
 | [`@baukit/csp`](../../typescript/packages/csp/README.md) | Content Security Policy builder and security headers for web builds. | [Frontend](frontend.md) |

@@ -19,6 +19,7 @@
       "@baukit/data-contracts-expo-sqlite",
       "@baukit/eslint-config",
       "@baukit/events",
+      "@baukit/flags-core",
       "@baukit/integrations-client",
       "@baukit/localization-core",
       "@baukit/navigation",
