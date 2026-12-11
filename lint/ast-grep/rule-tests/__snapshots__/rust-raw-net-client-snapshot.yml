@@ -1,0 +1,56 @@
+id: rust-raw-net-client
+snapshots:
+  "async fn f() { let (sender, connection) = hyper::client::conn::http1::handshake(io).await?; }\n":
+    labels:
+    - source: hyper::client::conn::http1::handshake
+      style: primary
+      start: 42
+      end: 79
+  "async fn f() { let channel = tonic::transport::Channel::from_static(\"http://x\").connect().await?; }\n":
+    labels:
+    - source: tonic::transport::Channel::from_static
+      style: primary
+      start: 29
+      end: 67
+  "async fn f() { let stream = TcpStream::connect(address).await?; }\n":
+    labels:
+    - source: TcpStream::connect
+      style: primary
+      start: 28
+      end: 46
+  "async fn f() { let stream = tokio::net::TcpStream::connect(address).await?; }\n":
+    labels:
+    - source: tokio::net::TcpStream::connect
+      style: primary
+      start: 28
+      end: 58
+  "fn f() { let client = hyper_util::client::legacy::Client::builder(executor).build_http(); }\n":
+    labels:
+    - source: hyper_util::client::legacy::Client::builder
+      style: primary
+      start: 22
+      end: 65
+  "fn f() { let stream = std::net::TcpStream::connect_timeout(&address, timeout); }\n":
+    labels:
+    - source: std::net::TcpStream::connect_timeout
+      style: primary
+      start: 22
+      end: 58
+  "use hyper_util::client::legacy::Client;\n":
+    labels:
+    - source: use hyper_util::client::legacy::Client;
+      style: primary
+      start: 0
+      end: 39
+  "use tonic::transport::Channel;\n":
+    labels:
+    - source: use tonic::transport::Channel;
+      style: primary
+      start: 0
+      end: 30
+  "use tonic::transport::{Channel, Endpoint};\n":
+    labels:
+    - source: use tonic::transport::{Channel, Endpoint};
+      style: primary
+      start: 0
+      end: 42

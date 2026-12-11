@@ -60,6 +60,14 @@ count drops, lower the max (see "Lowering the budget").
   `secrecy::SecretString` or write a `Debug` impl that prints `"[redacted]"`.
 - `rust-raw-http-client`: `reqwest::Client::new/builder`, `ClientBuilder::new` or `reqwest::get` outside
   `adapters/egress`. Send the request through `baukit_egress::GuardedClient`.
+- `rust-raw-server`: `axum::serve` or `into_make_service` outside baukit-runtime. Serve the router with
+  `baukit_runtime::serve_listener` or `serve_listener_pair`, which add the request span and connect info.
+- `rust-raw-db`: `sqlx::query*` or a pool built with `PgPool::connect` or `PgPoolOptions` outside
+  `adapters/`, a `*-postgres` crate or migrations. Move the query into the Postgres adapter behind a port.
+- `rust-raw-redis`: the `redis` crate outside the baukit-ratelimit store and `adapters/`. Put the calls in an
+  adapter.
+- `rust-raw-net-client`: `TcpStream::connect`, a `hyper` client or a `tonic` channel outside baukit-egress.
+  Call out through `baukit_egress::GuardedClient`.
 - `rust-sql-format`: `format!` builds SQL from a value. Bind it with `$1` and `.bind(value)`. Only
   SCREAMING_CASE constants may be interpolated.
 - `rust-sql-unscoped-by-id` (hint): `WHERE id = $1` alone. Add the owner: `WHERE owner_id = $1 AND id = $2`,

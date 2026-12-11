@@ -5,7 +5,7 @@ use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
     ListenerKind, ProcessKind, RestartPolicy, ServiceInfo, ShutdownToken, TaskSupervisor,
-    build_info,
+    build_info, serve_listener,
 };
 use baukit_telemetry::{Telemetry, TelemetryBuilder, tracing};
 use sqlx::PgPool;
@@ -179,18 +179,12 @@ async fn supervise(
             }
         },
     );
-    let operations_shutdown = shutdown.child_token();
-    let server_result = axum::serve(
+    let server_result = serve_listener(
+        ListenerKind::Operations,
         listener,
-        operations.into_make_service_with_connect_info::<SocketAddr>(),
+        operations,
+        &shutdown.child_token(),
     )
-    .with_graceful_shutdown(async move {
-        operations_shutdown.cancelled().await;
-        tracing::info!(
-            listener = ListenerKind::Operations.as_str(),
-            "listener drain started"
-        );
-    })
     .await;
     tracing::info!(
         listener = ListenerKind::Operations.as_str(),

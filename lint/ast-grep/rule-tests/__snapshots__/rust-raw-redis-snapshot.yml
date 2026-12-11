@@ -1,0 +1,26 @@
+id: rust-raw-redis
+snapshots:
+  "async fn f() { redis::cmd(\"GET\").arg(key).query_async(&mut conn).await; }\n":
+    labels:
+    - source: redis::cmd
+      style: primary
+      start: 15
+      end: 25
+  "fn f() { let c = redis::Client::open(url); }\n":
+    labels:
+    - source: redis::Client::open
+      style: primary
+      start: 17
+      end: 36
+  "use redis::AsyncCommands;\n":
+    labels:
+    - source: use redis::AsyncCommands;
+      style: primary
+      start: 0
+      end: 25
+  "use redis;\n":
+    labels:
+    - source: use redis;
+      style: primary
+      start: 0
+      end: 10

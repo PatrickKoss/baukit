@@ -1,0 +1,28 @@
+id: rust-raw-net-client
+valid:
+  - |
+    async fn f(client: &GuardedClient) { client.execute(request).await; }
+  - |
+    async fn f() { let listener = TcpListener::bind(address).await?; }
+  - |
+    #[cfg(test)]
+    mod tests { async fn f() { TcpStream::connect(address).await; } }
+invalid:
+  - |
+    async fn f() { let stream = TcpStream::connect(address).await?; }
+  - |
+    async fn f() { let stream = tokio::net::TcpStream::connect(address).await?; }
+  - |
+    fn f() { let stream = std::net::TcpStream::connect_timeout(&address, timeout); }
+  - |
+    use hyper_util::client::legacy::Client;
+  - |
+    fn f() { let client = hyper_util::client::legacy::Client::builder(executor).build_http(); }
+  - |
+    async fn f() { let (sender, connection) = hyper::client::conn::http1::handshake(io).await?; }
+  - |
+    use tonic::transport::Channel;
+  - |
+    async fn f() { let channel = tonic::transport::Channel::from_static("http://x").connect().await?; }
+  - |
+    use tonic::transport::{Channel, Endpoint};

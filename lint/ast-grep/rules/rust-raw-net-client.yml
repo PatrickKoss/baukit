@@ -1,0 +1,50 @@
+id: rust-raw-net-client
+language: rust
+severity: error
+message: Raw network client outside baukit-egress. Make outbound calls through baukit-egress.
+note: baukit-egress enforces the egress allowlist, blocks private and metadata addresses, sets timeouts and opens an egress.request span. A raw hyper client, TcpStream::connect or tonic channel skips all of that.
+ignores:
+  - "**/baukit-egress/src/**"
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: '(^|::)TcpStream::connect(_timeout)?$'
+    - kind: scoped_identifier
+      regex: '^(::)?hyper(_util)?::client\b'
+      not:
+        any:
+          - inside:
+              kind: scoped_identifier
+          - inside:
+              kind: use_declaration
+              stopBy: end
+    - kind: use_declaration
+      regex: '\bhyper(_util)?::client\b'
+    - kind: scoped_identifier
+      regex: '^(::)?tonic::transport::(Channel|Endpoint)\b'
+      not:
+        any:
+          - inside:
+              kind: scoped_identifier
+          - inside:
+              kind: use_declaration
+              stopBy: end
+    - kind: use_declaration
+      regex: '\btonic::transport::(\{[^}]*\b)?(Channel|Endpoint)\b'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'

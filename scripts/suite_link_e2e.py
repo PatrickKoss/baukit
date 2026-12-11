@@ -42,7 +42,11 @@ def overlay(product: Path) -> None:
     backend = product / "backend"
     crate = backend / f"crates/{product.name}-bin"
     source = crate / "src"
-    replace_once(source / "lib.rs", "pub mod platform;\n", "pub mod platform;\nmod suite;\n")
+    replace_once(
+        source / "lib.rs",
+        "pub mod platform;\n",
+        "pub mod platform;\nmod suite;\nmod adapters {\n    pub mod suite_identity;\n}\n",
+    )
     replace_once(
         source / "compose.rs",
         "        routes(deps.api_state.clone()),\n",
@@ -52,9 +56,11 @@ def overlay(product: Path) -> None:
         crate / "Cargo.toml",
         'baukit-suite = { workspace = true, features = ["platform", "postgres"] }',
         "baukit-suite = { workspace = true, "
-        'features = ["delivery", "http", "platform", "postgres"] }',
+        'features = ["delivery", "http", "platform", "postgres"] }\ntracing.workspace = true',
     )
     shutil.copy(REPO / "scripts/suite-link-fixture/suite.rs", source)
+    (source / "adapters").mkdir(exist_ok=True)
+    shutil.copy(REPO / "scripts/suite-link-fixture/adapters/suite_identity.rs", source / "adapters")
     for vector in ("peers.json", "catalog.json"):
         shutil.copy(VECTORS / vector, source / f"suite_{vector}")
         replace_once(
