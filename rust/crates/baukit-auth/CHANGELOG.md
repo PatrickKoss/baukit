@@ -4,6 +4,14 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- OIDC discovery retries log `discovery_url` (without user info, query or fragment) and the error's
+  full source chain instead of only "OIDC discovery failed".
+- Breaking: `VerificationError::DiscoveryBudgetExhausted` and
+  `IdpDiscoveryError::BudgetExhausted` are struct variants `{ discovery_url, last }`, and their
+  `Display` names the discovery URL. Match `{ last, .. }` where you matched the tuple field.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07
