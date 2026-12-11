@@ -1,5 +1,5 @@
-//! `trace_event!` emits with the `trace-validation` feature and expands to
-//! nothing without it.
+//! `trace_event!` writes to the sink with the `trace-validation` feature and
+//! evaluates no sink, `args` or `state` argument without it.
 
 use std::cell::Cell;
 

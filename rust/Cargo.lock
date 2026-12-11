@@ -879,11 +879,16 @@ dependencies = [
 name = "baukit-trace"
 version = "0.41.1"
 dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
  "serde_json",
  "sqlx",
  "tempfile",
  "thiserror",
  "tokio",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
 ]
 
 [[package]]
