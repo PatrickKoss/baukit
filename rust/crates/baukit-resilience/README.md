@@ -25,7 +25,8 @@ breaker.record(permit, outcome);
 
 | Module | What it does |
 |---|---|
-| `clock` | `Clock` port, `SystemClock`, and `ManualClock` behind the `test-support` feature. |
+| `clock` | Re-exports the `baukit-core` `Clock` port and `SystemClock`. `ManualClock` sits behind the `test-support` feature and moves wall and monotonic time together. |
+| `jitter` | Re-exports the `baukit-core` `Rng` port and `SplitMixRng`. |
 | `backoff` | `Backoff::delay(attempt, fraction)` with full jitter (default) or a stateless decorrelated jitter. Pure, whole milliseconds. |
 | `breaker` | `BreakerMachine` (pure), `CircuitBreaker` (mutex and clock around it), `BreakerPolicy`, `Outcome`, `Admission`, `BreakerState`. |
 | `breaker_set` | `BreakerSet<K>`: one breaker per key, at most 256 keys, evicting the longest-idle closed key first. `worst_state()` feeds a gauge. |

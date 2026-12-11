@@ -4,6 +4,9 @@ All notable changes to `baukit-core` are documented here.
 
 ## [Unreleased]
 
+- `clock::{Clock, SystemClock}`: one port for wall time (`now`) and monotonic time (`instant`).
+- `rng::{Rng, SplitMixRng}` for jitter and backoff, and `rng::{SecretRng, OsSecretRng}` for tokens and secrets. `OsSecretRng` uses `getrandom`.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

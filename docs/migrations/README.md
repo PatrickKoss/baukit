@@ -20,6 +20,8 @@ crates and packages your product uses.
    fails. Start from the defaults `[continuity]` with `rto = "4h"` and `rpo = "15m"`, set the values
    the business agrees to, and copy `docs/runbooks/disaster-recovery.md` from a product that
    `baukit new` renders with the same name.
+6. Move clock and jitter implementations to the `baukit-core` `Clock` and `Rng` ports and pick up
+   `SecretRng` in the suite and OAuth state services. See [clock-and-rng-ports.md](clock-and-rng-ports.md).
 
 ## Upgrading 0.33 to 0.34
 

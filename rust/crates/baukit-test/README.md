@@ -255,6 +255,28 @@ the same `OpenApiContractError`. Parameters and headers are not checked.
 Build the document with `serde_json::to_value(openapi_document())` or read the committed
 `openapi.json`, so the test checks the same document clients see.
 
+## Simulated time and seeded secrets
+
+`SimClock` implements the `baukit-core` `Clock` port. Its wall time is a fixed epoch plus the time
+tokio's clock has moved since the `SimClock` was made, so under `#[tokio::test(start_paused = true)]`
+`tokio::time::advance` moves `now()` and `instant()` together. `SimClock::from_seed(seed)` picks an
+epoch between 2020 and 2040 from the seed, and `SimClock::starting_at(timestamp)` names one.
+
+```rust
+use baukit_core::clock::Clock;
+use baukit_test::SimClock;
+
+# tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap().block_on(async {
+let clock = SimClock::from_seed(7);
+let before = clock.now();
+tokio::time::advance(std::time::Duration::from_secs(90)).await;
+assert_eq!(clock.now().duration_since(before).as_secs(), 90);
+# });
+```
+
+`SeededSecretRng` is a repeatable `SecretRng` behind the `test-support` feature. Enable that
+feature only in `[dev-dependencies]`, so production code can only reach `OsSecretRng`.
+
 ## Container fixtures
 
 ```rust,no_run

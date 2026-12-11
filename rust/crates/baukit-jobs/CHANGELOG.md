@@ -4,6 +4,8 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `WorkerRunner` gains a clock type parameter and `with_clock`, and claim, lease and requeue queries bind the clock's time instead of SQL `now()`. `NewJob::new_at` and `PostgresJobStore::requeue_failed_at` take the time. See `docs/migrations/clock-and-rng-ports.md`.
+
 - `MemoryJobStore` (new feature `test-support`) is an in-memory `JobStore`. `tests/adapter_vs_fake.rs` holds it equal to the PostgreSQL store on generated command streams.
 - Tests: the P-10 state machine runs on `proptest-state-machine`, so a failing run shrinks to the shortest operation sequence. Its JobLease traces keep the same format.
 - Runtime assertions from `models/JobLease`: a claim checks `jobs.lease.attempts_bounded` and `jobs.lease.at_most_one_live` on the row it took, and an owned terminal write checks `jobs.lease.write_by_latest_attempt`. A failure increments `baukit_assertion_failures_total` and logs an error; it does not change the result.

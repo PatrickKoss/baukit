@@ -57,7 +57,7 @@ verification authenticates the raw request bytes with the current or previous
 secret. Requests must have one of each signature header, a canonical Unix-second
 timestamp within 300 seconds, and `Content-Type: application/json`.
 `PlatformReceiver::with_body_limit(bytes)` changes the default 16 KiB limit.
-`with_clock(Arc<C>)` takes any `C: PlatformClock` for tests and returns a
+`with_clock(Arc<C>)` takes any `baukit_core::clock::Clock` for tests and returns a
 `PlatformReceiver<I, H, C>`.
 
 The inbox calls `PlatformEventHandler::prepare(event)` before opening a receipt
