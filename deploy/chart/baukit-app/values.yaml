@@ -474,6 +474,8 @@ canary:
     threshold: 5
     stepWeight: 10
     maxWeight: 50
+    # Explicit traffic weights, such as [1, 5, 10, 25, 50]. Set, they replace stepWeight and maxWeight.
+    stepWeights: []
   metrics:
     # Range of the rate() windows in the error and p95 queries.
     interval: 1m
