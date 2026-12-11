@@ -45,5 +45,6 @@ baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 baukit-trace = { path = "../baukit-trace" }
 jiff.workspace = true
 proptest = "1.12.0"
+proptest-state-machine.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

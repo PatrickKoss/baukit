@@ -1199,3 +1199,6 @@ async fn exchange_records_one_login_per_issued_session() -> TestResult {
 #[cfg(feature = "trace-validation")]
 #[path = "trace_tests.rs"]
 mod trace_tests;
+
+#[path = "session_family_model_tests.rs"]
+mod session_family_model;

@@ -4,6 +4,7 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+- Tests: a model-based test drives refreshes, lost refreshes and waits against the PostgreSQL session store and writes BffSessionFamily traces.
 - `baukit-trace` is a required dependency without default features. The browser session emits `BffSessionFamily` protocol span events for each refresh step (begin, IdP refresh, grace replay, grace lapse, head recovery, store commit) and an `ErasureSaga` `Login` on sign-in, in every build. Fields are outcome flags only, never session or family ids.
 ### Changed
 
