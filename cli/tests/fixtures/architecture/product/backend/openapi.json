@@ -1,0 +1,16 @@
+{
+  "openapi": "3.1.0",
+  "security": [{"bearerAuth": []}],
+  "paths": {
+    "/orders": {
+      "get": {"tags": ["orders"]},
+      "post": {"tags": ["orders"]}
+    },
+    "/health": {
+      "get": {"security": []}
+    },
+    "/webhooks/stripe": {
+      "post": {"tags": ["webhooks"], "security": [{"stripeSignature": []}, {"bearerAuth": []}]}
+    }
+  }
+}

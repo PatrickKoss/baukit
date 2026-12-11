@@ -148,3 +148,5 @@ db-down:
 
 lockfiles: preflight
 	sh scripts/lockfiles.sh
+
+include make/baukit.mk

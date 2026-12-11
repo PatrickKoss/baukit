@@ -1,0 +1,19 @@
+[tables.orders.columns]
+id = { category = "identifier", personal = false }
+owner_id = { category = "user-id", personal = true }
+address = { category = "contact", personal = true }
+total = { category = "purchase", personal = true }
+
+[egress.payments]
+recipient = "Stripe"
+role = "processor"
+purpose = "charge the card"
+location = "US"
+data = ["purchase", "user-id"]
+
+[egress.refunds]
+recipient = "Stripe"
+role = "processor"
+purpose = "refund an order"
+location = "US"
+data = ["purchase"]

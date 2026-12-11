@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- New `baukit architecture [--out FILE] [--check]` renders `docs/architecture.md` from `baukit.toml`, `data-inventory.toml`, `deploy/values.yaml`, the gitops NetworkPolicies, `backend/openapi.json` and `models/`: a context and a container view in Mermaid, data flows with their control, hosts, network policies, interfaces per OpenAPI tag and auth scheme, and the protocol models that cover each edge. A missing input renders as a stated gap. `[architecture.operator]` in `baukit.toml` names who runs the product. New products render the file, and the new `baukit check architecture` rule fails when it is missing or stale.
+- New products get the template-owned `make/baukit.mk` with an `architecture` target, and their `Makefile` includes it. Existing products add `include make/baukit.mk` once; see the upgrading guide.
 - New products render the factory skills, `baukit-correct` and `baukit-docs` from `agent-skills/skills/` into `.claude/skills/` and `.agents/skills/` as template-owned files. A test fails when a rendered skill differs from its source, and another checks every skill's front matter, links, argument table and the `baukit` subcommands, flags and check rules it names.
 - The `trace-build` rule has a test that a release build with always-on protocol span events and `BAUKIT_TRACE_VALIDATION=0` passes.
 - New `baukit check patterns` rules `rust-raw-server`, `rust-raw-db`, `rust-raw-redis` and `rust-raw-net-client`. They fail on `axum::serve` outside baukit-runtime, `sqlx` queries or pool construction outside a Postgres adapter, the `redis` crate outside an adapter, and `TcpStream::connect`, `hyper` clients or `tonic` channels outside baukit-egress.

@@ -1,0 +1,25 @@
+schema_version = 1
+template_version = "0.41.1"
+
+[app]
+name = "shop"
+
+[capabilities]
+backend = true
+worker = true
+mobile = true
+web = false
+mcp = false
+auth = "clerk"
+
+[dependencies.baukit]
+source = "registry"
+version = "0.41.1"
+
+[openapi]
+schema = "backend/openapi.json"
+
+[architecture.operator]
+name = "Shop GmbH"
+location = "EU"
+hosting = "Hetzner Falkenstein"

@@ -15,6 +15,7 @@ done.
 ## Security and compliance
 
 - [Threat model](threat-model.md) lists every trust boundary and its controls.
+- [Architecture](architecture.md) shows the context and container views, data flows, interfaces and protocol models. `baukit architecture` renders it.
 {% if context.web or context.mobile %}- [Accessibility statement](accessibility-statement.md) is the BFSG statement to publish before launch.
 {% endif %}
 ## Developers

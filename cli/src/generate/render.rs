@@ -11,6 +11,7 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 use crate::{
     BACKEND_TEMPLATE, COMMON_TEMPLATE, MCP_REMOTE_TEMPLATE, MOBILE_TEMPLATE, PLATFORM_TEMPLATE,
     WEB_TEMPLATE, WORKER_TEMPLATE,
+    architecture::{self, ARCHITECTURE_PATH, RenderedTree},
     components::Components,
     dockerfile::{
         WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, render_dockerfile, render_web_image,
@@ -249,6 +250,8 @@ pub(crate) fn render_product(
     if context.gitops.external_release {
         remove_release_files(&mut rendered)?;
     }
+    let architecture = architecture::render(&RenderedTree::new(&rendered))?;
+    rendered.insert(PathBuf::from(ARCHITECTURE_PATH), architecture.into_bytes());
     add_template_files_manifest(&mut rendered)?;
     Ok(rendered)
 }
