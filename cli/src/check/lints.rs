@@ -42,6 +42,10 @@ impl Rule for Lints {
             .filter_map(|(_, path)| path.parent())
             .collect::<Vec<_>>();
         for (manifest, path) in &manifests {
+            if names_workspace_root(manifest) {
+                findings.extend(inheritance_finding(context.root, path, manifest));
+                continue;
+            }
             let is_member = path.parent().is_some_and(|directory| {
                 workspace_roots
                     .iter()
@@ -122,6 +126,30 @@ fn check_manifest(
         findings.extend(member_findings(root, directory, workspace)?);
     }
     Ok(findings)
+}
+
+/// A member outside its workspace's directory names the root in `package.workspace`, as Cargo
+/// requires, and gets its lints from there.
+fn names_workspace_root(manifest: &Table) -> bool {
+    table(manifest, "package")
+        .is_some_and(|package| package.get("workspace").is_some_and(Value::is_str))
+}
+
+fn inherits_lints(manifest: &Table) -> bool {
+    table(manifest, "lints")
+        .and_then(|lints| lints.get("workspace"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn inheritance_finding(root: &Path, path: &Path, manifest: &Table) -> Option<Finding> {
+    (!inherits_lints(manifest)).then(|| {
+        Finding::error(
+            NAME,
+            relative(root, path),
+            "member crate must set `[lints] workspace = true`",
+        )
+    })
 }
 
 /// `cargo fuzz` crates declare an empty `[workspace]` only to detach from the parent workspace.
@@ -249,11 +277,7 @@ fn member_findings(root: &Path, directory: &Path, workspace: &Table) -> Result<V
         let Ok(parsed) = read_toml(&manifest) else {
             continue;
         };
-        let inherits = table(&parsed, "lints")
-            .and_then(|lints| lints.get("workspace"))
-            .and_then(Value::as_bool)
-            == Some(true);
-        if !inherits {
+        if !inherits_lints(&parsed) {
             findings.push(Finding::error(
                 NAME,
                 relative(root, &manifest),
@@ -411,6 +435,31 @@ mod tests {
         assert_eq!(run(root.path())?, Vec::<String>::new());
         write(root.path(), "Cargo.toml", "[package]\nname = \"s\"\n")?;
         assert_eq!(run(root.path())?.len(), 38);
+        Ok(())
+    }
+
+    #[test]
+    fn member_outside_the_workspace_directory_inherits_its_lints() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let workspace = workspace_manifest(BASELINE_LINTS).replace(
+            "members = [\"crates/*\"]",
+            "members = [\"crates/*\", \"../tools/t\"]",
+        );
+        write(root.path(), "rust/Cargo.toml", &workspace)?;
+        write(root.path(), "rust/clippy.toml", BASELINE_CLIPPY)?;
+        write(root.path(), "rust/crates/a/Cargo.toml", MEMBER)?;
+        let member = "[package]\nname = \"t\"\nworkspace = \"../../rust\"\n";
+        write(
+            root.path(),
+            "tools/t/Cargo.toml",
+            &format!("{member}\n[lints]\nworkspace = true\n"),
+        )?;
+        assert_eq!(run(root.path())?, Vec::<String>::new());
+        write(root.path(), "tools/t/Cargo.toml", member)?;
+        assert_eq!(
+            run(root.path())?,
+            vec!["lints: tools/t/Cargo.toml: member crate must set `[lints] workspace = true`"]
+        );
         Ok(())
     }
 

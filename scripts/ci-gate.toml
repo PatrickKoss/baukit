@@ -196,8 +196,8 @@ migrations = 30
 # The workspace manifest sets versions, lints and profiles that every path dependency on
 # rust/crates inherits: fuzz, verus, examples-test, the --baukit-path fixtures, and trace-e2e.sh
 # (platform-e2e) and mcp-remote-smoke.py (fixtures) build the workspace itself.
-"rust/Cargo.toml" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
-"rust/Cargo.lock" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
+"rust/Cargo.toml" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
+"rust/Cargo.lock" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants", "migrations", "platform-e2e", "mutants"]
 "cli/Cargo.lock" = ["cli", "fixtures", "native-android", "mutants"]
 "rust/fuzz/Cargo.lock" = ["fuzz"]
 "rust/verus/**/Cargo.lock" = ["verus", "proof-mutants"]
@@ -236,18 +236,18 @@ migrations = 30
 # baukit-ratelimit, whose normal dependencies reach most crates.
 # Every crate path but tests/: fixtures, fuzz targets and proofs build a
 # crate's library, never its integration tests. An unlisted directory runs the full gate.
-"rust/crates/*/*" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "mutants"]
-"rust/crates/*/src/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants", "mutants"]
-"rust/crates/*/examples/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/schema/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/consumer-recipe/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
-"rust/crates/*/proptest-regressions/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/*" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants", "mutants"]
+"rust/crates/*/src/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants", "mutants"]
+"rust/crates/*/examples/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants"]
+"rust/crates/*/schema/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants"]
+"rust/crates/*/consumer-recipe/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants"]
+"rust/crates/*/proptest-regressions/**" = ["rust", "fixtures", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants"]
 # Integration tests run in the rust lane, and proof-mutants runs those that are test proofs. The trace tests of baukit-sync, -jobs, -suite and -erasure
 # get models and model-traces from their crate globs below; vectors runs baukit-events' generated test.
 "rust/crates/*/tests/**" = ["rust", "proof-mutants", "mutants"]
 "rust/crates/baukit-events/tests/**" = ["vectors"]
 # cli tests and render.rs read the crate migrations, data_inventory.rs the crate sources.
-"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "native-android", "fuzz", "kani", "model-traces", "vectors", "verus", "proof-mutants"]
+"rust/crates/*/migrations/**" = ["migrations", "cli", "rust", "fixtures", "native-android", "fuzz", "kani", "model-traces", "vectors", "twin-diff", "verus", "proof-mutants"]
 "rust/crates/*/src/**/*.rs" = ["cli"]
 "rust/migrations.toml" = ["migrations"]
 "scripts/check-migrations.py" = ["migrations"]
@@ -273,6 +273,13 @@ migrations = 30
 "typescript/packages/trace-validation/**" = ["model-traces"]
 "scripts/trace_to_tla.py" = ["model-traces", "cli", "fixtures", "native-android"]
 "scripts/regenerate-vectors.py" = ["vectors"]
+# twin-diff runs Rust kernels and their TypeScript twins on the same seeded inputs. It builds the
+# workspace libraries like vectors, so the globs above that select vectors select it too. The
+# twin-diff crate's tests and the twins' vitest suites replay its regression fixtures.
+"scripts/twin-diff/**" = ["twin-diff", "rust"]
+"fixtures/*/regressions/**" = ["twin-diff", "rust", "ts"]
+"typescript/packages/sync-client/src/**" = ["twin-diff"]
+"typescript/packages/api-runtime/src/**" = ["twin-diff"]
 "scripts/vector-generators.toml" = ["vectors"]
 "rust/fuzz/**" = ["fuzz"]
 "scripts/fuzz.sh" = ["fuzz"]
