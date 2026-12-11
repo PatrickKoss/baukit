@@ -17,7 +17,7 @@ ORDER=(
   baukit-core baukit-events baukit-openapi baukit-trace baukit-sync
   baukit-config baukit-telemetry baukit-runtime baukit-credential-vault
   baukit-resilience baukit-http baukit-egress baukit-flags baukit-jobs baukit-audit baukit-ops baukit-auth baukit-erasure
-  baukit-data-subject baukit-integrations baukit-push baukit-ratelimit baukit-suite baukit-mcp baukit-test
+  baukit-data-subject baukit-integrations baukit-push baukit-ratelimit baukit-suite baukit-mcp baukit-test baukit-sim
 )
 
 version=$(python3 -c "

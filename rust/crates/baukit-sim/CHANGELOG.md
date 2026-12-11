@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to `baukit-sim` are documented here.
+
+## [Unreleased]
+
+### Added
+
+- `run_seed`, `run_seeds` and `run_env_seeds`: a seeded driver on a paused current-thread tokio runtime that
+  steps, crashes or moves time for a `Simulation` and checks its invariants after every choice.
+- `SeedPlan` with `BAUKIT_SIM_SEED` to replay one seed and `BAUKIT_SIM_SEEDS` to run more.
+- `SimFailure`, whose message ends in `BAUKIT_SIM_SEED=<n>` for the failing seed.
+- `SimTrace`: schema v1 NDJSON trace lines per seed, written to `BAUKIT_TRACE_DIR` with the
+  `trace-validation` feature for `models/trace-check.sh`.
+- `SimClock`, re-exported from `baukit-test`.
+- Simulations of JobLease against `MemoryJobStore` and of SyncPull over HTTP on a turmoil network.
