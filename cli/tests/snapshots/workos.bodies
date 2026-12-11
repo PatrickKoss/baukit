@@ -1360,7 +1360,7 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 3955 Makefile
+=== 3979 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check check-web check-mobile qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down lockfiles run migrate openapi openapi-client db-up db-down dev keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test keycloak-theme-browser-test
 
 BACKEND_MANIFEST := backend/Cargo.toml
@@ -1504,6 +1504,8 @@ db-down:
 lockfiles: preflight
 	sh scripts/lockfiles.sh
 
+include make/baukit.mk
+
 === 1436 SECURITY.md
 # Security policy
 
@@ -1546,7 +1548,7 @@ set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 target
 .git
 
-=== 2936 backend/Cargo.toml
+=== 2975 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1572,6 +1574,7 @@ jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 baukit-core = "0.41.1"
 baukit-config = "0.41.1"
+baukit-egress = "0.41.1"
 baukit-http = "0.41.1"
 baukit-openapi = "0.41.1"
 baukit-ops = "0.41.1"
@@ -1587,6 +1590,7 @@ baukit-data-subject = "0.41.1"
 baukit-erasure = "0.41.1"
 baukit-jobs = "0.41.1"
 baukit-mcp = "0.41.1"
+url = "2.5.8"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "uuid", "migrate"] }
@@ -1828,7 +1832,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 2978 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3030 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1847,6 +1851,7 @@ baukit-credential-vault.workspace = true
 baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
+baukit-egress.workspace = true
 baukit-http.workspace = true
 baukit-ratelimit = { workspace = true, features = ["browser-session"] }
 baukit-mcp.workspace = true
@@ -1866,6 +1871,7 @@ baukit-jobs.workspace = true
 sqlx.workspace = true
 serde.workspace = true
 tokio.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
@@ -2111,55 +2117,72 @@ mod tests {
     }
 }
 
-=== 2351 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
-use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _},
-    net::TcpStream,
-    time::timeout,
+use axum::http::Method;
+use baukit_egress::{
+    AddressPolicy, AllowedEndpoint, EgressError, EgressOptions, EgressRequest, GuardedClient,
 };
+use url::Url;
 
 /// Flag that makes a process binary probe its own readiness and exit.
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const REQUEST: &[u8] = b"GET /readyz HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n";
-const READY_STATUS_LINE: &[u8] = b"HTTP/1.1 200";
+const PROBE_CLIENT: &str = "readiness-probe";
 
-/// Returns whether `GET /readyz` on `address` answers 200.
+/// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
 /// Distroless images ship no shell or curl, so a compose healthcheck runs the
-/// product binary itself with [`PROBE_READINESS_FLAG`].
+/// product binary itself with [`PROBE_READINESS_FLAG`]. The request goes
+/// through a guarded client that reaches only `address`.
 ///
 /// # Errors
 ///
 /// Returns an I/O error when the connection fails or times out.
 pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
-    timeout(PROBE_TIMEOUT, async {
-        let mut stream = TcpStream::connect(address).await?;
-        stream.write_all(REQUEST).await?;
-        let mut status = [0_u8; READY_STATUS_LINE.len()];
-        stream.read_exact(&mut status).await?;
-        Ok(status == READY_STATUS_LINE)
-    })
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "readiness probe timed out"))?
+    let url = Url::parse(&format!("http://{address}/readyz")).map_err(io::Error::other)?;
+    let endpoint = AllowedEndpoint::from_url(&url).map_err(io::Error::other)?;
+    let options = EgressOptions::default()
+        .with_policy(AddressPolicy::OnlyEndpoint(endpoint))
+        .with_connect_timeout(PROBE_TIMEOUT)
+        .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
+        .map_err(io::Error::other)?;
+    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    match client.execute(EgressRequest::new(Method::GET, url)).await {
+        Ok(_) => Ok(true),
+        Err(EgressError::Status { .. }) => Ok(false),
+        Err(error) => Err(io::Error::other(error)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use tokio::net::TcpListener;
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::TcpListener,
+    };
 
     use super::*;
+
+    const REQUEST_HEAD_END: &[u8] = b"\r\n\r\n";
 
     async fn answer(response: &'static [u8]) -> io::Result<SocketAddr> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
-                let mut request = [0_u8; REQUEST.len()];
-                let _ = stream.read_exact(&mut request).await;
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 512];
+                while !request.ends_with(REQUEST_HEAD_END) {
+                    match stream.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => {
+                            request.extend_from_slice(buffer.get(..read).unwrap_or_default())
+                        }
+                    }
+                }
                 let _ = stream.write_all(response).await;
             }
         });
@@ -5083,7 +5106,7 @@ mcp:
 serviceMonitor:
   enabled: false
 
-=== 2527 docs/README.md
+=== 2678 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
@@ -5101,6 +5124,7 @@ done.
 ## Security and compliance
 
 - [Threat model](threat-model.md) lists every trust boundary and its controls.
+- [Architecture](architecture.md) shows the context and container views, data flows, interfaces and protocol models. `baukit architecture` renders it.
 - [Accessibility statement](accessibility-statement.md) is the BFSG statement to publish before launch.
 
 ## Developers
@@ -5208,6 +5232,106 @@ Earlier decisions this one replaced, with dates.
 | Number | Title | Status |
 |---|---|---|
 | 0001 | [Enforce hexagonal backend boundaries with Cargo crates](0001-backend-boundaries.md) | Accepted |
+
+=== 3990 docs/architecture.md
+<!-- Generated by `baukit architecture`. Do not edit: change the inputs below and run `make architecture`. `baukit check architecture` fails when this file is stale. -->
+
+# Architecture of snapshot-app
+
+Rendered from baukit.toml, data-inventory.toml, deploy/values.yaml, the NetworkPolicies under deploy/gitops, backend/openapi.json and models/, plus the baukit protocol models of the capabilities the product uses.
+
+## Gaps
+
+- operator: TODO. Add `[architecture.operator]` with `name` and `location` to baukit.toml.
+
+## Context view
+
+```mermaid
+flowchart LR
+  users["Users"]
+  p_snapshot_app["snapshot-app"]
+  operator["operator: TODO"]
+  users -->|"HTTPS"| p_snapshot_app
+  operator -->|"operates"| p_snapshot_app
+  r_workos["WorkOS<br/>subprocessor, US"]
+  p_snapshot_app -->|"delete the identity when the user erases the account<br/>exchange and refresh browser session tokens<br/>introspect MCP access tokens<br/>verify sign-in tokens"| r_workos
+```
+
+## Container view
+
+```mermaid
+flowchart LR
+  subgraph z_clients["Clients"]
+    c_web_app["Web app"]
+    c_mobile_app["Mobile app"]
+    c_mcp_client["MCP client"]
+  end
+  subgraph z_application_snapshot_app["Application: snapshot-app"]
+    c_api["API"]
+    c_migration_job["Migration job"]
+  end
+  subgraph z_data["Data"]
+    c_postgresql["PostgreSQL"]
+  end
+  subgraph z_external_services["External services"]
+    c_workos["WorkOS"]
+  end
+  c_web_app -->|"HTTPS<br/>session cookie (BFF)"| c_api
+  c_mobile_app -->|"HTTPS<br/>bearer token"| c_api
+  c_mcp_client -->|"HTTPS, MCP<br/>OAuth bearer token"| c_api
+  c_api -->|"PostgreSQL TCP 5432<br/>app role"| c_postgresql
+  c_migration_job -->|"PostgreSQL TCP 5432<br/>owner role"| c_postgresql
+  c_api -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_workos
+```
+
+## Data flows
+
+| Edge | Data classes | Auth | Control |
+|---|---|---|---|
+| Web app → API (HTTPS) | credential, pseudonymous, user-content, user-id | session cookie (BFF) | BK-08 |
+| Mobile app → API (HTTPS) | credential, pseudonymous, user-content, user-id | bearer token | BK-08 |
+| MCP client → API (HTTPS, MCP) | credential, pseudonymous, user-content, user-id | OAuth bearer token | BK-08 |
+| API → PostgreSQL (PostgreSQL TCP 5432) | credential, pseudonymous, user-content, user-id | app role | BK-09 |
+| Migration job → PostgreSQL (PostgreSQL TCP 5432) | none | owner role | BK-11 |
+| API → WorkOS (HTTPS via baukit-egress) | credential, user-id | outbound allowlist | BK-10 |
+
+## Hosts
+
+From deploy/values.yaml.
+
+| Host | Values keys |
+|---|---|
+| example.authkit.app | mcp.issuer |
+| mcp.example.com | mcp.allowedHosts, mcp.resourceUrl |
+
+## Network policies
+
+From deploy/gitops.
+
+| Policy | File | Types | Ingress ports | Egress ports |
+|---|---|---|---|---|
+| snapshot-app-postgres | deploy/gitops/production/backing/postgres-dedicated/postgres.yaml | Ingress, Egress | TCP 5432, TCP 8000 | TCP 443, TCP 5432, TCP 6443 |
+| snapshot-app-postgres | deploy/gitops/testing/backing/postgres-dedicated/postgres.yaml | Ingress, Egress | TCP 5432, TCP 8000 | TCP 443, TCP 5432, TCP 6443 |
+
+## Interfaces
+
+From backend/openapi.json.
+
+| Tag | Auth schemes | Operations |
+|---|---|---|
+| auth | bearerAuth | `DELETE /me`, `GET /me`, `GET /me/erasures/{operationId}`, `GET /me/export` |
+| consent | bearerAuth | `GET /me/consents`, `GET /me/consents/history`, `PUT /me/consents/{purpose}` |
+| items | bearerAuth | `DELETE /items/{id}`, `GET /items`, `GET /items/{id}`, `GET /sync/items`, `POST /items`, `PUT /items/{id}` |
+
+## Protocols
+
+| Model | Source | Edges | Check |
+|---|---|---|---|
+| BffSessionFamily | baukit | Web app → API, API → WorkOS | TLC in baukit's gate |
+| ClientAccountSwitch | baukit | Web app → API, Mobile app → API | TLC in baukit's gate |
+| ErasureSaga | baukit | API → PostgreSQL, API → WorkOS | TLC in baukit's gate |
+| JobLease | baukit | API → PostgreSQL | TLC in baukit's gate |
+| SyncPull | baukit | Web app → API, Mobile app → API | TLC in baukit's gate |
 
 === 2701 docs/observability-lint.md
 # Observability metric-name lint
@@ -5675,6 +5799,16 @@ styles=css/fixture.css
     }
   }
 }
+
+=== 374 make/baukit.mk
+# Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
+# belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
+# example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
+BAUKIT ?= baukit
+
+.PHONY: architecture
+
+architecture: ; $(BAUKIT) architecture
 
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.

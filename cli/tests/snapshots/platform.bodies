@@ -1401,7 +1401,7 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 2327 Makefile
+=== 2351 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check check-web lockfiles run run-worker migrate openapi openapi-client db-up db-down dev keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test keycloak-theme-browser-test
 
 BACKEND_MANIFEST := backend/Cargo.toml
@@ -1486,6 +1486,8 @@ db-down:
 lockfiles: preflight
 	sh scripts/lockfiles.sh
 
+include make/baukit.mk
+
 === 1436 SECURITY.md
 # Security policy
 
@@ -1554,6 +1556,7 @@ jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 baukit-core = "0.41.1"
 baukit-config = "0.41.1"
+baukit-egress = "0.41.1"
 baukit-http = "0.41.1"
 baukit-openapi = "0.41.1"
 baukit-ops = "0.41.1"
@@ -1569,7 +1572,6 @@ baukit-data-subject = "0.41.1"
 baukit-erasure = "0.41.1"
 baukit-jobs = "0.41.1"
 baukit-suite = "0.41.1"
-baukit-egress = "0.41.1"
 url = "2.5.8"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1819,7 +1821,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3738 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3753 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1840,6 +1842,7 @@ baukit-credential-vault.workspace = true
 baukit-audit.workspace = true
 baukit-data-subject.workspace = true
 baukit-erasure.workspace = true
+baukit-egress.workspace = true
 baukit-http.workspace = true
 baukit-ratelimit = { workspace = true, features = ["browser-session"] }
 baukit-config.workspace = true
@@ -1859,6 +1862,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 serde.workspace = true
 tokio.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
@@ -1866,13 +1870,11 @@ base64 = "0.22.1"
 ed25519-dalek = "3.0.0"
 jiff-sqlx.workspace = true
 jsonschema = { version = "0.58.5", default-features = false }
-baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
-baukit-egress.workspace = true
+baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "jobs"] }
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
 tower.workspace = true
-url = "2.5.8"
 
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
@@ -2280,55 +2282,72 @@ pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
     })
 }
 
-=== 2351 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
-use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _},
-    net::TcpStream,
-    time::timeout,
+use axum::http::Method;
+use baukit_egress::{
+    AddressPolicy, AllowedEndpoint, EgressError, EgressOptions, EgressRequest, GuardedClient,
 };
+use url::Url;
 
 /// Flag that makes a process binary probe its own readiness and exit.
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const REQUEST: &[u8] = b"GET /readyz HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n";
-const READY_STATUS_LINE: &[u8] = b"HTTP/1.1 200";
+const PROBE_CLIENT: &str = "readiness-probe";
 
-/// Returns whether `GET /readyz` on `address` answers 200.
+/// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
 /// Distroless images ship no shell or curl, so a compose healthcheck runs the
-/// product binary itself with [`PROBE_READINESS_FLAG`].
+/// product binary itself with [`PROBE_READINESS_FLAG`]. The request goes
+/// through a guarded client that reaches only `address`.
 ///
 /// # Errors
 ///
 /// Returns an I/O error when the connection fails or times out.
 pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
-    timeout(PROBE_TIMEOUT, async {
-        let mut stream = TcpStream::connect(address).await?;
-        stream.write_all(REQUEST).await?;
-        let mut status = [0_u8; READY_STATUS_LINE.len()];
-        stream.read_exact(&mut status).await?;
-        Ok(status == READY_STATUS_LINE)
-    })
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "readiness probe timed out"))?
+    let url = Url::parse(&format!("http://{address}/readyz")).map_err(io::Error::other)?;
+    let endpoint = AllowedEndpoint::from_url(&url).map_err(io::Error::other)?;
+    let options = EgressOptions::default()
+        .with_policy(AddressPolicy::OnlyEndpoint(endpoint))
+        .with_connect_timeout(PROBE_TIMEOUT)
+        .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
+        .map_err(io::Error::other)?;
+    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    match client.execute(EgressRequest::new(Method::GET, url)).await {
+        Ok(_) => Ok(true),
+        Err(EgressError::Status { .. }) => Ok(false),
+        Err(error) => Err(io::Error::other(error)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use tokio::net::TcpListener;
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::TcpListener,
+    };
 
     use super::*;
+
+    const REQUEST_HEAD_END: &[u8] = b"\r\n\r\n";
 
     async fn answer(response: &'static [u8]) -> io::Result<SocketAddr> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
-                let mut request = [0_u8; REQUEST.len()];
-                let _ = stream.read_exact(&mut request).await;
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 512];
+                while !request.ends_with(REQUEST_HEAD_END) {
+                    match stream.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => {
+                            request.extend_from_slice(buffer.get(..read).unwrap_or_default())
+                        }
+                    }
+                }
                 let _ = stream.write_all(response).await;
             }
         });
@@ -5350,7 +5369,7 @@ platform:
 serviceMonitor:
   enabled: false
 
-=== 2617 docs/README.md
+=== 2768 docs/README.md
 # snapshot-app docs
 
 Every file under `docs/` is linked from this page or from an index it links to. `baukit check docs`
@@ -5368,6 +5387,7 @@ done.
 ## Security and compliance
 
 - [Threat model](threat-model.md) lists every trust boundary and its controls.
+- [Architecture](architecture.md) shows the context and container views, data flows, interfaces and protocol models. `baukit architecture` renders it.
 - [Accessibility statement](accessibility-statement.md) is the BFSG statement to publish before launch.
 
 ## Developers
@@ -5932,6 +5952,16 @@ styles=css/fixture.css
     }
   }
 }
+
+=== 374 make/baukit.mk
+# Baukit's make targets. Baukit owns this file and replaces it on upgrade, so product targets
+# belong in the Makefile that includes it. Point BAUKIT at another binary to override it, for
+# example `make architecture BAUKIT="cargo run --manifest-path ../baukit/cli/Cargo.toml --bin baukit --"`.
+BAUKIT ?= baukit
+
+.PHONY: architecture
+
+architecture: ; $(BAUKIT) architecture
 
 === 569 mise.toml
 # Repository lint tools. CI installs the same versions with jdx/mise-action; run `mise install` locally.
