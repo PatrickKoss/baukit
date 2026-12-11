@@ -2,12 +2,24 @@
 # scripts/platform-images.sh fails on any finding missing here, on any listed ID trivy no longer
 # reports, and on any entry past its expiry, so this list only shrinks.
 
-[images."amazon/aws-cli:2.43.6@sha256:79f6b42c51f4a3666db5f387a68c997e68910d2f1224183381cf6f39e947bbb9"]
+[images."amazon/aws-cli:2.43.7@sha256:7c55c4b0a46756763006bc78766dcbcbb30f1642f26a5ec73b31af255bff12bd"]
 expires = 2027-01-16
-reason = "amazon/aws-cli:2.43.6: no fixed upstream release exists as of 2026-12-10. 2.43.6 is the newest aws-cli image (built 2026-12-09 on Amazon Linux 2023.12.20261204) and still ships the affected packages. CVE-2026-136270 is glibc not sanitizing OUTPUT_CHARSET (glibc, glibc-common, glibc-minimal-langpack 2.34-231.amzn2023.0.7), fixed in 2.34-231.amzn2023.0.8; the rustfs-create-bucket Job sets its own environment, so a caller who controls OUTPUT_CHARSET already controls the pod. CVE-2026-44842 is in libyaml 0.2.5-5.amzn2023.0.2, fixed in 0.2.5-5.amzn2023.0.3; the Job runs only aws s3api head-bucket and create-bucket against the in-cluster RustFS and passes no YAML to the CLI. Follow-up RF29."
+reason = "amazon/aws-cli:2.43.7: no fixed upstream release exists as of 2026-12-11. 2.43.7 is the newest aws-cli image (built 2026-12-10 on Amazon Linux 2023.12.20261209) and ships expat 2.8.3-1.amzn2023.0.1; Amazon Linux fixed these expat findings in 2.11.0-1.amzn2023.0.1, which no aws-cli image carries yet. The CLI parses S3 XML responses with expat, but the rustfs-create-bucket Job runs only aws s3api head-bucket and create-bucket against the in-cluster RustFS, so every parsed document comes from the platform's own object store. Follow-up RF29."
 ids = [
-  "CVE-2026-136270",
-  "CVE-2026-44842",
+  "CVE-2026-102633",
+  "CVE-2026-113351",
+  "CVE-2026-115506",
+  "CVE-2026-117610",
+  "CVE-2026-118370",
+  "CVE-2026-124317",
+  "CVE-2026-128241",
+  "CVE-2026-137992",
+  "CVE-2026-139881",
+  "CVE-2026-141595",
+  "CVE-2026-76641",
+  "CVE-2026-76956",
+  "CVE-2026-77214",
+  "CVE-2026-93990",
 ]
 
 [images."docker.io/bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f"]
@@ -40,19 +52,21 @@ ids = [
 
 [images."docker.io/falcosecurity/falcoctl:0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023"]
 expires = 2027-01-16
-reason = "docker.io/falcosecurity/falcoctl:0.14.3: no fixed upstream release exists as of 2026-11-19. 0.14.3 is the newest falcoctl release and :latest resolves to this digest; the findings are go-jose 4.1.5 and golang.org/x/net 0.61.0 compiled into the binary. falcoctl only runs as the falco-k8saudit init container, pulls one digest-pinned, cosign-verified plugin from ghcr.io and exits; it parses no HTML, and a crafted JWK needs a hostile ghcr.io or sigstore endpoint, so the worst case is a failed init that retries. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "docker.io/falcosecurity/falcoctl:0.14.3: no fixed upstream release exists as of 2026-11-19. 0.14.3 is the newest falcoctl release and :latest resolves to this digest; the findings are go-jose 4.1.5 and golang.org/x/net 0.61.0 compiled into the binary. falcoctl only runs as the falco-k8saudit init container, pulls one digest-pinned, cosign-verified plugin from ghcr.io and exits; it parses no HTML, and a crafted JWK needs a hostile ghcr.io or sigstore endpoint, so the worst case is a failed init that retries. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); as of 2026-12-11 0.14.3 (built 2026-10-26) is still the newest falcoctl release and compiles in klauspost/compress v1.19.2. falcoctl decodes zstd only when it unpacks the OCI layers of the one plugin it pulls, and that plugin is pinned by digest and cosign-verified, so a crafted layer needs a hostile ghcr.io and at worst fails the init container."
 ids = [
   "CVE-2026-116587",
+  "CVE-2026-116591",
   "CVE-2026-78661",
   "CVE-2026-97054",
 ]
 
 [images."docker.io/falcosecurity/falcosidekick:2.35.1@sha256:a9bb60d2c7742febd912315ca1155839abc0199bf322c58d3adbb8b0849fadb9"]
 expires = 2027-01-13
-reason = "docker.io/falcosecurity/falcosidekick:2.35.1: no fixed upstream release exists as of 2026-11-19. 2.35.1 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the falcosidekick server is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (2.35.1 is the newest release and still resolves to the pinned digest, built 2026-10-26); the falcosidekick server is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r21; as of 2026-12-02 no upstream image ships it (check the registry today; 2.35.1 still resolves to the pinned digest, built 2026-10-26). The container runs the falcosidekick Go binary and never starts busybox httpd. Follow-up RF29."
+reason = "docker.io/falcosecurity/falcosidekick:2.35.1: no fixed upstream release exists as of 2026-11-19. 2.35.1 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the falcosidekick server is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (2.35.1 is the newest release and still resolves to the pinned digest, built 2026-10-26); the falcosidekick server is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r21; as of 2026-12-02 no upstream image ships it (check the registry today; 2.35.1 still resolves to the pinned digest, built 2026-10-26). The container runs the falcosidekick Go binary and never starts busybox httpd. Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); as of 2026-12-11 2.35.1 (built 2026-10-26) is still the newest stable falcosidekick release (3.0.0-beta.1 is a pre-release) and compiles in klauspost/compress v1.18.7. The falcosidekick server takes JSON events from Falco over plain HTTP, which Go's net/http never decodes as zstd; the library sits in the output clients, which talk only to the sinks the platform configures."
 ids = [
   "CVE-2026-107494",
   "CVE-2026-116587",
+  "CVE-2026-116591",
   "CVE-2026-124709",
   "CVE-2026-140044",
   "CVE-2026-78661",
@@ -69,19 +83,12 @@ ids = [
   "GHSA-vf52-ppm4-c35w",
 ]
 
-[images."docker.io/grafana/grafana:13.3.2-distroless@sha256:d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7"]
+[images."docker.io/grafana/grafana:13.4.0-distroless@sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c"]
 expires = 2027-01-16
-reason = "docker.io/grafana/grafana:13.3.2-distroless: no fixed upstream release exists as of 2026-12-01. 13.3.2 is the newest stable release (Docker Hub distroless tags list only nightly builds after it), and each fixed package below exists upstream but Grafana has not picked it up yet. In the bundled datasource plugin binaries: CVE-2026-111943, CVE-2026-78667 and CVE-2026-97031 are Go standard library flaws, the mysql plugin is built with Go 1.26.7, fixed in Go 1.26.9 and 1.26.10; CVE-2026-78669 is golang.org/x/net v0.58.0 (fixed in 0.60.0) and the same Go 1.26.7 stdlib; CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; CVE-2026-21728 and CVE-2026-28377 are the github.com/grafana/tempo module in the tempo plugin, fixed in tempo 2.10.2 and 2.10.3; CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4, the plugins are built with Go 1.26.7 and 1.27.3. In the grafana binary: CVE-2026-137181 is openfga v1.18.3, fixed in openfga 1.23.0. Only an upstream rebuild clears these because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "docker.io/grafana/grafana:13.4.0-distroless: no fixed upstream release exists as of 2026-12-11. 13.4.0 is the newest stable release (published 2026-12-08, image built 2026-12-07) and drops the Go standard library, golang.org/x/net and openfga findings of 13.3.2, and does not report CVE-2026-116591. CVE-2026-21728 and CVE-2026-28377 are the github.com/grafana/tempo module in the bundled tempo datasource plugin, fixed in tempo 2.10.2 and 2.10.3; Grafana has not picked up the fixed module yet, and only an upstream rebuild clears them because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
 ids = [
-  "CVE-2026-111943",
-  "CVE-2026-137181",
   "CVE-2026-21728",
   "CVE-2026-28377",
-  "CVE-2026-78661",
-  "CVE-2026-78667",
-  "CVE-2026-78669",
-  "CVE-2026-97031",
-  "CVE-2026-97054",
 ]
 
 [images."docker.io/grafana/loki@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7"]
@@ -91,13 +98,10 @@ ids = [
   "CVE-2026-97054",
 ]
 
-[images."docker.io/grafana/tempo:3.1.1@sha256:64e2fbd56d9c2b3412a4b430a58ea59e91a670b1e75f920a0c702213ad145044"]
+[images."docker.io/grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731"]
 expires = 2027-01-16
-reason = "docker.io/grafana/tempo:3.1.1: no fixed upstream release exists as of 2026-11-19. 3.1.1 is the newest upstream release and still ships go-jose v4.1.4 and golang.org/x/net v0.60.0. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. GHSA-vf52-ppm4-c35w is the OpenTelemetry Collector zstd decoder that lets an unauthenticated sender exhaust memory through a compressed gRPC or HTTP request, fixed in go.opentelemetry.io/collector/config/configgrpc and confighttp 1.71.0 (advisory published 2026-12-02). The tempo binary ships configgrpc and confighttp v0.153.0; as of 2026-12-03 3.1.1 (2026-10-21) is still the newest Tempo release, so no fixed image exists (https://github.com/grafana/tempo/releases). Tempo's OTLP receivers on 4317 and 4318 are reachable only from tenant namespaces under the observability network policy, so a hostile in-cluster workload could at worst push the single Tempo replica into an out-of-memory restart. Follow-up RF29."
+reason = "docker.io/grafana/tempo:3.1.2: no fixed upstream release exists as of 2026-12-11. 3.1.2 is the newest upstream release (built 2026-12-10) and drops the go-jose, golang.org/x/net, Go standard library and klauspost/compress findings of 3.1.1. GHSA-vf52-ppm4-c35w is the OpenTelemetry Collector zstd decoder that lets an unauthenticated sender exhaust memory through a compressed gRPC or HTTP request, fixed in go.opentelemetry.io/collector/config/configgrpc and confighttp 1.71.0 (advisory published 2026-12-02). The tempo binary ships configgrpc and confighttp releases below 1.71.0; as of 2026-12-11 3.1.2 (2026-12-10) is the newest Tempo release and still ships them, so no fixed image exists (https://github.com/grafana/tempo/releases). Tempo's OTLP receivers on 4317 and 4318 are reachable only from tenant namespaces under the observability network policy, so a hostile in-cluster workload could at worst push the single Tempo replica into an out-of-memory restart. Follow-up RF29."
 ids = [
-  "CVE-2026-116587",
-  "CVE-2026-78661",
-  "CVE-2026-97054",
   "GHSA-vf52-ppm4-c35w",
 ]
 
@@ -136,8 +140,9 @@ ids = [
 
 [images."docker.io/oliver006/redis_exporter:v1.97.0@sha256:f5f903fbe77571d455ede0453b084d6840bc62fc105efac001034421cab83b99"]
 expires = 2027-01-16
-reason = "docker.io/oliver006/redis_exporter:v1.97.0: no fixed upstream release exists as of 2026-11-19. v1.97.0 is the newest upstream release and still ships this. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "docker.io/oliver006/redis_exporter:v1.97.0: no fixed upstream release exists as of 2026-11-19. v1.97.0 is the newest upstream release and still ships this. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.27.3, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); v1.99.0 (built 2026-11-24) is the newest release as of 2026-12-11 and still compiles in klauspost/compress v1.20.1, so no release fixes it. redis_exporter reads the Redis protocol from the in-cluster Redis and serves /metrics, and decodes no zstd input."
 ids = [
+  "CVE-2026-116591",
   "CVE-2026-97054",
 ]
 
@@ -186,9 +191,18 @@ ids = [
   "CVE-2026-97054",
 ]
 
-[images."ghcr.io/fluxcd/helm-controller:v1.7.2@sha256:cc944eff709767f9a4d22de6b52dfa330f872962465868ed7787320b056b84f8"]
+[images."ghcr.io/fluxcd/helm-controller:v1.7.3@sha256:c242ddc0cc273b3c9c40081e67245c5f3e943f24276792938a3185418f9d4ebd"]
 expires = 2026-12-31
-reason = "ghcr.io/fluxcd/helm-controller:v1.7.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.7.2, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; the Flux 2.10.1 controllers were built on 2026-11-20). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29."
+reason = "ghcr.io/fluxcd/helm-controller:v1.7.3: no fixed upstream release exists as of 2026-12-11. Flux v2.10.2 is the newest release (2026-12-10, controllers built that day). v1.7.3 drops the golang.org/x/net finding of v1.7.2. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-11 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-11 no upstream image ships it (v1.7.3, built 2026-12-10, still ships openssl 3.5.9-r0); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-11 no upstream image ships it (v1.7.3 still ships the affected busybox). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29."
+ids = [
+  "CVE-2026-107494",
+  "CVE-2026-124709",
+  "CVE-2026-140044",
+]
+
+[images."ghcr.io/fluxcd/kustomize-controller:v1.10.3@sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d"]
+expires = 2026-12-31
+reason = "ghcr.io/fluxcd/kustomize-controller:v1.10.3: no fixed upstream release exists as of 2026-12-11. Flux v2.10.2 is the newest release (2026-12-10, controllers built that day); v1.10.3 drops the golang.org/x/net and SQLite findings of v1.10.2. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-11 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-11 no upstream image ships it (v1.10.3, built 2026-12-10, still ships openssl 3.5.9-r0); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-11 no upstream image ships it (v1.10.3 still ships the affected busybox). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29."
 ids = [
   "CVE-2026-107494",
   "CVE-2026-124709",
@@ -196,32 +210,20 @@ ids = [
   "CVE-2026-78661",
 ]
 
-[images."ghcr.io/fluxcd/kustomize-controller:v1.10.2@sha256:e122808057ef0f6a3cb7fbd8e256b5a528d8a59f41d237f2d6664f54481c26d9"]
+[images."ghcr.io/fluxcd/notification-controller:v1.10.2@sha256:74d21c931e072ab5ec8880f4b83a1cc3d243e530b20633183deea125a1069098"]
 expires = 2026-12-31
-reason = "ghcr.io/fluxcd/kustomize-controller:v1.10.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release; v1.10.2 drops the git, libexpat and openssh findings of v1.10.1. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.10.2, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; the Flux 2.10.1 controllers were built on 2026-11-20). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29. CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 are SQLite flaws in FTS5 indexes and session changesets (sqlite-libs 3.53.4-r0), fixed in Alpine sqlite 3.54.1-r0; as of 2026-12-09 no upstream image ships it (check the registry today); the controller is a Go binary and never loads SQLite, and nothing in it opens an attacker's database file."
+reason = "ghcr.io/fluxcd/notification-controller:v1.10.2: no fixed upstream release exists as of 2026-12-11. Flux v2.10.2 is the newest release (2026-12-10, controllers built that day). CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.2 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-11 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-11 no upstream image ships it (v1.10.2, built 2026-12-10, still ships openssl 3.5.9-r0); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-11 no upstream image ships it (v1.10.2 still ships the affected busybox). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); v1.10.2, the notification-controller of Flux 2.10.2 and the newest release, still compiles in klauspost/compress v1.20.1, while the source-controller of the same release is fixed. The controller reads receiver webhook bodies and alert-provider responses as plain bytes through Go's net/http, which never decodes a zstd Content-Encoding, so no untrusted zstd input reaches the decoder."
 ids = [
   "CVE-2026-107494",
-  "CVE-2026-119373",
-  "CVE-2026-119374",
-  "CVE-2026-119379",
+  "CVE-2026-116591",
   "CVE-2026-124709",
   "CVE-2026-140044",
   "CVE-2026-78661",
 ]
 
-[images."ghcr.io/fluxcd/notification-controller:v1.10.1@sha256:229b0685768aec0adf7f0d9536890c93bcffc06b17336e1c1fdd4372c4c27dca"]
+[images."ghcr.io/fluxcd/source-controller:v1.10.3@sha256:bd319b86a104e1e9ead3b72031f6c34effb667d05392e5ac6dda2b3ada53637d"]
 expires = 2026-12-31
-reason = "ghcr.io/fluxcd/notification-controller:v1.10.1: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release. CVE-2026-78661 is golang.org/x/net v0.58.0 to v0.61.0, fixed in 0.62.0; Flux 2.10.1 still builds its controllers against an affected release, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.10.1, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; the Flux 2.10.1 controllers were built on 2026-11-20). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29."
-ids = [
-  "CVE-2026-107494",
-  "CVE-2026-124709",
-  "CVE-2026-140044",
-  "CVE-2026-78661",
-]
-
-[images."ghcr.io/fluxcd/source-controller:v1.10.2@sha256:1405a9e460833df9aff920664243c0df271f42be05e0bf38db31d2b7e9ebbaab"]
-expires = 2026-12-31
-reason = "ghcr.io/fluxcd/source-controller:v1.10.2: no fixed upstream release exists as of 2026-12-01. Flux v2.10.1 is the newest release; v1.10.2 drops the Go findings of v1.10.1 but still ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-01 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (Flux 2.10.1's v1.10.2, the newest release, was built on 2026-11-20, before the fix); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-02 no upstream image ships it (check the registry today; the Flux 2.10.1 controllers were built on 2026-11-20). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29."
+reason = "ghcr.io/fluxcd/source-controller:v1.10.3: no fixed upstream release exists as of 2026-12-11. Flux v2.10.2 is the newest release (2026-12-10, controllers built that day); v1.10.3 does not report CVE-2026-116591 but still ships OpenSSL 3.5.9-r0. CVE-2026-124709 is the Alpine OpenSSL QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; as of 2026-12-11 no upstream image ships it; the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-11 no upstream image ships it (v1.10.3, built 2026-12-10, still ships openssl 3.5.9-r0); the controller is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r32; as of 2026-12-11 no upstream image ships it (v1.10.3 still ships the affected busybox). The container runs the controller Go binary and never starts busybox httpd. Follow-up RF29."
 ids = [
   "CVE-2026-107494",
   "CVE-2026-124709",
@@ -301,7 +303,7 @@ ids = [
 
 [images."mirror.gcr.io/clickhouse/clickhouse-server:22.8.21.38-alpine@sha256:d3c96b46a803e35f202b0cacb75e1966be1f5f9ea10a56d051bda7db3bf3cdea"]
 expires = 2027-01-16
-reason = "mirror.gcr.io/clickhouse/clickhouse-server:22.8.21.38-alpine: no fixed upstream release exists as of 2026-11-19. 22.8 is the ClickHouse line PostHog 1.43 schema runs on; 22.12 fixes 2 of 65 but is outside PostHog's supported versions, revisit when PostHog leaves the platform (SC2 follow-up). Follow-up RF29."
+reason = "mirror.gcr.io/clickhouse/clickhouse-server:22.8.21.38-alpine: no fixed upstream release exists as of 2026-11-19. 22.8 is the ClickHouse line PostHog 1.43 schema runs on; 22.12 fixes 2 of 65 but is outside PostHog's supported versions, revisit when PostHog leaves the platform (SC2 follow-up). Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); it sits in usr/bin/clickhouse-diagnostics (klauspost/compress v1.13.6), a Go support tool built 2023-08-28 that 22.8.21.38 is the last 22.8 build of. The server is C++ and never runs that tool, and PostHog never calls it, so no input reaches its decoder."
 ids = [
   "CVE-2022-27664",
   "CVE-2022-28131",
@@ -343,6 +345,7 @@ ids = [
   "CVE-2025-61729",
   "CVE-2025-68121",
   "CVE-2026-111943",
+  "CVE-2026-116591",
   "CVE-2026-25679",
   "CVE-2026-27145",
   "CVE-2026-32280",
@@ -1737,6 +1740,7 @@ ids = [
   "CVE-2026-48801",
   "CVE-2026-48815",
   "CVE-2026-5201",
+  "CVE-2026-52910",
   "CVE-2026-52912",
   "CVE-2026-52923",
   "CVE-2026-52924",
@@ -2043,8 +2047,9 @@ ids = [
 
 [images."quay.io/prometheus-operator/prometheus-operator:v0.95.2@sha256:7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29"]
 expires = 2027-01-16
-reason = "quay.io/prometheus-operator/prometheus-operator:v0.95.2: no fixed upstream release exists as of 2026-11-19. v0.95.2 is the newest upstream release and still ships this. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "quay.io/prometheus-operator/prometheus-operator:v0.95.2: no fixed upstream release exists as of 2026-11-19. v0.95.2 is the newest upstream release and still ships this. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); as of 2026-12-11 v0.95.2 (built 2026-11-10) is still the newest release and compiles in klauspost/compress v1.20.1. The operator reads only Kubernetes API objects and serves its admission webhook over Go's net/http, neither of which carries zstd-encoded input."
 ids = [
+  "CVE-2026-116591",
   "CVE-2026-97054",
 ]
 
@@ -2094,20 +2099,17 @@ ids = [
   "CVE-2026-97054",
 ]
 
-[images."rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332"]
+[images."rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956"]
 expires = 2027-01-16
-reason = "rancher/k3s:v1.37.2-k3s1: no fixed upstream release exists as of 2026-11-19. v1.37.2-k3s1 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.10, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. CVE-2026-58213 and CVE-2026-58210 are nats-server 2.14.0, which bin/k3s compiles in for kine's NATS datastore; nats-server 2.14.1 and 2.14.3 fixed them (https://github.com/nats-io/nats-server/security/advisories), but no k3s release after v1.37.2+k3s1 (2026-11-03) takes them, and the platform runs k3s on embedded etcd, so the NATS code path, MQTT included, does not run. CVE-2026-95839 is containerd v2.3.7-k3s1, k3s's fork of the containerd 2.3.7 release trivy lists as fixed; trivy orders the -k3s1 suffix as a prerelease below 2.3.7, and only a k3s release on containerd 2.3.8 or later clears the match (https://github.com/k3s-io/k3s/releases). Recheck both on the next k3s v1.37 release. CVE-2026-135388 (added 2026-12-01) is github.com/pion/dtls/v3 v3.1.2, fixed in 3.1.13; k3s v1.37.2+k3s1 pulls it in indirectly through go-libp2p's WebRTC transport for the spegel embedded registry, which is off by default and which the platform does not enable with --embedded-registry. CVE-2026-135392 is unbounded handshake cache growth in github.com/pion/dtls/v3 v3.1.2, fixed in 3.1.13, reached the same way as CVE-2026-135388 through go-libp2p's WebRTC transport for the spegel embedded registry, which the platform does not enable. As of 2026-12-03 v1.37.3+k3s1 (2026-12-02) is still a GitHub pre-release and the stable and v1.37 channels at https://update.k3s.io/v1-release/channels still point at v1.37.2+k3s1, so no fixed stable release exists; recheck when v1.37.3 reaches stable. Follow-up RF29. CVE-2026-135389 (GHSA-hhpj-h56m-9f2p) and CVE-2026-135390 (GHSA-cqhp-ggp7-58qj), added 2026-12-03, are client authentication bypasses in the session resumption code of the same github.com/pion/dtls/v3 v3.1.2, fixed in 3.1.14; as of 2026-12-03 v1.37.2+k3s1 is still the newest stable k3s (v1.37.3+k3s1 is a GitHub pre-release and every channel at https://update.k3s.io/v1-release/channels points to v1.37.2+k3s1), and they are reached the same way as CVE-2026-135388, through go-libp2p's WebRTC transport for the spegel embedded registry, which the platform does not enable."
+reason = "rancher/k3s:v1.37.3-k3s1: no fixed upstream release exists as of 2026-12-11. v1.37.3+k3s1 (2026-12-02) is the newest release, the stable and v1.37 channels at https://update.k3s.io/v1-release/channels point at it, and it drops the Go standard library, nats-server and klauspost/compress findings of v1.37.2+k3s1. CVE-2026-95839 is containerd v2.3.7-k3s1, k3s's fork of the containerd 2.3.7 release trivy lists as fixed; trivy orders the -k3s1 suffix as a prerelease below 2.3.7, and only a k3s release on containerd 2.3.8 or later clears the match (https://github.com/k3s-io/k3s/releases). Recheck it on the next k3s v1.37 release. CVE-2026-135388 (added 2026-12-01) is github.com/pion/dtls/v3 v3.1.2, fixed in 3.1.13; k3s v1.37.3+k3s1 pulls it in indirectly through go-libp2p's WebRTC transport for the spegel embedded registry, which is off by default and which the platform does not enable with --embedded-registry. CVE-2026-135392 is unbounded handshake cache growth in github.com/pion/dtls/v3 v3.1.2, fixed in 3.1.13, reached the same way as CVE-2026-135388 through go-libp2p's WebRTC transport for the spegel embedded registry, which the platform does not enable. Follow-up RF29. CVE-2026-135389 (GHSA-hhpj-h56m-9f2p) and CVE-2026-135390 (GHSA-cqhp-ggp7-58qj), added 2026-12-03, are client authentication bypasses in the session resumption code of the same github.com/pion/dtls/v3 v3.1.2, fixed in 3.1.14; v1.37.3+k3s1 still ships pion/dtls v3.1.2, and they are reached the same way as CVE-2026-135388, through go-libp2p's WebRTC transport for the spegel embedded registry, which the platform does not enable."
 ids = [
   "CVE-2026-135388",
   "CVE-2026-135389",
   "CVE-2026-135390",
   "CVE-2026-135392",
   "CVE-2026-56854",
-  "CVE-2026-58210",
-  "CVE-2026-58213",
   "CVE-2026-78661",
   "CVE-2026-95839",
-  "CVE-2026-97054",
 ]
 
 [images."redis:6.2.24-alpine@sha256:3f9c6e23ed6bea3b41d0ef709fc164c1a0b7c00d5a21a60e0e9c33ada5496881"]
@@ -2279,9 +2281,10 @@ ids = [
 
 [images."tailscale/k8s-operator@sha256:51ba104ff02afcc39f93189415c8b2f44fb6037e8592d626bfa52c3c8afc02f6"]
 expires = 2027-01-13
-reason = "tailscale/k8s-operator 1.104.7: no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and the operator talks only to the Kubernetes API and the Tailscale control plane, and parses no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the operator is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v1.104.7 is the newest release and still resolves to the pinned digest, built 2026-11-12); the operator is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r21; as of 2026-12-02 no upstream image ships it (check the registry today; the stable tags were last built on 2026-11-12). The container runs the operator Go binary and never starts busybox httpd. Follow-up RF29."
+reason = "tailscale/k8s-operator 1.104.7: no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and the operator talks only to the Kubernetes API and the Tailscale control plane, and parses no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the operator is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v1.104.7 is the newest release and still resolves to the pinned digest, built 2026-11-12); the operator is a Go binary that uses Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r21; as of 2026-12-02 no upstream image ships it (check the registry today; the stable tags were last built on 2026-11-12). The container runs the operator Go binary and never starts busybox httpd. Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); the pinned 1.104.7 operator compiles in klauspost/compress v1.20.0. As of 2026-12-11 no 1.104 patch release fixes it; Tailscale 1.106.4 (2026-12-04) does, but moving to it is a minor tailscale-operator chart bump with its CRDs, which needs its own reviewed upgrade. The operator decodes zstd only in map responses from the Tailscale coordination server over its authenticated Noise channel, not from tailnet peers."
 ids = [
   "CVE-2026-107494",
+  "CVE-2026-116591",
   "CVE-2026-124709",
   "CVE-2026-140044",
   "CVE-2026-78661",
@@ -2289,9 +2292,10 @@ ids = [
 
 [images."tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4"]
 expires = 2027-01-13
-reason = "tailscale/tailscale 1.104.7 (operator proxies): no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and containerboot, tailscale and tailscaled forward TCP and parse no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the containerboot, tailscale and tailscaled each is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v1.104.7 is the newest release and still resolves to the pinned digest, built 2026-11-12); containerboot, tailscale and tailscaled are Go binaries that use Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r21; as of 2026-12-02 no upstream image ships it (check the registry today; stable still resolves to the pinned digest, built 2026-11-12). The proxy runs tailscaled and never starts busybox httpd. Follow-up RF29."
+reason = "tailscale/tailscale 1.104.7 (operator proxies): no fixed upstream release exists as of 2026-11-21. Tailscale 1.104.7 is the newest release (2026-11-12) and its binaries are built with golang.org/x/net 0.60.0; the fix is in 0.62.0. The vulnerable package is x/net/html, a parser for HTML documents, and containerboot, tailscale and tailscaled forward TCP and parse no HTML from untrusted peers. Only an upstream rebuild clears it, because the platform runs upstream's published images. CVE-2026-124709 is the Alpine OpenSSL 3.5.9-r0 QUIC stream memory leak (libcrypto3, libssl3), fixed in 3.5.9-r2; the libraries come from the Alpine base, the containerboot, tailscale and tailscaled each is a Go binary that uses Go's crypto/tls rather than OpenSSL, and no rebuild of this tag with the fix exists as of 2026-11-25. CVE-2026-107494 is the OpenSSL QUIC denial of service through an unbounded queue of RETIRE_CONNECTION_ID frames (libcrypto3, libssl3), fixed in Alpine openssl 3.5.10-r0, which Alpine published on 2026-12-01; as of 2026-12-02 no upstream image ships it (v1.104.7 is the newest release and still resolves to the pinned digest, built 2026-11-12); containerboot, tailscale and tailscaled are Go binaries that use Go's crypto/tls rather than OpenSSL. CVE-2026-140044 is BusyBox serving files outside the document root when its httpd applet runs without a configured root (busybox, busybox-binsh, ssl_client), fixed in Alpine busybox 1.37.0-r21; as of 2026-12-02 no upstream image ships it (check the registry today; stable still resolves to the pinned digest, built 2026-11-12). The proxy runs tailscaled and never starts busybox httpd. Follow-up RF29. CVE-2026-116591 is a denial of service in the zstd decoder of github.com/klauspost/compress through crafted zstd input, fixed in 1.20.2 (advisory published 2026-10-26); tailscale and tailscaled 1.104.7 compile in klauspost/compress v1.20.0. As of 2026-12-11 no 1.104 patch release fixes it; Tailscale 1.106.4 (2026-12-04) does, but it ships with the 1.106 tailscale-operator chart, a minor chart bump with its CRDs that needs its own reviewed upgrade. tailscaled decodes zstd only in map responses from the Tailscale coordination server over its authenticated Noise channel, not from tailnet peers."
 ids = [
   "CVE-2026-107494",
+  "CVE-2026-116591",
   "CVE-2026-124709",
   "CVE-2026-140044",
   "CVE-2026-78661",

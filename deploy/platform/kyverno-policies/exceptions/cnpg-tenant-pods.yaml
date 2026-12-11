@@ -11,6 +11,9 @@ metadata:
       account token, and the operator does not set automountServiceAccountToken. Only Jobs the operator
       and pods the operator or the Job controller create for a CNPG Cluster qualify. Kyverno
       autogen evaluates a Job with object.spec set to its pod template spec.
+      The background scan evaluates with an empty username, which the API server never
+      sends to admission (an unauthenticated caller is system:anonymous), so there the operator's
+      ownerReferences and labels stand in for the user check that admission already enforced.
 spec:
   policyRefs:
     - kind: ValidatingPolicy
@@ -23,14 +26,15 @@ spec:
           (object.kind == "Pod" &&
             object.spec.?serviceAccountName.orValue("") == object.metadata.labels["cnpg.io/cluster"] &&
             (
-              (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" &&
+              ((string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" || string(request.?userInfo.?username.orValue("")) == "") &&
                 object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1")) ||
-              (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:kube-system:job-controller" &&
-                object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") != "")
+              ((string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:kube-system:job-controller" || string(request.?userInfo.?username.orValue("")) == "") &&
+                object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") != "" &&
+                object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == "Job" && o.apiVersion == "batch/v1" && o.?controller.orValue(false)))
             )) ||
           (object.kind == "Job" &&
             object.metadata.?labels[?"cnpg.io/jobRole"].orValue("") != "" &&
             object.spec.?serviceAccountName.orValue("") == object.metadata.labels["cnpg.io/cluster"] &&
-            string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" &&
+            (string(request.?userInfo.?username.orValue("")) == "system:serviceaccount:cnpg-system:cloudnative-pg" || string(request.?userInfo.?username.orValue("")) == "") &&
             object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == "Cluster" && o.apiVersion == "postgresql.cnpg.io/v1"))
         )

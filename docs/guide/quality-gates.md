@@ -46,8 +46,12 @@ sh scripts/quality-gate.sh --list-steps          # name lane deps always|selecte
 sh scripts/quality-gate.sh --plan                # print the selection, run nothing
 sh scripts/quality-gate.sh --affected origin/main
 sh scripts/quality-gate.sh --tier release        # also the steps [quality.tiers] keeps out of a full run
-sh scripts/quality-gate.sh --step rust-clippy
+sh scripts/quality-gate.sh --only rust-clippy   # one step through the gate; the pass is cached
+sh scripts/quality-gate.sh --step rust-clippy   # one step, no locks and no result cache
 ```
+
+`--only NAME[,NAME...]` also runs the steps the named ones list as `after`, and its pass counts for
+the next full or affected run on the same inputs. `--step` is what the gate and CI call per step.
 
 Each lane writes its log and the timing table under the gate's output directory. The product copy
 of the gate guide, `docs/quality-gate.md`, rendered from
@@ -188,7 +192,7 @@ The `baukit-docs` agent skill walks an existing product through the cleanup.
 
 Start at the first failed step in the summary, then open its lane log. A red step is never
 unrelated until you have read its output. Fix the cause, then rerun only that step with
-`--step NAME`, and finish with `--affected` against the base. Do not lower a threshold, add a
+`--only NAME`, and finish with `--affected` against the base. Do not lower a threshold, add a
 suppression without a reason, or raise a `baukit-check.toml` limit to get green. `baukit check`
 rejects most of those. The `baukit-quality-gates` agent skill walks through common failures.
 

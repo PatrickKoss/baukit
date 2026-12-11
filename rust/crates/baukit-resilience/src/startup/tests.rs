@@ -65,7 +65,10 @@ async fn gives_up_with_the_last_error_after_the_budget() {
         rendered.starts_with("postgres still unavailable after "),
         "{rendered}"
     );
-    assert!(rendered.ends_with(" in 10s: down"), "{rendered}");
+    assert!(
+        rendered.ends_with(" in 10s: down (first error: down)"),
+        "{rendered}"
+    );
     let StartupError::BudgetExhausted { attempts, .. } = error else {
         panic!("budget exhausted");
     };
@@ -76,4 +79,68 @@ async fn gives_up_with_the_last_error_after_the_budget() {
     assert_eq!(slept, BUDGET);
     assert!(started.elapsed() >= BUDGET);
     assert!(started.elapsed() <= BUDGET);
+}
+
+#[derive(Debug)]
+struct Wrapped(&'static str, Option<Box<Wrapped>>);
+
+impl fmt::Display for Wrapped {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl Error for Wrapped {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.1
+            .as_deref()
+            .map(|source| source as &(dyn Error + 'static))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retries_log_the_source_chain_and_the_budget_keeps_the_first_error() {
+    let calls = AtomicU32::new(0);
+    let mut logged = Vec::new();
+    let result = retry_within(
+        "idp",
+        BUDGET,
+        |_: &Wrapped| true,
+        |retry: &RetryAttempt<'_, Wrapped>| logged.push(retry.error_chain().to_string()),
+        || {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            let cause = if call == 0 {
+                "dns lookup failed"
+            } else {
+                "connection refused"
+            };
+            async move {
+                Err::<(), _>(Wrapped(
+                    "discovery failed",
+                    Some(Box::new(Wrapped(cause, None))),
+                ))
+            }
+        },
+    )
+    .await;
+    assert_eq!(
+        logged.first().map(String::as_str),
+        Some("discovery failed: dns lookup failed")
+    );
+    assert_eq!(
+        logged.last().map(String::as_str),
+        Some("discovery failed: connection refused")
+    );
+    let Err(StartupError::BudgetExhausted { first, last, .. }) = result else {
+        panic!("budget must run out");
+    };
+    let first = first.expect("more than one attempt");
+    assert_eq!(
+        ErrorChain(&first).to_string(),
+        "discovery failed: dns lookup failed"
+    );
+    assert_eq!(
+        ErrorChain(&last).to_string(),
+        "discovery failed: connection refused"
+    );
 }

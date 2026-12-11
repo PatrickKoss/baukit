@@ -422,11 +422,12 @@ async fn postgres_pause_mid_run_keeps_the_runner_and_its_attempt_alive()
         .with_migrations(migrations)
         .start()
         .await?;
-    let pool = PgPoolOptions::new()
+    let runner_pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_secs(1))
         .connect(fixture.connection_url())
         .await?;
-    let store = PostgresJobStore::new(pool.clone());
+    let observer = PgPool::connect(fixture.connection_url()).await?;
+    let store = PostgresJobStore::new(runner_pool.clone());
     let job = store.enqueue(NewJob::new(KIND, json!({}), 1)).await?.job;
     let shutdown = ShutdownToken::new(WAIT_LIMIT);
     let runner = WorkerRunner::new(
@@ -441,7 +442,7 @@ async fn postgres_pause_mid_run_keeps_the_runner_and_its_attempt_alive()
     )?;
     let health = runner.store_health();
     let task = tokio::spawn(runner.run(shutdown.clone()));
-    wait_for_status(&pool, job.id, "running").await?;
+    wait_for_status(&observer, job.id, "running").await?;
 
     fixture
         .container()
@@ -463,7 +464,7 @@ async fn postgres_pause_mid_run_keeps_the_runner_and_its_attempt_alive()
         .unpause()
         .await?;
 
-    wait_for_status(&pool, job.id, "succeeded").await?;
+    wait_for_status(&observer, job.id, "succeeded").await?;
     tokio::time::timeout(WAIT_LIMIT, async {
         while !health.is_healthy() {
             tokio::time::sleep(POLL).await;
@@ -472,14 +473,15 @@ async fn postgres_pause_mid_run_keeps_the_runner_and_its_attempt_alive()
     .await
     .expect("store health recovers");
     assert_eq!(
-        counters(&pool, job.id).await?.1,
+        counters(&observer, job.id).await?.1,
         1,
         "the attempt was not aborted"
     );
     shutdown.trigger();
     task.await??;
 
-    pool.close().await;
+    observer.close().await;
+    runner_pool.close().await;
     drop(fixture);
     Ok(())
 }

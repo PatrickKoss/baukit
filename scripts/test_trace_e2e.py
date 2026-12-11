@@ -294,6 +294,10 @@ class TraceE2ePlatformTest(unittest.TestCase):
     def test_other_scenarios_keep_the_api_standalone(self) -> None:
         self.assertNotIn("RECEIVER_SECRET", self.override("two-workers"))
 
+    def test_postgres_takes_a_free_loopback_port_instead_of_the_fixture_port(self) -> None:
+        postgres = self.override("two-workers").split("  postgres:")[1]
+        self.assertIn("ports: !override\n      - 127.0.0.1::5432\n", postgres)
+
 
 class TraceE2eImagesTest(unittest.TestCase):
     def setUp(self) -> None:

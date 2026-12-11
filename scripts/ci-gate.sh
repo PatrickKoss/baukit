@@ -5,7 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 usage() {
-  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--only STEP[,STEP...]] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -42,6 +42,7 @@ rust-check rust rust-tests selected -
 suite-features rust rust-check selected -
 rust-msrv rust suite-features selected -
 examples-test rust rust-msrv selected -
+fixture-cli cli - selected fixtures
 cli-clippy cli - always -
 cli-tests cli cli-clippy selected -
 cli-policy-tests cli cli-tests selected -
@@ -54,9 +55,9 @@ ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
-fixture-1 fixtures-1 fixture-ts-packages selected fixtures
-fixture-2 fixtures-2 fixture-ts-packages selected fixtures
-fixture-3 fixtures-3 fixture-ts-packages selected fixtures
+fixture-1 fixtures-1 fixture-ts-packages,fixture-cli selected fixtures
+fixture-2 fixtures-2 fixture-ts-packages,fixture-cli selected fixtures
+fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
 native-android android fixture-ts-packages selected -
 expo-sqlite android native-android,ts-check selected -
@@ -81,6 +82,13 @@ typescript_built() {
   esac
 }
 
+# Marks the baukit CLI as built when the planned step that builds it ran first.
+cli_built() {
+  case " ${BAUKIT_GATE_STEPS:-} " in
+    *" $1 "*) export BAUKIT_CLI_BUILT=1 ;;
+  esac
+}
+
 step_version_coherence() { scripts/check-version-coherence.py; }
 step_docs_links() { python3 scripts/check_docs_links.py; }
 step_example_lockfiles() { python3 scripts/check-example-lockfiles.py; }
@@ -94,7 +102,7 @@ step_workflow_lint() {
   actionlint
   zizmor --offline --persona regular --config zizmor.yml .github/workflows
 }
-step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml .; }
+step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts=HEAD .; }
 step_osv() {
   resolved=$(mktemp -d)
   trap 'rm -rf "$resolved"' EXIT
@@ -377,6 +385,8 @@ step_examples_test() {
 step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 }
+# The fixture lanes run this CLI. It builds once here, before they start, instead of in each lane.
+step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target; }
 step_cli_tests() {
   sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
 }
@@ -425,6 +435,7 @@ fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standal
 
 run_fixture_flavors() {
   typescript_built fixture-ts-packages
+  cli_built fixture-cli
   # shellcheck disable=SC2086 # the flavor list is space-separated words, one argument each
   BAUKIT_FIXTURE_BUILD_NAME=${2:-flavors} ./scripts/generated-fixture-gate.sh $1
 }
@@ -473,7 +484,7 @@ step_target_dirs() {
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
     model-traces) echo rust/target/model-traces ;;
     vectors) echo rust/target/vectors ;;
-    cli-* | baukit-check) echo cli/target ;;
+    cli-* | baukit-check | fixture-cli) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
     proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;
@@ -494,17 +505,24 @@ require_writable_targets() {
   done
 }
 
+uncached_step_note() {
+  if [ -z "${BAUKIT_GATE_RUN_ID:-}" ] && [ -z "${CI:-}" ]; then
+    echo "gate: --step $1 neither reads nor stores the result cache; scripts/ci-gate.sh --only $1 does" >&2
+  fi
+}
+
 case "${1:-}" in
   --list-steps)
     list_steps
     ;;
   --step)
     [ "$#" -eq 2 ] || usage
+    uncached_step_note "$2"
     pin_rustc_wrapper
     require_writable_targets "$2"
     "step_$(printf %s "$2" | tr - _)"
     ;;
-  "" | --affected | --tier | --plan | --no-cache)
+  "" | --affected | --tier | --only | --plan | --no-cache)
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"

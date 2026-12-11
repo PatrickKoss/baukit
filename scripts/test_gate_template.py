@@ -39,15 +39,14 @@ class BaukitCacheInputTests(unittest.TestCase):
         cls.settings = cls.gate.load_settings(REPOSITORY / "scripts/ci-gate.toml")
         cls.affected = cls.settings["quality"]["affected"]
         cls.shared = cls.gate.shared_paths(cls.settings)
-        cls.inputs = cls.results.InputMap(
-            cls.affected, cls.shared, cls.gate.glob_pattern, cls.gate.base_token
-        )
+        cls.inputs = cls.gate.input_map(cls.settings)
         cls.specs = {
             step.name: cls.results.StepSpec(step.name, step.mode, step.tokens) for step in cls.steps
         }
 
     def affected_steps(self, path):
-        selection = self.gate.select([path], self.affected, self.shared)
+        docs_only = self.gate.docs_only_paths(self.settings)
+        selection = self.gate.select([path], self.affected, self.shared, docs_only)
         return {item.step.name for item in self.gate.plan(self.steps, selection)}
 
     def cache_steps(self, path):
@@ -90,6 +89,14 @@ class BaukitCacheInputTests(unittest.TestCase):
         for path in tracked:
             missing = {name for name in self.affected_steps(path) if path not in inputs[name]}
             self.assertEqual(missing, set(), path)
+
+    def test_every_tracked_path_keys_only_the_steps_it_selects(self):
+        tracked = run_process(
+            ["git", "-C", str(REPOSITORY), "ls-files"], capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+        for path in tracked:
+            extra = self.cache_steps(path) - self.affected_steps(path)
+            self.assertEqual(extra, set(), path)
 
     def test_a_docs_change_leaves_the_heavy_steps_alone(self):
         steps = self.cache_steps("docs/reliability-plan.md")

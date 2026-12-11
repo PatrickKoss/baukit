@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MAX_BODY_BYTES = 1 << 20
 PORT = 8080
 KEPT_NOTIFICATIONS = 500
+DRAIN_CHUNK_BYTES = 64 << 10
 
 lock = threading.Lock()
 notifications = deque(maxlen=KEPT_NOTIFICATIONS)
@@ -34,6 +35,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def drain(self, length):
+        while length > 0:
+            chunk = self.rfile.read(min(length, DRAIN_CHUNK_BYTES))
+            if not chunk:
+                return
+            length -= len(chunk)
+
     def do_GET(self):
         if self.path == "/healthz":
             self.reply(200, b"{}")
@@ -53,7 +61,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.reply(411)
             return
-        if not 0 <= length <= MAX_BODY_BYTES:
+        if length < 0:
+            self.reply(400)
+            return
+        if length > MAX_BODY_BYTES:
+            self.drain(length)
             self.reply(413)
             return
         try:
@@ -67,4 +79,5 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, b"{}")
 
 
-ThreadingHTTPServer(("", PORT), Handler).serve_forever()
+if __name__ == "__main__":
+    ThreadingHTTPServer(("", PORT), Handler).serve_forever()

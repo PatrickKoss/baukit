@@ -6,7 +6,7 @@
 # Local clusters run the newest k3s release. Kubernetes 1.35 and later do not
 # support cgroup v1, so platform_require_cgroup_v2 stops on a cgroup v1 Docker engine.
 platform_k3s_image() {
-  printf '%s\n' rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332
+  printf '%s\n' rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956
 }
 
 platform_k3s_config_dir() {

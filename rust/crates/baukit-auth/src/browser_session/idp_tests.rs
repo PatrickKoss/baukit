@@ -95,7 +95,7 @@ async fn public_issuer_that_is_unreachable_fails_without_an_internal_issuer()
     assert!(started.elapsed() >= budget);
     assert!(matches!(
         outcome,
-        Err(IdpDiscoveryError::BudgetExhausted(source)) if matches!(*source, IdpDiscoveryError::Request(_))
+        Err(IdpDiscoveryError::BudgetExhausted { last, .. }) if matches!(*last, IdpDiscoveryError::Request(_))
     ));
     Ok(())
 }

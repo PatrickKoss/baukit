@@ -1,8 +1,9 @@
 //! Startup retries for identity-provider discovery.
 
-use std::{fmt, future::Future, time::Duration};
+use std::{error::Error, future::Future, time::Duration};
 
 use baukit_resilience::startup::{RetryAttempt, StartupError};
+use url::Url;
 #[cfg(test)]
 use {baukit_resilience::startup::RETRY_MAX, tokio::time::Instant};
 
@@ -18,17 +19,28 @@ pub(crate) enum RetryFailure<E> {
 }
 
 /// Runs `attempt` through [`baukit_resilience::startup::retry_within`] and
-/// logs each retry.
+/// logs each retry with the discovery URL and the error's source chain.
 pub(crate) async fn retry_within<T, E, F, Fut>(
+    discovery_url: &Url,
     budget: Duration,
     is_retryable: impl Fn(&E) -> bool,
     attempt: F,
 ) -> Result<T, RetryFailure<E>>
 where
-    E: fmt::Display,
+    E: Error + 'static,
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
+    let url = loggable_url(discovery_url);
+    let log_retry = |retry: &RetryAttempt<'_, E>| {
+        tracing::warn!(
+            retry = retry.attempt.saturating_sub(1),
+            delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX),
+            discovery_url = %url,
+            error = %retry.error_chain(),
+            "identity provider discovery failed, retrying"
+        );
+    };
     baukit_resilience::startup::retry_within(DEPENDENCY, budget, is_retryable, log_retry, attempt)
         .await
         .map_err(|failure| match failure {
@@ -37,54 +49,155 @@ where
         })
 }
 
-fn log_retry<E: fmt::Display>(retry: &RetryAttempt<'_, E>) {
-    tracing::warn!(
-        retry = retry.attempt.saturating_sub(1),
-        delay_ms = u64::try_from(retry.delay.as_millis()).unwrap_or(u64::MAX),
-        error = %retry.error,
-        "identity provider discovery failed, retrying"
-    );
+/// The URL without user info, query or fragment, safe to log and to put in an error.
+pub(crate) fn loggable_url(url: &Url) -> String {
+    let mut loggable = url.clone();
+    let _cannot_have_credentials = loggable.set_username("");
+    let _cannot_have_password = loggable.set_password(None);
+    loggable.set_query(None);
+    loggable.set_fragment(None);
+    loggable.into()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::{
+        io,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicU32, Ordering},
+        },
+    };
+
+    use tracing::instrument::WithSubscriber as _;
 
     use super::*;
+
+    fn down() -> io::Error {
+        io::Error::new(io::ErrorKind::ConnectionRefused, "down")
+    }
+
+    fn url() -> Url {
+        Url::parse("https://idp.example/realms/app/.well-known/openid-configuration")
+            .expect("static URL")
+    }
+
+    #[derive(Debug)]
+    struct Discovery(io::Error);
+
+    impl std::fmt::Display for Discovery {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("OIDC discovery failed")
+        }
+    }
+
+    impl Error for Discovery {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    #[derive(Clone)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("capture lock").write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn retries_until_success_and_stops_on_permanent_errors() {
         let calls = AtomicU32::new(0);
         let result = retry_within(
+            &url(),
             Duration::from_secs(60),
-            |error: &&str| *error == "down",
+            |error: &io::Error| error.kind() == io::ErrorKind::ConnectionRefused,
             || {
                 let call = calls.fetch_add(1, Ordering::SeqCst);
-                async move { if call < 3 { Err("down") } else { Ok(call) } }
+                async move { if call < 3 { Err(down()) } else { Ok(call) } }
             },
         )
         .await;
         assert!(matches!(result, Ok(3)));
 
         let permanent = retry_within(
+            &url(),
             Duration::from_secs(60),
-            |_: &&str| false,
-            || async { Err::<(), _>("mismatch") },
+            |_: &io::Error| false,
+            || async { Err::<(), _>(io::Error::other("mismatch")) },
         )
         .await;
-        assert!(matches!(
-            permanent,
-            Err(RetryFailure::Permanent("mismatch"))
-        ));
+        assert!(
+            matches!(&permanent, Err(RetryFailure::Permanent(error)) if error.to_string() == "mismatch")
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn gives_up_with_the_last_error_after_the_budget() {
         let budget = Duration::from_secs(10);
         let started = Instant::now();
-        let result = retry_within(budget, |_: &&str| true, || async { Err::<(), _>("down") }).await;
-        assert!(matches!(result, Err(RetryFailure::Exhausted("down"))));
+        let result = retry_within(
+            &url(),
+            budget,
+            |_: &io::Error| true,
+            || async { Err::<(), _>(down()) },
+        )
+        .await;
+        assert!(matches!(result, Err(RetryFailure::Exhausted(_))));
         assert!(started.elapsed() >= budget);
         assert!(started.elapsed() < budget + RETRY_MAX);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_retry_logs_the_discovery_url_and_the_root_cause() {
+        let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer = Captured(Arc::clone(&output));
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let mut discovery_url = url();
+        discovery_url.set_query(Some("client_secret=hidden"));
+        let calls = AtomicU32::new(0);
+        let result = retry_within(
+            &discovery_url,
+            Duration::from_secs(60),
+            |_: &Discovery| true,
+            || {
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if call < 1 {
+                        Err(Discovery(down()))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+        )
+        .with_subscriber(subscriber)
+        .await;
+        assert!(result.is_ok());
+        let logs = String::from_utf8(output.lock().expect("capture lock").clone()).expect("logs");
+        assert!(
+            logs.contains(
+                "discovery_url=https://idp.example/realms/app/.well-known/openid-configuration "
+            ),
+            "{logs}"
+        );
+        assert!(logs.contains("error=OIDC discovery failed: down"), "{logs}");
+        assert!(!logs.contains("hidden"), "{logs}");
+    }
+
+    #[test]
+    fn loggable_urls_drop_credentials_query_and_fragment() {
+        let url = Url::parse("https://user:pass@idp.example/realms/app?token=abc#frag")
+            .expect("static URL");
+        assert_eq!(loggable_url(&url), "https://idp.example/realms/app");
     }
 }

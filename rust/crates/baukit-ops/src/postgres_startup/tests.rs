@@ -1,10 +1,16 @@
-use std::{borrow::Cow, error::Error as StdError, fmt, io, time::Duration};
+use std::{
+    borrow::Cow,
+    error::Error as StdError,
+    fmt, io,
+    net::{Ipv4Addr, SocketAddr},
+    time::Duration,
+};
 
 use baukit_config::{DatabaseConfig, Secret};
 use baukit_test::start_postgres;
 use tokio::{
     io::copy_bidirectional,
-    net::{TcpListener, TcpStream},
+    net::{TcpSocket, TcpStream},
     task::JoinHandle,
     time::Instant,
 };
@@ -119,7 +125,8 @@ async fn invalid_url_fails_without_retrying() {
 
 #[tokio::test]
 async fn unreachable_server_exhausts_the_budget() {
-    let port = free_port().await;
+    let reserved = ReservedPort::new();
+    let port = reserved.port();
     let error = connect_with_backoff(&config(&local_url(port, "postgres")), SHORT_BUDGET)
         .await
         .expect_err("nothing listens");
@@ -137,7 +144,8 @@ fn migration_options_drop_request_sized_timeouts() {
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn pool_connects_when_postgres_starts_after_the_connect_began() {
-    let port = free_port().await;
+    let reserved = ReservedPort::new();
+    let port = reserved.port();
     let started = Instant::now();
     let url = local_url(port, "postgres");
     let connect =
@@ -145,7 +153,7 @@ async fn pool_connects_when_postgres_starts_after_the_connect_began() {
 
     let container = start_postgres().await.expect("start PostgreSQL");
     tokio::time::sleep(LATE_START.saturating_sub(started.elapsed())).await;
-    let _proxy = forward(port, container.connection_url()).await;
+    let _proxy = forward(reserved, container.connection_url());
 
     let pool = connect
         .await
@@ -162,14 +170,15 @@ async fn pool_connects_when_postgres_starts_after_the_connect_began() {
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn migration_pool_connects_when_postgres_starts_late() {
-    let port = free_port().await;
+    let reserved = ReservedPort::new();
+    let port = reserved.port();
     let url = local_url(port, "postgres");
     let connect =
         tokio::spawn(async move { connect_for_migrations(&config(&url), TEST_BUDGET).await });
 
     let container = start_postgres().await.expect("start PostgreSQL");
     tokio::time::sleep(LATE_START).await;
-    let _proxy = forward(port, container.connection_url()).await;
+    let _proxy = forward(reserved, container.connection_url());
 
     let pool = connect
         .await
@@ -199,9 +208,20 @@ async fn wrong_password_fails_without_waiting_for_the_budget() {
     assert!(started.elapsed() < SHORT_BUDGET);
 }
 
-async fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    listener.local_addr().expect("address").port()
+struct ReservedPort(TcpSocket);
+
+impl ReservedPort {
+    fn new() -> Self {
+        let socket = TcpSocket::new_v4().expect("socket");
+        socket
+            .bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+            .expect("bind");
+        Self(socket)
+    }
+
+    fn port(&self) -> u16 {
+        self.0.local_addr().expect("address").port()
+    }
 }
 
 fn local_url(port: u16, database: &str) -> String {
@@ -232,10 +252,8 @@ impl Drop for Proxy {
     }
 }
 
-async fn forward(port: u16, url: &str) -> Proxy {
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .expect("bind proxy");
+fn forward(reserved: ReservedPort, url: &str) -> Proxy {
+    let listener = reserved.0.listen(1024).expect("listen");
     let target = target_address(url);
     Proxy(tokio::spawn(async move {
         while let Ok((mut inbound, _)) = listener.accept().await {

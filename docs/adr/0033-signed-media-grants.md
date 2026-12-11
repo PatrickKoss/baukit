@@ -35,7 +35,8 @@ media path. The signature is HMAC-SHA256 over the string from
   `MAX_PATH_BYTES` of plain segments.
 - The edge verifier is `deploy/media-grants/njs/media-grant.js`. It reads its
   keys from `MEDIA_GRANT_KEY_ID`, `MEDIA_GRANT_SIGNING_KEY` and the two
-  `MEDIA_GRANT_PREVIOUS_*` variables, so no nginx variable holds a secret. It
+  `MEDIA_GRANT_PREVIOUS_*` variables, or from the files their `_FILE` forms
+  name, so no nginx variable holds a secret. It
   refuses every request with 403 when the keys are invalid, and it rejects
   encoded paths, extra query fields and absolute-form request targets.
 - The product decides which paths a user may play and signs a grant per

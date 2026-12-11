@@ -4,12 +4,13 @@ A step's key hashes its name, a format version, the gate machinery (settings fil
 step script, this directory's Python modules), the `BAUKIT_*` variables outside
 `CONTEXT_EXCLUDED` and `SCOPE_VARIABLES`, the output of the host tool probes the step
 uses, and the sorted (path, blob id) pairs of its inputs. The inputs are every tracked
-file that `--affected` would send to the step: files whose `[quality.affected]` globs
-name one of its tokens, files that match a shared glob, and files that match no
-affected glob, which `--affected` turns into a full gate. Steps of mode `always` or
-`affected` take the whole tracked tree. The inputs come from the step's globs over the
-whole tree, not from the changed files, so a full run and an affected run on the same
-commit give a step the same key, and a pass in one counts for the other.
+file that `--affected` would send to the step, as gate.py's `select_path` decides it:
+files whose `[quality.affected]` globs name one of its tokens, and files that turn
+`--affected` into a full gate (a shared glob no narrower affected glob claims, or no
+affected glob at all). Steps of mode `always` or `affected` take the whole tracked tree,
+and only they see a docs_only file. The inputs come from the step's globs over the whole
+tree, not from the changed files, so a full run and an affected run on the same commit
+give a step the same key, and a pass in one counts for the other.
 
 A scoped step narrows its own work in an affected run (a package subset, tests changed
 since the base), so its key also holds the run scope: mode, tokens, Rust packages and
@@ -134,12 +135,9 @@ class StepSpec:
 
 @dataclass(frozen=True)
 class InputMap:
-    """The `--affected` selection map, with gate.py's glob compiler and token parser."""
+    """gate.py's `--affected` decision for one path: its base tokens, or None for a full gate."""
 
-    affected: Mapping[str, list[str]]
-    shared: list[str]
-    compile_glob: Callable[[str], re.Pattern[str]]
-    base_token: Callable[[str], str]
+    tokens_of: Callable[[str], frozenset[str] | None]
 
 
 @dataclass(frozen=True)
@@ -302,19 +300,7 @@ def tracked_blobs(git: Git) -> dict[str, str]:
 
 def classify(paths: Iterable[str], inputs: InputMap) -> dict[str, frozenset[str] | None]:
     """Map each path to the base tokens `--affected` gives it, or None for a full gate."""
-    shared = [inputs.compile_glob(glob) for glob in inputs.shared]
-    affected = [(inputs.compile_glob(glob), tokens) for glob, tokens in inputs.affected.items()]
-    classes: dict[str, frozenset[str] | None] = {}
-    for path in paths:
-        if any(pattern.fullmatch(path) for pattern in shared):
-            classes[path] = None
-            continue
-        hits = [tokens for pattern, tokens in affected if pattern.fullmatch(path)]
-        if not hits:
-            classes[path] = None
-            continue
-        classes[path] = frozenset(inputs.base_token(token) for tokens in hits for token in tokens)
-    return classes
+    return {path: inputs.tokens_of(path) for path in paths}
 
 
 def step_inputs(step: StepSpec, classes: Mapping[str, frozenset[str] | None]) -> list[str]:

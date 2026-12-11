@@ -17,6 +17,7 @@
 - `baukit.toml` takes `[release] live`, default `false`.
 - New products render `docs/README.md` and `docs/adr/README.md`, and `baukit doctor` expects both. `docs/adr/0001-backend-boundaries.md` has the ADR sections.
 - New products no longer render `docs/navigation-recipe.md`, `docs/resource-budgets.md`, `docs/fake-providers.md`, `docs/syncable-tables.md` or `docs/outbound-providers.md`. The guide pages `navigation.md`, `resource-budgets.md`, `integrations.md`, `data-and-sync.md` and `outbound-and-limits.md` hold that content, and the product's `docs/README.md` links them at the pinned tag.
+- The strict gate takes `--only NAME[,NAME...]`, which runs the named steps and the steps they list as `after` through `scripts/gate.py`, with its locks, timings and result cache. A rerun of a failed step then counts for the next full or affected run on the same inputs. `--step NAME` run by hand prints that it neither reads nor stores the cache.
 - `baukit doctor` validates `[quality.tiers] release_only` in strict products and fails a name that `scripts/quality-gate.sh --list-steps` does not print.
 - `baukit doctor` requires `scripts/gate_timing.py` and `scripts/gate_timing.test.py` in strict products. The gate needs them to write `timings.json`, prefix lane log lines with the seconds since the step started and check `[quality.lane_budget_seconds]`.
 

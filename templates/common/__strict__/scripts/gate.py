@@ -7,7 +7,9 @@ The calling script owns the step commands. It lists its steps with
 lane and its tokens, and `mode` is `always` (also a
 fast check under --affected), `selected` (runs when the full gate runs or a
 token selects it), or `affected` (runs only under --affected). This runner
-calls `<script> --step <name>` for each selected step.
+calls `<script> --step <name>` for each selected step. `--only NAME[,NAME...]`
+plans just the named steps and the steps they run after, with the same locks,
+timings and result cache as a full run.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import threading
 import time
 import tomllib
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -133,6 +135,8 @@ INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
 CANCEL_POLL_SECONDS = 0.2
 FAST_LANE = "fast"
 TIERS = ("full", "release")
+DEFAULT_TIER = "full"
+ONLY_REASON = "named by --only"
 # A full tier runs a release-only step when a path changed since the merge base with this ref
 # selects it.
 TIER_BASE = "origin/main"
@@ -240,6 +244,7 @@ def parse_steps(text: str) -> list[Step]:
     return steps
 
 
+@functools.cache
 def glob_pattern(glob: str) -> re.Pattern[str]:
     parts = []
     index = 0
@@ -280,6 +285,36 @@ def base_token(token: str) -> str:
     return token.partition(":")[0]
 
 
+@dataclass(frozen=True)
+class PathSelection:
+    reason: str
+    globs: tuple[str, ...] = ()
+    full: bool = False
+
+
+def select_path(
+    path: str, affected: Mapping[str, list[str]], shared: list[str], docs_only: tuple[str, ...]
+) -> PathSelection:
+    """Decide what one changed path selects: a full gate, the tokens of its globs, or no tokens."""
+    docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
+    if docs_glob is not None:
+        return PathSelection(f"{path} matches docs_only {docs_glob}: fast checks only")
+    globs = tuple(glob for glob in affected if matches(glob, path))
+    shared_glob = next(
+        (
+            glob
+            for glob in shared
+            if matches(glob, path) and not any(narrows(own, glob) for own in globs)
+        ),
+        None,
+    )
+    if shared_glob is not None:
+        return PathSelection(f"{path} matches shared path {shared_glob}: full gate", full=True)
+    if not globs:
+        return PathSelection(f"{path} matches no quality.affected glob: full gate", full=True)
+    return PathSelection("", globs)
+
+
 def select(
     changed: list[str],
     affected: dict[str, list[str]],
@@ -291,28 +326,32 @@ def select(
     tokens: set[str] = set()
     reasons = []
     for path in changed:
-        docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
-        if docs_glob is not None:
-            reasons.append(f"{path} matches docs_only {docs_glob}: fast checks only")
+        chosen = select_path(path, affected, shared, docs_only)
+        if chosen.full:
+            return Selection(True, [chosen.reason])
+        if not chosen.globs:
+            reasons.append(chosen.reason)
             continue
-        globs = [glob for glob in affected if matches(glob, path)]
-        shared_glob = next(
-            (
-                glob
-                for glob in shared
-                if matches(glob, path) and not any(narrows(own, glob) for own in globs)
-            ),
-            None,
-        )
-        if shared_glob is not None:
-            return Selection(True, [f"{path} matches shared path {shared_glob}: full gate"])
-        if not globs:
-            return Selection(True, [f"{path} matches no quality.affected glob: full gate"])
-        for glob in globs:
+        for glob in chosen.globs:
             tokens.update(affected[glob])
-            chosen = ", ".join(affected[glob]) or "fast checks only"
-            reasons.append(f"{path} matches {glob}: {chosen}")
+            names = ", ".join(affected[glob]) or "fast checks only"
+            reasons.append(f"{path} matches {glob}: {names}")
     return Selection(False, reasons, tokens)
+
+
+def input_map(settings: dict) -> InputMap:
+    """The cache's view of `select_path`: a path's base tokens, or None for a full gate."""
+    affected = settings.get("quality", {}).get("affected", {})
+    shared = shared_paths(settings)
+    docs_only = docs_only_paths(settings)
+
+    def tokens_of(path: str) -> frozenset[str] | None:
+        chosen = select_path(path, affected, shared, docs_only)
+        if chosen.full:
+            return None
+        return frozenset(base_token(token) for glob in chosen.globs for token in affected[glob])
+
+    return InputMap(tokens_of)
 
 
 def unknown_tokens(affected: dict[str, list[str]], steps: list[Step]) -> list[str]:
@@ -1892,12 +1931,7 @@ def result_cache(
     request = CacheRequest(
         [StepSpec(item.step.name, item.step.mode, item.step.tokens) for item in planned],
         settings,
-        InputMap(
-            settings.get("quality", {}).get("affected", {}),
-            shared_paths(settings),
-            glob_pattern,
-            base_token,
-        ),
+        input_map(settings),
         gate_machinery(arguments),
         environment,
         arguments.no_cache,
@@ -2011,14 +2045,108 @@ def cost_lines(costs: dict[str, StepCost]) -> list[str]:
 def tier_plan(
     arguments: argparse.Namespace, settings: dict, steps: list[Step], selection: Selection
 ) -> tuple[list[PlannedStep], list[str]]:
-    """Plan the run; a full tier without --affected leaves out unreached release-only steps."""
+    """Plan the run; a full tier without --affected or --only leaves out unreached release-only
+    steps."""
     planned = plan(steps, selection)
     release_only = release_only_steps(settings)
-    if arguments.affected or arguments.tier == "release" or not release_only:
+    named = arguments.only is not None
+    if named or arguments.affected or arguments.tier == "release" or not release_only:
         return planned, []
     reached = tier_selection(merge_base_changes(TIER_BASE), settings, TIER_BASE)
     selection.reasons.extend(reached.reasons)
     return apply_tier(planned, release_only, reached)
+
+
+def parse_only(value: str) -> tuple[str, ...]:
+    return tuple(name for name in value.split(",") if name)
+
+
+def only_error(arguments: argparse.Namespace, steps: list[Step]) -> str | None:
+    """Reject an --only list that names nothing or unknown steps, or comes with --tier."""
+    if arguments.only is None:
+        return None
+    if not arguments.only:
+        return "gate: --only needs one or more step names, separated by commas"
+    if arguments.tier is not None:
+        return "gate: --only runs the named steps whatever the tier; drop --tier"
+    known = {step.name for step in steps}
+    unknown = [name for name in arguments.only if name not in known]
+    if unknown:
+        return (
+            f"gate: --only names unknown steps: {', '.join(unknown)}; "
+            "--list-steps prints the step table"
+        )
+    return None
+
+
+def only_plan(
+    planned: list[PlannedStep], names: tuple[str, ...], base: str | None
+) -> tuple[list[PlannedStep], str | None]:
+    """Keep the named steps and every step they run after, or say which name the run leaves out.
+
+    A step that runs needs what the steps it lists as `after` install or build, the rule the
+    result cache follows too, so they come along, and they come from the cache only when every
+    step that runs after them does.
+    """
+    by_name = {item.step.name: item.step for item in planned}
+    left_out = [name for name in names if name not in by_name]
+    if left_out:
+        why = (
+            f"--affected {base} does not select them"
+            if base
+            else "steps of mode affected run only under --affected"
+        )
+        return [], f"gate: --only names steps this run leaves out: {', '.join(left_out)} ({why})"
+    reasons = dict.fromkeys(names, ONLY_REASON)
+    pending = list(names)
+    while pending:
+        name = pending.pop()
+        for dependency in by_name[name].after:
+            if dependency in by_name and dependency not in reasons:
+                reasons[dependency] = f"runs before {name}"
+                pending.append(dependency)
+    kept = [
+        PlannedStep(item.step, reasons[item.step.name])
+        for item in planned
+        if item.step.name in reasons
+    ]
+    return kept, None
+
+
+def scope_reason(arguments: argparse.Namespace) -> str:
+    if arguments.only is not None:
+        return f"only {', '.join(arguments.only)} and the steps they run after"
+    return f"tier {arguments.tier or DEFAULT_TIER}"
+
+
+@dataclass
+class RunPlan:
+    mode: str
+    selection: Selection
+    changed: list[str]
+    planned: list[PlannedStep]
+    skipped: list[str]
+
+
+def plan_run(arguments: argparse.Namespace, settings: dict, steps: list[Step]) -> RunPlan | str:
+    """Select and plan the run's steps, or return the message that refuses the run."""
+    if arguments.affected:
+        changed = changed_files(arguments.affected)
+        affected = settings.get("quality", {}).get("affected", {})
+        unknown = unknown_tokens(affected, steps)
+        if unknown:
+            return f"gate: quality.affected names unknown lanes or steps: {', '.join(unknown)}"
+        selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
+    else:
+        changed = []
+        selection = Selection(True, [scope_reason(arguments)])
+    mode = "affected" if arguments.affected and not selection.full else "full"
+    planned, skipped = tier_plan(arguments, settings, steps, selection)
+    if arguments.only is not None:
+        planned, left_out = only_plan(planned, arguments.only, arguments.affected)
+        if left_out:
+            return left_out
+    return RunPlan(mode, selection, changed, planned, skipped)
 
 
 def run_command(arguments: argparse.Namespace) -> int:
@@ -2028,10 +2156,10 @@ def run_command(arguments: argparse.Namespace) -> int:
     ).stdout
     steps = parse_steps(listing)
     settings = load_settings(Path(arguments.settings))
-    mode = "affected" if arguments.affected else "full"
     light = light_settings(settings)
     name_error = (
-        unknown_names_error(settings, light, steps)
+        only_error(arguments, steps)
+        or unknown_names_error(settings, light, steps)
         or fast_lane_wait_error(steps, resource_map(settings))
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
@@ -2048,23 +2176,12 @@ def run_command(arguments: argparse.Namespace) -> int:
     if name_error:
         print(name_error, file=sys.stderr)
         return 2
-    if arguments.affected:
-        changed = changed_files(arguments.affected)
-        affected = settings.get("quality", {}).get("affected", {})
-        unknown = unknown_tokens(affected, steps)
-        if unknown:
-            print(
-                f"gate: quality.affected names unknown lanes or steps: {', '.join(unknown)}",
-                file=sys.stderr,
-            )
-            return 2
-        selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
-    else:
-        changed = []
-        selection = Selection(True, [f"tier {arguments.tier}"])
-    if selection.full:
-        mode = "full"
-    planned, skipped = tier_plan(arguments, settings, steps, selection)
+    run_plan = plan_run(arguments, settings, steps)
+    if isinstance(run_plan, str):
+        print(run_plan, file=sys.stderr)
+        return 2
+    mode, selection, changed = run_plan.mode, run_plan.selection, run_plan.changed
+    planned, skipped = run_plan.planned, run_plan.skipped
     environment = run_environment(mode, arguments.affected, selection)
     packages = rust_packages(arguments.cargo_workspace, mode, selection, changed, environment)
     extras = [f"skipped {line}" for line in skipped] + ([packages] if packages else [])
@@ -2136,7 +2253,8 @@ def main(argv: list[str]) -> int:
     run.add_argument("--name", default="quality gate")
     scope = run.add_mutually_exclusive_group()
     scope.add_argument("--affected", metavar="BASE")
-    scope.add_argument("--tier", choices=TIERS, default="full")
+    scope.add_argument("--tier", choices=TIERS)
+    run.add_argument("--only", metavar="STEP[,STEP...]", type=parse_only)
     run.add_argument("--cargo-workspace")
     run.add_argument("--plan", action="store_true")
     run.add_argument("--no-cache", action="store_true")

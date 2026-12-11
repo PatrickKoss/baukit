@@ -103,8 +103,9 @@ spec:
               spec:
                 limits:
                   - type: Container
+                    (default.cpu): null
+                    (max.cpu): null
                     max:
-                      cpu: "2"
                       memory: 2Gi
         - script:
             content: |

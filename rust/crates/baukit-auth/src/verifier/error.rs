@@ -40,8 +40,14 @@ pub enum VerificationError {
     #[error("JWKS request timed out")]
     JwksTimeout,
     /// Discovery kept failing with transient errors until the startup budget ran out.
-    #[error("OIDC discovery did not succeed within the startup budget")]
-    DiscoveryBudgetExhausted(#[source] Box<VerificationError>),
+    #[error("OIDC discovery at {discovery_url} did not succeed within the startup budget")]
+    DiscoveryBudgetExhausted {
+        /// The discovery URL, without user info, query or fragment.
+        discovery_url: String,
+        /// The error of the last attempt.
+        #[source]
+        last: Box<VerificationError>,
+    },
     /// JWKS failed while sending the request or reading the response.
     #[error("JWKS request failed")]
     JwksRequest(#[source] Box<EgressError>),
@@ -136,7 +142,7 @@ impl VerificationError {
             Self::Unavailable
             | Self::DiscoveryTimeout
             | Self::JwksTimeout
-            | Self::DiscoveryBudgetExhausted(_) => true,
+            | Self::DiscoveryBudgetExhausted { .. } => true,
             Self::DiscoveryRequest(error) | Self::JwksRequest(error) => error.is_retryable(),
             Self::DiscoveryStatus(status) | Self::JwksStatus(status) => {
                 is_transient_status(*status)

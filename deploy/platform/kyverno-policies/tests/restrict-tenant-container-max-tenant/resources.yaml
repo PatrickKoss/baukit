@@ -5,7 +5,6 @@ metadata:
   labels:
     baukit.dev/tenant: "true"
   annotations:
-    baukit.dev/container-max-cpu: "4"
     baukit.dev/container-max-memory: 6Gi
 ---
 apiVersion: v1

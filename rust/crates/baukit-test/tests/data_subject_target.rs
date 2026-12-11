@@ -868,12 +868,19 @@ async fn delay_allows_lost_response_reconciliation_and_request_observations() ->
         Script::new(Outcome::NotFound).with_fault(Fault::Delay(Duration::from_millis(120))),
     )?;
     let client = client();
-    let result = keyed_post(&client, &format!("{}{ERASE}", server.base_url()))
+    let lost = keyed_post(&client, &format!("{}{ERASE}", server.base_url()))
         .json(&body(SUBJECT))
-        .timeout(Duration::from_millis(40))
-        .send()
-        .await;
-    assert!(result.is_err_and(|error| error.is_timeout()));
+        .send();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            biased;
+            () = async {
+                while server.received_requests().is_empty() { tokio::task::yield_now().await; }
+            } => {}
+            response = lost => panic!("delayed response arrived before the client gave up: {}", response.is_ok()),
+        }
+    })
+    .await?;
     let before = tokio::time::Instant::now();
     let replay = start(&client, &server, ERASE, SUBJECT).await?;
     assert!(before.elapsed() >= Duration::from_millis(120));

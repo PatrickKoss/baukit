@@ -217,13 +217,17 @@ tests:
         alertname: BaukitCnpgConnectionsSaturated
         exp_alerts: []
 
-  - name: a full WAL volume of a CNPG instance fires BaukitCnpgVolumeFilling
+  - name: a full WAL volume on a capacity-enforcing class fires BaukitCnpgVolumeFilling
     interval: 1m
     input_series:
       - series: 'kubelet_volume_stats_used_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1-wal"}'
         values: '90x30'
       - series: 'kubelet_volume_stats_capacity_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1-wal"}'
         values: '100x30'
+      - series: 'kube_persistentvolumeclaim_info{job="kube-state-metrics",namespace="postgres",persistentvolumeclaim="postgres-cluster-1-wal",storageclass="longhorn"}'
+        values: '1x30'
+      - series: 'kube_storageclass_info{job="kube-state-metrics",storageclass="longhorn",provisioner="driver.longhorn.io"}'
+        values: '1x30'
       - series: 'cnpg_collector_up{cluster="postgres-cluster",namespace="postgres",pod="postgres-cluster-1"}'
         values: '1x30'
     alert_rule_test:
@@ -237,10 +241,12 @@ tests:
               persistentvolumeclaim: postgres-cluster-1-wal
               pod: postgres-cluster-1
             exp_annotations:
-              summary: PostgreSQL volume postgres/postgres-cluster-1-wal is over 80% full
+              summary: PostgreSQL storage of postgres/postgres-cluster-1 is over 80% full
               description: >-
-                The CNPG volume postgres/postgres-cluster-1-wal is
-                90% full. PostgreSQL stops accepting writes when it fills.
+                The CNPG instance postgres/postgres-cluster-1 has filled
+                90% of its volume. On storage classes that do not enforce
+                capacity, such as local-path, this compares database size plus WAL with the PVC request.
+                PostgreSQL stops accepting writes when a capacity-enforcing volume fills.
               runbook_url: RUNBOOK_BASE_URL/cnpg-volume-filling
   - name: a half-full CNPG volume and a full non-CNPG volume stay quiet
     interval: 1m
@@ -259,3 +265,64 @@ tests:
       - eval_time: 25m
         alertname: BaukitCnpgVolumeFilling
         exp_alerts: []
+  - name: a local-path volume on a nearly full host disk with a small database stays quiet
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '939760319201x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1080184274944x30'
+      - series: 'kube_persistentvolumeclaim_info{job="kube-state-metrics",namespace="postgres",persistentvolumeclaim="postgres-cluster-1",storageclass="local-path"}'
+        values: '1x30'
+      - series: 'kube_storageclass_info{job="kube-state-metrics",storageclass="local-path",provisioner="rancher.io/local-path"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_resource_requests_storage_bytes{job="kube-state-metrics",namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '2147483648x30'
+      - series: 'cnpg_pg_database_size_bytes{namespace="postgres",pod="postgres-cluster-1",datname="app"}'
+        values: '368050176x30'
+      - series: 'cnpg_collector_pg_wal{namespace="postgres",pod="postgres-cluster-1",value="size"}'
+        values: '67108864x30'
+      - series: 'cnpg_collector_up{cluster="postgres-cluster",namespace="postgres",pod="postgres-cluster-1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitCnpgVolumeFilling
+        exp_alerts: []
+  - name: a database that outgrows its local-path request fires BaukitCnpgVolumeFilling
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '324055282483x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1080184274944x30'
+      - series: 'kube_persistentvolumeclaim_info{job="kube-state-metrics",namespace="postgres",persistentvolumeclaim="postgres-cluster-1",storageclass="local-path"}'
+        values: '1x30'
+      - series: 'kube_storageclass_info{job="kube-state-metrics",storageclass="local-path",provisioner="rancher.io/local-path"}'
+        values: '1x30'
+      - series: 'kube_persistentvolumeclaim_resource_requests_storage_bytes{job="kube-state-metrics",namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '2147483648x30'
+      - series: 'cnpg_pg_database_size_bytes{namespace="postgres",pod="postgres-cluster-1",datname="app"}'
+        values: '1879048192x30'
+      - series: 'cnpg_pg_database_size_bytes{namespace="postgres",pod="postgres-cluster-1",datname="postgres"}'
+        values: '8388608x30'
+      - series: 'cnpg_collector_pg_wal{namespace="postgres",pod="postgres-cluster-1",value="size"}'
+        values: '260046848x30'
+      - series: 'cnpg_collector_up{cluster="postgres-cluster",namespace="postgres",pod="postgres-cluster-1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgVolumeFilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-1
+            exp_annotations:
+              summary: PostgreSQL storage of postgres/postgres-cluster-1 is over 80% full
+              description: >-
+                The CNPG instance postgres/postgres-cluster-1 has filled
+                100% of its volume. On storage classes that do not enforce
+                capacity, such as local-path, this compares database size plus WAL with the PVC request.
+                PostgreSQL stops accepting writes when a capacity-enforcing volume fills.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-volume-filling
