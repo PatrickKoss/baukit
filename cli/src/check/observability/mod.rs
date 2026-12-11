@@ -331,6 +331,9 @@ impl<'a> Check<'a> {
             {
                 self.error(location, problem);
             }
+            for (location, problem) in dashboards::exemplar_problems(&document, &display) {
+                self.error(location, problem);
+            }
         }
         Ok(())
     }
