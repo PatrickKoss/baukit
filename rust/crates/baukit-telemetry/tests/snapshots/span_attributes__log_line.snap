@@ -1,0 +1,14 @@
+---
+source: crates/baukit-telemetry/tests/span_attributes.rs
+expression: log_line
+---
+{
+  "level": "INFO",
+  "message": "job claimed",
+  "outcome": "claimed",
+  "request_id": "req-1",
+  "span_id": "[span-id]",
+  "target": "span_attributes",
+  "timestamp": "[timestamp]",
+  "trace_id": "[trace-id]"
+}

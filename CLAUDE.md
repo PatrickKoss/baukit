@@ -133,14 +133,22 @@ iframe never reports ready. The script needs unprivileged user namespaces.
 
 ### Golden snapshot trees
 
-`cli/tests/snapshots/*.tree` pins a SHA-256 per generated file. Any template or
-generator change makes those tests fail. Regenerate them, then read the diff and
-confirm every changed path is one you meant to touch:
+`cli/tests/snapshots/*.tree` pins a SHA-256 per generated file, and
+`*.bodies` next to it stores every text file under 4 KiB. Any template or
+generator change makes those tests fail with the changed paths and a line diff
+for each stored body. `bless_snapshots` prints the same report while it
+rewrites them. Read it and confirm every changed path is one you meant to touch:
 
 ```bash
 cargo run --manifest-path cli/Cargo.toml --example bless_snapshots
 git diff --stat cli/tests/snapshots/
 ```
+
+Other snapshots use insta (`cli/tests/snapshots/output/`, `tests/snapshots/` in
+`rust/crates`). The gate runs them with `INSTA_UPDATE=no`, so a missing or
+changed snapshot fails, and a whole-workspace `rust-tests` or `cli-tests` run
+fails on a `.snap` file no test read. Review changes with `cargo insta review`
+(cargo-insta is pinned in `mise.toml`), never by accepting them unread.
 
 ### Generated-fixture check
 

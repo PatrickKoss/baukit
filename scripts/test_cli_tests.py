@@ -15,6 +15,8 @@ case "$1 $2" in
   "nextest --version") echo "cargo-nextest ${FAKE_NEXTEST_VERSION} (abc 2026-01-01)" ;;
   "nextest run")
     echo "nextest $*" >> "$FAKE_LOG"
+    references=$INSTA_SNAPSHOT_REFERENCES_FILE
+    [ -z "${FAKE_SNAPSHOT_REFERENCE:-}" ] || echo "$FAKE_SNAPSHOT_REFERENCE" >> "$references"
     mkdir -p "$FAKE_TARGET/nextest/gate"
     echo "<testsuites/>" > "$FAKE_TARGET/nextest/gate/junit.xml"
     exit "${FAKE_NEXTEST_STATUS:-0}" ;;
@@ -37,6 +39,8 @@ class CliTestsScriptTests(unittest.TestCase):
         self.log = scratch / "log"
         self.reports = scratch / "reports"
         self.reports.mkdir()
+        self.snapshots = scratch / "cli" / "tests" / "snapshots" / "output"
+        self.snapshots.mkdir(parents=True)
         self.environment = {
             **os.environ,
             "PATH": f"{bin_directory}:{os.environ['PATH']}",
@@ -44,6 +48,7 @@ class CliTestsScriptTests(unittest.TestCase):
             "FAKE_TARGET": str(scratch / "target"),
             "FAKE_NEXTEST_VERSION": pinned_nextest(),
             "BAUKIT_GATE_TEST_REPORT_DIR": str(self.reports),
+            "BAUKIT_INSTA_SNAPSHOT_ROOT": str(scratch / "cli"),
         }
 
     def run_script(self, **extra: str) -> subprocess.CompletedProcess:
@@ -71,6 +76,18 @@ class CliTestsScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue((self.reports / "cli-tests.xml").is_file())
         self.assertTrue(self.logged()[-1].startswith("doctests "))
+
+    def test_a_stray_snapshot_fails_only_when_the_caller_asks(self):
+        stray = self.snapshots / "check_output__stray.snap"
+        stray.write_text("value\n", encoding="utf-8")
+        self.assertEqual(self.run_script().returncode, 0)
+        result = self.run_script(BAUKIT_INSTA_UNREFERENCED="reject")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(stray.resolve()), result.stderr)
+        read = self.run_script(
+            BAUKIT_INSTA_UNREFERENCED="reject", FAKE_SNAPSHOT_REFERENCE=str(stray)
+        )
+        self.assertEqual(read.returncode, 0, read.stderr)
 
     def test_refuses_a_nextest_other_than_the_pin(self):
         result = self.run_script(FAKE_NEXTEST_VERSION="0.0.1")

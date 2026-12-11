@@ -16,12 +16,15 @@ test_threads=${BAUKIT_RUST_TEST_THREADS:-8}
 
 # shellcheck source=scripts/nextest-postgres.sh
 . scripts/nextest-postgres.sh
+# shellcheck source=scripts/insta-snapshots.sh
+. scripts/insta-snapshots.sh
 require_pinned_nextest rust-tests
 
-trap remove_shared_postgres EXIT
+trap 'remove_shared_postgres; insta_end' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 start_shared_postgres rust-tests.sh
+insta_begin
 
 status=0
 cargo nextest run --manifest-path rust/Cargo.toml --profile gate "$@" \
@@ -34,4 +37,8 @@ if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
 fi
 
 cargo test --manifest-path rust/Cargo.toml "$@" --doc -- --include-ignored || status=1
+# Only a whole-workspace run reads every snapshot.
+if [ "$*" = --workspace ]; then
+  insta_reject_unreferenced rust-tests "${BAUKIT_INSTA_SNAPSHOT_ROOT:-rust}" || status=1
+fi
 exit "$status"

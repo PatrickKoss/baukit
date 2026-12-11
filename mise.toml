@@ -15,6 +15,7 @@ swift = "6.4.0"
 "github:sbdchd/squawk" = { version = "2.74.0", bin = "squawk", rename_exe = "squawk" }
 "cargo:cargo-fuzz" = "0.13.2"
 "cargo:cargo-nextest" = "0.9.140"
+"cargo:cargo-insta" = "1.49.0"
 "cargo:cargo-mutants" = "27.1.0"
 "cargo:kani-verifier" = { version = "0.68.0", postinstall = "cargo kani setup" }
 # Verus release zip with its own z3; it verifies rust/verus with the pinned rust toolchain above.

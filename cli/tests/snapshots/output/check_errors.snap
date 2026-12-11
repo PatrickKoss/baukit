@@ -1,0 +1,27 @@
+---
+source: tests/check_output.rs
+expression: output
+---
+## unknown rule
+exit: 2
+--- stdout
+--- stderr
+error: unknown rule `nope`; known rules: lints, file-size, suppressions, patterns, operability, agent-docs, docs, observability, template-files, fuzz-lockfile, security, security-txt, policy, compliance, data-inventory, continuity, trace-build, model-traces, proofs, runbooks
+
+## raised limit
+exit: 2
+--- stdout
+--- stderr
+error: baukit-check.toml: file-size rust-max-lines may only be lowered below 1000
+
+## unknown flag
+exit: 2
+--- stdout
+--- stderr
+error: unexpected argument '--no-such-flag' found
+
+  tip: to pass '--no-such-flag' as a value, use '-- --no-such-flag'
+
+Usage: baukit check [OPTIONS] [RULES]...
+
+For more information, try '--help'.

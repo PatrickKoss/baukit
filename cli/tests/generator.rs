@@ -17,7 +17,7 @@ mod snapshot_tree;
 use snapshot_flavors::snapshot_flavors;
 
 type Tree = std::collections::BTreeMap<PathBuf, Vec<u8>>;
-use snapshot_tree::{read_tree, render_hash_snapshot, sha256_hex, symlink_target};
+use snapshot_tree::{read_tree, sha256_hex, symlink_target, tree_report};
 
 #[cfg(unix)]
 use std::{
@@ -230,6 +230,10 @@ fn generated_text_is_whitespace_clean_in_every_snapshot_flavor() -> anyhow::Resu
     Ok(())
 }
 
+fn assert_tree_matches(name: &str, tree: &Tree) -> anyhow::Result<()> {
+    tree_report(name, tree)?.map_or(Ok(()), |report| Err(anyhow::anyhow!(report)))
+}
+
 #[test]
 fn backend_generation_matches_golden_tree_and_is_deterministic() -> anyhow::Result<()> {
     let first_parent = tempfile::tempdir()?;
@@ -244,9 +248,7 @@ fn backend_generation_matches_golden_tree_and_is_deterministic() -> anyhow::Resu
         "same inputs must produce identical bytes"
     );
 
-    let actual = render_hash_snapshot(&first_tree);
-    let expected = include_str!("snapshots/backend.tree");
-    assert_eq!(actual, expected, "generated backend tree changed");
+    assert_tree_matches("backend", &first_tree)?;
     let compose = fs::read_to_string(first.join("compose.yaml"))?;
     assert!(compose.contains("image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015"));
     assert!(compose.contains("postgres-data:/var/lib/postgresql\n"));
@@ -269,10 +271,7 @@ fn worker_generation_matches_golden_tree_and_records_capability() -> anyhow::Res
     let second = generate_new(&second_options)?;
     let first_tree = read_tree(&first)?;
     assert_eq!(first_tree, read_tree(&second)?);
-    assert_eq!(
-        render_hash_snapshot(&first_tree),
-        include_str!("snapshots/worker.tree")
-    );
+    assert_tree_matches("worker", &first_tree)?;
 
     let manifest = baukit_cli::read_manifest(&first)?;
     assert!(manifest.capabilities.components.backend());
@@ -341,7 +340,7 @@ fn generated_backend_is_rustfmt_clean_across_product_names() -> anyhow::Result<(
 fn mobile_generation_matches_golden_tree_and_is_deterministic() -> anyhow::Result<()> {
     assert_deterministic_snapshot(
         |parent| frontend_options(parent, "snapshot-app", true, false),
-        include_str!("snapshots/mobile.tree"),
+        "mobile",
     )
 }
 
@@ -433,7 +432,7 @@ fn generated_native_qa_targets_are_platform_specific_and_shell_valid() -> anyhow
 fn web_generation_matches_golden_tree_and_is_deterministic() -> anyhow::Result<()> {
     assert_deterministic_snapshot(
         |parent| frontend_options(parent, "snapshot-app", false, true),
-        include_str!("snapshots/web.tree"),
+        "web",
     )
 }
 
@@ -518,11 +517,7 @@ fn combined_generation_matches_golden_tree_and_records_capabilities() -> anyhow:
         first_tree, second_tree,
         "combined generation must be stable"
     );
-    assert_eq!(
-        render_hash_snapshot(&first_tree),
-        include_str!("snapshots/combined.tree"),
-        "generated combined tree changed"
-    );
+    assert_tree_matches("combined", &first_tree)?;
 
     let manifest = baukit_cli::read_manifest(&first)?;
     assert!(manifest.capabilities.components.backend());
@@ -966,10 +961,7 @@ fn strict_generation_is_capability_driven_and_matches_golden_tree() -> anyhow::R
     combined.components.insert(Component::Web);
     combined.quality = QualityProfile::Strict;
     let root = generate_new(&combined)?;
-    assert_eq!(
-        render_hash_snapshot(&read_tree(&root)?),
-        include_str!("snapshots/strict.tree")
-    );
+    assert_tree_matches("strict", &read_tree(&root)?)?;
     Ok(())
 }
 
@@ -1309,10 +1301,7 @@ fn oidc_generation_is_deterministic_and_records_the_optional_capability() -> any
     let second = generate_new(&second_options)?;
     let first_tree = read_tree(&first)?;
     assert_eq!(first_tree, read_tree(&second)?);
-    assert_eq!(
-        render_hash_snapshot(&first_tree),
-        include_str!("snapshots/auth.tree")
-    );
+    assert_tree_matches("auth", &first_tree)?;
 
     assert_oidc_manifest_and_packages(&first)?;
 
@@ -3322,7 +3311,7 @@ fn assert_deterministic_snapshot(
         first_tree, second_tree,
         "same inputs must produce identical bytes"
     );
-    assert_eq!(render_hash_snapshot(&first_tree), expected);
+    assert_tree_matches(expected, &first_tree)?;
     Ok(())
 }
 
@@ -5250,10 +5239,7 @@ fn mobile_pwa_generation_matches_golden_tree() -> anyhow::Result<()> {
     let mut product = frontend_options(parent.path(), "snapshot-app", true, false);
     product.components.insert(Component::Pwa);
     let root = generate_new(&product)?;
-    assert_eq!(
-        render_hash_snapshot(&read_tree(&root)?),
-        include_str!("snapshots/mobile-pwa.tree")
-    );
+    assert_tree_matches("mobile-pwa", &read_tree(&root)?)?;
     Ok(())
 }
 
@@ -5264,10 +5250,7 @@ fn remote_mcp_generation_matches_the_golden_tree() -> anyhow::Result<()> {
     generated.auth = Some(AuthProvider::Oidc);
     generated.components.insert(Component::Mcp);
     let root = generate_new(&generated)?;
-    assert_eq!(
-        render_hash_snapshot(&read_tree(&root)?),
-        include_str!("snapshots/mcp-remote.tree")
-    );
+    assert_tree_matches("mcp-remote", &read_tree(&root)?)?;
     let manifest = baukit_cli::read_manifest(&root)?;
     assert!(manifest.capabilities.components.mcp());
     assert!(!root.join("mcp").exists());
@@ -5657,7 +5640,7 @@ fn assert_managed_flavor(
         assert!(fs::read_to_string(root.join("web/package.json"))?.contains(sdk));
     }
     if mcp && web && mobile && !worker {
-        assert_eq!(render_hash_snapshot(&tree), snapshot);
+        assert_tree_matches(snapshot, &tree)?;
     }
     doctor(&root)?;
     Ok(())
@@ -5670,13 +5653,13 @@ fn managed_auth_providers_generate_every_flavor_with_a_provider_shaped_local_rea
         (
             AuthProvider::Clerk,
             "@clerk/clerk-js",
-            include_str!("snapshots/clerk.tree"),
+            "clerk",
             "clerk active organization",
         ),
         (
             AuthProvider::Workos,
             "@workos-inc/authkit-js",
-            include_str!("snapshots/workos.tree"),
+            "workos",
             "workos organization",
         ),
     ] {
@@ -6490,16 +6473,8 @@ fn assert_platform_receiver_wiring(
 #[test]
 fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
     for (expected, auth, worker) in [
-        (
-            include_str!("snapshots/platform-standalone.tree"),
-            None,
-            false,
-        ),
-        (
-            include_str!("snapshots/platform.tree"),
-            Some(AuthProvider::Oidc),
-            true,
-        ),
+        ("platform-standalone", None, false),
+        ("platform", Some(AuthProvider::Oidc), true),
     ] {
         let parent = tempfile::tempdir()?;
         let mut generated = options(parent.path(), "snapshot-app");
@@ -6508,7 +6483,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
         generated.auth = auth;
         generated.components.set(Component::Worker, worker);
         let root = generate_new(&generated)?;
-        assert_eq!(render_hash_snapshot(&read_tree(&root)?), expected);
+        assert_tree_matches(expected, &read_tree(&root)?)?;
     }
     Ok(())
 }

@@ -51,3 +51,7 @@ paths = [
   '''^scripts/test_check_gitops_fixture\.py$''',
   '''^templates/web/web/src/runtime-config\.test\.ts$''',
 ]
+
+[[allowlists]]
+description = "Generated golden bodies of template output; their template-files.toml SHA-256 pins match generic-api-key, and the template sources are scanned themselves"
+paths = ['''^cli/tests/snapshots/[^/]+\.bodies$''']
