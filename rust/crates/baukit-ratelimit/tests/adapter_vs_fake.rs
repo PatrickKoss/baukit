@@ -13,7 +13,8 @@ use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, asse
 
 type TestError = Box<dyn Error + Send + Sync>;
 
-const KEYS: [&str; 3] = ["rl:df:a", "rl:df:b", "amount:df:a"];
+const QUOTA_KEYS: [&str; 2] = ["rl:group:df:a", "rl:group:df:b"];
+const BUDGET_KEYS: [&str; 2] = ["amount-budget:df:0:a", "amount-budget:df:0:b"];
 const QUOTAS: [(u64, u64); 2] = [(3, 1), (5, 0)];
 const QUOTA_PERIOD: Duration = Duration::from_secs(36_000);
 const BUDGET_WINDOW: Duration = Duration::from_secs(3_600);
@@ -39,19 +40,18 @@ enum Command {
 }
 
 fn generate(rng: &mut DifferentialRng) -> Command {
-    let key = rng.index(KEYS.len());
     match rng.below(3) {
         0 => Command::Check {
-            key,
+            key: rng.index(QUOTA_KEYS.len()),
             quota: rng.index(QUOTAS.len()),
         },
         1 => Command::Consume {
-            key,
+            key: rng.index(BUDGET_KEYS.len()),
             amount: rng.below(MAX_AMOUNT),
             limit: rng.index(LIMITS.len()),
         },
         _ => Command::Release {
-            key,
+            key: rng.index(BUDGET_KEYS.len()),
             amount: rng.below(MAX_AMOUNT),
             limit: rng.index(LIMITS.len()),
         },
@@ -110,19 +110,19 @@ impl<S: RateLimitStore + AmountBudgetStore> DifferentialSubject<Command> for Dri
                 let Ok(quota) = Quota::new(requests, QUOTA_PERIOD, burst) else {
                     return Observed::Failed;
                 };
-                self.store.check_and_consume(KEYS[key], quota).await.map_or(
-                    Observed::Failed,
-                    |decision| Observed::Decision {
+                self.store
+                    .check_and_consume(QUOTA_KEYS[key], quota)
+                    .await
+                    .map_or(Observed::Failed, |decision| Observed::Decision {
                         allowed: decision.allowed,
                         remaining: decision.remaining,
                         waits: !decision.retry_after.is_zero(),
-                    },
-                )
+                    })
             }
             Command::Consume { key, amount, limit } => budget(
                 self.store
                     .check_and_consume_amount(
-                        KEYS[key],
+                        BUDGET_KEYS[key],
                         amount,
                         LIMITS[limit],
                         self.now,
@@ -132,7 +132,13 @@ impl<S: RateLimitStore + AmountBudgetStore> DifferentialSubject<Command> for Dri
             ),
             Command::Release { key, amount, limit } => budget(
                 self.store
-                    .release_amount(KEYS[key], amount, LIMITS[limit], self.now, self.reset_at)
+                    .release_amount(
+                        BUDGET_KEYS[key],
+                        amount,
+                        LIMITS[limit],
+                        self.now,
+                        self.reset_at,
+                    )
                     .await,
             ),
         }
