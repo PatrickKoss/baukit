@@ -338,6 +338,24 @@
 # The baukit-app chart sets automountServiceAccountToken: false, so an app process has no reason to
 # look for a token. Failed opens count too: the attempt is the signal. runc probes the mount point while
 # it starts every container (FA live run, 2026-11-14), so runc itself is excluded.
+# A workload that mounts a token on purpose (a worker that creates Jobs through the API) labels its pods
+# baukit.dev/service-account-token=mounted. Its non-shell processes may then read the token, CA and
+# namespace files of the service account directory, and nothing else below it.
+- list: baukit_service_account_files
+  items:
+    - /var/run/secrets/kubernetes.io/serviceaccount/token
+    - /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    - /var/run/secrets/kubernetes.io/serviceaccount/namespace
+    - /run/secrets/kubernetes.io/serviceaccount/token
+    - /run/secrets/kubernetes.io/serviceaccount/ca.crt
+    - /run/secrets/kubernetes.io/serviceaccount/namespace
+
+- macro: baukit_declared_token_read
+  condition: >
+    (k8s.pod.label[baukit.dev/service-account-token] = mounted
+    and not proc.name in (shell_binaries)
+    and (fs.path.name in (baukit_service_account_files)))
+
 - rule: Baukit service account token access in app container
   desc: A baukit app process tried to open the Kubernetes service account directory.
   condition: >
@@ -345,6 +363,7 @@
     and baukit_app_container
     and not proc.name startswith runc
     and (fs.path.name startswith /var/run/secrets/kubernetes.io or fs.path.name startswith /run/secrets/kubernetes.io)
+    and not baukit_declared_token_read
   output: Baukit app process tried to read a service account token | path=%fs.path.name result=%evt.res process=%proc.name command=%proc.cmdline k8s_ns=%k8s.ns.name k8s_pod=%k8s.pod.name container=%container.name image=%container.image.repository:%container.image.tag
   priority: CRITICAL
   tags: [baukit, baukit_app, container, filesystem, mitre_credential_access, T1528]

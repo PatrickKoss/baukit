@@ -859,5 +859,61 @@ class ProtectedExecTest(unittest.TestCase):
         self.assertTrue(self.fires(event))
 
 
+
+TOKEN_RULE = "Baukit service account token access in app container"
+TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+WORKER_TOKEN_READ = {
+    "evt.type": "openat",
+    "container.id": "3f2a9c1d7b6e",
+    "k8s.ns.name": "bauvisite-executor",
+    "k8s.pod.label[baukit.dev/process]": "worker",
+    "proc.name": "worker",
+    "fs.path.name": TOKEN_PATH,
+}
+
+
+class ServiceAccountTokenRuleTest(unittest.TestCase):
+    definitions: FalcoDefinitions
+    condition: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        rules = BAUKIT_RULES.read_text(encoding="utf-8")
+        cls.definitions = falco_definitions(upstream_falco_rules(), rules)
+        cls.condition = next(
+            item["condition"] for item in yaml.safe_load(rules) if item.get("rule") == TOKEN_RULE
+        )
+
+    def fires(self, event: dict[str, str]) -> bool:
+        return matches(self.condition, event, self.definitions)
+
+    def test_a_token_read_without_the_label_fires(self) -> None:
+        self.assertTrue(self.fires(WORKER_TOKEN_READ))
+
+    def test_a_labelled_workload_reads_its_service_account_files(self) -> None:
+        declared = {**WORKER_TOKEN_READ, "k8s.pod.label[baukit.dev/service-account-token]": "mounted"}
+
+        for path in (TOKEN_PATH, "/run/secrets/kubernetes.io/serviceaccount/ca.crt"):
+            with self.subTest(path):
+                self.assertFalse(self.fires({**declared, "fs.path.name": path}))
+
+    def test_the_label_covers_neither_shells_other_values_nor_other_paths(self) -> None:
+        declared = {**WORKER_TOKEN_READ, "k8s.pod.label[baukit.dev/service-account-token]": "mounted"}
+        events = {
+            "shell": {**declared, "proc.name": "sh"},
+            "other label value": {
+                **declared,
+                "k8s.pod.label[baukit.dev/service-account-token]": "true",
+            },
+            "other path": {
+                **declared,
+                "fs.path.name": "/var/run/secrets/kubernetes.io/serviceaccount/..data/token",
+            },
+        }
+
+        for name, event in events.items():
+            with self.subTest(name):
+                self.assertTrue(self.fires(event))
+
 if __name__ == "__main__":
     unittest.main()

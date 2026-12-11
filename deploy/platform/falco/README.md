@@ -109,6 +109,13 @@ or names the wrong one. A child of the container's main process keeps that proce
 longer counts as an exec when its parent is lost. The protected-namespace rule prints `parent`, `ppid`,
 `pid`, `pgid`, `vpid` and `vpgid` so a later false positive shows which of these Falco got wrong.
 
+`Baukit service account token access in app container` fires when a baukit app process opens anything
+below the service account directory, because the baukit-app chart mounts no token. A workload that
+mounts one on purpose, such as a worker that creates Jobs through the API, sets the pod label
+`baukit.dev/service-account-token: mounted`. Its processes other than shells may then open the
+`token`, `ca.crt` and `namespace` files of `kubernetes.io/serviceaccount`; any other path, a shell or a
+pod without the label still raises Critical.
+
 ## Adding an exception macro
 
 Exceptions are macros, appended to the upstream rule with `override`. The comment above the macro
