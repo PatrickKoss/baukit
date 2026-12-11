@@ -63,6 +63,14 @@ pub struct JobCancellation {
 }
 
 impl JobCancellation {
+    /// A cancellation for `lease` that no runner drains, for calling
+    /// [`JobHandler::handle`] directly in a test.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn detached(lease: JobLease) -> Self {
+        Self::new(lease, &CancellationToken::new())
+    }
+
     fn new(lease: JobLease, drain: &CancellationToken) -> Self {
         Self {
             token: drain.child_token(),

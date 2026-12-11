@@ -4,6 +4,7 @@ use baukit_jobs::{
     ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler, JobStore,
     RecurringJob,
 };
+use baukit_core::clock::{Clock, SystemClock};
 use jiff::Timestamp;
 
 use crate::{AuditLog, ChainVerification, RetentionPolicy, TenantId};
@@ -19,11 +20,12 @@ const TENANT_PAGE: u32 = 500;
 ///
 /// Verification runs first, so retention never removes rows before a break in them is counted.
 #[derive(Clone, Debug)]
-pub struct AuditMaintenanceJob<L, S> {
+pub struct AuditMaintenanceJob<L, S, C = SystemClock> {
     verification: ChainVerification<L>,
     store: S,
     policy: RetentionPolicy,
     recurring: RecurringJob,
+    clock: C,
 }
 
 impl<L: AuditLog + 'static, S: JobStore> AuditMaintenanceJob<L, S> {
@@ -38,7 +40,22 @@ impl<L: AuditLog + 'static, S: JobStore> AuditMaintenanceJob<L, S> {
             store,
             policy,
             recurring: RecurringJob::new(MAINTENANCE_JOB_TYPE, interval, MAX_ATTEMPTS),
+            clock: SystemClock,
         })
+    }
+}
+
+impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> {
+    /// Reads the retention horizon and the next slot from `clock`.
+    #[must_use]
+    pub fn with_clock<D: Clock>(self, clock: D) -> AuditMaintenanceJob<L, S, D> {
+        AuditMaintenanceJob {
+            verification: self.verification,
+            store: self.store,
+            policy: self.policy,
+            recurring: self.recurring,
+            clock,
+        }
     }
 
     /// Register with `WorkerRunner::with_recurring`, so a slot that fails for good still
@@ -62,7 +79,7 @@ impl<L: AuditLog + 'static, S: JobStore> AuditMaintenanceJob<L, S> {
 
     async fn apply_retention(&self, cancellation: &JobCancellation) -> Result<(), JobError> {
         let log = self.verification.log();
-        let now = Timestamp::now();
+        let now = self.clock.now();
         let mut after: Option<TenantId> = None;
         loop {
             let tenants = log
@@ -85,7 +102,7 @@ impl<L: AuditLog + 'static, S: JobStore> AuditMaintenanceJob<L, S> {
     }
 }
 
-impl<L: AuditLog + 'static, S: JobStore> JobHandler for AuditMaintenanceJob<L, S> {
+impl<L: AuditLog + 'static, S: JobStore, C: Clock> JobHandler for AuditMaintenanceJob<L, S, C> {
     fn job_types(&self) -> &'static [&'static str] {
         &[MAINTENANCE_JOB_TYPE]
     }
@@ -105,7 +122,7 @@ impl<L: AuditLog + 'static, S: JobStore> JobHandler for AuditMaintenanceJob<L, S
         self.apply_retention(&cancellation).await?;
         let next = self
             .recurring
-            .next_job(job, Timestamp::now())
+            .next_job(job, self.clock.now())
             .map_err(|_| JobError::permanent("invalid next audit maintenance slot"))?;
         self.store
             .enqueue(next)
