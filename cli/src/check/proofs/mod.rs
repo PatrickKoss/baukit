@@ -1,4 +1,5 @@
 mod calls;
+mod caps;
 mod headers;
 mod source;
 mod tree;
@@ -23,15 +24,10 @@ const TWIN_BLOCK: &str = "verus!";
 const PROVER: &str = "cargo kani";
 const PROVER_ADMIN: [&str; 2] = ["setup", "--version"];
 
-/// The most a product may keep of each kind (ADR 0027). A product cannot raise them.
-const KANI_HARNESS_CAP: usize = 8;
-const TWIN_CAP: usize = 2;
-const FUZZ_TARGET_CAP: usize = 6;
-const MODEL_CAP: usize = 2;
-
 /// Every proof has a header that names production code it really runs, every Verus twin has an
 /// equivalence test, and a script or workflow runs `cargo kani` once a harness exists. A product
-/// also stays under the caps of ADR 0027. The rule reads source text and runs no prover.
+/// also stays under the caps of ADR 0027, which `[proofs.caps]` in `baukit.toml` may raise with a
+/// reason. The rule reads source text and runs no prover.
 pub struct Proofs;
 
 impl Rule for Proofs {
@@ -85,12 +81,13 @@ impl Rule for Proofs {
                 .values()
                 .filter(|source| parser.is_fuzz_target(source))
                 .count();
-            findings.extend(cap_findings(&[
-                ("Kani harnesses", harnesses, KANI_HARNESS_CAP),
-                ("Verus twins", twins.len(), TWIN_CAP),
-                ("fuzz targets", fuzz_targets, FUZZ_TARGET_CAP),
-                ("TLA+ models", models(context.root)?, MODEL_CAP),
-            ]));
+            let counts = caps::Counts {
+                kani_harnesses: harnesses,
+                verus_twins: twins.len(),
+                fuzz_targets,
+                tla_models: caps::tla_models(context.root, &context.root.join(MODELS_DIR))?,
+            };
+            findings.extend(caps::findings(&caps::read(context.root)?, &counts));
         }
         Ok(findings)
     }
@@ -176,32 +173,6 @@ fn runs_prover(line: &str) -> bool {
                 .iter()
                 .any(|admin| arguments.trim_start().starts_with(admin))
         })
-}
-
-fn models(root: &Path) -> Result<usize> {
-    let models = root.join(MODELS_DIR);
-    let specs = walk::files_under(root, &models, |path| {
-        path.extension().is_some_and(|extension| extension == "tla")
-    })?;
-    Ok(specs
-        .iter()
-        .filter_map(|path| path.parent())
-        .collect::<BTreeSet<_>>()
-        .len())
-}
-
-fn cap_findings(counts: &[(&str, usize, usize)]) -> Vec<Finding> {
-    counts
-        .iter()
-        .filter(|(_, count, cap)| count > cap)
-        .map(|(kind, count, cap)| {
-            Finding::error(
-                NAME,
-                PRODUCT_MANIFEST,
-                format!("{count} {kind}, at most {cap} are allowed: merge two or delete the least useful"),
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

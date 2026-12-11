@@ -379,6 +379,32 @@ overlay uses dedicated Postgres.
 
 `baukit new` does not write the table. Add it by hand before the first release.
 
+## `[proofs]`
+
+### `[proofs.caps]`
+
+The most proofs of each kind the `proofs` rule of `baukit check` lets a product keep. ADR 0027
+explains why the caps exist.
+
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `kani_harnesses` | integer | `8` | `baukit check proofs`. Kani harnesses under `backend/`. |
+| `verus_twins` | integer | `2` | `baukit check proofs`. Files with a `verus!` block under `backend/`. |
+| `fuzz_targets` | integer | `6` | `baukit check proofs`. `fuzz_target!` files under `backend/`. |
+| `tla_models` | integer | `2` | `baukit check proofs`. Protocol models under `models/`. |
+| `reason` | string | none | `baukit check proofs`. Required once any cap is above its default. |
+
+The rule counts a TLA+ model per module that declares variables and does not extend or instance
+another such module. A trace spec does not count, and a module that bundles several protocols counts
+as the protocols it instances. A raised cap without a `reason` is an error, and the check prints
+every raised cap with its reason as a note:
+
+```toml
+[proofs.caps]
+tla_models = 6
+reason = "six payment and sync protocols that share no state"
+```
+
 ## `[continuity]`
 
 Recovery objectives for the product database. `baukit new` writes the defaults below for a product

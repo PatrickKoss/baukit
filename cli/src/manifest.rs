@@ -77,6 +77,47 @@ pub struct Manifest {
     pub continuity: Option<ContinuityManifest>,
     #[serde(default, skip_serializing_if = "ReleaseManifest::is_default")]
     pub release: ReleaseManifest,
+    #[serde(default, skip_serializing_if = "ProofsManifest::is_default")]
+    pub proofs: ProofsManifest,
+}
+
+/// Proof settings that `baukit check proofs` reads.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofsManifest {
+    #[serde(default)]
+    pub caps: ProofCaps,
+}
+
+impl ProofsManifest {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// The most proofs of each kind a product keeps (ADR 0027). A cap above its default needs a
+/// `reason`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ProofCaps {
+    pub kani_harnesses: usize,
+    pub verus_twins: usize,
+    pub fuzz_targets: usize,
+    pub tla_models: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Default for ProofCaps {
+    fn default() -> Self {
+        Self {
+            kani_harnesses: 8,
+            verus_twins: 2,
+            fuzz_targets: 6,
+            tla_models: 2,
+            reason: None,
+        }
+    }
 }
 
 /// Where the product stands on its way to production.
