@@ -10,8 +10,15 @@ components:
 patches:
   - path: resources.yaml
   - path: wsl-clock.yaml
+  - path: wsl-node-faults.yaml
 
   - path: loki-storage.yaml
+  - path: loki-storage-credentials.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      kind: HelmRelease
+      name: loki
+      namespace: observability
 generatorOptions:
   disableNameSuffixHash: true
 secretGenerator:

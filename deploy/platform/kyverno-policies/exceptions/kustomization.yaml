@@ -9,7 +9,7 @@ resources:
   - falco.yaml
   - hcloud-csi-node.yaml
   - falcosidekick-env-config.yaml
-  - flagger-rbac.yaml
+  - delivery-controller-rbac.yaml
   - k3s-coredns.yaml
   - k3s-local-path-provisioner.yaml
   - k3s-metrics-server.yaml

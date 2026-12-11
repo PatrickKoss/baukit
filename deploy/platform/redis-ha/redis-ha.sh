@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: redis-ha.sh server|sentinel|acl-reload
+# Usage: redis-ha.sh server|sentinel|acl-reload|exporter-password
 set -eu
 
 master_name="${REDIS_MASTER_NAME:-mymaster}"
@@ -16,6 +16,9 @@ acl_file="${REDIS_ACL_FILE:-/tmp/redis-users.acl}"
 acl_reload_token="${REDIS_ACL_RELOAD_TOKEN:-/tmp/redis-acl-reload.token}"
 acl_reload_user=baukit-acl-reload
 acl_poll_seconds="${ACL_POLL_SECONDS:-5}"
+# redis_exporter --redis.password-file: a JSON map from the scrape URI, with the user, to the password.
+exporter_password_file="${REDIS_EXPORTER_PASSWORD_FILE:-/exporter/passwords.json}"
+exporter_uri="${REDIS_EXPORTER_URI:-redis://monitor@127.0.0.1:6379}"
 # A users.acl that Redis rejected is retried this often, so redis_commands_failed_calls_total keeps rising.
 acl_retry_seconds="${ACL_RETRY_SECONDS:-60}"
 # 0 polls forever; tests set a bound.
@@ -174,6 +177,26 @@ write_acl_conf() {
   )
 }
 
+json_string() {
+  printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+
+# Writes the monitor password into redis_exporter's password file, so it never sits in the environment.
+write_exporter_password() {
+  password="$(acl_secret monitor-password)"
+  case "$password" in
+    *[[:cntrl:]]*)
+      log "monitor-password contains a control character"
+      exit 1
+      ;;
+  esac
+  (
+    umask 077
+    printf '{%s: %s}\n' "$(json_string "$exporter_uri")" "$(json_string "$password")" \
+      >"$exporter_password_file"
+  )
+}
+
 run_server() {
   master="$(decide_master "$no_answer_attempts" "$self_wait_attempts")"
   set -- --save "" --appendonly no --maxmemory 48mb --maxmemory-policy allkeys-lru \
@@ -310,9 +333,10 @@ case "${1:-}" in
   server) run_server ;;
   sentinel) run_sentinel ;;
   acl-reload) run_acl_reload ;;
+  exporter-password) write_exporter_password ;;
   decide) decide_master "$no_answer_attempts" "$self_wait_attempts" ;;
   *)
-    log "usage: redis-ha.sh server|sentinel|acl-reload|decide"
+    log "usage: redis-ha.sh server|sentinel|acl-reload|exporter-password|decide"
     exit 2
     ;;
 esac
