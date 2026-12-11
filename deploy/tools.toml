@@ -1,7 +1,8 @@
 # Pinned validator tools for deploy/. scripts/install-deploy-tools.sh installs them into .tools/bin.
 #
 # Each tool key is the installed binary name. `url` and `member` are templates with {version}, {os}
-# and {arch}; `os_names` and `arch_names` map the platform parts to the names upstream uses. `member`
+# {arch} and {platform}; `os_names` and `arch_names` map the platform parts to the names upstream uses,
+# and `platform_names` maps a whole platform for a release that names one build per OS. `member`
 # is the path inside a tar.gz; a tool without `member` downloads a bare binary. Every sha256 comes from
 # the upstream checksum file of that release, not from hashing a local download.
 #
@@ -71,6 +72,16 @@ os_names = { linux = "Linux", darwin = "macOS" }
 arch_names = { amd64 = "64bit", arm64 = "ARM64" }
 version_args = ["--version"]
 sha256 = { linux-amd64 = "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf", linux-arm64 = "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3", darwin-arm64 = "ae7ea358326960406b703c77b2ac490190797d80b306b5b50c2a27221da0a5b8" }
+
+# openapi-breaking diffs the template OpenAPI documents with it. Upstream ships one universal
+# macOS build.
+[tools.oasdiff]
+version = "1.43.0"
+url = "https://github.com/oasdiff/oasdiff/releases/download/v{version}/oasdiff_{version}_{platform}.tar.gz"
+member = "oasdiff"
+platform_names = { linux-amd64 = "linux_amd64", linux-arm64 = "linux_arm64", darwin-arm64 = "darwin_all" }
+version_args = ["--version"]
+sha256 = { linux-amd64 = "bbea2c3c731e5f68fca65d459a239cc8cd55b2e9a0b67322c001c0c2d1ffb4c5", linux-arm64 = "486ec62e9bbd2c8e4f4223c873f5bac8348440bfb25e8c0b3cb8046e25745817", darwin-arm64 = "fa712c8034ed9acef1c38c14210369e1e5713ba7d9baadc2a94bf95a99973455" }
 
 [tools.k3d]
 version = "5.9.0"

@@ -366,6 +366,29 @@ jobs:
       - run: scripts/install-deploy-tools.sh
       - run: scripts/ci-gate.sh --step kyverno-policies
 
+  openapi-breaking:
+    name: Breaking OpenAPI changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
+      - run: scripts/install-deploy-tools.sh
+      - run: scripts/ci-gate.sh --step openapi-breaking
+      - name: Upload the breaking-change report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: openapi-breaking
+          if-no-files-found: warn
+          retention-days: 7
+          path: .ci-gate/openapi-breaking.md
+
   platform-e2e:
     name: Platform e2e
     needs: native-changes

@@ -33,6 +33,7 @@ observability-rules fast - always -
 platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
 platform-images images - selected -
+openapi-breaking fast - selected -
 media-grants fast - always -
 scripts-tests fast ts-install always -
 scripts-slow-tests scripts-slow - always -
@@ -153,6 +154,10 @@ step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy
   scripts/platform-images.sh
 }
+step_openapi_breaking() {
+  scripts/install-deploy-tools.sh --only oasdiff
+  sh scripts/openapi-breaking.sh
+}
 step_media_grants() { make media-grants-test media-grants-njs-test; }
 step_scripts_tests() {
   python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
@@ -189,7 +194,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full, fuzz-nightly and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, fuzz-nightly, contract-fuzz and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -369,6 +374,8 @@ step_fuzz_nightly() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
   sh scripts/fuzz.sh "${BAUKIT_FUZZ_TARGET:-all}" "${BAUKIT_FUZZ_SECONDS:-1800}"
 }
+
+step_contract_fuzz() { sh scripts/schemathesis-nightly.sh; }
 
 step_examples_test() {
   cargo test --locked --manifest-path examples/minimal-api/Cargo.toml -- --test-threads "$workers"

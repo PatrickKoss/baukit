@@ -36,6 +36,7 @@ REQUIRED_TOOLS = {
     "tla2tools",
     "ktlint",
     "detekt",
+    "oasdiff",
 }
 REQUIRED_PLATFORMS = {"linux-amd64", "linux-arm64", "darwin-arm64"}
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -154,6 +155,22 @@ class InstallDeployToolsTest(InstallerFixture):
         self.assertIn("installed demo 1.2.3", result.stdout)
         self.assertEqual(self.installed_output("demo"), "fake 1.2.3\n")
         self.assertTrue((self.tools_dir / "markers" / "demo").read_text().startswith("1.2.3 "))
+
+    def test_platform_names_map_the_whole_platform_into_the_url(self) -> None:
+        url, digest = self.publish("demo-linux_all.tar.gz", tarball("demo", fake_tool("1.2.3")))
+        self.write_manifest(
+            "[tools.demo]\n"
+            'version = "1.2.3"\n'
+            f'url = "{url.replace("linux_all", "{platform}")}"\n'
+            'member = "demo"\n'
+            f'platform_names = {{ {PLATFORM} = "linux_all" }}\n'
+            f'sha256 = {{ {PLATFORM} = "{digest}" }}\n'
+        )
+
+        result = self.run_installer()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_output("demo"), "fake 1.2.3\n")
 
     def test_installs_bare_binary(self) -> None:
         url, digest = self.publish("raw", fake_tool("9.9.9"))

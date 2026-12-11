@@ -103,6 +103,7 @@ for name in selected:
         "version": version,
         "os": tool.get("os_names", {}).get(os_part, os_part),
         "arch": tool.get("arch_names", {}).get(arch_part, arch_part),
+        "platform": tool.get("platform_names", {}).get(platform, platform),
     }
     url = tool["url"].format(**fields)
     member = tool["member"].format(**fields) if "member" in tool else "-"

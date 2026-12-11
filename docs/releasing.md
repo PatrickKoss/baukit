@@ -67,6 +67,18 @@ crate's `[Unreleased]` changelog section current as part of the same change;
 release-plz's changelog format and conventional commits remain the source
 convention for those files.
 
+## Breaking OpenAPI changes
+
+The `openapi-breaking` gate step diffs the template OpenAPI documents
+(`templates/backend/backend/openapi.json` and the `__auth__` variant) at HEAD
+against the newest `v*` tag below HEAD with oasdiff, and writes the breaking
+changes to `.ci-gate/openapi-breaking.md`. It reads the tracked files and the
+tag, so it renders no fixture. While the workspace version is 0.x the step
+passes, and the train copies the report into the release notes as upgrade
+notes. From 1.0 on a breaking change fails the step. Run it alone with
+`sh scripts/openapi-breaking.sh`, or pass `--base TAG` to compare with an
+older release.
+
 ## Cut a train
 
 1. Start from current `main`. Confirm the tree is clean and all pending work is
