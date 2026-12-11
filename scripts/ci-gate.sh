@@ -387,7 +387,7 @@ step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 }
 step_cli_tests() {
-  sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
+  BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary

@@ -13,6 +13,13 @@ if [ "$nextest_version" != "$nextest_pin" ]; then
   exit 1
 fi
 
+# shellcheck source=scripts/insta-snapshots.sh
+. scripts/insta-snapshots.sh
+trap insta_end EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+insta_begin
+
 status=0
 cargo nextest run --manifest-path cli/Cargo.toml --profile gate --run-ignored all "$@" || status=$?
 
@@ -23,4 +30,8 @@ if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
 fi
 
 cargo test --manifest-path cli/Cargo.toml --doc -- --include-ignored || status=1
+# The caller sets BAUKIT_INSTA_UNREFERENCED=reject when its filter runs every snapshot test.
+if [ "${BAUKIT_INSTA_UNREFERENCED:-}" = reject ]; then
+  insta_reject_unreferenced cli-tests "${BAUKIT_INSTA_SNAPSHOT_ROOT:-cli}" || status=1
+fi
 exit "$status"
