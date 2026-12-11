@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit new` renders `baukit-alert-triage`, `baukit-log-analysis`, `baukit-metrics-analysis`, `baukit-postmortem` and the new `baukit-simulation` skill into products, adds `baukit check runbooks` to the product's CI and strict gate with `runbooks = "docs/runbooks"`, tags the triage blocks of the template runbooks, and adds `docs/incidents/` with a postmortem template. Products depend on `baukit-sim` as a dev-dependency and get `backend/tests/simulation.rs` and `make sim`. Upgrading: tag one First checks block per runbook before 0.44.0, when `check runbooks` findings become errors; the template CHANGELOG lists the files to copy.
 - `baukit check observability` fails a dashboard panel that charts a quantile of `http_request_duration_seconds`, `egress_request_duration_seconds`, `db_pool_acquire_duration_seconds` or `worker_job_duration_seconds` without `"exemplar": true` on a target. The generated API dashboard turns exemplars on for its p95 panel.
 - `baukit observe` prints a LogQL metric query (`count_over_time`, `rate`) as one line per series with its labels, like a PromQL result. Before, it printed the sample values as log lines and dropped the labels.
 - New skills `baukit-alert-triage`, `baukit-log-analysis`, `baukit-metrics-analysis`, `baukit-postmortem`, `baukit-model-based-testing` and `baukit-flags`. The triage skills carry recorded `evals/` cases, and the nightly `skill-evals` step replays them through `baukit observe` against a local server that plays Alertmanager, Prometheus, Loki and Tempo.
