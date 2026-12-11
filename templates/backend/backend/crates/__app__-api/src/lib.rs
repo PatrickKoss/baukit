@@ -698,12 +698,14 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
     error_response_rules().apply(&mut document);
-{% if context.platform %}    document.merge(baukit_suite::platform::PlatformOpenApi::openapi());
+{% if context.platform %}    let mut platform = baukit_suite::platform::PlatformOpenApi::openapi();
+    layer_error_rules(ErrorResponseRules::new()).apply(&mut platform);
+    document.merge(platform);
 {% endif %}    document
 }
 
 fn error_response_rules() -> ErrorResponseRules {
-    ErrorResponseRules::new()
+    let rules = ErrorResponseRules::new()
         .status(When::HasPathParameter, 400, "The path is invalid.")
         .status(
             When::HasRequestBody,
@@ -725,13 +727,18 @@ fn error_response_rules() -> ErrorResponseRules {
             422,
             "The request body does not match the schema.",
         )
-        .status(When::HasPathParameter, 404, "The resource was not found.")
-{% if context.auth_enabled %}        .status(
+        .status(When::HasPathParameter, 404, "The resource was not found."){% if context.auth_enabled %}
+        .status(
             When::Secured,
             401,
             "A valid bearer credential is required; profile_erased rejects fenced subjects.",
-        )
-{% endif %}        .status(
+        ){% endif %};
+    layer_error_rules(rules)
+}
+
+fn layer_error_rules(rules: ErrorResponseRules) -> ErrorResponseRules {
+    rules
+        .status(
             When::Always,
             429,
             "The rate limit was exceeded; wait for Retry-After.",

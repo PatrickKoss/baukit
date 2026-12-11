@@ -143,16 +143,16 @@ impl<S: RateLimitStore + AmountBudgetStore> DifferentialSubject<Command> for Dri
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn memory_store_matches_redis_on_generated_streams() -> Result<(), TestError> {
     let fixture = baukit_test::start_redis().await?;
-    let url = fixture.connection_url().to_owned();
+    let connected = RedisRateLimitStore::connect(fixture.connection_url()).await?;
     let mut run = 0_u64;
     assert_differential(
         DifferentialConfig::default(),
         generate,
         async || {
             run += 1;
-            let store = RedisRateLimitStore::connect(&url)
-                .await
-                .and_then(|store| store.with_key_namespace(&format!("df{run}:")))
+            let store = connected
+                .clone()
+                .with_key_namespace(&format!("df{run}:"))
                 .map_err(|error| error.to_string())?;
             Ok::<_, String>(Driver::new(store))
         },

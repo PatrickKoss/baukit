@@ -10,7 +10,7 @@ use axum::{
 };
 use baukit_config::Secret;
 use baukit_core::webhook_signature::verify_webhook_hmac_sha256;
-use baukit_http::ApiError;
+use baukit_http::{ApiError, ErrorEnvelope};
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -121,12 +121,12 @@ pub struct PlatformOpenApi;
     ),
     responses(
         (status = 204, description = "Applied, duplicate or unknown event"),
-        (status = 401, description = "Invalid signature headers"),
-        (status = 409, description = "Event ID reused with changed bytes"),
-        (status = 413, description = "Body too large"),
-        (status = 415, description = "JSON content type required"),
-        (status = 422, description = "Invalid event"),
-        (status = 503, description = "Retry after handler or storage failure")
+        (status = 401, description = "Invalid signature headers", body = ErrorEnvelope),
+        (status = 409, description = "Event ID reused with changed bytes", body = ErrorEnvelope),
+        (status = 413, description = "Body too large", body = ErrorEnvelope),
+        (status = 415, description = "JSON content type required", body = ErrorEnvelope),
+        (status = 422, description = "Invalid event", body = ErrorEnvelope),
+        (status = 503, description = "Retry after handler or storage failure", body = ErrorEnvelope)
     ),
     tag = "platform"
 )]

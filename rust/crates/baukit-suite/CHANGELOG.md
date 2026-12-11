@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `PlatformOpenApi` documents the `ErrorEnvelope` body of every `/platform/inbound` error response.
 - Breaking: `PlatformClock` and `SystemPlatformClock` are removed in favour of the `baukit-core` `Clock`. `SuitePorts` adds `type Clock` and `type SecretRng`, and `SuiteDependencies` adds `clock` and `secret_rng`. Link secrets come from the `SecretRng`. `PostgresSuiteEventOutbox` gains a clock type parameter and `with_clock`. See `docs/migrations/clock-and-rng-ports.md`.
 
 - Tests: a model-based test drives sends, commits, cancels and purges against the PostgreSQL inbox and writes SuiteInbox traces.

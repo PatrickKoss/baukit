@@ -32,6 +32,6 @@ hyper = { workspace = true, features = ["client", "server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
 serde_json.workspace = true
-turmoil = "=0.7.2"
+turmoil = "0.7.2"
 uuid.workspace = true
 tempfile.workspace = true
