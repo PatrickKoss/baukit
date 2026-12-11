@@ -10,6 +10,7 @@
 - hcloud-csi chart and driver 2.25.0, the newest stable release, pinned by version and multi-arch index digest (`sha256:feecb2cb…`). The chart values are unchanged. The new driver image drops the libexpat findings of v2.24.3.
 - CVE-2026-115791, the Python tarfile and zipfile command line interfaces running a script that the extracted archive wrote into the current directory, joins the image findings of the hcloud CSI driver. Alpine fixed it in python3 3.14.11-r0, but v2.25.0 still ships 3.14.10-r2 and no newer driver image exists. python3 is in the image only as a dependency of xfsprogs-extra, and the driver never runs it. The entry expires with the image's existing entry on 2026-12-31.
 
+- `allow-prometheus` admits the CNPG pooler metrics port 9127 and every port in namespaces labelled `baukit.dev/tenant: "true"`, so products that move their ops port with `--port-offset` (9092, 9290, 18090) get scraped. The chart's ops-ingress policy still admits only Prometheus on the ops port. `lint/check_scrape_ports.py` resolves each port that a baukit PodMonitor or ServiceMonitor scrapes and fails when the policy blocks one, and the netpol probe matrix gains a pooler row.
 ## [0.41.1] - 2026-12-08
 
 - The local alert sink, the netpol ipset check and the trace fixtures run on `python:3.15.3-alpine3.24`, rebuilt with the fixed Alpine OpenSSL and SQLite packages. BusyBox stays on the allowlist, because the rebuild still ships 1.37.0-r31.
