@@ -45,6 +45,7 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
+  smartShutdownTimeout: 0
   instances: 1
   # A single instance cannot move during a drain, so its PDB stays off until 2+ instances.
   enablePDB: false

@@ -1,0 +1,39 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: cnpg-cluster-fast-shutdown
+  annotations:
+    policies.kyverno.io/title: CNPG Clusters skip the smart shutdown
+    policies.kyverno.io/description: >-
+      A smart shutdown refuses new connections and waits for open sessions to end. Pooled
+      clients never end their sessions, so a deleted or restarted primary refuses writes for the
+      whole smartShutdownTimeout (180 seconds by default in CNPG 1.30) before failover starts.
+      Every Cluster sets smartShutdownTimeout to 0, and an explicit stopDelay leaves at least
+      15 seconds for the fast shutdown.
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
+  variables:
+    - name: maxSmartSeconds
+      expression: "0"
+    - name: minFastSeconds
+      expression: "15"
+    - name: smart
+      expression: int(object.spec.?smartShutdownTimeout.orValue(-1))
+  validations:
+    - expression: variables.smart >= 0 && variables.smart <= variables.maxSmartSeconds
+      messageExpression: >-
+        "Cluster " + object.metadata.name + " must set spec.smartShutdownTimeout to at most " +
+        string(variables.maxSmartSeconds) + " seconds."
+    - expression: >-
+        !has(object.spec.stopDelay) ||
+        int(object.spec.stopDelay) - variables.smart >= variables.minFastSeconds
+      messageExpression: >-
+        "Cluster " + object.metadata.name + " spec.stopDelay must leave at least " +
+        string(variables.minFastSeconds) + " seconds after spec.smartShutdownTimeout."

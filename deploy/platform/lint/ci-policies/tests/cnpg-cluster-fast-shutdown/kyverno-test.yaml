@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: cnpg-cluster-fast-shutdown
+policies:
+  - ../../policies/cnpg-cluster-fast-shutdown.yaml
+resources:
+  - resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: cnpg-cluster-fast-shutdown
+    kind: Cluster
+    resources: [fast-shutdown, fast-shutdown-stop-delay]
+    result: pass
+  - isValidatingPolicy: true
+    policy: cnpg-cluster-fast-shutdown
+    kind: Cluster
+    resources: [smart-default, smart-wait, stop-delay-too-short]
+    result: fail
