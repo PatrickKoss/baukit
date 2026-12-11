@@ -1675,7 +1675,9 @@ class RunnerTests(unittest.TestCase):
         for failing in ([], ["rust-clippy"]):
             with self.subTest(failing=failing):
                 result, ran, _, _ = self.run_gate(steps, failing, script_body=body)
-                self.assertIn("gate: waits: android-e2e starts after rust-clippy, fuzz", result.stdout)
+                self.assertIn(
+                    "gate: waits: android-e2e starts after rust-clippy, fuzz", result.stdout
+                )
                 self.assertRegex(
                     result.stdout,
                     r"gate: \[mobile\] android-e2e waits for (rust-clippy, )?fuzz to finish",
