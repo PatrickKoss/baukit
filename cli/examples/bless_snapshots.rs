@@ -25,16 +25,11 @@ use snapshot_tree::{
 };
 use snapshot_wiring::{render_wiring_snapshot, wiring_snapshot_path};
 
-#[expect(
-    clippy::print_stdout,
-    reason = "developer tool output: shows what the re-bless changed before it is committed"
-)]
-fn bless(name: &str, options: &NewOptions) -> Result<PathBuf> {
+/// Rewrites the snapshots of one flavor and returns the target plus what changed.
+fn bless(name: &str, options: &NewOptions) -> Result<(PathBuf, Option<String>)> {
     let root = generate_new(options)?;
     let tree = read_tree(&root)?;
-    if let Some(report) = tree_report(name, &tree)? {
-        print!("{report}");
-    }
+    let report = tree_report(name, &tree)?;
     let target = tree_snapshot_path(name);
     fs::write(&target, render_hash_snapshot(&tree))
         .with_context(|| format!("write {}", target.display()))?;
@@ -52,17 +47,18 @@ fn bless(name: &str, options: &NewOptions) -> Result<PathBuf> {
         }
         render_compliance(&root, &directory)?;
     }
-    Ok(target)
+    Ok((target, report))
 }
 
 #[expect(
     clippy::print_stdout,
-    reason = "developer tool output: names each snapshot file it rewrote"
+    reason = "developer tool output: names each snapshot file it rewrote and what changed"
 )]
 fn main() -> Result<()> {
     let parent = tempfile::tempdir()?;
     for (name, options) in snapshot_flavors(parent.path()) {
-        let target = bless(name, &options)?;
+        let (target, report) = bless(name, &options)?;
+        print!("{}", report.unwrap_or_default());
         println!("blessed {}", target.display());
         fs::remove_dir_all(parent.path().join(&options.name))?;
     }

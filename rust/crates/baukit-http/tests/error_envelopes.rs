@@ -20,10 +20,6 @@ const BODY_LIMIT: usize = 64 * 1024;
 
 #[derive(Deserialize)]
 struct Item {
-    #[expect(
-        dead_code,
-        reason = "the field only gives the body a schema to violate"
-    )]
     name: String,
 }
 
@@ -148,7 +144,7 @@ async fn error_envelopes_match_the_snapshot() -> TestResult<()> {
     let app = finalize(
         Router::new().route(
             "/items",
-            get(|| async { "items" }).post(|ApiJson(_): ApiJson<Item>| async { "created" }),
+            get(|| async { "items" }).post(|ApiJson(item): ApiJson<Item>| async move { item.name }),
         ),
         HttpOptions::default(),
     );
