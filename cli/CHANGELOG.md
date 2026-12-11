@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check docs` flags a file outside `docs/plans/` whose name contains `plan` only when it has a checklist item, so a feature guide such as a weekly plan passes.
 - The generated `deploy/gitops/base/helmrelease.yaml` exports traces to the platform's OTel Collector (`otel-collector.observability.svc.cluster.local:4317`) and allows egress to the `otel-collector` pods instead of `tempo`. The platform's Tempo now admits OTLP only from the collector, so existing products change both lines.
 - New `baukit architecture [--out FILE] [--check]` renders `docs/architecture.md` from `baukit.toml`, `data-inventory.toml`, `deploy/values.yaml`, the gitops NetworkPolicies, `backend/openapi.json` and `models/`: a context and a container view in Mermaid, data flows with their control, hosts, network policies, interfaces per OpenAPI tag and auth scheme, and the protocol models that cover each edge. A missing input renders as a stated gap. `[architecture.operator]` in `baukit.toml` names who runs the product. New products render the file, and the new `baukit check architecture` rule fails when it is missing or stale.
 - `baukit compliance render` writes `c5-architecture.md` when the product has `docs/architecture.md`. It points the C5 criteria COS-03, COS-04, COS-06 and OIS-03 at that file. `baukit evidence` adds `docs/architecture.md` to the bundle as `controls/architecture.md`, and the starter threat model lists the trust zones of the container view.
