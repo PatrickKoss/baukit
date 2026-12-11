@@ -6,6 +6,9 @@
 //! routing, or product policy. Higher-level Baukit crates re-export established
 //! compatibility types from their own APIs.
 //!
+//! The `clock` module holds the [`clock::Clock`] port for wall and monotonic
+//! time. The `rng` module holds the [`rng::Rng`] port for jitter and
+//! scheduling and the [`rng::SecretRng`] port for tokens and secrets.
 //! The `export` module encodes CSV with spreadsheet formula neutralization.
 //! The optional `pagination` feature adds keyset pagination types that domain
 //! crates can use without an HTTP framework. The optional `media-grants`
@@ -15,12 +18,14 @@
 
 #![deny(missing_docs)]
 
+pub mod clock;
 pub mod export;
 pub mod limits;
 #[cfg(feature = "media-grants")]
 pub mod media_grant;
 #[cfg(feature = "pagination")]
 pub mod pagination;
+pub mod rng;
 #[cfg(feature = "webhook-signature")]
 pub mod webhook_signature;
 

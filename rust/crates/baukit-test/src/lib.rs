@@ -88,6 +88,9 @@ mod route_observability;
 #[cfg(feature = "observability")]
 mod route_tracing;
 mod security_probe;
+#[cfg(feature = "test-support")]
+mod seeded_secret_rng;
+mod sim_clock;
 mod toxiproxy;
 #[cfg(feature = "observability")]
 mod trace_continuity;
@@ -95,6 +98,9 @@ mod tracing;
 mod webhook;
 
 pub use api_token::InMemoryApiTokenStore;
+#[cfg(feature = "test-support")]
+pub use seeded_secret_rng::SeededSecretRng;
+pub use sim_clock::SimClock;
 pub use auth::{
     AuthConformanceError, assert_auth_router_conformance, check_auth_router_conformance,
 };
