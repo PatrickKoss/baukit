@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
-use baukit_resilience::JitterSource;
+use baukit_resilience::Rng;
 
 use crate::{
     ClaimedJob, JobError, JobLease, JobStore, JobWakeup, PostgresJobStore, RecurringJob,
@@ -226,7 +226,7 @@ impl<H: JobHandler, S: JobStore> WorkerRunner<H, S> {
 
     /// Replaces the random source for retry and store-error backoff.
     #[must_use]
-    pub fn with_jitter(mut self, source: impl JitterSource + 'static) -> Self {
+    pub fn with_jitter(mut self, source: impl Rng + 'static) -> Self {
         self.jitter = SharedJitter::new(source);
         self
     }

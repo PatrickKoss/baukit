@@ -2,14 +2,14 @@
 //!
 //! [`BreakerMachine`] is the pure state machine: each method takes the
 //! current instant and, where it opens, a jitter fraction. [`CircuitBreaker`]
-//! wraps it with a [`Clock`], a [`JitterSource`] and a mutex.
+//! wraps it with a [`Clock`], a [`Rng`] and a mutex.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::clock::{Clock, SystemClock};
-use crate::jitter::{JitterSource, SplitMixJitter, sanitize};
+use crate::jitter::{Rng, SplitMixRng, sanitize};
 use crate::millis::{from_millis, grow, scale_floor, to_millis};
 
 const PERCENT: u32 = 100;
@@ -443,7 +443,7 @@ struct Guarded<J> {
 }
 
 /// A thread-safe [`BreakerMachine`] on a clock. Clones share state.
-pub struct CircuitBreaker<C = SystemClock, J = SplitMixJitter> {
+pub struct CircuitBreaker<C = SystemClock, J = SplitMixRng> {
     policy: BreakerPolicy,
     clock: C,
     inner: Arc<Mutex<Guarded<J>>>,
@@ -459,7 +459,7 @@ impl<C: Clone, J> Clone for CircuitBreaker<C, J> {
     }
 }
 
-impl<C: Clock, J: JitterSource> std::fmt::Debug for CircuitBreaker<C, J> {
+impl<C: Clock, J: Rng> std::fmt::Debug for CircuitBreaker<C, J> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("CircuitBreaker")
@@ -473,11 +473,11 @@ impl CircuitBreaker {
     /// A breaker on the system clock with entropy-seeded jitter.
     #[must_use]
     pub fn new(policy: BreakerPolicy) -> Self {
-        Self::with_parts(policy, SystemClock, SplitMixJitter::from_entropy())
+        Self::with_parts(policy, SystemClock, SplitMixRng::from_entropy())
     }
 }
 
-impl<C: Clock, J: JitterSource> CircuitBreaker<C, J> {
+impl<C: Clock, J: Rng> CircuitBreaker<C, J> {
     /// A breaker on the given clock and jitter source.
     #[must_use]
     pub fn with_parts(policy: BreakerPolicy, clock: C, jitter: J) -> Self {
@@ -500,13 +500,13 @@ impl<C: Clock, J: JitterSource> CircuitBreaker<C, J> {
     /// Decides whether a call may go ahead now.
     #[must_use]
     pub fn admit(&self) -> Admission {
-        let now = self.clock.now();
+        let now = self.clock.instant();
         self.lock().machine.admit(&self.policy, now)
     }
 
     /// Records the outcome of the call admitted with `permit`.
     pub fn record(&self, permit: Permit, outcome: Outcome) {
-        let now = self.clock.now();
+        let now = self.clock.instant();
         let mut guarded = self.lock();
         let fraction = guarded.jitter.next_fraction();
         guarded

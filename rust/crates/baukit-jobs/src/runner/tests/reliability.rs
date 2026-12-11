@@ -1,6 +1,6 @@
 use std::{num::NonZeroU32, path::PathBuf};
 
-use baukit_resilience::SplitMixJitter;
+use baukit_resilience::SplitMixRng;
 use serde::Deserialize;
 
 use super::*;
@@ -68,7 +68,7 @@ fn a_thousand_simultaneous_failures_spread_over_the_retry_window() {
         retry_max: Duration::from_secs(5 * 60),
         ..WorkerConfig::default()
     };
-    let jitter = SharedJitter::new(SplitMixJitter::with_seed(42));
+    let jitter = SharedJitter::new(SplitMixRng::with_seed(42));
     let window = Duration::from_secs(32);
     let mut buckets = vec![0_usize; 320];
     for _ in 0..1000 {

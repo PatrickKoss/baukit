@@ -3,7 +3,7 @@
 `baukit-resilience` holds the retry and failure-handling logic that the egress
 client, the job runner and the auth caches share. It has no HTTP, database or
 runtime dependency. Time comes from a `Clock` port and randomness from a
-`JitterSource` port, so every decision can be replayed in a test.
+`Rng` port, so every decision can be replayed in a test.
 
 ```rust,ignore
 use baukit_resilience::{Admission, BreakerPolicy, CircuitBreaker, Outcome};

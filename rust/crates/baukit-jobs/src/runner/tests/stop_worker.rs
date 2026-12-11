@@ -54,7 +54,14 @@ impl JobHandler for CooperativeHandler {
 /// Full jitter scales `retry_initial` by the fraction, so a fixed 1.0 gives the whole base delay.
 struct FullJitter;
 
-impl JitterSource for FullJitter {
+impl Rng for FullJitter {
+
+    fn next_u64(&mut self) -> u64 {
+
+        0
+
+    }
+
     fn next_fraction(&mut self) -> f64 {
         1.0
     }

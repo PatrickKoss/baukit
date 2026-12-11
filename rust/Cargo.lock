@@ -753,7 +753,9 @@ dependencies = [
 name = "baukit-resilience"
 version = "0.41.1"
 dependencies = [
+ "baukit-core",
  "baukit-resilience",
+ "jiff 1.0.0",
  "proptest",
  "serde",
  "serde_json",

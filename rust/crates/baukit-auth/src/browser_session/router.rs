@@ -101,14 +101,14 @@ struct StateInner<L, S, P, C> {
     rate_limits: BrowserSessionRateLimits,
 }
 
-impl<L, S, P, C, A: AuditEvents> BrowserSessionState<L, S, P, C, A> {
+impl<L, S, P, C: Clock, A: AuditEvents> BrowserSessionState<L, S, P, C, A> {
     async fn record_login(&self, subject: &str) -> Result<(), baukit_audit::AuditError> {
         let action = AuditAction::Login {
             account: subject,
             method: LoginMethod::Oidc,
             outcome: Outcome::Succeeded,
         };
-        self.audit.record(action, jiff::Timestamp::now()).await
+        self.audit.record(action, self.inner.service.clock().now()).await
     }
 }
 

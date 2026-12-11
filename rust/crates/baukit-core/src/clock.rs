@@ -12,7 +12,7 @@ use std::time::Instant;
 use jiff::Timestamp;
 
 /// Source of the current wall time and monotonic time.
-pub trait Clock: Send + Sync {
+pub trait Clock: Send + Sync + 'static {
     /// Returns the current wall-clock time.
     fn now(&self) -> Timestamp;
 
@@ -44,16 +44,6 @@ impl<C: Clock + ?Sized> Clock for Arc<C> {
     }
 }
 
-impl<C: Clock + ?Sized> Clock for &C {
-    fn now(&self) -> Timestamp {
-        (**self).now()
-    }
-
-    fn instant(&self) -> Instant {
-        (**self).instant()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,7 +61,7 @@ mod tests {
     fn system_clock_instants_do_not_go_back() {
         let clock = Arc::new(SystemClock);
         let first = clock.instant();
-        let second = (&clock).instant();
+        let second = clock.instant();
         assert!(second >= first);
     }
 }

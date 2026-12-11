@@ -255,6 +255,8 @@ impl IdentityProvider for FakeIdp {
 }
 
 pub(super) struct FakeClock {
+    start: Timestamp,
+    origin: std::time::Instant,
     now: StdMutex<Timestamp>,
 }
 
@@ -265,6 +267,8 @@ impl FakeClock {
             .ok()
             .unwrap_or(Timestamp::MIN);
         Self {
+            start,
+            origin: baukit_core::clock::SystemClock.instant(),
             now: StdMutex::new(start),
         }
     }
@@ -279,6 +283,12 @@ impl FakeClock {
 impl Clock for FakeClock {
     fn now(&self) -> Timestamp {
         self.now.lock().map(|now| *now).unwrap_or(Timestamp::MIN)
+    }
+
+    fn instant(&self) -> std::time::Instant {
+        let elapsed = std::time::Duration::try_from(self.now().duration_since(self.start))
+            .unwrap_or_default();
+        self.origin + elapsed
     }
 }
 
