@@ -473,6 +473,8 @@ canary:
   metrics:
     # Range of the rate() windows in the error and p95 queries.
     interval: 1m
+    # Burn rate of the slo.availability.objective error budget, the fast-burn page threshold.
+    maxBurnRate: 14.4
     maxErrorPercent: 1
     # The 0.5 s latency SLI target in deploy/observability.
     maxP95Seconds: 0.5

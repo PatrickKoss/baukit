@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `canary.enabled` adds an `error-budget-burn` gate that divides the canary's 5xx share by the budget of `slo.availability.objective` and fails above `canary.metrics.maxBurnRate`, default 14.4.
 - `slo.enabled` renders a PrometheusRule with per-product availability and latency objectives, optional per route class, and multiwindow burn-rate alerts. A release without `slo` renders what it rendered before.
 - `flags.enabled` runs flagd v0.19.0, pinned by digest, with a ConfigMap from `flags.config`, a Service on the OFREP port and NetworkPolicies that admit only the API and worker. Both get `<PREFIX>__FLAGS__OFREP_URL`.
 - `config.tracesSampler` and `config.tracesSamplerArg` set `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`.

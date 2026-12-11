@@ -1293,6 +1293,10 @@
               "type": "string",
               "pattern": "^[0-9]+(ms|s|m|h)$"
             },
+            "maxBurnRate": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
             "maxErrorPercent": {
               "type": "number",
               "minimum": 0

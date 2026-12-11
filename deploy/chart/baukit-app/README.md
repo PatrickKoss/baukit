@@ -268,11 +268,11 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `serviceMonitor.labels` | `{}` | Extra labels used by the Prometheus Operator's monitor selector. |
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
 | `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. |
-| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its two `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
+| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its three `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
 | `canary.prometheusAddress` | `""` | Prometheus API the `MetricTemplate`s query. Empty means `http://tenant-metrics-proxy.<namespace>.svc.cluster.local:8080`, which tenant namespaces require. |
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |
 | `canary.analysis.interval` / `threshold` / `stepWeight` / `maxWeight` | `1m` / `5` / `10` / `50` | Flagger analysis schedule; `threshold` failed checks roll back. |
-| `canary.metrics.interval` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `1` / `0.5` | `rate()` window and the gates on the canary's 5xx percentage and p95 latency. |
+| `canary.metrics.interval` / `maxBurnRate` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `14.4` / `1` / `0.5` | `rate()` window and the gates on the canary's error budget burn, 5xx percentage and p95 latency. The burn rate divides the 5xx share by the budget of `slo.availability.objective`. |
 
 ### NetworkPolicy
 
@@ -323,9 +323,10 @@ Flagger creates its own only after the primary is ready. The API answers 404 in 
 canary with the first install or in a maintenance window.
 
 The API ServiceMonitor sets `rollout="primary"` on series from pods whose workload label ends in
-`-primary` and `rollout="canary"` on the others. The two `MetricTemplate`s filter on
-`rollout="canary"`, so the gates see only the canary: the 5xx share of `http_requests_total` and the p95
-of `http_request_duration_seconds`. A gate with no data counts as a failed check, so the canary needs
+`-primary` and `rollout="canary"` on the others. The three `MetricTemplate`s filter on
+`rollout="canary"`, so the gates see only the canary: the error budget burn against
+`slo.availability.objective`, the 5xx share of `http_requests_total` and the p95
+of `http_request_duration_seconds`. Flagger checks the burn rate first, so a failing canary halts on it. A gate with no data counts as a failed check, so the canary needs
 traffic during the analysis. Set `serviceMonitor.enabled=true` with the canary. The worker is not
 promoted. With a canary or an HPA the API Deployment has no `replicas` field, so a Helm upgrade never
 scales the idle canary Deployment back up. Flagger 1.45 creates the primary with the target's
