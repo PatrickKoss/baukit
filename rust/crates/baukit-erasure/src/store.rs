@@ -259,6 +259,18 @@ impl<C: Clock> PostgresErasureStore<C> {
     pub(crate) const fn clock(&self) -> &C {
         &self.clock
     }
+    async fn write_fence(
+        &self,
+        connection: &mut PgConnection,
+        subject_hash: &[u8],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, $2) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = $2")
+            .bind(subject_hash)
+            .bind(self.clock.now().to_sqlx())
+            .execute(connection)
+            .await?;
+        Ok(())
+    }
     /// Emits ErasureSaga trace events for every erase, identity deletion and guarded write
     /// that goes through this store. Without the `trace-validation` feature it changes nothing.
     #[must_use]
@@ -726,9 +738,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
             .bind(outcome.operation_id).bind(&subject_hash).bind(key_hash)
             .bind(serde_json::to_value(&outcome)?)
             .execute(&mut **transaction).await?;
-        sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, $2) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = $2")
-            .bind(subject_hash)
-            .bind(self.store.clock().now().to_sqlx()).execute(&mut **transaction).await?;
+        self.store.write_fence(transaction, &subject_hash).await?;
         self.record_erased(transaction, subject, outcome.operation_id, false)
             .await?;
         if let IdentityRetention::Delete {
@@ -837,11 +847,9 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
             sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response) VALUES ($1, $2, $3, 'pending', $4)")
             .bind(outcome.operation_id).bind(&subject_hash).bind(key_hash).bind(serde_json::to_value(&outcome)?)
             .execute(&mut *transaction).await?;
-            sqlx::query("INSERT INTO erasure_fences (subject_hash, erased_at) VALUES ($1, $2) ON CONFLICT (subject_hash) DO UPDATE SET erased_at = $2")
-            .bind(subject_hash)
-            .bind(self.store.clock().now().to_sqlx())
-            .execute(&mut *transaction)
-            .await?;
+            self.store
+                .write_fence(&mut transaction, &subject_hash)
+                .await?;
             self.record_erased(&mut transaction, subject, outcome.operation_id, true)
                 .await?;
             let IdentityRetention::Delete {
@@ -859,17 +867,13 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents, C: Clock> ErasureSe
                 return Ok(completed);
             };
             let payload = serde_json::json!({"subject": subject, "providerId": provider_id, "operationId": outcome.operation_id});
+            let now = self.store.clock().now();
             let job = PostgresJobStore::new(self.store.pool.clone())
                 .enqueue_in_transaction(
                     &mut transaction,
-                    NewJob::new_at(
-                        IDENTITY_DELETE_JOB_TYPE,
-                        payload,
-                        *max_attempts,
-                        self.store.clock().now(),
-                    )
-                    .idempotency_key(outcome.operation_id.to_string())
-                    .run_after(reservation_end(self.store.clock().now(), *inline_timeout)?),
+                    NewJob::new_at(IDENTITY_DELETE_JOB_TYPE, payload, *max_attempts, now)
+                        .idempotency_key(outcome.operation_id.to_string())
+                        .run_after(reservation_end(now, *inline_timeout)?),
                 )
                 .await?
                 .job;
