@@ -57,10 +57,46 @@ re-render the product as [upgrading.md](upgrading.md) describes to bring the ski
 | `baukit-security-testing` | A threat-model row needs a test: fuzz, proptest, cross-tenant, SSRF or limits. |
 | `baukit-critical-proofs` | Money, authorization, idempotency, parser or erasure code may need a proof, or `baukit check proofs` fails. |
 | `baukit-correct` | The same correction keeps coming back and should become a check, type, test or agent rule. |
+| `baukit-plan` | Turning a goal into a plan with tasks, owned files and acceptance commands. |
+| `baukit-orchestrate` | Running a plan with parallel agents and checking every hand-back. |
+| `baukit-review` | Reviewing a repo or a diff into findings with evidence and acceptance commands. |
+| `baukit-fix-review` | Fixing the findings of a review doc and proving each fix. |
+| `baukit-ship` | Gating, opening the PR, merging and releasing a finished plan, then cleaning up. |
+| `baukit-factory` | Taking a goal from plan to shipped change with two human checkpoints. |
 | `qa` | Auditing a running app through its UI before a release. |
 
 Each skill is `agent-skills/skills/<name>/SKILL.md`. Its front matter `description` is what the
 agent matches against the task, so a precise description matters more than a long body.
+
+## Software factory
+
+`/baukit-factory <goal>` chains six of these skills and stops twice for you. Each step writes a
+`factory:` line to the plan's Log, so running the same command again resumes after the last
+finished step.
+
+```text
+baukit-plan --> checkpoint 1 --> baukit-orchestrate --> baukit-review <-> baukit-fix-review --> checkpoint 2 --> baukit-ship
+                (decisions)                                                                   (merge, release)
+```
+
+1. `baukit-plan` writes `docs/plans/<slug>.md` with decisions, tasks, owned files, acceptance
+   commands and waves.
+2. At checkpoint 1 you see the decisions with their defaults, every **ask** decision and the
+   waves. Approve them or change them; the plan records your answer.
+3. `baukit-orchestrate` hands the tasks to agents in worktrees, reruns each acceptance command
+   and reads each diff before it marks a task done.
+4. `baukit-review diff <base>` reviews the branch, and `baukit-fix-review` fixes findings of
+   medium severity and above. They repeat for at most `--review-rounds` rounds, default 2.
+5. At checkpoint 2 you see the branch, the gate result and every open finding, and decide
+   whether `--merge` and `--release` apply.
+6. `baukit-ship` runs the full gate, deletes the finished plan, opens the pull request and, with
+   your approval, merges and releases.
+
+`--checkpoints none` skips both stops. Use it only where you accept merges nobody reviewed; an
+**ask** decision without an answer still stops the run. When the same correction comes back twice,
+run `/baukit-correct` to turn it into a check, a type, a test or an agent rule.
+[ADR 0036](../adr/0036-agent-workflow-and-human-checkpoints.md) records why the factory works
+this way and what checks it.
 
 ## Agent rules in CLAUDE.md
 

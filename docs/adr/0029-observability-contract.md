@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-27.
+Amended 2026-12-11.
 
 ## Context
 
@@ -35,6 +35,24 @@ restate them.
 - Prometheus exposition is on the operations listener at `/metrics`.
 - Product metrics carry the product name as a prefix and follow the same label
   rules. A product lists them in its own allowlist for the lint.
+- Every inbound request, outbound call, job run and database call opens a
+  span. `baukit-http` opens `http.request` with `http.route` for each request,
+  `baukit-egress` opens `egress.request` for each outbound HTTP call, and the
+  job runner opens `job {kind}` for each attempt. Product adapters open one
+  span per port method, which covers their database calls. Raw servers, SQL,
+  Redis and network clients stay inside the modules that own them.
+- `baukit-telemetry` samples at the head. `OTEL_TRACES_SAMPLER` takes
+  `always_on`, `always_off`, `traceidratio` or a `parentbased_` form, and
+  `OTEL_TRACES_SAMPLER_ARG` the ratio. Unset, the sampler is parent based
+  with `trace_sampling_ratio` as the root ratio, default `1.0`. An unknown
+  sampler or a ratio outside 0 to 1 fails `init`. The chart sets both
+  variables from `config.tracesSampler` and `config.tracesSamplerArg`.
+- Protocol events are span events named `baukit.protocol` with target
+  `baukit::protocol`. Their attributes are `protocol.model`, `protocol.node`,
+  `protocol.event` and one `protocol.<key>` per field the emit site names.
+  Fields hold states and counts, never ids or secrets. The events reach the
+  trace exporter and never the logs, and `baukit::protocol=off` turns them
+  off.
 - A change to the spec is a breaking change for `baukit-telemetry` and
   `baukit-http` and needs a migration note.
 
@@ -60,6 +78,34 @@ restate them.
   `resource_contains_exact_contract_attributes`, checks the attribute keys and
   values.
 
+- Trace coverage. `baukit check patterns` runs the ast-grep rules
+  `rust-raw-server` (no `axum::serve` outside `baukit-http` and
+  `baukit-runtime`), `rust-raw-db` (no `sqlx` query or pool outside a
+  Postgres adapter or store module), `rust-raw-redis` (no `redis` outside the
+  ratelimit store), `rust-raw-net-client` and `rust-raw-http-client` (no raw
+  network or `reqwest` client outside `baukit-egress`), `ob-adapter-span` and
+  `ob-service-span` (a span on every adapter and service method),
+  `ob-spawn-span` (spawned futures keep the caller's span) and
+  `ob-loop-heartbeat` (no hand-rolled background loop).
+  `baukit_test::assert_routes_traced` sends one request per OpenAPI operation
+  and needs an `http.request` span with `http.route`, and
+  `baukit_test::assert_jobs_traced` runs each job kind and needs its `job`
+  span. The generated backend calls them in `tests/conformance.rs`,
+  `every_documented_route_is_traced` and, with a worker,
+  `every_job_kind_is_traced`. `assert_credential_probe_conformance` needs an
+  `egress.request` span in every case. `baukit check model-traces` fails on
+  a `trace_event!` or `protocol_event!` event no trace spec matches, and on a
+  spec event no code emits. The database and Redis calls inside baukit's own
+  store modules, and the Redis calls of the rate limiter, open no span per
+  call. Nothing checks those.
+- Sampling and protocol events. The unit tests in
+  `rust/crates/baukit-telemetry/src/sampler.rs` cover each sampler value and
+  the refused names and ratios. `baukit-trace`'s
+  `each_call_adds_one_span_event_with_the_allowlisted_attributes_only` and
+  `an_unsampled_span_exports_no_event`, and `baukit-telemetry`'s
+  `protocol_events_reach_the_span_and_not_the_logs`, check the event
+  attributes, the sampler and the log filter.
+
 ## Consequences
 
 One dashboard, alert and recording rule set covers every product. Products
@@ -74,3 +120,7 @@ user identifiers and raw paths, so per-user questions go to logs or traces.
   the first products.
 - 2026-08-09, `a5dd1acb`: `testing` became an accepted
   `deployment.environment.name`.
+- 2026-12-11: the sampling contract, the protocol event attributes and the
+  trace coverage rules were added. Before, the sampler was a fixed parent
+  based ratio and nothing checked that a route, job or outbound call opened a
+  span.
