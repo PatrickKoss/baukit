@@ -240,6 +240,7 @@ impl<D: IdentityAccountDeleter> IdentityDeletionHandler<D> {
         if !owned {
             return Err(JobError::retryable("erasure completion lease lost"));
         }
+        crate::store::assert_identity_erased(answer, "worker");
         self.store
             .complete(&mut transaction, payload.operation_id)
             .await

@@ -1,8 +1,9 @@
 use std::time::Duration;
 
+use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool, postgres::PgRow};
+use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use super::trace::lease_state_columns;
@@ -143,7 +144,7 @@ pub(super) async fn finish_on(
 ) -> Result<Option<PgRow>, StoreError> {
     let status = status_name(status);
     let allow_cancellation = status == "cancelled";
-    sqlx::query(concat!(
+    let row = sqlx::query(concat!(
         "UPDATE job_outbox SET status = $6, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = $3 WHERE id = $1 AND ",
         owned_lease_predicate!("$5"),
         " RETURNING ",
@@ -157,5 +158,21 @@ pub(super) async fn finish_on(
     .bind(status)
     .fetch_optional(connection)
     .await
-    .map_err(StoreError::database)
+    .map_err(StoreError::database)?;
+    if let Some(row) = &row {
+        assert_write_by_latest_attempt(row, key.attempt)?;
+    }
+    Ok(row)
+}
+
+/// `WriteByLatestAttempt` of `models/JobLease`: an owned terminal write
+/// changed only the row whose attempt count is the lease's attempt.
+fn assert_write_by_latest_attempt(row: &PgRow, attempt: i32) -> Result<(), StoreError> {
+    let written: i32 = row.try_get("attempts")?;
+    always!(written == attempt, "jobs.lease.write_by_latest_attempt", {
+        lease_attempt: attempt,
+        row_attempts: written
+    });
+    reachable!("jobs.lease.owned_write");
+    Ok(())
 }

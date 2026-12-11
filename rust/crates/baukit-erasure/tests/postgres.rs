@@ -59,6 +59,7 @@ async fn preflight_proceeds_with_read_only_connections_and_no_subject_lock()
     assert_eq!(count(&pool, "erasure_fences").await?, 0);
     assert_eq!(count(&pool, "job_outbox").await?, 0);
     read_only_pool.close().await;
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -100,6 +101,7 @@ async fn preflight_replays_each_stored_outcome_before_checking_the_fence()
     assert_eq!(count(&pool, "erasure_operations").await?, 1);
     assert_eq!(count(&pool, "erasure_fences").await?, 1);
     assert_eq!(fake.calls(), ["alice"]);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -130,6 +132,7 @@ async fn preflight_conflict_precedes_receipt_decoding_and_the_subject_fence()
         Err(ErasureError::Receipt(_))
     ));
     assert_eq!(count(&pool, "erasure_operations").await?, 2);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -161,6 +164,7 @@ async fn erase_rechecks_replay_and_fence_after_preflight_proceeds() -> Result<()
     ));
     assert_eq!(count(&pool, "profiles").await?, 1);
     assert_eq!(count(&pool, "erasure_operations").await?, 1);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -232,6 +236,7 @@ async fn retained_identity_completes_replays_and_fences_without_a_job() -> Resul
     transaction.rollback().await?;
     assert_eq!(count(&pool, "erasure_operations").await?, 1);
     assert_eq!(count(&pool, "job_outbox").await?, 0);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -254,6 +259,7 @@ async fn retained_identity_completion_failure_rolls_back_product_receipt_and_fen
     assert_eq!(count(&pool, "erasure_fences").await?, 0);
     assert_eq!(count(&pool, "job_outbox").await?, 0);
     assert!(!store.is_fenced("alice", None).await?);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -284,6 +290,7 @@ async fn retained_identity_validates_keys_and_subject_before_erasure() -> Result
     assert_eq!(count(&pool, "erasure_operations").await?, 0);
     assert_eq!(count(&pool, "erasure_fences").await?, 0);
     assert_eq!(count(&pool, "job_outbox").await?, 0);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -320,6 +327,7 @@ async fn retained_identity_concurrent_same_key_returns_the_same_completed_receip
     assert_eq!(count(&pool, "erasure_operations").await?, 1);
     assert_eq!(count(&pool, "erasure_fences").await?, 1);
     assert_eq!(count(&pool, "job_outbox").await?, 0);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -340,6 +348,7 @@ async fn atomic_rollback_after_product_callback() -> Result<(), Box<dyn Error>> 
     assert_eq!(count(&pool, "job_outbox").await?, 0);
     assert!(!store.is_fenced("alice", None).await?);
     assert!(fake.calls().is_empty());
+    baukit_test::assertions::check();
     Ok(())
 }
 #[tokio::test]
@@ -381,6 +390,7 @@ async fn completed_replay_conflict_and_fence() -> Result<(), Box<dyn Error>> {
     assert_eq!(count(&pool, "profiles").await?, 1);
     assert_eq!(count(&pool, "job_outbox").await?, 0);
     assert_eq!(fake.calls(), ["alice"]);
+    baukit_test::assertions::check();
     Ok(())
 }
 #[tokio::test]
@@ -411,6 +421,7 @@ async fn concurrent_same_key_only_erases_once() -> Result<(), Box<dyn Error>> {
     assert_eq!(count(&pool, "erasure_operations").await?, 1);
     assert_eq!(count(&pool, "erasure_fences").await?, 1);
     assert_eq!(fake.calls(), ["alice"]);
+    baukit_test::assertions::check();
     Ok(())
 }
 async fn run_until(
@@ -489,6 +500,7 @@ async fn worker_retries_completes_and_removes_subject_payload() -> Result<(), Bo
     .fetch_one(&pool)
     .await?;
     assert_eq!(raw, 0);
+    baukit_test::assertions::check();
     Ok(())
 }
 #[tokio::test]
@@ -545,6 +557,7 @@ async fn permanent_and_exhausted_failures_remain_rerunnable() -> Result<(), Box<
         assert_eq!(count(&pool, "job_outbox").await?, 0);
         assert_eq!(restored_fake.calls(), ["alice"]);
     }
+    baukit_test::assertions::check();
     Ok(())
 }
 #[tokio::test]
@@ -572,6 +585,7 @@ async fn final_expired_lease_fails_operation() -> Result<(), Box<dyn Error>> {
             .status,
         ErasureState::Failed
     );
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -608,6 +622,7 @@ async fn inline_completion_database_failure_returns_durable_acceptance()
     .await?;
     assert_eq!(count(&pool, "job_outbox").await?, 0);
     assert_eq!(fake.calls(), ["alice", "alice"]);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -642,6 +657,7 @@ async fn inline_failures_log_operation_and_class_without_subjects() -> Result<()
         assert!(!text.contains(subject), "{text}");
         assert!(!text.contains(key), "{text}");
     }
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -724,6 +740,7 @@ async fn all_fence_checks_require_a_later_login_and_every_operation_completed()
     sqlx::query("INSERT INTO erasure_operations (id, subject_hash, key_hash, state, response) SELECT $1, subject_hash, $2, 'failed', response FROM erasure_operations WHERE id = $3")
         .bind(uuid::Uuid::now_v7()).bind(vec![42_u8; 32]).bind(operation.operation_id).execute(&pool).await?;
     assert_session_checks(&store, "alice", sessions[3].0, true).await?;
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -798,6 +815,7 @@ async fn reonboarding_can_erase_again_and_old_keys_keep_their_receipts()
             .await?;
     let unchanged = unchanged.to_jiff();
     assert_eq!(unchanged, second_fence);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -837,6 +855,7 @@ async fn clerk_sessions_pass_the_fence_only_with_a_sign_in_time_after_it()
         let principal = clerk.verify(&token).await?;
         assert_session_checks(&store, "alice", principal.authenticated_at(), rejected).await?;
     }
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -869,6 +888,7 @@ async fn control_character_subjects_are_rejected_before_any_write() -> Result<()
     assert_eq!(count(&pool, "erasure_fences").await?, 0);
     assert_eq!(count(&pool, "job_outbox").await?, 0);
     assert!(fake.calls().is_empty());
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -900,6 +920,7 @@ async fn worker_fails_the_operation_of_a_legacy_invalid_subject() -> Result<(), 
     )
     .await?;
     assert_eq!(fake.calls(), ["alice"]);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -947,6 +968,7 @@ async fn worker_dead_letters_a_payload_without_operation_id() -> Result<(), Box<
     worker.await??;
     assert_eq!(status??, "failed");
     assert!(fake.calls().is_empty());
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -974,6 +996,7 @@ async fn worker_fails_operations_without_the_failure_trigger() -> Result<(), Box
         )
         .await?;
     }
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -1000,5 +1023,6 @@ async fn failure_trigger_ignores_a_non_uuid_operation_id() -> Result<(), Box<dyn
         .fetch_one(&pool)
         .await?;
     assert_eq!(status, "failed");
+    baukit_test::assertions::check();
     Ok(())
 }

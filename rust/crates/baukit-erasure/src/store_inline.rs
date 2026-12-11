@@ -107,6 +107,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
                 .await?
                 .unwrap_or_else(|| outcome.clone()));
         }
+        super::assert_identity_erased(Some(answer), "inline");
         let completed = self
             .store
             .complete(&mut transaction, outcome.operation_id)

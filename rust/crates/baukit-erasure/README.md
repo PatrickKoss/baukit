@@ -203,6 +203,10 @@ rather than `kernel::deletion_status_outcome`. Both return the same result, but 
 trace which answer the provider gave. Without the feature the trace types are empty and every call is a
 no-op.
 
+## Runtime assertions
+
+Completing an operation checks properties of `models/ErasureSaga` with `baukit-trace` assertions. The worker and the inline attempt check that the provider answered deleted or missing account (`erasure.saga.completed_means_erased`), and the store checks that the stored response is completed for the same operation (`erasure.saga.steps_forward`). A failed `always!` increments `baukit_assertion_failures_total` and logs an error, and the call goes on as before. Tests call `baukit_test::assertions::check()` to fail on it.
+
 ## See also
 
 See the [privacy guide](../../../docs/guide/privacy.md) for setup in a product, and [the erasure contract](../../../docs/platform/product-profile-erasure-contract.md)

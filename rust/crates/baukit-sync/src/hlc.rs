@@ -7,6 +7,7 @@
 
 use std::cmp::Ordering;
 
+use baukit_trace::{always, sometimes};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -328,6 +329,12 @@ where
 
     fn commit(&mut self, (wall_time_ms, counter): HlcStep) -> Result<i64, HlcError> {
         let timestamp = encode(wall_time_ms, counter)?;
+        let previous = self.step();
+        always!((wall_time_ms, counter) > previous, "sync.hlc.never_back", {
+            previous_wall_ms: previous.0,
+            wall_ms: wall_time_ms
+        });
+        sometimes!(wall_time_ms == previous.0, "sync.hlc.logical_tick");
         self.state = HybridLogicalClockState {
             wall_time_ms,
             counter,
@@ -492,6 +499,7 @@ mod tests {
 
         assert!(first < stalled && stalled < backward);
         assert_eq!(decode(backward), Ok((1_000, 2)));
+        baukit_test::assertions::check();
     }
 
     #[test]

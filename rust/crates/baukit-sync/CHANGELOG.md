@@ -4,6 +4,7 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+- Runtime assertions: the hybrid logical clock checks `sync.hlc.never_back` on every step, and `merge_pull_page` checks `sync.pull.cursor_never_regresses`. A failure increments `baukit_assertion_failures_total` and logs an error; it does not change the result.
 - `baukit-trace` is a required dependency without default features. Pull windows, table reads, page ends, writes, erasures and tombstone purges emit a `SyncPull` protocol span event in every build, with the isolation level, resync flag, limits and row counts as fields. Owner ids stay in the trace file. Rows read get no span event of their own; `ReadTable` carries the row count.
 
 ## [0.41.1] - 2026-12-08

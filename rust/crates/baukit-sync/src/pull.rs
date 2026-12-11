@@ -27,6 +27,7 @@
 
 use std::num::NonZeroUsize;
 
+use baukit_trace::{always, sometimes};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -135,7 +136,7 @@ pub fn merge_pull_page<T>(
         .collect();
     rows.sort_by_key(|row| position(row));
     crate::metrics::record_pull_rows(rows.len());
-    match cut {
+    let page = match cut {
         Some(next) => MergedPullPage {
             rows,
             next,
@@ -146,7 +147,13 @@ pub fn merge_pull_page<T>(
             next: window.drained_cursor(),
             more: false,
         },
-    }
+    };
+    always!(page.next >= window.after, "sync.pull.cursor_never_regresses", {
+        after_revision: window.after.revision,
+        next_revision: page.next.revision
+    });
+    sometimes!(page.more, "sync.pull.page_cut");
+    page
 }
 
 /// Opens a pull window: checks the cursor against the purge horizon and reads
@@ -270,6 +277,7 @@ mod tests {
         assert_eq!(page.rows, vec![(4, id), (5, id)]);
         assert_eq!(page.next, PullCursor::after_row(5, id));
         assert!(page.more);
+        baukit_test::assertions::check();
     }
 
     #[test]
@@ -287,6 +295,7 @@ mod tests {
         );
         assert_eq!(page.next, PullCursor::after_revision(9));
         assert!(!page.more);
+        baukit_test::assertions::check();
     }
 
     /// A zero limit used to return an empty, drained page and skip every row
