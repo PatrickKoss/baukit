@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 
 from process_runner import run_process
@@ -44,9 +45,44 @@ def linked_examples(root: Path) -> list[Path]:
     return sorted(directories)
 
 
+def nested_cargo_manifests(root: Path) -> list[Path]:
+    rust = root / "rust"
+    return sorted(
+        lockfile.with_name("Cargo.toml")
+        for lockfile in rust.glob("*/**/Cargo.lock")
+        if "target" not in lockfile.relative_to(rust).parts
+    )
+
+
+def stale_cargo_lockfiles(root: Path) -> list[Path]:
+    stale = []
+    for manifest in nested_cargo_manifests(root):
+        result = run_process(
+            [
+                "cargo",
+                "metadata",
+                "--locked",
+                "--format-version",
+                "1",
+                "--manifest-path",
+                str(manifest),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if result.returncode:
+            print(result.stderr, end="", flush=True)
+            stale.append(manifest.with_name("Cargo.lock").relative_to(root))
+    return stale
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Check lockfiles for examples linked to local TypeScript packages."
+        description=(
+            "Check lockfiles for examples linked to local TypeScript packages"
+            " and for the cargo workspaces nested under rust/."
+        )
     )
     parser.add_argument(
         "--refresh",
@@ -70,6 +106,12 @@ def main() -> None:
             cwd=directory,
             check=True,
         )
+    if arguments.refresh:
+        return
+    stale = stale_cargo_lockfiles(root)
+    if stale:
+        names = ", ".join(str(path) for path in stale)
+        raise SystemExit(f"Stale Cargo.lock outside the rust workspace: {names}")
 
 
 if __name__ == "__main__":
