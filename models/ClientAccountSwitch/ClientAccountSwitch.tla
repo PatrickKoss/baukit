@@ -53,6 +53,7 @@ Erasure == <<erasingMem, erasedByMe>>
 
 \* Sign-in or sign-out in any tab: the token changes now, the broadcast reaches
 \* tab 1 later. clearSession in the template broadcasts the same way.
+\* trace: not observed (the lifecycle test drives ScopedPersistenceLifecycle alone; SilentSession and SilentRequest take it before a Deliver or Respond line)
 SignIn(s) ==
     /\ gen < MaxGen
     /\ token # s
@@ -61,6 +62,7 @@ SignIn(s) ==
     /\ UNCHANGED <<active, lastSel, partition, outbox, serverErased, erasedMark,
                    Erasure, inflight, adopt, Flags>>
 
+\* trace: not observed (the lifecycle test drives ScopedPersistenceLifecycle alone; SilentSession takes it before a Deliver line)
 SignOut ==
     /\ gen < MaxGen
     /\ token # None
@@ -85,6 +87,7 @@ Deliver ==
                    adopt, Flags>>
 
 \* Local edit in the ready partition.
+\* trace: not observed (the lifecycle test writes no outbox entries)
 Edit ==
     /\ active # None
     /\ outbox' = [outbox EXCEPT ![active] = TRUE]
@@ -92,6 +95,7 @@ Edit ==
                    erasedMark, Erasure, inflight, adopt, Flags>>
 
 \* api-runtime sends a request with the token current at send time.
+\* trace: not observed (api-runtime is outside the lifecycle test; SilentRequest takes it before a Respond line)
 Request ==
     /\ inflight = NoReq /\ token # None
     /\ inflight' = [subj |-> token, gen |-> gen]
@@ -99,6 +103,7 @@ Request ==
                    serverErased, erasedMark, Erasure, adopt, Flags>>
 
 \* The server erases s (another device, or the data-subject API).
+\* trace: not observed (the server side is outside the lifecycle test; SilentRequest takes it before a Respond line)
 EraseServerElsewhere(s) ==
     /\ ~serverErased[s]
     /\ serverErased' = [serverErased EXCEPT ![s] = TRUE]
@@ -135,6 +140,7 @@ Respond ==
 
 \* recheckServerSubjectBeforeSyncAdoption: the server confirms the token's
 \* subject equals the active partition's subject.
+\* trace: not observed (the lifecycle test does not run sync adoption)
 Recheck ==
     /\ adopt = NoReq
     /\ erasingMem = None
@@ -147,6 +153,7 @@ Recheck ==
 \* adopt() pushes the partition's outbox, reading the token at send time.
 \* Fixed: the token provider refuses a token from another generation, so a
 \* switch between recheck and push aborts the adopt.
+\* trace: not observed (the lifecycle test does not run sync adoption)
 Push ==
     /\ adopt # NoReq
     /\ adopt' = NoReq
@@ -163,6 +170,7 @@ Push ==
 \* server erase, then delete the partition and sign out. Current: the erased
 \* flag lives in memory. Fixed: a durable marker is written before the server
 \* call and cleared after the local delete.
+\* trace: not observed (erasure.ts steps before the local delete; SilentErase takes it before an EraseLocalDelete line)
 EraseStart ==
     /\ active # None /\ erasingMem = None
     /\ erasingMem' = active
@@ -172,6 +180,7 @@ EraseStart ==
     /\ UNCHANGED <<token, gen, active, lastSel, pending, partition, outbox,
                    serverErased, erasedByMe, inflight, Flags>>
 
+\* trace: not observed (erasure.ts steps before the local delete; SilentErase takes it before an EraseLocalDelete line)
 EraseServerCall ==
     /\ erasingMem # None
     /\ ~erasedByMe[erasingMem]
@@ -193,6 +202,7 @@ EraseLocalDelete ==
 
 \* Reload or crash of tab 1: memory is gone, durable state stays. The tab
 \* reads the shared session again on start.
+\* trace: not observed (the lifecycle test does not reload the tab)
 Reload ==
     /\ active' = None /\ lastSel' = None
     /\ erasingMem' = None /\ adopt' = NoReq /\ inflight' = NoReq

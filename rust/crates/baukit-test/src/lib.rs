@@ -63,6 +63,8 @@ mod identity_erasure;
 mod inbox;
 #[cfg(feature = "observability")]
 mod job_observability;
+#[cfg(feature = "jobs")]
+mod job_tracing;
 mod jwt;
 mod keycloak;
 mod limits;
@@ -80,6 +82,8 @@ mod redis;
 mod replay_safe_mutation;
 #[cfg(feature = "observability")]
 mod route_observability;
+#[cfg(feature = "observability")]
+mod route_tracing;
 mod security_probe;
 mod toxiproxy;
 #[cfg(feature = "observability")]
@@ -158,6 +162,8 @@ pub use inbox::{
 pub use job_observability::{
     JobObservabilityError, assert_job_observability, check_job_observability,
 };
+#[cfg(feature = "jobs")]
+pub use job_tracing::{JobsTracedError, assert_jobs_traced, check_jobs_traced};
 pub use jwt::{
     JwtClaims, JwtFixtureError, MockOidcServer, MockOidcSession, authorization_header, hs256_token,
     rs256_token, rs256_token_with_key_id, unsigned_token,
@@ -223,6 +229,10 @@ pub use replay_safe_mutation::{
 pub use route_observability::{
     RouteObservabilityCase, RouteObservabilityError, RouteObservabilityReport,
     assert_route_observability, check_route_observability,
+};
+#[cfg(feature = "observability")]
+pub use route_tracing::{
+    PLACEHOLDER_PATH_VALUE, RoutesTracedError, assert_routes_traced, check_routes_traced,
 };
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 pub use toxiproxy::{

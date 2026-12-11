@@ -50,6 +50,7 @@ Authorize ==
     /\ UNCHANGED <<reqState, prepared, reqLink, iLinks, iInserts, aLink,
                    aInserts, exchanges, pc, result, outbox>>
 
+\* trace: not observed (the driver does not wait out the request or code lifetime)
 Expire ==
     \/ /\ reqState = "pending" /\ reqState' = "expired"
        /\ UNCHANGED codeState
@@ -122,6 +123,7 @@ Persist(c) ==
     /\ UNCHANGED <<prepared, codeState, aLink, aInserts, exchanges, outbox>>
 
 \* disconnect on either side: revoke locally and enqueue the peer revoke.
+\* trace: not observed (the driver does not disconnect or replace a link)
 RevokeAtI ==
     /\ LinkStatus(LinkI) = "active"
     /\ iLinks' = {[l EXCEPT !.status = "revoked"] : l \in iLinks}
@@ -129,6 +131,7 @@ RevokeAtI ==
     /\ UNCHANGED <<reqState, prepared, reqLink, iInserts, codeState, aLink,
                    aInserts, exchanges, pc, result>>
 
+\* trace: not observed (the driver does not disconnect or replace a link)
 RevokeAtA ==
     /\ aLink.status # None /\ aLink.status = "active"
     /\ aLink' = [aLink EXCEPT !.status = "revoked"]
@@ -136,6 +139,7 @@ RevokeAtA ==
     /\ UNCHANGED <<reqState, prepared, reqLink, iLinks, iInserts, codeState,
                    aInserts, exchanges, pc, result>>
 
+\* trace: not observed (the driver does not disconnect or replace a link, so the revoke outbox stays empty)
 DeliverRevoke ==
     \/ /\ "toA" \in outbox
        /\ aLink' = IF aLink = NoLink THEN NoLink ELSE [aLink EXCEPT !.status = "revoked"]
