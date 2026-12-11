@@ -323,14 +323,28 @@
   priority: WARNING
   tags: [baukit, baukit_app, container, process, mitre_execution, T1059]
 
+# The migrate binary exports its traces over OTLP like the api and worker (lab, 2026-12-11: redemut-migrate
+# connecting to Tempo on 10.43.165.79:4317). Only a ClusterIP on an OTLP port counts as the collector.
+# The list holds the k3s default service CIDR that the k8saudit webhook already relies on; an overlay
+# with another one replaces the list.
+- list: baukit_service_cidrs
+  items: ['"10.43.0.0/16"']
+
+- list: baukit_otlp_ports
+  items: [4317, 4318]
+
+- macro: baukit_in_cluster_otlp
+  condition: (fd.rport in (baukit_otlp_ports) and fd.snet in (baukit_service_cidrs))
+
 - rule: Baukit migration outbound connection
-  desc: A migration job connected to something other than PostgreSQL or DNS.
+  desc: A migration job connected to something other than PostgreSQL, DNS or an in-cluster OTLP collector.
   condition: >
     evt.type = connect
     and (fd.typechar = 4 or fd.typechar = 6)
     and baukit_migration_container
     and fd.net != "127.0.0.0/8"
     and not fd.rport in (5432, 53)
+    and not baukit_in_cluster_otlp
   output: Baukit migration job opened an unexpected connection | connection=%fd.name rport=%fd.rport process=%proc.name command=%proc.cmdline k8s_ns=%k8s.ns.name k8s_pod=%k8s.pod.name container=%container.name image=%container.image.repository:%container.image.tag
   priority: CRITICAL
   tags: [baukit, baukit_app, container, network, mitre_exfiltration, T1041]

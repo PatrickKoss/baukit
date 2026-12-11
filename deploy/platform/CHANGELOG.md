@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `Baukit migration outbound connection` no longer fires when a migrate job exports traces to a ClusterIP on 4317 or 4318. `baukit_service_cidrs` holds the k3s default `10.43.0.0/16`; a cluster with another service CIDR replaces the list in `falco-overlay-rules`.
 - A pod labelled `baukit.dev/service-account-token: mounted` may read its service account `token`, `ca.crt` and `namespace` files without raising `Baukit service account token access in app container`. Use it for a workload that mounts a token on purpose; shells and other paths below the directory still fire.
 - The k8saudit release mounts an optional ConfigMap `falco-k8saudit-overlay-rules` next to `falco-k8saudit-rules`, so an overlay adds or overrides audit lists, macros and rules without patching the base ConfigMap. Name its keys so they sort after `baukit.k8saudit.rules.yaml`.
 - `Baukit secret read by unexpected service account` expects the Tailscale operator's Secret reads in `tailscale`, a Tailscale proxy getting its `ts-*` state Secret, and a dedicated CNPG cluster's instances getting any `*-postgres-*` Secret of their namespace, which covers the `passwordSecret` of a managed role named `<cluster>-<role>`.

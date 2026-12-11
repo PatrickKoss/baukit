@@ -1,4 +1,5 @@
 import importlib.util
+import ipaddress
 import json
 import os
 import re
@@ -332,6 +333,7 @@ def rule_condition(text: str, name: str) -> str:
 
 CONDITION_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|[(),]|[^\s(),"\']+')
 OPERATORS = {"=", "!=", "startswith", "in", "exists"}
+NETWORK_FIELDS = {"fd.net", "fd.snet"}
 
 
 class FalcoDefinitions(NamedTuple):
@@ -429,6 +431,8 @@ class ConditionEvaluator:
         return self.evaluate(self.definitions.macros[token]), position + 1
 
     def comparison(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        if tokens[position] in NETWORK_FIELDS:
+            return self.network_comparison(tokens, position)
         actual = self.event.get(tokens[position])
         operator = tokens[position + 1]
         if operator == "exists":
@@ -437,6 +441,20 @@ class ConditionEvaluator:
             expected, position = self.values(tokens, position + 2)
             return actual in expected, position
         return compare(actual, operator, unquote(tokens[position + 2])), position + 3
+
+    def network_comparison(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        """Network fields hold the event's IP address and match a CIDR that contains it."""
+        actual = self.event.get(tokens[position])
+        operator = tokens[position + 1]
+        if operator == "in":
+            networks, position = self.values(tokens, position + 2)
+        else:
+            networks, position = {unquote(tokens[position + 2])}, position + 3
+        if actual is None:
+            return False, position
+        address = ipaddress.ip_address(actual)
+        inside = any(address in ipaddress.ip_network(network) for network in networks)
+        return (not inside if operator == "!=" else inside), position
 
     def values(self, tokens: list[str], position: int) -> tuple[set[str], int]:
         if tokens[position] != "(":
@@ -942,6 +960,56 @@ class ServiceAccountTokenRuleTest(unittest.TestCase):
         for name, event in events.items():
             with self.subTest(name):
                 self.assertTrue(self.fires(event))
+
+
+MIGRATION_RULE = "Baukit migration outbound connection"
+MIGRATE_CONNECT = {
+    "evt.type": "connect",
+    "fd.typechar": "4",
+    "container.id": "8c1d0e2f4a6b",
+    "k8s.ns.name": "redemut-production",
+    "k8s.pod.label[baukit.dev/process]": "migrate",
+    "proc.name": "migrate",
+}
+
+
+class MigrationConnectionRuleTest(unittest.TestCase):
+    definitions: FalcoDefinitions
+    condition: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        rules = BAUKIT_RULES.read_text(encoding="utf-8")
+        cls.definitions = falco_definitions(upstream_falco_rules(), rules)
+        cls.condition = next(
+            item["condition"]
+            for item in yaml.safe_load(rules)
+            if item.get("rule") == MIGRATION_RULE
+        )
+
+    def fires(self, address: str, port: str) -> bool:
+        event = {**MIGRATE_CONNECT, "fd.net": address, "fd.snet": address, "fd.rport": port}
+        return matches(self.condition, event, self.definitions)
+
+    def test_otlp_to_a_cluster_ip_is_expected(self) -> None:
+        for port in ("4317", "4318"):
+            with self.subTest(port):
+                self.assertFalse(self.fires("10.43.165.79", port))
+
+    def test_otlp_ports_outside_the_service_cidr_and_other_ports_fire(self) -> None:
+        connections = {
+            "public collector": ("203.0.113.7", "4317"),
+            "pod IP": ("10.42.0.31", "4317"),
+            "other ClusterIP port": ("10.43.165.79", "443"),
+        }
+
+        for name, (address, port) in connections.items():
+            with self.subTest(name):
+                self.assertTrue(self.fires(address, port))
+
+    def test_postgres_and_dns_stay_expected(self) -> None:
+        self.assertFalse(self.fires("10.43.20.5", "5432"))
+        self.assertFalse(self.fires("10.43.0.10", "53"))
 
 if __name__ == "__main__":
     unittest.main()
