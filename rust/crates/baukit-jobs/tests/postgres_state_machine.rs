@@ -30,7 +30,7 @@ use baukit_jobs::{FailureDisposition, JobLease, JobStore as _, NewJob, PostgresJ
 use jiff::{SignedDuration, Timestamp};
 use proptest::{
     prelude::*,
-    test_runner::{Config, TestCaseError, TestError, TestRunner},
+    test_runner::{Config, RngAlgorithm, TestCaseError, TestError, TestRng, TestRunner},
 };
 use proptest_state_machine::ReferenceStateMachine;
 use serde_json::json;
@@ -377,11 +377,14 @@ fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), Box<dyn
     let fixture = runtime.block_on(baukit_test::start_postgres_with_migrations(migrations))?;
     let pool = runtime.block_on(PgPool::connect(fixture.connection_url()))?;
     let case = Cell::new(0_u64);
-    let mut runner = TestRunner::new(Config {
-        cases: CASES,
-        failure_persistence: None,
-        ..Config::default()
-    });
+    let mut runner = TestRunner::new_with_rng(
+        Config {
+            cases: CASES,
+            failure_persistence: None,
+            ..Config::default()
+        },
+        TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+    );
     let outcome = runner.run(
         &JobMachine::sequential_strategy(1..=STEPS),
         |(model, transitions, seen)| {

@@ -14,7 +14,7 @@ use jiff_sqlx::ToSqlx;
 use proptest::{
     prelude::*,
     strategy::ValueTree,
-    test_runner::{Config, TestRunner},
+    test_runner::{Config, RngAlgorithm, TestRng, TestRunner},
 };
 use sqlx::{PgConnection, PgPool};
 use std::{collections::HashMap, error::Error, time::Duration};
@@ -245,10 +245,13 @@ fn mirror(case: &FenceCase) -> bool {
 async fn rejected_session_sql_agrees_with_the_mirror() -> Result<(), Box<dyn Error>> {
     let (_container, pool, _store) = postgres_database::database().await?;
     let base = Timestamp::now();
-    let mut runner = TestRunner::new(Config {
-        failure_persistence: None,
-        ..Config::with_cases(1)
-    });
+    let mut runner = TestRunner::new_with_rng(
+        Config {
+            failure_persistence: None,
+            ..Config::with_cases(1)
+        },
+        TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+    );
     let cases: Vec<FenceCase> = (0..256)
         .map(|_| {
             fence_case()
@@ -561,10 +564,13 @@ fn erasure_service_matches_the_model() -> Result<(), Box<dyn Error>> {
         store,
         epoch: Timestamp::now(),
     };
-    let mut runner = TestRunner::new(Config {
-        failure_persistence: None,
-        ..Config::with_cases(24)
-    });
+    let mut runner = TestRunner::new_with_rng(
+        Config {
+            failure_persistence: None,
+            ..Config::with_cases(24)
+        },
+        TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+    );
     runner.run(&prop::collection::vec(action(), 1..16), |actions| {
         runtime
             .block_on(async {
