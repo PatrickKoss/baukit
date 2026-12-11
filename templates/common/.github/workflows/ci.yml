@@ -83,8 +83,8 @@ jobs:
         run: |
           BAUKIT_TOOLS_DIR="$RUNNER_TEMP/deploy-tools" "$RUNNER_TEMP/baukit/scripts/install-deploy-tools.sh" --only helm,kustomize,kyverno
           echo "$RUNNER_TEMP/deploy-tools/bin" >> "$GITHUB_PATH"
-{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls and the architecture description with baukit check
-        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance architecture --root .
+{% endif %}      - name: Check agent docs, file sizes, suppressions, lints, patterns, observability, template files, the fuzz lockfile, the chart policies, the data inventory, the product controls, the runbooks and the architecture description with baukit check
+        run: cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- check agent-docs file-size suppressions lints patterns operability observability template-files fuzz-lockfile security security-txt policy trace-build proofs data-inventory compliance runbooks architecture --root .
       - name: Check the TLA+ models and their golden traces
         run: |
           cargo run --quiet --locked --manifest-path "$RUNNER_TEMP/baukit/cli/Cargo.toml" --bin baukit -- models check

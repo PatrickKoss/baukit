@@ -28,4 +28,6 @@ dashboards = ["deploy/observability/dashboards"]
 rules = ["deploy/observability/rules"]
 sources = ["backend/crates"]
 metric-prefix = "{{ context.app_crate }}_"
+# `baukit check runbooks`: every alert has a runbook here, and each runbook has a tagged triage block.
+runbooks = "docs/runbooks"
 {% endif -%}
