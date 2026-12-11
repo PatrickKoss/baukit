@@ -25,7 +25,7 @@ async fn every_saga_step_exports_its_protocol_event() -> Result<(), Box<dyn Erro
     let capture = TraceCapture::install();
     fake.push_outcome(Err(IdentityDeletionError::Retryable));
     let pending = service
-        .erase(SUBJECT, None, "protocol-key-01", &Product)
+        .erase(SUBJECT, None, "protocol-event-key-01", &Product)
         .instrument(tracing::info_span!("erase"))
         .await?;
     assert_eq!(pending.status, ErasureState::Pending);

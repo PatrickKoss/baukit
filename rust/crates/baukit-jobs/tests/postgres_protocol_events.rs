@@ -6,7 +6,7 @@ use std::{error::Error, path::PathBuf, time::Duration};
 
 use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore};
 use baukit_telemetry::testing::TraceCapture;
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use serde_json::json;
 use sqlx::PgPool;
 use tracing::Instrument as _;
@@ -48,12 +48,13 @@ async fn every_lease_step_exports_its_protocol_event() -> Result<(), Box<dyn Err
 }
 
 async fn lease_steps(store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
-    let now = Timestamp::now();
     let first = store
         .enqueue(NewJob::new("protocol.a", json!({}), 3))
         .await?
         .job;
-    store.claim("worker-a", &["protocol.a"], now, LEASE).await?;
+    let now = first.run_after;
+    let claimed = store.claim("worker-a", &["protocol.a"], now, LEASE).await?;
+    assert_eq!(claimed.map(|job| job.id), Some(first.id));
     let lease = JobLease::new(first.id, "worker-a", 1);
     assert!(store.complete(&lease, now).await?);
     assert!(!store.complete(&lease, now).await?);
@@ -68,14 +69,20 @@ async fn lease_steps(store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
         .enqueue(NewJob::new("protocol.c", json!({}), 2))
         .await?
         .job;
-    store
+    let now = failing.run_after;
+    let claimed = store
         .claim("worker-a", &["protocol.c"], now, Duration::from_secs(1))
         .await?;
+    assert_eq!(claimed.map(|job| job.attempts), Some(1));
     let lease = JobLease::new(failing.id, "worker-a", 1);
     store.record_failure(&lease, true, now, "boom", now).await?;
-    store
+    let claimed = store
         .claim("worker-a", &["protocol.c"], now, Duration::from_secs(1))
         .await?;
+    assert_eq!(
+        claimed.map(|job| (job.id, job.attempts)),
+        Some((failing.id, 2))
+    );
     let later = now.checked_add(SignedDuration::from_secs(60))?;
     store
         .claim("worker-b", &["protocol.c"], later, LEASE)
