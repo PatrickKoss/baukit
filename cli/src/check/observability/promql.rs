@@ -65,6 +65,7 @@ pub const CATALOG_METRICS: &[&str] = &[
     "audit_chain_broken_tenants",
     "background_loop_last_success_timestamp_seconds",
     "baukit_assertion_failures_total",
+    "baukit_feature_flag_evaluations_total",
 ];
 
 /// `HISTOGRAM_METRICS` in check-metric-names.py.
