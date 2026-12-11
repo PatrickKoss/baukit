@@ -67,7 +67,11 @@ class StaleCargoLockfilesTest(unittest.TestCase):
             root = Path(directory)
             self.workspace(root)
             example = root / "examples/minimal-api"
-            write_crate(example, "example", '[dependencies]\nkernel = { path = "../../rust/crates/kernel" }\n')
+            write_crate(
+                example,
+                "example",
+                '[dependencies]\nkernel = { path = "../../rust/crates/kernel" }\n',
+            )
             (example / "Cargo.lock").write_text(lock(("example", ["kernel"]), ("kernel", [])))
             self.assertEqual(check.stale_cargo_lockfiles(root), [])
             kernel = root / "rust/crates/kernel/Cargo.toml"
