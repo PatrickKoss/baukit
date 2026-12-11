@@ -64,8 +64,9 @@ needs belongs in `baukit.rules.yaml`.
 `baukit_shared_kernel` defaults to `never_true`, so the base watches host processes too. A cluster that
 shares its kernel with Docker, other k3d clusters or gate containers (k3d on WSL2, the e2e cluster)
 adds the component `../components/falco-shared-kernel`. Its `falco-overlay-rules` ConfigMap turns the
-macro on, and the baukit rules then drop events that carry no `k8s.ns.name`. A production overlay
-needs nothing.
+macro on, and the baukit rules and every enabled upstream rule then drop events that carry no
+`k8s.ns.name`. `test_validate_rules.py` loads the `falco_rules.yaml` of the pinned image and fails when an
+enabled upstream rule lacks the `baukit_known_noise` append. A production overlay needs nothing.
 
 ## Noise tuning
 

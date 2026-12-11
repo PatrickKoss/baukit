@@ -48,6 +48,13 @@
 - macro: baukit_known_noise
   condition: (baukit_foreign_host_event or baukit_falco_self)
 
+# Every enabled rule of the falco_rules.yaml the image ships gets the append, so the shared-kernel
+# filter covers them all. test_validate_rules.py fails when the pinned image adds one this list misses.
+- rule: Directory traversal monitored file read
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
 - rule: Read sensitive file trusted after startup
   condition: and not baukit_known_noise
   override:
@@ -58,7 +65,77 @@
   override:
     condition: append
 
-- rule: PTRACE anti-debug attempt
+- rule: Run shell untrusted
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: System user interactive
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Terminal shell in container
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Contact K8S API Server From Container
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Netcat Remote Code Execution in Container
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Search Private Keys or Passwords
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Clear Log Activities
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Remove Bulk Data from Disk
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Create Symlink Over Sensitive Files
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Create Hardlink Over Sensitive Files
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Packet socket created in container
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Redirect STDOUT/STDIN to Network Connection in Container
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Linux Kernel Module Injection Detected
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Debugfs Launched in Privileged Container
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Detect release_agent File Container Escapes
   condition: and not baukit_known_noise
   override:
     condition: append
@@ -69,17 +146,32 @@
   override:
     condition: append
 
-- rule: Contact K8S API Server From Container
+- rule: PTRACE anti-debug attempt
   condition: and not baukit_known_noise
   override:
     condition: append
 
-- rule: Terminal shell in container
+- rule: Find AWS Credentials
   condition: and not baukit_known_noise
   override:
     condition: append
 
-- rule: Clear Log Activities
+- rule: Execution from /dev/shm
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Drop and execute new binary in container
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Disallowed SSH Connection Non Standard Port
+  condition: and not baukit_known_noise
+  override:
+    condition: append
+
+- rule: Fileless execution via memfd_create
   condition: and not baukit_known_noise
   override:
     condition: append

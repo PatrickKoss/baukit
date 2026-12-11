@@ -649,6 +649,65 @@ def upstream_falco_rules() -> str:
     return result.stdout
 
 
+NOISE_APPEND = {"condition": "and not baukit_known_noise", "override": {"condition": "append"}}
+
+
+def top_level_or(condition: str) -> bool:
+    depth = 0
+    for token in re.findall(r"\(|\)|\bor\b", condition):
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0:
+            return True
+    return False
+
+
+class KnownNoiseFilterTest(unittest.TestCase):
+    """The shared-kernel filter reaches every upstream rule the pinned image loads."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.upstream = [
+            item
+            for item in yaml.safe_load(upstream_falco_rules())
+            if "rule" in item and item.get("enabled", True)
+        ]
+        cls.appended = {
+            item["rule"]
+            for item in yaml.safe_load(BAUKIT_RULES.read_text(encoding="utf-8"))
+            if "rule" in item and {key: item.get(key) for key in NOISE_APPEND} == NOISE_APPEND
+        }
+
+    def test_every_enabled_upstream_rule_drops_known_noise(self) -> None:
+        missing = [item["rule"] for item in self.upstream if item["rule"] not in self.appended]
+
+        self.assertEqual(missing, [])
+
+    def test_the_append_binds_to_the_whole_upstream_condition(self) -> None:
+        # Falco appends the text without parentheses, so a top-level or would escape the filter.
+        loose = [item["rule"] for item in self.upstream if top_level_or(item["condition"])]
+
+        self.assertEqual(loose, [])
+
+    def test_known_noise_is_only_foreign_host_events_and_falco_itself(self) -> None:
+        rules = BAUKIT_RULES.read_text(encoding="utf-8")
+
+        self.assertEqual(
+            macro_condition(rules, "baukit_known_noise"),
+            "(baukit_foreign_host_event or baukit_falco_self)",
+        )
+        self.assertEqual(
+            macro_condition(rules, "baukit_foreign_host_event"),
+            "(baukit_shared_kernel and not baukit_cluster_pod)",
+        )
+        self.assertEqual(
+            macro_condition(rules, "baukit_falco_self"),
+            "(k8s.ns.name = falco and container.name = falco and fd.name = /var/log/apk.log)",
+        )
+
+
 PROTECTED_EXEC_RULE = "Baukit exec into protected platform namespace"
 POSTGRES_PROCESS = {
     "evt.type": "execve",
