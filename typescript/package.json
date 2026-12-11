@@ -22,8 +22,6 @@
     "@baukit/eslint-config": "workspace:*",
     "@changesets/cli": "3.0.3",
     "@eslint/js": "10.0.1",
-    "@stryker-mutator/core": "10.1.1",
-    "@stryker-mutator/vitest-runner": "10.1.1",
     "eslint": "10.12.0",
     "jscpd": "5.4.3",
     "knip": "6.51.0",

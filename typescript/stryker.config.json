@@ -1,7 +1,7 @@
 {
-  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "$schema": "./tools/mutation/node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "testRunner": "vitest",
-  "plugins": ["../../node_modules/@stryker-mutator/vitest-runner/dist/src/index.js"],
+  "plugins": ["../../tools/mutation/node_modules/@stryker-mutator/vitest-runner/dist/src/index.js"],
   "vitest": { "configFile": "../../../../vitest.config.ts" },
   "coverageAnalysis": "perTest",
   "mutate": [

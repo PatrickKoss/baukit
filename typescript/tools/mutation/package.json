@@ -1,0 +1,11 @@
+{
+  "name": "baukit-mutation-tools",
+  "private": true,
+  "description": "Stryker for the mutate task, outside the workspace lockfile so its Babel 8 does not resolve the Babel 7 peers of the packages' React Native tooling.",
+  "packageManager": "pnpm@12.9.1",
+  "devDependencies": {
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
+    "vitest": "5.0.5"
+  }
+}

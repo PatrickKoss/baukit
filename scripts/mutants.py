@@ -34,6 +34,8 @@ BUDGET_SECONDS = 60
 RUST_WORKSPACES = ("rust", "cli")
 TYPESCRIPT = "typescript"
 PACKAGES = Path(TYPESCRIPT, "packages")
+# Its own lockfile: Stryker's Babel 8 would otherwise resolve the Babel 7 peers of React Native.
+STRYKER_TOOLS = Path(TYPESCRIPT, "tools", "mutation")
 STATE = Path(".ci-gate", "mutants")
 TIMING = "timing.json"
 FULL_SHARDS = 2
@@ -254,7 +256,13 @@ def stryker_report(package: str) -> Path:
     return ROOT / PACKAGES / package / "reports" / "mutation" / "mutation.json"
 
 
+def install_stryker() -> None:
+    command = ["corepack", "pnpm", "install", "--frozen-lockfile"]
+    run_process(command, cwd=ROOT / STRYKER_TOOLS, check=True)
+
+
 def run_turbo_mutate(packages: list[str], stryker_args: list[str]) -> int:
+    install_stryker()
     filters = [f"--filter=./packages/{package}" for package in packages]
     command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
     return run_process([*command, "--", *stryker_args], cwd=ROOT / TYPESCRIPT).returncode

@@ -60,7 +60,7 @@
     "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts --maxWorkers=4 && node --test scripts/peers.test.cjs && node ../../scripts/test-packed-exports.mjs --load ./peers --load ./entitlements",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check src scripts package.json turbo.json tsconfig.json tsconfig.test.json tsconfig.cjs.json",
-    "mutate": "stryker run ../../stryker.config.json"
+    "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
     "@baukit/integrations-client": "workspace:*",
