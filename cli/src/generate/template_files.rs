@@ -29,6 +29,8 @@ const TEMPLATE_OWNED: &[&str] = &[
     "docs/quality-gate.md",
     "docs/observability-lint.md",
     "docs/openapi-drift.md",
+    // Baukit's make targets; the product Makefile includes them.
+    "make/baukit.mk",
     // Baukit's agent skills.
     ".agents/skills/**",
     ".claude/skills/**",
