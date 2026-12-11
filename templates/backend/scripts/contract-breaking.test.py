@@ -62,5 +62,20 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(contract.verdict([], {"release": {"live": True}}, "2.0.0")[1], 0)
 
 
+class NamedSidesTest(unittest.TestCase):
+    def test_both_sides_print_without_absolute_paths(self) -> None:
+        released = Path("/tmp/work/released.json")
+        line = (
+            f"error at {released}, in API GET /items removed `name` "
+            f"(working tree {contract.ROOT / 'backend/openapi.json'})"
+        )
+        named = contract.with_named_sides(line, released, "v1.2.0", "backend/openapi.json")
+        self.assertEqual(
+            named,
+            "error at v1.2.0:backend/openapi.json, in API GET /items removed `name` "
+            "(working tree backend/openapi.json)",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
