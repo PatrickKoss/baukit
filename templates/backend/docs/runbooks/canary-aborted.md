@@ -21,7 +21,7 @@ trying it on every reconcile until the release in Git changes.
 Canaries that failed in the namespace (`2` is failed, `1` succeeded, `0` running):
 
 ```promql triage id=canary-failed expect="== 2"
-max by (name, namespace) (flagger_canary_status{namespace="<namespace>"})
+max by (exported_namespace, name) (flagger_canary_status{exported_namespace="<namespace>"})
 ```
 
 Which check failed, and the error ratio the canary pods served:
@@ -50,7 +50,7 @@ that the release is bad. Check the ServiceMonitor and the loadtester before you 
 - The check had no data: fix the scrape or the load the analysis needs, then trigger a new
   analysis with a change to the release in Git.
 - The release is good and the check is wrong for this one release: follow
-  [Canary manual promotion](canary-manual-promotion.md), with a second person's approval.
+  [Promote a canary by hand](../canary-manual-promotion.md), with a second person's approval.
 
 ## Escalation
 

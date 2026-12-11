@@ -1,6 +1,6 @@
-# Feature flag flip
+# Flip a feature flag
 
-No alert links this page. Use it to change the value flagd serves for one flag: turn a kill switch
+Use this procedure to change the value flagd serves for one flag: turn a kill switch
 off during an incident, or roll a release flag forward or back. The `baukit-flags` skill covers
 adding and deleting flags.
 
@@ -21,7 +21,7 @@ only when they refresh, so a web page open since before the flip keeps the old v
 
 What the services evaluate now, per variant and reason:
 
-```promql triage id=flag-evaluations expect=">= 0"
+```promql
 sum by (key, variant, reason) (rate(baukit_feature_flag_evaluations_total{service="<service>", environment="<environment>"}[<window>]))
 ```
 
@@ -44,7 +44,7 @@ value then changes nothing until flagd answers.
    reconcile. During an incident, when the Git path is too slow, edit the ConfigMap with
    `kubectl -n <namespace> edit configmap <release>-flagd` and land the same change in Git within
    the hour, or the next reconcile reverts it.
-4. Watch the `flag-evaluations` query until the new variant shows, then the error ratio and latency
+4. Watch the evaluation query from the first checks until the new variant shows, then the error ratio and latency
    of the routes behind the flag.
 
 ## Escalation

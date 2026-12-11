@@ -46,11 +46,11 @@ receives user ids. Flags that outlive their release pile up as dead branches.
 ## Consequences
 
 Turning a feature off is a Git change or, in an incident, one ConfigMap edit, and the runbook
-`docs/runbooks/platform/feature-flag-flip.md` describes both. Targeting rules beyond what flagd's
+`docs/guide/feature-flag-flip.md` describes both. Targeting rules beyond what flagd's
 flag file can express stay out. A flag that is still used after its expiry blocks the gate, so
 release flags get deleted or their date moved on purpose.
 
 ## History
 
 - 2026-12-11: accepted with the `baukit-flags` skill, the feature flag guide and the flag flip
-  runbook. The crate, the package, the chart's flagd and the `flags` check shipped before it.
+  procedure. The crate, the package, the chart's flagd and the `flags` check shipped before it.

@@ -12,7 +12,7 @@ done.
   - [ApiHighErrorRatio](runbooks/api-high-error-ratio.md)
   - [Disaster recovery](runbooks/disaster-recovery.md)
   - [Canary aborted](runbooks/canary-aborted.md)
-  - [Canary manual promotion](runbooks/canary-manual-promotion.md)
+  - [Promote a canary by hand](canary-manual-promotion.md) ships a release whose canary analysis cannot pass.
 {% endif %}
 ## Security and compliance
 

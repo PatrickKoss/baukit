@@ -74,7 +74,7 @@ up without a restart.
 ## Flip, check and delete
 
 - Flip a value: change `value` in `flags.toml`, regenerate, and roll out the new `flags.config`. The
-  [flag flip runbook](../runbooks/platform/feature-flag-flip.md) has the steps, including the
+  [flag flip procedure](feature-flag-flip.md) has the steps, including the
   incident path.
 - `baukit check flags` fails on an undeclared key in the code, a declared flag nothing uses, a
   missing owner, description or expiry, a default of the wrong type, a stale generated file and a
