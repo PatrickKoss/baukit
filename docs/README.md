@@ -37,6 +37,7 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Local platform](guide/local-platform.md)
 - [Quality gates](guide/quality-gates.md)
 - [Snapshots and contracts](guide/snapshots-and-contracts.md)
+- [Runtime assertions](guide/assertions.md)
 - [Simulate a service](guide/simulation.md)
 - [Security](guide/security.md)
 - [Upgrading](guide/upgrading.md)
