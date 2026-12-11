@@ -5,98 +5,40 @@
 [![npm](https://img.shields.io/npm/v/@baukit/api-runtime.svg?label=npm)](https://www.npmjs.com/package/@baukit/api-runtime)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-The boring 80% of a Rust backend and its TypeScript clients, already built and already tested.
+Build software with AI agents and still pass the audit.
 
-*Baukit* is German for a construction kit, and that is the whole idea. Rust crates and npm packages, each small enough to adopt on its own, plus a CLI that wires them into a working product when you want the whole thing.
+baukit is a software factory for teams that use coding agents but cannot run them unsupervised. Agents plan, build, review and ship through a fixed chain of [skills](agent-skills/skills), and every step ends in a check a machine runs. A person approves the plan and the merge. What the agents build on is a kit of small Rust crates and TypeScript packages for the parts every product needs: auth, HTTP, jobs, sync, audit logs, erasure, telemetry and outbound calls. The [CLI](docs/guide/cli.md) wires them into a product that passes the same gate on day one.
+
+*Baukit* is German for a construction kit.
 
 > [!WARNING]
 > **Under heavy development. Expect breaking changes.**
 > Every component is on one `0.x` train and minor bumps break API before 1.0. Only the latest minor is supported, and there are no backports. **Pull requests are not accepted yet.** Issues and discussions are welcome.
 
-## The problem
+## Who it is for
 
-Every new service starts with the same three weeks. Graceful shutdown that actually drains. Health endpoints that a load balancer can distinguish from readiness. Config from files and environment with real validation. An error envelope your frontend can branch on. Trace IDs that survive the hop from browser to backend. Prometheus metrics named consistently enough that one dashboard works for every service.
+- Teams in regulated or large organisations that face security reviews, ISO 27001 or C5 audits and change control.
+- Developers who want agents to write code they would sign.
 
-None of it is hard. All of it is fiddly, all of it gets done slightly differently each time, and all of it is what breaks at 3am.
+## How the factory runs
 
-Baukit is that work, extracted from real products, with the tests attached.
-
-## Quickstart
-
-You need Docker, because `make test` runs the Docker-backed integration tests. Scaffold a product:
-
-```bash
-cargo install --git https://github.com/PatrickKoss/baukit --tag v0.41.1 --locked baukit-cli
-baukit new orders --backend --web
-cd orders && make check
+```text
+/baukit-plan -> approve decisions -> /baukit-orchestrate -> /baukit-review -> /baukit-fix-review -> approve merge -> /baukit-ship
 ```
 
-You get a hexagonal Rust backend (`orders-domain`, `-ports`, `-services`, `-api`, `-postgres`, `-bin`), a Vite React app with a typed client generated from the backend's OpenAPI schema, Docker builds, a Helm values file, CI, and conformance tests that fail if the health and metrics contracts drift. Add `--quality strict` for the stricter gate with coverage, migration, OpenAPI, browser, image and native checks. [Getting started](docs/guide/getting-started.md) has the prerequisites per flavor and the full walkthrough.
+[`/baukit-factory`](agent-skills/skills/baukit-factory/SKILL.md) runs the chain and stops twice for a person: once to approve the plan's decisions before code is written, and once to approve the merge and release. Each step writes a line to the plan's log, so a stopped run resumes where it ended.
 
-Generated products pull baukit from crates.io and npm by pinned version, so nothing here needs repository access or an SSH key. Point the CLI at a local checkout with `--baukit-path rust` when you want path and `file:` dependencies instead.
+- [`baukit-plan`](agent-skills/skills/baukit-plan/SKILL.md) turns a goal into tasks, each with the commands that accept it.
+- [`baukit-orchestrate`](agent-skills/skills/baukit-orchestrate/SKILL.md) hands tasks to implementing agents in separate worktrees. It reruns every acceptance command itself before it merges a task, so "verified" means the orchestrator saw the command pass, not that an agent said so.
+- [`baukit-review`](agent-skills/skills/baukit-review/SKILL.md) reviews the diff. A second agent tries to refute each finding, and each finding that survives names a command that shows it.
+- [`baukit-fix-review`](agent-skills/skills/baukit-fix-review/SKILL.md) fixes the open findings and reruns their commands.
+- [`baukit-ship`](agent-skills/skills/baukit-ship/SKILL.md) runs the gate, merges and releases when the person allowed it.
 
-Or add a crate to a service you already have:
+[Agent skills](docs/guide/agent-skills.md) installs the skills into a product and lists the ones for single tasks, such as adding an endpoint or writing a threat model.
 
-```toml
-[dependencies]
-baukit-http = "0.32"
-baukit-ops = "0.32"
-```
+## What a product gets
 
-## What it looks like running
-
-The [`examples/minimal-api`](examples/minimal-api) notes service fits in one short file. Start it:
-
-```console
-$ cargo run --manifest-path examples/minimal-api/Cargo.toml
-INFO minimal_api: service started api_address="0.0.0.0:8080" operations_address="0.0.0.0:9090" service="minimal-api-api"
-```
-
-Two listeners, and that split matters. Your public API is on 8080. Everything an operator needs is on 9090, which you never expose to the internet.
-
-A request comes back with identity and trace context already attached, and you wrote no middleware to do it.
-
-```console
-$ curl -i -X POST localhost:8080/notes -d '{"title":"first","body":"hello"}' -H 'content-type: application/json'
-HTTP/1.1 201 Created
-x-request-id: 11d29641-2e48-471d-83fc-c04de54377ab
-traceparent: 00-e82b00b429435b4cda9686a7f66779de-56ded6437f5d3bad-01
-access-control-expose-headers: x-request-id,traceparent,tracestate
-
-{"id":1,"title":"first","body":"hello"}
-```
-
-Failures use one envelope across every endpoint, with the request ID inside the body so a user can paste it into a bug report and you can find the trace:
-
-```console
-$ curl -X POST localhost:8080/notes -d '{"title":"","body":"x"}' -H 'content-type: application/json'
-{"error":{"code":"validation_failed","message":"The request is invalid",
-          "requestId":"0f9bead5-9dd2-4f45-b876-0e12e9d663a3",
-          "details":{"title":"must not be empty"}}}
-```
-
-`@baukit/api-runtime` parses that shape on the client, so a validation failure arrives in your React code as a typed error with `details.title` rather than a string you have to guess at.
-
-On the operations port, readiness is a real answer instead of a 200:
-
-```console
-$ curl localhost:9090/readyz
-{"status":"ready","accepting_traffic":true,
- "checks":[{"name":"accepting_traffic","status":"pass","duration_ms":0},
-           {"name":"state","status":"pass","duration_ms":0}],
- "diagnostics":[]}
-
-$ curl localhost:9090/buildinfo
-{"service_name":"minimal-api-api","version":"0.1.0","commit":"unknown","rust_version":"1.100.0"}
-```
-
-`/healthz` says the process is alive, `/readyz` says it should receive traffic, and they are genuinely different during a deploy. When shutdown starts, the traffic gate flips `/readyz` to failing while in-flight requests finish draining, which is the difference between a rolling deploy and a handful of dropped connections.
-
-Metrics come out already named the way the shipped Grafana dashboards expect: `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, `build_info`. A linter in CI keeps them that way.
-
-## Capabilities
-
-Nothing here depends on the CLI, and no crate drags in the rest. Take the error envelope and skip the job queue. The [guide index](docs/guide/README.md) has one line per crate and package.
+Nothing here depends on the CLI, and no crate pulls in the rest. The [guide index](docs/guide/README.md) has one line per crate and package.
 
 | Capability | Crates | Packages | Guide |
 |---|---|---|---|
@@ -115,27 +57,42 @@ Nothing here depends on the CLI, and no crate drags in the rest. Take the error 
 | Logs, traces and metrics | [`baukit-telemetry`](rust/crates/baukit-telemetry) | none | [Observability](docs/guide/observability.md) |
 | Tests and conformance suites | [`baukit-test`](rust/crates/baukit-test), [`baukit-trace`](rust/crates/baukit-trace) | none | [Quality gates](docs/guide/quality-gates.md) |
 
-Every package ships ES modules. The Rust and TypeScript halves are written against the same contracts, and in the case of the event envelope both test suites read the same `fixtures/events/event-envelope-v1.json`. Drift between the browser and the server shows up as a failing test rather than a bad payload in production.
+## Evidence an auditor can use
+
+baukit does not certify anything. It produces the evidence your ISMS and your auditor work with.
+
+- `baukit compliance render` maps a product's controls to ISO 27001:2022 Annex A, the SOC 2 Trust Services Criteria, ASVS 5.0 and TISAX (VDA ISA). The clause lists live in [`compliance/frameworks/`](compliance/frameworks). A clause no control maps to shows as `open`. See [Compliance](docs/guide/compliance.md).
+- The same command writes the GDPR Art. 30 record of processing and the Art. 32 TOM document from the product's `data-inventory.toml`.
+- [`docs/compliance/c5-customer-criteria.md`](docs/compliance/c5-customer-criteria.md) maps the BSI C5:2026 customer criteria to what baukit provides.
+- `baukit compliance oscal` writes an OSCAL component definition, such as [baukit's own](compliance/oscal/component-definition.json).
+- [`baukit evidence --release TAG`](docs/guide/compliance.md#collect-the-evidence-of-a-release) collects SBOMs, VEX, provenance, the gate summary, policy reports, restore drill records and the control matrix into one archive signed with the product's cosign key.
+- [`baukit architecture`](docs/guide/cli.md#baukit-architecture) renders `docs/architecture.md` from the product's files, and `baukit check architecture` fails when it is stale.
+
+baukit's own releases are not signed and carry no provenance attestation. [`release.yml`](.github/workflows/release.yml) attaches SBOMs and a VEX document to each release.
 
 ## How it stays correct
 
-The generated product isn't a snapshot that rots. On every push CI scaffolds fresh products in each fixture flavor that [CLAUDE.md](CLAUDE.md) lists, then runs `cargo fmt --check`, `clippy -D warnings`, the full test suite with the Docker-backed tests, and an OpenAPI drift check against them. Template code is linted exactly like committed code. `sh scripts/ci-gate.sh` runs the same jobs locally in parallel lanes.
+- One gate. [`scripts/ci-gate.sh`](scripts/ci-gate.sh) runs every CI job locally in parallel lanes, and each CI job calls one of its steps. On every push CI scaffolds fresh products and runs fmt, clippy `-D warnings`, the Docker-backed tests and an OpenAPI drift check against them. See [Quality gates](docs/guide/quality-gates.md).
+- Lint rules without bulk suppressions. `baukit check` enforces the [shared agent rules](lint/agent-rules.md), and the suppression counts in [`baukit-check.toml`](baukit-check.toml) only go down.
+- TLA+ models in [`models/`](models) check protocols such as the job lease, the erasure saga and the sync pull over every interleaving, and [trace validation](models/README.md) checks traces recorded from the code against those models.
+- Kani proves pure kernels for every input within the bounds each harness states. Verus proves twins of production kernels, and equivalence tests tie each twin to the code. [Verification targets](docs/verification.md) lists every harness with its bounds and the known gaps.
+- [`nightly.yml`](.github/workflows/nightly.yml) fuzzes every decoder of untrusted bytes in [`rust/fuzz`](rust/fuzz) and runs every Kani harness and every declared proof mutant.
+- Generated products inherit security suites from `baukit-test` that send forged tokens to every operation and fail when a second principal reads the first one's data. The [security guide](docs/guide/security.md) says what each proof covers and what a product still owns.
+- [`ci.yml`](.github/workflows/ci.yml) pins every action by commit SHA and runs cargo-deny, osv-scanner, gitleaks and zizmor. [Kyverno policies](deploy/platform/kyverno-policies) check the deployed manifests.
 
-Each product inherits security suites from `baukit-test`. The generated `tests/conformance.rs` calls `assert_auth_negative_suite`, which sends forged, expired and wrong-issuer tokens to every operation in the OpenAPI document, and `assert_cross_tenant_denied`, which fails when a second principal can read the first one's data. `assert_ops_router_conformance` and `assert_metrics_conformance` pin the health and metrics contracts.
+[ADR 0027](docs/adr/0027-verification-strategy.md) explains which tool covers which class of property.
 
-Tests check the inputs someone thought of, and some bugs live outside them. So baukit picks one tool per class of property, and every tool runs as a gate step ([ADR 0027](docs/adr/0027-verification-strategy.md)):
+## Quickstart
 
-- Kani proves that pure kernels such as the egress address classifier and the rate-limit bucket hold for every input within the bounds each harness states.
-- Verus proves twins of the HLC clock, the token bucket and the pull-page merge over traces of any length, and equivalence tests tie each twin to production code.
-- TLA+ models in `models/` check protocols such as the job lease, the erasure saga and the sync pull over every interleaving. A `_current` config reproduces the old bug and must still fail.
-- cargo-fuzz runs every decoder of untrusted bytes in `rust/fuzz`, such as JWT, webhook and suite ticket parsing, and fails on any crash.
-- Generated vectors in `fixtures/` make the Rust and TypeScript halves agree case by case.
+You need Docker, because `make test` runs the Docker-backed integration tests.
 
-A proof only covers what its harness or model states. [Verification targets](docs/verification.md) lists every harness with its bounds and the known gaps, and the [security guide](docs/guide/security.md) says what a product still owns.
+```bash
+cargo install --git https://github.com/PatrickKoss/baukit --tag v0.41.1 --locked baukit-cli
+baukit new orders --backend --web
+cd orders && make check
+```
 
-## Deploy and operate
-
-The repo ships a [Helm chart](deploy/chart), [Grafana dashboards, alerts and recording rules](deploy/observability) matched to the metric names above, and an [nginx njs verifier for signed media grants](deploy/media-grants) that checks the same vectors as `baukit-core`'s signer. [`deploy/platform`](deploy/platform) runs the whole platform on a local k3d cluster, and [runbooks](docs/runbooks) cover every alert. See [deploying](docs/guide/deploying.md) and [local platform](docs/guide/local-platform.md).
+You get a hexagonal Rust backend, a Vite React app with a typed client generated from the backend's OpenAPI schema, Docker builds, a Helm values file, CI and the agent skills. [Getting started](docs/guide/getting-started.md) has the prerequisites per flavor and the full walkthrough. [`examples/minimal-api`](examples/minimal-api) is a single-file service built on the crates alone.
 
 ## Documentation
 
@@ -144,7 +101,7 @@ The repo ships a [Helm chart](deploy/chart), [Grafana dashboards, alerts and rec
 - [ADRs](docs/adr/README.md) explain why the architecture is the way it is.
 - [Migrations](docs/migrations/README.md) say what changes for each breaking release.
 - [Runbooks](docs/runbooks) say what to do when an alert fires.
-- The [agent skills](agent-skills/README.md) teach Claude Code and Codex the conventions for product work.
+- The [threat model](docs/threat-model.md) lists every trust boundary.
 
 [`docs/README.md`](docs/README.md) maps the rest.
 
@@ -176,5 +133,3 @@ Each gate step builds with `RUSTC_WRAPPER=sccache` (or no wrapper without sccach
 Every crate publishes to crates.io and every `@baukit/*` package to npm. The CLI installs from a Git tag. Crates, packages and templates move together under one `vX.Y.Z` tag.
 
 MIT. See [LICENSE](LICENSE).
-
-The [baukit jingle](docs/JINGLE.md) has English and German lyrics, video storyboards and reproducible ElevenLabs generation commands.
