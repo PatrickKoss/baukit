@@ -1,6 +1,7 @@
 // GET /traced?collector=<IPv4> with a W3C traceparent sends one server span, child of the caller's
 // span, to the collector's OTLP/HTTP port. The span leaves from this pod's IP, so the collector's
 // k8sattributes processor can name the pod's workload. tests/canary checks that in Tempo.
+/* global ngx -- njs defines ngx in every script: https://nginx.org/en/docs/njs/reference.html#ngx */
 const OTLP_HTTP_PORT = 4318;
 const SERVER_SPAN_KIND = 2;
 const SPAN_ID_HEX_DIGITS = 16;

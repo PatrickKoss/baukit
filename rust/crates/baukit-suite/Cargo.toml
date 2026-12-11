@@ -16,7 +16,7 @@ workspace = true
 
 [features]
 default = []
-postgres = ["dep:sqlx", "dep:jiff-sqlx", "dep:baukit-jobs", "dep:baukit-erasure", "dep:metrics", "dep:tracing"]
+postgres = ["dep:sqlx", "dep:baukit-core", "dep:jiff-sqlx", "dep:baukit-jobs", "dep:baukit-erasure", "dep:metrics", "dep:tracing"]
 http = ["runtime", "dep:axum", "dep:utoipa", "dep:baukit-http"]
 jobs = ["runtime"]
 runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
