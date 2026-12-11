@@ -1,0 +1,45 @@
+id: rust-raw-server
+language: rust
+severity: error
+message: Raw HTTP server outside baukit-runtime. Serve the router through baukit_runtime (serve or the listeners).
+note: baukit-runtime adds the request span with http.route, connect info for the rate limiter, graceful shutdown and the server timeouts. A hand-built axum::serve skips them, so its requests leave no trace.
+ignores:
+  - "**/baukit-http/**"
+  - "**/baukit-runtime/**"
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  any:
+    - pattern: axum::serve($$$)
+    - pattern: $APP.into_make_service()
+      not: &in-serve
+        inside:
+          stopBy: end
+          any:
+            - pattern: axum::serve($$$)
+            - pattern: serve($$$)
+    - pattern: $APP.into_make_service_with_connect_info::<$T>()
+      not: *in-serve
+    - all:
+        - pattern: serve($$$)
+        - inside:
+            kind: source_file
+            stopBy: end
+            has:
+              kind: use_declaration
+              regex: 'axum::(\{[^}]*\b)?serve\b'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'

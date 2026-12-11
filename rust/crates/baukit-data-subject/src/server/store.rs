@@ -1,3 +1,5 @@
+pub(super) mod worker;
+
 use jiff_sqlx::ToSqlx;
 use std::sync::Arc;
 

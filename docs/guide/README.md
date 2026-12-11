@@ -21,7 +21,9 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Store readiness](store-readiness.md): account deletion, the iOS privacy manifest and the Google Play forms.
 - [PCI DSS SAQ A](pci-saq-a.md): the payment page policy, the script inventory and what the merchant still answers.
 - [Outbound HTTP and limits](outbound-and-limits.md): `baukit-egress` and rate limiting.
+- [Resource budgets](resource-budgets.md): the `limits.json` policy, client checks and the reason codes.
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
+- [Navigation](navigation.md): `@baukit/navigation`, routes, back buttons, focus and reduced motion.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
 - [Deploying](deploying.md): images, release workflows, GitOps and the Helm chart.
 - [Local platform](local-platform.md): run the platform on k3d.

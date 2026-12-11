@@ -1,6 +1,6 @@
 ---
 name: baukit-add-endpoint
-description: Add or change an HTTP API endpoint in a Baukit-generated Rust backend while preserving its boundaries, error envelope, Utoipa schema, OpenAPI drift test, and generated TypeScript declarations. Use for new routes, request or response DTOs, service operations, or endpoint contract changes.
+description: Add or change an HTTP API endpoint in a Baukit-generated Rust backend while preserving its boundaries, error envelope, Utoipa schema, OpenAPI drift test, and generated TypeScript declarations. Use when working on new routes, request or response DTOs, service operations, or endpoint contract changes.
 ---
 
 # Add a backend endpoint
@@ -19,7 +19,7 @@ Use the product name from `baukit.toml` in these paths:
 - `backend/crates/<product>-bin/src/`: adapter composition and process binaries.
 
 Keep dependency direction domain → ports → services → adapters/API → bin. Add focused tests at the layer where behavior belongs.
-For a table pulled by offline clients, follow the generated product's `docs/syncable-tables.md` before writing its migration or repository methods.
+For a table pulled by offline clients, follow "Shape each syncable table" in baukit's `docs/guide/data-and-sync.md` before writing its migration or repository methods.
 
 ## Keep the HTTP contract
 

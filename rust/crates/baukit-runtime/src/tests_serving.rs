@@ -312,3 +312,32 @@ async fn a_stuck_request_cannot_consume_the_flush_reserve() {
         .await
         .expect("the flush still has its reserve");
 }
+
+#[tokio::test]
+async fn serve_listener_answers_until_shutdown_and_then_returns() {
+    let listener = TcpListener::bind(loopback()).await.expect("bind listener");
+    let address = listener.local_addr().expect("listener address");
+    let shutdown = ShutdownToken::new(LONG_TIMEOUT);
+    let server = tokio::spawn({
+        let shutdown = shutdown.clone();
+        async move {
+            serve_listener(
+                ListenerKind::Operations,
+                listener,
+                hello_router(),
+                &shutdown,
+            )
+            .await
+        }
+    });
+
+    let response = http_get(address, "/").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    shutdown.trigger();
+    let served = tokio::time::timeout(WAIT_LIMIT, server)
+        .await
+        .expect("serve_listener returns after shutdown")
+        .expect("server task");
+    assert!(served.is_ok());
+}

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-27.
+Amended 2026-12-11.
 
 ## Context
 
@@ -43,6 +43,17 @@ production integer types. Proptests and Kani harnesses in
 A model's `<Name>.cfg` describes the fixed design and must pass. A
 `<Name>*_current.cfg` reproduces a bug in the old code and must still report a
 violation, which shows the model can see that bug.
+
+A model's trace spec and production telemetry read the same steps. `trace_event!` and
+`protocol_event!` in `baukit-trace` add a `baukit.protocol` span event to the current span in every
+build, with the model, the node and the event name, and only states and counts as fields. The job
+queue, browser sessions, sync pulls, erasure sagas, suite links and membership caches emit them.
+The NDJSON sinks that feed `models/trace-check.sh` stay test-only: they exist only with the
+`trace-validation` feature, and `baukit check trace-build` fails a `Dockerfile` or workflow that
+sets `BAUKIT_TRACE_VALIDATION` to turn it on.
+A production trace keeps its protocol events only when the sampler keeps the span, under the
+sampling contract in [ADR 0029](0029-observability-contract.md). No check reads production traces
+as a proof; they show which step a failed request reached.
 
 A proof only shows the code matches its spec, and Kani only within its
 harness bounds. Each harness states its bounds in a `Bounds:` line of its doc
@@ -111,3 +122,5 @@ as Verus here with less tooling.
   and `vectors` became gate steps.
 - 2026-12-04: products follow the same table within caps, and proofs carry
   `Guards:` and `Mutant:` lines.
+- 2026-12-11: protocol events reach production traces as span events in every build;
+  the NDJSON sinks stay test-only, and sampling follows ADR 0029.

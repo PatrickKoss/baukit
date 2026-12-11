@@ -9,7 +9,9 @@ topologySpread:
   whenUnsatisfiable: DoNotSchedule
 config:
   secretDelivery: files
-  otlpEndpoint: http://tempo.observability.svc.cluster.local:4317
+  otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
+  tracesSampler: parentbased_traceidratio
+  tracesSamplerArg: "0.5"
   existingSecretRefs:
     - name: ci-all-options-runtime
 backing:

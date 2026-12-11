@@ -371,6 +371,14 @@ Hub URLs, secrets and tokens are runtime config, not manifest keys. See
 Role names are global to a Postgres cluster, so doctor allows the flag only when every GitOps
 overlay uses dedicated Postgres.
 
+## `[release]`
+
+| Key | Type | Default | Read by |
+| --- | --- | --- | --- |
+| `live` | bool | `false` | `baukit check docs`. Set it when real users depend on the product. From then on a `TODO(owner)` row in `docs/threat-model.md` fails the check. |
+
+`baukit new` does not write the table. Add it by hand before the first release.
+
 ## `[continuity]`
 
 Recovery objectives for the product database. `baukit new` writes the defaults below for a product

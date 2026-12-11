@@ -75,11 +75,14 @@ noticing. It is a candidate for a new check or for the `Proposed` status.
 | 0024 | [Suite apps link with PKCE, deliver HMAC-signed events and verify Ed25519 entitlement tickets](0024-suite-linking-and-signed-delivery.md) | Accepted |
 | 0025 | [Erasure commits in one transaction behind a subject fence, and data subject requests return signed receipts](0025-erasure-and-data-subject-requests.md) | Accepted |
 | 0026 | [Crates ship reference SQL that products copy and apply as expand and contract steps, never on API startup](0026-reference-sql-migrations.md) | Accepted |
-| 0027 | [Each property class gets one verification tool, and every tool runs as a gate step](0027-verification-strategy.md) | Accepted |
+| 0027 | [Each property class gets one verification tool, and every tool runs as a gate step](0027-verification-strategy.md) | Amended 2026-12-11 |
 | 0028 | [TypeScript packages ship ES modules, pass a packed-export test, and keep vendor SDKs in adapter packages](0028-typescript-package-format.md) | Accepted |
-| 0029 | [Every baukit backend emits the same resource attributes and fixed metric names, and shipped dashboards may query only those names](0029-observability-contract.md) | Accepted |
+| 0029 | [Every baukit backend emits the same resource attributes and fixed metric names, and shipped dashboards may query only those names](0029-observability-contract.md) | Amended 2026-12-11 |
 | 0030 | [The platform is a menu of Flux Kustomize bases for single-node k3s, tested on a local k3d cluster, with one tenant namespace per product environment](0030-deployment-platform.md) | Accepted |
 | 0031 | [Raw OpenAPI mirrors wait for a second consumer and would be a separate manifest list from declaration consumers](0031-openapi-mirrors.md) | Deferred |
 | 0032 | [Push goes through a provider-neutral port, device tokens move between owners only with an install secret, and scheduled pushes take a delivery claim](0032-push-delivery.md) | Accepted |
 | 0033 | [The backend signs short-lived media grants in Rust and nginx verifies them in njs, both held to one vector file](0033-signed-media-grants.md) | Accepted |
 | 0034 | [Products attach HTTPRoutes to their own platform-owned Gateway, and Traefik serves all of them](0034-gateway-api-edge.md) | Accepted |
+| 0035 | [A product's docs are an index, current pages and ADRs, and baukit check docs keeps them that way](0035-product-documentation-policy.md) | Accepted |
+| 0036 | [Agents work from a plan through fixed skills, and a person decides at two checkpoints](0036-agent-workflow-and-human-checkpoints.md) | Accepted |
+| 0037 | [Each product's architecture description is generated from its inputs and checked for drift](0037-generated-architecture-description.md) | Accepted |

@@ -1,4 +1,5 @@
 mod agent_docs;
+mod architecture;
 mod bulk;
 mod bulk_eslint;
 mod bulk_gitleaks;
@@ -9,6 +10,7 @@ mod compliance;
 mod config;
 mod continuity;
 mod data_inventory;
+mod docs;
 mod file_size;
 mod fuzz_lockfile;
 mod hash_comments;
@@ -125,6 +127,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(patterns::Patterns),
         Box::new(operability::Operability),
         Box::new(agent_docs::AgentDocs),
+        Box::new(docs::Docs),
         Box::new(observability::Observability),
         Box::new(template_files::TemplateFiles),
         Box::new(fuzz_lockfile::FuzzLockfile),
@@ -137,6 +140,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(trace_build::TraceBuild),
         Box::new(models::ModelTraces),
         Box::new(proofs::Proofs),
+        Box::new(architecture::Architecture),
     ]
 }
 

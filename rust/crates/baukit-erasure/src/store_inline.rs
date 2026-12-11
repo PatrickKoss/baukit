@@ -92,11 +92,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
     ) -> Result<ErasureOutcome, ErasureError> {
         let tracer = self.store.trace.tracer();
         let mut transaction = self.store.pool.begin().await?;
-        let status: Option<String> =
-            sqlx::query_scalar("SELECT status FROM job_outbox WHERE id = $1 FOR UPDATE")
-                .bind(job_id)
-                .fetch_optional(&mut *transaction)
-                .await?;
+        let status = self.store.lock_job_status(&mut transaction, job_id).await?;
         if status.as_deref() != Some("pending") {
             transaction.rollback().await?;
             let claimed = Event::inline(answer, None);
@@ -111,10 +107,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
             .store
             .complete(&mut transaction, outcome.operation_id)
             .await?;
-        sqlx::query("DELETE FROM job_outbox WHERE id = $1")
-            .bind(job_id)
-            .execute(&mut *transaction)
-            .await?;
+        self.store.delete_job(&mut transaction, job_id).await?;
         let state = Some(Saga::COMPLETED);
         let line = Event::inline(answer, state);
         tracer.emit(&mut transaction, subject, line).await?;
@@ -142,12 +135,7 @@ impl<D: IdentityAccountDeleter, A: TransactionalAuditEvents> ErasureService<D, A
         {
             tracing::warn!(%operation_id, "inline identity deletion trace line failed");
         }
-        let released = sqlx::query(
-            "UPDATE job_outbox SET run_after = LEAST(run_after, now()) WHERE id = $1 AND status = 'pending'",
-        )
-        .bind(job_id)
-        .execute(&self.store.pool)
-        .await;
+        let released = self.store.release_job(job_id).await;
         if released.is_err() {
             tracing::warn!(
                 %operation_id,

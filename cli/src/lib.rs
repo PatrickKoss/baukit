@@ -1,3 +1,4 @@
+pub mod architecture;
 pub mod check;
 pub mod cli;
 pub mod compliance;
@@ -49,7 +50,10 @@ pub use dockerfile::{
 };
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
-pub use generate::{NewOptions, generate_gitops, generate_new, generate_scaffolds, plan_new};
+pub use generate::{
+    NewOptions, RENDERED_SKILLS, SKILL_ROOTS, generate_gitops, generate_new, generate_scaffolds,
+    plan_new,
+};
 pub use manifest::{
     AnalyticsAdapter, AppManifest, AuthProvider, BaukitDependency, Capabilities, Dependencies,
     MANIFEST_SCHEMA_VERSION, Manifest, OpenApiCompatibility, OpenApiPaths, PlatformManifest,
@@ -103,6 +107,8 @@ const EXPECTED_COMMON_FILES: &[&str] = &[
     "scripts/repo-lint.test.py",
     "scripts/rust-toolchain-pin.test.py",
     "docs/threat-model.md",
+    "docs/README.md",
+    "docs/adr/README.md",
 ];
 
 const EXPECTED_STRICT_FILES: &[&str] = &[

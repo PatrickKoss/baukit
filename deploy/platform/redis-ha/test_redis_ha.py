@@ -1,7 +1,9 @@
 import hashlib
 import importlib.util
+import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -10,6 +12,14 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("redis-ha.sh")
 STATEFULSET = Path(__file__).with_name("statefulset.yaml")
+PLATFORM = Path(__file__).resolve().parents[1]
+ACL_OVERLAY = PLATFORM / "e2e" / "overlay" / "components" / "redis-ha"
+ENV_POLICIES = [
+    PLATFORM / "kyverno-policies" / "policies" / name
+    for name in ("disallow-secrets-in-env.yaml", "require-memory-limit-equals-request.yaml")
+]
+KUSTOMIZE = shutil.which("kustomize")
+KYVERNO = shutil.which("kyverno")
 PROCESS_RUNNER = Path(__file__).resolve().parents[3] / "scripts" / "process_runner.py"
 
 
@@ -372,6 +382,67 @@ class AclReloadTest(unittest.TestCase):
         result = self.reload(polls=3)
         self.assertEqual(len(self.calls()), 3)
         self.assertEqual(result.stderr.count("retrying"), 1, result.stderr)
+
+
+class ExporterPasswordTest(unittest.TestCase):
+    def write(self, password: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+        scratch = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, scratch)
+        (scratch / "monitor-password").write_text(password)
+        output = scratch / "passwords.json"
+        env = {
+            **os.environ,
+            "POD_NAME": "redis-0",
+            "REDIS_ACL_DIR": str(scratch),
+            "REDIS_EXPORTER_PASSWORD_FILE": str(output),
+        }
+        result = process_runner.run_process(
+            ["sh", str(SCRIPT), "exporter-password"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result, output
+
+    def test_password_file_maps_the_monitor_uri_to_the_password(self) -> None:
+        result, output = self.write('mon"itor\\secret\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(output.read_text()),
+            {"redis://monitor@127.0.0.1:6379": 'mon"itor\\secret'},
+        )
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
+    def test_control_character_fails_without_writing_the_file(self) -> None:
+        result, output = self.write("se\tcret")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("cret", result.stderr)
+        self.assertFalse(output.exists())
+
+
+@unittest.skipUnless(KUSTOMIZE and KYVERNO, "kustomize or kyverno is not installed")
+class AclComponentPolicyTest(unittest.TestCase):
+    def test_composed_statefulset_passes_the_secret_and_memory_policies(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            rendered = Path(scratch) / "rendered.yaml"
+            build = process_runner.run_process(
+                [str(KUSTOMIZE), "build", str(ACL_OVERLAY)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(build.returncode, 0, build.stderr)
+            rendered.write_text(build.stdout)
+            applied = process_runner.run_process(
+                [str(KYVERNO), "apply", *map(str, ENV_POLICIES), "--resource", str(rendered)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertRegex(applied.stdout, r"pass: [1-9]")
+            self.assertRegex(applied.stdout, r"fail: 0,", applied.stdout)
+            self.assertRegex(applied.stdout, r"error: 0,", applied.stdout)
 
 
 class AclComponentTests(unittest.TestCase):

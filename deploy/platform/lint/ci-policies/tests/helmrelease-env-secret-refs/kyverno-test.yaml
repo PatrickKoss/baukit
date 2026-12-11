@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: helmrelease-env-secret-refs
+policies:
+  - ../../policies/helmrelease-env-secret-refs.yaml
+resources:
+  - resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: helmrelease-env-secret-refs
+    kind: HelmRelease
+    resources: [credentials-file]
+    result: pass
+  - isValidatingPolicy: true
+    policy: helmrelease-env-secret-refs
+    kind: HelmRelease
+    resources: [component-extra-env, top-level-env]
+    result: fail

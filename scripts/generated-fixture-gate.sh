@@ -71,6 +71,7 @@ backend_checks() {
     helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
     helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null
     python3 scripts/check-gitops-fixture.py "$fixture"
+    (cd "$fixture" && "$repo_root/cli/target/debug/baukit" check architecture)
     python3 scripts/check-deploy-values.py "$fixture" deploy/chart/baukit-app
     python3 "$fixture/scripts/gitops-pins.test.py"
     python3 "$fixture/scripts/release-dry-run.test.py"
@@ -158,6 +159,23 @@ tla2tools_jar="${BAUKIT_TOOLS_DIR:-$repo_root/.tools}/bin/tla2tools"
 if printf '%s\n' "${flavors[@]}" | grep -q '^platform'; then
     scripts/install-deploy-tools.sh --only tla2tools
 fi
+# Flavors run in parallel lanes and their compose stacks publish host ports, so each flavor gets
+# its own offset. Steps of FIXTURE_PORT_STRIDE keep every shifted port (5432, 6379, 8080, 8081,
+# 9090, 18081) apart across flavors and off the unshifted defaults that dev stacks use.
+FIXTURE_PORT_STRIDE=100
+FIXTURE_PORT_FLAVORS=(backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos platform-standalone platform)
+flavor_port_offset() {
+    local index
+    for index in "${!FIXTURE_PORT_FLAVORS[@]}"; do
+        if [[ "${FIXTURE_PORT_FLAVORS[$index]}" == "$1" ]]; then
+            echo $(((index + 1) * FIXTURE_PORT_STRIDE))
+            return
+        fi
+    done
+    echo "no port offset for fixture flavor: $1" >&2
+    exit 2
+}
+
 report_flavor() {
     if [[ -n "${previous:-}" ]]; then echo "Fixture flavor $previous took $((SECONDS - flavor_started)) s"; fi
 }
@@ -186,6 +204,7 @@ for flavor in "${flavors[@]}"; do
         platform) flags=(--backend --platform --worker --web --auth oidc); name=platform-fixture; backend=true web=true ;;
         *) echo "unknown fixture flavor: $flavor" >&2; exit 2 ;;
     esac
+    flags+=(--port-offset "$(flavor_port_offset "$flavor")")
     echo "Checking generated fixture: $flavor"
     fresh_fixture_dir "$fixture_parent/$flavor"
     cli/target/debug/baukit new "$name" "${flags[@]}" --dir "$fixture_parent/$flavor" --baukit-path rust
@@ -195,7 +214,8 @@ for flavor in "${flavors[@]}"; do
         # mobile's own checks below cover.
         covering="$fixture_parent/$flavor-$tests_in"
         fresh_fixture_dir "$covering"
-        cli/target/debug/baukit new "$name" --backend --mobile --web --dir "$covering" --baukit-path rust
+        cli/target/debug/baukit new "$name" --backend --mobile --web \
+            --port-offset "$(flavor_port_offset "$flavor")" --dir "$covering" --baukit-path rust
         for client in backend web mobile; do
             if [[ -d "$fixture/$client" ]]; then
                 diff -r -x privacy-manifest.json -x qa "$fixture/$client" "$covering/$name/$client"

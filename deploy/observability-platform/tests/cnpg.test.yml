@@ -228,7 +228,11 @@ tests:
         values: '1x30'
       - series: 'kube_storageclass_info{job="kube-state-metrics",storageclass="longhorn",provisioner="driver.longhorn.io"}'
         values: '1x30'
-      - series: 'cnpg_collector_up{cluster="postgres-cluster",namespace="postgres",pod="postgres-cluster-1"}'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pg-wal",persistentvolumeclaim="postgres-cluster-1-wal"}'
         values: '1x30'
     alert_rule_test:
       - eval_time: 20m
@@ -259,7 +263,11 @@ tests:
         values: '95x30'
       - series: 'kubelet_volume_stats_capacity_bytes{namespace="redis",persistentvolumeclaim="redis-data-0"}'
         values: '100x30'
-      - series: 'cnpg_collector_up{cluster="postgres-cluster",namespace="postgres",pod="postgres-cluster-1"}'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pg-wal",persistentvolumeclaim="postgres-cluster-1-wal"}'
         values: '1x30'
     alert_rule_test:
       - eval_time: 25m
@@ -326,3 +334,382 @@ tests:
                 capacity, such as local-path, this compares database size plus WAL with the PVC request.
                 PostgreSQL stops accepting writes when a capacity-enforcing volume fills.
               runbook_url: RUNBOOK_BASE_URL/cnpg-volume-filling
+
+  - name: a 95% full data volume on a capacity-enforcing class fires BaukitCnpgVolumeFull without the exporter
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '95x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '100x30'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BaukitCnpgVolumeFull
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BaukitCnpgVolumeFull
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: postgres
+              persistentvolumeclaim: postgres-cluster-1
+              pod: postgres-cluster-1
+            exp_annotations:
+              summary: PostgreSQL storage of postgres/postgres-cluster-1 is over 90% full
+              description: >-
+                The CNPG instance postgres/postgres-cluster-1 has filled
+                95% of its volume. PostgreSQL stops when the data volume
+                fills and cannot write WAL when the WAL volume fills.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-volume-full
+  - name: an 85% full CNPG volume and a full volume of a pod CNPG does not own stay below BaukitCnpgVolumeFull
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '85x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '100x30'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x30'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="redis",persistentvolumeclaim="redis-data-0"}'
+        values: '99x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="redis",persistentvolumeclaim="redis-data-0"}'
+        values: '100x30'
+      - series: 'kube_pod_info{namespace="redis",pod="redis-0",created_by_kind="StatefulSet",created_by_name="redis"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="redis",pod="redis-0",volume="data",persistentvolumeclaim="redis-data-0"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitCnpgVolumeFull
+        exp_alerts: []
+
+  - name: a volume past half full that grows to full within a day fires BaukitCnpgVolumeFullIn24h
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '400-0.5x480'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '600+0.5x480'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1000x480'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x480'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x480'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: BaukitCnpgVolumeFullIn24h
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: postgres
+              persistentvolumeclaim: postgres-cluster-1
+              pod: postgres-cluster-1
+            exp_annotations:
+              summary: PostgreSQL volume postgres/postgres-cluster-1 fills within 24 hours
+              description: >-
+                The volume postgres-cluster-1 of CNPG instance
+                postgres/postgres-cluster-1 is over half full, and the growth of the last
+                6 hours fills it within a day.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-volume-full-in-24h
+  - name: the same growth on a volume under half full stays quiet
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '800-0.5x480'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '200+0.5x480'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1000x480'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x480'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x480'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: BaukitCnpgVolumeFullIn24h
+        exp_alerts: []
+
+  - name: a volume with 90% of its inodes used fires BaukitCnpgVolumeInodesFilling
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_inodes_used{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '900x30'
+      - series: 'kubelet_volume_stats_inodes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1000x30'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgVolumeInodesFilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              persistentvolumeclaim: postgres-cluster-1
+              pod: postgres-cluster-1
+            exp_annotations:
+              summary: PostgreSQL volume postgres/postgres-cluster-1 uses over 80% of its inodes
+              description: >-
+                The volume postgres-cluster-1 of CNPG instance
+                postgres/postgres-cluster-1 has used 90%
+                of its inodes. PostgreSQL cannot create files once they run out, even with free space.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-volume-inodes-filling
+  - name: a volume with half its inodes used stays quiet
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_inodes_used{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '500x30'
+      - series: 'kubelet_volume_stats_inodes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1000x30'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+      - series: 'kube_pod_spec_volumes_persistentvolumeclaims_info{namespace="postgres",pod="postgres-cluster-1",volume="pgdata",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgVolumeInodesFilling
+        exp_alerts: []
+
+  - name: WAL over 30% of a separate WAL volume fires BaukitCnpgWalLarge
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_pg_wal{namespace="postgres",pod="postgres-cluster-1",value="size"}'
+        values: '400x30'
+      - series: 'cnpg_collector_pg_wal{namespace="postgres",pod="postgres-cluster-1",value="count"}'
+        values: '25x30'
+      - series: 'kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '10000x30'
+      - series: 'kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1-wal"}'
+        values: '1000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgWalLarge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-1
+            exp_annotations:
+              summary: WAL of postgres/postgres-cluster-1 takes over 30% of its volume
+              description: >-
+                pg_wal of CNPG instance postgres/postgres-cluster-1 holds
+                40% of the volume that stores it. WAL grows like this when
+                archiving fails or a replication slot holds segments.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-wal-large
+  - name: the same WAL on a data volume without a WAL volume stays quiet
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_pg_wal{namespace="postgres",pod="postgres-cluster-1",value="size"}'
+        values: '400x30'
+      - series: 'kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace="postgres",persistentvolumeclaim="postgres-cluster-1"}'
+        values: '10000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgWalLarge
+        exp_alerts: []
+
+  - name: a database past 1.2 billion transactions fires BaukitCnpgXidAgeHigh only
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_database_xid_age{namespace="postgres",pod="postgres-cluster-1",datname="app"}'
+        values: '1200000000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgXidAgeHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-1
+              datname: app
+            exp_annotations:
+              summary: Database app on postgres/postgres-cluster-1 is over 1 billion transactions old
+              description: >-
+                The oldest unfrozen transaction ID of database app is 1.2e+09
+                transactions old. PostgreSQL stops accepting writes near 2.1 billion to prevent
+                wraparound.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-xid-age-high
+      - eval_time: 20m
+        alertname: BaukitCnpgXidWraparoundImminent
+        exp_alerts: []
+  - name: a database past 1.6 billion transactions fires BaukitCnpgXidWraparoundImminent
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_database_xid_age{namespace="postgres",pod="postgres-cluster-1",datname="app"}'
+        values: '1600000000x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BaukitCnpgXidWraparoundImminent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-1
+              datname: app
+            exp_annotations:
+              summary: Database app on postgres/postgres-cluster-1 nears transaction ID wraparound
+              description: >-
+                The oldest unfrozen transaction ID of database app is 1.6e+09
+                transactions old. PostgreSQL stops accepting writes near 2.1 billion.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-xid-wraparound-imminent
+  - name: a young database stays quiet
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_database_xid_age{namespace="postgres",pod="postgres-cluster-1",datname="app"}'
+        values: '200000000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgXidAgeHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BaukitCnpgXidWraparoundImminent
+        exp_alerts: []
+
+  - name: a transaction open for over 30 minutes fires BaukitCnpgLongTransaction
+    interval: 1m
+    input_series:
+      - series: 'cnpg_backends_max_tx_duration_seconds{namespace="postgres",pod="postgres-cluster-1",datname="app",usename="app",application_name="api",state="idle in transaction"}'
+        values: '1800+60x30'
+      - series: 'cnpg_backends_max_tx_duration_seconds{namespace="postgres",pod="postgres-cluster-1",datname="app",usename="app",application_name="api",state="active"}'
+        values: '2x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BaukitCnpgLongTransaction
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-1
+              datname: app
+            exp_annotations:
+              summary: A transaction on postgres/postgres-cluster-1 has run for over 30 minutes
+              description: >-
+                The oldest open transaction in database app has run for
+                40m 0s. It holds back vacuum and may hold locks other sessions wait on.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-long-transaction
+  - name: short transactions stay quiet
+    interval: 1m
+    input_series:
+      - series: 'cnpg_backends_max_tx_duration_seconds{namespace="postgres",pod="postgres-cluster-1",datname="app",usename="app",application_name="api",state="active"}'
+        values: '30x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgLongTransaction
+        exp_alerts: []
+
+  - name: a deadlock a minute fires BaukitCnpgDeadlocks
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_database_deadlocks{namespace="postgres",pod="postgres-cluster-1",datname="app"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgDeadlocks
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-1
+              datname: app
+            exp_annotations:
+              summary: Database app on postgres/postgres-cluster-1 hit over 5 deadlocks in 15 minutes
+              description: >-
+                PostgreSQL aborted 15 transactions in database app to break
+                deadlocks in the last 15 minutes.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-deadlocks
+  - name: a few deadlocks stay quiet
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_database_deadlocks{namespace="postgres",pod="postgres-cluster-1",datname="app"}'
+        values: '0 0 0 1 1 1 2 2 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgDeadlocks
+        exp_alerts: []
+
+  - name: clients waiting on PgBouncer for 5 minutes fire BaukitCnpgPoolerClientsWaiting
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pgbouncer_pools_cl_waiting{namespace="postgres",pod="postgres-cluster-pooler-rw-0",database="product",user="product_app"}'
+        values: '3x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BaukitCnpgPoolerClientsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: cnpg
+              namespace: postgres
+              pod: postgres-cluster-pooler-rw-0
+              database: product
+            exp_annotations:
+              summary: Clients wait for a server connection on PgBouncer postgres/postgres-cluster-pooler-rw-0
+              description: >-
+                3 clients of database product have waited for a server
+                connection on PgBouncer postgres/postgres-cluster-pooler-rw-0 for 5 minutes.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-pooler-clients-waiting
+  - name: a brief wait on PgBouncer stays quiet
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pgbouncer_pools_cl_waiting{namespace="postgres",pod="postgres-cluster-pooler-rw-0",database="product",user="product_app"}'
+        values: '0 0 0 4 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BaukitCnpgPoolerClientsWaiting
+        exp_alerts: []
+
+  - name: a CNPG pod without collector metrics fires BaukitCnpgExporterAbsent
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_info{namespace="product",pod="product-postgres-1",created_by_kind="Cluster",created_by_name="product-postgres"}'
+        values: '1x30'
+      - series: 'cnpg_collector_up{cluster="postgres-cluster",namespace="postgres",pod="postgres-cluster-1"}'
+        values: '1x30'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BaukitCnpgExporterAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: cnpg
+              namespace: product
+              pod: product-postgres-1
+            exp_annotations:
+              summary: Prometheus gets no CNPG metrics from product/product-postgres-1
+              description: >-
+                The CNPG instance pod product/product-postgres-1 exists, but Prometheus
+                has had no cnpg_collector_up from it for 10 minutes. Every other PostgreSQL alert for
+                this instance is blind until the scrape works again.
+              runbook_url: RUNBOOK_BASE_URL/cnpg-exporter-absent
+  - name: scraped CNPG pods and pods of other owners stay quiet
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_up{cluster="postgres-cluster",namespace="postgres",pod="postgres-cluster-1"}'
+        values: '0x30'
+      - series: 'kube_pod_info{namespace="postgres",pod="postgres-cluster-1",created_by_kind="Cluster",created_by_name="postgres-cluster"}'
+        values: '1x30'
+      - series: 'kube_pod_info{namespace="redis",pod="redis-0",created_by_kind="StatefulSet",created_by_name="redis"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BaukitCnpgExporterAbsent
+        exp_alerts: []

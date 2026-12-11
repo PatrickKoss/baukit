@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::Result;
 use baukit_cli::{
-    NewOptions,
+    NewOptions, architecture,
     check::{CheckOptions, CheckRequest, run_check},
     cli::{
         CheckCommand, Cli, Commands, ComplianceCommand, EvidenceCommand, GenerateCommand,
@@ -63,6 +63,11 @@ fn main() -> ExitCode {
                     out,
                 },
         } => models_trace(dir, models, out),
+        Commands::Architecture(command) => findings_report(architecture::run(
+            &command.root,
+            &command.out,
+            command.check,
+        )),
     }
 }
 

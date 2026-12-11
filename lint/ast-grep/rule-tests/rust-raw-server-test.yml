@@ -1,0 +1,22 @@
+id: rust-raw-server
+valid:
+  - |
+    async fn f() { baukit_runtime::serve_listener(kind, listener, router, &shutdown).await; }
+  - |
+    use std::io::serve;
+    fn f() { serve(x); }
+  - |
+    #[cfg(test)]
+    mod tests { async fn f() { axum::serve(listener, app).await; } }
+invalid:
+  - |
+    async fn f() { axum::serve(listener, app).await; }
+  - |
+    async fn f() { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await; }
+  - |
+    use axum::serve;
+    async fn f() { serve(listener, app).await; }
+  - |
+    fn f() { let service = app.into_make_service(); }
+  - |
+    fn f() { let service = app.into_make_service_with_connect_info::<SocketAddr>(); }

@@ -1,0 +1,8 @@
+product: shop
+browserSession:
+  publicApiOrigin: https://api.shop.example:8443/v1
+mcp:
+  allowedHosts: [mcp.shop.example]
+# commented: https://ignored.example
+image:
+  repository: ghcr.io/shop/api

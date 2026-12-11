@@ -63,6 +63,8 @@ mod trace;
 #[doc(hidden)]
 pub mod fuzzing;
 #[cfg(test)]
+mod protocol_tests;
+#[cfg(test)]
 mod record_tests;
 #[cfg(test)]
 mod tests;

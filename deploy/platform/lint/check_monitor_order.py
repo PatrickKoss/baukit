@@ -3,8 +3,9 @@
 
 A Kustomization whose bases render a ServiceMonitor, PodMonitor or PrometheusRule (in validate.sh's
 rendered output) must depend, directly or through dependsOn, on the Kustomization that composes
-observability-stack, which installs those CRDs. Paths resolve through flux_sources, so a consumer
-passes --source-root for its own GitRepository.
+observability-stack, which installs those CRDs. observability-stack itself must not render one as a
+plain object: Flux dry-runs it before its HelmRelease installs the CRDs. Paths resolve through
+flux_sources, so a consumer passes --source-root for its own GitRepository.
 """
 
 from __future__ import annotations
@@ -33,6 +34,17 @@ def monitor_bases(rendered: Path, bases: set[str]) -> set[str]:
         if base:
             found.add(base)
     return found
+
+
+def crd_base_monitors(rendered: Path) -> list[str]:
+    plain = rendered / f"base-{CRD_BASE}.yaml"
+    if not plain.is_file():
+        return []
+    return [
+        f"{plain}: {CRD_BASE} renders a {kind} but installs its CRD in the same apply; "
+        "move it to observability-monitors"
+        for kind in sorted(set(MONITOR_KIND.findall(plain.read_text())))
+    ]
 
 
 def rendered_base(stem: str, bases: set[str]) -> str | None:
@@ -98,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     roots = dict(args.source_roots)
     platform_bases = {path.parent.name for path in PLATFORM.glob("*/kustomization.yaml")}
     monitors = monitor_bases(args.rendered, platform_bases)
-    found = [
+    found = crd_base_monitors(args.rendered) + [
         m for file in args.reconciliations for m in violations(file, monitors, PLATFORM, roots)
     ]
     for message in found:

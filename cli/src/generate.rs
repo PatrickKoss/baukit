@@ -2,9 +2,11 @@ mod dependencies;
 mod gitops;
 mod manifest_source;
 mod render;
+mod skills;
 mod template_files;
 
 pub use gitops::{generate_gitops, generate_scaffolds};
+pub use skills::{RENDERED_SKILLS, SKILL_ROOTS};
 pub(crate) use template_files::{render_template_owned, render_template_owned_at};
 
 use std::{
@@ -292,7 +294,6 @@ fn template_context(
         api_host_port: ports.api,
         ops_host_port: ports.ops,
         keycloak_host_port: ports.keycloak,
-        fake_provider_host_port: ports.fake_provider,
         redis_host_port: ports.redis,
         web_port: ports.web.unwrap_or(ports::WEB_PORT),
         web_preview_port: ports.web_preview.unwrap_or(ports::WEB_PREVIEW_PORT),

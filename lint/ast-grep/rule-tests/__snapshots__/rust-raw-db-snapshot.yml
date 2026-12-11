@@ -1,0 +1,38 @@
+id: rust-raw-db
+snapshots:
+  "async fn f() { let n: i64 = sqlx::query_scalar(\"SELECT 1\").fetch_one(&pool).await?; }\n":
+    labels:
+    - source: sqlx::query_scalar
+      style: primary
+      start: 28
+      end: 46
+  "async fn f() { let pool = PgPool::connect(url).await?; }\n":
+    labels:
+    - source: PgPool::connect(url)
+      style: primary
+      start: 26
+      end: 46
+  "async fn f() { let pool = PgPoolOptions::new().connect(url).await?; }\n":
+    labels:
+    - source: PgPoolOptions::new()
+      style: primary
+      start: 26
+      end: 46
+  "async fn f() { let row = sqlx::query_as::<_, Row>(\"SELECT a FROM t\").fetch_one(&pool).await?; }\n":
+    labels:
+    - source: sqlx::query_as
+      style: primary
+      start: 25
+      end: 39
+  "async fn f() { sqlx::query!(\"SELECT 1\").execute(&pool).await; }\n":
+    labels:
+    - source: sqlx::query!("SELECT 1")
+      style: primary
+      start: 15
+      end: 39
+  "async fn f() { sqlx::query(\"SELECT 1\").execute(&pool).await; }\n":
+    labels:
+    - source: sqlx::query
+      style: primary
+      start: 15
+      end: 26

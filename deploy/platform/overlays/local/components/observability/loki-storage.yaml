@@ -25,21 +25,9 @@ spec:
           region: us-east-1
           s3ForcePathStyle: true
           insecure: true
-          accessKeyId: ${AWS_ACCESS_KEY_ID}
-          secretAccessKey: ${AWS_SECRET_ACCESS_KEY}
       compactor:
         delete_request_store: s3
     singleBinary:
-      extraArgs:
-        - -config.expand-env=true
       extraEnv:
-        - name: AWS_ACCESS_KEY_ID
-          valueFrom:
-            secretKeyRef:
-              name: rustfs-root
-              key: username
-        - name: AWS_SECRET_ACCESS_KEY
-          valueFrom:
-            secretKeyRef:
-              name: rustfs-root
-              key: password
+        - name: AWS_SHARED_CREDENTIALS_FILE
+          value: /etc/loki/object-storage/credentials

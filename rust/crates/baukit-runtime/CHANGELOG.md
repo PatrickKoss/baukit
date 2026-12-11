@@ -4,6 +4,10 @@ All notable changes to `baukit-runtime` are documented here.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
+- `serve_listener` serves one router until a `ShutdownToken` fires, for processes with a single listener.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

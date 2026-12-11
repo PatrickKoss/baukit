@@ -75,6 +75,24 @@ pub struct Manifest {
     pub postgres: PostgresManifest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuity: Option<ContinuityManifest>,
+    #[serde(default, skip_serializing_if = "ReleaseManifest::is_default")]
+    pub release: ReleaseManifest,
+}
+
+/// Where the product stands on its way to production.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseManifest {
+    /// Real users depend on the product, so `baukit check docs` fails on a `TODO(owner)` row
+    /// left in the threat model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
+}
+
+impl ReleaseManifest {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 /// How the database owner that runs migrations is set up in the dev stack, the tests and a

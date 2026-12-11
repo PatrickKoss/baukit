@@ -1,0 +1,80 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: init-container-declared
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+  template:
+    spec:
+      initContainers:
+        - name: bootstrap-controller
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: pgbouncer
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 0.125Gi
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: init-container-missing
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: init-container-unequal
+  namespace: postgres
+spec:
+  cluster:
+    name: postgres-cluster
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+  template:
+    spec:
+      initContainers:
+        - name: bootstrap-controller
+          resources:
+            requests:
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+      containers:
+        - name: pgbouncer
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 128Mi

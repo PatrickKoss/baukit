@@ -12,6 +12,7 @@
 #   trace-fixture.sh mark NAMESPACE RELEASE
 #   trace-fixture.sh outage-seen NAMESPACE RELEASE
 #   trace-fixture.sh collect NAMESPACE RELEASE DATABASE OUT
+#   trace-fixture.sh otlp NAMESPACE RELEASE
 #   trace-fixture.sh uninstall NAMESPACE RELEASE DATABASE
 #
 # build generates the product with --backend --worker under STATE_DIR and builds its api, worker and
@@ -27,8 +28,9 @@
 # unless it accepted a JobLease and a SyncPull trace and rejected none. After evict it checks JobLease
 # on both sides of the eviction, but SyncPull only up to it: the replacement API process did not see
 # the owner's first writes, which SyncPullTrace needs. collect prints the SyncPull files it left out
-# and keeps them in OUT/left-out (trace_mid_history.py holds the rule). Exit status 2 means usage
-# errors.
+# and keeps them in OUT/left-out (trace_mid_history.py holds the rule). otlp runs after collect: it
+# starts the API again and fails unless a forced-error request's trace reaches Tempo through the OTel
+# Collector with its protocol event (otlp_trace.py). Exit status 2 means usage errors.
 set -euo pipefail
 
 e2e_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -41,13 +43,15 @@ workload_image=python:3.15.3-alpine3.24@sha256:315e3e6a49546e67c43efebfa20a94667
 required_models="JobLease SyncPull"
 traffic_timeout_seconds=${BAUKIT_E2E_TRACE_TRAFFIC_SECONDS:-300}
 stop_timeout_seconds=60
+collector_endpoint=http://otel-collector.observability.svc.cluster.local:4317
+otlp_timeout_seconds=${BAUKIT_E2E_OTLP_SECONDS:-120}
 install_timeout=8m
 evict_timeout=3m
 database_timeout=8m
 mark_dir=${BAUKIT_E2E_ARTIFACTS:-${TMPDIR:-/tmp}/baukit-platform-e2e}/traces
 
 usage() {
-  sed -n '5,31p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,34p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -74,6 +78,7 @@ kind: Cluster
 metadata:
   name: $name
 spec:
+  smartShutdownTimeout: 0
   instances: 1
   enablePDB: false
   imageName: $image
@@ -162,6 +167,7 @@ backing:
     dedicated:
       clusterName: $database
 config:
+  otlpEndpoint: $collector_endpoint
   overrides:
     # The workload calls the API directly, without an ingress hop.
     RATE_LIMIT__TRUSTED_PROXY_HOPS: 0
@@ -171,6 +177,16 @@ config:
 networkPolicy:
   dns:
     k3sCompatible: true
+  additionalEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: otel-collector
+      ports:
+        - {protocol: TCP, port: 4317}
 api:
   image:
     repository: $image_repository
@@ -456,6 +472,37 @@ collect() {
   check_traces "$release" "$out"
 }
 
+# Usage: forward NAMESPACE TARGET PORT LOG. Starts a port-forward and prints its PID and local port.
+forward() {
+  local namespace=$1 target=$2 port=$3 log=$4 pid local_port deadline
+  kubectl -n "$namespace" port-forward "$target" ":$port" >"$log" 2>&1 &
+  pid=$!
+  deadline=$((SECONDS + 30))
+  until local_port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$log" | head -n 1) && [[ -n $local_port ]]; do
+    if ! kill -0 "$pid" 2>/dev/null || ((SECONDS >= deadline)); then
+      kill "$pid" 2>/dev/null || true
+      cat "$log" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  printf '%s %s\n' "$pid" "$local_port"
+}
+
+otlp() {
+  local namespace=$1 release=$2 dir api tempo status=0
+  kubectl -n "$namespace" scale deployment "$release-api" --replicas=1 >/dev/null
+  kubectl -n "$namespace" rollout status deployment "$release-api" --timeout="$evict_timeout"
+  dir=$(mktemp -d)
+  api=$(forward "$namespace" "deployment/$release-api" 8080 "$dir/api.log") || { rm -rf "$dir"; return 1; }
+  tempo=$(forward observability svc/tempo 3200 "$dir/tempo.log") || { kill "${api% *}"; rm -rf "$dir"; return 1; }
+  python3 "$e2e_dir/otlp_trace.py" --api-url "http://127.0.0.1:${api#* }" --tempo-url "http://127.0.0.1:${tempo#* }" \
+    --timeout "$otlp_timeout_seconds" || status=$?
+  kill "${api% *}" "${tempo% *}" 2>/dev/null || true
+  rm -rf "$dir"
+  return "$status"
+}
+
 uninstall() {
   local namespace=$1 release=$2 database=$3
   kubectl -n "$namespace" delete job "$release-workload" --ignore-not-found --wait=false --cascade=foreground
@@ -482,6 +529,7 @@ main() {
     last-round:0) last_round ;;
     failed-after:1) failed_after "$@" ;;
     collect:4) collect "$@" ;;
+    otlp:2) otlp "$@" ;;
     uninstall:3) uninstall "$@" ;;
     check-traces:2) check_traces "$@" ;;
     check-collect:1) check_collect "$@" ;;

@@ -5,6 +5,7 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
+  smartShutdownTimeout: 0
   instances: 1
   priorityClassName: platform-critical
   # A single instance cannot move during a drain. Its default primary PDB would

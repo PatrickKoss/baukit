@@ -9,9 +9,10 @@ use crate::{
     generate::NewOptions,
 };
 
-const BASE_CRATES: [&str; 10] = [
+const BASE_CRATES: [&str; 11] = [
     "baukit-core",
     "baukit-config",
+    "baukit-egress",
     "baukit-http",
     "baukit-openapi",
     "baukit-ops",
@@ -141,9 +142,6 @@ fn baukit_crates(options: &NewOptions) -> Vec<&'static str> {
     }
     if components.platform() {
         names.push("baukit-suite");
-    }
-    if components.platform() || components.worker() {
-        names.push("baukit-egress");
     }
     names
 }

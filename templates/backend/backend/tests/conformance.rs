@@ -497,6 +497,35 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
     Ok(())
 }
 
+/// Sends one bodyless request per documented operation and needs its `http.request` span.
+/// Routes behind auth answer 401 here, and the span must still be there.
+#[tokio::test]
+async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
+    let _serial = CAPTURE_LOCK.lock().await;
+    let _global = prometheus_handle()?;
+    let capture = TraceCapture::install();
+{% if context.auth_enabled %}    let issuer = baukit_test::MockOidcServer::start().await?;
+    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+{% endif %}    let app = router(
+        ApiState::<InMemoryPorts> {
+            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+{% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+            auth: AuthState::new(verifier.into()),
+            erasure: erasure::erasure_api(unreachable_pool()?)?,
+            consent: test_consent()?,
+{% endif %}        },
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?;
+    let traced =
+        baukit_test::assert_routes_traced(&app, &product_routes_document()?, &capture).await;
+    assert!(
+        !traced.is_empty(),
+        "the OpenAPI document lists the product routes"
+    );
+    Ok(())
+}
+
 async fn start_postgres() -> Result<PostgresTestContainer, Box<dyn Error>> {
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     // Stops and restarts the server, so it cannot share one.
@@ -621,6 +650,29 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     );
     baukit_test::assert_job_observability(job_types, &spans, &prometheus.render());
     baukit_test::assert_log_hygiene(&capture.log_lines());
+    Ok(())
+}
+
+/// Runs one job of every registered kind on an in-memory queue and needs its `job` span.
+/// The handler's own database is unreachable, so jobs that touch it fail; the span still counts.
+#[tokio::test]
+async fn every_job_kind_is_traced() -> Result<(), Box<dyn Error>> {
+{% if context.platform or context.auth_enabled %}    use {{ context.app_crate }}_worker::retention::RetentionJobHandler;
+{% else %}    use {{ context.app_crate }}_worker::DemoJobHandler;
+{% endif %}
+    let _serial = CAPTURE_LOCK.lock().await;
+    let _global = prometheus_handle()?;
+    let capture = TraceCapture::install();
+{% if context.platform or context.auth_enabled %}    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_secs(1))
+        .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
+    let handler = Arc::new(RetentionJobHandler::new(
+        pool.clone(),
+        baukit_jobs::PostgresJobStore::new(pool),
+    )?);
+{% else %}    let handler = Arc::new(DemoJobHandler::new());
+{% endif %}    let traced = baukit_test::assert_jobs_traced(handler, &[], &capture).await;
+    assert!(!traced.is_empty(), "the worker registers job kinds");
     Ok(())
 }
 {% endif %}

@@ -35,9 +35,10 @@ to call more than once.
 
 ## 2. Shape each syncable table
 
-A generated backend has these rules in `docs/syncable-tables.md`, rendered from
-[`templates/backend/docs/syncable-tables.md`](../../templates/backend/docs/syncable-tables.md).
-In short, every syncable table has five columns:
+The generated `items` table follows these rules: migration `0001_create_items.sql` has the
+columns, key and index, the postgres adapter takes each revision from `next_revision` in the
+write's transaction, and `GET /sync/items` serves pulls through `open_pull_window`. Copy that code
+for a new syncable table. Every syncable table has five columns:
 
 | Column | Type | Purpose |
 |---|---|---|
@@ -54,6 +55,20 @@ owner's row. Upserts use `ON CONFLICT (owner_id, id)`. Updates and tombstones pu
 
 Never `DELETE` a syncable row. Set `deleted_at` and allocate a new revision. A hard delete drops
 the row from pulls, so clients that hold it keep it forever.
+
+A batch delete binds the owner and tombstones `(owner_id, id)` pairs, so ids the caller does not
+own match nothing:
+
+```sql
+UPDATE product_records
+SET deleted_at = now(), updated_at = now(), revision = $1
+WHERE owner_id = $2 AND id = ANY($3) AND deleted_at IS NULL
+```
+
+If an existing counter table still uses `user_id`, copy baukit-sync's
+`POSTGRES_RENAME_USER_ID_TO_OWNER_ID_SQL` as a one-shot product migration. It keeps the foreign
+key and its delete action, renames the conventional constraint, and adds the
+`last_revision >= 0` check.
 
 ## 3. Stamp each write with a revision
 
@@ -294,7 +309,6 @@ lists every callback.
 - [`@baukit/data-contracts` README](../../typescript/packages/data-contracts/README.md)
 - [`@baukit/data-contracts-dexie` README](../../typescript/packages/data-contracts-dexie/README.md)
 - [`@baukit/data-contracts-expo-sqlite` README](../../typescript/packages/data-contracts-expo-sqlite/README.md)
-- [Template syncable tables notes](../../templates/backend/docs/syncable-tables.md)
 - [Offline readiness contract](../platform/offline-readiness-contract.md)
 - [Local-data ownership contract](../platform/local-data-ownership-contract.md)
 - [Replay-safe mutations](../platform/replay-safe-mutations.md)

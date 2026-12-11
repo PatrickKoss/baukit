@@ -1,4 +1,4 @@
-# Resource budgets
+# Set resource budgets
 
 The product-root `limits.json` file is the shared policy for text, collection, JSON document, row, request body, batch, and whole-number range limits. Its numbers are examples. Replace them with reviewed product limits before release.
 
@@ -93,3 +93,8 @@ Generated backend services preserve domain limit errors. `map_limit_error` maps 
 ```
 
 Maximum failures carry `field`, `measured`, and `allowed`. Inverted backend bounds are configuration errors and map to HTTP 500 `internal`. The OpenAPI error schema already permits structured details, so these fields do not change its shape. Generated tests read `tests/fixtures/resource-budget-measurements-v1.json`, the same fixture the Rust and TypeScript toolkit tests use.
+
+## Reference
+
+- [Resource budget contract](../platform/resource-budgets-contract.md)
+- [`@baukit/data-contracts` README](../../typescript/packages/data-contracts/README.md)

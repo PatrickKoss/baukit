@@ -132,7 +132,9 @@ With Redis on, the API keeps its keys under `{{ context.app_env }}__RATE_LIMIT__
 It then gets the same URL, key namespace and network path as the API.
 {% endif %}
 Dedicated Postgres is a CNPG `Cluster` named `{{ context.app_name }}-postgres` in the environment's namespace,
-with WAL archiving and a daily backup through the Barman Cloud plugin. Before you list the component,
+with WAL archiving and a daily backup through the Barman Cloud plugin. A headless Service on the
+instances' metrics port and a ServiceMonitor let the platform Prometheus scrape it, and the NetworkPolicy
+admits Prometheus on port 9187, so the platform's CNPG alerts and dashboard cover it. Before you list the component,
 replace the placeholders in `backing/postgres-dedicated/postgres.yaml`: the bucket and endpoint of the
 `ObjectStore`, the node CIDR in the API server egress, and the object store egress if the store runs in
 the cluster. Then create its credentials Secret without writing the keys to disk:

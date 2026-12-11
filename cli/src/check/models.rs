@@ -5,10 +5,16 @@ use anyhow::Result;
 
 use super::{CheckContext, Finding, Rule, relative, walk};
 
+mod actions;
+mod emissions;
+
+use emissions::{Argument, Emission};
+
 const NAME: &str = "model-traces";
 const MODELS_DIR: &str = "models";
 const EMIT_MACRO: &str = "trace_event!";
 const EMIT_RECORD: &str = "TraceRecord::new(";
+const EMIT_PROTOCOL: &str = "protocol_event!";
 const TRACE_RUN: &str = "TraceRun::new(";
 const EVENT_CALL: &str = "IsEvent(\"";
 const TS_PACKAGE: &str = "@baukit/trace-validation";
@@ -17,18 +23,28 @@ const TS_TRACE_RUN: &str = "new TraceRun(";
 const TS_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 
 /// Every model with a `models/<Name>/<Name>Trace.tla` has code that emits its events and a
-/// test that writes its traces, and every event the trace spec matches is still emitted.
+/// test that writes its traces, the trace spec and the code agree on the event names, and every
+/// action of the main spec's `Next` is either mapped by the trace spec or excused.
 ///
-/// An emitter is a `.rs` file that calls `trace_event!` or builds a `TraceRecord::new(` for a
-/// database-ordered line, and holds the string literal `"<Name>"`, or a TypeScript test file that
-/// imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or `"<Name>"`; its test
-/// is a `*.test.ts` file of the same package that creates a `new TraceRun(`.
-/// An event name is emitted when its literal sits in one of those files, which also covers a
-/// `trace_event!` whose `event:` comes from a helper in the same file. The trace test is a test
-/// file of an emitter's crate, or of a crate that depends on it, that creates a `TraceRun` or
-/// calls a function that does (`ModelTrace::to_dir(`). A test file sits under the crate's
-/// `tests/`, is a `[[test]]` target the crate declares (or a module beside it), or holds a test
-/// fn. A renamed event in code then fails here before TLC runs.
+/// A Rust emission is a `trace_event!`, `protocol_event!` or `TraceRecord::new(` call. The rule
+/// reads its model and event arguments from the tokens: a string literal, or a string constant
+/// of the same file. An emitter of a model is a `.rs` file with an emission for it (or an emission
+/// whose model is an expression, in a file that holds the literal `"<Name>"`), or a TypeScript
+/// test file that imports `@baukit/trace-validation`, calls `.emit(` and holds `'<Name>'` or
+/// `"<Name>"`; its test is a `*.test.ts` file of the same package that creates a `new TraceRun(`.
+///
+/// Both directions are checked. Every `IsEvent("X")` of the trace spec needs an emission whose
+/// event is `X`; an emission whose event is an expression, such as a helper's return value,
+/// covers the event names written as literals in its file, and TypeScript emitters cover their
+/// literals. Every literal or constant event a Rust emission sends for the model must appear in
+/// an `IsEvent` of the trace spec. Every action of `Next` in `models/<Name>/<Name>.tla` needs an
+/// `IsEvent` definition of the trace spec that names it, or a `\* trace: not observed (reason)`
+/// comment directly above its definition.
+///
+/// The trace test is a test file of an emitter's crate, or of a crate that depends on it, that
+/// creates a `TraceRun` or calls a function that does (`ModelTrace::to_dir(`). A test file sits
+/// under the crate's `tests/`, is a `[[test]]` target the crate declares (or a module beside it),
+/// or holds a test fn. A renamed event in code then fails here before TLC runs.
 pub struct ModelTraces;
 
 const TEST_ATTRIBUTES: [&str; 2] = ["#[test]", "#[tokio::test]"];
@@ -57,6 +73,7 @@ impl Rule for ModelTraces {
             };
             let shown = relative(context.root, &spec);
             findings.extend(check_model(&model, &shown, &text, &sources, &tests));
+            findings.extend(check_actions(context.root, &model, &text)?);
         }
         Ok(findings)
     }
@@ -76,6 +93,7 @@ struct Source {
     in_tests: bool,
     text: String,
     language: Language,
+    emissions: Vec<Emission>,
 }
 
 impl Source {
@@ -85,13 +103,39 @@ impl Source {
     }
 
     fn emits(&self, model: &str) -> bool {
-        let calls = match self.language {
-            Language::Rust => self.text.contains(EMIT_MACRO) || self.text.contains(EMIT_RECORD),
+        match self.language {
+            Language::Rust => self.emissions_of(model).next().is_some(),
             Language::TypeScript => {
-                self.in_tests && self.text.contains(TS_PACKAGE) && self.text.contains(TS_EMIT)
+                self.in_tests
+                    && self.text.contains(TS_PACKAGE)
+                    && self.text.contains(TS_EMIT)
+                    && self.names(model)
             }
-        };
-        calls && self.names(model)
+        }
+    }
+
+    /// The Rust emissions for `model`, counting one whose model is an expression when the file
+    /// names `model`.
+    fn emissions_of<'a>(&'a self, model: &'a str) -> impl Iterator<Item = &'a Emission> {
+        let names_model = self.names(model);
+        self.emissions
+            .iter()
+            .filter(move |emission| match &emission.model {
+                Argument::Text(name) => name == model,
+                Argument::Dynamic => names_model,
+            })
+    }
+
+    fn emits_event(&self, model: &str, event: &str) -> bool {
+        match self.language {
+            Language::Rust => self
+                .emissions_of(model)
+                .any(|emission| match &emission.event {
+                    Argument::Text(name) => name == event,
+                    Argument::Dynamic => self.names(event),
+                }),
+            Language::TypeScript => self.names(event),
+        }
     }
 
     fn creates_run(&self) -> bool {
@@ -138,12 +182,21 @@ fn rust_sources(root: &Path, layout: &CargoLayout) -> Result<Vec<Source>> {
             .cloned()
             .or_else(|| unit_dir(root, &path, "Cargo.toml"));
         let in_tests = declared.is_some() || is_test_file(&path, crate_dir.as_deref(), &text);
+        let emissions = if [EMIT_MACRO, EMIT_RECORD, EMIT_PROTOCOL]
+            .iter()
+            .any(|call| text.contains(call))
+        {
+            emissions::read(&text).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         sources.push(Source {
             path: relative(root, &path),
             crate_dir,
             in_tests,
             text,
             language: Language::Rust,
+            emissions,
         });
     }
     Ok(sources)
@@ -173,6 +226,7 @@ fn typescript_sources(root: &Path) -> Result<Vec<Source>> {
             in_tests: is_typescript_test(&path),
             text,
             language: Language::TypeScript,
+            emissions: Vec::new(),
         });
     }
     Ok(sources)
@@ -432,7 +486,7 @@ fn check_model(
             NAME,
             shown,
             format!(
-                "no Rust file calls {EMIT_MACRO} or {EMIT_RECORD} and no TypeScript test emits through {TS_PACKAGE} for model {literal}; add the emission points the trace spec maps"
+                "no Rust file calls {EMIT_MACRO}, {EMIT_PROTOCOL} or {EMIT_RECORD} and no TypeScript test emits through {TS_PACKAGE} for model {literal}; add the emission points the trace spec maps"
             ),
         )];
     }
@@ -460,20 +514,68 @@ fn check_model(
             ),
         ));
     }
-    for (line, event) in spec_events(spec) {
-        let quoted = format!("\"{event}\"");
-        if !emitters.iter().any(|source| source.names(&event)) {
+    let events = spec_events(spec);
+    for (line, event) in &events {
+        if !emitters
+            .iter()
+            .any(|source| source.emits_event(model, event))
+        {
             findings.push(
                 Finding::error(
                     NAME,
                     shown,
-                    format!("event {quoted} is matched by the trace spec but no emitter of {model} names it"),
+                    format!("event \"{event}\" is matched by the trace spec but no emitter of {model} sends it"),
                 )
-                .at_line(line),
+                .at_line(*line),
             );
         }
     }
+    let known: BTreeSet<&str> = events.iter().map(|(_, event)| event.as_str()).collect();
+    for source in &emitters {
+        for emission in &source.emissions {
+            let (Argument::Text(name), Argument::Text(event)) = (&emission.model, &emission.event)
+            else {
+                continue;
+            };
+            if name == model && !known.contains(event.as_str()) {
+                findings.push(
+                    Finding::error(
+                        NAME,
+                        &source.path,
+                        format!("{model} event \"{event}\" is emitted but no IsEvent of {shown} matches it; map it in the trace spec or rename it"),
+                    )
+                    .at_line(emission.line),
+                );
+            }
+        }
+    }
     findings
+}
+
+/// Actions of the main spec's `Next` that the trace spec neither maps nor excuses.
+fn check_actions(root: &Path, model: &str, trace: &str) -> Result<Vec<Finding>> {
+    let main = root
+        .join(MODELS_DIR)
+        .join(model)
+        .join(format!("{model}.tla"));
+    if !main.is_file() {
+        return Ok(Vec::new());
+    }
+    let Some(text) = walk::read_text(&main)? else {
+        return Ok(Vec::new());
+    };
+    let shown = relative(root, &main);
+    Ok(actions::unmapped(&text, trace)
+        .into_iter()
+        .map(|(line, action)| {
+            Finding::error(
+                NAME,
+                &shown,
+                format!("action {action} of Next has no IsEvent mapping in {model}Trace.tla; map it or add `\\* trace: not observed (reason)` above its definition"),
+            )
+            .at_line(line)
+        })
+        .collect())
 }
 
 /// `(line, event)` for each `IsEvent("event")` in the trace spec, first use only.

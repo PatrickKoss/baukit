@@ -18,6 +18,52 @@ pub struct CheckConfig {
     pub observability: Option<ObservabilityConfig>,
     #[serde(default)]
     pub policy: PolicyConfig,
+    #[serde(default)]
+    pub docs: DocsConfig,
+}
+
+/// Exceptions to `baukit check docs`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocsConfig {
+    #[serde(default)]
+    pub waivers: Vec<DocsWaiver>,
+}
+
+/// One accepted `baukit check docs` finding. A waiver without a reason is itself a finding.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocsWaiver {
+    /// Repository-relative path of the file the finding names.
+    pub path: String,
+    pub kind: DocsFindingKind,
+    pub reason: Option<String>,
+}
+
+/// What `baukit check docs` found wrong with a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DocsFindingKind {
+    Unindexed,
+    Adr,
+    Plan,
+    Tracker,
+    HomePath,
+    ThreatModelTodo,
+}
+
+impl DocsFindingKind {
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Unindexed => "unindexed",
+            Self::Adr => "adr",
+            Self::Plan => "plan",
+            Self::Tracker => "tracker",
+            Self::HomePath => "home-path",
+            Self::ThreatModelTodo => "threat-model-todo",
+        }
+    }
 }
 
 /// How `baukit policy check` reads `deploy/values.yaml`.

@@ -1,0 +1,44 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: pooler-memory-limit-equals-request
+  annotations:
+    policies.kyverno.io/title: CNPG Pooler pods keep memory limit equal to request
+    policies.kyverno.io/description: >-
+      CNPG generates the Pooler Deployment, so the in-cluster
+      require-memory-limit-equals-request policy sees it only in a cluster. CNPG copies the
+      bootstrap-controller init container's resources from spec.template when the template
+      declares that init container, and otherwise from the pod-level spec.resources.
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [poolers]
+  variables:
+    - name: podSpec
+      expression: object.spec.?template.?spec.orValue({})
+    - name: initContainers
+      expression: variables.podSpec.?initContainers.orValue([])
+    - name: containers
+      expression: variables.podSpec.?containers.orValue([]) + variables.initContainers
+    - name: unequal
+      expression: >-
+        variables.containers.filter(c,
+          !('memory' in c.?resources.?requests.orValue({})) ||
+          !('memory' in c.?resources.?limits.orValue({})) ||
+          quantity(string(c.resources.requests['memory'])).compareTo(
+            quantity(string(c.resources.limits['memory']))) != 0)
+        .map(c, c.name)
+  validations:
+    - expression: variables.initContainers.exists(c, c.name == "bootstrap-controller")
+      messageExpression: >-
+        "Pooler " + object.metadata.name + " must declare the bootstrap-controller init container " +
+        "in spec.template with a memory limit equal to its memory request."
+    - expression: size(variables.unequal) == 0
+      messageExpression: >-
+        "Pooler " + object.metadata.name + " containers " + variables.unequal.join(", ") +
+        " need a memory limit equal to their memory request."

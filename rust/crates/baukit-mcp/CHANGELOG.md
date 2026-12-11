@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
+### Fixed
+
+- The HTTP transport answers a request whose `id`, or a cancel notification whose `params.requestId`, is a non-integer number with HTTP 400 and JSON-RPC error -32600 instead of passing it on.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

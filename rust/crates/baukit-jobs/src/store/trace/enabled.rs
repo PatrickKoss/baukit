@@ -3,12 +3,12 @@ use std::sync::Arc;
 use baukit_trace::{
     SelectedTraceSink, TraceError, TraceRecord, TraceSink as _,
     database::{self, DatabaseTrace},
-    trace_event, tracestate_clock, tracestate_with_clock,
+    tracestate_clock, tracestate_with_clock,
 };
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
 
-use super::LeaseWrite;
+use super::{LeaseWrite, protocol};
 use crate::store::validation::status_name;
 use crate::{Job, JobLease, NewJob, StoreError};
 
@@ -169,6 +169,7 @@ impl Tracer {
         job: &Job,
         seq: TraceSeq,
     ) -> Result<(), StoreError> {
+        protocol::enqueue(job.attempts);
         let record = TraceRecord::new(MODEL, API_NODE, "Enqueue")
             .arg("job", job.id.to_string())
             .state("attempt", job.attempts)
@@ -186,6 +187,7 @@ impl Tracer {
         worker: &str,
         now: Timestamp,
     ) -> Result<(), StoreError> {
+        protocol::claim(job.attempts);
         let Some(sink) = self.sink() else {
             return Ok(());
         };
@@ -216,6 +218,7 @@ impl Tracer {
         worker: &str,
         rows: &[PgRow],
     ) -> Result<(), StoreError> {
+        protocol::sweeps(rows.len());
         for row in rows {
             let state = LeaseState::of(row)?;
             let record = state
@@ -234,6 +237,7 @@ impl Tracer {
         lease: &JobLease,
         row: Option<&PgRow>,
     ) -> Result<(), StoreError> {
+        protocol::lease_write(write, row.is_some());
         let event = match write {
             LeaseWrite::Complete => "Complete",
             LeaseWrite::Cancel => "Cancel",
@@ -249,6 +253,7 @@ impl Tracer {
         retry: bool,
         row: Option<&PgRow>,
     ) -> Result<(), StoreError> {
+        protocol::failure(row.is_some(), retry);
         self.owned_write(conn, "Fail", Some(retry), lease, row)
             .await
     }
@@ -268,18 +273,14 @@ impl Tracer {
         let job = lease.job_id.to_string();
         let Some(row) = row else {
             let seq = unlocked_seq(conn).await?;
-            match retry {
-                Some(retry) => {
-                    trace_event!(sink, seq: seq, model: MODEL, node: worker, event: event,
-                        args: { attempt: lease.attempt, job: job, owned: false, retry: retry, worker: worker },
-                        state: {});
-                }
-                None => {
-                    trace_event!(sink, seq: seq, model: MODEL, node: worker, event: event,
-                        args: { attempt: lease.attempt, job: job, owned: false, worker: worker },
-                        state: {});
-                }
+            let mut record = TraceRecord::new(MODEL, worker, event)
+                .arg("attempt", lease.attempt)
+                .arg("job", job)
+                .arg("owned", false);
+            if let Some(retry) = retry {
+                record = record.arg("retry", retry);
             }
+            sink.emit_with_seq(record.arg("worker", worker), seq).await;
             return Ok(());
         };
         let mut record = TraceRecord::new(MODEL, worker, event)
@@ -300,6 +301,7 @@ impl Tracer {
         conn: &mut PgConnection,
         rows: &[PgRow],
     ) -> Result<(), StoreError> {
+        protocol::cancel_requests(rows.len());
         for row in rows {
             let state = LeaseState::of(row)?;
             let record = state

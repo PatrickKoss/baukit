@@ -68,6 +68,8 @@ else
   targets=$target
 fi
 
+# cargo-fuzz has no --locked, so a stale Cargo.lock fails here instead of being rewritten.
+cargo +nightly metadata --locked --format-version 1 >/dev/null
 cargo +nightly fuzz build --target "$host"
 
 state=$(mktemp -d)

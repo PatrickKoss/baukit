@@ -6,9 +6,39 @@ accepts the file only if some behavior of the model produces it. The line format
 event schema v1 in [`fixtures/trace`](../../../fixtures/trace/README.md); the tests replay every
 vector there.
 
-The crate is a test tool. Production code never depends on it: a consumer takes it as an optional
-dependency behind its own `trace-validation` feature, and with that feature off the `trace_event!`
-calls expand to nothing.
+The sinks are a test tool. With the `trace-validation` feature off, `trace_event!` writes no file
+and evaluates no `args`, `state`, `vc`, `seq` or sink. It emits one `tracing` event with target
+`baukit::protocol` on the current span instead, so production builds export each protocol step as
+an OpenTelemetry span event. The feature turns the sink on as well.
+
+## Protocol events in production
+
+The event carries `protocol.model`, `protocol.node`, `protocol.event` and one `protocol.<key>` per
+entry of the optional `otel: { key: value }` section, which goes after `vc`:
+
+```rust,ignore
+trace_event!(sink, model: "JobLease", node: worker, event: "Claim",
+    otel: { attempt: attempt, outcome: "claimed" },
+    args: { job: job_id },
+    state: {});
+```
+
+Only put values in `otel` that may leave the process: enum states and counts, never ids of people,
+sessions or jobs. Each value implements `tracing::Value`. Outside a span the macro emits nothing,
+and on a span the sampler dropped the OpenTelemetry layer exports nothing.
+
+Code that runs in every build, such as a facade in front of a feature-gated sink, calls
+`protocol_event!` instead. It takes the model, node, event and the same optional field section, and
+needs no sink:
+
+```rust,ignore
+protocol_event!("JobLease", "worker", "Claim", { attempt: attempt });
+```
+
+Call it once per step. When the same step also writes a line through a sink, build that line with
+`TraceRecord::new` and `TraceSink::emit`, so the span event is not emitted twice. baukit-jobs,
+baukit-auth, baukit-sync, baukit-erasure and baukit-suite follow this pattern, with roles as nodes
+and no ids in the fields.
 
 ## What it has
 

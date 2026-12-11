@@ -274,6 +274,8 @@ migrations = 30
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
 "docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
+# cli/src/generate/skills.rs embeds the skills into every generated product.
+"agent-skills/skills/**" = ["cli", "fixtures", "native-android"]
 # Only scripts-tests runs the script unit tests, only the release workflow runs the release
 # scripts and only hosted CI runs ci-apt-sources.sh; scripts-tests, python-lint and shell-lint
 # cover them in the fast lane.
@@ -289,6 +291,7 @@ migrations = 30
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
 "scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
+"scripts/fixture_ports.py" = ["fixtures", "platform-e2e"]
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
 "scripts/fixture-cargo.sh" = ["fixtures"]
 "scripts/check-gitops-fixture.py" = ["fixtures"]

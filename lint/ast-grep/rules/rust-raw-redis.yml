@@ -1,0 +1,39 @@
+id: rust-raw-redis
+language: rust
+severity: error
+message: Raw redis client outside an adapter. Use the baukit-ratelimit Redis store, or put the Redis calls in an adapter under adapters/.
+note: An adapter is the one place that opens the connection and traces each call. Redis calls spread over services leave cache traffic untraced.
+ignores:
+  - "**/baukit-ratelimit/src/redis_store.rs"
+  - "**/baukit-ratelimit/src/redis_store/**"
+  - "**/adapters/**"
+  - "**/baukit-test/**"
+  - "**/*-test-support/**"
+  - "**/test-support/**"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/examples/**"
+  - "**/*_test.rs"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: '^redis::'
+      not:
+        any:
+          - inside:
+              kind: scoped_identifier
+          - inside:
+              kind: use_declaration
+              stopBy: end
+    - kind: use_declaration
+      regex: '^(pub(\([^)]*\))?\s+)?use\s+(::)?redis(::|\s*;)'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'

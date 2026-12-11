@@ -27,9 +27,17 @@ create.
 | [`baukit-quality-gates`](skills/baukit-quality-gates/SKILL.md) | choosing a quality profile or reading a quality-gate failure |
 | [`baukit-code-conformance`](skills/baukit-code-conformance/SKILL.md) | `baukit check`, clippy or eslint fails and the code needs fixing, not suppressing |
 | [`baukit-threat-model`](skills/baukit-threat-model/SKILL.md) | starting a product or adding a route group, integration, webhook or data class |
+| [`baukit-docs`](skills/baukit-docs/SKILL.md) | cleaning up a product's `docs/` or fixing a `baukit check docs` failure |
 | [`baukit-model`](skills/baukit-model/SKILL.md) | a protocol spans transactions, processes or devices and needs a TLA+ model |
 | [`baukit-security-testing`](skills/baukit-security-testing/SKILL.md) | a threat-model row needs a test: fuzz, proptest, cross-tenant, SSRF or limits |
 | [`baukit-critical-proofs`](skills/baukit-critical-proofs/SKILL.md) | money, authorization, idempotency, parser or erasure code may need a proof, or `baukit check proofs` fails |
+| [`baukit-plan`](skills/baukit-plan/SKILL.md) | turning a goal into a plan with tasks, owned files and acceptance commands |
+| [`baukit-orchestrate`](skills/baukit-orchestrate/SKILL.md) | running a plan with parallel agents and verifying every hand-back |
+| [`baukit-review`](skills/baukit-review/SKILL.md) | reviewing a repo or diff into findings with evidence and acceptance commands |
+| [`baukit-fix-review`](skills/baukit-fix-review/SKILL.md) | fixing the findings of a review doc and proving each fix |
+| [`baukit-ship`](skills/baukit-ship/SKILL.md) | gating, opening the PR, merging and releasing a finished plan, then cleaning up |
+| [`baukit-factory`](skills/baukit-factory/SKILL.md) | taking a goal from plan to shipped change with two human checkpoints |
+| [`baukit-correct`](skills/baukit-correct/SKILL.md) | the same correction keeps coming back and should become a check, type, test or rule |
 | [`qa`](skills/qa/SKILL.md) | auditing a running app through its UI before a release |
 
 Every skill lives in `skills/<name>/SKILL.md`. Add a row here when you add one.

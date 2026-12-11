@@ -43,6 +43,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 baukit-telemetry = { path = ".", features = ["test-support"] }
+baukit-trace = { path = "../baukit-trace" }
 metrics-util.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }

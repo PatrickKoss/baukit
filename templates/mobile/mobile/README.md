@@ -57,7 +57,7 @@ Call `announce(message)` only for important state changes that focus does not al
 
 `useFocusEffect(useRouteHeadingFocus(headingRef, ready))` moves focus to the heading when a route gains focus. `useRouteHeadingFocus` comes from `@baukit/a11y-core`. On Expo web it hands the heading to the DOM route focus controller. On native it calls `focusAccessibilityElement` from `@baukit/a11y-core` one frame after the route gains focus, which moves VoiceOver or TalkBack to the heading, and cancels that frame if the route loses focus first. A generated screen supplies its heading ref and waits until route content is ready.
 
-The product-root `limits.json` is the resource policy that backend and client checks share. `metro.config.js` watches the product root so Expo can bundle the policy, while its block list keeps Metro out of sibling directories. Read `docs/resource-budgets.md` before replacing its example values.
+The product-root `limits.json` is the resource policy that backend and client checks share. `metro.config.js` watches the product root so Expo can bundle the policy, while its block list keeps Metro out of sibling directories. Read [resource budgets](https://github.com/PatrickKoss/baukit/blob/v{{ context.template_version }}/docs/guide/resource-budgets.md) in baukit's guide before replacing its example values.
 
 Before claiming native accessibility, follow the VoiceOver and TalkBack release protocol in Baukit's `docs/platform/accessibility-contract.md`. Lint and Jest cannot validate spoken copy, traversal, gesture operation, or focus behavior on a real release binary.
 

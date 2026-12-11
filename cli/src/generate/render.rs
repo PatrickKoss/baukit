@@ -11,6 +11,7 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 use crate::{
     BACKEND_TEMPLATE, COMMON_TEMPLATE, MCP_REMOTE_TEMPLATE, MOBILE_TEMPLATE, PLATFORM_TEMPLATE,
     WEB_TEMPLATE, WORKER_TEMPLATE,
+    architecture::{self, ARCHITECTURE_PATH, RenderedTree},
     components::Components,
     dockerfile::{
         WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, render_dockerfile, render_web_image,
@@ -18,6 +19,7 @@ use crate::{
     generate::NewOptions,
     generate::gitops::remove_release_files,
     generate::manifest_source::render_manifest,
+    generate::skills::add_agent_skills,
     generate::template_files::add_template_files_manifest,
     manifest::AuthProvider,
     manifest::Manifest,
@@ -111,7 +113,6 @@ pub(crate) struct TemplateContext {
     pub(crate) api_host_port: u16,
     pub(crate) ops_host_port: u16,
     pub(crate) keycloak_host_port: u16,
-    pub(crate) fake_provider_host_port: u16,
     pub(crate) redis_host_port: u16,
     pub(crate) web_port: u16,
     pub(crate) web_preview_port: u16,
@@ -200,6 +201,7 @@ pub(crate) fn render_product(
     let mut renderer = Renderer::new(context);
     renderer.directory(&COMMON_TEMPLATE)?;
     add_common_files(&mut renderer.rendered)?;
+    add_agent_skills(&mut renderer.rendered)?;
     if components.backend() {
         renderer.component(&BACKEND_TEMPLATE)?;
         renderer.rendered.insert(
@@ -248,6 +250,8 @@ pub(crate) fn render_product(
     if context.gitops.external_release {
         remove_release_files(&mut rendered)?;
     }
+    let architecture = architecture::render(&RenderedTree::new(&rendered))?;
+    rendered.insert(PathBuf::from(ARCHITECTURE_PATH), architecture.into_bytes());
     add_template_files_manifest(&mut rendered)?;
     Ok(rendered)
 }
@@ -659,7 +663,6 @@ mod generator_tests {
             api_host_port: 8080,
             ops_host_port: 9090,
             keycloak_host_port: 8081,
-            fake_provider_host_port: 18081,
             redis_host_port: 6379,
             web_port: 5173,
             web_preview_port: 4173,

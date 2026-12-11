@@ -4,6 +4,10 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
+- `baukit-trace` is a required dependency without default features. Pull windows, table reads, page ends, writes, erasures and tombstone purges emit a `SyncPull` protocol span event in every build, with the isolation level, resync flag, limits and row counts as fields. Owner ids stay in the trace file. Rows read get no span event of their own; `ReadTable` carries the row count.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

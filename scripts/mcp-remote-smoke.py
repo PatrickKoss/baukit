@@ -19,6 +19,7 @@ import urllib.request
 from http import HTTPStatus
 from pathlib import Path
 
+from fixture_ports import FixturePorts, fixture_ports
 from process_runner import run_process, start_process
 
 
@@ -38,7 +39,7 @@ def wait_ready(url: str, process: subprocess.Popen) -> None:
     raise RuntimeError(f"backend did not become ready: {last_error}")
 
 
-def reconcile_scopes(fixture: Path, issuer: str) -> None:
+def reconcile_scopes(fixture: Path, issuer: str, resource: str) -> None:
     scripts = fixture / "scripts"
     sys.path.insert(0, str(scripts))
     try:
@@ -80,7 +81,7 @@ def reconcile_scopes(fixture: Path, issuer: str) -> None:
             "protocol": "openid-connect",
             "protocolMapper": "oidc-audience-mapper",
             "config": {
-                "included.custom.audience": "http://localhost:8080/mcp",
+                "included.custom.audience": resource,
                 "access.token.claim": "true",
                 "id.token.claim": "false",
             },
@@ -153,7 +154,9 @@ def reconcile_scopes(fixture: Path, issuer: str) -> None:
     )
 
 
-def start_backend(fixture: Path, environment: dict[str, str], output) -> subprocess.Popen:
+def start_backend(
+    fixture: Path, environment: dict[str, str], output, ops_port: int
+) -> subprocess.Popen:
     backend = start_process(
         [str(fixture / "backend/target/debug/api")],
         cwd=fixture,
@@ -161,7 +164,7 @@ def start_backend(fixture: Path, environment: dict[str, str], output) -> subproc
         stdout=output,
         stderr=subprocess.STDOUT,
     )
-    wait_ready("http://localhost:9090/readyz", backend)
+    wait_ready(f"http://localhost:{ops_port}/readyz", backend)
     return backend
 
 
@@ -213,9 +216,9 @@ def check_mcp_claims(token: str, issuer: str, resource: str) -> None:
         raise RuntimeError("issued token lacks items:read")
 
 
-def create_item(web_token: str, item_name: str) -> None:
+def create_item(api_url: str, web_token: str, item_name: str) -> None:
     request = urllib.request.Request(
-        "http://localhost:8080/items",
+        f"{api_url}/items",
         data=json.dumps({"name": item_name}).encode(),
         headers={
             "Content-Type": "application/json",
@@ -229,9 +232,9 @@ def create_item(web_token: str, item_name: str) -> None:
             raise RuntimeError("REST did not create the smoke item")
 
 
-def check_rest_rejects(web_token: str) -> None:
+def check_rest_rejects(api_url: str, web_token: str) -> None:
     denied = urllib.request.Request(
-        "http://localhost:8080/me", headers={"Authorization": f"Bearer {web_token}"}
+        f"{api_url}/me", headers={"Authorization": f"Bearer {web_token}"}
     )
     try:
         urllib.request.urlopen(denied, timeout=5).close()
@@ -242,9 +245,9 @@ def check_rest_rejects(web_token: str) -> None:
         raise RuntimeError("REST accepted a token from a client outside authorized_parties")
 
 
-def check_resource_metadata(resource: str, issuer: str) -> None:
+def check_resource_metadata(api_url: str, resource: str, issuer: str) -> None:
     with urllib.request.urlopen(
-        "http://localhost:8080/.well-known/oauth-protected-resource", timeout=5
+        f"{api_url}/.well-known/oauth-protected-resource", timeout=5
     ) as response:
         metadata = json.load(response)
     if metadata["resource"] != resource or metadata["authorization_servers"] != [issuer]:
@@ -268,8 +271,12 @@ def run_connect_example(repository: Path, resource: str, token: str, item_name: 
     )
 
 
-def backend_environment(name: str, prefix: str, internal_jwks: str) -> dict[str, str]:
+def backend_environment(
+    name: str, prefix: str, internal_jwks: str, ports: FixturePorts
+) -> dict[str, str]:
     environment = os.environ.copy()
+    environment[f"{prefix}__HTTP__PORT"] = str(ports.api)
+    environment[f"{prefix}__OPS__PORT"] = str(ports.ops)
     environment[f"{prefix}__DATABASE__URL"] = (
         f"postgres://app:app@postgres:5432/{name.replace('-', '_')}"
     )
@@ -279,24 +286,28 @@ def backend_environment(name: str, prefix: str, internal_jwks: str) -> dict[str,
     return environment
 
 
-def mcp_environment(prefix: str, name: str, internal_jwks: str, resource: str) -> dict[str, str]:
+def mcp_environment(
+    prefix: str, issuer: str, internal_jwks: str, resource: str, api_port: int
+) -> dict[str, str]:
     return {
         f"{prefix}__MCP__ENABLED": "true",
         f"{prefix}__MCP__JWKS_URI": internal_jwks,
         f"{prefix}__MCP__RESOURCE_URL": resource,
-        f"{prefix}__MCP__ISSUER": f"http://localhost:8081/realms/{name}",
-        f"{prefix}__MCP__ALLOWED_HOSTS": '["localhost:8080"]',
+        f"{prefix}__MCP__ISSUER": issuer,
+        f"{prefix}__MCP__ALLOWED_HOSTS": json.dumps([f"localhost:{api_port}"]),
         f"{prefix}__MCP__ALLOWED_ORIGINS": "[]",
     }
 
 
-def run_backend(fixture: Path, repository: Path) -> None:
+def run_backend(fixture: Path, repository: Path, ports: FixturePorts) -> None:
     name = fixture.name
     prefix = name.upper().replace("-", "_")
-    internal_jwks = f"http://smoke:8081/realms/{name}/protocol/openid-connect/certs"
-    environment = backend_environment(name, prefix, internal_jwks)
-    resource = "http://localhost:8080/mcp"
-    issuer = f"http://localhost:8081/realms/{name}"
+    keycloak = f"localhost:{ports.keycloak}"
+    internal_jwks = f"http://smoke:{ports.keycloak}/realms/{name}/protocol/openid-connect/certs"
+    environment = backend_environment(name, prefix, internal_jwks, ports)
+    api_url = f"http://localhost:{ports.api}"
+    resource = f"{api_url}/mcp"
+    issuer = f"http://{keycloak}/realms/{name}"
     item_name = "MCP smoke item"
     backend = None
     with tempfile.TemporaryFile(mode="w+") as output:
@@ -304,10 +315,10 @@ def run_backend(fixture: Path, repository: Path) -> None:
             run_process(
                 [str(fixture / "backend/target/debug/migrate")], env=environment, check=True
             )
-            environment.update(mcp_environment(prefix, name, internal_jwks, resource))
-            backend = start_backend(fixture, environment, output)
+            environment.update(mcp_environment(prefix, issuer, internal_jwks, resource, ports.api))
+            backend = start_backend(fixture, environment, output, ports.ops)
             pkce = load_pkce(fixture)
-            reconcile_scopes(fixture, issuer)
+            reconcile_scopes(fixture, issuer, resource)
             token = pkce_login(
                 pkce,
                 issuer,
@@ -324,23 +335,23 @@ def run_backend(fixture: Path, repository: Path) -> None:
                 client_id=f"{name}-web",
                 scope="openid profile email offline_access",
             )
-            create_item(web_token, item_name)
+            create_item(api_url, web_token, item_name)
             # The same valid backend token must fail when its client is absent from the allowlist.
             stop_backend(backend)
             environment[f"{prefix}__AUTH__AUTHORIZED_PARTIES"] = json.dumps(
                 ["another-product-client"]
             )
-            backend = start_backend(fixture, environment, output)
-            check_rest_rejects(web_token)
+            backend = start_backend(fixture, environment, output, ports.ops)
+            check_rest_rejects(api_url, web_token)
             print(
                 "REST: accepted the allowed web azp and rejected it outside the allowlist",
                 flush=True,
             )
             print(
-                "OAuth: authorization code + PKCE S256, scope items:read, resource http://localhost:8080/mcp",
+                f"OAuth: authorization code + PKCE S256, scope items:read, resource {resource}",
                 flush=True,
             )
-            check_resource_metadata(resource, issuer)
+            check_resource_metadata(api_url, resource, issuer)
             run_connect_example(repository, resource, token, item_name)
         except BaseException:
             output.seek(0)
@@ -365,6 +376,9 @@ def run(fixture: Path, repository: Path) -> None:
         ],
         check=True,
     )
+    ports = fixture_ports(fixture)
+    if ports.keycloak is None:
+        raise SystemExit(f"{fixture} has no Keycloak service")
     project = f"baukit-mcp-smoke-{os.getpid()}"
     with tempfile.TemporaryDirectory(prefix="baukit-mcp-compose-") as temporary:
         override = Path(temporary) / "compose.yaml"
@@ -381,7 +395,7 @@ def run(fixture: Path, repository: Path) -> None:
       smoke:
         condition: service_started
     environment:
-      KC_HTTP_PORT: \"8081\"
+      KC_HTTP_PORT: \"{ports.keycloak}\"
       JAVA_OPTS_KC_HEAP: \"-Xms128m -Xmx512m\"
       JAVA_OPTS_APPEND: \"-XX:ActiveProcessorCount=2\"
     cpus: 2
@@ -421,6 +435,7 @@ def run(fixture: Path, repository: Path) -> None:
                     str(Path(__file__).resolve()),
                     str(fixture),
                     "--inside",
+                    f"{ports.api},{ports.ops},{ports.keycloak}",
                 ],
                 check=True,
             )
@@ -436,10 +451,14 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop_on_signal)
     parser = argparse.ArgumentParser()
     parser.add_argument("fixture", type=Path)
-    parser.add_argument("--inside", action="store_true")
+    parser.add_argument("--inside", metavar="API,OPS,KEYCLOAK")
     args = parser.parse_args()
-    runner = run_backend if args.inside else run
-    runner(args.fixture.resolve(), Path(__file__).resolve().parents[1])
+    fixture, repository = args.fixture.resolve(), Path(__file__).resolve().parents[1]
+    if args.inside is None:
+        run(fixture, repository)
+        return
+    api, ops, keycloak = (int(port) for port in args.inside.split(","))
+    run_backend(fixture, repository, FixturePorts(api, ops, keycloak))
 
 
 if __name__ == "__main__":

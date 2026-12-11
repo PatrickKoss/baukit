@@ -41,12 +41,58 @@ Telemetry config keys, read from `<PREFIX>__TELEMETRY__<KEY>`:
 | `log_format` | `auto` | `auto` picks JSON when deployed and pretty locally; `json` or `pretty` forces one |
 | `resource.service_name`, `resource.service_version`, `resource.service_commit`, `resource.product` | none | override the identity `ServiceInfo` derives |
 
-The chart sets `OTEL_EXPORTER_OTLP_ENDPOINT` from `config.otlpEndpoint`.
+`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` override `trace_sampling_ratio` with one of
+`always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or
+`parentbased_traceidratio`. A ratio sampler without `OTEL_TRACES_SAMPLER_ARG` uses
+`trace_sampling_ratio`. A bad value stops the process at startup.
+
+Protocol events from `trace_event!` and `protocol_event!` (target `baukit::protocol`) go to traces as span events and
+never to the logs. They stay on under `RUST_LOG=warn`; `baukit::protocol=off` turns them off.
+The job queue, browser sessions, sync pulls, erasure sagas, suite links and membership caches emit
+them in every build, with roles as nodes and only states and counts as fields.
+
+The chart sets `OTEL_EXPORTER_OTLP_ENDPOINT` from `config.otlpEndpoint`, and the two sampler
+variables from `config.tracesSampler` and `config.tracesSamplerArg`.
+
+On the baukit platform, set `config.otlpEndpoint` to
+`http://otel-collector.observability.svc.cluster.local:4317` and allow egress to the
+`otel-collector` pods in `observability` on 4317. Tempo admits OTLP only from the collector. The
+collector samples at the tail: it keeps every error trace (a request answered with a 5xx is one), every trace longer than 1s, and every
+trace outside `production`. In `production` it keeps 25% of the traces with protocol events and
+10% of the rest. Leave the head sampler at its default 1.0 so the collector sees whole traces.
 
 `baukit-http` records `http_requests_total`, `http_request_duration_seconds`
 and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
 gauges when the database feature is on, and the worker runtime adds the
 `worker_*` metrics. You do not record these yourself.
+
+## What gets a span
+
+Every inbound request, outbound call, job run and adapter call opens a span, so a trace shows where
+a request spent its time and where it failed.
+
+| Work | Span | Opened by |
+|---|---|---|
+| Inbound request | `http.request` with `http.route` | `baukit-http` |
+| Outbound HTTP call | `egress.request` | `baukit-egress` `GuardedClient` |
+| Job attempt | `job {kind}` | the `baukit-jobs` runner |
+| Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
+| Public service method | named after the method | `#[tracing::instrument]` on the method |
+| Background loop iteration | one per iteration | `baukit_runtime::supervised_loop` |
+
+`baukit check patterns` keeps the work on those paths. `rust-raw-server` flags `axum::serve`
+outside `baukit-http` and `baukit-runtime`; serve a listener with `baukit_runtime::serve_listener`.
+`rust-raw-db` flags `sqlx` queries and pool construction outside a Postgres adapter or store module,
+`rust-raw-redis` the `redis` crate outside the rate limiter's store, and `rust-raw-net-client` and
+`rust-raw-http-client` raw network and `reqwest` clients outside `baukit-egress`. `ob-adapter-span`,
+`ob-service-span`, `ob-spawn-span` and `ob-loop-heartbeat` check the spans themselves.
+
+The generated backend proves its coverage in `tests/conformance.rs`.
+`every_documented_route_is_traced` calls `baukit_test::assert_routes_traced`, which sends one
+request per OpenAPI operation and names each operation that opened no `http.request` span. With a
+worker, `every_job_kind_is_traced` calls `baukit_test::assert_jobs_traced` for every job kind.
+The database and Redis calls inside baukit's own store modules open no span per call; the span of
+the job, request or adapter method around them covers them.
 
 ## Raise the log level for a while
 

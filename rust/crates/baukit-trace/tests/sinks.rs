@@ -54,7 +54,7 @@ async fn file_sink_writes_one_file_per_model_with_its_own_seq() {
     let sink = NdjsonFileSink::new(dir.path(), run(7).unwrap());
     sink.emit(TraceRecord::new("JobLease", "w1", "Claim").arg("job", "j-1"))
         .await;
-    sink.emit(TraceRecord::new("SyncPull", "w1", "Pull")).await;
+    sink.emit(TraceRecord::new("SyncPull", "w1", "Begin")).await;
     sink.observe_clock(10).await;
     sink.emit(TraceRecord::new("JobLease", "w1", "Complete").state("status", "succeeded"))
         .await;
@@ -72,7 +72,7 @@ async fn file_sink_writes_one_file_per_model_with_its_own_seq() {
     assert_eq!(
         pulls,
         [
-            r#"{"v":1,"model":"SyncPull","seq":1,"clock":2,"node":"w1","event":"Pull","args":{},"state":{}}"#
+            r#"{"v":1,"model":"SyncPull","seq":1,"clock":2,"node":"w1","event":"Begin","args":{},"state":{}}"#
         ]
     );
 }
@@ -158,10 +158,11 @@ async fn selected_sink_writes_files_only_when_a_directory_is_given() {
 async fn shared_seq_is_written_as_given_and_local_events_repeat_it() {
     let dir = tempfile::tempdir().unwrap();
     let sink = NdjsonFileSink::new(dir.path(), run(3).unwrap());
-    sink.emit(TraceRecord::new("JobLease", "w1", "Start")).await;
+    sink.emit(TraceRecord::new("JobLease", "w1", "Enqueue"))
+        .await;
     sink.emit_with_seq(TraceRecord::new("JobLease", "w1", "Claim"), 41)
         .await;
-    sink.emit(TraceRecord::new("JobLease", "w1", "Note")).await;
+    sink.emit(TraceRecord::new("JobLease", "w1", "Sweep")).await;
     sink.emit_with_seq(TraceRecord::new("JobLease", "w1", "Complete"), 57)
         .await;
     sink.finish().await.unwrap();
@@ -224,7 +225,7 @@ async fn noop_sink_sends_clock_zero() {
 async fn encoded_lines_share_the_clock_and_are_not_written() {
     let dir = tempfile::tempdir().unwrap();
     let sink = SelectedTraceSink::from_dir(Some(dir.path().as_os_str()), run(8).unwrap());
-    sink.emit(TraceRecord::new("JobLease", "w1", "Note")).await;
+    sink.emit(TraceRecord::new("JobLease", "w1", "Sweep")).await;
     let line = sink
         .encode_with_seq(&TraceRecord::new("JobLease", "w1", "Claim"), 41)
         .unwrap()

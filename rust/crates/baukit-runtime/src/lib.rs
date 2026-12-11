@@ -81,8 +81,8 @@ mod supervised_loop;
 
 pub use budget::{DEFAULT_FLUSH_RESERVE, DrainBudget, DrainBudgetError};
 pub use listeners::{
-    ListenerKind, ListenerPairError, ServeOptions, ShutdownOrder, serve_listener_pair,
-    serve_listener_pair_with_options, serve_listener_pair_with_shutdown_order,
+    ListenerKind, ListenerPairError, ServeOptions, ShutdownOrder, serve_listener,
+    serve_listener_pair, serve_listener_pair_with_options, serve_listener_pair_with_shutdown_order,
 };
 pub use server::{ServerOptions, ServerOptionsError, serve};
 pub use supervised_loop::{LoopSpec, LoopSpecError, supervised_loop};

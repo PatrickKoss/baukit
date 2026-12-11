@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
+- `baukit-trace` is a required dependency without default features. SuiteLink steps and MembershipCache replica and hub steps emit protocol span events in every build. SuiteLink carries the `ok` and `returned` flags, MembershipCache the model role and membership flag. Request hashes, link ids, organizations and subjects stay in the trace file.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

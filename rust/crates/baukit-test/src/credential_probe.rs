@@ -21,9 +21,16 @@ use baukit_integrations::{
     MAX_CREDENTIAL_PROBE_RESPONSE_BYTES,
 };
 use tokio::{net::TcpListener, task::JoinHandle};
+use tracing::{
+    Dispatch, Subscriber,
+    instrument::WithSubscriber as _,
+    span::{Attributes, Id},
+};
+use tracing_subscriber::{Registry, layer::Context, prelude::*};
 
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(37);
 const CONFORMANCE_CALL_DEADLINE: Duration = Duration::from_secs(2);
+const EGRESS_SPAN: &str = "egress.request";
 const PRIVATE_PROVIDER_TEXT: &str = "private-provider-response credential-probe-secret";
 
 /// One raw HTTP response queued on [`ScriptedCredentialProbeHttp`].
@@ -362,7 +369,8 @@ impl std::error::Error for CredentialProbeConformanceError {}
 /// `make_probe` receives the scripted server origin. Configure a fresh adapter
 /// to call any path below that origin with a timeout shorter than two seconds.
 /// The supplied cases retain all provider headers and response parsing in the
-/// product test.
+/// product test. Each case also requires the probe to open an
+/// `egress.request` span, which `baukit_egress::GuardedClient` does.
 ///
 /// # Errors
 ///
@@ -419,7 +427,9 @@ async fn check_healthy<Probe: CredentialProbe>(
     violations: &mut Vec<String>,
 ) {
     server.push_response(response);
-    match invoke(probe).await {
+    let (result, traced) = invoke(probe).await;
+    require_egress_span("healthy response", traced, violations);
+    match result {
         Some(Ok(success)) => {
             if success.external_account_id.as_str() != expected_external_account_id {
                 violations.push("healthy response returned a different external account ID".into());
@@ -498,7 +508,9 @@ async fn check_failure<Probe: CredentialProbe>(
     violations: &mut Vec<String>,
 ) {
     server.push_response(response);
-    match invoke(probe).await {
+    let (result, traced) = invoke(probe).await;
+    require_egress_span(case, traced, violations);
+    match result {
         Some(Err(actual)) if actual == expected => {
             let display = actual.to_string();
             let debug = format!("{actual:?}");
@@ -516,13 +528,38 @@ async fn check_failure<Probe: CredentialProbe>(
     }
 }
 
-async fn invoke(probe: &impl CredentialProbe) -> Option<CredentialProbeResult> {
-    tokio::time::timeout(
+/// Runs the probe once and reports whether it opened an `egress.request` span.
+async fn invoke(probe: &impl CredentialProbe) -> (Option<CredentialProbeResult>, bool) {
+    let spans = EgressSpans::default();
+    let dispatch = Dispatch::new(Registry::default().with(spans.clone()));
+    let result = tokio::time::timeout(
         CONFORMANCE_CALL_DEADLINE,
         probe.probe(b"credential-probe-conformance-secret"),
     )
+    .with_subscriber(dispatch)
     .await
-    .ok()
+    .ok();
+    (result, spans.0.load(Ordering::SeqCst) > 0)
+}
+
+fn require_egress_span(case: &str, traced: bool, violations: &mut Vec<String>) {
+    if !traced {
+        violations.push(format!(
+            "{case} opened no `{EGRESS_SPAN}` span; send provider calls through baukit_egress::GuardedClient"
+        ));
+    }
+}
+
+/// Counts the `egress.request` spans opened under one probe call.
+#[derive(Clone, Default)]
+struct EgressSpans(Arc<AtomicUsize>);
+
+impl<S: Subscriber> tracing_subscriber::Layer<S> for EgressSpans {
+    fn on_new_span(&self, attributes: &Attributes<'_>, _id: &Id, _context: Context<'_, S>) {
+        if attributes.metadata().name() == EGRESS_SPAN {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 fn fixture_failure(message: &str) -> CredentialProbeConformanceError {
@@ -541,62 +578,51 @@ fn finish(violations: Vec<String>) -> Result<(), CredentialProbeConformanceError
 
 #[cfg(test)]
 mod tests {
-    use baukit_http::retry_after_from_headers;
+    use axum::http::{HeaderMap, HeaderName, HeaderValue};
+    use baukit_egress::{AddressPolicy, EgressError, EgressOptions, EgressRequest, GuardedClient};
+    use baukit_http::RetryClass;
     use serde_json::Value;
+    use url::Url;
 
     use super::*;
     use baukit_integrations::{CredentialProbeSuccess, ExternalAccountId};
 
     struct HttpProbe {
-        client: reqwest::Client,
-        endpoint: String,
+        client: GuardedClient,
+        endpoint: Url,
         required_scope: Option<&'static str>,
     }
 
     impl HttpProbe {
         fn new(origin: &str, required_scope: Option<&'static str>) -> Self {
+            let options = EgressOptions::default()
+                .with_policy(AddressPolicy::AllowLoopback)
+                .without_circuit_breaker()
+                .with_request_timeout(Duration::from_millis(500))
+                .and_then(|options| {
+                    options.with_max_response_bytes(MAX_CREDENTIAL_PROBE_RESPONSE_BYTES)
+                })
+                .and_then(|options| options.with_max_retry_after(Duration::from_secs(60)))
+                .expect("test egress options are valid");
             Self {
-                client: crate::test_http_client()
-                    .timeout(Duration::from_millis(500))
-                    .build()
+                client: GuardedClient::new("credential-probe-test", options)
                     .expect("test client builds"),
-                endpoint: format!("{origin}/credential-check"),
+                endpoint: Url::parse(&format!("{origin}/credential-check"))
+                    .expect("origin is a URL"),
                 required_scope,
             }
         }
 
         async fn execute(&self, credential: &[u8]) -> CredentialProbeResult {
-            let credential =
-                std::str::from_utf8(credential).map_err(|_| CredentialProbeError::InvalidData)?;
+            let credential = HeaderValue::from_bytes(credential)
+                .map_err(|_| CredentialProbeError::InvalidData)?;
+            let headers =
+                HeaderMap::from_iter([(HeaderName::from_static("x-test-credential"), credential)]);
             let response = self
                 .client
-                .get(&self.endpoint)
-                .header("x-test-credential", credential)
-                .send()
+                .execute(EgressRequest::get(self.endpoint.clone()).with_headers(headers))
                 .await
-                .map_err(|error| {
-                    if error.is_timeout() {
-                        CredentialProbeError::Timeout
-                    } else {
-                        CredentialProbeError::Unavailable
-                    }
-                })?;
-            match response.status() {
-                StatusCode::UNAUTHORIZED => return Err(CredentialProbeError::Revoked),
-                StatusCode::FORBIDDEN => return Err(CredentialProbeError::MissingScope),
-                StatusCode::TOO_MANY_REQUESTS => {
-                    return Err(CredentialProbeError::rate_limited(
-                        retry_after_from_headers(response.headers(), &[]),
-                    ));
-                }
-                status if status.is_server_error() => {
-                    return Err(CredentialProbeError::Unavailable);
-                }
-                status if !status.is_success() => {
-                    return Err(CredentialProbeError::InvalidData);
-                }
-                _ => {}
-            }
+                .map_err(|error| probe_error(&error))?;
             if let Some(scope) = self.required_scope {
                 let has_scope = response
                     .headers()
@@ -609,9 +635,8 @@ mod tests {
                     return Err(CredentialProbeError::MissingScope);
                 }
             }
-            let body = read_bounded(response).await?;
-            let body: Value =
-                serde_json::from_slice(&body).map_err(|_| CredentialProbeError::InvalidData)?;
+            let body: Value = serde_json::from_slice(response.body())
+                .map_err(|_| CredentialProbeError::InvalidData)?;
             let id = body
                 .get("id")
                 .and_then(|value| match value {
@@ -626,34 +651,67 @@ mod tests {
         }
     }
 
+    fn probe_error(error: &EgressError) -> CredentialProbeError {
+        match error {
+            EgressError::Status { status, class, .. } => match (*status, *class) {
+                (StatusCode::UNAUTHORIZED, _) => CredentialProbeError::Revoked,
+                (StatusCode::FORBIDDEN, _) => CredentialProbeError::MissingScope,
+                (StatusCode::TOO_MANY_REQUESTS, RetryClass::RetryAfter(delay)) => {
+                    CredentialProbeError::rate_limited(Some(delay))
+                }
+                (StatusCode::TOO_MANY_REQUESTS, _) => CredentialProbeError::rate_limited(None),
+                (status, _) if status.is_server_error() => CredentialProbeError::Unavailable,
+                _ => CredentialProbeError::InvalidData,
+            },
+            EgressError::Timeout => CredentialProbeError::Timeout,
+            EgressError::ResponseTooLarge { .. } => CredentialProbeError::InvalidData,
+            _ => CredentialProbeError::Unavailable,
+        }
+    }
+
     impl CredentialProbe for HttpProbe {
         async fn probe<'a>(&'a self, credential: &'a [u8]) -> CredentialProbeResult {
             self.execute(credential).await
         }
     }
 
-    async fn read_bounded(mut response: reqwest::Response) -> CredentialProbeResultBody {
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_CREDENTIAL_PROBE_RESPONSE_BYTES as u64)
-        {
-            return Err(CredentialProbeError::InvalidData);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| CredentialProbeError::InvalidData)?
-        {
-            if body.len().saturating_add(chunk.len()) > MAX_CREDENTIAL_PROBE_RESPONSE_BYTES {
-                return Err(CredentialProbeError::InvalidData);
+    /// Sends one request with a raw client, which opens no egress span.
+    struct RawProbe(String);
+
+    impl CredentialProbe for RawProbe {
+        async fn probe<'a>(&'a self, _credential: &'a [u8]) -> CredentialProbeResult {
+            let response = crate::test_http_client()
+                .build()
+                .map_err(|_| CredentialProbeError::Unavailable)?
+                .get(&self.0)
+                .send()
+                .await
+                .map_err(|_| CredentialProbeError::Unavailable)?;
+            if response.status().is_success() {
+                Ok(CredentialProbeSuccess::new(
+                    ExternalAccountId::new("account-b")
+                        .map_err(|_| CredentialProbeError::InvalidData)?,
+                ))
+            } else {
+                Err(CredentialProbeError::Unavailable)
             }
-            body.extend_from_slice(&chunk);
         }
-        Ok(body)
     }
 
-    type CredentialProbeResultBody = Result<Vec<u8>, CredentialProbeError>;
+    #[tokio::test]
+    async fn an_adapter_that_bypasses_egress_fails_every_case() {
+        let healthy = ScriptedCredentialProbeResponse::ok(br#"{"id":"account-b"}"#);
+        let cases = CredentialProbeConformanceCases::new(healthy, "account-b");
+        let error = check_credential_probe_conformance(cases, |origin| RawProbe(origin.to_owned()))
+            .await
+            .expect_err("a raw client opens no egress span");
+        let untraced = error
+            .violations()
+            .iter()
+            .filter(|violation| violation.contains("opened no `egress.request` span"))
+            .count();
+        assert_eq!(untraced, 9, "{:?}", error.violations());
+    }
 
     #[tokio::test]
     async fn header_scoped_adapter_passes_the_shared_suite() {

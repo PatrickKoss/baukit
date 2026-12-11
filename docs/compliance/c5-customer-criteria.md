@@ -38,7 +38,7 @@ after someone checks each provider criterion against the catalog.
 
 | Criterion | What the customer has to do | Who | Baukit answer |
 |---|---|---|---|
-| OIS-03 | Define responsibilities, cooperation duties and incident reporting interfaces from the provider contract. | both | BK-07 gives the incident runbook with every reporting clock. The operator names contacts and fills the provider contract; the [DPA template](contracts/dpa.md) holds the clauses for the product's own customers. |
+| OIS-03 | Define responsibilities, cooperation duties and incident reporting interfaces from the provider contract. | both | BK-07 gives the incident runbook with every reporting clock. The operator names contacts and fills the provider contract; the [DPA template](contracts/dpa.md) holds the clauses for the product's own customers. The product's generated `docs/architecture.md` names the operator, the identity provider and every egress recipient with its role. |
 | SP-03 | Get the provider's policy exceptions and manage the resulting risk. | operator | Read the provider's C5 report section on exceptions each year and record the decision. |
 | AM-09 | Set the protection need of data in the service and protect it accordingly. | both | `data-inventory.toml` classifies every column, `baukit check data-inventory` fails on an unclassified one, and the record of processing lists the result. BK-09 and BK-11 protect the data. The operator sets the protection need per category. |
 
@@ -90,9 +90,9 @@ after someone checks each provider criterion against the catalog.
 | Criterion | What the customer has to do | Who | Baukit answer |
 |---|---|---|---|
 | COS-01 | Detect and respond to network attacks and DDoS in your layers. | both | BK-08 rate-limits every route. Volumetric DDoS protection is the hosting provider's; the operator confirms it is in the contract. |
-| COS-03 | Design, configure and document your virtual networks to your requirements. | both | BK-13 requires network policies; the platform overlays document the layout. The operator documents the provider network. |
-| COS-04 | Control access at the perimeter of your virtual networks. | both | Traefik is the only ingress and egress is allowlisted (BK-10). Provider firewalls are the operator's. |
-| COS-06 | Segment traffic in your layers by your security requirements. | baukit | BK-13 network policy per namespace. |
+| COS-03 | Design, configure and document your virtual networks to your requirements. | both | BK-13 requires network policies; the product's generated `docs/architecture.md` documents the layout in its container view and network policy table. The operator documents the provider network. |
+| COS-04 | Control access at the perimeter of your virtual networks. | both | Traefik is the only ingress and egress is allowlisted (BK-10). The product's generated `docs/architecture.md` lists every host and recipient that crosses the perimeter. Provider firewalls are the operator's. |
+| COS-06 | Segment traffic in your layers by your security requirements. | baukit | BK-13 network policy per namespace. The container view in the product's generated `docs/architecture.md` groups the containers by trust zone. |
 | COS-08 | Protect data sent to the service against tampering and redirection. | baukit | TLS on ingress (CRY-04); webhooks are signed with HMAC-SHA256. |
 | PI-01 | Check the provider's interfaces fit your protection need before use and after changes. | operator | Applies to the hosting provider API. The product's own API is described by its committed OpenAPI document. |
 | PI-02 | Get your data back at contract end through the agreed interface and store it lawfully. | both | Every personal table has an export route (`baukit check data-inventory`); database dumps come from the backups (BK-14). See the [DORA exit annex](contracts/dora-exit-and-audit-annex.md). |

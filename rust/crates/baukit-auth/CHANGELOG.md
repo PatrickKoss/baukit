@@ -4,6 +4,9 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
+- `baukit-trace` is a required dependency without default features. The browser session emits `BffSessionFamily` protocol span events for each refresh step (begin, IdP refresh, grace replay, grace lapse, head recovery, store commit) and an `ErasureSaga` `Login` on sign-in, in every build. Fields are outcome flags only, never session or family ids.
 ### Changed
 
 - OIDC discovery retries log `discovery_url` (without user info, query or fragment) and the error's

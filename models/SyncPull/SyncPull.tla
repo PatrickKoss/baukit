@@ -101,6 +101,7 @@ WriteSameRev(r1, r2) ==
     /\ UNCHANGED horizon /\ Unchanged_puller
 
 \* One transaction writing two tables with two revisions (F-07).
+\* trace: not observed (SyncTrace::committed_write takes one revision per call, so a two-revision transaction logs as two WriteOne lines; the action reproduces F-07 in SyncPull_crossTable_current.cfg)
 WriteCross(r1, r2) ==
     /\ ~quiet
     /\ TableOf[r1] # TableOf[r2]
@@ -135,6 +136,7 @@ Erase ==
     /\ Unchanged_puller
 
 (* No writer, purge or erasure commits from here on. *)
+\* trace: not observed (liveness only: it stops writers for ResyncCompletes and has no code counterpart)
 Quiesce ==
     /\ ~quiet
     /\ quiet' = TRUE

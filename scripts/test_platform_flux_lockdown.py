@@ -20,6 +20,7 @@ COMPLETE = {
         "--no-cross-namespace-refs=true",
         "--no-remote-bases=true",
         "--default-service-account=default",
+        "--override-manager=flux",
     ],
     "helm-controller": ["--no-cross-namespace-refs=true"],
     "notification-controller": [],
@@ -27,6 +28,11 @@ COMPLETE = {
 KUBECTL_STUB = """#!/usr/bin/env bash
 set -eu
 case "$*" in
+  *"get deployment "*"limits.cpu}"*)
+    name=$(printf '%s\\n' "$@" | sed -n '/^deployment$/{n;p}')
+    file="$STUB_DIR/$name.cpu"
+    [[ ! -f $file ]] || cat "$file"
+    ;;
   *"get deployment "*".image}"*)
     name=$(printf '%s\\n' "$@" | sed -n '/^deployment$/{n;p}')
     file="$STUB_DIR/$name.image"
@@ -77,6 +83,7 @@ class FluxLockdownVerifyTest(unittest.TestCase):
         args: dict[str, list[str]],
         sync_sa: str | None,
         images: dict[str, str] | None = None,
+        cpu_limits: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as directory:
             stub_dir = Path(directory)
@@ -89,6 +96,8 @@ class FluxLockdownVerifyTest(unittest.TestCase):
                 )
             for name, image in (pinned_images() if images is None else images).items():
                 (stub_dir / f"{name}.image").write_text(image)
+            for name, limit in (cpu_limits or {}).items():
+                (stub_dir / f"{name}.cpu").write_text(limit)
             if sync_sa is not None:
                 (stub_dir / "sync.sa").write_text(sync_sa)
             return run_process(
@@ -128,6 +137,13 @@ class FluxLockdownVerifyTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"{controller} {flag}", result.stderr)
                     self.assertIn("components/flux-lockdown", result.stderr)
+
+    def test_leftover_cpu_limit_fails(self) -> None:
+        result = self.run_verify(
+            COMPLETE, "kustomize-controller", cpu_limits={"helm-controller": "1000m"}
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("helm-controller cpu limit 1000m", result.stderr)
 
     def test_missing_controller_fails(self) -> None:
         args = {k: v for k, v in COMPLETE.items() if k != "helm-controller"}

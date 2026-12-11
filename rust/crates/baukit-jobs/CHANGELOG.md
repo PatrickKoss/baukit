@@ -4,6 +4,10 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-11
+
+- `baukit-trace` is a required dependency without default features. Enqueue, claim, sweep, complete, cancel, fail and cancel requests emit a `JobLease` protocol span event in every build, with the attempt, counts and ownership flags as fields and `api` or `worker` as the node. Job and worker ids stay in the trace file.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

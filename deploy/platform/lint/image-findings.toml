@@ -157,9 +157,10 @@ ids = [
 
 [images."ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882"]
 expires = 2027-01-16
-reason = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0: no fixed upstream release exists as of 2026-11-19. v0.16.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.6, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29."
+reason = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0: no fixed upstream release exists as of 2026-11-19. v0.16.0 is the newest upstream release and still ships these. CVE-2026-97054 is a Go standard library net/http race fixed in Go 1.26.11 and 1.27.4 on 2026-11-10; this image's binaries are built with Go 1.26.6, and only an upstream rebuild clears it because the platform runs upstream's published images and does not rebuild third-party binaries. Follow-up RF29. CVE-2026-136270 is the glibc privilege escalation in AT_SECURE (setuid or setgid) programs through OUTPUT_CHARSET (glibc, glibc-common, glibc-minimal-langpack 2.34-284.el9_8.4), fixed in RHEL 9 glibc 2.34-290.el9_9.2; as of 2026-12-11 no upstream image ships it (v0.16.0 is the newest release). The plugin container runs as UID 10001 with runAsNonRoot and allowPrivilegeEscalation: false, so no_new_privs keeps any setuid binary from raising privileges."
 ids = [
   "CVE-2026-111943",
+  "CVE-2026-136270",
   "CVE-2026-78661",
   "CVE-2026-78667",
   "CVE-2026-78669",
@@ -2407,10 +2408,11 @@ ids = [
 
 [images."quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"]
 expires = 2027-01-20
-reason = "quay.io/keycloak/keycloak:26.8.2: no fixed upstream release exists as of 2026-11-21. 26.8.2 is the newest Keycloak; the finding is its bundled Guava 33.6.0. CVE-2026-119373, CVE-2026-119379 and CVE-2026-119586 (added 2026-12-01) are the UBI 9 base image's sqlite-libs 3.34.1-11.el9_8, fixed in 3.34.1-12.el9_9; the pinned digest is the newest 26.8.2 push on quay.io (2026-11-19), and Keycloak runs on the JVM against PostgreSQL (KC_DB=postgres). Keycloak runs in the keycloak namespace behind default-deny NetworkPolicies. Follow-up K1."
+reason = "quay.io/keycloak/keycloak:26.8.2: no fixed upstream release exists as of 2026-11-21. 26.8.2 is the newest Keycloak; the finding is its bundled Guava 33.6.0. CVE-2026-119373, CVE-2026-119379 and CVE-2026-119586 (added 2026-12-01) are the UBI 9 base image's sqlite-libs 3.34.1-11.el9_8, fixed in 3.34.1-12.el9_9; the pinned digest is the newest 26.8.2 push on quay.io (2026-11-19), and Keycloak runs on the JVM against PostgreSQL (KC_DB=postgres). Keycloak runs in the keycloak namespace behind default-deny NetworkPolicies. Follow-up K1. CVE-2026-136270 is the glibc privilege escalation in AT_SECURE (setuid or setgid) programs through OUTPUT_CHARSET (glibc, glibc-common, glibc-langpack-en 2.34-290.el9_9), fixed in RHEL 9 glibc 2.34-290.el9_9.2; as of 2026-12-11 no upstream image ships it (26.8.2, rebuilt as 26.8.2-4 on 2026-12-07, is the newest). The Keycloak StatefulSet runs as UID 1000 with runAsNonRoot and allowPrivilegeEscalation: false, so no_new_privs keeps any setuid binary from raising privileges."
 ids = [
   "CVE-2026-102554",
   "CVE-2026-119373",
   "CVE-2026-119379",
   "CVE-2026-119586",
+  "CVE-2026-136270",
 ]

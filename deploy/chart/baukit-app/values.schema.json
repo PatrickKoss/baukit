@@ -423,6 +423,22 @@
         "otlpEndpoint": {
           "type": "string"
         },
+        "tracesSampler": {
+          "type": "string",
+          "enum": [
+            "",
+            "always_on",
+            "always_off",
+            "traceidratio",
+            "parentbased_always_on",
+            "parentbased_always_off",
+            "parentbased_traceidratio"
+          ]
+        },
+        "tracesSamplerArg": {
+          "type": "string",
+          "pattern": "^$|^(0(\\.[0-9]+)?|1(\\.0+)?)$"
+        },
         "overrides": {
           "type": "object",
           "additionalProperties": {

@@ -7,7 +7,7 @@ product: fixture
 deploymentEnvironment: local
 
 config:
-  otlpEndpoint: http://tempo.observability.svc.cluster.local:4317
+  otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
   overrides:
     AUTH__ISSUER: http://localhost:8091/realms/fixture
     AUTH__JWKS_URI: http://host.k3d.internal:8091/realms/fixture/protocol/openid-connect/certs
