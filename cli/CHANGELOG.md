@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 - `rust-ambient-time-rng` scans only `backend/crates/`, `rust/crates/` and `cli/src/`, so a product's fake servers elsewhere no longer fail it. `[patterns] adapter-crates` in `baukit-check.toml` lists product crates that are adapters; a name without a directory under `backend/crates/` fails `baukit check patterns`.
 - `baukit check docs` reports each ADR's problems while `docs/adr/README.md` is missing, instead of only the missing index.
 - The generated `scripts/contract-breaking.py` prints the working-tree schema as a repo-relative path.

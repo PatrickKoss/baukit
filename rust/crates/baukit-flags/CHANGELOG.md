@@ -4,6 +4,8 @@ All notable changes to `baukit-flags` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 ### Added
 
 - `FlagPort` with typed defaults, an `EvaluationContext` and OpenFeature-shaped `FlagResult` details.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 - `make observe-forward` port-forwards Prometheus, Alertmanager, Loki, Tempo and Grafana and prints the environment `baukit observe` reads. It provisions the Grafana service account `baukit-agent` with the Viewer role and keeps its token in Secret `observability/grafana-agent-viewer`; `platform-up.sh up` provisions it too. mcp-grafana 2.7.0 is pinned in `deploy/tools.toml` as an optional agent route, run with `--disable-write` and the Viewer token. The new e2e suite `observe-access` checks that Grafana refuses the Viewer's writes with 403 and runs `baukit observe` against a posted alert.
 - The apiserver and kubelet ServiceMonitors drop the bucket series of the apiserver watch, watch cache, request body, response size and storage list histograms and of `etcd_request_duration`, and the Kyverno ServiceMonitors drop the buckets of `kyverno_validating_policy_execution_duration`. No rule, alert or dashboard read them. `_sum` and `_count` stay. `validate.sh` runs the new `check_dropped_series.py`, which fails when a rule, dashboard, template or doc reads a dropped series.
 - New alert `BaukitCanaryRolledBack` fires when Flagger sets a canary to `Failed` (`flagger_canary_status` is `2`) and links the canary aborted runbook. The manual promotion and flag flip procedures moved from `docs/runbooks/platform/` to `docs/guide/`, as no alert fires for them.

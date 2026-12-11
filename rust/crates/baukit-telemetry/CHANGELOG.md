@@ -4,6 +4,8 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 ## [0.42.0] - 2026-12-11
 
 - The log layers drop `baukit::protocol` events, which reach only the OpenTelemetry layer. The filter adds `baukit::protocol=info` unless the directives name that target. `TraceCapture` applies the same log filter.

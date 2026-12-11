@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 - Fix: `PostgresSuiteEventOutbox` enqueues events for a disabled link once its probe is due, so the next event becomes the probe delivery. Since 0.32.0 `can_enqueue` rejected the link the SQL had admitted, and a disabled link never got a probe.
 - The `postgres` feature enables `baukit-core`, which the event outbox reads its clock from, so `--no-default-features --features postgres` builds again.
 - `PlatformOpenApi` documents the `ErrorEnvelope` body of every `/platform/inbound` error response.

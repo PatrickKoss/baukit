@@ -4,6 +4,8 @@ All notable changes to `baukit-sim` are documented here.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 ### Added
 
 - `run_seed`, `run_seeds` and `run_env_seeds`: a seeded driver on a paused current-thread tokio runtime that

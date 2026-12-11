@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-11
+
 - `canary.analysis.stepWeights` lists the traffic steps of a canary, such as `[1, 5, 10, 25, 50]`, in place of `stepWeight` and `maxWeight`. Empty keeps the linear steps.
 - `flags.enabled` runs flagd v0.19.0, pinned by digest, with a ConfigMap from `flags.config`, a Service on the OFREP port and NetworkPolicies that admit only the API and worker. Both get `<PREFIX>__FLAGS__OFREP_URL`. `flags.replicas` above one adds the node spread and a PodDisruptionBudget (`flags.podDisruptionBudget`).
 - `canary.enabled` adds an `error-budget-burn` gate that divides the canary's 5xx share by the budget of `slo.availability.objective` and fails above `canary.metrics.maxBurnRate`, default 14.4.
