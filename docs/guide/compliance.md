@@ -133,6 +133,7 @@ The render merges the product controls into the baukit catalog and writes:
 | `subprocessors.md` | Recipients with the `subprocessor` role. |
 | `play-data-safety.md` | Answers for the Play Console Data safety form. |
 | `PrivacyInfo.xcprivacy` | The iOS privacy manifest. |
+| `c5-architecture.md` | The C5 criteria COS-03, COS-04, COS-06 and OIS-03, each pointed at what `docs/architecture.md` shows for it. Written only when the product has that file. |
 
 With a mobile app it also writes `mobile/privacy-manifest.json`, which `mobile/app.config.ts`
 passes to Expo as `ios.privacyManifests`, so the native build carries the same answers.
@@ -143,6 +144,35 @@ ISO 27001, SOC 2 or ASVS clause the CLI does not list fail the render.
 
 The clause lists live in `compliance/frameworks/` in baukit. They hold identifiers and short
 self-written names only. Read each clause's text at the `source` URL in that file.
+
+## Describe the architecture
+
+Auditors ask for a picture of the system: who uses it, which zones it runs in, every connection with
+its protocol and identity, and every third party that receives data. `baukit architecture` renders
+that picture into `docs/architecture.md` from files the product already keeps:
+
+```bash
+baukit architecture            # or: make architecture
+baukit check architecture      # fails when the file is missing or stale
+```
+
+It reads `baukit.toml`, `data-inventory.toml`, `deploy/values.yaml`, the NetworkPolicies under
+`deploy/gitops`, `backend/openapi.json` and `models/`. The file holds a context view and a container
+view in Mermaid, a data flow table with the control on each edge, the hosts, the network policies,
+the interfaces per OpenAPI tag and auth scheme, and the protocol models. A missing input shows as a
+line under `## Gaps`. Name the operator in `baukit.toml` to close the first gap:
+
+```toml
+[architecture.operator]
+name = "Example GmbH"
+location = "EU"
+```
+
+The subgraphs of the container view are the trust zones, and the starter threat model lists the
+same zones in its `## Trust zones` table. `baukit compliance render` points the C5 criteria
+COS-03, COS-04, COS-06 and OIS-03 at the file, and `baukit evidence` puts it into the bundle.
+Commit the file with the change to its inputs, so review sees both.
+[ADR 0037](../adr/0037-generated-architecture-description.md) records the decision.
 
 ## Customer criteria and contracts
 
@@ -192,7 +222,7 @@ baukit evidence --release v1.4.0 --attestations build/attestations --allow-missi
 | `gate/` | `timings.txt` of the last gate run | `--gate-dir`, else `.quality-gate` when it holds `timings.txt`, else `.ci-gate` |
 | `policy-reports/` | every `*.json` file | `--policy-reports .ci-gate/policy-reports` |
 | `restore-drills/` | each continuity record and its `.sigstore.json` signature | `--restore-drills .ci-gate/platform-e2e/continuity` |
-| `controls/` | `control-matrix.md` and `component-definition.json`, rendered from the catalog at that moment | |
+| `controls/` | `control-matrix.md` and `component-definition.json`, rendered from the catalog at that moment, and `architecture.md`, the product's `docs/architecture.md` when it exists | |
 
 Release assets come from the GitHub release named by `--release`, through `gh release download`
 (`--repo owner/name` when `gh` cannot infer it). Everything else is read from the checkout, so the

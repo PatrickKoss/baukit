@@ -265,6 +265,38 @@ fn every_flavor_renders_well_formed_mermaid_that_its_check_accepts() -> Result<(
         assert_eq!(document, render(&DiskFiles::new(&root))?, "{flavor}");
         let (code, output) = baukit(&root, &["check", "architecture"])?;
         ensure!(code == 0, "{flavor}: {output}");
+        let threat_model = fs::read_to_string(root.join("docs/threat-model.md"))?;
+        assert_eq!(
+            threat_model_zones(&threat_model),
+            container_zones(&document),
+            "{flavor}: the threat model's trust zones differ from the container view"
+        );
     }
     Ok(())
+}
+
+fn container_zones(document: &str) -> Vec<String> {
+    let Some(start) = document.find("## Container view") else {
+        return Vec::new();
+    };
+    document[start..]
+        .lines()
+        .take_while(|line| *line != "```")
+        .filter_map(|line| line.trim().strip_prefix("subgraph "))
+        .filter_map(|rest| rest.split_once("[\"").map(|(_, title)| title))
+        .filter_map(|title| title.strip_suffix("\"]"))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn threat_model_zones(text: &str) -> Vec<String> {
+    text.lines()
+        .skip_while(|line| *line != "## Trust zones")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| line.strip_prefix("| "))
+        .filter_map(|row| row.split_once(" |").map(|(zone, _)| zone))
+        .filter(|zone| *zone != "Zone")
+        .map(str::to_owned)
+        .collect()
 }
