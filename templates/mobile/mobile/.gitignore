@@ -13,3 +13,5 @@ coverage/
 .env
 .env.*
 !.env.example
+reports/
+.stryker-tmp/

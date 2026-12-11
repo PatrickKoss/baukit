@@ -1607,7 +1607,7 @@ rust = { version = "1.100.0", components = "clippy,rustfmt" }
 "aqua:koalaman/shellcheck" = "0.11.0"
 "aqua:ast-grep/ast-grep" = "0.51.1"
 
-=== 2317 models/README.md
+=== 3018 models/README.md
 # TLA+ protocol models
 
 A model describes a protocol of this product that spans transactions, processes or devices and
@@ -1655,6 +1655,15 @@ baukit models trace --collect .traces
 
 The CLI installs the TLC jar Baukit pins, checked by sha256, into `.tools/bin` (or
 `$BAUKIT_TOOLS_DIR/bin`) and needs Java 11 or later. `TLA2TOOLS_JAR` points it at another jar.
+A model may also declare an inductive invariant, `IndInv ==`, next to `CInit` (the constants),
+`IndInit` (every typed state that satisfies `IndInv`), `Safety` and `IndInitIsEmpty` (a predicate
+some `IndInit` state violates). `scripts/models-inductive.sh` describes each.
+TLC checks only the small instance, while Apalache proves for any state that `IndInv` holds after
+`Init`, survives every `Next` step and implies `Safety`. `sh scripts/models-inductive.sh` runs those
+checks for each model that declares `IndInv` and does nothing otherwise. On first use it
+downloads the Apalache 0.63.0 jar, checked by sha256, into `.tools/bin` and needs Java 17 or
+later. `APALACHE_JAR` points it at another jar.
+
 `BaukitTrace.tla`, the trace converter and the specs of Baukit's own models are built into the CLI, so do
 not copy them here.
 
@@ -1786,6 +1795,124 @@ class LockfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+=== 3929 scripts/models-inductive.sh
+#!/bin/sh
+# Proves with Apalache that the IndInv of each model under models/ is inductive, so its safety
+# invariants hold for traces of any length at the constants of its CInit. It does nothing until a
+# model declares IndInv; then it installs the pinned Apalache jar into .tools/bin on first use.
+# A model that declares IndInv must also define
+#   CInit            the constants, as in <Name>.cfg
+#   IndInit          every typed state that satisfies IndInv
+#   Safety           the invariants of <Name>.cfg
+#   IndInitIsEmpty   a predicate some IndInit state violates, so the proof is not about no states
+# and the script checks Init => IndInv, IndInv /\ Next => IndInv', IndInv => Safety, and that
+# Apalache finds an IndInit state that violates IndInitIsEmpty.
+# Usage: sh scripts/models-inductive.sh [Name ...]
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+models=${MODELS_DIR:-$repository_root/models}
+tools=${MODELS_TOOLS_DIR:-$repository_root/.tools}
+apalache_version=0.63.0
+apalache_sha256=a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df
+apalache_url=https://github.com/apalache-mc/apalache/releases/download/v$apalache_version/apalache-$apalache_version.tgz
+jar=${APALACHE_JAR:-$tools/bin/apalache-$apalache_version.jar}
+violation_exit=12
+
+defines() {
+  grep -q "^$2 ==" "$1"
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  else
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  fi
+}
+
+install_apalache() {
+  [ -f "$jar" ] && return 0
+  download=$(mktemp -d)
+  curl --fail --silent --show-error --location --output "$download/apalache.tgz" "$apalache_url"
+  actual=$(sha256_of "$download/apalache.tgz")
+  if [ "$actual" != "$apalache_sha256" ]; then
+    rm -rf "$download"
+    echo "models-inductive: apalache $apalache_version has sha256 $actual, expected $apalache_sha256" >&2
+    exit 1
+  fi
+  tar -xzf "$download/apalache.tgz" -C "$download" "apalache-$apalache_version/lib/apalache.jar"
+  mkdir -p "$(dirname -- "$jar")"
+  mv "$download/apalache-$apalache_version/lib/apalache.jar" "$jar"
+  rm -rf "$download"
+}
+
+scratch=
+prepare() {
+  [ -z "$scratch" ] || return 0
+  install_apalache
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT INT TERM
+}
+failures=0
+checked=0
+
+check() {
+  spec=$1
+  label=$2
+  expect=$3
+  shift 3
+  log="$scratch/$spec-$label.log"
+  status=0
+  (
+    cd "$models/$spec"
+    java -Xmx"${APALACHE_HEAP:-4g}" -jar "$jar" check --out-dir="$scratch/out" --cinit=CInit "$@" "$spec.tla"
+  ) >"$log" 2>&1 || status=$?
+  if [ "$expect" = pass ] && [ "$status" -eq 0 ]; then
+    printf 'ok    %s %s\n' "$spec" "$label"
+  elif [ "$expect" = violation ] && [ "$status" -eq "$violation_exit" ]; then
+    printf 'ok    %s %s (expected counterexample)\n' "$spec" "$label"
+  else
+    printf 'FAIL  %s %s expected %s, apalache exited %s\n' "$spec" "$label" "$expect" "$status"
+    tail -n 40 "$log"
+    failures=$((failures + 1))
+  fi
+}
+
+check_model() {
+  spec=$1
+  file="$models/$spec/$spec.tla"
+  if [ ! -f "$file" ] || ! defines "$file" IndInv; then
+    printf 'FAIL  %s: %s defines no IndInv\n' "$spec" "$file"
+    failures=$((failures + 1))
+    return
+  fi
+  prepare
+  checked=$((checked + 1))
+  check "$spec" initiation pass --init=Init --inv=IndInv --length=0
+  check "$spec" consecution pass --init=IndInit --next=Next --inv=IndInv --length=1
+  check "$spec" safety pass --init=IndInit --inv=Safety --length=0
+  check "$spec" non-empty violation --init=IndInit --inv=IndInitIsEmpty --length=0
+}
+
+if [ "$#" -gt 0 ]; then
+  for spec in "$@"; do
+    check_model "$spec"
+  done
+else
+  for dir in "$models"/*/; do
+    name=$(basename "$dir")
+    if [ -f "$dir/$name.tla" ] && defines "$dir/$name.tla" IndInv; then
+      check_model "$name"
+    fi
+  done
+fi
+if [ "$checked" -eq 0 ] && [ "$failures" -eq 0 ]; then
+  echo "models-inductive: no model under models/ declares IndInv"
+fi
+
+[ "$failures" -eq 0 ]
 
 === 2524 scripts/osv-resolved-lock.py
 #!/usr/bin/env python3
@@ -2562,7 +2689,7 @@ if __name__ == "__main__":
 # names at start. The older VITE_ names still work here.
 BAUKIT_WEB_API_URL=http://localhost:8080
 
-=== 125 web/.gitignore
+=== 148 web/.gitignore
 node_modules/
 .playwright-browsers/
 dist/
@@ -2573,6 +2700,8 @@ coverage/
 !.env.example
 playwright-report/
 test-results/
+reports/
+.stryker-tmp/
 
 === 2222 web/Dockerfile
 # syntax=docker/dockerfile:1.29.0
@@ -5518,6 +5647,22 @@ export function validationAccessibilityProps({
     'aria-describedby': descriptionIds.length === 0 ? undefined : descriptionIds.join(' '),
     'aria-invalid': error === undefined ? undefined : true,
   };
+}
+
+=== 556 web/stryker.config.json
+{
+  "testRunner": "vitest",
+  "vitest": { "configFile": "vitest.config.ts" },
+  "coverageAnalysis": "perTest",
+  "mutate": ["src/**/*.ts", "src/**/*.tsx", "!src/**/*.test.ts", "!src/**/*.test.tsx", "!src/**/*.d.ts"],
+  "incremental": true,
+  "incrementalFile": "reports/stryker-incremental.json",
+  "reporters": ["json", "clear-text", "progress"],
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "tempDirName": ".stryker-tmp",
+  "cleanTempDir": "always",
+  "concurrency": 2,
+  "thresholds": { "high": 100, "low": 0, "break": null }
 }
 
 === 545 web/tsconfig.json

@@ -3,4 +3,5 @@ kind: Kustomization
 resources:
   - chart-source.yaml
   - helmrelease.yaml
-  - edge.yaml
+{% if context.web or not context.platform %}  - edge.yaml
+{% endif %}

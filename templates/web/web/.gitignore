@@ -8,3 +8,5 @@ coverage/
 !.env.example
 playwright-report/
 test-results/
+reports/
+.stryker-tmp/

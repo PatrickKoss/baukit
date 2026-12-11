@@ -14,7 +14,7 @@ namespace. Each Gateway has its own Traefik rate and connection budget per clien
 | testing | `{{ context.app_name }}-testing` | `{{ context.app_name }}-testing.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web-testing.{{ context.gitops.domain }}` |{% endif %}
 | production | `{{ context.app_name }}-production` | `{{ context.app_name }}.{{ context.gitops.domain }}` |{% if context.web %} `{{ context.app_name }}-web.{{ context.gitops.domain }}` |{% endif %}
 
-Testing runs one API{% if context.worker and context.web %}, one worker{% elif context.worker %} and one worker{% endif %}{% if context.web %} and one web{% endif %} pod. Production runs two{% if context.worker or context.web %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. Neither uses an HPA. Both use their own database through `{{ context.app_name }}-runtime`. Traefik retries a request once when it cannot reach a pod.
+Testing runs one API{% if context.worker and context.web %}, one worker{% elif context.worker %} and one worker{% endif %}{% if context.web %} and one web{% endif %} pod. Production runs two{% if context.worker or context.web %} of each{% endif %}, so the chart renders a PodDisruptionBudget and a node drain keeps one pod serving. {% if context.platform %}Only the API scales through an HPA, in production with at least two pods, because Flagger runs one primary pod unless an HPA sets the count. {% else %}Neither uses an HPA. {% endif %}Both use their own database through `{{ context.app_name }}-runtime`. Traefik retries a request once when it cannot reach a pod.
 {% if context.auth_oidc or (context.auth_enabled and context.web) %}The API trusts `{{ context.gitops.identity_url }}/realms/{{ context.gitops.realm }}`{% if not context.auth_oidc %} in testing and {{ "Clerk" if context.auth_clerk else "WorkOS" }} in production{% endif %}{% if context.auth_oidc %}
 with the audience `{{ context.app_name }}-testing` or `{{ context.app_name }}-production`, one realm client
 per environment{% endif %}.
@@ -205,7 +205,16 @@ sops --config deploy/gitops/.sops.yaml --encrypt --in-place deploy/gitops/testin
 metadata. `scripts/promote.sh` also refuses while the production overlay, or a backing component its
 `kustomization.yaml` lists, still holds `REPLACE_ME`. It names each file, line and key. Replace the
 placeholders in a secret before you encrypt it, because the check cannot read encrypted values.
+{% if context.platform %}
+## Canary releases
 
+The API ships through a Flagger Canary (`canary.enabled` in `base/helmrelease.yaml`). Flagger writes
+the API HTTPRoute from `route` in each `environment.yaml`, so `base/edge.yaml` has no API route. A
+new image gets a share of the traffic in steps and Flagger rolls it back when the error-budget burn,
+the 5xx share or the p95 latency fails a check. `canary.analysis.stepWeights` sets the steps:
+testing moves 25 then 50 percent before promotion, production 1, 5, 10, 25 and 50 percent. The
+platform must run Flagger with its Gateway API provider and the Prometheus the checks query.
+{% endif %}
 ## Releases
 
 `.github/workflows/release.yml` runs `scripts/release.sh` on every push to `main` outside

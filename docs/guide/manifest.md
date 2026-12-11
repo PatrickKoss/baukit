@@ -115,6 +115,20 @@ Where the product gets baukit crates and packages. `source` picks the shape:
 | `schema` | string | required | doctor, `generate openapi-client`, the gate. The committed OpenAPI document. |
 | `consumers` | list of strings | `[]` | `generate openapi-client`, `scripts/openapi-client.sh`, the gate. Each committed TypeScript declaration. |
 | `typescript` | string | unset | Older single-consumer form, used when `consumers` is empty. |
+| `breaking_waivers` | list of tables | `[]` | `make contract-breaking`. Each entry accepts one oasdiff breaking change and needs `id` (the oasdiff rule, such as `response-required-property-removed`), `operation` (`GET /items`), a non-empty `reason` and `date` (`YYYY-MM-DD`). `baukit` refuses an entry that lacks one. |
+
+`make contract-breaking` compares `schema` with the same file at the newest `v*` tag below `HEAD`,
+using oasdiff 1.43.0, which it downloads into `.tools/` on first use. While the product version is
+0.x and `[release] live` is unset, it lists the breaking changes and passes. From 1.0, or once
+`live` is set, every breaking change without a matching waiver fails it:
+
+```toml
+[openapi]
+schema = "backend/openapi.json"
+breaking_waivers = [
+  { id = "response-required-property-removed", operation = "GET /items", reason = "the web client stopped reading name in 0.4", date = "2026-12-11" },
+]
+```
 
 ## `[quality]`
 
@@ -375,7 +389,7 @@ overlay uses dedicated Postgres.
 
 | Key | Type | Default | Read by |
 | --- | --- | --- | --- |
-| `live` | bool | `false` | `baukit check docs`. Set it when real users depend on the product. From then on a `TODO(owner)` row in `docs/threat-model.md` fails the check. |
+| `live` | bool | `false` | `baukit check docs`. Set it when real users depend on the product. From then on a `TODO(owner)` row in `docs/threat-model.md` fails the check. Also read by `make contract-breaking`, which then fails on unwaived breaking API changes. |
 
 `baukit new` does not write the table. Add it by hand before the first release.
 

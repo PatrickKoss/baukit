@@ -110,3 +110,8 @@ spec:
         k3sCompatible: true
     autoscaling:
       enabled: false
+{% if context.platform %}    # Flagger shifts traffic to a new API version step by step and rolls back when the error budget
+    # burn, the error share or the p95 latency fails. Each overlay sets its steps and route.
+    canary:
+      enabled: true
+{% endif %}

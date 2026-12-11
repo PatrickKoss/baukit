@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `[openapi] breaking_waivers` in `baukit.toml` accepts a breaking API change for `make contract-breaking`. Each entry needs `id`, `operation`, a reason and a `YYYY-MM-DD` date; `baukit` refuses the manifest otherwise.
 - New `baukit check mutants`: every `exclude_re` and `exclude_globs` entry in a `.cargo/mutants.toml` needs a `# reason` comment, and their count fits `[mutants] max-excludes` in `baukit-check.toml`, which only goes down. A workspace without a cargo-mutants or Stryker config gets a note until the template adds one.
 - New `baukit check snapshots`: fails on `.snap` files over 200 lines, unredacted ISO timestamps and UUIDs in them, `toMatchSnapshot()` in tests that render components, and Jest scripts without `--ci`. The mobile template runs Jest with `--ci`.
 - `baukit check lints` treats a crate that names its workspace root in `package.workspace` as a member, even outside the workspace directory. Such a crate must set `[lints] workspace = true` and gets the workspace's lints.
