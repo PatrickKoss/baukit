@@ -64,7 +64,7 @@ class VerdictTest(unittest.TestCase):
 
 class NamedSidesTest(unittest.TestCase):
     def test_both_sides_print_without_absolute_paths(self) -> None:
-        released = Path("/tmp/work/released.json")
+        released = Path("work") / "released.json"
         line = (
             f"error at {released}, in API GET /items removed `name` "
             f"(working tree {contract.ROOT / 'backend/openapi.json'})"
