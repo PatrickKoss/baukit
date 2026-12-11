@@ -29,7 +29,7 @@ Never put a flag value, or a user attribute used for targeting, in browser stora
 
 ## Flip a flag
 
-Follow `docs/runbooks/platform/feature-flag-flip.md` in the Baukit checkout:
+Follow `docs/guide/feature-flag-flip.md` in the Baukit checkout:
 
 1. Change `value`, never `default`, in `flags.toml`.
 2. Run `baukit generate flags` and commit.

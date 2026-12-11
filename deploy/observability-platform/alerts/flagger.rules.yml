@@ -1,0 +1,16 @@
+groups:
+  - name: baukit-flagger
+    rules:
+      - alert: BaukitCanaryRolledBack
+        expr: |
+          max by (exported_namespace, name) (flagger_canary_status) == 2
+        for: 1m
+        labels:
+          severity: warning
+          component: flagger
+        annotations:
+          summary: Canary {{ $labels.exported_namespace }}/{{ $labels.name }} failed its analysis and rolled back
+          description: >-
+            Flagger set the canary of {{ $labels.exported_namespace }}/{{ $labels.name }} to Failed and
+            routed all traffic back to the primary. The new release is not live.
+          runbook_url: RUNBOOK_BASE_URL/canary-aborted

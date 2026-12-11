@@ -27,7 +27,9 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
 - [Alert triage](triage.md): run a runbook's triage queries and write new ones.
 - [Feature flags](feature-flags.md): declare a flag, read it in Rust and TypeScript, flip it with flagd and delete it at expiry.
+- [Flip a feature flag](feature-flag-flip.md): change the value flagd serves, through Git or in an incident.
 - [Deploying](deploying.md): images, release workflows, GitOps and the Helm chart.
+- [Promote a canary by hand](canary-manual-promotion.md): ship a release whose canary analysis cannot pass, with `skipAnalysis`.
 - [Local platform](local-platform.md): run the platform on k3d.
 - [Quality gates](quality-gates.md): standard and strict gates, lanes and budgets.
 - [Snapshots and contracts](snapshots-and-contracts.md): when to snapshot, how to bless, and OpenAPI response and breaking checks.

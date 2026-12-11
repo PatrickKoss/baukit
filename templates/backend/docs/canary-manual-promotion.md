@@ -1,6 +1,6 @@
-# Canary manual promotion
+# Promote a canary by hand
 
-No alert links this page. Use it when a release must go live although its canary analysis cannot
+Use this procedure when a release must go live although its canary analysis cannot
 pass: the checks have no traffic in a quiet environment, or a known false signal blocks an urgent
 fix. Two people agree on it first, and the reason goes into the incident or change log.
 
@@ -20,8 +20,8 @@ every user until someone rolls it back by hand.
 
 The Canary's state before you change it:
 
-```promql triage id=canary-state expect=">= 0"
-max by (name, namespace) (flagger_canary_status{namespace="<namespace>"})
+```promql
+max by (exported_namespace, name) (flagger_canary_status{exported_namespace="<namespace>"})
 ```
 
 ```bash
