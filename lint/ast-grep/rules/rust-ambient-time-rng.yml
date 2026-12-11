@@ -2,7 +2,11 @@ id: rust-ambient-time-rng
 language: rust
 severity: error
 message: Ambient clock or randomness outside an adapter. Take a baukit_core::Clock, Rng or SecretRng port and read time and randomness through it.
-note: "A domain or service that reads the system clock or a thread-local generator cannot run under SimClock or a seeded fake, so a test cannot replay it. The system implementations belong in adapter crates and modules (adapters/, the api, bin, postgres, worker and mcp crates). tokio::time::Instant is allowed: it follows paused test time."
+note: "A domain or service that reads the system clock or a thread-local generator cannot run under SimClock or a seeded fake, so a test cannot replay it. The system implementations belong in adapter crates and modules (adapters/, the api, bin, postgres, worker and mcp crates, and the crates a product lists under [patterns] adapter-crates in baukit-check.toml). std::time::Instant::now is flagged too, also for metric durations: a simulation cannot replay a timeout or TTL measured with it. Measure durations with tokio::time::Instant, which follows paused test time, or the Clock port. The rule covers the product backend crates only, not fakes or test servers outside backend/crates."
+files:
+  - "**/backend/crates/**/*.rs"
+  - "rust/crates/**/*.rs"
+  - "cli/src/**/*.rs"
 ignores:
   - "**/adapters/**"
   - "**/adapters.rs"

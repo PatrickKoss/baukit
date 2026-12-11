@@ -25,7 +25,7 @@ injection. baukit ships the same rules to every product.
 | `rust-rc-refcell` | error | `Rc<RefCell<_>>` outside tests |
 | `rust-box-leak` | error | `Box::leak` outside tests |
 | `rust-clone-call` | error | `Clone::clone(x)` outside tests |
-| `rust-ambient-time-rng` | error | `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`, `thread_rng` and `rand::rng` outside adapter crates and modules (`adapters/`, the `-api`, `-bin`, `-postgres`, `-worker` and `-mcp` crates, `baukit-core/src/clock.rs`) and tests; `tokio::time::Instant` is allowed because it follows paused test time |
+| `rust-ambient-time-rng` | error | `SystemTime::now`, std `Instant::now`, `Utc::now`, `Timestamp::now`, `thread_rng` and `rand::rng` outside adapter crates and modules (`adapters/`, the `-api`, `-bin`, `-postgres`, `-worker` and `-mcp` crates, `baukit-core/src/clock.rs`, the crates listed under `[patterns] adapter-crates` in `baukit-check.toml`) and tests. It scans only `backend/crates/`, `rust/crates/` and `cli/src/`, so fakes and test servers elsewhere are out of scope. std `Instant::now` stays flagged for metric durations too, because a simulation cannot replay a timeout or TTL measured with it; `tokio::time::Instant` is allowed because it follows paused test time |
 | `ts-double-cast` | error | `as unknown as T` outside tests |
 | `ts-token-web-storage` | error | token-like keys or values in `localStorage`/`sessionStorage`, token puts into IndexedDB |
 | `ts-dangerous-html` | error | `dangerouslySetInnerHTML`, `innerHTML =`/`outerHTML =` with non-constant values |

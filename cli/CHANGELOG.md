@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `rust-ambient-time-rng` scans only `backend/crates/`, `rust/crates/` and `cli/src/`, so a product's fake servers elsewhere no longer fail it. `[patterns] adapter-crates` in `baukit-check.toml` lists product crates that are adapters; a name without a directory under `backend/crates/` fails `baukit check patterns`.
+- `baukit check docs` reports each ADR's problems while `docs/adr/README.md` is missing, instead of only the missing index.
+- The generated `scripts/contract-breaking.py` prints the working-tree schema as a repo-relative path.
 - `baukit new` renders `baukit-alert-triage`, `baukit-log-analysis`, `baukit-metrics-analysis`, `baukit-postmortem` and the new `baukit-simulation` skill into products, adds `baukit check runbooks` to the product's CI and strict gate with `runbooks = "docs/runbooks"`, tags the triage blocks of the template runbooks, and adds `docs/incidents/` with a postmortem template. Products depend on `baukit-sim` as a dev-dependency and get `backend/tests/simulation.rs` and `make sim`. Upgrading: tag one First checks block per runbook before 0.44.0, when `check runbooks` findings become errors; the template CHANGELOG lists the files to copy.
 - A generated `--platform` backend documents the 429, 500 and 504 responses and the `X-Request-Id` header on `/platform/inbound`, and the 413 response on the organization membership route, so its OpenAPI checks and `openapi_drift` pass. The web and mobile `stryker.config.json` files pass `baukit-format`.
 - `baukit check observability` fails a dashboard panel that charts a quantile of `http_request_duration_seconds`, `egress_request_duration_seconds`, `db_pool_acquire_duration_seconds` or `worker_job_duration_seconds` without `"exemplar": true` on a target. The generated API dashboard turns exemplars on for its p95 panel.

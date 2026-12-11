@@ -175,6 +175,11 @@ def breaking_changes(oasdiff: str, base: Path, revision: Path) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if CHANGE.search(line)]
 
 
+def with_named_sides(change: str, released: Path, base: str, schema: str) -> str:
+    """Names the released side `BASE:SCHEMA` and the working tree side by its repo-relative path."""
+    return change.replace(str(released), f"{base}:{schema}").replace(str(ROOT / schema), schema)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="release tag to compare with; defaults to the newest v* tag")
@@ -203,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         released = Path(work) / "released.json"
         released.write_text(git("show", f"{base}:{schema}"))
         changes = [
-            change.replace(str(released), f"{base}:{schema}")
+            with_named_sides(change, released, base, schema)
             for change in breaking_changes(oasdiff, released, ROOT / schema)
         ]
     print(f"contract-breaking: {schema} since {base}")

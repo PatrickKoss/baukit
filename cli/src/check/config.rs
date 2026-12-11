@@ -22,6 +22,18 @@ pub struct CheckConfig {
     pub docs: DocsConfig,
     #[serde(default)]
     pub mutants: MutantsConfig,
+    #[serde(default)]
+    pub patterns: PatternsConfig,
+}
+
+/// Settings for `baukit check patterns`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PatternsConfig {
+    /// Directory names under `backend/crates/` that hold adapters, such as a bank or protocol
+    /// client. `rust-ambient-time-rng` skips them. Each must exist.
+    #[serde(default)]
+    pub adapter_crates: Vec<String>,
 }
 
 /// The budget of `exclude_re` and `exclude_globs` entries across the cargo-mutants configs.

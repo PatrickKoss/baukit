@@ -1,0 +1,18 @@
+---
+source: tests/check_output.rs
+expression: output
+---
+## declared
+exit: 1
+--- stdout
+patterns: backend/crates/app-services/src/lib.rs:2: rust-ambient-time-rng: Ambient clock or randomness outside an adapter. Take a baukit_core::Clock, Rng or SecretRng port and read time and randomness through it.
+patterns: 1 finding
+--- stderr
+
+## unknown crate
+exit: 1
+--- stdout
+patterns: baukit-check.toml: [patterns] adapter-crates names `app-bank`, but backend/crates/app-bank is not a crate directory
+patterns: backend/crates/app-services/src/lib.rs:2: rust-ambient-time-rng: Ambient clock or randomness outside an adapter. Take a baukit_core::Clock, Rng or SecretRng port and read time and randomness through it.
+patterns: 2 findings
+--- stderr
