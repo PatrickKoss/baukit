@@ -64,6 +64,20 @@ opted into:
   replays the stored result after a lost response or a restart, rejects a reused key with other
   input, leaves nothing after a rollback, and expires, cleans up, and erases its replay records.
 
+- `check_job_store_conformance` (feature `job-conformance`): a `JobStore` claims in order, honors
+  idempotency keys, expires leases, retries, cancels, heartbeats and enforces per-key limits.
+
+## Fakes held equal to the adapters
+
+`check_differential` runs one seeded command stream against two implementations of a port, step by
+step, and compares what each returns. On the first disagreement it drops commands one at a time
+while the streams still disagree and reports the shortest stream, each step with both results. The
+`adapter_vs_fake.rs` tests of `baukit-jobs`, `baukit-sync`, `baukit-ratelimit`, `baukit-push` and
+`baukit-audit` use it to hold each in-memory fake equal to its PostgreSQL or Redis adapter, so a
+unit test against the fake tests what production does. A fake documents what it does not copy,
+such as concurrency or clock precision, on its type, and the generator leaves that out instead of
+loosening the comparison.
+
 A contract stated only in a document decays. Someone renames a metric, someone adds a route without
 auth, someone changes an error envelope, and nothing fails until an alert stops firing months later.
 These turn the document into a test. Each has a non-panicking `check_*` form returning a typed error

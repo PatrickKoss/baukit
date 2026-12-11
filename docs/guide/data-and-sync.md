@@ -292,8 +292,12 @@ orders timestamps. Choosing the winning record is still your code.
 
 ## 8. Prove the client
 
-`createSyncConformanceTests` from `@baukit/sync-client/conformance` returns plain async cases for
-any test runner. Your adapter supplies two isolated clients, a fake server, and the wire and
+On the server side, the `test-support` feature of `baukit-sync` adds `memory::MemorySyncStore`. It
+pulls through the same window and merge code as the PostgreSQL path, passes the pull-conformance
+helper, and `tests/adapter_vs_fake.rs` holds it equal to the reference schema.
+
+On the client side, `createSyncConformanceTests` from `@baukit/sync-client/conformance` returns
+plain async cases for any test runner. Your adapter supplies two isolated clients, a fake server, and the wire and
 local-storage callbacks. The cases cover replay, rollback, cursor paging, stale pulls over pending
 writes, dependency order and two-client convergence with a tombstone. Set the optional
 `fullResync` field once you purge tombstones, and extra cases cover the horizon and the reset.

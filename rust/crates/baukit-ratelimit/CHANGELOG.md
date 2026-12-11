@@ -4,6 +4,7 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+- `tests/adapter_vs_fake.rs` holds `InMemoryRateLimitStore` equal to the Redis store on generated command streams.
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

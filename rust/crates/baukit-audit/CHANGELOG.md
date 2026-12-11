@@ -4,6 +4,7 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+- `MemoryAuditLog` (feature `test-support`) is an in-memory `AuditLog` with the chain, pseudonym and retention rules of `PostgresAuditLog`. `tests/adapter_vs_fake.rs` holds the two equal on generated command streams.
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07
