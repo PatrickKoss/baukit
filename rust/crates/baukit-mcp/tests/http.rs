@@ -930,6 +930,8 @@ async fn mounting_registers_the_request_families_before_any_request() -> Result<
 mod cancellation;
 #[path = "http/capabilities.rs"]
 mod capabilities;
+#[path = "http/ids.rs"]
+mod ids;
 #[path = "http/metadata.rs"]
 mod metadata;
 #[path = "http/policy.rs"]
