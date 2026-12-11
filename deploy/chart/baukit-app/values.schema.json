@@ -1465,6 +1465,53 @@
         }
       },
       "additionalProperties": false
+    },
+    "flags": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "string",
+          "minLength": 2
+        },
+        "image": {
+          "$ref": "#/$defs/image"
+        },
+        "ports": {
+          "type": "object",
+          "properties": {
+            "ofrep": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "management": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "ofrep",
+            "management"
+          ],
+          "additionalProperties": false
+        },
+        "resources": {
+          "$ref": "#/$defs/resources"
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "preStopSleepSeconds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

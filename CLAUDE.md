@@ -15,13 +15,13 @@ free of product-specific logic.
 
 ```text
 rust/crates/        baukit-audit, -auth, -config, -core, -credential-vault, -data-subject, -egress, -erasure,
-                    -events, -http, -integrations, -jobs, -mcp, -openapi, -ops, -push, -ratelimit,
+                    -events, -flags, -http, -integrations, -jobs, -mcp, -openapi, -ops, -push, -ratelimit,
                     -resilience, -runtime, -suite, -sync, -telemetry, -test, -trace
 rust/fuzz           cargo-fuzz targets for decoders of untrusted bytes
 rust/verus          Verus proofs on twins of production kernels
 typescript/packages/ a11y-core, analytics-core, analytics-posthog-{web,native},
                     api-runtime, async, auth-{native,node,web}, csp,
-                    data-contracts{,-dexie,-expo-sqlite}, eslint-config, events,
+                    data-contracts{,-dexie,-expo-sqlite}, eslint-config, events, flags-core,
                     integrations-client, localization-core, navigation,
                     notifications-{core,expo}, preferences-core,
                     purchases-{core,revenuecat}, pwa-web, suite-client,

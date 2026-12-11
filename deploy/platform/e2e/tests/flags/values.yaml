@@ -1,0 +1,24 @@
+# The echo app with flagd. flags.config serves new-checkout off; the test flips it in the
+# ConfigMap and reads the change over OFREP from the same flagd pod.
+fullnameOverride: echo
+product: e2e-flags
+deploymentEnvironment: local
+api:
+  image:
+    repository: localhost/baukit-e2e/echo
+    tag: local
+    pullPolicy: Never
+  command:
+    - nginx
+    - -g
+    - daemon off;
+  terminationGracePeriodSeconds: 11
+migration:
+  enabled: false
+networkPolicy:
+  dns:
+    k3sCompatible: true
+flags:
+  enabled: true
+  config: |
+    {"flags": {"new-checkout": {"state": "ENABLED", "variants": {"on": true, "off": false}, "defaultVariant": "off"}}}

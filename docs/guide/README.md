@@ -52,6 +52,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-events`](../../rust/crates/baukit-events/README.md) | Versioned event envelope with stable validation codes. | [Suite and platform](suite-and-platform.md) |
 | [`baukit-integrations`](../../rust/crates/baukit-integrations/README.md) | Connector contract for cursor-paged imports, verified webhooks and connection health. | [Integrations](integrations.md) |
 | [`baukit-credential-vault`](../../rust/crates/baukit-credential-vault/README.md) | Versioned AES-256-GCM encryption behind a storage-neutral port. | [Integrations](integrations.md) |
+| [`baukit-flags`](../../rust/crates/baukit-flags/README.md) | Typed feature flags behind a port, with a static adapter and a flagd OFREP adapter. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |
 | [`baukit-push`](../../rust/crates/baukit-push/README.md) | Provider-neutral push delivery with an Expo adapter, a device registry and daily delivery claims. | [Push and notifications](push-and-notifications.md) |
 | [`baukit-erasure`](../../rust/crates/baukit-erasure/README.md) | Transactional profile erasure, keyed receipts and fences, and durable identity account deletion. | [Privacy](privacy.md) |
 | [`baukit-data-subject`](../../rust/crates/baukit-data-subject/README.md) | Data-subject wire types, identifier normalization and Ed25519 DSSE receipts. | [Privacy](privacy.md) |
@@ -89,6 +90,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`@baukit/a11y-core`](../../typescript/packages/a11y-core/README.md) | Focus traps, inert backgrounds, announcements and reduced motion on web and native. | [Frontend](frontend.md) |
 | [`@baukit/navigation`](../../typescript/packages/navigation/README.md) | Collapsible navigation for React DOM and React Native with product-owned routes and tokens. | [Frontend](frontend.md) |
 | [`@baukit/localization-core`](../../typescript/packages/localization-core/README.md) | Locale resolution, formatting policy and time-zone-safe civil-date math. | [Frontend](frontend.md) |
+| [`@baukit/flags-core`](../../typescript/packages/flags-core/README.md) | OFREP fetch provider, in-memory flag store bootstrapped by the server, and `useFlag`. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |
 | [`@baukit/preferences-core`](../../typescript/packages/preferences-core/README.md) | Identity-guarded preference controller. | [Frontend](frontend.md) |
 | [`@baukit/pwa-web`](../../typescript/packages/pwa-web/README.md) | Request classification and cache strategies for a service worker you own. | [Frontend](frontend.md) |
 | [`@baukit/csp`](../../typescript/packages/csp/README.md) | Content Security Policy builder and security headers for web builds. | [Frontend](frontend.md) |

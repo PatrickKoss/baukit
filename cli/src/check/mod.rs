@@ -12,6 +12,7 @@ mod continuity;
 mod data_inventory;
 mod docs;
 mod file_size;
+mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
 mod lints;
@@ -143,6 +144,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(proofs::Proofs),
         Box::new(runbooks::Runbooks),
         Box::new(architecture::Architecture),
+        Box::new(flags::Flags),
     ]
 }
 

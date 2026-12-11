@@ -162,6 +162,8 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   (`scripts/install-deploy-tools.sh --only tla2tools`) when one of the two suites is selected.
 - The Flagger rollback is `tests/canary`: the `echo-faulty` image fails the error gate twice and
   Flagger leaves the primary on the healthy image.
+- `tests/flags` installs the chart with `flags.enabled`, patches the flagd ConfigMap to flip
+  `new-checkout`, and reads the new value over OFREP from the same flagd pod with no restart.
 
 ## Continuity records
 

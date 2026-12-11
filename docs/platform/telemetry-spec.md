@@ -259,6 +259,16 @@ literal of the macro call, so its values are bounded by the source, never by run
 counter appears with its first failure; `baukit:assertion_failures:increase15m` counts that first
 sample too.
 
+### 2.20 Feature flags (owned by `baukit-flags`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `baukit_feature_flag_evaluations_total` | counter | `key`, `variant` (empty when the provider names none), `reason` (`STATIC`, `DEFAULT`, `TARGETING_MATCH`, `SPLIT`, `CACHED`, `DISABLED`, `UNKNOWN`, `ERROR`) |
+
+Every evaluation through `baukit_flags::Flags` adds one sample and the span event
+`feature_flag.evaluation` with the OpenTelemetry feature-flag attributes. Keys come from the product's
+`flags.toml` and variants from its flag file, so both are bounded by the source.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.

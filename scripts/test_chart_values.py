@@ -32,6 +32,25 @@ def containers(stdout: str) -> dict[str, dict]:
     return found
 
 
+class FlagsTest(unittest.TestCase):
+    def test_flags_point_api_and_worker_at_flagd(self) -> None:
+        result = render("--set", "flags.enabled=true", "--set", "worker.enabled=true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        found = containers(result.stdout)
+        self.assertIn("@sha256:", found["flagd"]["image"])
+        for process in ("api", "worker"):
+            with self.subTest(process=process):
+                env = {entry["name"]: entry.get("value") for entry in found[process]["env"]}
+                [url] = [value for name, value in env.items() if name.endswith("__FLAGS__OFREP_URL")]
+                self.assertEqual(url, f"http://{RELEASE}-flagd:8016")
+
+    def test_flags_off_render_no_flagd(self) -> None:
+        result = render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("flagd", containers(result.stdout))
+        self.assertNotIn("FLAGS__OFREP_URL", result.stdout)
+
+
 class SchemaTest(unittest.TestCase):
     def test_unknown_keys_fail_at_every_described_level(self) -> None:
         for key in ["unknownTopLevel", "api.unknown", "api.image.registry", "networkPolicy.extra"]:
