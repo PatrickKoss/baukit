@@ -96,6 +96,14 @@ is_owned_destination() {
     return 1
 }
 
+is_rendered_copy() {
+    local destination=$1
+    local source=$2
+
+    [[ -d $destination && ! -L $destination ]] &&
+        diff -rq -- "$source" "$destination" >/dev/null 2>&1
+}
+
 # Refuse all collisions before modifying any harness directory.
 for skills_destination in "${destinations[@]}"; do
     for skill_source in "${skill_sources[@]}"; do
@@ -103,7 +111,8 @@ for skills_destination in "${destinations[@]}"; do
         destination=$skills_destination/$skill_name
         if [[ -e $destination || -L $destination ]]; then
             is_owned_destination "$destination" "$skill_source" "$skill_name" ||
-                die "refusing to overwrite non-Baukit skill destination: $destination"
+                is_rendered_copy "$destination" "$skill_source" ||
+                die "refusing to overwrite non-Baukit skill destination: $destination (a skill that baukit new rendered and that differs from this checkout is re-rendered as docs/guide/upgrading.md describes)"
         fi
     done
 done
@@ -114,6 +123,10 @@ for skills_destination in "${destinations[@]}"; do
     for skill_source in "${skill_sources[@]}"; do
         skill_name=${skill_source##*/}
         destination=$skills_destination/$skill_name
+        if is_rendered_copy "$destination" "$skill_source"; then
+            printf 'kept %s, rendered by baukit new -> %s\n' "$skill_name" "$destination"
+            continue
+        fi
         if [[ -e $destination || -L $destination ]]; then
             rm -rf -- "$destination"
         fi
