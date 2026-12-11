@@ -4,6 +4,7 @@ All notable changes to `baukit-telemetry` are documented here.
 
 ## [Unreleased]
 
+- The log layers drop `baukit::protocol` events, which reach only the OpenTelemetry layer. The filter adds `baukit::protocol=info` unless the directives name that target. `TraceCapture` applies the same log filter.
 - `TelemetryBuilder::init` reads `OTEL_TRACES_SAMPLER` (`always_on`, `always_off`, `traceidratio` and the `parentbased_` forms) and `OTEL_TRACES_SAMPLER_ARG`. The builder's `sampling_ratio` is the fallback. A bad value fails `init` with `TelemetryError::Sampler`.
 
 ## [0.41.1] - 2026-12-08

@@ -81,7 +81,8 @@ use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator, trace::Sd
 use serde_json::{Map, Value, json};
 use tracing::{Event, Id, Subscriber, field::Visit};
 use tracing_subscriber::{
-    EnvFilter, Registry,
+    EnvFilter, Layer as _, Registry,
+    filter::filter_fn,
     fmt::{FmtContext, FormatEvent, FormatFields, format::Writer},
     layer::{Context, SubscriberExt as _},
     registry::LookupSpan,
@@ -94,6 +95,7 @@ mod exemplars;
 mod log_level;
 mod process;
 pub mod propagation;
+mod protocol;
 #[cfg(feature = "test-support")]
 pub mod testing;
 use redaction::{RedactingExporter, redact_json};
@@ -119,6 +121,7 @@ pub use process::{
     TOKIO_RUNTIME_WORKERS,
 };
 pub use propagation::{TraceContext, current_request_id, current_trace_headers, scope_request_id};
+pub use protocol::PROTOCOL_TARGET;
 pub use tracing;
 pub use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -411,14 +414,16 @@ impl TelemetryBuilder {
                 .with(
                     tracing_subscriber::fmt::layer()
                         .event_format(JsonEventFormatter)
-                        .fmt_fields(tracing_subscriber::fmt::format::JsonFields::new()),
+                        .fmt_fields(tracing_subscriber::fmt::format::JsonFields::new())
+                        .with_filter(filter_fn(protocol::is_log_event)),
                 )
                 .try_init(),
             ResolvedLogFormat::Pretty => subscriber
                 .with(
                     tracing_subscriber::fmt::layer()
                         .event_format(HumanEventFormatter)
-                        .fmt_fields(tracing_subscriber::fmt::format::DefaultFields::new()),
+                        .fmt_fields(tracing_subscriber::fmt::format::DefaultFields::new())
+                        .with_filter(filter_fn(protocol::is_log_event)),
                 )
                 .try_init(),
         };
@@ -773,10 +778,11 @@ fn resolve_filter(explicit: Option<String>, env: Option<String>) -> EnvFilter {
         (None, Some(directives)) => (directives, true),
         (None, None) => (DEFAULT_FILTER.to_owned(), false),
     };
-    let capped = cap_rmcp(&directives);
+    let capped = protocol::with_protocol_directive(&cap_rmcp(&directives));
     if strict {
-        return EnvFilter::try_new(&capped)
-            .unwrap_or_else(|_| EnvFilter::new(cap_rmcp(DEFAULT_FILTER)));
+        return EnvFilter::try_new(&capped).unwrap_or_else(|_| {
+            EnvFilter::new(protocol::with_protocol_directive(&cap_rmcp(DEFAULT_FILTER)))
+        });
     }
     EnvFilter::new(capped)
 }
@@ -947,7 +953,8 @@ mod tests {
                 tracing_subscriber::fmt::layer()
                     .with_writer(move || writer.clone())
                     .event_format(JsonEventFormatter)
-                    .fmt_fields(tracing_subscriber::fmt::format::JsonFields::new()),
+                    .fmt_fields(tracing_subscriber::fmt::format::JsonFields::new())
+                    .with_filter(filter_fn(protocol::is_log_event)),
             );
 
         crate::capture::with_capture(subscriber, || {

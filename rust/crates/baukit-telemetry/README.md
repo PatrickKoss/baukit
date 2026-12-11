@@ -40,7 +40,11 @@ telemetry.shutdown()?;
 to `0.0..=1.0`. `OTEL_TRACES_SAMPLER` (`always_on`, `always_off`, `traceidratio`,
 `parentbased_always_on`, `parentbased_always_off`, `parentbased_traceidratio`) wins over it, and a
 ratio sampler reads its ratio from `OTEL_TRACES_SAMPLER_ARG`, else from `sampling_ratio`. Any other
-sampler name, or a ratio outside `0` to `1`, fails `init` with `TelemetryError::Sampler`. A deployed process without an OTLP endpoint fails `init` with
+sampler name, or a ratio outside `0` to `1`, fails `init` with `TelemetryError::Sampler`.
+
+`baukit-trace` protocol events (target `baukit::protocol`) become span events and never log lines:
+the log layer drops them. The filter gets `baukit::protocol=info` appended, so a `RUST_LOG=warn`
+keeps them. A directive that names `baukit::protocol` itself, such as `baukit::protocol=off`, wins. A deployed process without an OTLP endpoint fails `init` with
 `MissingOtlpEndpoint` unless the SDK is disabled. With an endpoint set, call
 `init` inside the Tokio runtime.
 

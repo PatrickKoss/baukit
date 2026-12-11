@@ -815,6 +815,7 @@ version = "0.41.1"
 dependencies = [
  "baukit-core",
  "baukit-telemetry",
+ "baukit-trace",
  "jiff 1.0.0",
  "metrics",
  "metrics-exporter-prometheus",
