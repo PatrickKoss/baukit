@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.backend %}- `tests/conformance.rs` gains `every_documented_route_is_traced`{% if context.worker %} and `every_job_kind_is_traced`{% endif %}, which call `baukit_test::assert_routes_traced`{% if context.worker %} and `baukit_test::assert_jobs_traced`{% endif %}. Copy them from a fresh render{% if context.worker %} and add the `jobs` feature to the `baukit-test` dev-dependency of the `-bin` crate{% endif %}.
+{% if context.backend %}- New runbooks `docs/runbooks/canary-aborted.md` and `docs/runbooks/canary-manual-promotion.md` for a Flagger canary that rolled back and for a promotion without analysis. Copy both from a fresh render and add their lines under Runbooks in `docs/README.md`.
+{% endif %}{% if context.backend %}- `tests/conformance.rs` gains `every_documented_route_is_traced`{% if context.worker %} and `every_job_kind_is_traced`{% endif %}, which call `baukit_test::assert_routes_traced`{% if context.worker %} and `baukit_test::assert_jobs_traced`{% endif %}. Copy them from a fresh render{% if context.worker %} and add the `jobs` feature to the `baukit-test` dev-dependency of the `-bin` crate{% endif %}.
 {% endif %}- `baukit check docs` runs in every product. Copy `docs/README.md` and `docs/adr/README.md` from a fresh render, link every doc you keep from `docs/README.md`, and bring each ADR to the format in `docs/adr/README.md`.{% if context.backend %} Copy `docs/adr/0001-backend-boundaries.md` too.{% endif %} The `baukit-docs` agent skill walks through the cleanup.
 - `docs/threat-model.md` gains a `## Trust zones` table, the subgraphs of the container view in `docs/architecture.md`. Copy it from a fresh render.
 - Delete `docs/navigation-recipe.md`, `docs/resource-budgets.md`{% if context.backend %}, `docs/fake-providers.md`, `docs/syncable-tables.md` and `docs/outbound-providers.md`{% endif %}. The same content lives in baukit's guide at the pinned tag, and `docs/README.md` links it.
