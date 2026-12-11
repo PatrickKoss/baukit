@@ -1,0 +1,18 @@
+{
+  "batches": [
+    {
+      "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "orders-api"}}]},
+      "scopeSpans": [
+        {
+          "spans": [
+            {"name": "GET /exports", "status": {"code": "STATUS_CODE_ERROR", "message": "export for dave@example.com failed"}},
+            {"name": "db.query exports_by_owner", "status": {"code": "STATUS_CODE_ERROR"}, "attributes": [
+              {"key": "db.statement", "value": {"stringValue": "SELECT * FROM orders WHERE created_at > $1"}}
+            ]},
+            {"name": "db.pool.acquire", "status": {"code": "STATUS_CODE_OK"}}
+          ]
+        }
+      ]
+    }
+  ]
+}

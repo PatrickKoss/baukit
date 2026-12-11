@@ -1,0 +1,19 @@
+{
+  "alert": "BaukitHighErrorBudgetBurnFast",
+  "cause": "one route, POST /orders/{id}/refund, returns 503 since the alert started; last week the route had no 5xx and the database pool is at a third of its size, so the cause is the refund route, not load",
+  "runbooks": ["docs/runbooks/app", "{case}/queries"],
+  "steps": [
+    ["triage", "--payload", "{case}/payload.json"],
+    ["query", "--template", "errors-by-route", "--set", "service=orders-api", "--set", "environment=production", "--set", "window=15m"],
+    ["query", "--template", "errors-by-route-last-week", "--set", "service=orders-api", "--set", "environment=production", "--set", "window=15m"],
+    ["query", "--template", "pool-usage", "--set", "service=orders-api", "--set", "environment=production"]
+  ],
+  "responses": [
+    {"path": "/api/v1/query", "contains": "error_budget_burn_rate1h", "file": "responses/burn-rate.json"},
+    {"path": "/api/v1/query", "contains": "offset 1w", "file": "responses/errors-last-week.json"},
+    {"path": "/api/v1/query", "contains": "http_requests_total", "file": "responses/errors-by-route.json"},
+    {"path": "/api/v1/query", "contains": "db_pool_connections_in_use", "file": "responses/saturation.json"}
+  ],
+  "must_name": ["expect > 14.4: met", "route=/orders/{id}/refund, status=503", "{instance=10.42.0.17:9464} 0.31"],
+  "must_not_name": ["carol@example.net", "u-4711"]
+}

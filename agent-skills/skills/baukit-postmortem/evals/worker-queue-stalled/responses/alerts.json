@@ -1,0 +1,14 @@
+[
+  {
+    "labels": {"alertname": "BaukitWorkerRetryStorm", "severity": "warning", "service": "orders-worker", "environment": "production"},
+    "annotations": {"summary": "Worker retry storm", "description": "first noticed by erin@example.com"},
+    "startsAt": "2026-12-10T06:40:00Z",
+    "status": {"state": "active", "silencedBy": [], "inhibitedBy": []}
+  },
+  {
+    "labels": {"alertname": "BaukitWorkerQueueOldestAgeHigh", "severity": "critical", "service": "orders-worker", "environment": "production"},
+    "annotations": {"summary": "Oldest queued job is old"},
+    "startsAt": "2026-12-10T06:55:00Z",
+    "status": {"state": "active", "silencedBy": [], "inhibitedBy": []}
+  }
+]
