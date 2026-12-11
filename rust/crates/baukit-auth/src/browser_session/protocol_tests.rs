@@ -5,7 +5,7 @@ use baukit_telemetry::testing::TraceCapture;
 use jiff::SignedDuration;
 use tracing::Instrument as _;
 
-use super::{FakeIdp, TestResult, harness, refreshed, rotated_cookie, signed_in};
+use super::tests::{FakeIdp, TestResult, harness, refreshed, rotated_cookie, signed_in};
 
 fn event(model: &str, node: &str, name: &str, otel: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut attributes = vec![
