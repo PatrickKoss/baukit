@@ -213,7 +213,7 @@ class K8sAuditReplayTest(unittest.TestCase):
         instance = f"system:serviceaccount:{tenant}:leitbild-postgres"
         expected = [
             (instance, tenant, "get", f"leitbild-postgres-{suffix}")
-            for suffix in ("ca", "server", "replication", "app", "superuser", "backup")
+            for suffix in ("ca", "server", "replication", "app", "superuser", "backup", "finops-app")
         ]
         unexpected = [
             (instance, tenant, "get", "leitbild-config"),
@@ -238,6 +238,38 @@ class K8sAuditReplayTest(unittest.TestCase):
         fired = [tuple(line.split("\t")[1:3]) for line in result.stdout.splitlines()]
         self.assertEqual(fired, [event[:2] for event in unexpected])
 
+
+    def test_tailscale_operator_and_proxies_read_only_their_own_secrets(self) -> None:
+        operator = "system:serviceaccount:tailscale:operator"
+        proxies = "system:serviceaccount:tailscale:proxies"
+        expected = [
+            (operator, "tailscale", "get", "operator"),
+            (operator, "tailscale", "list"),
+            (operator, "tailscale", "watch"),
+            (proxies, "tailscale", "get", "ts-web-abcde-0"),
+        ]
+        unexpected = [
+            (operator, "postgres", "get", "postgres-cluster-app"),
+            (proxies, "tailscale", "get", "operator"),
+            (proxies, "tailscale", "list", "ts-web-abcde-0"),
+            (proxies, "postgres", "get", "ts-web-abcde-0"),
+            ("system:serviceaccount:tailscale:other", "tailscale", "get", "ts-web-abcde-0"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            events_file = Path(directory) / "audit.jsonl"
+            events_file.write_text(
+                "".join(
+                    secret_event(i, SecretRequest(*event)) + "\n"
+                    for i, event in enumerate(expected + unexpected, 1)
+                ),
+                encoding="utf-8",
+            )
+
+            result = validate(Path("--k8saudit-replay"), events_file)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        fired = [tuple(line.split("\t")[1:3]) for line in result.stdout.splitlines()]
+        self.assertEqual(fired, [event[:2] for event in unexpected])
 
 class ImagePinTest(unittest.TestCase):
     def test_release_uses_the_validated_falco_image(self) -> None:
