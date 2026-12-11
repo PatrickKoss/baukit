@@ -365,7 +365,8 @@ step_models_inductive() {
   APALACHE_JAR="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/bin/apalache" sh models/apalache.sh
 }
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
-# tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
+# tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces,
+# one TLC per core of the step's grant (BAUKIT_GATE_WORKERS), or per online core under --step.
 trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sim:job_lease/job_lease_holds_on_every_seed baukit-sim:erasure_saga/erasure_saga_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
@@ -414,8 +415,9 @@ step_model_traces() {
   corepack pnpm --dir typescript install --frozen-lockfile
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
-  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
-  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh
+  trace_check_jobs=${BAUKIT_GATE_WORKERS:-$(getconf _NPROCESSORS_ONLN)}
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=$trace_check_jobs sh models/trace-check.sh "$traces"/*
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=$trace_check_jobs sh models/trace-check.sh
 }
 step_migrations() {
   python3 scripts/check-migrations.py lint
