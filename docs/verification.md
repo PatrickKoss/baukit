@@ -10,6 +10,10 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make kani-full` | `kani-full` | The same for every crate at once. Runs nightly. |
 | `make verus` | `verus` | The Verus proofs in `rust/verus` (V-01 to V-03, below), the proptests that compare each twin with production, and the Kani harnesses that prove the HLC and bucket twins equal to production. |
 | `make proof-mutants` | `proof-mutants-full` | Every [declared mutant](#declared-mutants) makes its proof fail. Runs nightly. |
+| `make mutants` | `mutants-full` | cargo-mutants in `rust/` and `cli/`, in two shards: no [survivor](#survivor-policy) in a proof-guarded or `kernels/` file. Runs nightly and refreshes the timing file. |
+| `make mutants-diff` | none | cargo-mutants on the lines this branch changed since its merge base with `origin/main`, with no time budget. |
+| `make ts-mutants` | `ts-mutants-full` | Stryker in every TypeScript package with a `mutate` script, with the same survivor policy. Runs nightly. |
+| `make ts-mutants-diff` | none | Stryker on the changed TypeScript lines, with no time budget. |
 | `make models` | `models` | `models/check.sh`: each `models/<Name>/<Name>.cfg` passes TLC (deadlock checking off), and each `<Name>*_current.cfg`, which reproduces a bug in today's code, reports a violation. |
 | `make fuzz` | `fuzz` | No fuzz target crashes within its `rust/fuzz/budgets.txt` seconds, else 30 s. |
 | `make fuzz-long` | `fuzz-nightly` | The same for `FUZZ_SECONDS` per target (default 1800), growing the corpus. |
@@ -69,6 +73,42 @@ mutant doesn't compile, when no test matches the proof, and when a run times out
 Every Kani harness needs a `kani::cover!` on a case the proof is about. The `kani` and `verus` steps
 fail when a harness has none, or when Kani can't reach one, because the assumptions then rule out
 the inputs the proof should check.
+
+## Mutation testing
+
+`scripts/mutants.py` runs cargo-mutants (pinned in `mise.toml`) and Stryker (pinned in
+`typescript/package.json`). `rust/.cargo/mutants.toml` and `cli/.cargo/mutants.toml` set the test
+tool to nextest and the timeout multiplier. `typescript/stryker.config.json` sets the Vitest runner
+and incremental mode; each package with a `mutate` script runs it through the turbo task `mutate`.
+
+The gate steps `mutants` and `ts-mutants` run on every change in their workspaces:
+
+1. They list the mutants of the lines changed since the base of `--affected`, the pull request, or
+   else the merge base with `origin/main`. cargo-mutants lists them with `--in-diff`. Stryker has no
+   listing, so the TypeScript estimate multiplies the changed source lines by the mutants per line of
+   the last full run.
+2. They multiply the count by the seconds per mutant that the last full run stored in
+   `.ci-gate/mutants/timing.json`.
+3. An estimate of 60 seconds or less runs those mutants. A larger estimate, or no timing file, runs
+   nothing, prints `deferred to nightly` with the make target that runs the diff by hand, and passes.
+
+Hosted runners never hold a timing file, so their pull request jobs always defer. The timing file
+comes from a local `make mutants` or `make ts-mutants`.
+
+cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests read
+`fixtures/`, `models/` and `templates/` outside the Cargo workspace. Each shard has its own copy and
+build directory. `make mutants` and `make ts-mutants` lease a `docker-heavy` slot when
+`BAUKIT_HEAVY_SLOT_DIR` is set. Results land in `.ci-gate/mutants/`, Stryker reports in each
+package's `reports/mutation/`.
+
+### Survivor policy
+
+`scripts/mutant-survivors.py` reads the cargo-mutants `outcomes.json` and Stryker `mutation.json`
+files of a run. A survivor is a mutant no test caught: missed by cargo-mutants, `Survived` or
+`NoCoverage` in Stryker. Timeouts count as caught. The run fails on a survivor in a file that holds a
+function some [proof header](#proof-headers) guards, or in a file under a `kernels/` directory. Every
+other survivor is listed and passes. There is no score threshold, because `exclude_re` entries would
+game it.
 
 ## Verus
 

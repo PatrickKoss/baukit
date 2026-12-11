@@ -51,7 +51,8 @@
     "test:conformance": "vitest run --config ../../vitest.config.ts src/conformance.test.ts",
     "test:conformance:keycloak": "pnpm run build && node scripts/keycloak-conformance.mjs",
     "lint": "eslint . --max-warnings=0",
-    "format:check": "prettier --check src scripts package.json tsconfig.json tsconfig.test.json"
+    "format:check": "prettier --check src scripts package.json tsconfig.json tsconfig.test.json",
+    "mutate": "stryker run ../../stryker.config.json"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

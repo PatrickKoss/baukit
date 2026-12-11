@@ -1,0 +1,4 @@
+# cargo-mutants settings for this workspace. scripts/mutants.py runs it: in the gate's `mutants`
+# step on the branch diff when the estimate fits the budget, and in `mutants-full` nightly.
+test_tool = "nextest"
+timeout_multiplier = 3.0

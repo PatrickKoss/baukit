@@ -581,6 +581,32 @@ jobs:
       - env:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
         run: scripts/ci-gate.sh --step proof-mutants
+  mutants:
+    name: Mutants of changed code
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          version: 2026.8.11
+          cache: true
+          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
+      # No nightly timing file reaches a hosted runner, so both steps list the diff and defer.
+      - env:
+          BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          scripts/ci-gate.sh --step mutants
+          scripts/ci-gate.sh --step ts-mutants
   models:
     name: TLA+ models
     runs-on: ubuntu-latest

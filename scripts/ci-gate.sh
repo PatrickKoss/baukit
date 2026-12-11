@@ -68,6 +68,8 @@ model-traces model-traces - selected -
 kani kani - selected -
 verus verus - selected -
 proof-mutants proof-mutants - selected -
+mutants mutants - selected -
+ts-mutants ts-mutants ts-check selected -
 migrations migrations - selected -
 vectors vectors - selected -
 platform-e2e platform-e2e - selected -
@@ -189,7 +191,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full, fuzz-nightly and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, mutants-full, ts-mutants-full, fuzz-nightly and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -288,6 +290,13 @@ run_proof_mutants() {
   jar=$(tla2tools_jar)
   TLA2TOOLS_JAR="$jar" python3 scripts/proof-mutants.py "$@"
 }
+# Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
+# estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
+step_mutants() { python3 scripts/mutants.py rust-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+step_ts_mutants() { python3 scripts/mutants.py ts-diff ${BAUKIT_GATE_BASE:+--base "$BAUKIT_GATE_BASE"}; }
+# BAUKIT_MUTANTS_SHARD (1 or 2) runs one shard, as the nightly matrix does; unset runs both side by side.
+step_mutants_full() { python3 scripts/mutants.py rust-full ${BAUKIT_MUTANTS_SHARD:+--shard "$BAUKIT_MUTANTS_SHARD"}; }
+step_ts_mutants_full() { python3 scripts/mutants.py ts-full; }
 # Prints TLA2TOOLS_JAR, or installs the deploy/tools.toml pin and prints its path.
 tla2tools_jar() {
   if [ -n "${TLA2TOOLS_JAR:-}" ]; then
@@ -477,6 +486,7 @@ step_target_dirs() {
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
     proof-mutants | proof-mutants-full) echo rust/target/proof-mutants/build ;;
+    mutants | mutants-full) echo rust/target/mutants cli/target/mutants ;;
     verus) echo rust/verus/target rust/verus/equivalence/target ;;
   esac
 }
