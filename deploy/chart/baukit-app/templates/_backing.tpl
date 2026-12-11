@@ -57,6 +57,16 @@
 - name: {{ printf "%s__RATE_LIMIT__REDIS_URL" $prefix }}
   value: {{ include "baukit-app.redisUrl" $root | quote }}
 {{- end }}
+{{- if include "baukit-app.flagsClient" . }}
+- name: {{ printf "%s__FLAGS__OFREP_URL" $prefix }}
+  value: {{ printf "http://%s:%v" (include "baukit-app.flagdName" $root) $root.Values.flags.ports.ofrep | quote }}
+{{- end }}
+{{- end }}
+
+{{/* Whether a process evaluates flags against flagd: (dict "root" $ "process" <name>). */}}
+{{- define "baukit-app.flagsClient" -}}
+{{- $root := .root -}}
+{{- if and $root.Values.flags.enabled (or (eq .process "api") (and (eq .process "worker") $root.Values.worker.enabled)) }}true{{ end -}}
 {{- end }}
 
 {{/* Pod labels from podLabels plus the client labels the shared platform services admit. */}}

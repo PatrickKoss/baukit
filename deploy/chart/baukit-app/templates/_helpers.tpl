@@ -22,6 +22,11 @@
 {{- printf "%s-redis" .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- end }}
 
+{{/* Stable flagd name: the OFREP endpoint is http://<release>-flagd:<flags.ports.ofrep>. */}}
+{{- define "baukit-app.flagdName" -}}
+{{- printf "%s-flagd" .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
 {{/* Chart label. */}}
 {{- define "baukit-app.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}

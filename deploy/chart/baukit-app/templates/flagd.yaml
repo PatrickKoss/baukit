@@ -1,0 +1,134 @@
+{{- if .Values.flags.enabled }}
+{{- $name := include "baukit-app.flagdName" . }}
+{{- $flags := .Values.flags }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "baukit-app.processLabels" (dict "root" . "process" "flagd") | nindent 4 }}
+data:
+  flags.json: {{ required "flags.config is required when flags.enabled is true" $flags.config | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "baukit-app.processLabels" (dict "root" . "process" "flagd") | nindent 4 }}
+    baukit.dev/endpoint: flagd
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "baukit-app.processSelectorLabels" (dict "root" . "process" "flagd") | nindent 4 }}
+  ports:
+    - name: ofrep
+      port: {{ $flags.ports.ofrep }}
+      targetPort: ofrep
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "baukit-app.processLabels" (dict "root" . "process" "flagd") | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "baukit-app.processSelectorLabels" (dict "root" . "process" "flagd") | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "baukit-app.processLabels" (dict "root" . "process" "flagd") | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "baukit-app.podIdentity" (dict "root" . "process" "flagd") | nindent 6 }}
+      terminationGracePeriodSeconds: {{ $flags.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: flagd
+          image: {{ include "baukit-app.image" (dict "image" $flags.image "name" "flags") | quote }}
+          imagePullPolicy: {{ $flags.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          args:
+            - start
+            - --uri
+            - file:/etc/flagd/flags.json
+            - --ofrep-port
+            - {{ $flags.ports.ofrep | quote }}
+            - --management-port
+            - {{ $flags.ports.management | quote }}
+          ports:
+            - name: ofrep
+              containerPort: {{ $flags.ports.ofrep }}
+              protocol: TCP
+            - name: management
+              containerPort: {{ $flags.ports.management }}
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: management
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: management
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ include "baukit-app.preStopSeconds" (dict "name" "flags" "values" $flags) }}
+          resources:
+            {{- include "baukit-app.resources" (dict "name" "flags" "resources" $flags.resources) | nindent 12 }}
+          volumeMounts:
+            - name: flags
+              mountPath: /etc/flagd
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # A directory mount, not subPath: the kubelet swaps the ConfigMap's files in place and
+        # flagd's file watcher picks the change up without a restart.
+        - name: flags
+          configMap:
+            name: {{ $name }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpVolume.sizeLimit }}
+{{- end }}
