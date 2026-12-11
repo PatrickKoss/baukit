@@ -62,7 +62,7 @@ fn mobile_test_scripts_cover_every_node_test() -> anyhow::Result<()> {
         }
         assert_eq!(
             package_script(&root, "test")?,
-            "jest && pnpm run test:scripts"
+            "jest --ci && pnpm run test:scripts"
         );
     }
     Ok(())

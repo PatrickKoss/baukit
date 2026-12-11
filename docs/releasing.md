@@ -70,7 +70,8 @@ convention for those files.
 ## Breaking OpenAPI changes
 
 The `openapi-breaking` gate step diffs the template OpenAPI documents
-(`templates/backend/backend/openapi.json` and the `__auth__` variant) at HEAD
+(`templates/backend/backend/openapi.json` and the `__auth__` variant) and the
+platform API cut in `fixtures/platform-api/v1/openapi.json` at HEAD
 against the newest `v*` tag below HEAD with oasdiff, and writes the breaking
 changes to `.ci-gate/openapi-breaking.md`. It reads the tracked files and the
 tag, so it renders no fixture. While the workspace version is 0.x the step

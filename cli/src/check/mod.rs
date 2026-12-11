@@ -18,6 +18,7 @@ mod hash_comments;
 mod lints;
 mod markup_comments;
 mod models;
+mod mutants;
 mod observability;
 mod operability;
 mod patterns;
@@ -26,6 +27,7 @@ mod proofs;
 mod runbooks;
 mod security;
 mod security_txt;
+mod snapshots;
 mod suppressions;
 mod template_files;
 mod trace_build;
@@ -146,6 +148,8 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(runbooks::Runbooks),
         Box::new(architecture::Architecture),
         Box::new(flags::Flags),
+        Box::new(mutants::Mutants),
+        Box::new(snapshots::Snapshots),
     ]
 }
 

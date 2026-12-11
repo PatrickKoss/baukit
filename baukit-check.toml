@@ -44,3 +44,8 @@ metrics = ["deploy/observability-platform/metrics.txt"]
 catalog = false
 runbooks = "docs/runbooks/platform"
 runbook-rules = ["deploy/observability-platform/loki-rules"]
+
+# `baukit check mutants`: exclude_re and exclude_globs entries across the cargo-mutants configs.
+# The count may only go down.
+[mutants]
+max-excludes = 0

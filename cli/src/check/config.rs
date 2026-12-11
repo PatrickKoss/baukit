@@ -20,6 +20,17 @@ pub struct CheckConfig {
     pub policy: PolicyConfig,
     #[serde(default)]
     pub docs: DocsConfig,
+    #[serde(default)]
+    pub mutants: MutantsConfig,
+}
+
+/// The budget of `exclude_re` and `exclude_globs` entries across the cargo-mutants configs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct MutantsConfig {
+    /// How many entries may exist. It only goes down.
+    #[serde(default)]
+    pub max_excludes: usize,
 }
 
 /// Exceptions to `baukit check docs`.
