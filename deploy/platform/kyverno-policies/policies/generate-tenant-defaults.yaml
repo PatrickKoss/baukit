@@ -9,8 +9,10 @@ metadata:
     policies.kyverno.io/description: >-
       Every namespace labelled baukit.dev/tenant=true gets a default-deny NetworkPolicy, a DNS egress
       allow and a LimitRange. Kyverno keeps them in sync, so a tenant cannot delete or loosen them.
-      The namespace annotations baukit.dev/container-max-cpu and baukit.dev/container-max-memory
-      set the LimitRange max per container (default 2 and 2Gi); restrict-tenant-container-max caps them.
+      The LimitRange sets no CPU default or CPU max, because LimitRanger would turn either into a CPU
+      limit that require-memory-limit-equals-request reports, and its default memory request equals
+      the default memory limit. The namespace annotation baukit.dev/container-max-memory sets the
+      LimitRange memory max per container (default 2Gi); restrict-tenant-container-max caps it.
 spec:
   evaluation:
     synchronize:
@@ -31,8 +33,6 @@ spec:
       expression: object.metadata.name
     - name: annotations
       expression: object.metadata.?annotations.orValue({})
-    - name: maxCpu
-      expression: variables.annotations[?"baukit.dev/container-max-cpu"].orValue("2")
     - name: maxMemory
       expression: variables.annotations[?"baukit.dev/container-max-memory"].orValue("2Gi")
   generate:
@@ -92,10 +92,8 @@ spec:
               - type: Container
                 defaultRequest:
                   cpu: 50m
-                  memory: 64Mi
+                  memory: 256Mi
                 default:
-                  cpu: 500m
                   memory: 256Mi
                 max:
-                  cpu: (( variables.maxCpu ))
                   memory: (( variables.maxMemory ))

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import fs, { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 
 import grants from './media-grant.js';
@@ -48,6 +50,15 @@ describe('shared vectors', () => {
 });
 
 describe('keys', () => {
+  test('the *_FILE variables load keys from files', () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), 'media-grant-keys-'));
+    try {
+      assert.deepEqual(checks.checkKeyFiles(corpus, grants, fs, dir), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('serializing a key never shows its secret', () => {
     const fixture = keyFixture('current');
     const key = grants.loadMediaGrantKey(fixture.keyId, fixture.secretBase64url);

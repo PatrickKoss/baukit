@@ -352,6 +352,8 @@ spec:
         - protocol: TCP
           port: 9121
         - protocol: TCP
+          port: 9127
+        - protocol: TCP
           port: 9153
         - protocol: TCP
           port: 9187
@@ -365,6 +367,10 @@ spec:
           port: 8765
         - protocol: TCP
           port: 2801
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              baukit.dev/tenant: "true"
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

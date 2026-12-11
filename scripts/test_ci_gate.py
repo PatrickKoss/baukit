@@ -123,6 +123,34 @@ class CiGateTests(unittest.TestCase):
         for step in listed_steps():
             self.assertIn(step.name.replace("-", "_"), functions, step.name)
 
+    def test_only_reaches_the_gate_runner(self):
+        result = run_process(
+            ["sh", str(GATE_SCRIPT), "--only", "no-such-step", "--plan"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=ROOT,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("gate: --only names unknown steps: no-such-step", result.stderr)
+
+    def test_step_by_hand_points_at_only_and_stays_quiet_under_the_gate_and_ci(self):
+        function = re.search(
+            r"^uncached_step_note\(\) \{\n.*?^\}\n", GATE_SCRIPT.read_text(), re.M | re.S
+        )
+        self.assertIsNotNone(function)
+        for exported, noted in (("", True), ("BAUKIT_GATE_RUN_ID=run", False), ("CI=true", False)):
+            with self.subTest(exported=exported):
+                script = "unset BAUKIT_GATE_RUN_ID CI\n"
+                script += f"export {exported}\n" if exported else ""
+                script += function.group(0) + "uncached_step_note python-lint\n"
+                result = run_process(
+                    ["sh", "-c", script], capture_output=True, text=True, check=True
+                )
+                note = "result cache; scripts/ci-gate.sh --only python-lint does"
+                self.assertEqual(note in result.stderr, noted, result.stderr)
+                self.assertEqual(bool(result.stderr), noted, result.stderr)
+
     def test_the_queue_holds_every_fixture_flavor_exactly_once(self):
         self.assertCountEqual(queue_flavors(), fixture_script_flavors())
 
@@ -133,7 +161,7 @@ class CiGateTests(unittest.TestCase):
             step = steps[f"fixture-{number}"]
             self.assertEqual(step.lane, f"fixtures-{number}")
             self.assertIn("fixtures", step.tokens)
-            self.assertEqual(step.after, ("fixture-ts-packages",))
+            self.assertEqual(step.after, ("fixture-ts-packages", "fixture-cli"))
 
     def test_parallel_fixture_steps_keep_separate_cargo_build_dirs(self):
         gate = GATE_SCRIPT.read_text()
@@ -151,7 +179,8 @@ class CiGateTests(unittest.TestCase):
         self.assertTrue({"fixtures", "native-android"} <= packages.tokens)
         for name in ("fixture-1", "fixture-2", "fixture-3", "native-android"):
             with self.subTest(step=name):
-                self.assertEqual(steps[name].after, ("fixture-ts-packages",))
+                self.assertEqual(steps[name].after[0], "fixture-ts-packages")
+                self.assertNotIn("ts-check", steps[name].after)
         order = [step.name for step in listed_steps() if step.lane == "ts"]
         self.assertLess(order.index("fixture-ts-packages"), order.index("ts-check"))
         self.assertIn(
@@ -176,8 +205,35 @@ class CiGateTests(unittest.TestCase):
         selected = {step.name for step in listed_steps() if "fixtures" in step.tokens}
         self.assertEqual(
             selected,
-            {"fixture-1", "fixture-2", "fixture-3", "affected-fixture", "fixture-ts-packages"},
+            {
+                "fixture-1",
+                "fixture-2",
+                "fixture-3",
+                "affected-fixture",
+                "fixture-ts-packages",
+                "fixture-cli",
+            },
         )
+
+    def test_the_cli_builds_once_before_the_fixture_lanes(self):
+        steps = {step.name: step for step in listed_steps()}
+        build = steps["fixture-cli"]
+        self.assertEqual((build.lane, build.after, build.mode), ("cli", (), "selected"))
+        cli_lane = [step.name for step in listed_steps() if step.lane == "cli"]
+        self.assertEqual(cli_lane[0], "fixture-cli")
+        text = GATE_SCRIPT.read_text()
+        self.assertIn(
+            "step_fixture_cli() { cargo build --manifest-path cli/Cargo.toml --bin baukit "
+            "--target-dir cli/target; }",
+            text,
+        )
+        run_fixture = re.search(
+            r"^run_fixture_flavors\(\) \{\n(?:  .*\n)*?  cli_built (\S+)$", text, re.M
+        )
+        self.assertIsNotNone(run_fixture)
+        for name in ("fixture-1", "fixture-2", "fixture-3"):
+            with self.subTest(step=name):
+                self.assertIn(run_fixture.group(1), steps[name].after)
 
     def test_standalone_fixture_steps_stay_callable(self):
         text = GATE_SCRIPT.read_text()

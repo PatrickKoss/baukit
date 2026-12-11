@@ -209,8 +209,8 @@ available through `make platform-{up,down,nuke,recreate,status}`.
 ### Prerequisites
 
 Install Docker, k3d, Flux, kubectl, SOPS, age, Git, and tar. The lifecycle pins
-Flux `v2.10.1` and defaults to
-`rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332`. The GitOps repository must already contain the
+Flux `v2.10.2` and defaults to
+`rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956`. The GitOps repository must already contain the
 Flux entrypoint at the configured cluster path. Its committed sync manifests
 may exist already; bootstrap reuses and reconciles them idempotently.
 
@@ -245,8 +245,8 @@ owned and contain assignments only.
 | `PLATFORM_AGE_KEY_FILE` | required for `up` | SOPS age identity installed as `flux-system/sops-age`. |
 | `PLATFORM_BAUKIT_SOURCE_MODE` | `github-tag` | `github-tag` or `local-snapshot`. The GitOps overlay owns the matching `GitRepository/baukit` manifest. |
 | `PLATFORM_BAUKIT_CHECKOUT` | snapshot mode | Baukit working-tree path copied into the disposable snapshot. |
-| `PLATFORM_K3S_IMAGE` | `rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332` | k3s image used when creating the cluster. The default is `platform_k3s_image` in `local-git-http.sh`, shared with `platform-up.sh` and the k3d smoke. |
-| `PLATFORM_FLUX_VERSION` | `flux` in `deploy/tools.toml` (`v2.10.1`) | Flux pin; override only as a reviewed platform upgrade. |
+| `PLATFORM_K3S_IMAGE` | `rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956` | k3s image used when creating the cluster. The default is `platform_k3s_image` in `local-git-http.sh`, shared with `platform-up.sh` and the k3d smoke. |
+| `PLATFORM_FLUX_VERSION` | `flux` in `deploy/tools.toml` (`v2.10.2`) | Flux pin; override only as a reviewed platform upgrade. |
 | `PLATFORM_SNAPSHOT_PORT` | `9418` | Port for local smart HTTP, published on the k3d network gateway. |
 | `PLATFORM_API_PORT` | `random` | Host port of the Kubernetes API, bound to `127.0.0.1`. |
 | `PLATFORM_HTTP_PORT` | `80` | Host port for HTTP ingress, bound to `127.0.0.1`. |
@@ -332,7 +332,7 @@ live Deployments and fails `up` when a flag is missing:
 component does not work there, because `--no-remote-bases` refuses it. The last patch gives the
 bootstrap Kustomization `serviceAccountName: kustomize-controller`; the verifier checks that too.
 
-The component's `images:` list pins each controller of Flux v2.10.1 by multi-arch index digest, and
+The component's `images:` list pins each controller of Flux v2.10.2 by multi-arch index digest, and
 `flux_lockdown_images` in `flux-lockdown.sh` lists the same references. The GitOps repository's
 `flux-system/kustomization.yaml` needs that `images:` list as well: the verifier fails `up` and the
 lifecycle bootstrap with `<controller> image <ref>` when a live controller runs another image. A Flux
@@ -343,9 +343,9 @@ With `--default-service-account=default`, a Kustomization without `serviceAccoun
 `flux-system` and set `serviceAccountName: kustomize-controller` (cluster-admin through Flux's
 `cluster-reconciler-flux-system` binding). Tenants use `components/tenant`.
 
-Every tenant Namespace gets a `default-limits` LimitRange that caps a container at 2 CPU and 2Gi.
-The platform operator raises that cap for one tenant with the Namespace annotations
-`baukit.dev/container-max-cpu` and `baukit.dev/container-max-memory`, up to 8 CPU and 8Gi; see
+Every tenant Namespace gets a `default-limits` LimitRange that caps a container at 2Gi of memory and
+sets no CPU limit. The platform operator raises that cap for one tenant with the Namespace annotation
+`baukit.dev/container-max-memory`, up to 8Gi; see
 `kyverno-policies/README.md`.
 
 notification-controller runs without `--no-cross-namespace-refs`, although Flux documents the flag for
@@ -570,7 +570,7 @@ for the measured complete-stack footprint.
 
 ### Local k3s compatibility and troubleshooting
 
-Local clusters run k3s `v1.37.2-k3s1`, the newest release. The infrastructure
+Local clusters run k3s `v1.37.3-k3s1`, the newest release. The infrastructure
 pin is the stable k3s v1.36 channel. Kubernetes 1.35 and later do not support
 cgroup v1, so `k3d_create_local_cluster` and the k3d smoke stop before k3d when
 `docker info --format '{{.CgroupVersion}}'` is not `2`. On WSL2, add

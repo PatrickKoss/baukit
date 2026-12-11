@@ -9,31 +9,144 @@ cd "$repo_root"
 . scripts/fixture-cargo.sh
 # shellcheck source=scripts/nextest-postgres.sh
 . scripts/nextest-postgres.sh
+# shellcheck source=scripts/fixture-branches.sh
+. scripts/fixture-branches.sh
 fixture_parent="$repo_root/.generated-fixture/flavors"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$repo_root/typescript/.playwright-browsers}"
 
-# The fixture step is granted few cores and shares the host, so nextest follows the grant.
-fixture_test_threads=${BAUKIT_GATE_WORKERS:-4}
+# The fixture step is granted few cores and shares the host, so the flavor's branches split the grant.
+fixture_workers=${BAUKIT_GATE_WORKERS:-$CARGO_BUILD_JOBS}
 require_pinned_nextest generated-fixture-gate
-trap remove_shared_postgres EXIT
+trap 'stop_fixture_branches; remove_shared_postgres' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# The backend branch builds with cargo while the client branches run node tools, so the backend
+# takes half of the grant and the clients share the rest, each at least one worker.
+split_fixture_workers() {
+    local clients=0 rest=$fixture_workers
+    if "$web"; then clients=$((clients + 1)); fi
+    if "$mobile"; then clients=$((clients + 1)); fi
+    backend_workers=$fixture_workers client_workers=1
+    if "$backend" && ((clients)); then
+        backend_workers=$(((fixture_workers + 1) / 2))
+        rest=$((fixture_workers - backend_workers))
+    fi
+    if ((clients)); then
+        client_workers=$(((rest + clients - 1) / clients))
+    fi
+    if ((client_workers < 1)); then client_workers=1; fi
+}
+
+# The lane's PostgreSQL server starts here, not in the backend branch, so the EXIT trap of this
+# shell knows its name and later flavors reuse it.
+ensure_shared_postgres() {
+    if [[ -z "$shared_postgres_container" ]]; then
+        start_shared_postgres generated-fixture-gate.sh \
+            "baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"
+    fi
+}
 
 # Each backend flavor's tests, Docker-gated ones included, against the lane's shared PostgreSQL
 # server, then the doctests nextest skips. The MCP tool_drift test runs on its own below.
 fixture_backend_tests() {
     local filter=()
     if "$mcp"; then filter=(-E "not binary_id($name-mcp::tool_drift)"); fi
-    if [[ -z "$shared_postgres_container" ]]; then
-        start_shared_postgres generated-fixture-gate.sh \
-            "baukit-fixture-postgres-${BAUKIT_FIXTURE_BUILD_NAME:-flavors}-$$"
-    fi
     fixture_cargo nextest run --manifest-path "$fixture/backend/Cargo.toml" --workspace \
-        --all-targets --run-ignored all --test-threads "$fixture_test_threads" "${filter[@]}"
+        --all-targets --run-ignored all --test-threads "$backend_workers" "${filter[@]}"
     fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" --workspace --doc
 }
 
-cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+# The three branches below run at the same time. None writes a file another one reads: the
+# backend branch writes backend/target, generated/openapi.d.ts and baukit-rust/, the web and
+# mobile branches their own node_modules and build output, and the browser checks run in their
+# own loopback network namespaces.
+backend_checks() {
+    export CARGO_BUILD_JOBS=$backend_workers
+    fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
+    fixture_cargo clippy --manifest-path "$fixture/backend/Cargo.toml" --all-targets -- -D warnings
+    if [[ -z "$tests_in" ]]; then
+        fixture_backend_tests
+    fi
+    helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
+    helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null
+    python3 scripts/check-gitops-fixture.py "$fixture"
+    (cd "$fixture" && "$repo_root/cli/target/debug/baukit" check architecture)
+    python3 scripts/check-deploy-values.py "$fixture" deploy/chart/baukit-app
+    python3 "$fixture/scripts/gitops-pins.test.py"
+    python3 "$fixture/scripts/release-dry-run.test.py"
+    if [[ "$flavor" == platform* ]]; then
+        cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
+        (cd "$fixture" && sh scripts/openapi-client.sh)
+        diff -u "$fixture_parent/$flavor/openapi-before.d.ts" "$fixture/generated/openapi.d.ts"
+        helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" > "$fixture_parent/$flavor/platform-rendered.yaml"
+        if grep -q 'PLATFORM__RECEIVER_SECRET\|PLATFORM__PREVIOUS_RECEIVER_SECRET' "$fixture_parent/$flavor/platform-rendered.yaml"; then
+            echo "standalone platform values unexpectedly inject receiver secrets" >&2
+            exit 1
+        fi
+        # The trace build of this backend runs a sync and job workload; a rejected trace fails the flavor.
+        BAUKIT_BIN="$repo_root/cli/target/debug/baukit" TLA2TOOLS_JAR="$tla2tools_jar" \
+            scripts/trace-e2e.sh run "$fixture" "$fixture_parent/$flavor/traces" fixture-gate
+    fi
+    if [[ "$flavor" == auth || "$flavor" == clerk || "$flavor" == workos ]]; then
+        fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
+    fi
+    if "$mcp"; then
+        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift
+    fi
+}
+
+web_checks() {
+    export VITEST_MAX_WORKERS=$client_workers E2E_WORKERS=$client_workers
+    corepack pnpm --dir "$fixture/web" install --frozen-lockfile
+    corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
+    corepack pnpm --dir "$fixture/web" build
+    corepack pnpm --dir "$fixture/web" lint
+    (cd "$fixture" && "$repo_root/cli/target/debug/baukit" generate dockerfile --check)
+    if [[ "$flavor" == web ]]; then
+        sh "$fixture/web/scripts/image-smoke.sh"
+    fi
+    if [[ -z "$tests_in" ]]; then
+        corepack pnpm --dir "$fixture/web" run test:coverage
+        corepack pnpm --dir "$fixture/web" run test:scripts
+        scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
+        corepack pnpm --dir "$fixture/web" exec playwright install chromium
+        scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
+    fi
+    if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
+        corepack pnpm --dir "$fixture/web" run check:bundle
+    fi
+}
+
+mobile_checks() {
+    corepack pnpm --dir "$fixture/mobile" install --frozen-lockfile
+    corepack pnpm --dir "$fixture/mobile" exec knip --production --no-progress
+    # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
+    EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
+    corepack pnpm --dir "$fixture/mobile" run typecheck
+    corepack pnpm --dir "$fixture/mobile" lint
+    if [[ -z "$tests_in" ]]; then
+        corepack pnpm --dir "$fixture/mobile" run test:coverage --maxWorkers="$client_workers"
+    else
+        corepack pnpm --dir "$fixture/mobile" exec jest src/privacy-manifest.test.ts
+    fi
+    if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
+        (cd "$fixture/mobile" && node --test scripts/check-production-bundle.test.mjs)
+        corepack pnpm --dir "$fixture/mobile" run check:bundle
+    fi
+    # The export writes only mobile/dist and mobile/.expo, which mobile/.gitignore keeps out of
+    # the baukit-format and baukit-lint-audit run that follows the branches.
+    if [[ "$flavor" == mobile-pwa || "$flavor" == mobile-pwa-auth ]]; then
+        corepack pnpm --dir "$fixture/mobile" exec expo export --platform web --max-workers "$client_workers"
+        corepack pnpm --dir "$fixture/mobile" run build:sw
+        corepack pnpm --dir "$fixture/mobile" run build:sw:check
+        corepack pnpm --dir "$fixture/mobile" run csp
+    fi
+}
+
+if [[ "${BAUKIT_CLI_BUILT:-0}" != 1 ]]; then
+    cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
+fi
 prepare_fixture_build_dir
 if [[ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]]; then
     corepack pnpm --dir typescript install --frozen-lockfile
@@ -96,68 +209,14 @@ for flavor in "${flavors[@]}"; do
     for step in workflow-lint secret-scan osv python-lint shell-lint; do
         (cd "$fixture" && MISE_CEILING_PATHS="$mise_ceiling" mise exec -- sh scripts/repo-lint.sh "$step")
     done
-    if "$backend"; then
-        fixture_cargo fmt --manifest-path "$fixture/backend/Cargo.toml" --all --check
-        fixture_cargo clippy --manifest-path "$fixture/backend/Cargo.toml" --all-targets -- -D warnings
-        if [[ -z "$tests_in" ]]; then
-            fixture_backend_tests
-        fi
-        helm lint --strict deploy/chart/baukit-app -f "$fixture/deploy/values.yaml"
-        helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" >/dev/null
-        python3 scripts/check-gitops-fixture.py "$fixture"
-        (cd "$fixture" && "$repo_root/cli/target/debug/baukit" check architecture)
-        python3 scripts/check-deploy-values.py "$fixture" deploy/chart/baukit-app
-        python3 "$fixture/scripts/gitops-pins.test.py"
-        python3 "$fixture/scripts/release-dry-run.test.py"
+    split_fixture_workers
+    if "$backend" && [[ -z "$tests_in" ]]; then
+        ensure_shared_postgres
     fi
-    if [[ "$flavor" == platform* ]]; then
-        cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
-        (cd "$fixture" && sh scripts/openapi-client.sh)
-        diff -u "$fixture_parent/$flavor/openapi-before.d.ts" "$fixture/generated/openapi.d.ts"
-        helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" > "$fixture_parent/$flavor/platform-rendered.yaml"
-        if grep -q 'PLATFORM__RECEIVER_SECRET\|PLATFORM__PREVIOUS_RECEIVER_SECRET' "$fixture_parent/$flavor/platform-rendered.yaml"; then
-            echo "standalone platform values unexpectedly inject receiver secrets" >&2
-            exit 1
-        fi
-        # The trace build of this backend runs a sync and job workload; a rejected trace fails the flavor.
-        BAUKIT_BIN="$repo_root/cli/target/debug/baukit" TLA2TOOLS_JAR="$tla2tools_jar" \
-            scripts/trace-e2e.sh run "$fixture" "$fixture_parent/$flavor/traces" fixture-gate
-    fi
-    if "$web"; then
-        corepack pnpm --dir "$fixture/web" install --frozen-lockfile
-        corepack pnpm --dir "$fixture/web" exec knip --production --no-progress
-        corepack pnpm --dir "$fixture/web" build
-        corepack pnpm --dir "$fixture/web" lint
-        (cd "$fixture" && "$repo_root/cli/target/debug/baukit" generate dockerfile --check)
-        if [[ "$flavor" == web ]]; then
-            sh "$fixture/web/scripts/image-smoke.sh"
-        fi
-        if [[ -z "$tests_in" ]]; then
-            corepack pnpm --dir "$fixture/web" run test:coverage
-            corepack pnpm --dir "$fixture/web" run test:scripts
-            scripts/with-loopback-network.sh sh scripts/check-web-headers.sh "$fixture/web"
-            corepack pnpm --dir "$fixture/web" exec playwright install chromium
-            scripts/with-loopback-network.sh corepack pnpm --dir "$fixture/web" run test:e2e --project=desktop-chromium
-        fi
-    fi
-    if "$mobile"; then
-        corepack pnpm --dir "$fixture/mobile" install --frozen-lockfile
-        corepack pnpm --dir "$fixture/mobile" exec knip --production --no-progress
-        # Expo API "expected" versions move with upstream releases and the release-age cooldown blocks following them.
-        EXPO_OFFLINE=1 corepack pnpm --dir "$fixture/mobile" exec expo install --check
-        corepack pnpm --dir "$fixture/mobile" run typecheck
-        corepack pnpm --dir "$fixture/mobile" lint
-        if [[ -z "$tests_in" ]]; then
-            corepack pnpm --dir "$fixture/mobile" run test:coverage
-        else
-            corepack pnpm --dir "$fixture/mobile" exec jest src/privacy-manifest.test.ts
-        fi
-    fi
-    if [[ "$flavor" == clerk || "$flavor" == workos ]]; then
-        corepack pnpm --dir "$fixture/web" run check:bundle
-        (cd "$fixture/mobile" && node --test scripts/check-production-bundle.test.mjs)
-        corepack pnpm --dir "$fixture/mobile" run check:bundle
-    fi
+    if "$backend"; then start_fixture_branch backend backend_checks "$fixture_parent/$flavor"; fi
+    if "$web"; then start_fixture_branch web web_checks "$fixture_parent/$flavor"; fi
+    if "$mobile"; then start_fixture_branch mobile mobile_checks "$fixture_parent/$flavor"; fi
+    wait_fixture_branches
     if "$web" || "$mobile"; then
         client=mobile
         if "$web"; then client=web; fi
@@ -167,18 +226,8 @@ for flavor in "${flavors[@]}"; do
         corepack pnpm --dir "$fixture/$client" exec baukit-lint-audit
         rm -rf "$fixture/.git"
     fi
-    if [[ "$flavor" == mobile-pwa || "$flavor" == mobile-pwa-auth ]]; then
-        corepack pnpm --dir "$fixture/mobile" exec expo export --platform web --max-workers 4
-        corepack pnpm --dir "$fixture/mobile" run build:sw
-        corepack pnpm --dir "$fixture/mobile" run build:sw:check
-        corepack pnpm --dir "$fixture/mobile" run csp
-    fi
     if [[ "$flavor" == auth || "$flavor" == clerk || "$flavor" == workos ]]; then
-        fixture_cargo build --manifest-path "$fixture/backend/Cargo.toml" -p "$name-bin" --bins
         python3 scripts/web-session-stack.py "$fixture"
-    fi
-    if "$mcp"; then
-        fixture_cargo test --manifest-path "$fixture/backend/Cargo.toml" -p "$name-mcp" --test tool_drift
     fi
     if [[ "$flavor" == auth ]]; then
         python3 scripts/mcp-remote-smoke.py "$fixture"

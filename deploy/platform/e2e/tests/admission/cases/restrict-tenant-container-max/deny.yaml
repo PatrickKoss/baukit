@@ -8,5 +8,4 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
   annotations:
-    baukit.dev/container-max-cpu: "16"
-    baukit.dev/container-max-memory: 6Gi
+    baukit.dev/container-max-memory: 16Gi

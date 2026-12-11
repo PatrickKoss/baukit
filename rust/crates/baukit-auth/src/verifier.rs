@@ -16,7 +16,7 @@ use thiserror::Error;
 use baukit_egress::GuardedClient;
 
 use crate::oidc_http::{self, Document};
-use crate::startup::{RetryFailure, retry_within};
+use crate::startup::{RetryFailure, loggable_url, retry_within};
 use crate::{ApiToken, ClerkVerifier, OidcConfig, SigningAlgorithm, WorkOsVerifier};
 
 mod claims;
@@ -635,13 +635,15 @@ impl OidcVerifier {
             return Ok(Self::with_http_keys(config, client, jwks_uri));
         }
         let discovery = oidc_http::configured_client(&config, &config.issuer_url)?;
+        let discovery_url = config.discovery_url();
         let metadata = retry_within(
+            &discovery_url,
             config.startup_budget,
             VerificationError::is_unavailable,
             || {
                 oidc_http::get_json::<DiscoveryDocument>(
                     &discovery,
-                    config.discovery_url(),
+                    discovery_url.clone(),
                     Document::Discovery,
                 )
             },
@@ -649,9 +651,10 @@ impl OidcVerifier {
         .await
         .map_err(|failure| match failure {
             RetryFailure::Permanent(error) => error,
-            RetryFailure::Exhausted(error) => {
-                VerificationError::DiscoveryBudgetExhausted(Box::new(error))
-            }
+            RetryFailure::Exhausted(error) => VerificationError::DiscoveryBudgetExhausted {
+                discovery_url: loggable_url(&discovery_url),
+                last: Box::new(error),
+            },
         })?;
         if metadata.issuer != config.issuer.as_str() {
             return Err(VerificationError::DiscoveryIssuerMismatch);

@@ -1,6 +1,8 @@
 // njs 1.0.1 (native engine and QuickJS) and Node 24. The native engine has no
 // destructuring, for...of, classes, or named exports, so this file uses none.
 
+import fs from 'fs';
+
 const MEDIA_GRANT_MODE = 'playback';
 const MAX_GRANT_LIFETIME_SECONDS = 3600;
 const MAX_CLOCK_SKEW_SECONDS = 60;
@@ -30,16 +32,23 @@ const KEY_ENV = {
   previousKeyId: 'MEDIA_GRANT_PREVIOUS_KEY_ID',
   previousSecret: 'MEDIA_GRANT_PREVIOUS_SIGNING_KEY',
 };
+const FILE_SUFFIX = '_FILE';
+const TRAILING_NEWLINE_PATTERN = /\r?\n$/;
 const CACHE_CONTROL_VARIABLE = 'media_grant_cache_control';
 const FORBIDDEN = 403;
 const FIRST_ERROR_STATUS = 400;
 const MILLISECONDS_PER_SECOND = 1000;
 const HTTP_VERSION_SEPARATOR = ' HTTP/';
 
-function configurationError(code) {
+function configurationError(code, cause) {
   const error = new Error(code);
   error.code = code;
+  if (cause !== undefined) error.cause = cause;
   return error;
+}
+
+function keyErrorText(error) {
+  return error.cause ? `${error.code} (${error.cause.message})` : error.code;
 }
 
 // njs's native engine uses PCRE, where `$` also matches before a final "\n".
@@ -123,10 +132,35 @@ function loadMediaGrantKeyRing(current, previous) {
   return Object.freeze({ current: current, previous: retiring });
 }
 
-function loadMediaGrantKeyRingFromEnv(env) {
-  const current = loadMediaGrantKey(env[KEY_ENV.currentKeyId], env[KEY_ENV.currentSecret]);
-  const previousKeyId = env[KEY_ENV.previousKeyId] || '';
-  const previousSecret = env[KEY_ENV.previousSecret] || '';
+function readKeyFile(path) {
+  return fs.readFileSync(path, 'utf8').replace(TRAILING_NEWLINE_PATTERN, '');
+}
+
+function keySetting(env, name, readFile) {
+  const value = env[name] || '';
+  const path = env[name + FILE_SUFFIX] || '';
+  if (value !== '' && path !== '') throw configurationError('conflicting_key_source');
+  if (path === '') return value;
+  try {
+    return readFile(path);
+  } catch (error) {
+    throw configurationError('unreadable_key_file', error);
+  }
+}
+
+/**
+ * Loads the key ring from MEDIA_GRANT_* variables or their *_FILE forms.
+ * Setting a variable and its *_FILE form throws conflicting_key_source, an
+ * unreadable file throws unreadable_key_file. A file's single trailing newline
+ * is dropped. readFile defaults to fs.readFileSync.
+ */
+function loadMediaGrantKeyRingFromEnv(env, readFile) {
+  const read = readFile || readKeyFile;
+  const currentKeyId = keySetting(env, KEY_ENV.currentKeyId, read);
+  const currentSecret = keySetting(env, KEY_ENV.currentSecret, read);
+  const previousKeyId = keySetting(env, KEY_ENV.previousKeyId, read);
+  const previousSecret = keySetting(env, KEY_ENV.previousSecret, read);
+  const current = loadMediaGrantKey(currentKeyId, currentSecret);
   const previous =
     previousKeyId === '' && previousSecret === ''
       ? null
@@ -224,8 +258,13 @@ function nowSeconds() {
   return Math.floor(Date.now() / MILLISECONDS_PER_SECOND);
 }
 
-// nginx js_access handler. Keys come from process.env, never from nginx
-// variables, so no log_format can print them.
+/**
+ * nginx js_access handler. Keys come from process.env or the files it names,
+ * never from nginx variables, so no log_format can print them. The key files
+ * are read on every request: nginx creates one VM per request, so module state
+ * cannot cache them across requests.
+ * https://nginx.org/en/docs/http/ngx_http_js_module.html#js_import
+ */
 async function authorize(r) {
   try {
     const rawTarget = requestTarget(r);
@@ -252,7 +291,7 @@ async function authorize(r) {
     r.variables[CACHE_CONTROL_VARIABLE] =
       `private, max-age=${result.expires - now}, must-revalidate`;
   } catch (error) {
-    if (error.code) r.error(`media grant keys are invalid: ${error.code}`);
+    if (error.code) r.error(`media grant keys are invalid: ${keyErrorText(error)}`);
     r.return(FORBIDDEN);
   }
 }

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use url::{Url, form_urlencoded};
 use zeroize::Zeroizing;
 
-use crate::startup::{RetryFailure, retry_within};
+use crate::startup::{RetryFailure, loggable_url, retry_within};
 use crate::{OidcConfig, OidcVerifier, VerificationError};
 
 use super::config::{BrowserSessionConfig, BrowserSessionConfigError};
@@ -179,8 +179,14 @@ pub enum IdpDiscoveryError {
     #[error("OIDC discovery document names another issuer")]
     IssuerMismatch,
     /// Discovery kept failing with transient errors until the startup budget ran out.
-    #[error("OIDC discovery did not succeed within the startup budget")]
-    BudgetExhausted(#[source] Box<IdpDiscoveryError>),
+    #[error("OIDC discovery at {discovery_url} did not succeed within the startup budget")]
+    BudgetExhausted {
+        /// The discovery URL, without user info, query or fragment.
+        discovery_url: String,
+        /// The error of the last attempt.
+        #[source]
+        last: Box<IdpDiscoveryError>,
+    },
 }
 
 impl IdpDiscoveryError {
@@ -213,6 +219,7 @@ impl OidcTokenClient {
             idp_base.path().trim_end_matches('/')
         ));
         let document = retry_within(
+            &discovery_url,
             config.startup_budget,
             IdpDiscoveryError::is_transient,
             || fetch_discovery(&client, &discovery_url),
@@ -220,7 +227,10 @@ impl OidcTokenClient {
         .await
         .map_err(|failure| match failure {
             RetryFailure::Permanent(error) => error,
-            RetryFailure::Exhausted(error) => IdpDiscoveryError::BudgetExhausted(Box::new(error)),
+            RetryFailure::Exhausted(error) => IdpDiscoveryError::BudgetExhausted {
+                discovery_url: loggable_url(&discovery_url),
+                last: Box::new(error),
+            },
         })?;
         if document.issuer != config.issuer_text {
             return Err(IdpDiscoveryError::IssuerMismatch);

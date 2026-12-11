@@ -50,6 +50,9 @@ Before declaring any task done, run the same checks CI runs, locally.
 
 `sh scripts/ci-gate.sh` (or `make ci-gate`) runs every CI job's checks in parallel lanes,
 and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
+`--step` neither reads nor stores the result cache. To rerun a failed step locally, use
+`--only NAME[,NAME...]`: it runs the named steps and the steps they list as `after` through the
+gate, with its locks, timings and cache, so the pass counts for the next full or affected run.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
 without running it. Timings (`timings.txt`, `timings.json`), lane logs and host pressure samples
@@ -177,7 +180,17 @@ whichever lane is free. `--step fixture-N` on its own runs every flavor. It outl
 compiled dependencies. Cargo locks a build dir for a whole build, so parallel lanes keep
 separate ones. The scripts clear a build dir when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
 `.generated-fixture/`. In the gate, the fixture lanes start after the
-`fixture-ts-packages` step, not after `ts-check`.
+`fixture-ts-packages` and `fixture-cli` steps, not after `ts-check`. `fixture-cli` builds the CLI
+once in the cli lane, and the lanes skip that build when it ran in the same gate run.
+
+Within a flavor, the backend, web and mobile checks run as three parallel branches once the product
+is generated and linted. They split the lane's `BAUKIT_GATE_WORKERS` grant: the backend takes half,
+rounded up, for nextest threads and cargo jobs, and the web and mobile branches share the rest as
+Vitest, Playwright, Jest and `expo export` workers. Each branch prints its lines live with a
+`[backend]`, `[web]` or `[mobile]` prefix and keeps them in `.generated-fixture/flavors/<flavor>/<branch>.log`.
+A failing command prints the branch, the command and its call sites; the flavor waits for every
+branch and then fails. `baukit-format`, the web-session stack and the MCP smoke test need several
+branches, so they run after all of them.
 
 CI scaffolds a product with the CLI and verifies the output builds clean. If
 you changed `cli/`, `templates/`, or a public API that generated code consumes:

@@ -4,6 +4,16 @@ All notable changes to `baukit-resilience` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `startup::ErrorChain` and `RetryAttempt::error_chain` display an error with every source below it.
+
+### Changed
+
+- Breaking: `StartupError::BudgetExhausted` has a `first` field with the error of the first attempt
+  when more than one attempt ran, and its `Display` appends it. Code that builds the variant or
+  destructures it without `..` must add the field.
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

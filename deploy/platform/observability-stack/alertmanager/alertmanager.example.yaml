@@ -55,17 +55,22 @@ receivers:
   - name: heartbeat
     webhook_configs:
       - url: https://heartbeat.example.invalid/ping
+        max_alerts: 50
         send_resolved: false
   - name: blackhole
   - name: platform-pager
     webhook_configs:
       - url: https://pager.example.invalid/platform
+        max_alerts: 50
   - name: security-pager
     webhook_configs:
       - url: https://pager.example.invalid/security
+        max_alerts: 50
   - name: platform-tickets
     webhook_configs:
       - url: https://tickets.example.invalid/platform
+        max_alerts: 50
   - name: security-tickets
     webhook_configs:
       - url: https://tickets.example.invalid/security
+        max_alerts: 50

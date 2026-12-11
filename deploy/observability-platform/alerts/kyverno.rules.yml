@@ -29,7 +29,7 @@ groups:
           runbook_url: RUNBOOK_BASE_URL/kyverno-webhook-latency-high
       - alert: BaukitKyvernoPolicyFailuresRising
         expr: |
-          sum by (policy_name) (increase(kyverno_validating_policy_results_total{result="fail"}[30m])) > 10
+          sum by (policy_name) (increase(kyverno_validating_policy_results_total{result="fail",execution_cause="admission_request"}[30m])) > 10
         for: 15m
         labels:
           severity: warning
@@ -37,7 +37,7 @@ groups:
         annotations:
           summary: Kyverno policy {{ $labels.policy_name }} keeps failing resources
           description: >-
-            ValidatingPolicy {{ $labels.policy_name }} returned {{ $value | humanize }} fail results in 30 minutes,
+            ValidatingPolicy {{ $labels.policy_name }} failed {{ $value | humanize }} admission requests in 30 minutes,
             for 15 minutes. Something keeps sending objects that break it.
           runbook_url: RUNBOOK_BASE_URL/kyverno-policy-failures-rising
       - alert: BaukitKyvernoEnforcedPolicyViolations

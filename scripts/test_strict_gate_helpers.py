@@ -303,6 +303,26 @@ class RunBaukitCliTests(unittest.TestCase):
         self.assertEqual(target, "/logs/baukit-target")
 
 
+class StepDispatchTests(unittest.TestCase):
+    def test_only_goes_to_the_gate_runner(self):
+        self.assertRegex(
+            GATE.read_text(), r'\n  "" \| [^)]*--only[^)]*\)\n    exec python3 scripts/gate.py run '
+        )
+
+    def test_step_by_hand_points_at_only_and_stays_quiet_under_the_gate_and_ci(self):
+        for exported, noted in (("", True), ("BAUKIT_GATE_RUN_ID=run", False), ("CI=true", False)):
+            with self.subTest(exported=exported):
+                script = "unset BAUKIT_GATE_RUN_ID CI\n"
+                script += f"export {exported}\n" if exported else ""
+                script += gate_function("uncached_step_note") + "uncached_step_note web-unit\n"
+                result = run_process(
+                    ["sh", "-c", script], capture_output=True, text=True, check=True
+                )
+                note = "sh scripts/quality-gate.sh --only web-unit does"
+                self.assertEqual(note in result.stderr, noted, result.stderr)
+                self.assertEqual(bool(result.stderr), noted, result.stderr)
+
+
 class BaseRevisionTests(unittest.TestCase):
     def test_single_commit_is_its_own_base(self):
         with tempfile.TemporaryDirectory() as directory:

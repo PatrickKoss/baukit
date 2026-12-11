@@ -323,6 +323,7 @@ prepare() {
       [ "$service" != trace-api ] || [ "$SCENARIO" != suite-link ] || suite_link_api
       [ "$service" != trace-api ] || [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_api
     done
+    printf '  postgres:\n    ports: !override\n      - 127.0.0.1::5432\n'
     [ "$SCENARIO" != refresh-cancel ] || refresh_cancel_proxy
     [ "$SCENARIO" != delete-during-sync ] || delete_during_sync_proxy
     [ "$SCENARIO" != membership-cache ] || membership_hub_service

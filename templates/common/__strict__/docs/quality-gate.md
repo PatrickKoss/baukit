@@ -1,6 +1,6 @@
 # Quality gate
 
-`sh scripts/quality-gate.sh` runs the strict gate. `make ci` runs the same script and nothing else. `scripts/gate.py` is the runner. It reads the step table from `sh scripts/quality-gate.sh --list-steps`, starts one thread per lane, and calls `sh scripts/quality-gate.sh --step NAME` for each step.
+`sh scripts/quality-gate.sh` runs the strict gate. `make ci` runs the same script and nothing else. `scripts/gate.py` is the runner. It reads the step table from `sh scripts/quality-gate.sh --list-steps`, starts one thread per lane, and calls `sh scripts/quality-gate.sh --step NAME` for each step. `--step` runs one step without the runner, so it neither reads nor stores the result cache. `sh scripts/quality-gate.sh --only NAME[,NAME...]` runs the named steps and the steps they list as `after` through the runner, with its locks, timings and cache, so a rerun of a failed step counts for the next full or affected run on the same inputs. `--only` combines with `--affected`, where it keeps the affected scope and fails when the selection leaves a named step out, and with `--plan` and `--no-cache`; it exits 2 with `--tier`.
 
 ## Lanes
 
@@ -168,6 +168,8 @@ The defaults come from a 24-core WSL host with 46 GiB of RAM and no PSI. Idle, i
 The gate opens lock and slot files with close-on-exec and starts steps with `close_fds`, so emulators, backends and previews that outlive a step hold none of them.
 
 Tests that must not run in parallel belong in a nextest test group in `backend/.config/nextest.toml` or in a separate Jest project. Don't add `--runInBand` or a one-thread setting for the whole suite.
+
+nextest starts the test binaries with the highest `priority` in `backend/.config/nextest.toml` first. Give a slow binary a priority there, so it does not start last and finish alone while the other threads sit idle.
 
 ## Single runs
 
