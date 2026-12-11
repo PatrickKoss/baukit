@@ -314,6 +314,7 @@ async fn lifecycle_inner(
         http.request.method = method,
         http.route = %route,
         http.response.status_code = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty,
         request_id = %request_id,
     );
     if let Err(error) = span.set_parent(parent_context) {
@@ -374,7 +375,11 @@ fn record_completion(
     elapsed: Duration,
 ) {
     let status_label = MetricLabel::bounded(status.as_u16().to_string());
-    tracing::Span::current().record("http.response.status_code", status.as_u16());
+    let span = tracing::Span::current();
+    span.record("http.response.status_code", status.as_u16());
+    if status.is_server_error() {
+        span.record("otel.status_code", "ERROR");
+    }
     tracing::info!(
         http.request.method = method.as_str(),
         route = route.as_str(),

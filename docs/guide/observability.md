@@ -57,7 +57,7 @@ variables from `config.tracesSampler` and `config.tracesSamplerArg`.
 On the baukit platform, set `config.otlpEndpoint` to
 `http://otel-collector.observability.svc.cluster.local:4317` and allow egress to the
 `otel-collector` pods in `observability` on 4317. Tempo admits OTLP only from the collector. The
-collector samples at the tail: it keeps every error trace, every trace longer than 1s, and every
+collector samples at the tail: it keeps every error trace (a request answered with a 5xx is one), every trace longer than 1s, and every
 trace outside `production`. In `production` it keeps 25% of the traces with protocol events and
 10% of the rest. Leave the head sampler at its default 1.0 so the collector sees whole traces.
 

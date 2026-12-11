@@ -49,7 +49,7 @@ restate them.
   variables from `config.tracesSampler` and `config.tracesSamplerArg`.
 - The platform's OTel Collector samples at the tail, after head sampling.
   Services export to it, never to Tempo. It keeps every trace with an error
-  span, every trace longer than 1s, and every trace whose
+  span (`baukit-http` marks a request span with a 5xx response as an error), every trace longer than 1s, and every trace whose
   `deployment.environment.name` is `local`, `testing` or `staging`. In
   `production` it keeps 25% of the traces that hold a `baukit.protocol` span
   event and 10% of the others, both by trace id hash, so the two sets nest.
