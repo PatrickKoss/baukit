@@ -51,6 +51,29 @@ java -XX:+UseParallelGC -cp ~/.local/share/tla/tla2tools.jar tlc2.TLC -workers 4
   -config JobLease_current.cfg JobLease.tla
 ```
 
+## Inductive invariants
+
+`models/apalache.sh` proves with Apalache that the `IndInv` of JobLease and SyncPull holds at any
+depth, not only up to the TLC constants. For each model it checks that `Init` implies `IndInv`, that
+`IndInit` (all states where `IndInv` holds) and one step of `Next` keep it, and that `IndInv` implies
+`Safety`. Two checks guard the proof itself: `IndInit` must reach a non-trivial state, and
+`IndInvWeakened`, with one lemma dropped, must fail. `$APALACHE_JAR` names the launcher and
+`$APALACHE_HEAP` the JVM heap (default `4g`). The gate step is `models-inductive`.
+
+## Proof headers
+
+Each model starts with a header that names its plan id, the code it guards and a change TLC must
+catch:
+
+```tla
+\* M-02: the lease and attempt fence of one job_outbox row.
+\* Guards: rust/crates/baukit-jobs/src/lease.rs
+\* Mutant: models/JobLease/JobLease.tla: `old` -> `new`
+```
+
+`python3 scripts/list-proofs.py --check` and `baukit check proofs` check the header. The grammar is
+in [verification targets](../docs/verification.md#proof-headers).
+
 ## Trace validation
 
 A model says what the protocol may do. A trace says what one run of the real code did. Trace validation

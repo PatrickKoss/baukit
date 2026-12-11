@@ -15,6 +15,8 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make ts-mutants` | `ts-mutants-full` | Stryker in every TypeScript package with a `mutate` script, with the same survivor policy. Runs nightly. |
 | `make ts-mutants-diff` | none | Stryker on the changed TypeScript lines, with no time budget. |
 | `make models` | `models` | `models/check.sh`: each `models/<Name>/<Name>.cfg` passes TLC (deadlock checking off), and each `<Name>*_current.cfg`, which reproduces a bug in today's code, reports a violation. |
+| `sh models/apalache.sh` | `models-inductive` | Apalache proves `IndInv` of JobLease and SyncPull inductive: it holds initially, every step keeps it, it implies the safety invariant, and a weakened `IndInv` fails. Runs nightly, and on pull requests that change `models/` or the guarded crates. |
+| none | `policy-smt` | Z3 proves that no tenant Role admitted by the Kyverno RBAC policies, and no platform or chart role, grants a forbidden request, and that only `AllowPrivate` and operator endpoints reach private address space. Each check has a known-bad fixture that must fail. |
 | `make fuzz` | `fuzz` | No fuzz target crashes within its `rust/fuzz/budgets.txt` seconds, else 30 s. |
 | `make fuzz-long` | `fuzz-nightly` | The same for `FUZZ_SECONDS` per target (default 1800), growing the corpus. |
 | `make contract-fuzz` | `contract-fuzz` | Schemathesis runs the stateless phases with every check and a fixed seed against the generated platform fixture backend, signed in as the Keycloak test user. Needs Docker. Runs nightly. `BAUKIT_CONTRACT_FUZZ_SEED`, `BAUKIT_CONTRACT_FUZZ_EXAMPLES` and `BAUKIT_CONTRACT_FUZZ_PHASES` override the defaults, and the reports land in `.ci-gate/contract-fuzz/`. |
@@ -54,7 +56,13 @@ its equivalence tests catch them, not Verus.
 `python3 scripts/list-proofs.py --check` fails on a missing or malformed line, on a `Guards:` path
 that names no function, and on a mutant whose `old` text is gone or no longer unique.
 `scripts/proof_headers.py` is the parser. `baukit check proofs` applies the same grammar to products,
-where paths are relative to `backend/`. Both test suites read `fixtures/proof-headers/cases.json`, so
+where paths are relative to `backend/`.
+
+Each `models/<Name>/<Name>.tla` and each check in `deploy/platform/lint/policy-smt` carries the same
+header with an `M-` or `S-` plan id. Paths there are relative to the repo root, `Guards:` names a
+file or directory, and `Mutant:` names a change to the model, the policy or the guarded code. A
+model puts the header in `\*` comments, a check in its module docstring. Both parsers report a
+missing header. Both test suites read `fixtures/proof-headers/cases.json`, so
 add a case there when you change the grammar.
 
 ## Declared mutants

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `restrict-rbac-escalation` closes three gaps that a Z3 proof found: a tenant Role could read secrets through the `*` verb or the `*` resource, could escalate through the `*` verb on roles, bindings or service accounts, and could skip the checks by taking the name `admin`, `edit`, `view`, `cluster-admin` or a `system:` name. Those names now exempt only cluster-scoped roles. The new `policy-smt` gate step proves that no admitted tenant Role and no platform or chart role grants a forbidden request.
 - Every platform runbook starts its first checks with a `triage` block built from its alert's expression, which `baukit observe triage` runs. The `runbook-queries` gate step checks each block with the `format_query` APIs of Prometheus 3.16.0 and Loki 3.7.11, pinned by digest in `deploy/tools.toml`.
 - CVE-2026-136270, the glibc flaw that hands an unsanitized `OUTPUT_CHARSET` to setuid programs, joins the image findings of Alloy, keycloak-config-cli, the CNPG PostgreSQL, PgBouncer and barman-cloud sidecar images, Redpanda and ZooKeeper. Debian and Ubuntu ship fixed glibc packages, but no upstream image rebuilt on them exists yet, and none of these containers runs a setuid program.
 - `curlimages/curl` leaves the image findings. Its 2026-12-09 rebuild on Alpine 3.25 has no fixable finding.
