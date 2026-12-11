@@ -34,6 +34,7 @@ baukit-auth.workspace = true
 baukit-core.workspace = true
 baukit-data-subject = { workspace = true, default-features = false, optional = true }
 baukit-erasure.workspace = true
+baukit-trace.workspace = true
 baukit-http.workspace = true
 baukit-integrations.workspace = true
 baukit-openapi.workspace = true

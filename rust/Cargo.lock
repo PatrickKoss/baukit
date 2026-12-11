@@ -863,6 +863,7 @@ dependencies = [
  "baukit-ops",
  "baukit-suite",
  "baukit-telemetry",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "jsonschema",
@@ -893,6 +894,8 @@ dependencies = [
 name = "baukit-trace"
 version = "0.41.1"
 dependencies = [
+ "metrics",
+ "metrics-util",
  "opentelemetry",
  "opentelemetry_sdk",
  "serde_json",

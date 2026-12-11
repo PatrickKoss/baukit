@@ -193,6 +193,28 @@ groups:
             rate(worker_job_runs_total[5m])
           )
 
+  # The metrics crate exports a counter only after its first increment, so a new series starts
+  # at its first failure and increase() alone misses it. The record keeps only series with
+  # failures. The second branch counts a series that did not exist 15 minutes ago while its
+  # scrape job did, which leaves out a Prometheus restart.
+  - name: baukit-assertions
+    rules:
+      - record: baukit:assertion_failures:increase15m
+        expr: |
+          sum by (product, service, environment, namespace, kind, id) (
+            increase(baukit_assertion_failures_total[15m])
+          ) > 0
+          or
+          sum by (product, service, environment, namespace, kind, id) (
+            (
+              baukit_assertion_failures_total
+              unless
+              baukit_assertion_failures_total offset 15m
+            )
+            and on (namespace, job)
+            max by (namespace, job) (up offset 15m)
+          )
+
   - name: baukit-egress
     interval: 30s
     rules:

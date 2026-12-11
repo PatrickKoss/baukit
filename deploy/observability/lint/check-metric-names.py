@@ -83,6 +83,7 @@ SPEC_METRICS = (
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",
     "background_loop_last_success_timestamp_seconds",
+    "baukit_assertion_failures_total",
 )
 
 PROMETHEUS_BUILTINS = {"up"}

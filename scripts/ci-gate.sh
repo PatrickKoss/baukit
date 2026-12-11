@@ -12,6 +12,11 @@ usage() {
 gate_mode=${BAUKIT_GATE_MODE:-full}
 workers=${BAUKIT_GATE_WORKERS:-2}
 msrv=1.95
+gate_log_dir=${BAUKIT_GATE_LOG_DIR:-.ci-gate}
+case $gate_log_dir in
+  /*) assertion_output=$gate_log_dir/assertions ;;
+  *) assertion_output=$repository_root/$gate_log_dir/assertions ;;
+esac
 generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos"
 
 list_steps() {
@@ -38,6 +43,7 @@ scripts-tests fast ts-install always -
 scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
 rust-tests rust rust-clippy selected -
+assertion-coverage rust rust-tests selected -
 rust-check rust rust-tests selected -
 suite-features rust rust-check selected -
 rust-msrv rust suite-features selected -
@@ -175,7 +181,20 @@ step_rust_tests() {
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
-  BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
+  rm -rf "$assertion_output"
+  mkdir -p "$assertion_output"
+  BAUKIT_ASSERT_OUTPUT=$assertion_output BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
+}
+
+# Reads the JSONL files rust-tests left in $assertion_output; it runs no tests.
+step_assertion_coverage() {
+  set --
+  if [ "$gate_mode" = affected ]; then
+    for package in ${BAUKIT_GATE_RUST_PACKAGES:-}; do
+      set -- "$@" --package "$package"
+    done
+  fi
+  python3 scripts/assertion-coverage.py "$assertion_output" "$@"
 }
 
 step_rust_check() {

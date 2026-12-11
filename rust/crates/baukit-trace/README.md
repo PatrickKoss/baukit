@@ -40,6 +40,33 @@ Call it once per step. When the same step also writes a line through a sink, bui
 baukit-auth, baukit-sync, baukit-erasure and baukit-suite follow this pattern, with roles as nodes
 and no ids in the fields.
 
+## Runtime assertions
+
+`always!`, `sometimes!`, `reachable!` and `unreachable!` state invariants in production code. Each
+takes a string literal id, optional `{ key: value }` fields, and returns `bool`, so the caller can
+take an error branch. None of them panics.
+
+```rust,ignore
+if !always!(lease_count <= 1, "jobs.one_live_lease", { leases: lease_count }) {
+    return Err(JobError::LeaseConflict);
+}
+sometimes!(attempt > 1, "jobs.retried");
+```
+
+- `always!` fails when its condition is false. One that never runs passes.
+- `sometimes!` passes once its condition held in some test process.
+- `reachable!` passes once it ran in some test process.
+- `unreachable!` fails when it runs.
+
+A failure of `always!` or `unreachable!` increments `baukit_assertion_failures_total{id, kind}` and
+logs `assertion failed` at `error` with target `baukit::assert`, which the OpenTelemetry layer
+exports as the span event `assertion.failed`. The fields go only to that event. In tests,
+`baukit_test::assertions::check()` panics on the failures the process recorded.
+
+When `BAUKIT_ASSERT_OUTPUT` names a directory, each process appends one JSONL line per distinct
+outcome to `assertions-<pid>.jsonl` there. The gate's `assertion-coverage` step reads those files
+and fails on a `sometimes!` or `reachable!` id that never held in any process.
+
 ## What it has
 
 | Item | What it does |

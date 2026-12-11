@@ -295,6 +295,18 @@ groups:
           description: '{{ $value }} tenant audit chains in {{ $labels.service }} failed verification. Audit entries changed after they were written.'
           runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
 
+  - name: baukit-assertion-alerts
+    rules:
+      - alert: BaukitAssertionFailed
+        expr: |
+          baukit:assertion_failures:increase15m{service!=""} > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: A runtime assertion failed
+          description: '{{ $labels.kind }}!("{{ $labels.id }}") failed in {{ $labels.service }} in {{ $labels.namespace }} in the last 15 minutes. An invariant the code relies on did not hold.'
+          runbook_url: RUNBOOK_BASE_URL/assertion-failed
+
   - name: baukit-egress-alerts
     rules:
       - alert: BaukitEgressErrorRatioHigh

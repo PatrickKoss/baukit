@@ -125,7 +125,7 @@ fn write_value(line: &mut String, value: &TraceValue) -> Result<(), TraceError> 
     Ok(())
 }
 
-fn write_string(line: &mut String, text: &str) {
+pub(crate) fn write_string(line: &mut String, text: &str) {
     line.push('"');
     for c in text.chars() {
         match c {
