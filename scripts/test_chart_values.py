@@ -41,7 +41,9 @@ class FlagsTest(unittest.TestCase):
         for process in ("api", "worker"):
             with self.subTest(process=process):
                 env = {entry["name"]: entry.get("value") for entry in found[process]["env"]}
-                [url] = [value for name, value in env.items() if name.endswith("__FLAGS__OFREP_URL")]
+                [url] = [
+                    value for name, value in env.items() if name.endswith("__FLAGS__OFREP_URL")
+                ]
                 self.assertEqual(url, f"http://{RELEASE}-flagd:8016")
 
     def test_flags_off_render_no_flagd(self) -> None:

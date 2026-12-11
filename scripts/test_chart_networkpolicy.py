@@ -123,7 +123,9 @@ class NetworkPolicyTest(unittest.TestCase):
         flagd = policies[f"{RELEASE}-flagd-ingress"]
         self.assertEqual(process_of(flagd), "flagd")
         [rule] = flagd["ingress"]
-        sources = [peer["podSelector"]["matchLabels"]["baukit.dev/process"] for peer in rule["from"]]
+        sources = [
+            peer["podSelector"]["matchLabels"]["baukit.dev/process"] for peer in rule["from"]
+        ]
         self.assertEqual(sources, ["api", "worker"])
         self.assertEqual(rule["ports"], [{"port": 8016, "protocol": "TCP"}])
         for process in ("api", "worker"):
@@ -131,7 +133,9 @@ class NetworkPolicyTest(unittest.TestCase):
                 egress = policies[f"{RELEASE}-flagd-{process}-egress"]
                 self.assertEqual(process_of(egress), process)
                 [target] = egress["egress"][0]["to"]
-                self.assertEqual(target["podSelector"]["matchLabels"]["baukit.dev/process"], "flagd")
+                self.assertEqual(
+                    target["podSelector"]["matchLabels"]["baukit.dev/process"], "flagd"
+                )
 
     def test_disabled_flags_render_no_flagd_policy(self) -> None:
         policies = render("--set", "flags.enabled=false")
