@@ -13,21 +13,31 @@
 
 # A tenant's dedicated CNPG cluster is named *-postgres, and its instances read the cluster's Secrets with a
 # service account of the same name. Comparing the two names needs concat(), which crashes Falco 0.45.2.
+# Besides the cluster's own -postgres-{ca,server,replication,app,superuser,backup} Secrets, an instance
+# reads the passwordSecret of each managed role, which a product names <cluster>-<role>
+# (laufbefund-postgres-finops-app on the lab, 2026-12-11). CNPG's Role grants the instance get on exactly
+# these Secrets, so an allowed get names one of them.
 - macro: baukit_cnpg_instance_secret_read
   condition: >-
     (ka.verb = get and ka.auth.decision = allow and
      ka.user.name endswith "-postgres" and ka.user.name contains val(ka.target.namespace) and
-     (ka.target.name endswith "-postgres-ca" or
-      ka.target.name endswith "-postgres-server" or
-      ka.target.name endswith "-postgres-replication" or
-      ka.target.name endswith "-postgres-app" or
-      ka.target.name endswith "-postgres-superuser" or
-      ka.target.name endswith "-postgres-backup"))
+     ka.target.name contains "-postgres-")
+
+# The Tailscale operator lists and watches Secrets in its namespace for its proxies' auth keys and state,
+# and each proxy gets its own ts-* state Secret (lab audit log, 2026-12-11).
+- macro: baukit_tailscale_secret_read
+  condition: >-
+    (ka.target.namespace = tailscale and
+     (ka.user.name = "system:serviceaccount:tailscale:operator" or
+      (ka.user.name = "system:serviceaccount:tailscale:proxies" and ka.verb = get and
+       ka.target.name startswith "ts-")))
 
 # Platform controllers that read Secrets by design, measured from the audit log of a full local
 # platform on 2026-11-16. CNPG gives each cluster instance a service account that reads the cluster's
-# own Secrets in postgres. Flagger gets the Secrets a canary target references to copy them for the
-# primary workload; it never lists or watches them and never reads platform namespaces. Overlays append their own with `override: condition: append`.
+# own Secrets in postgres, and the Tailscale operator and its proxies read theirs in tailscale.
+# Flagger gets the Secrets a canary target references to copy them for the primary workload; it never
+# lists or watches them and never reads platform namespaces. Overlays append their own with
+# `override: condition: append`.
 - macro: baukit_expected_secret_reader
   condition: >-
     (ka.user.name startswith "system:serviceaccount:flux-system:" or
@@ -39,6 +49,7 @@
      ka.user.name startswith "system:serviceaccount:traefik:" or
      (ka.user.name startswith "system:serviceaccount:postgres:" and ka.target.namespace=postgres) or
      baukit_cnpg_instance_secret_read or
+     baukit_tailscale_secret_read or
      (ka.user.name = "system:serviceaccount:flagger-system:flagger" and ka.verb = get and
       not ka.target.namespace in (flagger-system, flux-system, kube-system, kyverno, cert-manager,
                                   cnpg-system, observability, traefik, postgres, falco, posthog)))

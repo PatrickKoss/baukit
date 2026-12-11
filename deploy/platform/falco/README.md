@@ -31,13 +31,16 @@ from the FA0 spike. Falco reloads the directory when the ConfigMap changes.
 
 | Rule | Priority | Fires on |
 |---|---|---|
-| Baukit secret read by unexpected service account | Warning | get, list or watch on Secrets by a service account outside `baukit_expected_secret_reader` (flux-system, kube-system, kyverno, cert-manager, cnpg-system, observability, traefik, and service accounts in `postgres` reading Secrets in `postgres`, which CNPG instances do, and `flagger-system:flagger` getting Secrets outside platform namespaces to copy them for canary primaries, and a `*-postgres` service account getting the `*-postgres-{ca,server,replication,app,superuser,backup}` Secrets of its own namespace, as the instances of a dedicated CNPG cluster do) |
+| Baukit secret read by unexpected service account | Warning | get, list or watch on Secrets by a service account outside `baukit_expected_secret_reader` (flux-system, kube-system, kyverno, cert-manager, cnpg-system, observability, traefik, and service accounts in `postgres` reading Secrets in `postgres`, which CNPG instances do, and `flagger-system:flagger` getting Secrets outside platform namespaces to copy them for canary primaries, a `*-postgres` service account getting a `*-postgres-*` Secret of its own namespace, as the instances of a dedicated CNPG cluster do for the cluster's Secrets and the `passwordSecret` of each managed role (name those `<cluster>-<role>`), the Tailscale operator in `tailscale`, and a Tailscale proxy getting its `ts-*` state Secret) |
 | Baukit exec or attach into pod | Warning | create (SPDY) or get (WebSocket, kubectl since 1.30) on `pods/exec` or `pods/attach`, except `baukit_expected_exec`: execs into `postgres` by the CNPG operator |
 | Baukit ClusterRoleBinding changed outside GitOps | Critical | create, update, patch or delete of a ClusterRoleBinding by anyone but Flux's kustomize- and helm-controller or k3s, dry runs excluded |
 
 An overlay adds an expected secret reader with
-`- macro: baukit_expected_secret_reader` and `override: condition: append` in a rules file of its own
-mounted into the k8saudit release.
+`- macro: baukit_expected_secret_reader` and `override: condition: append` in a ConfigMap
+`falco-k8saudit-overlay-rules` in namespace `falco`. The k8saudit release mounts it as an optional source
+next to `falco-k8saudit-rules`. Falco loads the directory in name order, so name each key so it sorts
+after `baukit.k8saudit.rules.yaml` (`platform-infra.k8saudit.rules.yaml`); its lists, macros and rules
+can then add to or override the baukit audit rules.
 
 Validate rules locally with `./validate-rules.sh` (Docker). The syscall rules run without network; the
 k8saudit rules need the plugin, which the script downloads once per digest with the pinned falcoctl into
@@ -49,11 +52,13 @@ rule fails `scripts/ci-gate.sh --step platform-validate`.
 ## Overlay contract
 
 The base owns the HelmRelease, the `falco-baukit-rules` ConfigMap and the network policies. An
-overlay changes Falco through two things only:
+overlay changes Falco through three things only:
 
 - a ConfigMap `falco-overlay-rules` in namespace `falco`. The projected volume marks it optional, so
   the base runs without it. Its files load after `baukit.rules.yaml`, so they can override any list,
   macro or rule from upstream or from baukit;
+- a ConfigMap `falco-k8saudit-overlay-rules` in namespace `falco` for the k8saudit release, optional in
+  the same way, whose files load after `baukit.k8saudit.rules.yaml`;
 - the receivers of the `alertmanager-routing` Secret. Falcosidekick posts every Warning+ event to
   Alertmanager with `component: falco`, and `BaukitFalcoCriticalEvent` carries the same label, so
   route `component=falco` to whoever answers security pages.
@@ -64,8 +69,9 @@ needs belongs in `baukit.rules.yaml`.
 `baukit_shared_kernel` defaults to `never_true`, so the base watches host processes too. A cluster that
 shares its kernel with Docker, other k3d clusters or gate containers (k3d on WSL2, the e2e cluster)
 adds the component `../components/falco-shared-kernel`. Its `falco-overlay-rules` ConfigMap turns the
-macro on, and the baukit rules then drop events that carry no `k8s.ns.name`. A production overlay
-needs nothing.
+macro on, and the baukit rules and every enabled upstream rule then drop events that carry no
+`k8s.ns.name`. `test_validate_rules.py` loads the `falco_rules.yaml` of the pinned image and fails when an
+enabled upstream rule lacks the `baukit_known_noise` append. A production overlay needs nothing.
 
 ## Noise tuning
 
@@ -102,6 +108,13 @@ thread table, and in k3d, where Falco does not run in the root PID namespace, th
 or names the wrong one. A child of the container's main process keeps that process's group, so it no
 longer counts as an exec when its parent is lost. The protected-namespace rule prints `parent`, `ppid`,
 `pid`, `pgid`, `vpid` and `vpgid` so a later false positive shows which of these Falco got wrong.
+
+`Baukit service account token access in app container` fires when a baukit app process opens anything
+below the service account directory, because the baukit-app chart mounts no token. A workload that
+mounts one on purpose, such as a worker that creates Jobs through the API, sets the pod label
+`baukit.dev/service-account-token: mounted`. Its processes other than shells may then open the
+`token`, `ca.crt` and `namespace` files of `kubernetes.io/serviceaccount`; any other path, a shell or a
+pod without the label still raises Critical.
 
 ## Adding an exception macro
 
