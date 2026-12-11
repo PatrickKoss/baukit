@@ -16,6 +16,8 @@
     },
     "entitlementTicket": {
       "status": 200,
+      "method": "POST",
+      "path": "/platform/v1/entitlements/tickets",
       "source": "docs/platform-api.md POST /platform/v1/entitlements/tickets (ticket and expiresAt; the ticket is the premium-seven-days vector of fixtures/entitlement-tickets/v1)",
       "body": {
         "ticket": "eyJhbGciOiJFZERTQSIsImtpZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDA0MiJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUudGVzdCIsInN1YiI6InN1aXRlLXRlc3R8YWxpY2UiLCJhdWQiOiJoZWJraXQiLCJ0aWVyIjoicHJlbWl1bSIsImZlYXR1cmVzIjpbImV4cG9ydCJdLCJyZXYiOjE3LCJpYXQiOjE3OTk5OTk5NDAsImV4cCI6MTgwMDYwNDc0MH0.d_hi3_ljzZwrdn0TKni9NTfC78G_NZR3IxyUsOmErqPf3SN-ClKBkJTNpNNEyR8ylSeW0_EgOUO7iy3FIq8gBw",
@@ -24,6 +26,8 @@
     },
     "creditBalance": {
       "status": 200,
+      "method": "GET",
+      "path": "/platform/v1/credits/{suiteSubject}",
       "source": "backend/tests/platform.rs credit_routes_spend_only_the_caller_wallet_and_map_ledger_errors (hebkit balance after a 10-credit pack) and PlatformCreditBalanceDto in backend/crates/schluesselbund-api/src/routes/platform_credits.rs",
       "body": {
         "suiteSubject": "suite-dev|alice",
@@ -44,6 +48,8 @@
     },
     "reservationPending": {
       "status": 200,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations",
       "source": "backend/tests/platform.rs credit_routes_spend_only_the_caller_wallet_and_map_ledger_errors (reserve job-1) and PlatformCreditReservationDto in backend/crates/schluesselbund-api/src/routes/platform_credits.rs",
       "body": {
         "id": "018f1234-5678-7abc-8def-012345678901",
@@ -56,6 +62,8 @@
     },
     "reservationSettled": {
       "status": 200,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations/{id}/settle",
       "source": "backend/tests/platform.rs credit_routes_spend_only_the_caller_wallet_and_map_ledger_errors (settle actualAmount 9, charged 4)",
       "body": {
         "id": "018f1234-5678-7abc-8def-012345678901",
@@ -68,6 +76,8 @@
     },
     "reservationReleased": {
       "status": 200,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations/{id}/release",
       "source": "backend/tests/platform.rs credit_routes_spend_only_the_caller_wallet_and_map_ledger_errors (release job-2)",
       "body": {
         "id": "018f1234-5678-7abc-8def-012345678902",
@@ -80,6 +90,8 @@
     },
     "creditsInsufficient": {
       "status": 409,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map_credit_error; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -92,6 +104,8 @@
     },
     "creditsIdempotencyConflict": {
       "status": 409,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map_credit_error; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -104,6 +118,8 @@
     },
     "creditsReservationExpired": {
       "status": 409,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations/{id}/settle",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map_credit_error; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -116,6 +132,8 @@
     },
     "creditsReservationNotFound": {
       "status": 404,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations/{id}/settle",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map_credit_error; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -128,6 +146,8 @@
     },
     "creditsWalletUnknown": {
       "status": 404,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map_credit_error",
       "body": {
         "error": {
@@ -140,6 +160,8 @@
     },
     "creditsAmountInvalid": {
       "status": 400,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map_credit_error; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -152,6 +174,8 @@
     },
     "creditsIdempotencyKeyInvalid": {
       "status": 400,
+      "method": "POST",
+      "path": "/platform/v1/credits/reservations",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map_credit_error; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -164,6 +188,8 @@
     },
     "creditsUnavailable": {
       "status": 503,
+      "method": "GET",
+      "path": "/platform/v1/credits/{suiteSubject}",
       "source": "backend/crates/schluesselbund-api/src/routes/platform_credits.rs map",
       "body": {
         "error": {
@@ -176,6 +202,8 @@
     },
     "subjectNotFound": {
       "status": 404,
+      "method": "GET",
+      "path": "/platform/v1/accounts/{suiteSubject}",
       "source": "backend/crates/schluesselbund-api/src/routes/platform.rs map_error",
       "body": {
         "error": {
@@ -188,6 +216,8 @@
     },
     "accountInactive": {
       "status": 403,
+      "method": "GET",
+      "path": "/platform/v1/accounts/{suiteSubject}",
       "source": "backend/crates/schluesselbund-api/src/routes/platform.rs map_error",
       "body": {
         "error": {
@@ -200,6 +230,8 @@
     },
     "scopeMissing": {
       "status": 403,
+      "method": "GET",
+      "path": "/platform/v1/credits/{suiteSubject}",
       "source": "docs/platform-api.md#limits-and-errors; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -214,6 +246,8 @@
     },
     "unauthenticated": {
       "status": 401,
+      "method": "GET",
+      "path": "/platform/v1/credits/{suiteSubject}",
       "source": "docs/platform-api.md#limits-and-errors (Baukit ApiError::unauthenticated)",
       "body": {
         "error": {
@@ -226,6 +260,8 @@
     },
     "organizationSummary": {
       "status": 200,
+      "method": "GET",
+      "path": "/platform/v1/organizations/{id}",
       "source": "backend/tests/platform.rs organization summary test (business.laufbefund.professional, quantity 4, one seat) and PlatformOrganizationDto in backend/openapi.json; ssoConnectionActive and directorySyncActive from Schlüsselbund C34.F; name from Schlüsselbund task/c16 51805a34 docs/platform-api.md#business-organizations and the summary test in backend/tests/platform.rs",
       "body": {
         "organizationId": "018f1234-5678-7abc-8def-012345678901",
@@ -259,6 +295,8 @@
     },
     "organizationNotFound": {
       "status": 404,
+      "method": "GET",
+      "path": "/platform/v1/organizations/{id}",
       "source": "backend/crates/schluesselbund-api/src/routes/platform.rs map_error; asserted in backend/tests/platform.rs",
       "body": {
         "error": {
@@ -271,6 +309,8 @@
     },
     "organizationMembersFirstPage": {
       "status": 200,
+      "method": "GET",
+      "path": "/platform/v1/organizations/{id}/members",
       "source": "docs/platform-api.md#business-seat-directory, BusinessMemberPageDto and MembersQuery in backend/crates/schluesselbund-api/src/routes/platform.rs, and the two-page members test in backend/tests/platform.rs. Hand-recorded: subjects and cursor are illustrative (first page, query product=laufbefund)",
       "body": {
         "items": [
@@ -288,6 +328,8 @@
     },
     "organizationMembersLastPage": {
       "status": 200,
+      "method": "GET",
+      "path": "/platform/v1/organizations/{id}/members",
       "source": "docs/platform-api.md#business-seat-directory, BusinessMemberPageDto and MembersQuery in backend/crates/schluesselbund-api/src/routes/platform.rs, and the two-page members test in backend/tests/platform.rs. Hand-recorded: subjects and cursor are illustrative (last page, query product=laufbefund&cursor=c2VhdHMtcGFnZS0y)",
       "body": {
         "items": [
@@ -301,6 +343,8 @@
     },
     "invalidPagination": {
       "status": 400,
+      "method": "GET",
+      "path": "/platform/v1/organizations/{id}/members",
       "source": "backend/crates/schluesselbund-api/src/routes/platform.rs business_members (invalid limit or cursor)",
       "body": {
         "error": {
@@ -313,6 +357,8 @@
     },
     "subjectOrganizationsFirstPage": {
       "status": 200,
+      "method": "GET",
+      "path": "/platform/v1/accounts/{suiteSubject}/organizations",
       "source": "docs/platform-api.md#subject-organizations and subject_organizations_list_enabled_memberships_and_seats in backend/tests/platform.rs at Schlüsselbund task/c16 51805a34. Hand-recorded: organization IDs and cursor are illustrative (first page, query product=hebkit)",
       "body": {
         "items": [
@@ -330,6 +376,8 @@
     },
     "subjectOrganizationsLastPage": {
       "status": 200,
+      "method": "GET",
+      "path": "/platform/v1/accounts/{suiteSubject}/organizations",
       "source": "docs/platform-api.md#subject-organizations and subject_organizations_list_enabled_memberships_and_seats in backend/tests/platform.rs at Schlüsselbund task/c16 51805a34. Hand-recorded: organization IDs and cursor are illustrative (last page, query product=hebkit&cursor=b3Jncy1wYWdlLTI)",
       "body": {
         "items": [
@@ -343,6 +391,8 @@
     },
     "subjectOrganizationsEmpty": {
       "status": 200,
+      "method": "GET",
+      "path": "/platform/v1/accounts/{suiteSubject}/organizations",
       "source": "docs/platform-api.md#subject-organizations and subject_organizations_list_enabled_memberships_and_seats in backend/tests/platform.rs at Schlüsselbund task/c16 51805a34. Hand-recorded: organization IDs and cursor are illustrative (unknown subject or no visible organizations)",
       "body": {
         "items": [],
@@ -351,6 +401,8 @@
     },
     "productMismatch": {
       "status": 403,
+      "method": "GET",
+      "path": "/platform/v1/accounts/{suiteSubject}/organizations",
       "source": "backend/tests/platform.rs subject organizations test at Schlüsselbund task/c16 51805a34 (product other than the caller)",
       "body": {
         "error": {

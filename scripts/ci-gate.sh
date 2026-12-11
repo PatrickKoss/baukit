@@ -425,8 +425,14 @@ step_workflows() {
   zizmor --offline --persona auditor --min-severity low --config zizmor.yml .github/workflows
   python3 scripts/check-release-shape.py .github/workflows
 }
-step_vectors() { python3 scripts/regenerate-vectors.py --check; }
-step_vectors_regenerate() { python3 scripts/regenerate-vectors.py; }
+step_vectors() {
+  scripts/install-deploy-tools.sh --only oasdiff
+  python3 scripts/regenerate-vectors.py --check
+}
+step_vectors_regenerate() {
+  scripts/install-deploy-tools.sh --only oasdiff
+  python3 scripts/regenerate-vectors.py
+}
 step_twin_diff() {
   typescript_built ts-check
   if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then

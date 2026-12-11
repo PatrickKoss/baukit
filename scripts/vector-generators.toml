@@ -45,3 +45,10 @@ command = ["python3", "fixtures/trace/generate.py"]
 [[generator]]
 output = "fixtures/egress/generated-v1.json"
 command = ["env", "BAUKIT_UPDATE_FIXTURES=1", "cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml", "--target-dir", "rust/target/vectors", "-p", "baukit-egress", "--lib", "policy::export"]
+
+# The /platform/v1 cut of the hub's exported OpenAPI document. `source` pins the exported file by
+# commit and SHA-256; `generate.py --source FILE` rewrites the cut from that file.
+[[generator]]
+output = "fixtures/platform-api/v1/openapi.json"
+command = ["python3", "fixtures/platform-api/generate.py"]
+source = { repository = "schluesselbund", path = "backend/openapi.json", commit = "aa60f86f15b6fa623e36fd599c62f0ae0e9c8191", sha256 = "da1942c8c5a07a57f64ed5125e52477b963f19af420acb71aa04ab85b5cc49ee" }
