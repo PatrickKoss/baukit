@@ -7,7 +7,7 @@ exit: 0
 gate: mode affected against HEAD
 gate: docs/guide/page.md matches docs/**: docs-links
 gate: docs/guide/page.md matches **/*.md: docs-links
-gate: rust/crates/baukit-core/src/lib.rs matches rust/crates/*/src/**: rust, fixtures, fuzz, kani, model-traces, vectors, verus, proof-mutants, mutants
+gate: rust/crates/baukit-core/src/lib.rs matches rust/crates/*/src/**: rust, fixtures, fuzz, kani, model-traces, vectors, twin-diff, verus, proof-mutants, mutants
 gate: rust/crates/baukit-core/src/lib.rs matches rust/crates/*/src/**/*.rs: cli
 gate: steps
 gate:   fast/version-coherence (fast check)
@@ -55,4 +55,5 @@ gate:   verus/verus (selected by verus)
 gate:   proof-mutants/proof-mutants (selected by proof-mutants)
 gate:   mutants/mutants (selected by mutants)
 gate:   vectors/vectors (selected by vectors)
+gate:   vectors/twin-diff (selected by twin-diff, vectors)
 --- stderr

@@ -5119,7 +5119,7 @@ config.resolver.blockList = [
 
 export default config;
 
-=== 3097 mobile/package.json
+=== 3107 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -5138,9 +5138,9 @@ export default config;
     "screens": "pnpm run routes && node scripts/screens-flow.mjs",
     "typecheck": "pnpm run routes && node scripts/screens-flow.mjs --check && tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
-    "test": "jest && pnpm run test:scripts",
+    "test": "jest --ci && pnpm run test:scripts",
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/qa-build-flag.test.mjs scripts/variant-badge.test.mjs scripts/csp.test.mjs scripts/data-protection.test.mjs scripts/eslint-sensitive-data.test.mjs scripts/screens-flow.test.mjs",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
     "@baukit/a11y-core": "0.41.1",
