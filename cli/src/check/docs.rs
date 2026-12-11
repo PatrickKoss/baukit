@@ -434,7 +434,7 @@ fn plan_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
                     "every item is done `[x]` or dropped `[-]`; file what is left as issues, record decisions as ADRs, then delete the plan",
                 ));
             }
-        } else if is_plan_name(name) {
+        } else if is_plan_name(name) && has_checklist(&read(root, path)?.unwrap_or_default()) {
             found.push(Problem::new(
                 Kind::Plan,
                 path,
@@ -449,6 +449,11 @@ fn is_plan_name(name: &str) -> bool {
     let stem = name.strip_suffix(".md").unwrap_or(name).to_lowercase();
     stem.split(['-', '_', '.', ' '])
         .any(|token| token == "plan" || token == "plans")
+}
+
+/// A plan tracks items; a feature guide whose name says "plan", such as a weekly plan, has none.
+fn has_checklist(text: &str) -> bool {
+    text.lines().any(|line| checklist_mark(line).is_some())
 }
 
 fn is_finished(text: &str) -> bool {

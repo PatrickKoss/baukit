@@ -178,8 +178,11 @@ statements, the changelog, `docs/architecture.md` and the `docs/README.md` index
 finished plans, audits, upgrade and adoption trackers, catalogs that state counts, hand-written REST
 references and agent session notes.
 
-A plan lives in `docs/plans/<slug>.md` while it has open items. The rule fails once every item is
-`[x]` or `[-]`, so the plan is deleted when it stops being a working document. The
+A plan lives in `docs/plans/<slug>.md` while it has open items. Outside that directory, a file whose
+name has the word `plan` fails when it holds a checklist item. A feature guide named after a plan
+the product makes, such as a weekly plan, has no checklist and passes. Inside `docs/plans/`, the
+rule fails once every item is `[x]` or `[-]`, so the plan is deleted when it stops being a working
+document. The
 [rule table](cli.md#rules) lists every failure and the [`[docs]` waivers](cli.md#docs-waivers).
 
 The pairing of alerts and runbooks is not part of this rule. The strict gate's `metric-names` step
