@@ -2,7 +2,8 @@
 
 Give each lane agent its section, the scope, the tool output from step 2 and the finding format. Each lane
 reads code and runs read-only commands. Skip a check whose subject the repo lacks (no backend, no mobile app)
-and say so.
+and say so. In baukit itself the product checks map to the code that generates them: templates, the gate
+scripts under `templates/common/__strict__/scripts/`, CI workflows and the crates products call.
 
 ## adoption
 
@@ -16,7 +17,8 @@ Hand-rolled code where a baukit crate or package already does the job.
 
 ## maintainability
 
-- `baukit check file-size suppressions lints` output.
+- `baukit check file-size suppressions lints` output. `file-size` counts only Rust and TypeScript; list Python
+  and shell files over 1000 lines with `wc -l` yourself.
 - Functions with deep nesting, long parameter lists or mixed I/O and domain logic. Domain code that imports a
   framework or does I/O without a port.
 - Duplicate logic in two places that will drift. Dead code the compiler or linter misses (unused exports,
@@ -47,7 +49,9 @@ Hand-rolled code where a baukit crate or package already does the job.
   output.
 - Each fail case of a changed function has a test: invalid input, not found, conflict, timeout, a second
   principal.
-- Run the tests of the scope and record failures as findings with the test command as evidence.
+- Run the tests of the changed packages and record failures as findings with the test command as evidence.
+  For `all` or a diff that spans many packages, cite the gate's test steps from step 2 instead, and run only the
+  narrow test that confirms a suspicion.
 
 ## observability
 
@@ -55,6 +59,9 @@ Hand-rolled code where a baukit crate or package already does the job.
 - Every route and job kind produces a span. Errors are logged once, with the request id. New metrics follow
   the naming rules and appear on a dashboard or alert.
 - Alerts have a runbook.
+- Alert and runbook queries use the series names the exporter really emits, including the suffixes its
+  Prometheus exporter adds (`_total`, `_bytes`). A promtool test that feeds the alert's own names proves
+  nothing about that; compare with a scrape or the exporter's documented names.
 
 ## docs
 
