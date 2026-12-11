@@ -412,6 +412,16 @@ class AlertRulesTest(unittest.TestCase):
                 cc.runbook_references(root), {"platform/loki-alert", "platform/watchdog"}
             )
 
+    def test_runbook_references_read_app_chart_alerts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            templates = root / "deploy/chart/baukit-app/templates"
+            templates.mkdir(parents=True)
+            (templates / "rule.yaml").write_text(
+                '            runbook_url: {{ printf "%s/slo-burn" $runbookBaseUrl | quote }}\n'
+            )
+            self.assertEqual(cc.runbook_references(root), {"app/slo-burn"})
+
     def test_runbook_named_by_an_alert_of_the_other_pack_still_fails(self) -> None:
         ctx = context(alerts=[alert("Same", pack="app")], runbook_slugs={"platform/same"})
         self.assertEqual(len(violations("runbook-alert", ctx)), 1)

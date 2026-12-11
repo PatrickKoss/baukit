@@ -27,6 +27,7 @@ import image_digests
 LINT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = LINT_DIR.parents[2]
 RUNBOOK_DOC_URL = re.compile(r"runbook_url:\s*\S*/docs/runbooks/([a-z0-9-]+)/([a-z0-9-]+)")
+CHART_RUNBOOK_URL = re.compile(r"runbook_url:.*\"%s/([a-z0-9-]+)\" \$runbookBaseUrl")
 CRD_KIND_LINE = re.compile(r"^kind:[ \t]*['\"]?CustomResourceDefinition['\"]?[ \t]*$", re.MULTILINE)
 MONITOR_BLOCK_KEYS = {"servicemonitor", "podmonitor"}
 MONITOR_FLAG_KEYS = {
@@ -1022,7 +1023,7 @@ def rule_pack_files(repo_root: Path) -> list[Path]:
 
 
 def runbook_references(repo_root: Path) -> set[str]:
-    """Runbooks named by Loki ruler alerts and by chart values outside the rule packs."""
+    """Runbooks named by Loki ruler alerts, chart values and baukit-app chart alerts."""
     loki_rules = sorted(repo_root.glob("deploy/observability*/loki-rules/*.y*ml"))
     references = {
         f"{alert.pack}/{runbook_slug(alert_runbook_url(alert))}"
@@ -1031,6 +1032,9 @@ def runbook_references(repo_root: Path) -> set[str]:
     for path in sorted((repo_root / "deploy/platform").rglob("*.y*ml")):
         text = path.read_text(encoding="utf-8")
         references.update(f"{pack}/{slug}" for pack, slug in RUNBOOK_DOC_URL.findall(text))
+    for path in sorted((repo_root / "deploy/chart/baukit-app/templates").glob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        references.update(f"app/{slug}" for slug in CHART_RUNBOOK_URL.findall(text))
     return references
 
 
