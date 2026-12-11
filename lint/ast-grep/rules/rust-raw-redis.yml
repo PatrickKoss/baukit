@@ -4,7 +4,8 @@ severity: error
 message: Raw redis client outside an adapter. Use the baukit-ratelimit Redis store, or put the Redis calls in an adapter under adapters/.
 note: An adapter is the one place that opens the connection and traces each call. Redis calls spread over services leave cache traffic untraced.
 ignores:
-  - "**/baukit-ratelimit/**"
+  - "**/baukit-ratelimit/src/redis_store.rs"
+  - "**/baukit-ratelimit/src/redis_store/**"
   - "**/adapters/**"
   - "**/baukit-test/**"
   - "**/*-test-support/**"

@@ -4,7 +4,7 @@ severity: error
 message: Raw network client outside baukit-egress. Make outbound calls through baukit-egress.
 note: baukit-egress enforces the egress allowlist, blocks private and metadata addresses, sets timeouts and opens an egress.request span. A raw hyper client, TcpStream::connect or tonic channel skips all of that.
 ignores:
-  - "**/baukit-egress/**"
+  - "**/baukit-egress/src/**"
   - "**/baukit-test/**"
   - "**/*-test-support/**"
   - "**/test-support/**"

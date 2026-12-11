@@ -11,7 +11,7 @@ injection. baukit ships the same rules to every product.
 | `rust-raw-http-client` | error | `reqwest::Client::new/builder`, `ClientBuilder::new`, `reqwest::get` outside `adapters/egress` |
 | `rust-raw-server` | error | `axum::serve`, `into_make_service` or `into_make_service_with_connect_info` outside baukit-http and baukit-runtime |
 | `rust-raw-db` | error | `sqlx::query*` macros and functions, `PgPool::connect*` or `PgPoolOptions::new` in product code outside `adapters/`, `*-postgres` crates and `migrations/` |
-| `rust-raw-redis` | error | a `redis::` path or `use redis` outside the baukit-ratelimit store and `adapters/` |
+| `rust-raw-redis` | error | a `redis::` path or `use redis` outside the baukit-ratelimit Redis store (`redis_store`) and `adapters/` |
 | `rust-raw-net-client` | error | `TcpStream::connect`, `hyper`/`hyper_util` client paths or `tonic` channels and endpoints outside baukit-egress |
 | `rust-sql-format` | error | `format!` that builds SQL (statements and fragments such as predicates, `ORDER BY`, text with `$1`) and interpolates anything but a SCREAMING_CASE constant |
 | `rust-sql-splice` | error | `replacen`, `split_once`, `rsplit_once`, `find` on a `" WHERE "` text |
@@ -32,8 +32,10 @@ injection. baukit ships the same rules to every product.
 Each rule's `message` says what to do instead and its `note` says why.
 
 `rust-raw-server`, `rust-raw-db`, `rust-raw-redis` and `rust-raw-net-client` keep inbound requests,
-database calls, cache calls and outbound calls on code paths that open spans. `rust-raw-db` skips the
-`baukit-*` crates, because their Postgres modules are the adapters.
+database calls, cache calls and outbound calls on code paths that open spans. `rust-raw-db` also accepts
+baukit's own Postgres modules: files named `postgres.rs`, `postgres_*.rs` or `store.rs`, directories
+named `postgres/` or `store/`, and the `sqlx-postgres` modules of baukit-sync, baukit-suite's inbox
+trace and baukit-trace's database sink.
 
 ### ESLint rules
 

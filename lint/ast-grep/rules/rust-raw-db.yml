@@ -4,10 +4,19 @@ severity: error
 message: Raw SQL outside a Postgres adapter. Put the query in an adapter under adapters/ or in the *-postgres crate.
 note: The adapter is the port boundary that traces each database call. sqlx queries or pool construction in services, routes or wiring leave database calls untraced and tie domain code to Postgres.
 ignores:
-  - "**/baukit-*/**"
   - "**/adapters/**"
   - "**/*-postgres/**"
   - "**/migrations/**"
+  - "**/postgres.rs"
+  - "**/postgres_*.rs"
+  - "**/postgres/**"
+  - "**/store.rs"
+  - "**/store/**"
+  - "**/baukit-sync/src/pull.rs"
+  - "**/baukit-sync/src/purge.rs"
+  - "**/baukit-sync/src/revision.rs"
+  - "**/baukit-suite/src/platform/inbox_trace.rs"
+  - "**/baukit-trace/src/database.rs"
   - "**/baukit-test/**"
   - "**/*-test-support/**"
   - "**/test-support/**"
