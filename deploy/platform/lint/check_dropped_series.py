@@ -112,7 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
     if not regexes:
-        print(f"ERROR: no metricRelabelings drops by __name__ in {', '.join(DROP_SOURCES)}", file=sys.stderr)
+        sources = ", ".join(DROP_SOURCES)
+        print(f"ERROR: no metricRelabelings drops by __name__ in {sources}", file=sys.stderr)
         return 1
     roots = [args.rendered, *(args.repo_root / root for root in READER_ROOTS)]
     problems = find_reads(regexes, reader_files(roots, set(sources)))

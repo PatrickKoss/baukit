@@ -64,13 +64,16 @@ class DroppedSeriesTest(unittest.TestCase):
         self.assertIn("reads etcd_request_duration_seconds_bucket", errors)
 
     def test_embedded_chart_values_drops_count(self) -> None:
-        status, errors = self.run_check("rate(kyverno_policy_execution_duration_seconds_bucket[5m]) > 1")
+        status, errors = self.run_check(
+            "rate(kyverno_policy_execution_duration_seconds_bucket[5m]) > 1"
+        )
         self.assertEqual(status, 1)
         self.assertIn("kyverno_policy_execution_duration_seconds_bucket", errors)
 
     def test_sum_and_count_of_a_dropped_histogram_pass(self) -> None:
         status, errors = self.run_check(
-            "rate(etcd_request_duration_seconds_sum[5m]) / rate(etcd_request_duration_seconds_count[5m]) > 1"
+            "rate(etcd_request_duration_seconds_sum[5m])"
+            " / rate(etcd_request_duration_seconds_count[5m]) > 1"
         )
         self.assertEqual((status, errors), (0, ""))
 
