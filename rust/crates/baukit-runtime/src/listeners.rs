@@ -87,6 +87,39 @@ pub struct ServeOptions {
     pub operations: ServerOptions,
 }
 
+/// Serves one `router` on `listener` until `shutdown` is cancelled.
+///
+/// For a process with a single listener, such as a worker's operations
+/// listener. Uses [`ServerOptions::default`], logs `listener started` and
+/// `listener drain started` with the `kind`, and then waits for open
+/// connections like [`serve`](crate::serve). Bounding that wait is the
+/// caller's job.
+///
+/// # Errors
+///
+/// Fails like [`serve`](crate::serve).
+pub async fn serve_listener(
+    kind: ListenerKind,
+    listener: TcpListener,
+    router: Router,
+    shutdown: &ShutdownToken,
+) -> io::Result<()> {
+    log_listener_started(kind, &listener);
+    let observed = shutdown.observed.clone();
+    let drain_log = {
+        let observed = observed.clone();
+        async move {
+            observed.cancelled().await;
+            tracing::info!(listener = kind.as_str(), "listener drain started");
+        }
+    };
+    let (served, ()) = tokio::join!(
+        server::serve(listener, router, ServerOptions::default(), observed),
+        drain_log
+    );
+    served
+}
+
 /// Runs public API and operations routers concurrently with graceful shutdown.
 ///
 /// Both TCP listeners are supplied already bound, keeping addresses and socket
@@ -254,14 +287,7 @@ fn spawn_listener(
     options: ServerOptions,
     shutdown: CancellationToken,
 ) {
-    match listener.local_addr() {
-        Ok(address) => {
-            tracing::info!(listener = kind.as_str(), %address, "listener started");
-        }
-        Err(error) => {
-            tracing::warn!(listener = kind.as_str(), error_kind = ?error.kind(), "listener address unavailable");
-        }
-    }
+    log_listener_started(kind, &listener);
     listeners.spawn(
         async move {
             server::serve(listener, router, options, shutdown)
@@ -271,6 +297,17 @@ fn spawn_listener(
         }
         .in_current_span(),
     );
+}
+
+fn log_listener_started(kind: ListenerKind, listener: &TcpListener) {
+    match listener.local_addr() {
+        Ok(address) => {
+            tracing::info!(listener = kind.as_str(), %address, "listener started");
+        }
+        Err(error) => {
+            tracing::warn!(listener = kind.as_str(), error_kind = ?error.kind(), "listener address unavailable");
+        }
+    }
 }
 
 fn stop_operations_after_api(
