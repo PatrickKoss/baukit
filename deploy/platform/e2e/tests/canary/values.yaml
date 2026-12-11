@@ -19,6 +19,18 @@ migration:
 networkPolicy:
   dns:
     k3sCompatible: true
+  # canary_trace.py has each echo track post a span to the collector's OTLP/HTTP port.
+  additionalEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: otel-collector
+      ports:
+        - port: 4318
+          protocol: TCP
 serviceMonitor:
   enabled: true
   interval: 5s

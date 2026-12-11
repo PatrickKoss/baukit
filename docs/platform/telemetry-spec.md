@@ -17,7 +17,7 @@ Every process sets, via `baukit-telemetry`:
 | `deployment.environment.name` | `production` | one of `local`, `testing`, `staging`, `production` |
 | `product` (custom) | `example` | product identity, stable across all its processes |
 
-Kubernetes attributes (`k8s.namespace.name`, workload, pod, cluster) are added by the collector (Alloy) at collection time, never by the application.
+The OTel Collector adds the Kubernetes attributes `k8s.namespace.name`, `k8s.pod.name`, `k8s.deployment.name` and `baukit.workload` (the pod's `baukit.dev/workload` label) to spans at collection time. The application never sets them.
 
 ## 2. Metrics
 
