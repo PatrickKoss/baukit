@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Tests: a model-based test drives sends, commits, cancels and purges against the PostgreSQL inbox and writes SuiteInbox traces.
 - Runtime assertion from `models/SuiteInbox`: `PostgresPlatformInbox` checks `suite.inbox.exactly_one_effect` before it hands an event to the handler. A failure increments `baukit_assertion_failures_total` and logs an error; it does not change the result.
 - `baukit-trace` is a required dependency without default features. SuiteLink steps and MembershipCache replica and hub steps emit protocol span events in every build. SuiteLink carries the `ok` and `returned` flags, MembershipCache the model role and membership flag. Request hashes, link ids, organizations and subjects stay in the trace file.
 
