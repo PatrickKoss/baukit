@@ -1421,7 +1421,7 @@ priority = 50
 target
 .git
 
-=== 2999 backend/Cargo.toml
+=== 3023 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1457,6 +1457,7 @@ baukit-runtime = "0.41.1"
 baukit-sync = "0.41.1"
 baukit-telemetry = "0.41.1"
 baukit-test = "0.41.1"
+baukit-trace = "0.41.1"
 baukit-audit = "0.41.1"
 baukit-auth = "0.41.1"
 baukit-credential-vault = "0.41.1"
@@ -1706,7 +1707,7 @@ fn export_error(error: PortableExportError) -> ApiError {
     ApiError::internal(error)
 }
 
-=== 3135 backend/crates/snapshot-app-bin/Cargo.toml
+=== 3180 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1718,6 +1719,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-core.workspace = true
 jiff.workspace = true
 axum.workspace = true
 baukit-auth = { workspace = true, features = ["browser-session"] }
@@ -1753,7 +1755,7 @@ uuid.workspace = true
 base64 = "0.22.1"
 jiff-sqlx.workspace = true
 jsonschema = { version = "0.58.5", default-features = false }
-baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
+baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -2490,7 +2492,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 293 backend/crates/snapshot-app-ports/Cargo.toml
+=== 322 backend/crates/snapshot-app-ports/Cargo.toml
 [package]
 name = "snapshot-app-ports"
 version.workspace = true
@@ -2502,12 +2504,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-core.workspace = true
 jiff.workspace = true
 snapshot-app-domain.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 2318 backend/crates/snapshot-app-ports/src/lib.rs
+=== 2591 backend/crates/snapshot-app-ports/src/lib.rs
 use std::future::Future;
 
 use snapshot_app_domain::InternalUser;
@@ -2517,6 +2520,11 @@ use snapshot_app_domain::ItemPullPage;
 
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Time and randomness. Services read them only through these ports, so tests can pass
+/// `baukit_test::SimClock` and seeded generators; the bin crate passes the system ones.
+pub use baukit_core::clock::Clock;
+pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
 
 /// Item storage. Every read and write is scoped to the owner, so one owner never sees another's items.
 pub trait ItemRepository: Send + Sync + 'static {
@@ -2619,7 +2627,7 @@ pub(crate) async fn begin_write(
         })
 }
 
-=== 357 backend/crates/snapshot-app-services/Cargo.toml
+=== 387 backend/crates/snapshot-app-services/Cargo.toml
 [package]
 name = "snapshot-app-services"
 version.workspace = true
@@ -2631,140 +2639,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-trace.workspace = true
 jiff.workspace = true
 snapshot-app-domain.workspace = true
 snapshot-app-ports.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-
-=== 3515 backend/crates/snapshot-app-services/src/lib.rs
-use std::sync::Arc;
-
-use thiserror::Error;
-use uuid::Uuid;
-
-use snapshot_app_domain::DomainError;
-use snapshot_app_domain::InternalUser;
-use snapshot_app_domain::Item;
-use snapshot_app_domain::ItemPull;
-use snapshot_app_domain::ItemPullPage;
-use snapshot_app_ports::ItemRepository;
-use snapshot_app_ports::RepositoryError;
-use snapshot_app_ports::UserRepository;
-
-pub struct ItemService<R> {
-    repository: Arc<R>,
-}
-
-impl<R> Clone for ItemService<R> {
-    fn clone(&self) -> Self {
-        Self {
-            repository: Arc::clone(&self.repository),
-        }
-    }
-}
-
-pub struct UserService<R> {
-    repository: Arc<R>,
-}
-
-impl<R> Clone for UserService<R> {
-    fn clone(&self) -> Self {
-        Self {
-            repository: Arc::clone(&self.repository),
-        }
-    }
-}
-
-impl<R: UserRepository> UserService<R> {
-    pub fn new(repository: Arc<R>) -> Self {
-        Self { repository }
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn resolve_subject(
-        &self,
-        subject: &str,
-        authenticated_at: Option<jiff::Timestamp>,
-    ) -> Result<InternalUser, ServiceError> {
-        self.repository
-            .resolve_subject(subject.to_owned(), authenticated_at)
-            .await
-            .map_err(Into::into)
-    }
-}
-
-impl<R: ItemRepository> ItemService<R> {
-    pub fn new(repository: Arc<R>) -> Self {
-        Self { repository }
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> {
-        self.repository.list(owner_id).await.map_err(Into::into)
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn get(&self, owner_id: &str, id: Uuid) -> Result<Item, ServiceError> {
-        self.repository
-            .get(owner_id, id)
-            .await?
-            .ok_or(ServiceError::NotFound)
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn create(&self, owner_id: &str, name: String) -> Result<Item, ServiceError> {
-        let item = Item::new(Uuid::now_v7(), owner_id, name)?;
-        self.repository.create(item).await.map_err(Into::into)
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn update(
-        &self,
-        owner_id: &str,
-        id: Uuid,
-        name: String,
-    ) -> Result<Item, ServiceError> {
-        let item = Item::new(id, owner_id, name)?;
-        self.repository
-            .update(item)
-            .await?
-            .ok_or(ServiceError::NotFound)
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn delete(&self, owner_id: &str, id: Uuid) -> Result<(), ServiceError> {
-        if self.repository.delete(owner_id, id).await? {
-            Ok(())
-        } else {
-            Err(ServiceError::NotFound)
-        }
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn pull(&self, owner_id: &str, pull: ItemPull) -> Result<ItemPullPage, ServiceError> {
-        self.repository
-            .pull(owner_id, pull)
-            .await
-            .map_err(Into::into)
-    }
-
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn ready(&self) -> Result<(), ServiceError> {
-        self.repository.ready().await.map_err(Into::into)
-    }
-}
-
-#[derive(Debug, Error)]
-pub enum ServiceError {
-    #[error("item not found")]
-    NotFound,
-    #[error(transparent)]
-    Invalid(#[from] DomainError),
-    #[error(transparent)]
-    Repository(#[from] RepositoryError),
-}
 
 === 711 backend/deny.toml
 [advisories]
@@ -3978,7 +3859,7 @@ pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
     })
 }
 
-=== 3346 backend/tests/support/failing.rs
+=== 3437 backend/tests/support/failing.rs
 use std::sync::Arc;
 
 use baukit_test::FakeIdentityAccountDeleter;
@@ -3999,6 +3880,8 @@ pub enum FailingPorts {}
 
 impl ApiPorts for FailingPorts {
     type Items = FailingItemRepository;
+    type Clock = baukit_test::SimClock;
+    type SecretRng = baukit_test::SeededSecretRng;
     type Users = FailingUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
@@ -4345,21 +4228,41 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 1155 backend/tests/support/ports.rs
+=== 1785 backend/tests/support/ports.rs
 use std::sync::Arc;
 
 use baukit_test::FakeIdentityAccountDeleter;
 
+use baukit_test::{SeededSecretRng, SimClock};
+
 use snapshot_app_api::ApiPorts;
 use snapshot_app_bin::InMemoryItemRepository;
 use snapshot_app_bin::InMemoryUserRepository;
+use snapshot_app_ports::ItemRepository;
 use snapshot_app_postgres::PostgresProfileErasure;
+use snapshot_app_services::ItemService;
 
 /// In-memory repositories and a fake identity deleter for API tests.
 pub enum InMemoryPorts {}
 
+/// Seed for the test clock and generators, so item ids repeat across runs.
+pub const TEST_SEED: u64 = 7;
+
+/// An item service on a simulated clock and a seeded generator.
+pub fn sim_item_service<R: ItemRepository>(
+    repository: std::sync::Arc<R>,
+) -> ItemService<R, SimClock, SeededSecretRng> {
+    ItemService::new(
+        repository,
+        SimClock::from_seed(TEST_SEED),
+        SeededSecretRng::with_seed(TEST_SEED),
+    )
+}
+
 impl ApiPorts for InMemoryPorts {
     type Items = InMemoryItemRepository;
+    type Clock = SimClock;
+    type SecretRng = SeededSecretRng;
     type Users = InMemoryUserRepository;
     type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;

@@ -5,6 +5,7 @@ use std::error::Error;
 use axum::{Router, http::Method};
 {% if context.auth_enabled %}use baukit_auth::{AuthState, IdentityVerifier, ProviderVerifier};
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 {% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 {% else %}use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
@@ -13,14 +14,13 @@ use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemet
 {% if not context.auth_enabled %}use {{ context.app_crate }}_api::finalize_api;
 {% endif %}{% if context.auth_enabled and context.platform %}use {{ context.app_crate }}_api::account_layers;
 {% endif %}use {{ context.app_crate }}_api::routes;
-use {{ context.app_crate }}_api::{ApiPorts, ApiState};
+use {{ context.app_crate }}_api::{ApiItemService, ApiPorts, ApiState};
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::{finalize_with_options, http_options};
-{% endif %}
-{% if context.auth_enabled or context.platform %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
+{% endif %}{% if context.auth_enabled or context.platform %}
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
-{% endif %}use {{ context.app_crate }}_services::ItemService;
-
+{% endif %}
 {% if context.auth_enabled %}use crate::IdentityDeleter;
 use crate::{BrowserSessionDependencies, browser_session_router, protect_routes};
 {% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
@@ -46,6 +46,8 @@ const MCP_GET_ROUTES: [&str; 2] = [
 pub enum ProductPorts {}
 
 impl ApiPorts for ProductPorts {
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
 {% if context.auth_enabled %}    type Items = PostgresItemRepository;
     type Users = PostgresUserRepository;
     type IdentityDeleter = Arc<IdentityDeleter>;
@@ -71,7 +73,7 @@ fn client_telemetry() -> Router {
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts{% if context.auth_enabled %}, V = ProviderVerifier{% endif %}> {
 {% if context.auth_enabled or context.platform %}    pub pool: PgPool,
-{% endif %}    pub item_service: ItemService<P::Items>,
+{% endif %}    pub item_service: ApiItemService<P>,
 {% if context.auth_enabled %}    pub api_state: ApiState<P>,
     pub auth: AuthState<V>,
 {% endif %}{% if context.mcp %}    pub verifier: Arc<ProviderVerifier>,

@@ -11,6 +11,7 @@ mod owner_scoping;
 #[path = "support/ports.rs"]
 mod ports;
 
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{
     error::Error,
     path::PathBuf,
@@ -90,7 +91,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 {% endif %}async fn health_and_metrics_conform_to_baukit() -> Result<(), Box<dyn Error>> {
     let prometheus = prometheus_handle()?;
     let repository = Arc::new(InMemoryItemRepository::new());
-    let items = ItemService::new(Arc::<InMemoryItemRepository>::clone(&repository));
+    let items = ports::sim_item_service(Arc::<InMemoryItemRepository>::clone(&repository));
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
     let issuer = baukit_test::MockOidcServer::start().await?;
@@ -154,7 +155,7 @@ static CAPTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     };
     let app = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(repository),
+            items: ports::sim_item_service(repository),
 {% if context.auth_enabled %}            users,
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
@@ -346,7 +347,7 @@ async fn composed_router(
     let verifier = Arc::new(baukit_auth::ProviderVerifier::from(
         OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
     ));
-    let items = ItemService::new(Arc::new(InMemoryItemRepository::new()));
+    let items = ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let deps = ApiDependencies {
         pool: sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?,
         item_service: items.clone(),
@@ -457,7 +458,7 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
         issuer.mint(&issuer.claims("observed-user", AUDIENCE, Duration::from_secs(60))?)?;
 {% endif %}    let healthy = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: auth.clone(),
             erasure: fixture.erasure.clone(),
@@ -468,7 +469,7 @@ fn product_routes_document() -> Result<Value, Box<dyn Error>> {
     )?;
     let failing = router(
         ApiState::<FailingPorts> {
-            items: ItemService::new(Arc::new(FailingItemRepository)),
+            items: ports::sim_item_service(Arc::new(FailingItemRepository)),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(failing::FailingUserRepository)),
             auth,
             erasure: erasure::erasure_api(unreachable_pool()?)?,
@@ -522,7 +523,7 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
     let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
 {% endif %}    let app = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(unreachable_pool()?)?,
@@ -566,9 +567,11 @@ async fn owner_pool(postgres: &PostgresTestContainer) -> Result<sqlx::PgPool, Bo
 async fn readiness_names_the_item_repository_through_a_postgres_outage()
 -> Result<(), Box<dyn Error>> {
     let postgres = start_postgres().await?;
-    let items = ItemService::new(Arc::new(PostgresItemRepository::new(
-        owner_pool(&postgres).await?,
-    )));
+    let items = ItemService::new(
+        Arc::new(PostgresItemRepository::new(owner_pool(&postgres).await?)),
+        SystemClock,
+        OsSecretRng,
+    );
     let (ops, _readiness) = operations_router(
         items,
         service_info().telemetry_identity().clone(),
@@ -590,6 +593,8 @@ enum PostgresItemPorts {}
 
 impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
     type Items = PostgresItemRepository;
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
 {% if context.auth_enabled %}    type Users = InMemoryUserRepository;
     type IdentityDeleter = Arc<baukit_test::FakeIdentityAccountDeleter>;
     type ProductErasure = PostgresProfileErasure;
@@ -617,7 +622,11 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     let token = issuer.mint(&issuer.claims("traced-user", AUDIENCE, Duration::from_secs(60))?)?;
 {% endif %}    let api = router(
         ApiState::<PostgresItemPorts> {
-            items: ItemService::new(Arc::new(PostgresItemRepository::new(pool.clone()))),
+            items: ItemService::new(
+                Arc::new(PostgresItemRepository::new(pool.clone())),
+                SystemClock,
+                OsSecretRng,
+            ),
 {% if context.auth_enabled %}            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(pool.clone())?,

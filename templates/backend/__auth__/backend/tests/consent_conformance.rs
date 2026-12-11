@@ -26,7 +26,6 @@ use {{ context.app_crate }}_api::ErasureApi;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
-use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::UserService;
 
 const AUDIENCE: &str = "{{ context.app_name }}-backend";
@@ -84,7 +83,7 @@ async fn app(issuer: &MockOidcServer) -> Result<App, Box<dyn Error>> {
     .await?;
     let app = router(
         ApiState::<InMemoryPorts> {
-            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
@@ -303,6 +302,8 @@ enum AuditedPorts {}
 
 impl ApiPorts for AuditedPorts {
     type Items = InMemoryItemRepository;
+    type Clock = baukit_test::SimClock;
+    type SecretRng = baukit_test::SeededSecretRng;
     type Users = InMemoryUserRepository;
     type IdentityDeleter = <InMemoryPorts as ApiPorts>::IdentityDeleter;
     type ProductErasure = <InMemoryPorts as ApiPorts>::ProductErasure;
@@ -325,7 +326,7 @@ async fn audited_app(
     .await?;
     let app = router(
         ApiState::<AuditedPorts> {
-            items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+            items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
             users: UserService::new(Arc::new(InMemoryUserRepository::new())),
             auth: AuthState::new(verifier.into()),
             erasure: ErasureApi {

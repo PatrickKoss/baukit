@@ -52,6 +52,23 @@ and repeat a random sequence from a seed.
 6. Jobs built outside the runner: `NewJob::new` and `PostgresJobStore::requeue_failed` still read
    the system clock. Use `NewJob::new_at` and `requeue_failed_at` to pass a clock's time.
 
+7. Read time and randomness through the ports. `baukit check patterns` fails on `SystemTime::now`,
+   `std::time::Instant::now`, `Utc::now`, `Timestamp::now`, `thread_rng` and `rand::rng` outside
+   adapter crates and modules (`adapters/`, the `-api`, `-bin`, `-postgres`, `-worker` and `-mcp`
+   crates) and tests (`rust-ambient-time-rng`). `tokio::time::Instant` stays allowed, because it
+   follows paused test time.
+
+## Generated products
+
+The `<app>-ports` crate re-exports `Clock`, `Rng`, `SecretRng` and `SecretRngError`.
+`ItemService<R, C, S>` takes a clock and a secret generator and builds item ids from them, so
+`ItemService::new` takes `(repository, clock, secret_rng)`. `ApiPorts` gains `type Clock` and
+`type SecretRng`, and `ApiItemService<P>` names the service a port bundle runs. `ProductPorts` and
+the PostgreSQL tests pass `SystemClock` and `OsSecretRng`; the in-memory tests build the service
+with `sim_item_service` from `backend/tests/support/ports.rs`, on `SimClock` and
+`SeededSecretRng`. `ItemService::get` checks `always!(item.owner_id == owner_id, ...)`, and the
+composed tests' `send` calls `baukit_test::assertions::check()` after each request.
+
 ## Tests
 
 ```rust,ignore

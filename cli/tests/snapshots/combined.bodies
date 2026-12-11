@@ -1559,7 +1559,7 @@ priority = 50
 target
 .git
 
-=== 2671 backend/Cargo.toml
+=== 2695 backend/Cargo.toml
 [workspace]
 resolver = "2"
 members = [
@@ -1593,6 +1593,7 @@ baukit-runtime = "0.41.1"
 baukit-sync = "0.41.1"
 baukit-telemetry = "0.41.1"
 baukit-test = "0.41.1"
+baukit-trace = "0.41.1"
 url = "2.5.8"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
@@ -1743,7 +1744,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2172 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2217 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -1755,6 +1756,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-core.workspace = true
 axum.workspace = true
 baukit-egress.workspace = true
 baukit-flags.workspace = true
@@ -1779,7 +1781,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
-baukit-test = { workspace = true, features = ["observability", "sqlx-postgres"] }
+baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
 proptest = "1.12.0"
 serde_json.workspace = true
 tempfile = "3.27.0"
@@ -1895,19 +1897,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 3127 backend/crates/snapshot-app-bin/src/compose.rs
+=== 3219 backend/crates/snapshot-app-bin/src/compose.rs
 use std::error::Error;
 
 use axum::{Router, http::Method};
 use baukit_config::BaukitConfig;
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
 use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 
 use snapshot_app_api::finalize_api;
 use snapshot_app_api::routes;
-use snapshot_app_api::{ApiPorts, ApiState};
-
-use snapshot_app_services::ItemService;
+use snapshot_app_api::{ApiItemService, ApiPorts, ApiState};
 
 use crate::ItemStore;
 use crate::{
@@ -1918,6 +1919,8 @@ use crate::{
 pub enum ProductPorts {}
 
 impl ApiPorts for ProductPorts {
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
     type Items = ItemStore;
 }
 
@@ -1935,7 +1938,7 @@ fn client_telemetry() -> Router {
 
 /// Everything [`compose_api`] needs besides configuration.
 pub struct ApiDependencies<P: ApiPorts> {
-    pub item_service: ItemService<P::Items>,
+    pub item_service: ApiItemService<P>,
     /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
     pub rate_limit_store: Option<SharedRateLimitStore>,
 }
@@ -2354,7 +2357,7 @@ mod tests {
     }
 }
 
-=== 271 backend/crates/snapshot-app-ports/Cargo.toml
+=== 300 backend/crates/snapshot-app-ports/Cargo.toml
 [package]
 name = "snapshot-app-ports"
 version.workspace = true
@@ -2366,11 +2369,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-core.workspace = true
 snapshot-app-domain.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 1979 backend/crates/snapshot-app-ports/src/lib.rs
+=== 2252 backend/crates/snapshot-app-ports/src/lib.rs
 use std::future::Future;
 
 use snapshot_app_domain::Item;
@@ -2379,6 +2383,11 @@ use snapshot_app_domain::ItemPullPage;
 
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Time and randomness. Services read them only through these ports, so tests can pass
+/// `baukit_test::SimClock` and seeded generators; the bin crate passes the system ones.
+pub use baukit_core::clock::Clock;
+pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
 
 /// Item storage. Every read and write is scoped to the owner, so one owner never sees another's items.
 pub trait ItemRepository: Send + Sync + 'static {
@@ -2464,7 +2473,7 @@ pub(crate) async fn begin_write(
         .map_err(RepositoryError::unavailable)
 }
 
-=== 335 backend/crates/snapshot-app-services/Cargo.toml
+=== 365 backend/crates/snapshot-app-services/Cargo.toml
 [package]
 name = "snapshot-app-services"
 version.workspace = true
@@ -2476,15 +2485,17 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-trace.workspace = true
 snapshot-app-domain.workspace = true
 snapshot-app-ports.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
-=== 2728 backend/crates/snapshot-app-services/src/lib.rs
+=== 4036 backend/crates/snapshot-app-services/src/lib.rs
 use std::sync::Arc;
 
+use baukit_trace::always;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -2492,24 +2503,48 @@ use snapshot_app_domain::DomainError;
 use snapshot_app_domain::Item;
 use snapshot_app_domain::ItemPull;
 use snapshot_app_domain::ItemPullPage;
+use snapshot_app_ports::Clock;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
+use snapshot_app_ports::SecretRng;
+use snapshot_app_ports::SecretRngError;
 
-pub struct ItemService<R> {
+/// Random bytes in a UUIDv7 after its 48-bit millisecond timestamp.
+const ITEM_ID_RANDOM_BYTES: usize = 10;
+
+pub struct ItemService<R, C, S> {
     repository: Arc<R>,
+    clock: Arc<C>,
+    secret_rng: Arc<S>,
 }
 
-impl<R> Clone for ItemService<R> {
+impl<R, C, S> Clone for ItemService<R, C, S> {
     fn clone(&self) -> Self {
         Self {
             repository: Arc::clone(&self.repository),
+            clock: Arc::clone(&self.clock),
+            secret_rng: Arc::clone(&self.secret_rng),
         }
     }
 }
 
-impl<R: ItemRepository> ItemService<R> {
-    pub fn new(repository: Arc<R>) -> Self {
-        Self { repository }
+impl<R: ItemRepository, C: Clock, S: SecretRng> ItemService<R, C, S> {
+    pub fn new(repository: Arc<R>, clock: C, secret_rng: S) -> Self {
+        Self {
+            repository,
+            clock: Arc::new(clock),
+            secret_rng: Arc::new(secret_rng),
+        }
+    }
+
+    /// A UUIDv7 from the service clock and secret generator, so a test with a seeded
+    /// clock and generator gets the same ids on every run.
+    fn new_item_id(&self) -> Result<Uuid, ServiceError> {
+        let millis =
+            u64::try_from(self.clock.now().as_millisecond()).map_err(|_| ServiceError::Clock)?;
+        let mut random = [0_u8; ITEM_ID_RANDOM_BYTES];
+        self.secret_rng.fill_secret(&mut random)?;
+        Ok(uuid::Builder::from_unix_timestamp_millis(millis, &random).into_uuid())
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
@@ -2519,15 +2554,18 @@ impl<R: ItemRepository> ItemService<R> {
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn get(&self, owner_id: &str, id: Uuid) -> Result<Item, ServiceError> {
-        self.repository
+        let item = self
+            .repository
             .get(owner_id, id)
             .await?
-            .ok_or(ServiceError::NotFound)
+            .ok_or(ServiceError::NotFound)?;
+        always!(item.owner_id == owner_id, "items.get.owner_scoped");
+        Ok(item)
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn create(&self, owner_id: &str, name: String) -> Result<Item, ServiceError> {
-        let item = Item::new(Uuid::now_v7(), owner_id, name)?;
+        let item = Item::new(self.new_item_id()?, owner_id, name)?;
         self.repository.create(item).await.map_err(Into::into)
     }
 
@@ -2576,6 +2614,10 @@ pub enum ServiceError {
     Invalid(#[from] DomainError),
     #[error(transparent)]
     Repository(#[from] RepositoryError),
+    #[error("the clock is before 1970")]
+    Clock,
+    #[error(transparent)]
+    Random(#[from] SecretRngError),
 }
 
 === 711 backend/deny.toml
@@ -3264,7 +3306,7 @@ fn openapi_names_are_camel_case() {
     baukit_test::assert_openapi_camel_case(&document, STANDARD_DEFINED_NAMES);
 }
 
-=== 1580 backend/tests/support/failing.rs
+=== 1671 backend/tests/support/failing.rs
 use uuid::Uuid;
 
 use snapshot_app_api::ApiPorts;
@@ -3279,6 +3321,8 @@ pub enum FailingPorts {}
 
 impl ApiPorts for FailingPorts {
     type Items = FailingItemRepository;
+    type Clock = baukit_test::SimClock;
+    type SecretRng = baukit_test::SeededSecretRng;
 }
 
 fn outage() -> RepositoryError {
@@ -3575,15 +3619,35 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 225 backend/tests/support/ports.rs
+=== 855 backend/tests/support/ports.rs
+use baukit_test::{SeededSecretRng, SimClock};
+
 use snapshot_app_api::ApiPorts;
 use snapshot_app_bin::InMemoryItemRepository;
+use snapshot_app_ports::ItemRepository;
+use snapshot_app_services::ItemService;
 
 /// In-memory repositories for API tests.
 pub enum InMemoryPorts {}
 
+/// Seed for the test clock and generators, so item ids repeat across runs.
+pub const TEST_SEED: u64 = 7;
+
+/// An item service on a simulated clock and a seeded generator.
+pub fn sim_item_service<R: ItemRepository>(
+    repository: std::sync::Arc<R>,
+) -> ItemService<R, SimClock, SeededSecretRng> {
+    ItemService::new(
+        repository,
+        SimClock::from_seed(TEST_SEED),
+        SeededSecretRng::with_seed(TEST_SEED),
+    )
+}
+
 impl ApiPorts for InMemoryPorts {
     type Items = InMemoryItemRepository;
+    type Clock = SimClock;
+    type SecretRng = SeededSecretRng;
 }
 
 === 786 baukit-check.toml

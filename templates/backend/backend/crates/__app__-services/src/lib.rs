@@ -3,6 +3,7 @@ pub use platform::*;
 
 {% endif %}use std::sync::Arc;
 
+use baukit_trace::always;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -11,18 +12,28 @@ use {{ context.app_crate }}_domain::DomainError;
 {% endif %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
+use {{ context.app_crate }}_ports::Clock;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
+use {{ context.app_crate }}_ports::SecretRng;
+use {{ context.app_crate }}_ports::SecretRngError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
 {% endif %}
-pub struct ItemService<R> {
+/// Random bytes in a UUIDv7 after its 48-bit millisecond timestamp.
+const ITEM_ID_RANDOM_BYTES: usize = 10;
+
+pub struct ItemService<R, C, S> {
     repository: Arc<R>,
+    clock: Arc<C>,
+    secret_rng: Arc<S>,
 }
 
-impl<R> Clone for ItemService<R> {
+impl<R, C, S> Clone for ItemService<R, C, S> {
     fn clone(&self) -> Self {
         Self {
             repository: Arc::clone(&self.repository),
+            clock: Arc::clone(&self.clock),
+            secret_rng: Arc::clone(&self.secret_rng),
         }
     }
 }
@@ -57,9 +68,23 @@ impl<R: UserRepository> UserService<R> {
     }
 }
 
-{% endif %}impl<R: ItemRepository> ItemService<R> {
-    pub fn new(repository: Arc<R>) -> Self {
-        Self { repository }
+{% endif %}impl<R: ItemRepository, C: Clock, S: SecretRng> ItemService<R, C, S> {
+    pub fn new(repository: Arc<R>, clock: C, secret_rng: S) -> Self {
+        Self {
+            repository,
+            clock: Arc::new(clock),
+            secret_rng: Arc::new(secret_rng),
+        }
+    }
+
+    /// A UUIDv7 from the service clock and secret generator, so a test with a seeded
+    /// clock and generator gets the same ids on every run.
+    fn new_item_id(&self) -> Result<Uuid, ServiceError> {
+        let millis =
+            u64::try_from(self.clock.now().as_millisecond()).map_err(|_| ServiceError::Clock)?;
+        let mut random = [0_u8; ITEM_ID_RANDOM_BYTES];
+        self.secret_rng.fill_secret(&mut random)?;
+        Ok(uuid::Builder::from_unix_timestamp_millis(millis, &random).into_uuid())
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
@@ -69,15 +94,18 @@ impl<R: UserRepository> UserService<R> {
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn get(&self, owner_id: &str, id: Uuid) -> Result<Item, ServiceError> {
-        self.repository
+        let item = self
+            .repository
             .get(owner_id, id)
             .await?
-            .ok_or(ServiceError::NotFound)
+            .ok_or(ServiceError::NotFound)?;
+        always!(item.owner_id == owner_id, "items.get.owner_scoped");
+        Ok(item)
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
     pub async fn create(&self, owner_id: &str, name: String) -> Result<Item, ServiceError> {
-        let item = Item::new(Uuid::now_v7(), owner_id, name)?;
+        let item = Item::new(self.new_item_id()?, owner_id, name)?;
         self.repository.create(item).await.map_err(Into::into)
     }
 
@@ -126,4 +154,8 @@ pub enum ServiceError {
     Invalid(#[from] DomainError),
     #[error(transparent)]
     Repository(#[from] RepositoryError),
+    #[error("the clock is before 1970")]
+    Clock,
+    #[error(transparent)]
+    Random(#[from] SecretRngError),
 }

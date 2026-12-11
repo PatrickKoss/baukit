@@ -328,7 +328,6 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
     use {{ context.app_crate }}_api::router;
     use {{ context.app_crate }}_bin::InMemoryItemRepository;
     use {{ context.app_crate }}_bin::InMemoryUserRepository;
-    use {{ context.app_crate }}_services::ItemService;
     use {{ context.app_crate }}_services::UserService;
 
     let fixture = erasure::erasure_fixture().await?;
@@ -344,7 +343,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
         let verifier = auth_verifier(&config.product.auth, STARTUP_BUDGET).await?;
         let app = router(
             ApiState::<ports::InMemoryPorts> {
-                items: ItemService::new(Arc::new(InMemoryItemRepository::new())),
+                items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
                 users: users.clone(),
                 auth: AuthState::from_shared(verifier),
                 erasure: fixture.erasure.clone(),
