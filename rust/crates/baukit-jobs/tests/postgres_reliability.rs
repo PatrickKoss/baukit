@@ -123,6 +123,7 @@ async fn a_hanging_key_holds_at_most_max_per_key_slots() -> Result<(), Box<dyn E
     shutdown.trigger();
     handler.release.notify_waiters();
     task.await??;
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -158,6 +159,7 @@ async fn concurrent_claims_never_exceed_the_key_limit() -> Result<(), Box<dyn Er
         }
     }
     assert_eq!(claimed, 1);
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -190,6 +192,7 @@ async fn the_claim_counts_running_keys_through_the_partial_index() -> Result<(),
     println!("claim candidate plan:\n{plan}");
     assert!(plan.contains("job_outbox_claim_idx"), "{plan}");
     assert!(plan.contains("job_outbox_running_key_idx"), "{plan}");
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -237,6 +240,7 @@ async fn requeue_failed_resets_only_failed_rows_of_the_type() -> Result<(), Box<
         store.requeue_failed(DELIVERY, &too_many).await,
         Err(StoreError::InvalidInput(_))
     ));
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -256,6 +260,7 @@ async fn requeue_keeps_a_failed_row_whose_dedupe_key_is_active() -> Result<(), B
     assert!(active.created);
     assert!(store.requeue_failed(DELIVERY, &[failed]).await?.is_empty());
     assert_eq!(status(&pool, failed).await?, "failed");
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -290,6 +295,7 @@ async fn listen_wakes_an_idle_runner_within_half_a_second() -> Result<(), Box<dy
     shutdown.trigger();
     task.await??;
     listener.await?;
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -354,6 +360,7 @@ async fn a_slot_that_fails_every_attempt_still_schedules_the_next_slot()
         "a restart skips past the failed slot"
     );
     assert_eq!(restarted.job.status, JobStatus::Pending);
+    baukit_test::assertions::check();
     Ok(())
 }
 

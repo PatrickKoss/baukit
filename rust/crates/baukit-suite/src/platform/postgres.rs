@@ -1,5 +1,6 @@
 use super::inbox_trace::pre_read_outcome;
 use super::*;
+use baukit_trace::{always, reachable};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool};
 
@@ -122,6 +123,8 @@ impl PlatformInbox for PostgresPlatformInbox {
             }
             return outcome;
         }
+        always!(inserted == 1, "suite.inbox.exactly_one_effect", { inserted: inserted });
+        reachable!("suite.inbox.applied");
         if known {
             let mut context = EventContext::with_postgres(&mut tx);
             handle_prepared(handler, prepared.as_ref(), event, &mut context).await?;

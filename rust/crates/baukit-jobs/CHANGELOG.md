@@ -4,6 +4,7 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+- Runtime assertions from `models/JobLease`: a claim checks `jobs.lease.attempts_bounded` and `jobs.lease.at_most_one_live` on the row it took, and an owned terminal write checks `jobs.lease.write_by_latest_attempt`. A failure increments `baukit_assertion_failures_total` and logs an error; it does not change the result.
 - `baukit-trace` is a required dependency without default features. Enqueue, claim, sweep, complete, cancel, fail and cancel requests emit a `JobLease` protocol span event in every build, with the attempt, counts and ownership flags as fields and `api` or `worker` as the node. Job and worker ids stay in the trace file.
 
 ## [0.41.1] - 2026-12-08

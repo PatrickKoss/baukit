@@ -58,6 +58,7 @@ async fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), B
     }
     pool.close().await;
     drop(fixture);
+    baukit_test::assertions::check();
     Ok(())
 }
 

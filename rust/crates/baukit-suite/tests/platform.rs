@@ -103,6 +103,7 @@ fn catalog_and_typed_events_conform_to_every_fixture() {
             assert!(result.is_err(), "{}", case["name"]);
         }
     }
+    baukit_test::assertions::check();
 }
 #[derive(Deserialize)]
 struct TicketFixture {
@@ -141,6 +142,7 @@ fn shared_ticket_vectors() {
             );
         }
     }
+    baukit_test::assertions::check();
 }
 #[tokio::test]
 async fn memory_deduplicates_concurrent_events_rejects_conflicts_and_retries_failure() {
@@ -164,6 +166,7 @@ async fn memory_deduplicates_concurrent_events_rejects_conflicts_and_retries_fai
         inbox.receive(&event, [2; 32], &handler).await,
         Err(PlatformError::EventIdConflict)
     );
+    baukit_test::assertions::check();
 }
 fn request(body: &str, secret: &str, timestamp: i64) -> Request<Body> {
     let source = fixture_source();
@@ -299,6 +302,7 @@ async fn receiver_statuses_rotation_window_body_limit_and_unknown_type() {
         StatusCode::PAYLOAD_TOO_LARGE
     );
     assert_unknown_conflict_and_retry(app, &body, &handler).await;
+    baukit_test::assertions::check();
 }
 fn snapshot(revision: u64, until: i64) -> EntitlementSnapshot {
     EntitlementSnapshot {
@@ -468,6 +472,7 @@ async fn memory_cache_and_standalone_read_api() {
             .await
             .expect("unknown")
     );
+    baukit_test::assertions::check();
 }
 #[test]
 fn config_rejects_partial_settings_and_redacts_secrets() {
@@ -519,6 +524,7 @@ fn config_rejects_partial_settings_and_redacts_secrets() {
                 .is_err()
         );
     }
+    baukit_test::assertions::check();
 }
 
 struct Keys {
@@ -600,6 +606,7 @@ async fn jwks_cache_bounds_unknown_key_refresh_rotation_and_cooldown() {
         .await
         .expect("rotated kid");
     assert_eq!(source.calls.load(Ordering::SeqCst), 3);
+    baukit_test::assertions::check();
 }
 #[tokio::test]
 async fn known_ticket_keys_verify_while_the_key_endpoint_is_down_within_the_stale_window() {
@@ -645,6 +652,7 @@ async fn known_ticket_keys_verify_while_the_key_endpoint_is_down_within_the_stal
         .verify_at(&vector.ticket, vector.now)
         .await
         .expect("recovered");
+    baukit_test::assertions::check();
 }
 struct HangingKeys {
     keys: TicketJwks,
@@ -692,6 +700,7 @@ async fn concurrent_ticket_verifications_do_not_wait_for_a_hanging_refresh() {
     .await
     .expect("no verification waits on the hanging fetch");
     assert_eq!(source.calls.load(Ordering::SeqCst), 2);
+    baukit_test::assertions::check();
 }
 #[tokio::test]
 async fn guarded_jwks_fetch_uses_network_adapter_and_rejects_redirects()
@@ -721,6 +730,7 @@ async fn guarded_jwks_fetch_uses_network_adapter_and_rejects_redirects()
         Err(TicketError::KeysUnavailable)
     ));
     server.abort();
+    baukit_test::assertions::check();
     Ok(())
 }
 struct Pull {
@@ -780,6 +790,7 @@ async fn entitlement_events_pull_and_cache_but_do_not_accept_stale_or_misbound_s
         .await
         .expect("next");
     assert_eq!(next.calls.load(Ordering::SeqCst), 1);
+    baukit_test::assertions::check();
 }
 
 #[cfg(feature = "postgres")]
@@ -1031,6 +1042,7 @@ fn platform_settings_load_through_nested_environment() {
         .product
         .platform;
     assert_loaded_settings(&settings);
+    baukit_test::assertions::check();
 }
 
 struct BlockingHandler {
@@ -1078,6 +1090,7 @@ async fn cancellation_conformance(inbox: Arc<impl PlatformInbox>) {
 #[tokio::test]
 async fn memory_cancelled_handler_releases_event_id() {
     cancellation_conformance(Arc::new(InMemoryPlatformInbox::default())).await;
+    baukit_test::assertions::check();
 }
 #[cfg(feature = "postgres")]
 #[tokio::test]
@@ -1097,6 +1110,7 @@ async fn postgres_cancelled_handler_rolls_back_cache_and_releases_event_id()
         ReceiptOutcome::Duplicate
     );
     pool.close().await;
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -1185,6 +1199,7 @@ async fn hub_reads_pull_on_first_use_and_expiry_with_single_flight() {
             retry_after: ENTITLEMENT_FAILURE_COOLDOWN
         })
     );
+    baukit_test::assertions::check();
 }
 #[tokio::test]
 async fn hub_outages_serve_the_last_snapshot_until_grace_then_fail_with_retry_after() {
@@ -1262,6 +1277,7 @@ async fn hub_outages_serve_the_last_snapshot_until_grace_then_fail_with_retry_af
             stale: false
         })
     );
+    baukit_test::assertions::check();
 }
 #[tokio::test]
 async fn hub_free_fallback_maps_only_absent_and_inactive_and_keeps_revision_cursors() {
@@ -1330,6 +1346,7 @@ async fn hub_free_fallback_maps_only_absent_and_inactive_and_keeps_revision_curs
             EntitlementSourceError::Unavailable
         );
     }
+    baukit_test::assertions::check();
 }
 
 #[test]
@@ -1354,6 +1371,7 @@ fn decoder_uses_configured_source_and_distinct_prefix_and_limits_future_events()
             accepted
         );
     }
+    baukit_test::assertions::check();
 }
 #[test]
 fn ticket_metadata_none_algorithm_and_large_revisions_are_rejected() {
@@ -1408,6 +1426,7 @@ fn ticket_metadata_none_algorithm_and_large_revisions_are_rejected() {
         claims.verify_claims(&fixture.issuer, &v.audience, v.now),
         Err(TicketError::Invalid)
     );
+    baukit_test::assertions::check();
 }
 
 struct SlowKeys {
@@ -1465,6 +1484,7 @@ async fn cached_ticket_verification_does_not_wait_for_unknown_key_refresh() {
     source.release.notify_one();
     assert_eq!(refreshing.await.expect("join"), Err(TicketError::Invalid));
     assert_eq!(source.calls.load(Ordering::SeqCst), 2);
+    baukit_test::assertions::check();
 }
 
 #[test]
@@ -1481,6 +1501,7 @@ fn platform_openapi_describes_signature_headers_and_delivery_responses() {
             .get("application/json")
             .is_some()
     );
+    baukit_test::assertions::check();
 }
 
 #[test]
@@ -1496,6 +1517,7 @@ fn ticket_verifier_keeps_config_validation_details() {
         .err()
         .expect("validation errors");
     assert_eq!(errors, config.validate().expect_err("same details"));
+    baukit_test::assertions::check();
 }
 
 #[cfg(feature = "postgres")]
@@ -1630,6 +1652,7 @@ async fn postgres_prepares_without_a_connection_erases_transactionally_and_purge
 
     assert_purge_batches(&pool, &inbox).await?;
     pool.close().await;
+    baukit_test::assertions::check();
     Ok(())
 }
 
@@ -1669,6 +1692,7 @@ async fn source_failure_is_retryable_and_duplicate_receipts_need_no_pull() {
         Ok(ReceiptOutcome::Duplicate)
     );
     assert_eq!(source.calls.load(Ordering::SeqCst), 2);
+    baukit_test::assertions::check();
 }
 
 struct SkipsPreparation;
@@ -1709,6 +1733,7 @@ async fn skipped_entitlement_preparation_returns_retryable_503() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    baukit_test::assertions::check();
 }
 
 struct NoGrant;
@@ -1752,4 +1777,5 @@ async fn receiver_clock_controls_prepared_free_snapshot_deadline() {
         snapshot.valid_until,
         Clock.now().as_second() + FREE_CACHE_TTL_SECONDS
     );
+    baukit_test::assertions::check();
 }

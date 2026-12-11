@@ -42,6 +42,10 @@ its default calls existing `prepare` implementations.
 See [platform adoption](../../../docs/platform/platform-receiver.md) for migration,
 configuration, secret rotation and offline ticket verification.
 
+## Runtime assertions
+
+`PostgresPlatformInbox` checks the `ExactlyOneEffect` property of `models/SuiteInbox` before it runs the handler: the receipt insert added exactly one row (`suite.inbox.exactly_one_effect`). A failed `always!` increments `baukit_assertion_failures_total` and logs an error, and the call goes on as before. Tests call `baukit_test::assertions::check()` to fail on it.
+
 ## Features
 
 The default build contains the domain, payload catalog and validation, link protocol,

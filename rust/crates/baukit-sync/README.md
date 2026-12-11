@@ -387,6 +387,10 @@ They cover monotonic allocation, isolation between owners, rollback returning a 
 concurrent writers never sharing one, a tombstoned row pulling back in revision order, and the
 purge-horizon conformance, table ordering, batch limits, skipped busy owners, and the pull guard.
 
+## Runtime assertions
+
+`HybridLogicalClock` checks that each step moves past the previous one (`sync.hlc.never_back`), and `merge_pull_page` checks that the next cursor is not below the window's cursor (`sync.pull.cursor_never_regresses`). A failed `always!` increments `baukit_assertion_failures_total` and logs an error, and the call goes on as before. Tests call `baukit_test::assertions::check()` to fail on it.
+
 ## Metrics
 
 `merge_pull_page` adds the rows of each page to `sync_pull_rows_total`, and

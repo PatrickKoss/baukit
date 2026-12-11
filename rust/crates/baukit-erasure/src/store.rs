@@ -1,4 +1,4 @@
-use crate::kernel::{ReplayDecision, replay_decision};
+use crate::kernel::{DeletionAnswer, ReplayDecision, replay_decision};
 use crate::metrics::{Step, record_result};
 use crate::trace::{ErasureTrace, Event};
 use crate::{IDENTITY_DELETE_JOB_TYPE, IdentityAccountDeleter, IdentityDeletionError};
@@ -11,6 +11,7 @@ use baukit_audit::{AuditAction, AuditError, NoAuditEvents, TransactionalAuditEve
 use baukit_config::Secret;
 use baukit_http::{ApiError, IdempotencyKeyRule};
 use baukit_jobs::{NewJob, PostgresJobStore};
+use baukit_trace::{always, reachable};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
@@ -446,7 +447,12 @@ impl PostgresErasureStore {
         let response: Value = sqlx::query_scalar("UPDATE erasure_operations SET state = 'completed', completed_at = COALESCE(completed_at, $2), response = CASE WHEN state = 'completed' THEN response ELSE $3 END WHERE id = $1 RETURNING response")
             .bind(operation_id).bind(outcome.completed_at.map(ToSqlx::to_sqlx)).bind(serde_json::to_value(&outcome)?)
             .fetch_one(&mut **transaction).await?;
-        Ok(serde_json::from_value(response)?)
+        let completed: ErasureOutcome = serde_json::from_value(response)?;
+        always!(
+            completed.status == ErasureState::Completed && completed.operation_id == operation_id,
+            "erasure.saga.steps_forward"
+        );
+        Ok(completed)
     }
     pub(crate) async fn fail(&self, operation_id: Uuid) -> Result<bool, ErasureError> {
         let failed = sqlx::query("UPDATE erasure_operations SET state = 'failed', response = jsonb_build_object('status', 'failed', 'operationId', id) WHERE id = $1 AND state = 'pending'")
@@ -455,6 +461,16 @@ impl PostgresErasureStore {
             .await?;
         Ok(failed.rows_affected() > 0)
     }
+}
+/// `CompletedMeansErased` of `models/ErasureSaga`: an operation completes
+/// only on a provider answer that says the account is gone.
+pub(crate) fn assert_identity_erased(answer: Option<DeletionAnswer>, path: &'static str) {
+    let erased = matches!(
+        answer,
+        Some(DeletionAnswer::Deleted | DeletionAnswer::MissingAccount)
+    );
+    always!(erased, "erasure.saga.completed_means_erased", { path: path });
+    reachable!("erasure.saga.identity_completed", { path: path });
 }
 fn keyed_hash(secret: &Secret<String>, domain: &[u8], input: &str) -> Vec<u8> {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.expose().as_bytes());

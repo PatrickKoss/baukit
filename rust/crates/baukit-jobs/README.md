@@ -345,6 +345,10 @@ rollback. Concurrent cancellation and reclaim wait for the lock; claim's
 `SKIP LOCKED` selection skips the row. Keep the transaction short. The lock
 does not extend the lease deadline, so use a fresh timestamp when completing.
 
+## Runtime assertions
+
+The store checks properties of `models/JobLease` with `baukit-trace` assertions. A claim checks that the attempt it took lies in `1..=max_attempts` (`jobs.lease.attempts_bounded`) and that the new lease belongs to the claiming worker and is live (`jobs.lease.at_most_one_live`). An owned complete, cancel or failure checks that the row it changed has the lease's attempt (`jobs.lease.write_by_latest_attempt`). A failed `always!` increments `baukit_assertion_failures_total` and logs an error, and the call goes on as before. Tests call `baukit_test::assertions::check()` to fail on it.
+
 ## Claiming by job type
 
 `JobStore::claim` takes the set of job types the caller can handle and claims
