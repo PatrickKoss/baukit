@@ -51,9 +51,15 @@
   expect: deny
 - from: {namespace: netpol-tenant-open, labels: {}}
   to: {service: tempo.observability, port: 4317}
-  expect: allow
+  expect: deny
 - from: {namespace: netpol-tenant-open, labels: {}}
   to: {service: tempo.observability, port: 4318}
+  expect: deny
+- from: {namespace: netpol-tenant-open, labels: {}}
+  to: {service: otel-collector.observability, port: 4317}
+  expect: allow
+- from: {namespace: netpol-tenant-open, labels: {}}
+  to: {service: otel-collector.observability, port: 4318}
   expect: allow
 
 # Metadata endpoint and apiserver from platform namespaces.
@@ -181,6 +187,15 @@
   expect: allow
 - from: {namespace: observability, labels: {app.kubernetes.io/name: grafana}}
   to: {service: tempo.observability, port: 3200}
+  expect: allow
+- from: {namespace: observability, labels: {app.kubernetes.io/name: otel-collector}}
+  to: {service: tempo.observability, port: 4317}
+  expect: allow
+- from: {namespace: observability, labels: {app.kubernetes.io/name: otel-collector}}
+  to: {service: loki-gateway.observability, port: 80}
+  expect: deny
+- from: {namespace: observability, labels: {app.kubernetes.io/name: prometheus}}
+  to: {pod: {namespace: observability, labels: {app.kubernetes.io/name: otel-collector}}, port: 8888}
   expect: allow
 - from: {namespace: observability, labels: {app.kubernetes.io/name: grafana}}
   to: {service: kube-prometheus-stack-alertmanager.observability, port: 9093}

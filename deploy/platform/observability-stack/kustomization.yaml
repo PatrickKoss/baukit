@@ -6,6 +6,7 @@ resources:
   - kube-prometheus-stack.yaml
   - loki.yaml
   - tempo.yaml
+  - otel-collector.yaml
   - alloy.yaml
   - baukit-content.yaml
   - network-policy/observability
