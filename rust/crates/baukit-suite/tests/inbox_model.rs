@@ -13,7 +13,7 @@
 //! raises the product revision, so it must equal the highest applied one. A
 //! failure shrinks to the shortest diverging sequence.
 //!
-//! With `BAUKIT_TRACE_DIR` set, every case writes
+//! With `BAUKIT_TRACE_DIR` set, every case that records events writes
 //! `SuiteInbox/inbox_model-<case>.ndjson` for `models/trace-check.sh`.
 use std::{cell::Cell, error::Error, path::Path, time::Duration};
 
@@ -407,6 +407,9 @@ impl<'a> Driver<'a> {
             return Ok(());
         };
         let lines = database_trace_lines(self.pool).await?;
+        if lines.is_empty() {
+            return Ok(());
+        }
         let path = TraceRun::new("inbox_model", self.case)?.file_path(Path::new(&out), MODEL);
         std::fs::create_dir_all(path.parent().ok_or("trace path")?)?;
         std::fs::write(path, lines.join("\n") + "\n")?;
