@@ -59,6 +59,7 @@ baukit-trace = { path = "../baukit-trace" }
 reqwest = { workspace = true, features = ["form"] }
 testcontainers.workspace = true
 proptest = "1.12.0"
+proptest-state-machine.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 wiremock = "0.6.5"
