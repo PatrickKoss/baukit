@@ -330,18 +330,19 @@ fn adr_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
     if adrs.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(index) = read(root, ADR_INDEX)? else {
-        return Ok(vec![Problem::new(
+    let index = read(root, ADR_INDEX)?;
+    let mut found = Vec::new();
+    if index.is_none() {
+        found.push(Problem::new(
             Kind::Adr,
             ADR_INDEX,
             "missing; list every ADR with its status and keep the format there",
-        )]);
-    };
-    let mut found = Vec::new();
+        ));
+    }
     for path in adrs {
         let text = read(root, path)?.unwrap_or_default();
         found.extend(
-            adr_text_problems(&text, &index, walk::file_name(Path::new(path.as_str())))
+            adr_text_problems(&text, index.as_deref(), walk::file_name(Path::new(path.as_str())))
                 .into_iter()
                 .map(|message| Problem::new(Kind::Adr, path, message)),
         );
@@ -360,9 +361,10 @@ fn is_adr_name(name: &str) -> bool {
         && title.starts_with('-')
 }
 
-fn adr_text_problems(text: &str, index: &str, name: &str) -> Vec<String> {
+/// Without an index only the ADR's own problems count: the missing index is already one finding.
+fn adr_text_problems(text: &str, index: Option<&str>, name: &str) -> Vec<String> {
     let mut found = Vec::new();
-    if !index.contains(name) {
+    if index.is_some_and(|index| !index.contains(name)) {
         found.push(format!("missing from {ADR_INDEX}"));
     }
     if !is_known_status(adr_status(text)) {
