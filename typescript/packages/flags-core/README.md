@@ -31,14 +31,15 @@ another type.
 
 ## OFREP refresh
 
-`createOfrepProvider({ baseUrl })` evaluates flags over OFREP against `baseUrl`, usually the
-product's own API, which forwards to flagd. Its promises never reject: an unreachable server, a
+`createOfrepProvider({ baseUrl, fetch })` evaluates flags over OFREP against `baseUrl`, usually the
+product's own API, which forwards to flagd. Pass `createApiFetch` from `@baukit/api-runtime` so
+each call carries the trace and request id. Its promises never reject: an unreachable server, a
 timeout (500 ms by default) or a malformed answer resolves to the default with an error code.
 `evaluateAll` returns every flag for `store.replace`, or `undefined` when the refresh failed, so the
 store keeps its last values.
 
 ```ts
-const provider = createOfrepProvider({ baseUrl: '/api/' });
+const provider = createOfrepProvider({ baseUrl: '/api/', fetch: createApiFetch(apiOptions) });
 const values = await provider.evaluateAll({ targetingKey: userId });
 if (values !== undefined) store.replace(values);
 ```

@@ -15,8 +15,8 @@ const DEFAULT_TIMEOUT_MS = 500;
 export interface OfrepProviderOptions {
   /** The origin that serves `/ofrep/v1/evaluate/flags`, such as the product's own API. */
   readonly baseUrl: string;
-  /** Defaults to the global `fetch`. */
-  readonly fetch?: typeof fetch;
+  /** The transport, usually `createApiFetch` from `@baukit/api-runtime`, so calls join the request trace. */
+  readonly fetch: typeof fetch;
   /** Extra request headers, such as a CSRF token. */
   readonly headers?: Readonly<Record<string, string>>;
   /** Gives up after this many milliseconds. Defaults to 500. */
@@ -37,7 +37,7 @@ export interface OfrepProvider {
 }
 
 export function createOfrepProvider(options: OfrepProviderOptions): OfrepProvider {
-  const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const fetcher = options.fetch;
   const base = options.baseUrl.endsWith('/') ? options.baseUrl : `${options.baseUrl}/`;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 

@@ -1,3 +1,5 @@
+use baukit_telemetry::MetricLabel;
+
 use crate::result::FlagResult;
 
 /// Counter of flag evaluations, by `key`, `variant` and `reason`.
@@ -24,9 +26,13 @@ pub(crate) fn record<T>(provider: &'static str, result: &FlagResult<T>) {
     );
     metrics::counter!(
         FEATURE_FLAG_EVALUATIONS_TOTAL,
-        "key" => result.key.clone(),
-        "variant" => variant.to_owned(),
-        "reason" => reason,
+        "key" => declared(&result.key).as_label(),
+        "variant" => declared(variant).as_label(),
+        "reason" => result.reason.as_str(),
     )
     .increment(1);
+}
+
+fn declared(value: &str) -> MetricLabel {
+    MetricLabel::bounded(value.to_owned())
 }

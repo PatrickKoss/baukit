@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 baukit-egress.workspace = true
+baukit-telemetry.workspace = true
 http.workspace = true
 metrics.workspace = true
 serde.workspace = true
