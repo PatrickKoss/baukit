@@ -77,6 +77,16 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --default-service-account=default
+  # flux bootstrap applies the upstream controllers with field manager "flux", so server-side apply
+  # keeps fields like the upstream limits.cpu that the resources patches above drop. Taking over
+  # that manager's fields lets the flux-system Kustomization remove them.
+  - target:
+      kind: Deployment
+      name: kustomize-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --override-manager=flux
   - target:
       group: kustomize.toolkit.fluxcd.io
       kind: Kustomization

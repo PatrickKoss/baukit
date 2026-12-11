@@ -196,6 +196,7 @@ class FluxLockdownComponentTest(unittest.TestCase):
             "--no-cross-namespace-refs=true",
             "--no-remote-bases=true",
             "--default-service-account=default",
+            "--override-manager=flux",
         }
         expected = {
             "source-controller": set(),
@@ -207,6 +208,10 @@ class FluxLockdownComponentTest(unittest.TestCase):
         for name, flags in expected.items():
             with self.subTest(controller=name):
                 self.assertEqual(lockdown.intersection(args[name]), flags)
+        for doc in by_kind(docs, "Deployment"):
+            with self.subTest(cpu_limit=doc["metadata"]["name"]):
+                limits = doc["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]
+                self.assertNotIn("cpu", limits)
         [sync] = by_kind(docs, "Kustomization")
         self.assertEqual(sync["spec"]["serviceAccountName"], "kustomize-controller")
 

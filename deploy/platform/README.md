@@ -323,7 +323,7 @@ live Deployments and fails `up` when a flag is missing:
 
 | Controller | Flags |
 |---|---|
-| kustomize-controller | `--no-cross-namespace-refs=true`, `--no-remote-bases=true`, `--default-service-account=default` |
+| kustomize-controller | `--no-cross-namespace-refs=true`, `--no-remote-bases=true`, `--default-service-account=default`, `--override-manager=flux` |
 | helm-controller | `--no-cross-namespace-refs=true` |
 | notification-controller | none |
 
@@ -331,6 +331,11 @@ live Deployments and fails `up` when a flag is missing:
 `<PLATFORM_GITOPS_PATH>/flux-system/kustomization.yaml` must carry the same patches inline. A remote
 component does not work there, because `--no-remote-bases` refuses it. The last patch gives the
 bootstrap Kustomization `serviceAccountName: kustomize-controller`; the verifier checks that too.
+
+`flux bootstrap` applies the upstream controllers with field manager `flux`, so server-side apply
+keeps their `limits.cpu: 1000m` after the resources patches replace the block. `--override-manager=flux`
+lets the flux-system Kustomization take over and drop those fields, and the verifier fails with
+`<controller> cpu limit <value>` while a live controller still has a CPU limit.
 
 The component's `images:` list pins each controller of Flux v2.10.2 by multi-arch index digest, and
 `flux_lockdown_images` in `flux-lockdown.sh` lists the same references. The GitOps repository's

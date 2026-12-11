@@ -1,0 +1,32 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: delivery-controller-rbac
+policies:
+  - ../../policies/restrict-wildcard-rbac.yaml
+  - ../../policies/restrict-secret-list-rbac.yaml
+exceptions:
+  - ../../exceptions/delivery-controller-rbac.yaml
+resources:
+  - resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: restrict-wildcard-rbac
+    kind: ClusterRole
+    resources: [crd-controller-flux-system, flux-edit-flux-system, flux-view-flux-system, flagger]
+    result: skip
+  - isValidatingPolicy: true
+    policy: restrict-secret-list-rbac
+    kind: ClusterRole
+    resources: [crd-controller-flux-system]
+    result: skip
+  - isValidatingPolicy: true
+    policy: restrict-wildcard-rbac
+    kind: ClusterRole
+    resources: [crd-controller-copy, crd-controller-flux-system-unlabelled]
+    result: fail
+  - isValidatingPolicy: true
+    policy: restrict-secret-list-rbac
+    kind: ClusterRole
+    resources: [crd-controller-copy, crd-controller-flux-system-unlabelled]
+    result: fail

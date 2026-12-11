@@ -14,6 +14,7 @@ flux_lockdown_expected_args=(
   "kustomize-controller --no-cross-namespace-refs=true"
   "kustomize-controller --no-remote-bases=true"
   "kustomize-controller --default-service-account=default"
+  "kustomize-controller --override-manager=flux"
   "helm-controller --no-cross-namespace-refs=true"
 )
 
@@ -50,7 +51,8 @@ flux_lockdown_wait() {
 
 # Usage: flux_lockdown_missing. Prints one "<controller> <flag>" line per lockdown flag the live
 # controllers lack, one "<controller> image <ref>" line per controller not running its pinned
-# image, and "flux-system serviceAccountName" when the bootstrap Kustomization exists without
+# image, one "<controller> cpu limit" line per controller whose live container keeps a CPU limit,
+# and "flux-system serviceAccountName" when the bootstrap Kustomization exists without
 # spec.serviceAccountName=kustomize-controller.
 flux_lockdown_missing() {
   local entry controller flag args
@@ -68,6 +70,12 @@ flux_lockdown_missing() {
     live_image=$(kubectl -n flux-system get deployment "$controller" \
       -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null) || live_image=
     [[ $live_image == "$image" ]] || printf '%s image %s\n' "$controller" "$image"
+  done
+  local cpu_limit
+  for controller in "${flux_lockdown_controllers[@]}"; do
+    cpu_limit=$(kubectl -n flux-system get deployment "$controller" \
+      -o jsonpath='{.spec.template.spec.containers[0].resources.limits.cpu}' 2>/dev/null) || cpu_limit=
+    [[ -z $cpu_limit ]] || printf '%s cpu limit %s\n' "$controller" "$cpu_limit"
   done
   local sync_sa
   if sync_sa=$(kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io flux-system \
