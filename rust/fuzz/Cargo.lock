@@ -255,6 +255,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 name = "baukit-audit"
 version = "0.41.1"
 dependencies = [
+ "baukit-core",
  "jiff 1.0.0",
  "jiff-sqlx",
  "serde",
@@ -273,6 +274,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "baukit-audit",
+ "baukit-core",
  "baukit-credential-vault",
  "baukit-egress",
  "baukit-http",
@@ -316,6 +318,8 @@ version = "0.41.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
+ "getrandom 0.4.4",
+ "jiff 1.0.0",
  "serde",
  "serde_json",
  "thiserror",
@@ -378,6 +382,7 @@ dependencies = [
  "axum",
  "baukit-audit",
  "baukit-config",
+ "baukit-core",
  "baukit-egress",
  "baukit-http",
  "baukit-jobs",
@@ -468,6 +473,7 @@ version = "0.41.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
+ "baukit-core",
  "baukit-http",
  "jiff 1.0.0",
  "serde",
@@ -481,6 +487,7 @@ dependencies = [
 name = "baukit-jobs"
 version = "0.41.1"
 dependencies = [
+ "baukit-core",
  "baukit-resilience",
  "baukit-runtime",
  "baukit-telemetry",
@@ -570,6 +577,7 @@ dependencies = [
  "axum",
  "baukit-auth",
  "baukit-config",
+ "baukit-core",
  "baukit-http",
  "baukit-resilience",
  "baukit-telemetry",
@@ -584,6 +592,8 @@ dependencies = [
 name = "baukit-resilience"
 version = "0.41.1"
 dependencies = [
+ "baukit-core",
+ "jiff 1.0.0",
  "tokio",
 ]
 
@@ -677,6 +687,7 @@ dependencies = [
  "baukit-integrations",
  "baukit-openapi",
  "baukit-ops",
+ "baukit-trace",
  "jiff 1.0.0",
  "jsonschema",
  "pem",
@@ -698,6 +709,7 @@ dependencies = [
 name = "baukit-trace"
 version = "0.41.1"
 dependencies = [
+ "metrics",
  "thiserror",
  "tracing",
 ]
@@ -1579,14 +1591,14 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "r-efi 6.0.0",
+ "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
 ]
@@ -2205,7 +2217,7 @@ version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "libc",
 ]
 
@@ -2942,7 +2954,7 @@ checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
  "aws-lc-rs",
  "bytes",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "lru-slab",
  "rand 0.10.3",
  "rand_pcg",
@@ -2988,9 +3000,9 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
@@ -3009,7 +3021,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
 dependencies = [
  "chacha20",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "rand_core 0.10.1",
 ]
 
@@ -4642,7 +4654,7 @@ version = "1.29.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a06f08a856b009bc7bbaf7d3e79808595d032dd19074c0c2ef26e49e03e6bdc"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "js-sys",
  "serde_core",
  "sha1_smol",
