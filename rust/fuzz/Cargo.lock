@@ -362,6 +362,7 @@ name = "baukit-egress"
 version = "0.41.1"
 dependencies = [
  "axum",
+ "baukit-core",
  "baukit-http",
  "baukit-resilience",
  "baukit-telemetry",
@@ -513,6 +514,7 @@ dependencies = [
  "base64 0.23.1",
  "baukit-auth",
  "baukit-config",
+ "baukit-core",
  "baukit-egress",
  "baukit-ratelimit",
  "baukit-telemetry",
