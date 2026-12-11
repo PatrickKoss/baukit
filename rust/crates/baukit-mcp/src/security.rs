@@ -461,7 +461,13 @@ async fn screen_post_body<V: IdentityVerifier, S: RateLimitStore, A: Authenticat
             "batch_not_supported",
         )));
     }
+    if has_fractional_id(message.get("id")) {
+        return Err(Box::new(invalid_id()));
+    }
     if is_cancel_notification(&message) {
+        if has_fractional_id(message.pointer("/params/requestId")) {
+            return Err(Box::new(invalid_id()));
+        }
         if let Some(id) = message
             .pointer("/params/requestId")
             .and_then(|id| serde_json::from_value(id.clone()).ok())
@@ -483,6 +489,23 @@ async fn screen_post_body<V: IdentityVerifier, S: RateLimitStore, A: Authenticat
         )));
     }
     Ok(Request::from_parts(parts, Body::from(bytes)))
+}
+
+fn has_fractional_id(id: Option<&Value>) -> bool {
+    id.is_some_and(|id| id.is_number() && !id.is_i64() && !id.is_u64())
+}
+
+fn invalid_id() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": {"code": -32600, "message": "Invalid Request: id must be a string or an integer"},
+        })),
+    )
+        .into_response()
 }
 
 fn is_cancel_notification(message: &Value) -> bool {
