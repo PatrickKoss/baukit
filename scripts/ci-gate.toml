@@ -274,6 +274,8 @@ migrations = 30
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
 "docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
+# cli/src/generate/skills.rs embeds the skills into every generated product.
+"agent-skills/skills/**" = ["cli", "fixtures", "native-android"]
 # Only scripts-tests runs the script unit tests and only the release workflow runs the release
 # scripts; scripts-tests, python-lint and shell-lint cover them in the fast lane.
 "scripts/test_*.py" = []
