@@ -1540,7 +1540,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2767 docs/threat-model.md
+=== 3050 docs/threat-model.md
 # snapshot-app threat model
 
 The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
@@ -1552,6 +1552,14 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 | Local device data | product content | device storage scoped to the signed-in subject | TODO(owner) |
 | Telemetry and logs | operational | TODO(owner) | TODO(owner) |
 | Product data classes | TODO(owner) | TODO(owner) | TODO(owner) |
+
+## Trust zones
+
+The zones are the subgraphs of the container view in [architecture.md](architecture.md), which `baukit architecture` renders from the same capabilities. Each trust boundary below crosses from one zone to another.
+
+| Zone | Holds |
+|---|---|
+| Clients | mobile app |
 
 ## Trust boundaries
 

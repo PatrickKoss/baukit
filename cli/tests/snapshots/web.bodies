@@ -1546,49 +1546,6 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 3919 docs/threat-model.md
-# snapshot-app threat model
-
-The template generated this file from the capabilities in `baukit.toml`. Each pre-filled row names a boundary the generated code has and the test or check that covers it. Replace every `TODO(owner)` before the first release, and add a row when you add a route, webhook, integration, queue or file upload.
-
-## Data classes
-
-| Class | Kind | Stores | Retention and erasure |
-|---|---|---|---|
-| Local device data | product content | device storage scoped to the signed-in subject | TODO(owner) |
-| Telemetry and logs | operational | TODO(owner) | TODO(owner) |
-| Product data classes | TODO(owner) | TODO(owner) | TODO(owner) |
-
-## Trust boundaries
-
-| Boundary | Entry points | Identity |
-|---|---|---|
-| browser to web app | static bundle and its Content Security Policy, `POST /csp-reports` (violation reports, no credentials) in `web/nginx/default.conf` | none |
-| API to third parties | TODO(owner) | TODO(owner) |
-
-## Threats
-
-| ID | Boundary | STRIDE | Threat | Control | Test | Proved by | Status |
-|---|---|---|---|---|---|---|---|
-| W-01 | browser to web app | T | Injected inline script runs | Content Security Policy hashes every inline script, the build check fails otherwise | `web/csp/check-build.test.ts` | - | covered |
-| W-02 | browser to web app | I | Token written to `localStorage`, `sessionStorage` or IndexedDB | `ts-token-web-storage` ast-grep rule | `baukit check patterns` | - | covered |
-| W-05 | browser to web app | T | A changed or added script skims the page | `integrity` on every script tag and an import map for `import()`; the build fails for a script `web/csp/script-inventory.json` does not list | `web/csp/script-inventory.test.ts` | - | covered |
-| W-06 | browser to web app | D, T | Anonymous callers flood `/csp-reports` or forge log lines | rate limit, 16 KiB body cap, content type allowlist, JSON-escaped log line | `web/scripts/image-smoke.sh`, which the product gate does not run | - | untested |
-| W-07 | browser to web app | I | An access log line or violation report logs a sign-in code or reset token from a URL's query string | nginx logs only named fields and cuts URLs at the query string | `web/scripts/image-smoke.sh`, which the product gate does not run | - | untested |
-| O-01 | operator to ops port | S, E, I | `PUT /ops/log-level` reachable without the admin token or from the public API, exposing `debug` fields | route mounted only with `ops.admin_token`, rate limited, absent from the API router; the override reverts after its TTL | `backend/tests/log_level_mount.rs::the_log_level_route_is_absent_without_an_admin_token`, `backend/tests/log_level_mount.rs::the_log_level_route_rejects_a_wrong_token`, `backend/tests/log_level_mount.rs::the_log_level_route_answers_429_once_the_ip_quota_is_used_up` | - | covered |
-| T-01 | API to third parties | S, I | TODO(owner) | outbound HTTP through `baukit-egress` | TODO(owner) | - | open |
-
-## Protocols to model
-
-A flow that spans transactions, processes or devices and retries can lose or double work in an interleaving no unit test reaches. List each such flow the product adds here, and write a TLA+ model in `models/` for it with the `baukit-model` skill. Baukit's gate already checks the protocols of its own crates (job leases, sync pull, erasure, suite delivery), so list only what the product builds on top of them. Typical candidates:
-
-| Protocol | Why it needs a model | Model | Status |
-|---|---|---|---|
-| Purchase reconciliation with RevenueCat or a store | a webhook, a client restore and a periodic sync can each grant or revoke the same entitlement in any order | TODO(owner) | candidate |
-| Inbound webhook handling with retries | the provider redelivers after a timeout while the first delivery still runs, so the side effect must happen once | TODO(owner) | candidate |
-
-Mark a row `modelled` once `models/README.md` lists its model, or `not needed` with the reason.
-
 === 268 eslint.config.mjs
 import { library } from './web/node_modules/@baukit/eslint-config/index.js';
 
