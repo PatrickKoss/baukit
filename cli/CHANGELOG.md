@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check observability` fails a dashboard panel that charts a quantile of `http_request_duration_seconds`, `egress_request_duration_seconds`, `db_pool_acquire_duration_seconds` or `worker_job_duration_seconds` without `"exemplar": true` on a target. The generated API dashboard turns exemplars on for its p95 panel.
 - `baukit observe` prints a LogQL metric query (`count_over_time`, `rate`) as one line per series with its labels, like a PromQL result. Before, it printed the sample values as log lines and dropped the labels.
 - New skills `baukit-alert-triage`, `baukit-log-analysis`, `baukit-metrics-analysis`, `baukit-postmortem`, `baukit-model-based-testing` and `baukit-flags`. The triage skills carry recorded `evals/` cases, and the nightly `skill-evals` step replays them through `baukit observe` against a local server that plays Alertmanager, Prometheus, Loki and Tempo.
 - `baukit-model` covers Apalache inductive invariants and the upkeep after `baukit models stale` lists a commit; `baukit-quality-gates` covers blessing snapshots; `baukit-add-endpoint` covers the oasdiff breaking check and `assert_response_matches_openapi`; `qa` keeps a feature map in `docs/qa/` and writes its report to `.qa/` instead of `docs/`.

@@ -61,6 +61,13 @@ collector samples at the tail: it keeps every error trace (a request answered wi
 trace outside `production`. In `production` it keeps 25% of the traces with protocol events and
 10% of the rest. Leave the head sampler at its default 1.0 so the collector sees whole traces.
 
+The collector adds the sending pod's `k8s.namespace.name`, `k8s.pod.name` and `k8s.deployment.name`
+to every span's resource, and its `baukit.dev/workload` label as `baukit.workload`. It finds the pod
+by the connection's source IP, so export straight to the collector, not through another collector or
+a proxy. Under a Flagger canary, `baukit.workload` is `<fullname>-api-primary` on the primary and
+`<fullname>-api` on the canary, so TraceQL such as `{ resource.baukit.workload = "shop-api" }`
+selects the canary's traces and `=~ ".*-primary"` the primary's.
+
 `baukit-http` records `http_requests_total`, `http_request_duration_seconds`
 and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
 gauges when the database feature is on, and the worker runtime adds the
@@ -150,7 +157,7 @@ conversion. Prometheus stores the exemplars only with `--enable-feature=exemplar
 Grafana shows them on a panel once the Prometheus datasource has an exemplar link to the trace
 datasource. The local platform sets both. The service overview dashboard turns exemplars on for its p95
 panels of these histograms, so a dot on the panel opens the trace in Tempo. `check-dashboards.py`
-fails a panel that charts a quantile of one of them without `"exemplar": true` on a target. The worker's operations listener serves the same
+fails a panel that charts a quantile of one of them without `"exemplar": true` on a target. `baukit check observability` applies the same rule to a product's dashboards, and the generated API dashboard passes it. The worker's operations listener serves the same
 exemplars for `worker_job_duration_seconds` and mounts the same log-level route.
 
 For logs, both packs can provision a Loki datasource whose `trace_id` field links to the trace

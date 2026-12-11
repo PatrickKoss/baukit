@@ -336,6 +336,10 @@ replica count, 1 when the field is absent, and runs the canary at the primary's 
 one pod and `api.replicas` has no effect; enable autoscaling to run more, and Flagger copies the
 HPA to `<fullname>-api-primary`.
 
+On the baukit platform the OTel Collector tags each span with the sending pod's workload label as the
+resource attribute `baukit.workload`, so Tempo tells the tracks apart the same way:
+`<fullname>-api-primary` on the primary, `<fullname>-api` on the canary.
+
 ## Web app
 
 `web.enabled` adds a Deployment, Service, optional `HTTPRoute` and NetworkPolicy for the product web
