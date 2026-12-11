@@ -63,6 +63,7 @@ fn main() -> ExitCode {
                     out,
                 },
         } => models_trace(dir, models, out),
+        Commands::Observe(command) => report(baukit_cli::observe::run(&command)),
     }
 }
 

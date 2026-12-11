@@ -135,6 +135,11 @@ pub struct ObservabilityConfig {
     /// Further packs, each checked alone against its own metric lists.
     #[serde(default)]
     pub packs: Vec<ObservabilityPack>,
+    /// Directory holding `<slug>.md` for each `runbook_url: RUNBOOK_BASE_URL/<slug>` in `rules`.
+    pub runbooks: Option<String>,
+    /// Further rule files or directories whose alerts need runbooks but are not PromQL, such as Loki rules.
+    #[serde(default)]
+    pub runbook_rules: Vec<String>,
 }
 
 /// A pack of dashboards and rules with its own allowed metrics, such as one over third-party metrics.
@@ -151,6 +156,11 @@ pub struct ObservabilityPack {
     /// Whether the pack may query Baukit's metric catalog; `false` matches `--no-catalog`.
     #[serde(default = "default_catalog")]
     pub catalog: bool,
+    /// Directory holding `<slug>.md` for each `runbook_url: RUNBOOK_BASE_URL/<slug>` in `rules`.
+    pub runbooks: Option<String>,
+    /// Further rule files or directories whose alerts need runbooks but are not PromQL.
+    #[serde(default)]
+    pub runbook_rules: Vec<String>,
 }
 
 const fn default_catalog() -> bool {

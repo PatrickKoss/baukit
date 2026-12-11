@@ -58,6 +58,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: ModelsCommand,
     },
+    /// Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo for triage.
+    Observe(crate::observe::ObserveCommand),
 }
 
 #[derive(Debug, Args)]

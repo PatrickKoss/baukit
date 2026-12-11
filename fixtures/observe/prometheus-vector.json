@@ -1,0 +1,10 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "vector",
+    "result": [
+      {"metric": {"to": "open", "service": "orders-api", "user": "carol@example.net"}, "value": [1765353600, "4"]},
+      {"metric": {"to": "half_open", "service": "orders-api"}, "value": [1765353600, "2"]}
+    ]
+  }
+}

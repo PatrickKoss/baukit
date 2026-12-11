@@ -31,6 +31,7 @@ mod generate;
 mod identity;
 mod manifest;
 pub mod models;
+pub mod observe;
 mod openapi_client;
 pub mod policy;
 mod ports;

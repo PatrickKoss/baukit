@@ -157,6 +157,11 @@ metrics.
 
 Every alert gets a `runbook_url` and a runbook file. The runbook says what the
 alert means and what to check first.
+Set `runbooks = "docs/runbooks"` under `[observability]` (and on a pack) and
+`baukit check runbooks` checks that every alert's runbook exists, has the five
+sections and has at least one `triage` block that `baukit observe triage` can run.
+List Loki rule directories under `runbook-rules`, so their alerts need runbooks
+without being read as PromQL.
 
 ## Run the checks
 
