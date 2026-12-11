@@ -35,6 +35,11 @@ Changes from upstream, datasource references only. Hard-coded `prometheus` uids 
 becomes Grafana's built-in expression uid `__expr__`. `__inputs` and `__requires` are dropped because
 the sidecar does not resolve them. `uid` is `baukit-platform-cnpg` and `id` is null.
 
+baukit adds panels for the signals its CNPG alerts watch: predicted free space in 24 hours and inode
+use over time in the Storage & I/O row, WAL size as a share of its volume in the Write Ahead Log row,
+and a collapsed Pooler and exporter row with PgBouncer clients waiting and instance pods that have no
+collector metrics. Upstream updates keep these panels.
+
 To update, download the new file at a pinned commit, apply the same changes, record the new commit
 and sha256 here, and add any new metric names to `metrics.txt` after checking them against the
 operator's `config/manager/default-monitoring.yaml` at the pinned operator version.
