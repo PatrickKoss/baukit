@@ -21,6 +21,7 @@ mod operability;
 mod patterns;
 mod policy;
 mod proofs;
+mod runbooks;
 mod security;
 mod security_txt;
 mod suppressions;
@@ -139,6 +140,7 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(trace_build::TraceBuild),
         Box::new(models::ModelTraces),
         Box::new(proofs::Proofs),
+        Box::new(runbooks::Runbooks),
     ]
 }
 

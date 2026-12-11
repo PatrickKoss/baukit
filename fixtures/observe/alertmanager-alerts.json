@@ -1,0 +1,29 @@
+[
+  {
+    "labels": {
+      "alertname": "BaukitEgressCircuitOpen",
+      "severity": "warning",
+      "service": "orders-api",
+      "environment": "testing",
+      "destination": "payments"
+    },
+    "annotations": {
+      "summary": "Egress circuit open",
+      "description": "Reported by on-call ana.lopez@example.com while testing"
+    },
+    "startsAt": "2026-12-10T08:00:00Z",
+    "status": {"state": "active", "silencedBy": [], "inhibitedBy": []}
+  },
+  {
+    "labels": {
+      "alertname": "BaukitHighErrorBudgetBurnFast",
+      "severity": "critical",
+      "service": "orders-api",
+      "environment": "testing",
+      "user_id": "u-42"
+    },
+    "annotations": {"summary": "Fast 5xx error-budget burn"},
+    "startsAt": "2026-12-10T07:55:00Z",
+    "status": {"state": "active", "silencedBy": [], "inhibitedBy": []}
+  }
+]

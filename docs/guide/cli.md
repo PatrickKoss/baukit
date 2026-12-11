@@ -41,6 +41,7 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit evidence --release TAG` | Collects SBOMs, VEX, provenance, the gate summary, policy reports, signed restore drill records and the control matrix into one archive signed with the product cosign key. Flags: `--root`, `--out`, `--repo`, `--attestations`, `--gate-dir`, `--policy-reports`, `--restore-drills`, `--key`, `--public-key`, `--signing-config`, `--allow-missing`. See [Compliance](compliance.md#collect-the-evidence-of-a-release). |
 | `baukit models check [NAME...]` | Model-checks every TLA+ model under `models/`. |
 | `baukit models trace` | Checks the golden traces, or with `--collect DIR` the traces every process of a run wrote under `DIR`. |
+| `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 
 `new`, `doctor`, `generate`, `compliance` and `evidence` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict and
@@ -192,6 +193,42 @@ Paste each block into the named file and remove it once the release is a day old
 one app pins two different `@baukit/*` versions. It skips `fixtures`, `node_modules`, `target` and
 `vendor` directories.
 
+## `baukit observe`
+
+`baukit observe` reads Alertmanager, Prometheus, Loki and Tempo and never writes to them. Every
+request is a GET against a query or listing endpoint. It runs `curl`, so `curl` must be on `PATH`.
+
+| Command | Does |
+| --- | --- |
+| `baukit observe alerts` | Lists the active alerts. |
+| `baukit observe runbook ALERT` | Prints the runbook whose `# ALERT` title matches. |
+| `baukit observe query --template ID --set service=api` | Runs the triage block `id=ID`, filling its placeholders from `--set`. |
+| `baukit observe trace ID` | Summarizes a Tempo trace: spans, error spans and services. |
+| `baukit observe triage --alert ALERT` | Runs every triage block of the alert's runbook. |
+| `baukit observe triage --payload FILE` | The same for each alert of an Alertmanager webhook body; `-` reads stdin. |
+
+A runbook block runs only when its info string carries `triage` and an id, such as
+```` ```promql triage id=retry-rate expect="> 1" ````. Triage fills `<service>`, `<environment>`
+and `<namespace>` from the alert labels and `<window>` from `--window` (default `15m`, at most
+`24h`). It skips a block with a placeholder it has no value for, and ignores a label value that
+is not a plain identifier, so a payload cannot inject query text. `expect` compares the first
+sample and prints `met` or `not met`. PromQL runs as an instant query and keeps 50 series; LogQL
+runs over the window and returns at most 100 lines.
+
+Output and the evidence log are redacted: emails, bearer tokens, JWTs, API keys, cookies and the
+user, subject, owner, tenant and device id fields. `--raw` prints unredacted results and works
+only on an interactive terminal. Each query appends one NDJSON record to `--evidence` (default
+`.observe/evidence.ndjson`) with the query, the time range, the SHA-256 of the redacted result and
+its first lines.
+
+| Flag | Default |
+| --- | --- |
+| `--runbooks DIR` | `docs/runbooks`, repeatable |
+| `--alertmanager-url` | `$BAUKIT_ALERTMANAGER_URL`, else `http://127.0.0.1:9093` |
+| `--prometheus-url` | `$BAUKIT_PROMETHEUS_URL`, else `http://127.0.0.1:9090` |
+| `--loki-url` | `$BAUKIT_LOKI_URL`, else `http://127.0.0.1:3100` |
+| `--tempo-url` | `$BAUKIT_TEMPO_URL`, else `http://127.0.0.1:3200` |
+
 ## `baukit check`
 
 ```sh
@@ -226,6 +263,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`, or `AGENTS.md` is not a symlink to `CLAUDE.md`. |
 | `docs` | A Markdown file under `docs/` has no link from `docs/README.md` or from a `README.md` index it links to (`unindexed`); an ADR is missing from `docs/adr/README.md`, has a status outside the vocabulary or lacks `## Enforced by` or `## History` (`adr`); a plan in `docs/plans/` has only `[x]` and `[-]` items, or a file named like a plan sits outside `docs/plans/` (`plan`); a file is named `baukit-*-upgrade.md`, `*-adoption.md` or `*AUDIT*.md` (`tracker`); a Markdown file under `docs/` or at the root names a Linux or macOS home directory path, with at least one folder after the user name, outside a URL (`home-path`); or `baukit.toml` sets `[release] live = true` and `docs/threat-model.md` still has a `TODO(owner)` outside a code span (`threat-model-todo`). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. See [product docs](quality-gates.md#product-docs). |
 | `observability` | A dashboard or rule from `[observability]` in `baukit-check.toml` names an unknown metric or breaks a naming rule. Without that table it prints a note and passes. |
+| `runbooks` | An alert in the `[observability]` rules or `runbook-rules` has no `runbook_url`, or its `RUNBOOK_BASE_URL/<slug>` has no `<slug>.md` in `runbooks`; a runbook lacks one of `## Meaning`, `## Impact`, `## First checks`, `## Fix` and `## Escalation`, or has no `triage` block; a `promql` or `logql` block has unbalanced brackets or an open string, a `logql` block has no stream selector, or a triage block has no `id`, repeats an id, has an `expect` that is not an operator and a number, or uses a placeholder other than `<service>`, `<environment>`, `<namespace>` and `<window>`. Every finding is a note in 0.43 and does not fail the check. Without `runbooks` set it passes. |
 | `template-files` | A file listed in `.baukit/template-files.toml` no longer has its recorded SHA-256. When `template_version` in `baukit.toml` equals the CLI's, it also renders the template-owned files: one missing on disk is an error, and a tracked one that differs from the render is an error. Without the manifest it prints a note and passes. |
 | `proofs` | A proof breaks the [header grammar](../verification.md#proof-headers), a `Guards:` or `Mutant:` line no longer matches the code, a Kani harness does not call a function it guards (directly or through a helper in the same file), a Verus twin has no equivalence proof, or Kani harnesses exist and no script or workflow runs `cargo kani`. A product also fails above 8 Kani harnesses, 2 Verus twins, 6 fuzz targets or 2 TLA+ models. |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |

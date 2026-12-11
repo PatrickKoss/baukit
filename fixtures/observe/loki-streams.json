@@ -1,0 +1,17 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "streams",
+    "result": [
+      {
+        "stream": {"service": "orders-api", "environment": "testing", "level": "error"},
+        "values": [
+          ["1765353590000000000", "level=error msg=\"egress call failed\" destination=payments user_email=dave@example.com trace_id=4bf92f3577b34da6a3ce929d0e0e4736"],
+          ["1765353580000000000", "level=error msg=\"retrying\" Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.c2lnbmF0dXJl"],
+          ["1765353570000000000", "level=warn msg=\"upstream said\" Cookie: session=abc123; theme=dark"],
+          ["1765353560000000000", "{\"level\":\"error\",\"owner_id\":\"o-77\",\"api_key\":\"sk_live_51Habcdef\"}"]
+        ]
+      }
+    ]
+  }
+}
