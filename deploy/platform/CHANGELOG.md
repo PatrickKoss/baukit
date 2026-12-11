@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Breaking: services export traces to the new OTel Collector (contrib 0.167.0, `otel-collector.observability:4317`), which tail-samples them and forwards them to Tempo. Tempo admits OTLP only from the collector, so a product with `config.otlpEndpoint` on Tempo or an egress rule to the `tempo` pods must move both to `otel-collector`. The generated `deploy/gitops/base/helmrelease.yaml` does. The collector keeps every error trace, every trace over 1s and every trace outside `production`; in `production` it keeps 25% of the traces with protocol events and 10% of the rest. `BaukitOtelCollectorRefusedSpans` and `BaukitOtelCollectorDroppedSpans` alert on spans it refuses or cannot deliver.
 - `Baukit migration outbound connection` no longer fires when a migrate job exports traces to a ClusterIP on 4317 or 4318. `baukit_service_cidrs` holds the k3s default `10.43.0.0/16`; a cluster with another service CIDR replaces the list in `falco-overlay-rules`.
 - A pod labelled `baukit.dev/service-account-token: mounted` may read its service account `token`, `ca.crt` and `namespace` files without raising `Baukit service account token access in app container`. Use it for a workload that mounts a token on purpose; shells and other paths below the directory still fire.
 - The k8saudit release mounts an optional ConfigMap `falco-k8saudit-overlay-rules` next to `falco-k8saudit-rules`, so an overlay adds or overrides audit lists, macros and rules without patching the base ConfigMap. Name its keys so they sort after `baukit.k8saudit.rules.yaml`.

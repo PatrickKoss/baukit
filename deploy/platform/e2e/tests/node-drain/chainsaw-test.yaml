@@ -18,7 +18,9 @@ spec:
     against the replacement pods and `baukit models trace --collect` accepts the JobLease and SyncPull
     traces. JobLease covers both sides of the eviction. SyncPull covers only the evicted API pod,
     because its replacement started mid-history, so the suite does not check SyncPull after the
-    eviction. The traces land in the artifacts under traces/.
+    eviction. The traces land in the artifacts under traces/. The fixture exports its spans to the
+    OTel Collector, and the last step fails unless a forced-error request's trace (a stale sync
+    cursor answered 409) reaches Tempo with its SyncPull protocol event.
   timeouts:
     exec: 20m
   steps:
@@ -84,3 +86,13 @@ spec:
               kubectl -n e2e-tenant get pods -l app.kubernetes.io/instance=trace-drain -o wide
               kubectl -n e2e-tenant logs job/trace-drain-workload --tail=40
               kubectl -n e2e-tenant logs deployment/trace-drain-worker --tail=40
+    - name: otlp-trace-reaches-tempo
+      try:
+        - script:
+            timeout: 6m
+            content: ../../trace-fixture.sh otlp e2e-tenant trace-drain
+      catch:
+        - script:
+            content: |
+              kubectl -n observability get pods -l app.kubernetes.io/name=otel-collector -o wide
+              kubectl -n observability logs deployment/otel-collector --tail=40

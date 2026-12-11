@@ -37,7 +37,7 @@ spec:
         mode: shared
     config:
       secretDelivery: files
-      otlpEndpoint: http://tempo.observability.svc.cluster.local:4317
+      otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
 {% if context.worker %}      overrides:
         WORKER__CONCURRENCY: "5"
         WORKER__JOB_TIMEOUT_SECONDS: "600"
@@ -64,7 +64,7 @@ spec:
                     kubernetes.io/metadata.name: observability
                 podSelector:
                   matchLabels:
-                    app.kubernetes.io/name: tempo
+                    app.kubernetes.io/name: otel-collector
             ports:
               - {protocol: TCP, port: 4317}
     worker:

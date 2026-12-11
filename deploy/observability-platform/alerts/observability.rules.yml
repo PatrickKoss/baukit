@@ -60,3 +60,35 @@ groups:
             Prometheus {{ $labels.namespace }}/{{ $labels.pod }} failed {{ $value }} evaluations of
             {{ $labels.rule_group }} in 10 minutes, for 15 minutes. Alerts in that group cannot fire.
           runbook_url: RUNBOOK_BASE_URL/prometheus-rule-evaluation-failures
+      - alert: BaukitOtelCollectorRefusedSpans
+        expr: |
+          sum by (namespace, pod, receiver) (increase(otelcol_receiver_refused_spans[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: observability
+        annotations:
+          summary: OTel Collector {{ $labels.pod }} refuses spans
+          description: >-
+            Receiver {{ $labels.receiver }} of {{ $labels.namespace }}/{{ $labels.pod }} refused
+            {{ $value }} spans in 10 minutes, for 10 minutes. The services' exporters retry, then
+            drop those spans.
+          runbook_url: RUNBOOK_BASE_URL/otel-collector-refused-spans
+      - alert: BaukitOtelCollectorDroppedSpans
+        expr: |
+          sum by (namespace, pod, exporter, reason) (
+            label_replace(increase(otelcol_exporter_send_failed_spans[10m]), "reason", "send_failed", "", "")
+            or
+            label_replace(increase(otelcol_exporter_enqueue_failed_spans[10m]), "reason", "enqueue_failed", "", "")
+          ) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: observability
+        annotations:
+          summary: OTel Collector {{ $labels.pod }} drops spans bound for Tempo
+          description: >-
+            Exporter {{ $labels.exporter }} of {{ $labels.namespace }}/{{ $labels.pod }} dropped
+            {{ $value }} spans in 10 minutes ({{ $labels.reason }}), for 10 minutes. Those spans
+            never reach Tempo.
+          runbook_url: RUNBOOK_BASE_URL/otel-collector-dropped-spans

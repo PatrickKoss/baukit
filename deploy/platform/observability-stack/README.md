@@ -9,7 +9,9 @@ namespace:
   Alertmanager, Grafana, kube-state-metrics, and node-exporter;
 - Loki 21.3.1 in monolithic mode with one filesystem-backed replica;
 - Tempo 3.2.1 (Tempo 3.1.1) in monolithic mode with one filesystem-backed replica and OTLP
-  gRPC/HTTP receivers;
+  receivers that only the collector reaches;
+- the OpenTelemetry Collector contrib 0.167.0 as one Deployment (`otel-collector.yaml`) that
+  receives the applications' OTLP traces, tail-samples them and sends them to Tempo;
 - Alloy 1.16.0 as a DaemonSet that sends Kubernetes pod logs and the k3s API server
   audit log (`{service="kube-audit"}`, written by `deploy/platform/k3s/audit-policy.yaml`) to Loki;
 - the existing `deploy/observability` chart as dashboards, recording rules, and
@@ -142,8 +144,8 @@ are budgets, not measurements.
 There is one owner per signal. Alloy collects **logs only** from the K3s
 container log files and writes them to Loki. Prometheus discovers
 ServiceMonitors/PodMonitors and scrapes metrics directly. Applications send
-traces directly to Tempo using
-`http://tempo.observability.svc.cluster.local:4317` (OTLP gRPC) or port `4318`
+traces to the collector at
+`http://otel-collector.observability.svc.cluster.local:4317` (OTLP gRPC) or port `4318`
 (OTLP HTTP). Do not point application metrics or traces at the DaemonSet.
 
 The Alloy pipeline promotes only the bounded Loki labels allowed by the Baukit
@@ -152,10 +154,25 @@ telemetry contract: `service`, `environment`, `namespace`, and `level`.
 overlay-owned ConfigMap, and deployed JSON logs supply `level`. Trace IDs and
 request IDs remain fields in the log body.
 
-An overlay may later add a separate Alloy or OpenTelemetry **gateway** for OTLP
-normalization, batching, filtering, or tail sampling. If it does, it must update
-application OTLP endpoints and keep that gateway as the sole trace collector;
-the logs-only DaemonSet remains unchanged.
+## Tail sampling
+
+The collector runs `memory_limiter`, `tail_sampling` and `batch`, then exports
+to Tempo on 4317. NetworkPolicy `allow-otel-collector` admits OTLP from tenant
+namespaces and the Prometheus scrape on 8888, and `allow-tempo` admits OTLP
+only from the collector, so no service skips the sampler. The policies follow
+the sampling contract in `docs/adr/0029-observability-contract.md`: keep every
+trace with an error span or longer than 1s, keep every trace whose
+`deployment.environment.name` is `local`, `testing` or `staging`, and in
+`production` keep 25% of the traces with a `baukit.protocol` span event and
+10% of the rest. The collector decides 10s after a trace's first span, so it
+needs every span of a trace in one replica. It runs one replica; a second
+needs a trace-ID-aware load balancer in front.
+
+The collector exports its own metrics on 8888 through a PodMonitor.
+`BaukitOtelCollectorRefusedSpans` fires when the receiver refuses spans
+(usually `memory_limiter` at 80% of the 512Mi limit), and
+`BaukitOtelCollectorDroppedSpans` when the Tempo exporter gives up on spans
+after its retries or because its queue is full.
 
 ## Object-storage switch
 
@@ -180,7 +197,7 @@ retention budget unless an explicit capacity review changes it.
 
 This base deliberately leaves out Mimir, Thanos, HA replicas, remote storage,
 public ingress, authentication policy, notification integrations, synthetic
-checks, and an OTLP gateway.
+checks, and a highly available collector.
 
 ## Validation
 
