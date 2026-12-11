@@ -141,7 +141,9 @@ with `Accept: application/openmetrics-text` gets lines such as
 Prometheus 3 asks for OpenMetrics first, so every scrape of a template service goes through this
 conversion. Prometheus stores the exemplars only with `--enable-feature=exemplar-storage`, and
 Grafana shows them on a panel once the Prometheus datasource has an exemplar link to the trace
-datasource. The local platform sets both. The worker's operations listener serves the same
+datasource. The local platform sets both. The service overview dashboard turns exemplars on for its p95
+panels of these histograms, so a dot on the panel opens the trace in Tempo. `check-dashboards.py`
+fails a panel that charts a quantile of one of them without `"exemplar": true` on a target. The worker's operations listener serves the same
 exemplars for `worker_job_duration_seconds` and mounts the same log-level route.
 
 For logs, both packs can provision a Loki datasource whose `trace_id` field links to the trace

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -12,6 +13,12 @@ from pathlib import Path
 REQUIRED_KEYS = ("title", "uid", "schemaVersion", "panels", "templating")
 BUILTIN_DATASOURCE_UIDS = frozenset({"-- Grafana --", "-- Mixed --", "-- Dashboard --", "__expr__"})
 PANELS_WITHOUT_TARGETS = frozenset({"row", "text", "alertlist", "dashlist"})
+# Histograms whose buckets carry trace exemplars: METRIC_BUCKETS in rust/crates/baukit-telemetry/src/lib.rs.
+EXEMPLAR_QUANTILE = re.compile(
+    r"histogram_quantile\(.*\b(?:http_request|egress_request|db_pool_acquire|worker_job)"
+    r"_duration_seconds_bucket\b",
+    re.DOTALL,
+)
 
 
 def variable_name(uid: str) -> str | None:
@@ -104,7 +111,22 @@ def panel_problems(panels: list, location: str) -> list[str]:
             continue
         if not panel.get("targets"):
             problems.append(f"{location}: panel {title!r} has no targets")
+        elif exemplars_missing(panel["targets"]):
+            problems.append(
+                f"{location}: panel {title!r} charts a quantile of a histogram with trace "
+                "exemplars; set \"exemplar\": true on one of its targets"
+            )
     return problems
+
+
+def exemplars_missing(targets: object) -> bool:
+    if not isinstance(targets, list):
+        return False
+    queries = [target for target in targets if isinstance(target, dict)]
+    charts_quantile = any(
+        EXEMPLAR_QUANTILE.search(str(target.get("expr", ""))) for target in queries
+    )
+    return charts_quantile and not any(target.get("exemplar") is True for target in queries)
 
 
 def check_directory(directory: Path, uids: dict[str, Path], problems: list[str]) -> int:

@@ -240,10 +240,11 @@
         },
         {
           "editorMode": "code",
-          "expr": "baukit:http_request_duration_seconds:p95_5m{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}",
+          "expr": "histogram_quantile(0.95, sum by (route, le) (rate(http_request_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{route}}",
           "range": true,
-          "refId": "B"
+          "refId": "B",
+          "exemplar": true
         },
         {
           "editorMode": "code",
@@ -1209,7 +1210,8 @@
           "expr": "histogram_quantile(0.95, sum by (service, le) (rate(db_pool_acquire_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{service}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "exemplar": true
         }
       ],
       "title": "Database acquire p95",
@@ -1363,7 +1365,8 @@
           "expr": "histogram_quantile(0.95, sum by (job_kind, le) (rate(worker_job_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{job_kind}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "exemplar": true
         }
       ],
       "title": "Worker duration p95",
@@ -1681,7 +1684,8 @@
           "expr": "histogram_quantile(0.95, sum by (destination, le) (rate(egress_request_duration_seconds_bucket{product=~\"$product\", service=~\"$service\", environment=~\"$environment\"}[5m])))",
           "legendFormat": "p95 {{destination}}",
           "range": true,
-          "refId": "A"
+          "refId": "A",
+          "exemplar": true
         }
       ],
       "title": "Outbound p95 by destination",
