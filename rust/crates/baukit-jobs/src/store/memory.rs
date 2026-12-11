@@ -1,0 +1,471 @@
+use std::{
+    future::Future,
+    num::NonZeroU32,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use jiff::Timestamp;
+use uuid::Uuid;
+
+use super::lease::{attempt_param, lease_deadline};
+use super::validation::{bound_error, validate_job_types, validate_new_job, validate_worker_id};
+use crate::{
+    ClaimedJob, EnqueueOutcome, FailureDisposition, Job, JobFailureReason, JobLease, JobStatus,
+    JobStore, NewJob, QueueDepth, ReleaseReason, StoreError,
+};
+
+const EXPIRED_FINAL_ATTEMPT_ERROR: &str = "worker lease expired after final attempt";
+const DEFERRAL_FINAL_ATTEMPT_ERROR: &str = "deferral consumed the final attempt";
+
+/// [`JobStore`] held in memory with the transitions of [`crate::PostgresJobStore`], behind the
+/// `test-support` feature.
+///
+/// `adapter_vs_fake` in this crate runs generated command streams against both stores and
+/// requires equal results and equal rows after every step. Where the fake cannot match
+/// PostgreSQL, the streams leave the case out:
+///
+/// - Every call runs under one lock, so calls are serializable. The PostgreSQL claim can
+///   return no job while a concurrent claim holds the candidate's concurrency key or row
+///   lock; the fake never sees a concurrent claim.
+/// - Timestamps keep nanoseconds. PostgreSQL keeps microseconds, so the streams use
+///   whole-second instants.
+/// - A duplicate job id is accepted as a second row. PostgreSQL rejects it with a
+///   primary-key error, so the streams give every enqueue a fresh id.
+/// - The PostgreSQL-only inherent operations (deduplicated enqueue, requeue, cleanup,
+///   transactional variants, JobLease trace events) have no counterpart here.
+///
+/// Clones share one set of rows.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryJobStore {
+    jobs: Arc<Mutex<Vec<Job>>>,
+}
+
+impl MemoryJobStore {
+    /// Creates an empty store.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Every row in insertion order, for assertions.
+    #[must_use]
+    pub fn jobs(&self) -> Vec<Job> {
+        self.rows().clone()
+    }
+
+    fn rows(&self) -> MutexGuard<'_, Vec<Job>> {
+        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn enqueue_now(&self, job: NewJob) -> Result<EnqueueOutcome, StoreError> {
+        validate_new_job(&job)?;
+        let mut rows = self.rows();
+        if let Some(key) = &job.idempotency_key
+            && let Some(existing) = rows.iter().find(|row| {
+                row.job_type == job.job_type && row.idempotency_key.as_ref() == Some(key)
+            })
+        {
+            return Ok(EnqueueOutcome {
+                job: existing.clone(),
+                created: false,
+            });
+        }
+        let row = new_row(job);
+        rows.push(row.clone());
+        Ok(EnqueueOutcome {
+            job: row,
+            created: true,
+        })
+    }
+
+    fn claim_now(
+        &self,
+        worker_id: &str,
+        job_types: &[&str],
+        now: Timestamp,
+        lease_for: Duration,
+        max_per_key: Option<NonZeroU32>,
+    ) -> Result<Option<ClaimedJob>, StoreError> {
+        validate_worker_id(worker_id)?;
+        validate_job_types(job_types)?;
+        let locked_until = lease_deadline(now, lease_for)?;
+        let mut rows = self.rows();
+        sweep_expired(&mut rows, now);
+        let Some(index) = candidate(&rows, job_types, now, max_per_key) else {
+            return Ok(None);
+        };
+        let Some(row) = rows.get_mut(index) else {
+            return Ok(None);
+        };
+        row.status = JobStatus::Running;
+        row.pending_dedupe_key = None;
+        row.attempts = row.attempts.saturating_add(1);
+        row.locked_by = Some(worker_id.to_owned());
+        row.locked_until = Some(locked_until);
+        row.last_error = None;
+        row.failure_reason = None;
+        row.updated_at = now;
+        Ok(Some(row.clone()))
+    }
+
+    fn with_owned_row<T>(
+        &self,
+        lease: &JobLease,
+        now: Timestamp,
+        allow_cancellation: bool,
+        write: impl FnOnce(&mut Job) -> T,
+    ) -> Result<Option<T>, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        attempt_param(lease.attempt)?;
+        let mut rows = self.rows();
+        Ok(rows
+            .iter_mut()
+            .find(|row| row.id == lease.job_id && owns(row, lease, now, allow_cancellation))
+            .map(write))
+    }
+
+    fn finish(
+        &self,
+        lease: &JobLease,
+        status: JobStatus,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        let allow_cancellation = status == JobStatus::Cancelled;
+        self.with_owned_row(lease, now, allow_cancellation, |row| {
+            row.status = status;
+            unlock(row);
+            row.cancel_requested_at = None;
+            row.last_error = None;
+            row.failure_reason = None;
+            row.updated_at = now;
+        })
+        .map(|row| row.is_some())
+    }
+
+    fn record_failure_now(
+        &self,
+        lease: &JobLease,
+        retryable: bool,
+        retry_at: Timestamp,
+        error: &str,
+        now: Timestamp,
+    ) -> Result<Option<FailureDisposition>, StoreError> {
+        self.with_owned_row(lease, now, true, |row| {
+            let retry = retryable && row.attempts < row.max_attempts;
+            unlock(row);
+            row.cancel_requested_at = None;
+            row.last_error = Some(bound_error(error));
+            row.updated_at = now;
+            if retry {
+                row.status = JobStatus::Pending;
+                row.run_after = retry_at;
+                row.failure_reason = None;
+                return FailureDisposition::Retry;
+            }
+            row.status = JobStatus::Failed;
+            row.failure_reason = Some(if retryable {
+                JobFailureReason::AttemptsExhausted
+            } else {
+                JobFailureReason::Permanent
+            });
+            FailureDisposition::Failed
+        })
+    }
+
+    fn request_cancellation_now(&self, job_id: Uuid, now: Timestamp) -> bool {
+        let mut rows = self.rows();
+        let Some(row) = rows.iter_mut().find(|row| {
+            row.id == job_id && matches!(row.status, JobStatus::Pending | JobStatus::Running)
+        }) else {
+            return false;
+        };
+        if row.status == JobStatus::Pending {
+            row.status = JobStatus::Cancelled;
+            unlock(row);
+            row.cancel_requested_at = None;
+        } else {
+            row.cancel_requested_at = Some(now);
+        }
+        row.updated_at = now;
+        true
+    }
+
+    fn heartbeat_now(
+        &self,
+        lease: &JobLease,
+        lease_for: Duration,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        validate_worker_id(&lease.worker_id)?;
+        let locked_until = lease_deadline(now, lease_for)?;
+        self.with_owned_row(lease, now, true, |row| {
+            row.locked_until = Some(locked_until)
+        })
+        .map(|row| row.is_some())
+    }
+
+    fn release_now(
+        &self,
+        lease: &JobLease,
+        run_after: Timestamp,
+        reason: ReleaseReason,
+        now: Timestamp,
+    ) -> Result<Option<FailureDisposition>, StoreError> {
+        self.with_owned_row(lease, now, false, |row| {
+            let exhausted = reason.consumes_attempt() && row.attempts >= row.max_attempts;
+            unlock(row);
+            row.updated_at = now;
+            if reason.counts_deferral() {
+                row.deferrals = row.deferrals.saturating_add(1);
+            }
+            if exhausted {
+                row.status = JobStatus::Failed;
+                row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
+                row.last_error
+                    .get_or_insert_with(|| DEFERRAL_FINAL_ATTEMPT_ERROR.to_owned());
+                return FailureDisposition::Failed;
+            }
+            row.status = JobStatus::Pending;
+            row.run_after = run_after;
+            row.failure_reason = None;
+            if !reason.consumes_attempt() {
+                row.attempts = row.attempts.saturating_sub(1);
+            }
+            FailureDisposition::Retry
+        })
+    }
+
+    fn oldest_pending_age_now(
+        &self,
+        job_types: &[&str],
+        now: Timestamp,
+    ) -> Result<Duration, StoreError> {
+        validate_job_types(job_types)?;
+        let oldest = self
+            .rows()
+            .iter()
+            .filter(|row| {
+                row.status == JobStatus::Pending
+                    && row.run_after <= now
+                    && job_types.contains(&row.job_type.as_str())
+            })
+            .map(|row| row.run_after)
+            .min();
+        let seconds = oldest.map_or(0.0, |oldest| now.duration_since(oldest).as_secs_f64());
+        Duration::try_from_secs_f64(seconds.max(0.0))
+            .map_err(|_| StoreError::InvalidData(format!("queue age `{seconds}` is out of range")))
+    }
+
+    fn queue_depth_now(&self, job_types: &[&str]) -> Result<QueueDepth, StoreError> {
+        validate_job_types(job_types)?;
+        let mut depth = QueueDepth::default();
+        for row in self
+            .rows()
+            .iter()
+            .filter(|row| job_types.contains(&row.job_type.as_str()))
+        {
+            let counter = match row.status {
+                JobStatus::Pending => &mut depth.pending,
+                JobStatus::Running => &mut depth.running,
+                JobStatus::Failed => &mut depth.failed,
+                JobStatus::Succeeded | JobStatus::Cancelled => continue,
+            };
+            *counter = counter.saturating_add(1);
+        }
+        Ok(depth)
+    }
+}
+
+fn new_row(job: NewJob) -> Job {
+    let trace_context = if job.trace_context.is_empty() {
+        None
+    } else {
+        serde_json::to_value(&job.trace_context)
+            .ok()
+            .and_then(|value| serde_json::from_value(value).ok())
+    };
+    Job {
+        id: job.id,
+        job_type: job.job_type,
+        payload: job.payload,
+        status: JobStatus::Pending,
+        attempts: 0,
+        max_attempts: job.max_attempts,
+        run_after: job.run_after,
+        locked_by: None,
+        locked_until: None,
+        idempotency_key: job.idempotency_key,
+        dedupe_key: None,
+        pending_dedupe_key: None,
+        last_error: None,
+        failure_reason: None,
+        cancel_requested_at: None,
+        deferrals: 0,
+        concurrency_key: job.concurrency_key,
+        trace_context,
+        created_at: job.created_at,
+        updated_at: job.created_at,
+    }
+}
+
+fn unlock(row: &mut Job) {
+    row.locked_by = None;
+    row.locked_until = None;
+}
+
+fn lease_live(row: &Job, now: Timestamp) -> bool {
+    row.status == JobStatus::Running && row.locked_until.is_some_and(|until| until > now)
+}
+
+fn lease_expired(row: &Job, now: Timestamp) -> bool {
+    row.status == JobStatus::Running && row.locked_until.is_some_and(|until| until <= now)
+}
+
+fn owns(row: &Job, lease: &JobLease, now: Timestamp, allow_cancellation: bool) -> bool {
+    lease_live(row, now)
+        && row.locked_by.as_deref() == Some(lease.worker_id.as_str())
+        && row.attempts == lease.attempt
+        && (allow_cancellation || row.cancel_requested_at.is_none())
+}
+
+/// The two expiry sweeps every claim runs first, for every job type.
+fn sweep_expired(rows: &mut [Job], now: Timestamp) {
+    for row in rows.iter_mut() {
+        if lease_expired(row, now) && row.cancel_requested_at.is_some() {
+            row.status = JobStatus::Cancelled;
+            unlock(row);
+            row.cancel_requested_at = None;
+            row.updated_at = now;
+        }
+    }
+    for row in rows.iter_mut() {
+        if lease_expired(row, now) && row.attempts >= row.max_attempts {
+            row.status = JobStatus::Failed;
+            unlock(row);
+            row.cancel_requested_at = None;
+            row.last_error
+                .get_or_insert_with(|| EXPIRED_FINAL_ATTEMPT_ERROR.to_owned());
+            row.failure_reason = Some(JobFailureReason::AttemptsExhausted);
+            row.updated_at = now;
+        }
+    }
+}
+
+/// The oldest claimable row, ordered like the PostgreSQL candidate query.
+fn candidate(
+    rows: &[Job],
+    job_types: &[&str],
+    now: Timestamp,
+    max_per_key: Option<NonZeroU32>,
+) -> Option<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            row.attempts < row.max_attempts
+                && row.cancel_requested_at.is_none()
+                && job_types.contains(&row.job_type.as_str())
+                && ((row.status == JobStatus::Pending && row.run_after <= now)
+                    || lease_expired(row, now))
+                && key_has_room(rows, row, now, max_per_key)
+        })
+        .min_by_key(|(_, row)| (row.run_after, row.created_at, row.id))
+        .map(|(index, _)| index)
+}
+
+fn key_has_room(rows: &[Job], row: &Job, now: Timestamp, max_per_key: Option<NonZeroU32>) -> bool {
+    let (Some(limit), Some(key)) = (max_per_key, row.concurrency_key.as_deref()) else {
+        return true;
+    };
+    let live = rows
+        .iter()
+        .filter(|other| other.concurrency_key.as_deref() == Some(key) && lease_live(other, now))
+        .count();
+    u64::try_from(live).unwrap_or(u64::MAX) < u64::from(limit.get())
+}
+
+impl JobStore for MemoryJobStore {
+    async fn enqueue(&self, job: NewJob) -> Result<EnqueueOutcome, StoreError> {
+        self.enqueue_now(job)
+    }
+
+    async fn claim_with_key_limit<'a>(
+        &'a self,
+        worker_id: &'a str,
+        job_types: &'a [&'a str],
+        now: Timestamp,
+        lease_for: Duration,
+        max_per_key: Option<NonZeroU32>,
+    ) -> Result<Option<ClaimedJob>, StoreError> {
+        self.claim_now(worker_id, job_types, now, lease_for, max_per_key)
+    }
+
+    async fn complete<'a>(
+        &'a self,
+        lease: &'a JobLease,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        self.finish(lease, JobStatus::Succeeded, now)
+    }
+
+    async fn record_failure<'a>(
+        &'a self,
+        lease: &'a JobLease,
+        retryable: bool,
+        retry_at: Timestamp,
+        error: &'a str,
+        now: Timestamp,
+    ) -> Result<Option<FailureDisposition>, StoreError> {
+        self.record_failure_now(lease, retryable, retry_at, error, now)
+    }
+
+    async fn cancellation_requested(&self, job_id: Uuid) -> Result<bool, StoreError> {
+        Ok(self
+            .rows()
+            .iter()
+            .any(|row| row.id == job_id && row.cancel_requested_at.is_some()))
+    }
+
+    async fn request_cancellation(&self, job_id: Uuid, now: Timestamp) -> Result<bool, StoreError> {
+        Ok(self.request_cancellation_now(job_id, now))
+    }
+
+    async fn cancel<'a>(&'a self, lease: &'a JobLease, now: Timestamp) -> Result<bool, StoreError> {
+        self.finish(lease, JobStatus::Cancelled, now)
+    }
+
+    async fn heartbeat<'a>(
+        &'a self,
+        lease: &'a JobLease,
+        lease_for: Duration,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        self.heartbeat_now(lease, lease_for, now)
+    }
+
+    async fn release<'a>(
+        &'a self,
+        lease: &'a JobLease,
+        run_after: Timestamp,
+        reason: ReleaseReason,
+        now: Timestamp,
+    ) -> Result<Option<FailureDisposition>, StoreError> {
+        self.release_now(lease, run_after, reason, now)
+    }
+
+    async fn oldest_pending_age<'a>(
+        &'a self,
+        job_types: &'a [&'a str],
+        now: Timestamp,
+    ) -> Result<Duration, StoreError> {
+        self.oldest_pending_age_now(job_types, now)
+    }
+
+    async fn queue_depth<'a>(&'a self, job_types: &'a [&'a str]) -> Result<QueueDepth, StoreError> {
+        self.queue_depth_now(job_types)
+    }
+
+    fn ready(&self) -> impl Future<Output = Result<(), StoreError>> + Send {
+        std::future::ready(Ok(()))
+    }
+}

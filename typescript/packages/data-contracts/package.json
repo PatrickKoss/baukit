@@ -57,6 +57,11 @@
       "import": "./dist/react.js",
       "default": "./dist/react.js"
     },
+    "./differential": {
+      "types": "./dist/differential.d.ts",
+      "import": "./dist/differential.js",
+      "default": "./dist/differential.js"
+    },
     "./vitest": {
       "types": "./dist/vitest.d.ts",
       "import": "./dist/vitest.js"

@@ -1,0 +1,271 @@
+//! Holds `MemoryAuditLog` equal to `PostgresAuditLog` on generated command streams.
+//!
+//! The entry table refuses `TRUNCATE`, so every replay writes under fresh tenant ids.
+use std::{collections::HashMap, error::Error, path::PathBuf};
+
+use baukit_audit::{
+    Actor, AuditError, AuditEvent, AuditLog, Code, DataClass, LoginMethod, MemoryAuditLog, Outcome,
+    PostgresAuditLog, RetentionPolicy, SubjectRef, TenantId,
+};
+use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
+use jiff::{SignedDuration, Timestamp};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+type TestError = Box<dyn Error + Send + Sync>;
+
+const TENANTS: [&str; 3] = ["a", "b", "c"];
+const EXTERNAL_IDS: [&str; 3] = ["user-0", "user-1", "user-2"];
+const START_SECOND: i64 = 1_800_000_000;
+const DAY: i64 = 24 * 60 * 60;
+
+#[derive(Clone, Copy, Debug)]
+enum Command {
+    Advance {
+        days: i64,
+    },
+    Append {
+        tenant: usize,
+        event: usize,
+        subject: u8,
+    },
+    Entries {
+        tenant: usize,
+        after: u64,
+        limit: u32,
+    },
+    Head(usize),
+    Tenants {
+        after: Option<usize>,
+        limit: u32,
+    },
+    Pseudonym {
+        tenant: usize,
+        external: usize,
+    },
+    Forget {
+        tenant: usize,
+        external: usize,
+    },
+    Retain {
+        tenant: usize,
+        days: [i64; 3],
+    },
+}
+
+fn generate(rng: &mut DifferentialRng) -> Command {
+    let tenant = rng.index(TENANTS.len());
+    let limit = |rng: &mut DifferentialRng| u32::try_from(rng.below(4)).unwrap_or(0);
+    match rng.below(10) {
+        0 => Command::Advance {
+            days: i64::try_from(rng.below(4)).unwrap_or(0),
+        },
+        1..=3 => Command::Append {
+            tenant,
+            event: rng.index(4),
+            subject: u8::try_from(rng.below(3)).unwrap_or(0),
+        },
+        4 => Command::Entries {
+            tenant,
+            after: rng.below(5),
+            limit: limit(rng),
+        },
+        5 => Command::Head(tenant),
+        6 => Command::Tenants {
+            after: rng.chance(1, 2).then(|| rng.index(TENANTS.len())),
+            limit: limit(rng),
+        },
+        7 => Command::Pseudonym {
+            tenant,
+            external: rng.index(EXTERNAL_IDS.len()),
+        },
+        8 => Command::Forget {
+            tenant,
+            external: rng.index(EXTERNAL_IDS.len()),
+        },
+        _ => Command::Retain {
+            tenant,
+            days: [0, 1, 2].map(|_| i64::try_from(rng.below(4)).unwrap_or(0) + 1),
+        },
+    }
+}
+
+fn event(kind: usize, subject: u8) -> Result<AuditEvent, AuditError> {
+    let subject = SubjectRef::from_uuid(Uuid::from_u128(u128::from(subject) + 1));
+    Ok(match kind {
+        0 => AuditEvent::Login {
+            subject,
+            method: LoginMethod::Oidc,
+            outcome: Outcome::Succeeded,
+        },
+        1 => AuditEvent::DataExported {
+            actor: Actor::Subject(subject),
+            subject,
+            request_id: Uuid::from_u128(7),
+        },
+        2 => AuditEvent::AdminAction {
+            actor: Actor::System,
+            action: Code::new("rotate.keys")?,
+            target: None,
+        },
+        _ => AuditEvent::ConfigChanged {
+            actor: Actor::Subject(subject),
+            key: Code::new("feature.flag")?,
+        },
+    })
+}
+
+fn external_id(index: usize) -> Result<&'static str, AuditError> {
+    EXTERNAL_IDS
+        .get(index)
+        .copied()
+        .ok_or(AuditError::InvalidInput("external id index"))
+}
+
+#[derive(Debug, PartialEq)]
+enum Observed {
+    Nothing,
+    Value(String),
+    Pseudonym { repeated: bool },
+    InvalidInput(&'static str),
+    Failed,
+}
+
+/// One log plus the per-replay tenant prefix and the pseudonyms it handed out.
+struct Driver<L> {
+    log: L,
+    prefix: String,
+    now: Timestamp,
+    pseudonyms: HashMap<(usize, usize), SubjectRef>,
+}
+
+impl<L> Driver<L> {
+    fn new(log: L, run: u32) -> Self {
+        Self {
+            log,
+            prefix: format!("r{run:05}-"),
+            now: Timestamp::from_second(START_SECOND).unwrap_or(Timestamp::UNIX_EPOCH),
+            pseudonyms: HashMap::new(),
+        }
+    }
+
+    fn tenant(&self, index: usize) -> Result<TenantId, AuditError> {
+        let name = TENANTS
+            .get(index)
+            .ok_or(AuditError::InvalidInput("tenant index"))?;
+        TenantId::new(&format!("{}{name}", self.prefix))
+    }
+}
+
+fn shown<T: std::fmt::Debug>(result: Result<T, AuditError>) -> Observed {
+    match result {
+        Ok(value) => Observed::Value(format!("{value:?}")),
+        Err(AuditError::InvalidInput(reason)) => Observed::InvalidInput(reason),
+        Err(_) => Observed::Failed,
+    }
+}
+
+impl<L: AuditLog> DifferentialSubject<Command> for Driver<L> {
+    type Output = Observed;
+
+    async fn apply(&mut self, command: &Command) -> Observed {
+        self.run(command)
+            .await
+            .unwrap_or_else(|error| shown::<()>(Err(error)))
+    }
+}
+
+impl<L: AuditLog> Driver<L> {
+    async fn run(&mut self, command: &Command) -> Result<Observed, AuditError> {
+        Ok(match *command {
+            Command::Advance { days } => {
+                self.now = self
+                    .now
+                    .saturating_add(SignedDuration::from_secs(days * DAY))
+                    .unwrap_or(self.now);
+                Observed::Nothing
+            }
+            Command::Append {
+                tenant,
+                event: kind,
+                subject,
+            } => shown(
+                self.log
+                    .append(&self.tenant(tenant)?, &event(kind, subject)?, self.now)
+                    .await,
+            ),
+            Command::Entries {
+                tenant,
+                after,
+                limit,
+            } => shown(self.log.entries(&self.tenant(tenant)?, after, limit).await),
+            Command::Head(tenant) => shown(self.log.head(&self.tenant(tenant)?).await),
+            Command::Tenants { after, limit } => {
+                let after = match after {
+                    Some(index) => self.tenant(index)?,
+                    None => TenantId::new(&self.prefix)?,
+                };
+                shown(self.log.tenants(Some(&after), limit).await)
+            }
+            Command::Pseudonym { tenant, external } => {
+                match self
+                    .log
+                    .pseudonym(&self.tenant(tenant)?, external_id(external)?)
+                    .await
+                {
+                    Ok(subject) => {
+                        let previous = self.pseudonyms.insert((tenant, external), subject);
+                        Observed::Pseudonym {
+                            repeated: previous == Some(subject),
+                        }
+                    }
+                    Err(error) => shown::<()>(Err(error)),
+                }
+            }
+            Command::Forget { tenant, external } => {
+                let forgotten = self
+                    .log
+                    .forget_subject(&self.tenant(tenant)?, external_id(external)?)
+                    .await;
+                if matches!(forgotten, Ok(true)) {
+                    self.pseudonyms.remove(&(tenant, external));
+                }
+                shown(forgotten)
+            }
+            Command::Retain { tenant, days } => {
+                let mut policy = RetentionPolicy::default();
+                for (class, days) in DataClass::ALL.into_iter().zip(days) {
+                    policy = policy.with_days(class, days)?;
+                }
+                shown(
+                    self.log
+                        .apply_retention(&self.tenant(tenant)?, &policy, self.now)
+                        .await,
+                )
+            }
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn memory_log_matches_postgres_on_generated_streams() -> Result<(), TestError> {
+    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let container = baukit_test::start_postgres_with_migrations(migrations).await?;
+    let pool = PgPool::connect(container.connection_url()).await?;
+    let (mut left_runs, mut right_runs) = (0_u32, 0_u32);
+    assert_differential(
+        DifferentialConfig::default(),
+        generate,
+        async || {
+            left_runs += 1;
+            Ok::<_, String>(Driver::new(PostgresAuditLog::new(pool.clone()), left_runs))
+        },
+        async || {
+            right_runs += 1;
+            Ok::<_, String>(Driver::new(MemoryAuditLog::new(), right_runs))
+        },
+    )
+    .await;
+    Ok(())
+}

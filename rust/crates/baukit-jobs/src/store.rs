@@ -16,6 +16,8 @@ mod claim;
 mod enqueue;
 mod lease;
 mod listener;
+#[cfg(feature = "test-support")]
+mod memory;
 mod queue;
 mod requeue;
 mod trace;
@@ -24,6 +26,8 @@ mod validation;
 use claim::{ClaimRequest, claim_on};
 use enqueue::{enqueue_deduplicated_on, enqueue_on};
 pub use listener::{JOB_ENQUEUED_CHANNEL, spawn_enqueue_listener};
+#[cfg(feature = "test-support")]
+pub use memory::MemoryJobStore;
 pub use requeue::MAX_REQUEUE_BATCH_SIZE;
 use requeue::{requeue_failed_on, validate_requeue};
 pub use trace::JobTrace;

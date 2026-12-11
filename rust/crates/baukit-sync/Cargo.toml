@@ -19,6 +19,8 @@ sqlx-postgres = ["dep:jiff", "dep:jiff-sqlx", "dep:sqlx", "dep:uuid"]
 # SyncTrace writes SyncPull trace lines (models/SyncPull). Off, it only runs
 # the steps it wraps.
 trace-validation = ["sqlx-postgres", "baukit-trace/trace-validation", "dep:tokio"]
+# memory::MemorySyncStore, held equal to the PostgreSQL schema by tests/adapter_vs_fake.rs.
+test-support = ["sqlx-postgres"]
 
 [dependencies]
 baukit-trace = { workspace = true, default-features = false }
@@ -37,7 +39,7 @@ metrics-util.workspace = true
 axum.workspace = true
 baukit-http = { path = "../baukit-http" }
 baukit-jobs = { path = "../baukit-jobs" }
-baukit-sync = { path = ".", features = ["sqlx-postgres"] }
+baukit-sync = { path = ".", features = ["sqlx-postgres", "test-support"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 baukit-trace = { path = "../baukit-trace" }

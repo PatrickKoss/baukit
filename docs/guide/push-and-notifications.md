@@ -254,7 +254,9 @@ plan changes. `outcome.status` is `complete`, `incomplete` or `superseded`.
 
 On the backend, `FakePushSender` records batches and scripts rejections with `reject`,
 `accept_without_receipt`, `settle_receipt` and `fail_with`. `MemoryDeviceRegistry`,
-`MemoryDeliveryClaimStore` and `MemoryPendingReceiptStore` follow the PostgreSQL rules.
+`MemoryDeliveryClaimStore` and `MemoryPendingReceiptStore` follow the PostgreSQL rules, and
+`tests/adapter_vs_fake.rs` in `baukit-push` replays generated command streams against both to keep
+them equal.
 
 In the app, run `describeOwnedNotificationSchedulerContract` from
 `@baukit/notifications-core/vitest` against your platform. `InMemoryNotificationPlatform`

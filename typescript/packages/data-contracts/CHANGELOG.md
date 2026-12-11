@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New `@baukit/data-contracts/differential` subpath: `checkStorageDifferential` runs seeded command streams against `InMemoryStore` and an adapter and throws the shortest failing stream. `describeStorageDifferentialContract` in `/vitest` registers it. The Dexie and Expo SQLite adapters run it, and the Expo SQLite device conformance app runs it on Android.
 ## 0.41.1
 
 ### Patch Changes

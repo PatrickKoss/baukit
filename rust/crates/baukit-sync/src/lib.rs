@@ -78,6 +78,8 @@
 
 pub mod hlc;
 pub mod horizon;
+#[cfg(feature = "test-support")]
+pub mod memory;
 pub mod metrics;
 #[cfg(feature = "sqlx-postgres")]
 pub mod pull;

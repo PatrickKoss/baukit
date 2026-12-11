@@ -205,7 +205,9 @@ degraded store that reconnects in the background, and `is_connected()` reports
 which state it is in. A `redis://` URL selects a single node. A `redis+sentinel://` URL
 selects Sentinel mode, with the master name as the only path segment.
 `InMemoryRateLimitStore` is bounded and per process, so it suits tests and local
-runs only.
+runs only. `tests/adapter_vs_fake.rs` in `baukit-ratelimit` keeps its decisions equal to the Redis
+store. It refills against its own clock, so a test should compare a `retry_after` only as zero or
+not zero.
 
 `fail_mode` decides what happens when the store cannot answer. `open`, the
 default, logs the error and lets the request through, so a Redis outage turns
