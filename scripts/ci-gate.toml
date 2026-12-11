@@ -275,7 +275,9 @@ migrations = 30
 "cli/**" = ["cli", "fixtures", "native-android", "mutants"]
 "templates/**" = ["cli", "fixtures", "native-android"]
 # rust/crates/baukit-openapi/tests/naming.rs include_str!s the template OpenAPI documents.
-"templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants"]
+"templates/backend/**/openapi.json" = ["rust", "model-traces", "proof-mutants", "openapi-breaking"]
+"scripts/openapi-breaking.sh" = ["openapi-breaking"]
+"scripts/schemathesis-nightly.sh" = []
 # rust/crates/baukit-egress/tests/host_allowlist.rs include_str!s the EU egress profile.
 "docs/guide/tr-03161.md" = ["rust", "model-traces", "proof-mutants"]
 "agent-skills/**" = ["cli", "fixtures"]
