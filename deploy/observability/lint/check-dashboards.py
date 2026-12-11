@@ -13,7 +13,8 @@ from pathlib import Path
 REQUIRED_KEYS = ("title", "uid", "schemaVersion", "panels", "templating")
 BUILTIN_DATASOURCE_UIDS = frozenset({"-- Grafana --", "-- Mixed --", "-- Dashboard --", "__expr__"})
 PANELS_WITHOUT_TARGETS = frozenset({"row", "text", "alertlist", "dashlist"})
-# Histograms whose buckets carry trace exemplars: METRIC_BUCKETS in rust/crates/baukit-telemetry/src/lib.rs.
+# Histograms whose buckets carry trace exemplars, as listed in METRIC_BUCKETS of
+# rust/crates/baukit-telemetry/src/lib.rs.
 EXEMPLAR_QUANTILE = re.compile(
     r"histogram_quantile\(.*\b(?:http_request|egress_request|db_pool_acquire|worker_job)"
     r"_duration_seconds_bucket\b",
@@ -114,7 +115,7 @@ def panel_problems(panels: list, location: str) -> list[str]:
         elif exemplars_missing(panel["targets"]):
             problems.append(
                 f"{location}: panel {title!r} charts a quantile of a histogram with trace "
-                "exemplars; set \"exemplar\": true on one of its targets"
+                'exemplars; set "exemplar": true on one of its targets'
             )
     return problems
 
