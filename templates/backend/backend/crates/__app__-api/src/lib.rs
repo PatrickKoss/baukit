@@ -701,7 +701,11 @@ fn error_response_rules() -> ErrorResponseRules {
             400,
             "The request body is not valid JSON.",
         )
-        .status(When::HasRequestBody, 413, "The request body is too large.")
+        .status(
+            When::Always,
+            413,
+            "The request body is too large; every route caps bodies.",
+        )
         .status(
             When::HasRequestBody,
             415,
@@ -718,12 +722,12 @@ fn error_response_rules() -> ErrorResponseRules {
             401,
             "A valid bearer credential is required; profile_erased rejects fenced subjects.",
         )
-        .status(
+{% endif %}        .status(
             When::Always,
             429,
             "The rate limit was exceeded; wait for Retry-After.",
         )
-{% endif %}        .status(When::Always, 500, "An internal error occurred.")
+        .status(When::Always, 500, "An internal error occurred.")
         .status(
             When::Always,
             503,
