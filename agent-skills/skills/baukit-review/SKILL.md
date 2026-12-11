@@ -1,6 +1,6 @@
 ---
 name: baukit-review
-description: Review a repository, a diff or a path with read-only lanes (adoption, maintainability, security, reliability, correctness, observability, docs), have a refuter agent check every finding, and write docs/plans/review-<date>.md with RV-n findings that baukit-orchestrate can run. Use when a change needs a review before shipping, after baukit-orchestrate finishes, or to audit a product built with baukit.
+description: Review a repository, a diff or a path with read-only lanes (adoption, maintainability, security, reliability, correctness, observability, docs, and for a diff a break lane that proves or refutes the change's safety with a repro), have a refuter agent check every finding, and write docs/plans/review-<date>.md with RV-n findings that baukit-orchestrate can run. Use when a change needs a review before shipping, after baukit-orchestrate finishes, or to audit a product built with baukit.
 ---
 
 # Review with evidence
@@ -16,7 +16,7 @@ request).
 | Argument | Default | Meaning |
 |---|---|---|
 | scope | `all` | `all` for the whole repo, `diff <base>` for the changes since a ref or sha, or a path. |
-| `--lanes LIST` | all core lanes | Comma-separated lanes from [lanes.md](lanes.md). Add `qa` or `accessibility` to run the optional ones. |
+| `--lanes LIST` | all core lanes | Comma-separated lanes from [lanes.md](lanes.md). `break` is a core lane for `diff <base>` only. Add `qa` or `accessibility` to run the optional ones. |
 | `--max-agents N` | `6` | Lane agents running at once. |
 | `--model NAME` | `opus` | Model for lane and refuter agents. |
 | `--effort LEVEL` | `low` | Reasoning effort for lane and refuter agents. |
@@ -46,6 +46,8 @@ Start one read-only agent per lane, at most `--max-agents` at once. Each gets it
 tool with a read-only agent type; without subagents, run the lanes yourself one after the other. The
 adoption lane also gets [adoption-catalog.md](adoption-catalog.md).
 
+The `break` lane writes code, but only in its own throwaway worktree, never in the reviewed checkout.
+
 A finding has:
 
 - a severity: `critical` (data loss, auth bypass, secret leak), `high` (wrong behavior a user hits, a red gate),
@@ -55,11 +57,19 @@ A finding has:
 - an acceptance command that exits 0 only once it is fixed;
 - the files a fix would own.
 
+### Second vendor
+
+The refuter and the `break` lane run on a different vendor than the other lanes when one is installed: on
+Codex when `codex` is on `PATH` (`codex exec` with the brief as the prompt), otherwise on Claude. Two vendors
+miss different bugs, and a refuter on the lane's own model tends to agree with it. The review doc's Log names
+the model each lane and the refuter ran on.
+
 ### 4. Refute every finding
 
 Collect the findings, drop duplicates, then give each one to a refuter agent with
 [refuter-brief.md](refuter-brief.md). The refuter runs the evidence command and reads the code around it, and
-answers `holds`, `refuted` (with the proof) or `downgrade` (with the new severity). Keep findings that hold, apply
+answers `holds`, `refuted` (with the proof) or `downgrade` (with the new severity). A finding without a command
+that reproduces it is refuted. Keep findings that hold, apply
 downgrades, and list refuted ones in the Log with the reason. You decide ties; read the code yourself.
 
 ### 5. Write the review doc
@@ -79,12 +89,14 @@ Write `docs/plans/review-<YYYY-MM-DD>.md` from the plan skeleton in
     - Owns: `backend/crates/app-bin/src/routes.rs`, `backend/crates/app-bin/tests/webhooks.rs`.
   ```
 
-- Waves with disjoint ownership, Progress left empty, Log with the tool runs and every refuted finding.
+- Waves with disjoint ownership, Progress left empty, Log with the tool runs, the model of each lane and of the
+  refuter, every refuted finding, and the break lane's checked facts.
 
 The doc goes to `baukit-orchestrate` or `baukit-fix-review` unchanged.
 
 ## Rules
 
-- Lanes and refuters are read-only. This skill changes no code.
+- Lanes and refuters are read-only, except the `break` lane in its throwaway worktree. This skill changes no
+  code in the reviewed checkout.
 - No finding without an evidence command. "Consider improving X" is not a finding.
 - Report counts by severity, the doc path and the refuted count in your final message.
