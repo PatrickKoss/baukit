@@ -265,6 +265,10 @@ open circuits, and failed runtime assertions (`always!` and `unreachable!` from
 thresholds and the 99.9% SLO they assume are described in the pack README.
 Change them there, then run `promtool check rules`.
 
+A product with its own objectives sets `slo:` in its baukit-app release instead of editing the pack.
+The chart then renders a PrometheusRule with availability and latency objectives, optional per route
+class, and burn-rate alerts that link the `slo-burn` runbook. The chart README lists the values.
+
 ## Scrape the service
 
 In the `baukit-app` chart, set `serviceMonitor.enabled: true`. The chart then
