@@ -2,8 +2,10 @@
 
 ## Meaning
 
-A ValidatingPolicy returned more than 10 `fail` results in 30 minutes, for 15 minutes. Something
-keeps submitting objects that break it.
+A ValidatingPolicy failed more than 10 admission requests in 30 minutes, for 15 minutes. Something
+keeps submitting objects that break it. Background scans re-evaluate objects that already exist, such
+as a scaled-down ReplicaSet with an old template, so the alert leaves out their results.
+`BaukitKyvernoEnforcedPolicyViolations` and the PolicyReports cover objects that already fail.
 
 ## Impact
 

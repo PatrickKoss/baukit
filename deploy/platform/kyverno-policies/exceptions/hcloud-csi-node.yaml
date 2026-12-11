@@ -1,0 +1,36 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: hcloud-csi-node
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      The hcloud CSI node plugin formats and mounts Hetzner volumes on the host: hcloud-csi chart
+      2.25.0 runs its driver container privileged as root with mount propagation into the kubelet
+      directory and /dev through host paths, and has no value to change that. Only the chart's
+      DaemonSet hcloud-csi-node in kube-system and its pods qualify.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: disallow-capabilities-strict
+    - kind: ValidatingPolicy
+      name: disallow-host-path
+    - kind: ValidatingPolicy
+      name: disallow-privilege-escalation
+    - kind: ValidatingPolicy
+      name: disallow-privileged-containers
+    - kind: ValidatingPolicy
+      name: require-run-as-nonroot
+    - kind: ValidatingPolicy
+      name: restrict-seccomp-strict
+    - kind: ValidatingPolicy
+      name: restrict-volume-types
+  matchConditions:
+    - name: workload
+      expression: >-
+        object.metadata.?namespace.orValue("") == "kube-system" && (
+          (object.kind == "DaemonSet" && object.metadata.name == "hcloud-csi-node") ||
+          (object.kind == "Pod" && object.metadata.?ownerReferences.orValue([])
+            .exists(o, o.kind == "DaemonSet" && o.name == "hcloud-csi-node")))

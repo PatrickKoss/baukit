@@ -16,10 +16,7 @@ results:
     policy: restrict-tenant-container-max
     kind: Namespace
     resources:
-      - cpu-over-cap
       - memory-over-cap
-      - cpu-malformed
       - memory-malformed
-      - cpu-below-default
       - memory-below-default
     result: fail

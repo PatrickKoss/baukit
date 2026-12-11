@@ -92,7 +92,7 @@ tests:
             exp_annotations:
               summary: Kyverno policy require-run-as-non-root keeps failing resources
               description: >-
-                ValidatingPolicy require-run-as-non-root returned 30 fail results in 30 minutes,
+                ValidatingPolicy require-run-as-non-root failed 30 admission requests in 30 minutes,
                 for 15 minutes. Something keeps sending objects that break it.
               runbook_url: RUNBOOK_BASE_URL/kyverno-policy-failures-rising
   - name: passing results and rare failures stay quiet
@@ -102,6 +102,16 @@ tests:
         values: '0+5x60'
       - series: 'kyverno_validating_policy_results_total{policy_name="require-run-as-non-root",policy_namespace="",policy_validation_mode="Deny",policy_background_mode="true",resource_kind="Pod",resource_namespace="echo",resource_request_operation="create",execution_cause="admission_request",result="fail"}'
         values: '0+0.2x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BaukitKyvernoPolicyFailuresRising
+        exp_alerts: []
+
+  - name: background re-scans of failing objects leave BaukitKyvernoPolicyFailuresRising quiet
+    interval: 1m
+    input_series:
+      - series: 'kyverno_validating_policy_results_total{policy_name="require-run-as-non-root",policy_namespace="",policy_validation_mode="Audit",policy_background_mode="true",resource_kind="ReplicaSet",resource_namespace="posthog",resource_request_operation="create",execution_cause="background_scan",result="fail"}'
+        values: '0+5x60'
     alert_rule_test:
       - eval_time: 50m
         alertname: BaukitKyvernoPolicyFailuresRising
