@@ -107,3 +107,26 @@ fn an_unsampled_span_exports_no_event() -> TestResult<()> {
     assert!(spans.is_empty());
     Ok(())
 }
+
+#[test]
+fn protocol_event_adds_the_same_span_event_without_a_sink() -> TestResult<()> {
+    let spans = export_one_span(Sampler::AlwaysOn, async || {
+        baukit_trace::protocol_event!("JobLease", "worker", "Sweep", { count: 2_i64 });
+    })?;
+    let [span] = spans.as_slice() else {
+        panic!("expected one span, got {}", spans.len());
+    };
+    let [event] = span.events.iter().collect::<Vec<_>>()[..] else {
+        panic!("expected one event, got {}", span.events.len());
+    };
+    assert_eq!(event.name, PROTOCOL_EVENT_NAME);
+    assert_eq!(
+        attribute(&event.attributes, "protocol.event"),
+        Some("Sweep".into())
+    );
+    assert_eq!(
+        attribute(&event.attributes, "protocol.count"),
+        Some(2_i64.into())
+    );
+    Ok(())
+}

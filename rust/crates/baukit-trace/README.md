@@ -27,6 +27,19 @@ Only put values in `otel` that may leave the process: enum states and counts, ne
 sessions or jobs. Each value implements `tracing::Value`. Outside a span the macro emits nothing,
 and on a span the sampler dropped the OpenTelemetry layer exports nothing.
 
+Code that runs in every build, such as a facade in front of a feature-gated sink, calls
+`protocol_event!` instead. It takes the model, node, event and the same optional field section, and
+needs no sink:
+
+```rust,ignore
+protocol_event!("JobLease", "worker", "Claim", { attempt: attempt });
+```
+
+Call it once per step. When the same step also writes a line through a sink, build that line with
+`TraceRecord::new` and `TraceSink::emit`, so the span event is not emitted twice. baukit-jobs,
+baukit-auth, baukit-sync, baukit-erasure and baukit-suite follow this pattern, with roles as nodes
+and no ids in the fields.
+
 ## What it has
 
 | Item | What it does |

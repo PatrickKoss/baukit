@@ -28,7 +28,7 @@ platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep
 hub-stand-in = ["platform"]
 # Emits MembershipCache, SuiteInbox and SuiteLink trace events. Tests and local
 # e2e trace builds only, never a release build.
-trace-validation = ["dep:baukit-trace", "baukit-trace/trace-validation", "baukit-trace/postgres", "dep:tokio"]
+trace-validation = ["baukit-trace/trace-validation", "baukit-trace/postgres", "dep:tokio"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
@@ -44,7 +44,7 @@ baukit-events.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-ratelimit = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true }
-baukit-trace = { workspace = true, optional = true }
+baukit-trace = { workspace = true, default-features = false }
 baukit-telemetry = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }

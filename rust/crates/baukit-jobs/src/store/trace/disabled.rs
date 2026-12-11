@@ -3,7 +3,7 @@ use std::future::{Future, ready};
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, Postgres, pool::PoolConnection, postgres::PgRow};
 
-use super::LeaseWrite;
+use super::{LeaseWrite, protocol};
 use crate::{Job, JobLease, NewJob, StoreError};
 
 #[derive(Clone, Debug, Default)]
@@ -63,20 +63,22 @@ impl Tracer {
     pub(in crate::store) fn enqueue(
         &self,
         _conn: &mut PgConnection,
-        _job: &Job,
+        job: &Job,
         _seq: TraceSeq,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::enqueue(job.attempts);
         ready(Ok(()))
     }
 
     pub(in crate::store) fn claim(
         &self,
         _conn: &mut PgConnection,
-        _job: &Job,
+        job: &Job,
         _seq: TraceSeq,
         _worker: &str,
         _now: Timestamp,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::claim(job.attempts);
         ready(Ok(()))
     }
 
@@ -84,18 +86,20 @@ impl Tracer {
         &self,
         _conn: &mut PgConnection,
         _worker: &str,
-        _rows: &[PgRow],
+        rows: &[PgRow],
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::sweeps(rows.len());
         ready(Ok(()))
     }
 
     pub(in crate::store) fn lease_write(
         &self,
         _conn: &mut PgConnection,
-        _write: LeaseWrite,
+        write: LeaseWrite,
         _lease: &JobLease,
-        _row: Option<&PgRow>,
+        row: Option<&PgRow>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::lease_write(write, row.is_some());
         ready(Ok(()))
     }
 
@@ -103,17 +107,19 @@ impl Tracer {
         &self,
         _conn: &mut PgConnection,
         _lease: &JobLease,
-        _retry: bool,
-        _row: Option<&PgRow>,
+        retry: bool,
+        row: Option<&PgRow>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::failure(row.is_some(), retry);
         ready(Ok(()))
     }
 
     pub(in crate::store) fn cancel_requests(
         &self,
         _conn: &mut PgConnection,
-        _rows: &[PgRow],
+        rows: &[PgRow],
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::cancel_requests(rows.len());
         ready(Ok(()))
     }
 }

@@ -79,7 +79,7 @@ fn enables(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{enables, is_release_file};
+    use super::{enables, enabling_lines, is_release_file};
 
     #[test]
     fn enabling_values_are_found_in_each_syntax() {
@@ -113,5 +113,22 @@ mod tests {
         assert!(is_release_file(".github/workflows/release.yml"));
         assert!(!is_release_file("compose.yaml"));
         assert!(!is_release_file("compose.trace.yaml"));
+    }
+
+    #[test]
+    fn a_release_build_with_always_on_protocol_events_passes() {
+        let dockerfile = "\
+ARG BAUKIT_TRACE_VALIDATION=0
+RUN cargo build --release --locked -p product-bin
+ENV OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4317
+ENV RUST_LOG=info,baukit::protocol=info
+";
+        let workflow = "\
+      - run: docker build --build-arg BAUKIT_TRACE_VALIDATION=0 -t product .
+        env:
+          OTEL_TRACES_SAMPLER: parentbased_always_on
+";
+        assert_eq!(enabling_lines(dockerfile).count(), 0);
+        assert_eq!(enabling_lines(workflow).count(), 0);
     }
 }

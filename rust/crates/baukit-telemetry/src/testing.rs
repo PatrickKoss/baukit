@@ -23,6 +23,9 @@ use tracing_subscriber::{
 
 use crate::{JsonEventFormatter, SpanFieldLayer};
 
+/// The span event name of every protocol event, as `baukit-trace` emits it.
+const PROTOCOL_EVENT_NAME: &str = "baukit.protocol";
+
 /// Captured spans and JSON log lines for one test.
 pub struct TraceCapture {
     exporter: InMemorySpanExporter,
@@ -76,6 +79,34 @@ impl TraceCapture {
             .find(|span| span.name == name)
     }
 
+    /// The `baukit.protocol` events of every ended span, in the order they
+    /// were emitted. Each is its attributes as `(key, value)` sorted by key,
+    /// without the `level`, `target` and `code.*` metadata the tracing bridge
+    /// adds, so a test sees every key the emitter chose.
+    #[must_use]
+    pub fn protocol_events(&self) -> Vec<Vec<(String, String)>> {
+        let spans = self.finished_spans();
+        let mut events: Vec<_> = spans
+            .iter()
+            .flat_map(|span| span.events.iter())
+            .filter(|event| event.name == PROTOCOL_EVENT_NAME)
+            .collect();
+        events.sort_by_key(|event| event.timestamp);
+        events
+            .into_iter()
+            .map(|event| {
+                let mut attributes: Vec<(String, String)> = event
+                    .attributes
+                    .iter()
+                    .map(|attribute| (attribute.key.to_string(), attribute.value.to_string()))
+                    .filter(|(key, _)| !is_bridge_metadata(key))
+                    .collect();
+                attributes.sort();
+                attributes
+            })
+            .collect()
+    }
+
     /// Every JSON log line written so far.
     #[must_use]
     pub fn log_lines(&self) -> Vec<Value> {
@@ -93,6 +124,10 @@ impl TraceCapture {
             .into_iter()
             .find(|line| line.get("message").and_then(Value::as_str) == Some(message))
     }
+}
+
+fn is_bridge_metadata(key: &str) -> bool {
+    key == "level" || key == "target" || key.starts_with("code.")
 }
 
 #[derive(Clone, Default)]

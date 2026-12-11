@@ -21,7 +21,6 @@ egress = ["dep:baukit-egress"]
 # Emits JobLease trace events for TLA+ trace validation. Tests and local e2e
 # builds only: telemetry init refuses staging and production with it on.
 trace-validation = [
-    "dep:baukit-trace",
     "baukit-trace/trace-validation",
     "baukit-trace/postgres",
     "baukit-telemetry/trace-validation",
@@ -31,7 +30,7 @@ trace-validation = [
 baukit-egress = { workspace = true, optional = true }
 baukit-resilience.workspace = true
 baukit-runtime.workspace = true
-baukit-trace = { workspace = true, optional = true }
+baukit-trace = { workspace = true, default-features = false }
 baukit-telemetry = { workspace = true, features = ["tokio-metrics"] }
 jiff.workspace = true
 jiff-sqlx.workspace = true
