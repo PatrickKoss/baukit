@@ -5,6 +5,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use baukit_config::{Secret, Validate};
+use baukit_core::clock::Clock;
 use baukit_resilience::ManualClock;
 use baukit_suite::platform::{hub_stand_in::SignedDelivery, *};
 use jiff::SignedDuration;
@@ -32,7 +33,7 @@ fn decoder() -> PlatformEventDecoder {
     PlatformEventDecoder::new(fixture_source(), None).expect("decoder")
 }
 fn decode(value: &Value) -> Result<PlatformEvent, PlatformError> {
-    decoder().decode(&serde_json::to_vec(value).expect("json"), Clock.now())
+    decoder().decode(&serde_json::to_vec(value).expect("json"), FixedClock.now())
 }
 fn event() -> PlatformEvent {
     decode(&serde_json::from_str::<Vec<Value>>(EVENTS).expect("fixture")[0]).expect("event")
@@ -57,10 +58,13 @@ impl PlatformEventHandler for Handler {
         }
     }
 }
-struct Clock;
-impl PlatformClock for Clock {
+struct FixedClock;
+impl Clock for FixedClock {
     fn now(&self) -> Timestamp {
         jiff::Timestamp::from_second(1_800_000_000).expect("time")
+    }
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 }
 #[test]
@@ -270,7 +274,7 @@ async fn receiver_statuses_rotation_window_body_limit_and_unknown_type() {
         Arc::<Handler>::clone(&handler),
     )
     .expect("receiver")
-    .with_clock(Arc::new(Clock));
+    .with_clock(Arc::new(FixedClock));
     let app = router(receiver.clone());
     let body = serde_json::to_string(&event()).expect("json");
     for (secret, time, status) in [
@@ -1358,15 +1362,19 @@ fn decoder_uses_configured_source_and_distinct_prefix_and_limits_future_events()
         .expect("decoder");
     let body = serde_json::to_vec(&value).expect("json");
     assert!(matches!(
-        decoder.decode(&body, Clock.now()).expect("event").kind(),
+        decoder
+            .decode(&body, FixedClock.now())
+            .expect("event")
+            .kind(),
         PlatformEventKind::EntitlementsChanged(_)
     ));
-    assert!(self::decoder().decode(&body, Clock.now()).is_err());
+    assert!(self::decoder().decode(&body, FixedClock.now()).is_err());
     for (seconds, accepted) in [(300, true), (301, false), (-40 * 24 * 3600, true)] {
-        value["occurredAt"] = json!((Clock.now() + SignedDuration::from_secs(seconds)).to_string());
+        value["occurredAt"] =
+            json!((FixedClock.now() + SignedDuration::from_secs(seconds)).to_string());
         assert_eq!(
             decoder
-                .decode(&serde_json::to_vec(&value).expect("json"), Clock.now())
+                .decode(&serde_json::to_vec(&value).expect("json"), FixedClock.now())
                 .is_ok(),
             accepted
         );
@@ -1726,10 +1734,10 @@ async fn skipped_entitlement_preparation_returns_retryable_503() {
         Arc::new(handler),
     )
     .expect("receiver")
-    .with_clock(Arc::new(Clock));
+    .with_clock(Arc::new(FixedClock));
     let body = serde_json::to_string(&event()).expect("event");
     let response = router(receiver)
-        .oneshot(request(&body, "current", Clock.now().as_second()))
+        .oneshot(request(&body, "current", FixedClock.now().as_second()))
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -1760,22 +1768,22 @@ async fn receiver_clock_controls_prepared_free_snapshot_deadline() {
         Arc::new(handler),
     )
     .expect("receiver")
-    .with_clock(Arc::new(Clock));
+    .with_clock(Arc::new(FixedClock));
     let body = serde_json::to_string(&event()).expect("event");
     let response = router(receiver)
-        .oneshot(request(&body, "current", Clock.now().as_second()))
+        .oneshot(request(&body, "current", FixedClock.now().as_second()))
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let snapshot = cache
-        .get("suite|person-123", "hebkit", Clock.now().as_second())
+        .get("suite|person-123", "hebkit", FixedClock.now().as_second())
         .await
         .expect("cache")
         .expect("free snapshot");
     assert_eq!(snapshot.tier, "free");
     assert_eq!(
         snapshot.valid_until,
-        Clock.now().as_second() + FREE_CACHE_TTL_SECONDS
+        FixedClock.now().as_second() + FREE_CACHE_TTL_SECONDS
     );
     baukit_test::assertions::check();
 }

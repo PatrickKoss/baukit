@@ -222,6 +222,34 @@ impl Fixture {
     }
 }
 
+impl Fixture {
+    /// A store over this fixture's database that reads time from `clock`.
+    pub fn store_on_clock<C: baukit_core::clock::Clock>(
+        &self,
+        clock: C,
+    ) -> Result<PostgresDataSubjectStore<Deleter, NoExport, Audit, C>, Box<dyn Error>> {
+        let erasure_store = PostgresErasureStore::new(
+            self.pool.clone(),
+            Secret::new("fixture-fence-key-with-at-least-32-bytes".into()),
+        )?
+        .with_clock(clock);
+        let erasure = ErasureService::new(erasure_store, IdentityRetention::Retain)?
+            .with_audit_events(self.audit.clone());
+        let config = DataSubjectConfig::new(
+            Service {
+                name: "fixture".into(),
+                version: "1.0.0".into(),
+            },
+            ["privacy".into()].into_iter().collect(),
+            vec![IdentifierType::Email],
+            ReceiptSigner::from_pkcs8_der(SIGNING_KEY)?,
+            Secret::new("fixture-operation-key-with-at-least-32-bytes".into()),
+            erasure,
+        );
+        Ok(PostgresDataSubjectStore::new(self.pool.clone(), config)?)
+    }
+}
+
 impl Fixture<Product> {
     pub async fn with_exports(
         configure: impl FnOnce(&mut FixtureConfig<Product>),

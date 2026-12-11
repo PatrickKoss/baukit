@@ -29,6 +29,7 @@ trace-validation = [
 ]
 
 [dependencies]
+baukit-core.workspace = true
 baukit-egress = { workspace = true, optional = true }
 baukit-resilience.workspace = true
 baukit-runtime.workspace = true

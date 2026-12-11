@@ -2,11 +2,9 @@
 
 use std::fmt;
 
-use aws_lc_rs::{
-    digest::{SHA256, digest},
-    rand::{SecureRandom as _, SystemRandom},
-};
+use aws_lc_rs::digest::{SHA256, digest};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use baukit_core::rng::SecretRng;
 use subtle::ConstantTimeEq as _;
 
 use super::OAuthStateError;
@@ -40,10 +38,10 @@ impl fmt::Debug for TokenHash {
     }
 }
 
-pub(crate) fn random_token(random: &SystemRandom) -> Result<String, OAuthStateError> {
+pub(crate) fn random_token(random: &impl SecretRng) -> Result<String, OAuthStateError> {
     let mut bytes = [0_u8; TOKEN_BYTES];
     random
-        .fill(&mut bytes)
+        .fill_secret(&mut bytes)
         .map_err(|_| OAuthStateError::Random)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
@@ -112,13 +110,13 @@ secret_token!(
 );
 
 impl OAuthState {
-    pub(crate) fn generate(random: &SystemRandom) -> Result<Self, OAuthStateError> {
+    pub(crate) fn generate(random: &impl SecretRng) -> Result<Self, OAuthStateError> {
         random_token(random).map(Self)
     }
 }
 
 impl BrowserBinding {
-    pub(crate) fn generate(random: &SystemRandom) -> Result<Self, OAuthStateError> {
+    pub(crate) fn generate(random: &impl SecretRng) -> Result<Self, OAuthStateError> {
         random_token(random).map(Self)
     }
 }
@@ -128,7 +126,7 @@ impl BrowserBinding {
 pub struct PkceVerifier(String);
 
 impl PkceVerifier {
-    pub(crate) fn generate(random: &SystemRandom) -> Result<Self, OAuthStateError> {
+    pub(crate) fn generate(random: &impl SecretRng) -> Result<Self, OAuthStateError> {
         random_token(random).map(Self)
     }
 

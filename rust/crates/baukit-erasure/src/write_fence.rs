@@ -1,5 +1,6 @@
 use std::future::Future;
 
+use baukit_core::clock::{Clock, SystemClock};
 use jiff::Timestamp;
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -14,15 +15,15 @@ pub struct WriteFence {
 }
 
 impl WriteFence {
-    /// Fences writes for `subject` through `store`.
+    /// Fences writes for `subject` through `store`. The fence check reads no clock.
     #[must_use]
-    pub fn new(
-        store: PostgresErasureStore,
+    pub fn new<C: Clock>(
+        store: PostgresErasureStore<C>,
         subject: impl Into<String>,
         authenticated_at: Option<Timestamp>,
     ) -> Self {
         Self {
-            store,
+            store: store.with_clock(SystemClock),
             subject: subject.into(),
             authenticated_at,
         }

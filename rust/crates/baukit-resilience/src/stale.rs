@@ -159,7 +159,7 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
     /// The cached value if it is fresh or stale, without fetching.
     #[must_use]
     pub fn current(&self) -> Option<CacheRead<T>> {
-        let now = self.clock.now();
+        let now = self.clock.instant();
         self.cached(&self.lock(), now)
     }
 
@@ -179,7 +179,7 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, E>>,
     {
-        if let Some(served) = self.serve_without_fetch(self.clock.now()) {
+        if let Some(served) = self.serve_without_fetch(self.clock.instant()) {
             return served;
         }
         let _flight = match self.flight.try_lock() {
@@ -189,7 +189,7 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
                     return Ok(stale);
                 }
                 let guard = self.flight.lock().await;
-                if let Some(served) = self.serve_without_fetch(self.clock.now()) {
+                if let Some(served) = self.serve_without_fetch(self.clock.instant()) {
                     return served;
                 }
                 guard
@@ -213,7 +213,7 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
     {
         let generation = {
             let slot = self.lock();
-            if let Some(retry_after) = self.force_cooldown(&slot, self.clock.now()) {
+            if let Some(retry_after) = self.force_cooldown(&slot, self.clock.instant()) {
                 return self.cached_or_cooling(&slot, retry_after);
             }
             slot.generation
@@ -222,7 +222,7 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
         {
             let slot = self.lock();
             if slot.generation != generation {
-                let now = self.clock.now();
+                let now = self.clock.instant();
                 let retry_after = self.force_cooldown(&slot, now).unwrap_or_default();
                 return self.cached_or_cooling(&slot, retry_after);
             }
@@ -249,7 +249,7 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
         Fut: Future<Output = Result<T, E>>,
     {
         let result = fetch().await;
-        let now = self.clock.now();
+        let now = self.clock.instant();
         let mut slot = self.lock();
         slot.generation = slot.generation.wrapping_add(1);
         if forced {
@@ -295,7 +295,7 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
     }
 
     fn cached_or_cooling<E>(&self, slot: &Slot<T>, retry_after: Duration) -> ReadResult<T, E> {
-        self.cached(slot, self.clock.now())
+        self.cached(slot, self.clock.instant())
             .ok_or(StaleCacheError::CoolingDown { retry_after })
     }
 

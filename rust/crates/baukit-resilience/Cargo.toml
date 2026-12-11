@@ -23,6 +23,8 @@ task-deadline = ["tokio/rt"]
 startup = ["tokio/time"]
 
 [dependencies]
+baukit-core.workspace = true
+jiff.workspace = true
 tokio = { version = "1.53.2", default-features = false, features = ["sync"] }
 
 [dev-dependencies]

@@ -10,6 +10,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use baukit_audit::{AuditEvents, NoAuditEvents};
+use baukit_core::clock::{Clock, SystemClock};
 
 use crate::constant_time_eq;
 
@@ -463,27 +464,41 @@ fn is_valid_detail_name(value: &str) -> bool {
 ///
 /// `A` records `api_token_created` and `api_token_revoked` audit entries once the store write
 /// succeeds, naming the account `K` resolves; see [`Self::with_audit_events`].
-pub struct ApiTokenService<S, A = NoAuditEvents, K = OwnerIdIsSubject> {
+pub struct ApiTokenService<S, A = NoAuditEvents, K = OwnerIdIsSubject, C = SystemClock> {
     store: Arc<S>,
     format: ApiTokenFormat,
     audit: TokenAudit<A, K>,
+    clock: C,
 }
 
-impl<S, A: Clone, K: Clone> Clone for ApiTokenService<S, A, K> {
+impl<S, A: Clone, K: Clone, C: Clone> Clone for ApiTokenService<S, A, K, C> {
     fn clone(&self) -> Self {
         Self {
             store: Arc::clone(&self.store),
             format: self.format.clone(),
             audit: self.audit.clone(),
+            clock: self.clock.clone(),
         }
     }
 }
 
-impl<S, A, K> ApiTokenService<S, A, K> {
+impl<S, A, K, C> ApiTokenService<S, A, K, C> {
+    /// Reads the current time from `clock` in [`Self::issue`], [`Self::prepare`],
+    /// [`Self::revoke`] and [`Self::verify`].
+    #[must_use]
+    pub fn with_clock<D: Clock>(self, clock: D) -> ApiTokenService<S, A, K, D> {
+        ApiTokenService {
+            store: self.store,
+            format: self.format,
+            audit: self.audit,
+            clock,
+        }
+    }
+
     /// Records token creation and revocation through `audit`. A failed audit write fails the
     /// call after the store write; the caller sees an error and no secret.
     #[must_use]
-    pub fn with_audit_events<B: AuditEvents>(self, audit: B) -> ApiTokenService<S, B, K> {
+    pub fn with_audit_events<B: AuditEvents>(self, audit: B) -> ApiTokenService<S, B, K, C> {
         ApiTokenService {
             store: self.store,
             format: self.format,
@@ -491,6 +506,7 @@ impl<S, A, K> ApiTokenService<S, A, K> {
                 events: audit,
                 account: self.audit.account,
             },
+            clock: self.clock,
         }
     }
 
@@ -500,7 +516,7 @@ impl<S, A, K> ApiTokenService<S, A, K> {
     pub fn with_audit_account<J: ApiTokenAuditAccount>(
         self,
         account: J,
-    ) -> ApiTokenService<S, A, J> {
+    ) -> ApiTokenService<S, A, J, C> {
         ApiTokenService {
             store: self.store,
             format: self.format,
@@ -508,11 +524,12 @@ impl<S, A, K> ApiTokenService<S, A, K> {
                 events: self.audit.events,
                 account,
             },
+            clock: self.clock,
         }
     }
 }
 
-impl<S, A, K> fmt::Debug for ApiTokenService<S, A, K> {
+impl<S, A, K, C> fmt::Debug for ApiTokenService<S, A, K, C> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ApiTokenService")
@@ -538,11 +555,14 @@ impl<S: ApiTokenStore> ApiTokenService<S> {
                 events: NoAuditEvents,
                 account: OwnerIdIsSubject,
             },
+            clock: SystemClock,
         }
     }
 }
 
-impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount> ApiTokenService<S, A, K> {
+impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
+    ApiTokenService<S, A, K, C>
+{
     /// Returns the token format this service issues and accepts.
     #[must_use]
     pub fn format(&self) -> &ApiTokenFormat {
@@ -553,13 +573,13 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount> ApiTokenService<
     ///
     /// # Errors
     ///
-    /// Fails like [`Self::issue_at`] at the current time.
+    /// Fails like [`Self::issue_at`] at the time of the service clock.
     pub async fn issue(
         &self,
         owner_id: Uuid,
         request: NewApiToken,
     ) -> Result<IssuedApiToken, ApiTokenError> {
-        self.issue_at(owner_id, request, Timestamp::now()).await
+        self.issue_at(owner_id, request, self.clock.now()).await
     }
 
     /// Issues one token as of an explicit instant.
@@ -599,13 +619,13 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount> ApiTokenService<
     ///
     /// # Errors
     ///
-    /// Fails like [`Self::prepare_at`] at the current time.
+    /// Fails like [`Self::prepare_at`] at the time of the service clock.
     pub fn prepare(
         &self,
         owner_id: Uuid,
         request: NewApiToken,
     ) -> Result<(PreparedApiToken, GeneratedApiToken), ApiTokenError> {
-        self.prepare_at(owner_id, request, Timestamp::now())
+        self.prepare_at(owner_id, request, self.clock.now())
     }
 
     /// Prepares a token as of an explicit instant without writing to the store.
@@ -660,9 +680,9 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount> ApiTokenService<
     ///
     /// # Errors
     ///
-    /// Fails like [`Self::revoke_at`] at the current time.
+    /// Fails like [`Self::revoke_at`] at the time of the service clock.
     pub async fn revoke(&self, owner_id: Uuid, token_id: Uuid) -> Result<(), ApiTokenError> {
-        self.revoke_at(owner_id, token_id, Timestamp::now()).await
+        self.revoke_at(owner_id, token_id, self.clock.now()).await
     }
 
     /// Revokes one token as of an explicit instant.
@@ -701,9 +721,9 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount> ApiTokenService<
     ///
     /// # Errors
     ///
-    /// Fails like [`Self::verify_at`] at the current time.
+    /// Fails like [`Self::verify_at`] at the time of the service clock.
     pub async fn verify(&self, presented: &str) -> Result<ApiToken, ApiTokenError> {
-        self.verify_at(presented, Timestamp::now()).await
+        self.verify_at(presented, self.clock.now()).await
     }
 
     /// Verifies a presented token as of an explicit instant.
@@ -747,5 +767,7 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount> ApiTokenService<
     }
 }
 
+#[cfg(test)]
+mod clock_tests;
 #[cfg(test)]
 mod tests;

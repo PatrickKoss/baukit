@@ -448,7 +448,7 @@ impl<C: EntitlementCache, S: EntitlementSource, K: Clock> HubEntitlements<C, S, 
     fn cooling_down(&self) -> Option<Duration> {
         let until = (*self.lock_cooldown())?;
         until
-            .checked_duration_since(self.clock.now())
+            .checked_duration_since(self.clock.instant())
             .filter(|remaining| !remaining.is_zero())
     }
     /// Starts the cooldown when the hub itself failed and returns the delay
@@ -462,7 +462,7 @@ impl<C: EntitlementCache, S: EntitlementSource, K: Clock> HubEntitlements<C, S, 
             error,
             EntitlementSourceError::Unavailable | EntitlementSourceError::CoolingDown { .. }
         ) {
-            *self.lock_cooldown() = self.clock.now().checked_add(retry_after);
+            *self.lock_cooldown() = self.clock.instant().checked_add(retry_after);
         }
         retry_after
     }
@@ -602,7 +602,7 @@ impl<C: EntitlementCache, S: EntitlementSource, N: PlatformEventHandler> Platfor
         &self,
         event: &PlatformEvent,
     ) -> Result<Option<Self::Prepared>, PlatformError> {
-        self.prepare_at(event, SystemPlatformClock.now()).await
+        self.prepare_at(event, SystemClock.now()).await
     }
     async fn prepare_at(
         &self,

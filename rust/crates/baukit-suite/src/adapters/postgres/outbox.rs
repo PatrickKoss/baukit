@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::domain::*;
 use crate::metric_names::SUITE_EMISSION_SKIPPED_TOTAL;
 use crate::ports::*;
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_jobs::{NewJob, PostgresJobStore};
 use jiff::{SignedDuration, Timestamp, civil::Date};
 use sqlx::{PgConnection, PgPool};
@@ -77,17 +78,19 @@ fn record_emission_skip(event_type: &str, error: &SuiteStoreError, kind: Emissio
     }
 }
 
-pub struct PostgresSuiteEventOutbox<I> {
+pub struct PostgresSuiteEventOutbox<I, C = SystemClock> {
     catalog: Arc<PayloadCatalog>,
+    clock: C,
     identities: Arc<I>,
     jobs: PostgresJobStore,
     registry: Arc<PeerRegistry>,
     share_xp: bool,
 }
-impl<I> Clone for PostgresSuiteEventOutbox<I> {
+impl<I, C: Clone> Clone for PostgresSuiteEventOutbox<I, C> {
     fn clone(&self) -> Self {
         Self {
             catalog: Arc::clone(&self.catalog),
+            clock: self.clock.clone(),
             identities: Arc::clone(&self.identities),
             jobs: self.jobs.clone(),
             registry: Arc::clone(&self.registry),
@@ -117,10 +120,25 @@ impl<I: SuiteIdentitySource> PostgresSuiteEventOutbox<I> {
         }
         Self {
             jobs: PostgresJobStore::new(pool),
+            clock: SystemClock,
             catalog,
             identities,
             registry,
             share_xp,
+        }
+    }
+}
+impl<I: SuiteIdentitySource, C: Clock> PostgresSuiteEventOutbox<I, C> {
+    /// Reads job schedules and probe due times from `clock`.
+    #[must_use]
+    pub fn with_clock<D: Clock>(self, clock: D) -> PostgresSuiteEventOutbox<I, D> {
+        PostgresSuiteEventOutbox {
+            catalog: self.catalog,
+            clock,
+            identities: self.identities,
+            jobs: self.jobs,
+            registry: self.registry,
+            share_xp: self.share_xp,
         }
     }
     pub fn enabled(&self) -> bool {
@@ -174,6 +192,7 @@ impl<I: SuiteIdentitySource> PostgresSuiteEventOutbox<I> {
                 None => format!("{}:{}", envelope.event_id, link.id),
             };
             let job = delivery_job(
+                self.clock.now(),
                 &link.peer_app,
                 serde_json::to_value(SuiteDeliverJobV1::new(link.id, envelope, replay.is_some()))
                     .map_err(|error| SuiteEmissionError::new(&event.event_type, invalid(error)))?,
@@ -216,10 +235,11 @@ impl<I: SuiteIdentitySource> PostgresSuiteEventOutbox<I> {
             FROM suite_links
             WHERE user_id=$1
             AND status='active'
-            AND (delivery_health<>'disabled' OR next_probe_at<=now())
+            AND (delivery_health<>'disabled' OR next_probe_at<=$2)
             ORDER BY id"#,
         )
         .bind(owner)
+        .bind(self.clock.now().to_sqlx())
         .fetch_all(&mut *tx)
         .await
         .map_err(|error| SuiteEmissionError::new("unknown", storage(error)))?;
@@ -239,12 +259,22 @@ impl<I: SuiteIdentitySource> PostgresSuiteEventOutbox<I> {
         Ok(count)
     }
 }
-fn delivery_job(peer_app: &str, payload: serde_json::Value, idempotency_key: String) -> NewJob {
-    NewJob::new(SUITE_EVENTS_DELIVER_JOB_TYPE, payload, SUITE_MAX_ATTEMPTS)
-        .idempotency_key(idempotency_key)
-        .concurrency_key(suite_delivery_concurrency_key(peer_app))
+fn delivery_job(
+    now: Timestamp,
+    peer_app: &str,
+    payload: serde_json::Value,
+    idempotency_key: String,
+) -> NewJob {
+    NewJob::new_at(
+        SUITE_EVENTS_DELIVER_JOB_TYPE,
+        payload,
+        SUITE_MAX_ATTEMPTS,
+        now,
+    )
+    .idempotency_key(idempotency_key)
+    .concurrency_key(suite_delivery_concurrency_key(peer_app))
 }
-impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
+impl<I: SuiteIdentitySource, C: Clock> SuiteEventOutbox for PostgresSuiteEventOutbox<I, C> {
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn lock_owner_in_transaction(
         &self,
@@ -279,10 +309,11 @@ impl<I: SuiteIdentitySource> SuiteEventOutbox for PostgresSuiteEventOutbox<I> {
         self.jobs
             .enqueue_in_transaction(
                 tx,
-                NewJob::new(
+                NewJob::new_at(
                     SUITE_LINKS_REVOKE_JOB_TYPE,
                     serde_json::to_value(SuiteRevokeJobV1::new(id)).map_err(invalid)?,
                     SUITE_MAX_ATTEMPTS,
+                    self.clock.now(),
                 )
                 .idempotency_key(id.to_string()),
             )
@@ -402,7 +433,12 @@ mod tests {
 
     #[test]
     fn delivery_jobs_are_keyed_by_peer_app() {
-        let job = delivery_job("beta", serde_json::json!({}), "event:link".to_owned());
+        let job = delivery_job(
+            jiff::Timestamp::UNIX_EPOCH,
+            "beta",
+            serde_json::json!({}),
+            "event:link".to_owned(),
+        );
 
         assert_eq!(job.job_type, SUITE_EVENTS_DELIVER_JOB_TYPE);
         assert_eq!(job.concurrency_key.as_deref(), Some("suite-peer:beta"));

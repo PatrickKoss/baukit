@@ -68,6 +68,7 @@
 //! # }
 //! ```
 
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::sync::Arc;
 
 use baukit_config::ValidationErrors;
@@ -179,6 +180,8 @@ where
     type Limiter = L;
     type Replay = R;
     type Identities = I;
+    type Clock = SystemClock;
+    type SecretRng = OsSecretRng;
 }
 
 /// Context, delivery service and protocol module of [`PostgresSuite`].
@@ -633,6 +636,8 @@ where
                 limiter: limiter.clone(),
                 replay,
                 identities: identity,
+                clock: SystemClock,
+                secret_rng: OsSecretRng,
             },
             SuiteServiceConfig {
                 cipher: settings.cipher,

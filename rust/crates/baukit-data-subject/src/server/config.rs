@@ -1,3 +1,4 @@
+use baukit_core::clock::SystemClock;
 use std::{collections::BTreeSet, sync::Arc};
 
 use baukit_audit::NoAuditEvents;
@@ -17,7 +18,7 @@ use super::{DataSubjectExportProduct, NoExport};
 /// `D` is the erasure service's identity deleter and `X` the export product, [`NoExport`]
 /// until [`Self::with_export`] sets one. `A` is the erasure service's audit sink, which also
 /// records completed exports.
-pub struct DataSubjectConfig<D, X = NoExport, A = NoAuditEvents> {
+pub struct DataSubjectConfig<D, X = NoExport, A = NoAuditEvents, C = SystemClock> {
     /// Service identity signed into every receipt.
     pub service: Service,
     /// OAuth client IDs allowed to use authenticated routes.
@@ -42,10 +43,10 @@ pub struct DataSubjectConfig<D, X = NoExport, A = NoAuditEvents> {
     /// Wait for identity deletion after local erasure, default 24 hours, at most 30 days.
     pub identity_deletion_timeout: SignedDuration,
     /// Product fence store and explicit identity retention policy, using the same database.
-    pub erasure: ErasureService<D, A>,
+    pub erasure: ErasureService<D, A, C>,
 }
 
-impl<D, A> DataSubjectConfig<D, NoExport, A> {
+impl<D, A, C> DataSubjectConfig<D, NoExport, A, C> {
     /// Starts with default limits, 400-day retention and five job attempts.
     pub fn new(
         service: Service,
@@ -53,7 +54,7 @@ impl<D, A> DataSubjectConfig<D, NoExport, A> {
         identifier_types: Vec<IdentifierType>,
         signer: ReceiptSigner,
         hash_key: Secret<String>,
-        erasure: ErasureService<D, A>,
+        erasure: ErasureService<D, A, C>,
     ) -> Self {
         Self {
             service,
@@ -73,13 +74,13 @@ impl<D, A> DataSubjectConfig<D, NoExport, A> {
     }
 }
 
-impl<D, X, A> DataSubjectConfig<D, X, A> {
+impl<D, X, A, C> DataSubjectConfig<D, X, A, C> {
     /// Enables export discovery and routes using a product that implements the export port.
     #[must_use]
     pub fn with_export<E: DataSubjectExportProduct>(
         self,
         product: Arc<E>,
-    ) -> DataSubjectConfig<D, E, A> {
+    ) -> DataSubjectConfig<D, E, A, C> {
         DataSubjectConfig {
             service: self.service,
             allowed_client_ids: self.allowed_client_ids,
@@ -97,7 +98,7 @@ impl<D, X, A> DataSubjectConfig<D, X, A> {
         }
     }
 
-    pub(super) fn validate(&self) -> Result<(), DataSubjectError> {
+    pub(super) fn validate(&self, now: jiff::Timestamp) -> Result<(), DataSubjectError> {
         if self.service.name.trim().is_empty()
             || self.service.version.trim().is_empty()
             || self.allowed_client_ids.is_empty()
@@ -117,16 +118,10 @@ impl<D, X, A> DataSubjectConfig<D, X, A> {
             || self.limits.max_export_part_bytes == 0
             || self.limits.max_export_part_bytes > i64::MAX as u64
             || self.export_retention <= SignedDuration::ZERO
-            || jiff::Timestamp::now()
-                .checked_add(self.export_retention)
-                .ok()
-                .is_none()
+            || now.checked_add(self.export_retention).ok().is_none()
             || self.hash_key.expose().len() < 32
             || self.operation_retention <= SignedDuration::ZERO
-            || jiff::Timestamp::now()
-                .checked_add(self.operation_retention)
-                .ok()
-                .is_none()
+            || now.checked_add(self.operation_retention).ok().is_none()
             || self.max_attempts == 0
             || self.max_attempts > i32::MAX as u32
             || self.identity_deletion_timeout <= SignedDuration::ZERO
@@ -207,4 +202,4 @@ impl From<serde_json::Error> for DataSubjectError {
     }
 }
 
-pub(super) type SharedConfig<D, X, A> = Arc<DataSubjectConfig<D, X, A>>;
+pub(super) type SharedConfig<D, X, A, C> = Arc<DataSubjectConfig<D, X, A, C>>;

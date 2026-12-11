@@ -28,6 +28,8 @@ observability = [
 jobs = ["observability", "dep:baukit-jobs", "dep:baukit-runtime"]
 # `check_job_store_conformance` for `JobStore` implementations.
 job-conformance = ["dep:baukit-jobs"]
+# `SeededSecretRng`, a predictable `SecretRng` that production code must never get.
+test-support = []
 
 [dependencies]
 axum.workspace = true

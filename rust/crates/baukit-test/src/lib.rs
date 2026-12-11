@@ -88,6 +88,9 @@ mod route_observability;
 #[cfg(feature = "observability")]
 mod route_tracing;
 mod security_probe;
+#[cfg(feature = "test-support")]
+mod seeded_secret_rng;
+mod sim_clock;
 mod toxiproxy;
 #[cfg(feature = "observability")]
 mod trace_continuity;
@@ -246,6 +249,9 @@ pub use route_tracing::{
     PLACEHOLDER_PATH_VALUE, RoutesTracedError, assert_routes_traced, check_routes_traced,
 };
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
+#[cfg(feature = "test-support")]
+pub use seeded_secret_rng::SeededSecretRng;
+pub use sim_clock::SimClock;
 pub use toxiproxy::{
     Toxic, ToxicDirection, Toxiproxy, ToxiproxyError, ToxiproxyProxy, start_toxiproxy,
 };

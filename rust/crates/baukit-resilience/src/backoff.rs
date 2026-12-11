@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::jitter::{JitterSource, sanitize};
+use crate::jitter::{Rng, sanitize};
 use crate::millis::{from_millis, grow, scale_floor, to_millis};
 
 const FULL_JITTER_GROWTH: u32 = 2;
@@ -72,7 +72,7 @@ impl Backoff {
     }
 
     /// Returns the delay before retry `attempt`, drawing the fraction from `jitter`.
-    pub fn next_delay<J: JitterSource + ?Sized>(&self, attempt: u32, jitter: &mut J) -> Duration {
+    pub fn next_delay<J: Rng + ?Sized>(&self, attempt: u32, jitter: &mut J) -> Duration {
         self.delay(attempt, jitter.next_fraction())
     }
 }

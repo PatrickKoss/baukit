@@ -6,7 +6,7 @@
 
 use std::{error::Error, fmt, future::Future, time::Duration};
 
-use crate::{Backoff, SplitMixJitter};
+use crate::{Backoff, SplitMixRng};
 use tokio::time::Instant;
 
 /// Delay bound of the first retry in [`retry_within`].
@@ -144,7 +144,7 @@ where
     Fut: Future<Output = Result<T, E>>,
 {
     let backoff = Backoff::new(RETRY_INITIAL, RETRY_MAX);
-    let mut jitter = SplitMixJitter::from_entropy();
+    let mut jitter = SplitMixRng::from_entropy();
     let deadline = Instant::now().checked_add(budget);
     let mut attempts = 0_u32;
     let mut first = None;

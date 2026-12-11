@@ -24,6 +24,7 @@
 //! written before the answers are compared, so a bug reverted into the code
 //! fails the test and also leaves a trace for TLC to reject.
 
+use baukit_core::clock::Clock;
 use std::{
     collections::HashMap,
     error::Error,
@@ -68,9 +69,12 @@ const BOB: &str = "suite-test|bob";
 const REPLICAS: [&str; 2] = ["r1", "r2"];
 
 struct TestClock(AtomicI64);
-impl PlatformClock for TestClock {
+impl Clock for TestClock {
     fn now(&self) -> Timestamp {
         Timestamp::from_second(self.0.load(Ordering::SeqCst)).unwrap_or(Timestamp::UNIX_EPOCH)
+    }
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 }
 

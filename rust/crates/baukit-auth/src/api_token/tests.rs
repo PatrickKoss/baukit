@@ -6,7 +6,7 @@ use crate::{AuthState, establish_principal};
 use crate::{IdentityVerifier, Principal, VerificationError};
 
 #[derive(Default)]
-struct MemoryStore {
+pub(super) struct MemoryStore {
     tokens: Mutex<HashMap<Uuid, ApiToken>>,
     hashes: Mutex<HashMap<Vec<u8>, Uuid>>,
     touched: Mutex<Vec<(Uuid, Timestamp)>>,

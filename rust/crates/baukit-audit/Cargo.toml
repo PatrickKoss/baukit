@@ -25,6 +25,7 @@ maintenance = ["dep:baukit-jobs", "dep:baukit-telemetry"]
 test-support = []
 
 [dependencies]
+baukit-core.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, optional = true }
 jiff.workspace = true
@@ -38,9 +39,11 @@ uuid.workspace = true
 
 [dev-dependencies]
 baukit-audit = { path = ".", features = ["test-support"] }
+baukit-core = { path = "../baukit-core" }
+baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 metrics-util.workspace = true
 testcontainers.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

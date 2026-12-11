@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use baukit_resilience::{
     Admission, BreakerPolicy, BreakerSet, BreakerState, CircuitBreaker, DEFAULT_MAX_KEYS,
-    JitterSource, ManualClock, Outcome, Permit, SplitMixJitter, SystemClock,
+    ManualClock, Outcome, Permit, Rng, SplitMixRng, SystemClock,
 };
 
 fn trip(admit: impl Fn() -> Admission, record: impl Fn(Permit, Outcome)) {
@@ -16,11 +16,11 @@ fn trip(admit: impl Fn() -> Admission, record: impl Fn(Permit, Outcome)) {
     }
 }
 
-fn set(clock: &Arc<ManualClock>) -> BreakerSet<String, Arc<ManualClock>, SplitMixJitter> {
+fn set(clock: &Arc<ManualClock>) -> BreakerSet<String, Arc<ManualClock>, SplitMixRng> {
     BreakerSet::with_parts(
         BreakerPolicy::default(),
         Arc::<ManualClock>::clone(clock),
-        SplitMixJitter::with_seed(1),
+        SplitMixRng::with_seed(1),
     )
 }
 
@@ -104,7 +104,7 @@ fn circuit_breaker_recovers_through_a_probe() {
     let breaker = CircuitBreaker::with_parts(
         BreakerPolicy::default(),
         Arc::<ManualClock>::clone(&clock),
-        SplitMixJitter::with_seed(2),
+        SplitMixRng::with_seed(2),
     );
     trip(
         || breaker.admit(),
@@ -127,7 +127,11 @@ fn circuit_breaker_recovers_through_a_probe() {
 
 struct FnJitter(Box<dyn FnMut() -> f64 + Send>);
 
-impl JitterSource for FnJitter {
+impl Rng for FnJitter {
+    fn next_u64(&mut self) -> u64 {
+        0
+    }
+
     fn next_fraction(&mut self) -> f64 {
         (self.0)()
     }

@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+- Breaking: `AuditMaintenanceJob` gains a clock type parameter and `with_clock`; retention and purge cutoffs come from the clock. See `docs/migrations/clock-and-rng-ports.md`.
+
 - `MemoryAuditLog` (feature `test-support`) is an in-memory `AuditLog` with the chain, pseudonym and retention rules of `PostgresAuditLog`. `tests/adapter_vs_fake.rs` holds the two equal on generated command streams.
 ## [0.41.1] - 2026-12-08
 
