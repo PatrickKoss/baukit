@@ -1,6 +1,8 @@
 // njs 1.0.1 (native engine and QuickJS) and Node 24. The native engine has no
 // destructuring, for...of, classes, or named exports, so this file uses none.
 
+import fs from 'fs';
+
 const MEDIA_GRANT_MODE = 'playback';
 const MAX_GRANT_LIFETIME_SECONDS = 3600;
 const MAX_CLOCK_SKEW_SECONDS = 60;
@@ -30,6 +32,8 @@ const KEY_ENV = {
   previousKeyId: 'MEDIA_GRANT_PREVIOUS_KEY_ID',
   previousSecret: 'MEDIA_GRANT_PREVIOUS_SIGNING_KEY',
 };
+const FILE_SUFFIX = '_FILE';
+const TRAILING_NEWLINE_PATTERN = /\r?\n$/;
 const CACHE_CONTROL_VARIABLE = 'media_grant_cache_control';
 const FORBIDDEN = 403;
 const FIRST_ERROR_STATUS = 400;
@@ -123,10 +127,30 @@ function loadMediaGrantKeyRing(current, previous) {
   return Object.freeze({ current: current, previous: retiring });
 }
 
-function loadMediaGrantKeyRingFromEnv(env) {
-  const current = loadMediaGrantKey(env[KEY_ENV.currentKeyId], env[KEY_ENV.currentSecret]);
-  const previousKeyId = env[KEY_ENV.previousKeyId] || '';
-  const previousSecret = env[KEY_ENV.previousSecret] || '';
+function readKeyFile(path) {
+  return fs.readFileSync(path, 'utf8').replace(TRAILING_NEWLINE_PATTERN, '');
+}
+
+// NAME or NAME_FILE, never both. A file's single trailing newline is dropped.
+function keySetting(env, name, readFile) {
+  const value = env[name] || '';
+  const path = env[name + FILE_SUFFIX] || '';
+  if (value !== '' && path !== '') throw configurationError('conflicting_key_source');
+  if (path === '') return value;
+  try {
+    return readFile(path);
+  } catch (error) {
+    throw configurationError('unreadable_key_file');
+  }
+}
+
+function loadMediaGrantKeyRingFromEnv(env, readFile) {
+  const read = readFile || readKeyFile;
+  const currentKeyId = keySetting(env, KEY_ENV.currentKeyId, read);
+  const currentSecret = keySetting(env, KEY_ENV.currentSecret, read);
+  const previousKeyId = keySetting(env, KEY_ENV.previousKeyId, read);
+  const previousSecret = keySetting(env, KEY_ENV.previousSecret, read);
+  const current = loadMediaGrantKey(currentKeyId, currentSecret);
   const previous =
     previousKeyId === '' && previousSecret === ''
       ? null
@@ -224,8 +248,9 @@ function nowSeconds() {
   return Math.floor(Date.now() / MILLISECONDS_PER_SECOND);
 }
 
-// nginx js_access handler. Keys come from process.env, never from nginx
-// variables, so no log_format can print them.
+// nginx js_access handler. Keys come from process.env or the files it names,
+// never from nginx variables, so no log_format can print them. njs gives each
+// request a fresh VM, so module state cannot cache the files across requests.
 async function authorize(r) {
   try {
     const rawTarget = requestTarget(r);

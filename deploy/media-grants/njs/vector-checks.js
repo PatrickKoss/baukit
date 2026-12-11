@@ -121,6 +121,50 @@ async function checkVerifyCases(corpus, grants, keys) {
   return failures;
 }
 
+function keyFileCase(name, env, expected, grants) {
+  const result = outcome(() => grants.loadMediaGrantKeyRingFromEnv(env));
+  const actual =
+    result.error === undefined
+      ? {
+          keyIds: [result.value.current.keyId].concat(
+            result.value.previous === null ? [] : [result.value.previous.keyId],
+          ),
+        }
+      : { error: result.error };
+  return describe(actual) === describe(expected)
+    ? []
+    : [mismatch('keyFiles', name, expected, actual)];
+}
+
+// Writes the fixture keys into dir and loads them through the *_FILE variables.
+function checkKeyFiles(corpus, grants, fs, dir) {
+  const current = corpus.keys[0];
+  const previous = corpus.keys[1];
+  const files = {
+    MEDIA_GRANT_KEY_ID_FILE: [dir + '/key-id', current.keyId + '\n'],
+    MEDIA_GRANT_SIGNING_KEY_FILE: [dir + '/signing-key', current.secretBase64url + '\n'],
+    MEDIA_GRANT_PREVIOUS_KEY_ID_FILE: [dir + '/previous-key-id', previous.keyId],
+    MEDIA_GRANT_PREVIOUS_SIGNING_KEY_FILE: [dir + '/previous-signing-key', previous.secretBase64url],
+  };
+  const env = {};
+  Object.keys(files).forEach((name) => {
+    fs.writeFileSync(files[name][0], files[name][1]);
+    env[name] = files[name][0];
+  });
+  const currentOnly = {
+    MEDIA_GRANT_KEY_ID_FILE: env.MEDIA_GRANT_KEY_ID_FILE,
+    MEDIA_GRANT_SIGNING_KEY_FILE: env.MEDIA_GRANT_SIGNING_KEY_FILE,
+  };
+  const both = Object.assign({ MEDIA_GRANT_SIGNING_KEY: current.secretBase64url }, currentOnly);
+  const missing = Object.assign({}, currentOnly, {
+    MEDIA_GRANT_SIGNING_KEY_FILE: dir + '/missing',
+  });
+  return keyFileCase('full ring', env, { keyIds: [current.keyId, previous.keyId] }, grants)
+    .concat(keyFileCase('current only', currentOnly, { keyIds: [current.keyId] }, grants))
+    .concat(keyFileCase('both forms', both, { error: 'conflicting_key_source' }, grants))
+    .concat(keyFileCase('missing file', missing, { error: 'unreadable_key_file' }, grants));
+}
+
 async function checkVectors(corpus, grants) {
   const keys = loadKeys(corpus, grants);
   const signFailures = await checkSignCases(corpus, grants, keys);
@@ -141,6 +185,7 @@ async function checkVectors(corpus, grants) {
 
 export default {
   checkKeyCases: checkKeyCases,
+  checkKeyFiles: checkKeyFiles,
   checkProtocol: checkProtocol,
   checkRingCases: checkRingCases,
   checkSignCases: checkSignCases,

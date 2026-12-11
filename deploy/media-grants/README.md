@@ -46,6 +46,13 @@ can print them:
 | `MEDIA_GRANT_PREVIOUS_KEY_ID` | during rotation | Previous key ID |
 | `MEDIA_GRANT_PREVIOUS_SIGNING_KEY` | during rotation | Previous secret |
 
+Each variable also has a `_FILE` form, such as `MEDIA_GRANT_SIGNING_KEY_FILE`, that names a file
+holding the value. Mount the Kubernetes Secret as files and pass the paths, so no secret sits in the
+pod's environment. The verifier drops one trailing newline from a file and reads the files on each
+request, because njs keeps no module state between requests. Setting a variable and its `_FILE` form
+together fails with `conflicting_key_source`, and a file it cannot read with `unreadable_key_file`.
+List the `_FILE` names in the `env` directives instead of the plain ones when you use them.
+
 Set both previous variables or neither. A broken key configuration refuses every request and
 writes `media grant keys are invalid: <code>` to the error log, never the value.
 
