@@ -29,6 +29,27 @@ spec:
 
     # K3s embeds these control-plane components and does not expose the
     # standalone scrape targets expected by kube-prometheus-stack.
+    # K3s serves the apiserver's and etcd's metrics from the kubelet endpoint too. The first apiserver
+    # entry is the chart's default, which this list replaces. The second drops bucket series that no
+    # rule, alert or dashboard reads; deploy/platform/lint/check_dropped_series.py fails when one does.
+    kubeApiServer:
+      serviceMonitor:
+        metricRelabelings:
+          - action: drop
+            regex: (etcd_request|apiserver_request_slo|apiserver_request_sli|apiserver_request)_duration_seconds_bucket;(0\.15|0\.2|0\.3|0\.35|0\.4|0\.45|0\.6|0\.7|0\.8|0\.9|1\.25|1\.5|1\.75|2|3|3\.5|4|4\.5|6|7|8|9|15|20|40|45|50)(\.0)?
+            sourceLabels: [__name__, le]
+          - &unread-histograms
+            action: drop
+            regex: (apiserver_(request_body_size|response_sizes|storage_list|watch_cache_initialization|watch_cache_read_wait|watch_events_dispatch|watch_list)|etcd_request_duration)(_[a-z]+)*_bucket
+            sourceLabels: [__name__]
+    kubelet:
+      serviceMonitor:
+        # The first entry is the chart's default, which this list replaces.
+        metricRelabelings:
+          - action: drop
+            sourceLabels: [__name__, le]
+            regex: (csi_operations|storage_operation_duration)_seconds_bucket;(0.25|2.5|15|25|120|600)(\.0)?
+          - *unread-histograms
     kubeControllerManager:
       enabled: false
     kubeEtcd:

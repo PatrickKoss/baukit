@@ -10,12 +10,20 @@ data:
     admissionController:
       serviceMonitor:
         enabled: true
+        # No rule, alert or dashboard reads these buckets; the runbooks use _sum and _count.
+        metricRelabelings: &unread-histograms
+          - action: drop
+            regex: kyverno_validating_policy_execution_duration_seconds_bucket
+            sourceLabels: [__name__]
     backgroundController:
       serviceMonitor:
         enabled: true
+        metricRelabelings: *unread-histograms
     cleanupController:
       serviceMonitor:
         enabled: true
+        metricRelabelings: *unread-histograms
     reportsController:
       serviceMonitor:
         enabled: true
+        metricRelabelings: *unread-histograms
