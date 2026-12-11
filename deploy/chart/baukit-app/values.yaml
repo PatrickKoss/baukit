@@ -56,6 +56,11 @@ config:
   # Defaults to product, normalized as an uppercase environment-variable prefix.
   envPrefix: ""
   otlpEndpoint: ""
+  # OTEL_TRACES_SAMPLER: always_on, always_off, traceidratio or a parentbased_ form.
+  # Empty keeps the service's configured ratio, parent-based.
+  tracesSampler: ""
+  # OTEL_TRACES_SAMPLER_ARG: the ratio for traceidratio, from 0 to 1.
+  tracesSamplerArg: ""
   # Keys are suffixes such as MAX_NOTES or DATABASE__MAX_CONNECTIONS.
   overrides:
     # Assumes one ingress hop (Traefik) in front of the API.

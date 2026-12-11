@@ -89,6 +89,14 @@ baukit.dev/workload: {{ printf "%s-%s" (include "baukit-app.fullname" .root) .pr
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ . | quote }}
 {{- end }}
+{{- with $root.Values.config.tracesSampler }}
+- name: OTEL_TRACES_SAMPLER
+  value: {{ . | quote }}
+{{- end }}
+{{- with $root.Values.config.tracesSamplerArg }}
+- name: OTEL_TRACES_SAMPLER_ARG
+  value: {{ . | quote }}
+{{- end }}
 {{- if not (include "baukit-app.secretFiles" $root) }}
 {{- range $entry := include "baukit-app.secretEntries" . | fromYamlArray }}
 - name: {{ printf "%s__%s" $prefix $entry.name }}
