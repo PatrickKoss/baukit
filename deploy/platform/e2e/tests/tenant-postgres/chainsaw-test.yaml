@@ -8,7 +8,8 @@ spec:
     The e2e-tenant flux-reconciler creates a dedicated CNPG Cluster with a Barman ObjectStore, an
     ImageCatalog, a ScheduledBackup and the NetworkPolicy of the generated backing/postgres-dedicated
     component. The operator reaches the instance, the instance archives WAL to rustfs, its CNPG app
-    Secret carries a uri, and an on-demand backup completes, all under the tenant's Kyverno policies
+    Secret carries a uri, an on-demand backup completes, and Prometheus scrapes cnpg_collector_up
+    through the component's metrics Service and ServiceMonitor, all under the tenant's Kyverno policies
     and default-deny. On the shared postgres-cluster, a tenant owner from product-database.example.yaml
     reaches its own database and pg_hba rejects it on another tenant's database and on postgres. The
     owner has connection limit 25, and through the pooler its session gets the role's timeouts even when
@@ -355,6 +356,15 @@ spec:
                     ports:
                       - {protocol: TCP, port: 5432}
                       - {protocol: TCP, port: 8000}
+                  - from:
+                      - namespaceSelector:
+                          matchLabels:
+                            kubernetes.io/metadata.name: observability
+                        podSelector:
+                          matchLabels:
+                            app.kubernetes.io/name: prometheus
+                    ports:
+                      - {protocol: TCP, port: 9187}
                 egress:
                   - to:
                       - podSelector:
@@ -415,6 +425,56 @@ spec:
                 sleep 5
               done
               printf 'immediate scheduled backup completed\n'
+
+              kubectl -n "$ns" --as="$as" apply -f - <<YAML
+              apiVersion: v1
+              kind: Service
+              metadata:
+                name: $name-metrics
+                labels:
+                  baukit.dev/scrape: $name
+              spec:
+                clusterIP: None
+                selector:
+                  cnpg.io/cluster: $name
+                  cnpg.io/podRole: instance
+                ports:
+                  - {name: metrics, protocol: TCP, port: 9187, targetPort: metrics}
+              ---
+              apiVersion: monitoring.coreos.com/v1
+              kind: ServiceMonitor
+              metadata:
+                name: $name
+              spec:
+                selector:
+                  matchLabels:
+                    baukit.dev/scrape: $name
+                endpoints:
+                  - port: metrics
+                    honorLabels: false
+              YAML
+              dir=$(mktemp -d)
+              port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+              kubectl -n observability port-forward svc/kube-prometheus-stack-prometheus "$port:9090" >"$dir/pf.log" 2>&1 &
+              pf=$!
+              trap 'kill "$pf" 2>/dev/null; rm -rf "$dir"' EXIT
+              query="max(cnpg_collector_up{namespace=\"$ns\",pod=~\"$name-[0-9]+\"})"
+              deadline=$(($(date +%s) + 300))
+              while :; do
+                value=none
+                if curl -fsS -G "http://127.0.0.1:$port/api/v1/query" \
+                  --data-urlencode "query=$query" -o "$dir/result.json" 2>"$dir/curl.err"; then
+                  value=$(python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))["data"]["result"]; print(r[0]["value"][1] if r else "none")' "$dir/result.json")
+                fi
+                [ "$value" != 1 ] || break
+                [ "$(date +%s)" -lt "$deadline" ] || {
+                  echo "$query is $value" >&2
+                  cat "$dir/curl.err" "$dir/pf.log" >&2
+                  exit 1
+                }
+                sleep 5
+              done
+              printf 'Prometheus scrapes cnpg_collector_up of the dedicated cluster\n'
       catch:
         - script:
             content: |
@@ -433,5 +493,7 @@ spec:
               kubectl -n e2e-tenant delete objectstore e2e-dedicated-postgres-backups --ignore-not-found
               kubectl -n e2e-tenant delete imagecatalog e2e-dedicated-postgres --ignore-not-found
               kubectl -n e2e-tenant delete networkpolicy e2e-dedicated-postgres --ignore-not-found
+              kubectl -n e2e-tenant delete servicemonitor e2e-dedicated-postgres --ignore-not-found
+              kubectl -n e2e-tenant delete service e2e-dedicated-postgres-metrics --ignore-not-found
               kubectl -n e2e-tenant delete secret e2e-dedicated-postgres-backup --ignore-not-found
               kubectl -n postgres delete networkpolicy e2e-tenant-postgres-to-rustfs --ignore-not-found

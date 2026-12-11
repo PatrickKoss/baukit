@@ -101,6 +101,39 @@ spec:
   pluginConfiguration:
     name: barman-cloud.cloudnative-pg.io
 ---
+# Tenants cannot create PodMonitors, so a Service in front of the instances' metrics port
+# lets a ServiceMonitor scrape them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ context.app_name }}-postgres-metrics
+  labels:
+    app.kubernetes.io/part-of: {{ context.app_name }}
+    baukit.dev/product: {{ context.app_name }}
+    baukit.dev/scrape: {{ context.app_name }}-postgres
+spec:
+  clusterIP: None
+  selector:
+    cnpg.io/cluster: {{ context.app_name }}-postgres
+    cnpg.io/podRole: instance
+  ports:
+    - {name: metrics, protocol: TCP, port: 9187, targetPort: metrics}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ context.app_name }}-postgres
+  labels:
+    app.kubernetes.io/part-of: {{ context.app_name }}
+    baukit.dev/product: {{ context.app_name }}
+spec:
+  selector:
+    matchLabels:
+      baukit.dev/scrape: {{ context.app_name }}-postgres
+  endpoints:
+    - port: metrics
+      honorLabels: false
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -137,6 +170,15 @@ spec:
       ports:
         - {protocol: TCP, port: 5432}
         - {protocol: TCP, port: 8000}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - {protocol: TCP, port: 9187}
   egress:
     - to:
         - podSelector:
