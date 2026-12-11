@@ -238,6 +238,7 @@ Migration uses `helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded`
 | `flags.image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/open-feature/flagd` / `v0.19.0` / `sha256:ff8a3331927805db001af431d27580a404e3dbcdcc1b94426984c46f7564d808` / `IfNotPresent` | flagd image, pinned by digest. |
 | `flags.ports.ofrep` / `management` | `8016` / `8014` | OFREP port behind the Service, and the port of the `/healthz` and `/readyz` probes. |
 | `flags.resources.requests.cpu` / `memory` / `ephemeral-storage` | `10m` / `64Mi` / `16Mi` | flagd requests; the memory limit equals the request. |
+| `flags.replicas` | `1` | flagd pods. Above one, flagd gets the node spread and a PodDisruptionBudget (`flags.podDisruptionBudget`, same fields as `api`). |
 | `flags.terminationGracePeriodSeconds` / `preStopSleepSeconds` | `30` / `5` | Grace period and the `preStop` sleep. |
 
 Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops all capabilities, and keeps a read-only root filesystem. Writable data, Sentinel configuration, and `/tmp` paths are `emptyDir` volumes. Both RDB snapshots and append-only files are disabled; there is no persistent storage contract, and a full restart resets all buckets.

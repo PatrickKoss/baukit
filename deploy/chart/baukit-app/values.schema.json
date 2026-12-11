@@ -1472,6 +1472,13 @@
         "enabled": {
           "type": "boolean"
         },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "podDisruptionBudget": {
+          "$ref": "#/$defs/pdb"
+        },
         "config": {
           "type": "string",
           "minLength": 2

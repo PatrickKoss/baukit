@@ -293,6 +293,7 @@ redis:
 # writes; a change rolls out as a ConfigMap update that flagd reloads without a restart.
 flags:
   enabled: false
+  replicas: 1
   config: |
     {"$schema": "https://flagd.dev/schema/v0/flags.json", "flags": {}}
   image:
@@ -311,6 +312,9 @@ flags:
     limits:
       memory: 64Mi
       ephemeral-storage: 64Mi
+  podDisruptionBudget:
+    minAvailable: ""
+    maxUnavailable: ""
   terminationGracePeriodSeconds: 30
   preStopSleepSeconds: 5
 

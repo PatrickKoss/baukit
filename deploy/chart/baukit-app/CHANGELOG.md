@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- `flags.enabled` runs flagd v0.19.0, pinned by digest, with a ConfigMap from `flags.config`, a Service on the OFREP port and NetworkPolicies that admit only the API and worker. Both get `<PREFIX>__FLAGS__OFREP_URL`.
+- `flags.enabled` runs flagd v0.19.0, pinned by digest, with a ConfigMap from `flags.config`, a Service on the OFREP port and NetworkPolicies that admit only the API and worker. Both get `<PREFIX>__FLAGS__OFREP_URL`. `flags.replicas` above one adds the node spread and a PodDisruptionBudget (`flags.podDisruptionBudget`).
 - `config.tracesSampler` and `config.tracesSamplerArg` set `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`.
 
 ## [0.41.1] - 2026-12-08

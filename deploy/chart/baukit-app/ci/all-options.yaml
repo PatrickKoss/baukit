@@ -98,3 +98,4 @@ serviceMonitor:
 
 flags:
   enabled: true
+  replicas: 2

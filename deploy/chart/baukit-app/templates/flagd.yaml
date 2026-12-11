@@ -34,7 +34,7 @@ metadata:
   labels:
     {{- include "baukit-app.processLabels" (dict "root" . "process" "flagd") | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ $flags.replicas }}
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
   strategy:
     type: RollingUpdate
@@ -122,6 +122,9 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+      {{- with include "baukit-app.topologySpread" (dict "root" . "process" "flagd") }}
+      {{- . | nindent 6 }}
+      {{- end }}
       volumes:
         # A directory mount, not subPath: the kubelet swaps the ConfigMap's files in place and
         # flagd's file watcher picks the change up without a restart.

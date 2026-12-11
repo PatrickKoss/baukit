@@ -215,6 +215,8 @@ priorityClassName: {{ . }}
 {{- define "baukit-app.podCount" -}}
 {{- if eq .process "redis" -}}
 {{- int .root.Values.redis.replicas -}}
+{{- else if eq .process "flagd" -}}
+{{- int .root.Values.flags.replicas -}}
 {{- else if and (eq .process "api") .root.Values.autoscaling.enabled -}}
 {{- int .root.Values.autoscaling.minReplicas -}}
 {{- else -}}
