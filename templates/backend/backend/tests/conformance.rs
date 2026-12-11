@@ -517,8 +517,12 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
-    let traced = baukit_test::assert_routes_traced(&app, &product_routes_document()?, &capture).await;
-    assert!(!traced.is_empty(), "the OpenAPI document lists the product routes");
+    let traced =
+        baukit_test::assert_routes_traced(&app, &product_routes_document()?, &capture).await;
+    assert!(
+        !traced.is_empty(),
+        "the OpenAPI document lists the product routes"
+    );
     Ok(())
 }
 
