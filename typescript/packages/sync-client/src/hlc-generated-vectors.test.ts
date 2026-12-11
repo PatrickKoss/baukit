@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import { isRecord, isSafeInteger, parseJson } from '@baukit/type-guards';
 import { describe, expect, it } from 'vitest';
@@ -30,10 +30,25 @@ interface GeneratedVectors {
 }
 
 const fixtureUrl = new URL('../../../../fixtures/sync/hlc-generated-v1.json', import.meta.url);
+const regressionsUrl = new URL('../../../../fixtures/sync/regressions/', import.meta.url);
 const isGeneratedVectors = (value: unknown): value is GeneratedVectors =>
   isRecord(value) && Array.isArray(value['traces']) && isSafeInteger(value['maxDriftMs']);
-const fixture = parseJson(readFileSync(fixtureUrl, 'utf8'), isGeneratedVectors);
-if (fixture === undefined) throw new Error('fixture has an unexpected shape');
+
+function load(url: URL): GeneratedVectors {
+  const vectors = parseJson(readFileSync(url, 'utf8'), isGeneratedVectors);
+  if (vectors === undefined) throw new Error(`${url.pathname} has an unexpected shape`);
+  return vectors;
+}
+
+/** Counterexamples scripts/twin-diff found, kept as permanent cases. */
+const regressions = existsSync(regressionsUrl)
+  ? readdirSync(regressionsUrl)
+      .filter((name) => name.startsWith('hlc-') && name.endsWith('.json'))
+      .map((name) => load(new URL(name, regressionsUrl)))
+  : [];
+const traces = [load(fixtureUrl), ...regressions].flatMap((vectors) =>
+  vectors.traces.map((trace) => [trace.name, trace, vectors.maxDriftMs] as const),
+);
 
 function run(state: HlcStep, step: VectorStep, maxDriftMs: number): VectorStep['expect'] {
   try {
@@ -49,10 +64,10 @@ function run(state: HlcStep, step: VectorStep, maxDriftMs: number): VectorStep['
 }
 
 describe('generated HLC vectors (D-01)', () => {
-  it.each(fixture.traces.map((trace) => [trace.name, trace] as const))('%s', (_name, trace) => {
+  it.each(traces)('%s', (_name, trace, maxDriftMs) => {
     let state = trace.start;
     for (const step of trace.steps) {
-      const actual = run(state, step, fixture.maxDriftMs);
+      const actual = run(state, step, maxDriftMs);
       expect(actual).toEqual(step.expect);
       if ('state' in actual) state = actual.state;
     }

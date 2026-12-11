@@ -83,6 +83,7 @@ mutants mutants - selected -
 ts-mutants ts-mutants ts-check selected -
 migrations migrations - selected -
 vectors vectors - selected -
+twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
 STEPS
 }
@@ -426,6 +427,14 @@ step_workflows() {
 }
 step_vectors() { python3 scripts/regenerate-vectors.py --check; }
 step_vectors_regenerate() { python3 scripts/regenerate-vectors.py; }
+step_twin_diff() {
+  typescript_built ts-check
+  if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
+    corepack pnpm --dir typescript install --frozen-lockfile
+    corepack pnpm --dir typescript exec turbo run build --filter @baukit/sync-client --filter @baukit/api-runtime
+  fi
+  cargo run --locked --manifest-path rust/Cargo.toml --target-dir rust/target/vectors -p baukit-twin-diff
+}
 step_fuzz_nightly() {
   cargo fmt --manifest-path rust/fuzz/Cargo.toml --all --check
   sh scripts/fuzz.sh "${BAUKIT_FUZZ_TARGET:-all}" "${BAUKIT_FUZZ_SECONDS:-1800}"
@@ -538,7 +547,7 @@ step_target_dirs() {
   case "$1" in
     rust-* | suite-features | kani | kani-full) echo rust/target ;;
     model-traces) echo rust/target/model-traces ;;
-    vectors) echo rust/target/vectors ;;
+    vectors | twin-diff) echo rust/target/vectors ;;
     cli-* | baukit-check | fixture-cli) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;

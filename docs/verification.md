@@ -24,10 +24,39 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make workflows-audit` | `workflows` | actionlint and zizmor (auditor persona) report nothing of low severity or above, and every OIDC job is gated and publish-only. |
 | `make vectors` | `vectors-regenerate` | Rewrites every `fixtures/**/generated-v1.json` from `scripts/vector-generators.toml`. |
 | `make vectors-check` | `vectors` | The committed vectors match what the generators produce. |
+| none | `twin-diff` | Each Rust kernel and its TypeScript twin return the same output for seeded random inputs, and every [regression fixture](#twin-differential-tests) still holds on both sides. |
 | `make proofs-list` | none | Prints the Kani harness table with each harness's bounds. |
 | `make verify` | kani, models, vectors, migrations, workflows | The pre-push set. `make ci` includes it. |
 
 A proof covers only what its harness or model states. Read the bounds column before relying on one.
+
+## Twin differential tests
+
+`scripts/twin-diff` is a workspace crate that pairs Rust kernels with their TypeScript twins:
+
+| Twin | Rust | TypeScript | Fixture format |
+|---|---|---|---|
+| `hlc` | `baukit_sync::hlc` `now_step`, `observe_step` | `@baukit/sync-client` `nowStep`, `observeStep` | `fixtures/sync/hlc-generated-v1.json` |
+| `pull` | `baukit_sync::horizon` `check_pass_cursor`, `page_pass_horizon` | `@baukit/sync-client` `checkPassCursor`, `pagePassHorizon` | `fixtures/sync/pull-pass-v1.json` |
+| `erasure` | `baukit_erasure::ErasureOutcome` and its status code | `@baukit/api-runtime/erasure` `erase()` | `fixtures/erasure/receipts-v1.json` |
+
+The binary generates cases from a fixed seed, computes the Rust output, and pipes the inputs to
+`scripts/twin-diff/replay.mjs`, which runs them through the built packages' `dist/`. On the first
+difference it shrinks the case, prints the seed with both outputs, writes the case to
+`fixtures/<area>/regressions/<twin>-seed-<seed>-case-<index>.json` in the twin's fixture format and
+exits 1. Commit that file with the fix: the step replays every regression fixture through both
+sides before the random cases, and the crate's tests and the twins' vitest suites replay it too.
+
+Run it with `sh scripts/ci-gate.sh --step twin-diff`. It builds `@baukit/sync-client` and
+`@baukit/api-runtime` unless the gate's `ts-check` already did. To try more inputs, run the binary
+with other values:
+
+```sh
+cargo run --manifest-path rust/Cargo.toml -p baukit-twin-diff -- --seed 7 --cases 100000
+```
+
+A new twin implements the `Twin` trait in `scripts/twin-diff/src`, adds a branch to `replay.mjs`, and
+has its vector test load `fixtures/<area>/regressions/<twin>-*.json` next to its shared vectors.
 
 ## Protocol events in production
 

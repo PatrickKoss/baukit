@@ -27,6 +27,7 @@ members = [
   "crates/baukit-sync",
   "crates/baukit-suite",
   "crates/baukit-test",
+  "../scripts/twin-diff",
 ]
 
 [workspace.package]
