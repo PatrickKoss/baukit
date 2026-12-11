@@ -37,6 +37,7 @@ observability-tests fast - always -
 observability-rules fast - always -
 platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
+policy-smt kyverno kyverno-policies selected -
 runbook-queries runbooks - selected -
 platform-images images - selected -
 openapi-breaking fast - selected -
@@ -72,6 +73,7 @@ expo-notifications android expo-sqlite,ts-check selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
+models-inductive models models selected -
 model-traces model-traces - selected -
 kani kani - selected -
 verus verus - selected -
@@ -154,6 +156,17 @@ step_platform_validate() {
 step_kyverno_policies() {
   scripts/install-deploy-tools.sh --only flux,helm,kubeconform,kustomize,kyverno
   sh scripts/kyverno-policies.sh all
+}
+step_policy_smt() {
+  scripts/install-deploy-tools.sh --only helm,z3
+  (
+    # shellcheck source=deploy/lib/tools.sh
+    . deploy/lib/tools.sh
+    baukit_use_tools "$repository_root" helm
+    z3_lib="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/lib/z3"
+    env PYTHONPATH="$z3_lib" python3 -m unittest discover -s deploy/platform/lint/policy-smt -p 'test_*.py'
+    env PYTHONPATH="$z3_lib" python3 deploy/platform/lint/policy-smt/check.py
+  )
 }
 step_runbook_queries() { scripts/runbook-queries.sh; }
 step_platform_e2e() {
@@ -336,6 +349,10 @@ step_models() {
   jar=$(tla2tools_jar)
   JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx4g}" TLC_WORKERS="${TLC_WORKERS:-4}" \
     TLA2TOOLS_JAR="$jar" sh models/check.sh
+}
+step_models_inductive() {
+  scripts/install-deploy-tools.sh --only apalache >&2
+  APALACHE_JAR="${BAUKIT_TOOLS_DIR:-$repository_root/.tools}/bin/apalache" sh models/apalache.sh
 }
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
 # tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.

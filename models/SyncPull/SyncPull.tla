@@ -4,15 +4,33 @@
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
-    Rows,        \* row ids 1..n, ordered as naturals (the id tie-breaker)
-    MaxRev,      \* bound on the owner's revision counter
-    Design,      \* "current" or "fixed"
-    Isolation,   \* "RC" or "RR"
-    SameRevWrites, \* whether a push may stamp one revision on two rows
-    Paged,       \* TRUE: LIMIT PageSize per table query; FALSE: each query returns every eligible row
-    PageSize,    \* the LIMIT, at least 1; the current design is modelled at 1 only
-    PassHorizon, \* TRUE: a resync pass carries the horizon it started at
-    Tables       \* table ids the client pulls, one query each
+    \* row ids 1..n, ordered as naturals (the id tie-breaker)
+    \* @type: Set(Int);
+    Rows,
+    \* bound on the owner's revision counter
+    \* @type: Int;
+    MaxRev,
+    \* "current" or "fixed"
+    \* @type: Str;
+    Design,
+    \* "RC" or "RR"
+    \* @type: Str;
+    Isolation,
+    \* whether a push may stamp one revision on two rows
+    \* @type: Bool;
+    SameRevWrites,
+    \* TRUE: LIMIT PageSize per table query; FALSE: each query returns every eligible row
+    \* @type: Bool;
+    Paged,
+    \* the LIMIT, at least 1; the current design is modelled at 1 only
+    \* @type: Int;
+    PageSize,
+    \* TRUE: a resync pass carries the horizon it started at
+    \* @type: Bool;
+    PassHorizon,
+    \* table ids the client pulls, one query each
+    \* @type: Set(Int);
+    Tables
 
 ASSUME SameRevWrites \in BOOLEAN /\ Paged \in BOOLEAN /\ PassHorizon \in BOOLEAN
 ASSUME Design \in {"current", "fixed"} /\ Isolation \in {"RC", "RR"}
@@ -24,25 +42,52 @@ TableOf == [r \in Rows |-> IF \A o \in Rows : o <= r THEN 2 ELSE 1]
 ParityTableOf == [r \in Rows |-> (r % 2) + 1]
 Absent == [rev |-> 0, live |-> FALSE]
 MaxId == CHOOSE m \in Rows : \A r \in Rows : r <= m
+\* @type: (Set(Int)) => Int;
 Max(S) == CHOOSE m \in S : \A x \in S : x <= m
 
 \* Lexicographic order on (revision, id) keys.
+\* @type: (<<Int, Int>>, <<Int, Int>>) => Bool;
 KeyLt(a, b) == a[1] < b[1] \/ (a[1] = b[1] /\ a[2] < b[2])
+\* @type: (<<Int, Int>>, <<Int, Int>>) => Bool;
 KeyLe(a, b) == a = b \/ KeyLt(a, b)
 
 VARIABLES
-    counter,   \* sync_revisions.last_revision (committed)
-    srv,       \* committed server rows: row -> [rev, live]
-    horizon,   \* sync_purge_horizons.horizon_revision
-    cursor,    \* client cursor as a (revision, id) key
-    replica,   \* client copy: row -> [rev, live]
-    pc,        \* puller: "idle", "reading", "done"
-    snap,      \* RR snapshot of srv taken at the first statement
-    hi,        \* fixed design: high-water mark read first
-    toRead,    \* tables not yet queried in this pull
-    page,      \* rows returned so far in this pull: set of [row, ver]
-    pass,      \* horizon the client's resync pass started at, NoPass outside a pass
-    quiet      \* writers and purges have stopped (for the progress property)
+    \* sync_revisions.last_revision (committed)
+    \* @type: Int;
+    counter,
+    \* committed server rows: row -> [rev, live]
+    \* @type: Int -> { rev: Int, live: Bool };
+    srv,
+    \* sync_purge_horizons.horizon_revision
+    \* @type: Int;
+    horizon,
+    \* client cursor as a (revision, id) key
+    \* @type: <<Int, Int>>;
+    cursor,
+    \* client copy: row -> [rev, live]
+    \* @type: Int -> { rev: Int, live: Bool };
+    replica,
+    \* puller: "idle", "reading", "done"
+    \* @type: Str;
+    pc,
+    \* RR snapshot of srv taken at the first statement
+    \* @type: Int -> { rev: Int, live: Bool };
+    snap,
+    \* fixed design: high-water mark read first
+    \* @type: Int;
+    hi,
+    \* tables not yet queried in this pull
+    \* @type: Set(Int);
+    toRead,
+    \* rows returned so far in this pull: set of [row, ver]
+    \* @type: Set({ row: Int, ver: { rev: Int, live: Bool }, table: Int });
+    page,
+    \* horizon the client's resync pass started at, NoPass outside a pass
+    \* @type: Int;
+    pass,
+    \* writers and purges have stopped (for the progress property)
+    \* @type: Bool;
+    quiet
 
 vars == <<counter, srv, horizon, cursor, replica, pc, snap, hi, toRead, page, pass, quiet>>
 
@@ -168,6 +213,7 @@ Begin ==
 
 View == IF Isolation = "RR" THEN snap ELSE srv
 
+\* @type: (Int -> { rev: Int, live: Bool }, Int) => Set(Int);
 Eligible(v, t) ==
     {r \in Rows : /\ TableOf[r] = t
                   /\ v[r].rev > 0
@@ -177,6 +223,7 @@ Eligible(v, t) ==
 
 \* Rows that ORDER BY revision LIMIT 1 may return. The current query orders by
 \* revision only, so ties come back in any order.
+\* @type: (Int -> { rev: Int, live: Bool }, Int) => Set(Int);
 Firsts(v, t) ==
     LET E == Eligible(v, t) IN
     IF Design = "current"
@@ -186,9 +233,11 @@ Firsts(v, t) ==
 \* The LIMIT of a table query. A trace spec replaces it with the logged one.
 Limit == PageSize
 \* Fixed design: the Limit smallest keys, ORDER BY revision, id LIMIT Limit.
+\* @type: (Int -> { rev: Int, live: Bool }, Int) => Set(Int);
 FirstPage(v, t) ==
     LET E == Eligible(v, t) IN
     {r \in E : Cardinality({o \in E : KeyLt(<<v[o].rev, o>>, <<v[r].rev, r>>)}) < Limit}
+\* @type: (Int -> { rev: Int, live: Bool }, Int, Int) => { row: Int, ver: { rev: Int, live: Bool }, table: Int };
 Entry(v, t, r) == [row |-> r, ver |-> v[r], table |-> t]
 \* One table query as its own statement.
 ReadTable(t) ==
@@ -205,16 +254,20 @@ ReadTable(t) ==
     /\ toRead' = toRead \ {t}
     /\ UNCHANGED <<counter, srv, horizon, cursor, replica, pc, snap, hi, pass, quiet>>
 
+\* @type: ({ row: Int, ver: { rev: Int, live: Bool }, table: Int }) => <<Int, Int>>;
 KeyOf(p) == <<p.ver.rev, p.row>>
 
 \* merge_pull_page: a table that returned Limit rows may have more, so its
 \* last key bounds the page. The cut is the smallest such bound.
+\* @type: (Int) => Set({ row: Int, ver: { rev: Int, live: Bool }, table: Int });
 TableRows(t) == {p \in page : p.table = t}
 Filled == {t \in Tables : Paged /\ Cardinality(TableRows(t)) >= Limit}
+\* @type: (Int) => <<Int, Int>>;
 LastKey(t) == CHOOSE k \in {KeyOf(p) : p \in TableRows(t)} :
                   \A p \in TableRows(t) : KeyLe(KeyOf(p), k)
 Cuts == {LastKey(t) : t \in Filled}
 Cut == CHOOSE k \in Cuts : \A o \in Cuts : KeyLe(k, o)
+\* @type: (Set({ row: Int, ver: { rev: Int, live: Bool }, table: Int })) => Int -> { rev: Int, live: Bool };
 Apply(rows) == [r \in Rows |->
                    IF \E p \in rows : p.row = r
                    THEN (CHOOSE p \in rows : p.row = r).ver
@@ -284,5 +337,152 @@ NoResurrection ==
 \* pull belongs to a pass that started at the current horizon.
 HorizonSafety ==
     pc = "reading" => (cursor[1] = 0 \/ cursor[1] >= horizon \/ (PassHorizon /\ pass = horizon))
+
+
+(* Inductive invariant, checked by models/apalache.sh for any trace length at
+   the constants of CInit (SyncPull.cfg). *)
+
+\* The constants of SyncPull.cfg.
+CInit ==
+    /\ Tables = {1, 2}
+    /\ Rows = {1, 2, 3}
+    /\ MaxRev = 3
+    /\ Design = "fixed"
+    /\ Isolation = "RC"
+    /\ SameRevWrites = TRUE
+    /\ Paged = TRUE
+    /\ PageSize = 1
+    /\ PassHorizon = TRUE
+
+PageEntries == [row : Rows, ver : Ver, table : Tables]
+\* @type: (Int) => <<Int, Int>>;
+SrvKey(r) == <<srv[r].rev, r>>
+Tombstone(r) == srv[r].rev > 0 /\ ~srv[r].live
+
+TypeInv ==
+    /\ TypeOK
+    /\ snap \in [Rows -> Ver]
+    /\ hi \in 0..MaxRev
+    /\ toRead \subseteq Tables
+    /\ page \subseteq PageEntries
+    /\ \A r \in Rows : srv[r].rev = 0 => ~srv[r].live
+    /\ \A r \in Rows : replica[r].rev = 0 => ~replica[r].live
+
+\* Revisions, the horizon and the cursor never pass the counter.
+Bounded ==
+    /\ \A r \in Rows : srv[r].rev <= counter
+    /\ horizon <= counter
+    /\ cursor[1] <= counter
+    /\ pass # NoPass => pass <= horizon
+
+\* The client holds no row beyond its cursor.
+ReplicaBehindCursor ==
+    \A r \in Rows : replica[r].rev > 0 => KeyLe(<<replica[r].rev, r>>, cursor)
+
+\* NoLostUpdate also holds while a pull is open.
+CursorRowsApplied ==
+    \A r \in Rows : (srv[r].rev > 0 /\ KeyLe(SrvKey(r), cursor)) => replica[r] = srv[r]
+
+\* A tombstone's revision belongs to its row alone: only WriteOne writes one.
+TombstoneRevUnique ==
+    \A r, o \in Rows : (Tombstone(r) /\ o # r) => srv[o].rev # srv[r].rev
+
+\* A cursor at a tombstone's revision came from that row or from the head.
+CursorPastTombstone ==
+    \A r \in Rows : (Tombstone(r) /\ cursor[1] = srv[r].rev) => KeyLe(SrvKey(r), cursor)
+
+\* A row purged under a live client copy raised the horizon above the cursor.
+PurgedRowsRaiseHorizon ==
+    \A r \in Rows : (srv[r] = Absent /\ replica[r].live) => horizon > cursor[1]
+
+\* In a pass at the current horizon, a live client row that the server has
+\* changed since was written after the pass began.
+PassRowsCurrent ==
+    (pass # NoPass /\ pass = horizon) =>
+        \A r \in Rows : (replica[r].live /\ replica[r] # srv[r]) => srv[r].rev > pass
+
+IdleClean == pc = "idle" => page = {} /\ toRead = {}
+
+\* An open pull: the rows read so far are eligible versions, at most one per
+\* row, and every eligible row of a table already read is in the page or
+\* after the page's last row of that table.
+ReadingWindow ==
+    pc = "reading" =>
+        /\ horizon <= hi /\ hi <= counter /\ cursor[1] <= hi
+        /\ \A r \in Rows : ~(srv[r] = Absent /\ replica[r].live)
+        /\ \A p \in page :
+            /\ p.table \notin toRead
+            /\ TableOf[p.row] = p.table
+            /\ p.ver.rev > 0 /\ p.ver.rev <= hi
+            /\ KeyLt(cursor, KeyOf(p))
+            /\ srv[p.row] = p.ver \/ srv[p.row].rev > hi
+            /\ \A r \in Rows : (Tombstone(r) /\ srv[r].rev = p.ver.rev) => p.row = r
+        /\ \A p1, p2 \in page : p1.row = p2.row => p1 = p2
+        /\ \A t \in Tables : Cardinality(TableRows(t)) <= Limit
+        /\ \A r \in Rows :
+            (/\ TableOf[r] \notin toRead
+             /\ srv[r].rev > 0 /\ srv[r].rev <= hi
+             /\ KeyLt(cursor, SrvKey(r)))
+            => \/ \E p \in page : p.row = r /\ p.ver = srv[r]
+               \/ /\ Cardinality(TableRows(TableOf[r])) >= Limit
+                  /\ \A p \in TableRows(TableOf[r]) : KeyLt(KeyOf(p), SrvKey(r))
+
+IndInv ==
+    /\ TypeInv
+    /\ Bounded
+    /\ ReplicaBehindCursor
+    /\ CursorRowsApplied
+    /\ TombstoneRevUnique
+    /\ CursorPastTombstone
+    /\ PurgedRowsRaiseHorizon
+    /\ PassRowsCurrent
+    /\ IdleClean
+    /\ ReadingWindow
+    /\ NoLostUpdate
+    /\ NoResurrection
+    /\ HorizonSafety
+
+\* Known bad: without PassRowsCurrent the invariant is not inductive, so
+\* models/apalache.sh must find a counterexample to induction.
+IndInvWeakened ==
+    /\ TypeInv
+    /\ Bounded
+    /\ ReplicaBehindCursor
+    /\ CursorRowsApplied
+    /\ TombstoneRevUnique
+    /\ CursorPastTombstone
+    /\ PurgedRowsRaiseHorizon
+    /\ IdleClean
+    /\ ReadingWindow
+    /\ NoLostUpdate
+    /\ NoResurrection
+    /\ HorizonSafety
+
+TypedState ==
+    /\ counter \in 0..MaxRev
+    /\ srv \in [Rows -> Ver]
+    /\ horizon \in 0..MaxRev
+    /\ cursor \in (0..MaxRev) \X (0..MaxId)
+    /\ replica \in [Rows -> Ver]
+    /\ pc \in {"idle", "reading"}
+    /\ snap \in [Rows -> Ver]
+    /\ hi \in 0..MaxRev
+    /\ toRead \in SUBSET Tables
+    \* ReadingWindow allows Limit rows per table: with CInit at most two.
+    /\ \E e1, e2 \in PageEntries : page \in {{}, {e1}, {e2}, {e1, e2}}
+    /\ pass \in {NoPass} \cup 0..MaxRev
+    /\ quiet \in BOOLEAN
+
+\* Every typed state that satisfies IndInv.
+IndInit == TypedState /\ IndInv
+IndInitWeakened == TypedState /\ IndInvWeakened
+
+\* The safety invariants of SyncPull.cfg follow from IndInv.
+Safety == TypeOK /\ NoLostUpdate /\ NoResurrection /\ HorizonSafety
+
+\* Apalache must find an IndInit state that violates this, so IndInit is not
+\* empty and reaches an open pull with rows read past a cursor in a pass.
+IndInitIsEmpty ==
+    ~(pc = "reading" /\ page # {} /\ cursor[1] > 0 /\ pass # NoPass /\ toRead # {})
 
 =============================================================================
