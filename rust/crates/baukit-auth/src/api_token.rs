@@ -560,7 +560,9 @@ impl<S: ApiTokenStore> ApiTokenService<S> {
     }
 }
 
-impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock> ApiTokenService<S, A, K, C> {
+impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
+    ApiTokenService<S, A, K, C>
+{
     /// Returns the token format this service issues and accepts.
     #[must_use]
     pub fn format(&self) -> &ApiTokenFormat {
@@ -766,6 +768,6 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock> ApiTok
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod clock_tests;
+#[cfg(test)]
+mod tests;

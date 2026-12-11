@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use baukit_resilience::{
     Admission, BreakerPolicy, BreakerSet, BreakerState, CircuitBreaker, DEFAULT_MAX_KEYS,
-    Rng, ManualClock, Outcome, Permit, SplitMixRng, SystemClock,
+    ManualClock, Outcome, Permit, Rng, SplitMixRng, SystemClock,
 };
 
 fn trip(admit: impl Fn() -> Admission, record: impl Fn(Permit, Outcome)) {
@@ -128,11 +128,8 @@ fn circuit_breaker_recovers_through_a_probe() {
 struct FnJitter(Box<dyn FnMut() -> f64 + Send>);
 
 impl Rng for FnJitter {
-
     fn next_u64(&mut self) -> u64 {
-
         0
-
     }
 
     fn next_fraction(&mut self) -> f64 {

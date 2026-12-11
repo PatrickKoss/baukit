@@ -98,9 +98,6 @@ mod tracing;
 mod webhook;
 
 pub use api_token::InMemoryApiTokenStore;
-#[cfg(feature = "test-support")]
-pub use seeded_secret_rng::SeededSecretRng;
-pub use sim_clock::SimClock;
 pub use auth::{
     AuthConformanceError, assert_auth_router_conformance, check_auth_router_conformance,
 };
@@ -252,6 +249,9 @@ pub use route_tracing::{
     PLACEHOLDER_PATH_VALUE, RoutesTracedError, assert_routes_traced, check_routes_traced,
 };
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
+#[cfg(feature = "test-support")]
+pub use seeded_secret_rng::SeededSecretRng;
+pub use sim_clock::SimClock;
 pub use toxiproxy::{
     Toxic, ToxicDirection, Toxiproxy, ToxiproxyError, ToxiproxyProxy, start_toxiproxy,
 };

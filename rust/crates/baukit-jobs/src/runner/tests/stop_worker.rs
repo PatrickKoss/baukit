@@ -55,11 +55,8 @@ impl JobHandler for CooperativeHandler {
 struct FullJitter;
 
 impl Rng for FullJitter {
-
     fn next_u64(&mut self) -> u64 {
-
         0
-
     }
 
     fn next_fraction(&mut self) -> f64 {

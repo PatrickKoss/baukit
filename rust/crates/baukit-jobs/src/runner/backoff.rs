@@ -115,11 +115,8 @@ mod tests {
     struct FixedJitter(f64);
 
     impl Rng for FixedJitter {
-
         fn next_u64(&mut self) -> u64 {
-
             0
-
         }
 
         fn next_fraction(&mut self) -> f64 {

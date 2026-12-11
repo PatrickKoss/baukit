@@ -1,10 +1,10 @@
 use std::time::Duration;
 
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_jobs::{
     ClaimedJob, EnqueueOutcome, FixedUtcInterval, JobCancellation, JobError, JobHandler, JobStore,
     RecurringJob,
 };
-use baukit_core::clock::{Clock, SystemClock};
 use jiff::Timestamp;
 
 use crate::{AuditLog, ChainVerification, RetentionPolicy, TenantId};

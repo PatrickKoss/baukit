@@ -525,7 +525,8 @@ impl PostgresJobStore {
         job_type: &str,
         ids: &[Uuid],
     ) -> Result<Vec<Uuid>, StoreError> {
-        self.requeue_failed_at(job_type, ids, SystemClock.now()).await
+        self.requeue_failed_at(job_type, ids, SystemClock.now())
+            .await
     }
 
     /// Like [`Self::requeue_failed`], with the jobs ready to run from `now`.

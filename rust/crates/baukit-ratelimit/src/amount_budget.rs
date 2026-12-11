@@ -460,7 +460,8 @@ mod tests {
 
     impl Clock for TestClock {
         fn now(&self) -> baukit_core::clock::Timestamp {
-            baukit_core::clock::Timestamp::try_from(*self.0.lock().expect("clock")).expect("timestamp")
+            baukit_core::clock::Timestamp::try_from(*self.0.lock().expect("clock"))
+                .expect("timestamp")
         }
 
         fn instant(&self) -> std::time::Instant {

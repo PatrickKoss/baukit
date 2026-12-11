@@ -108,7 +108,9 @@ impl<L, S, P, C: Clock, A: AuditEvents> BrowserSessionState<L, S, P, C, A> {
             method: LoginMethod::Oidc,
             outcome: Outcome::Succeeded,
         };
-        self.audit.record(action, self.inner.service.clock().now()).await
+        self.audit
+            .record(action, self.inner.service.clock().now())
+            .await
     }
 }
 

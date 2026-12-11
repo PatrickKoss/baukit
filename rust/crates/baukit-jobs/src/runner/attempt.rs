@@ -312,7 +312,11 @@ async fn wait_for_cancellation(store: &impl JobStore, job_id: Uuid, poll_interva
 }
 
 /// Local instant at which the claim's lease expires, at most one full lease from now.
-pub(super) fn lease_deadline(clock: &impl Clock, job: &ClaimedJob, lease_duration: Duration) -> Instant {
+pub(super) fn lease_deadline(
+    clock: &impl Clock,
+    job: &ClaimedJob,
+    lease_duration: Duration,
+) -> Instant {
     let remaining = job.locked_until.map_or(lease_duration, |until| {
         Duration::try_from(until.duration_since(clock.now())).unwrap_or(Duration::ZERO)
     });
@@ -335,9 +339,7 @@ async fn renew_lease_until_lost(
         let renewal = async {
             interval.tick().await;
             let sent_at = Instant::now();
-            let renewed = store
-                .heartbeat(lease, lease_duration, clock.now())
-                .await;
+            let renewed = store.heartbeat(lease, lease_duration, clock.now()).await;
             (sent_at, renewed)
         };
         match tokio::time::timeout_at(expires_at, renewal).await {

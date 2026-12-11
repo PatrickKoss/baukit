@@ -19,5 +19,8 @@ async fn the_lease_deadline_follows_the_runner_clock() {
     assert_eq!(later.into_std() - clock.instant(), Duration::from_secs(10));
 
     tokio::time::advance(Duration::from_secs(20)).await;
-    assert_eq!(lease_deadline(&clock, &job, LEASE).into_std(), clock.instant());
+    assert_eq!(
+        lease_deadline(&clock, &job, LEASE).into_std(),
+        clock.instant()
+    );
 }

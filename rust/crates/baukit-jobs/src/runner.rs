@@ -472,13 +472,7 @@ impl<H: JobHandler, S: JobStore, C: Clock + Clone> WorkerRunner<H, S, C> {
         tokio::spawn(
             async move {
                 store
-                    .claim_with_key_limit(
-                        &worker_id,
-                        job_types,
-                        now,
-                        lease_duration,
-                        max_per_key,
-                    )
+                    .claim_with_key_limit(&worker_id, job_types, now, lease_duration, max_per_key)
                     .await
             }
             .in_current_span(),

@@ -1,8 +1,8 @@
 use std::{error::Error, time::Duration};
 
 use baukit_audit::{
-    AuditEvent, AuditLog, AuditMaintenanceJob, LoginMethod, MAINTENANCE_JOB_TYPE,
-    MemoryAuditLog, Outcome, RetentionPolicy, SubjectRef, TenantId,
+    AuditEvent, AuditLog, AuditMaintenanceJob, LoginMethod, MAINTENANCE_JOB_TYPE, MemoryAuditLog,
+    Outcome, RetentionPolicy, SubjectRef, TenantId,
 };
 use baukit_core::clock::Clock as _;
 use baukit_jobs::{JobCancellation, JobHandler, JobLease, JobStore, MemoryJobStore};
@@ -29,9 +29,12 @@ async fn run_slot(
         .claim("worker", &[MAINTENANCE_JOB_TYPE], clock.now(), LEASE)
         .await?
         .ok_or("no maintenance slot was due")?;
-    job.handle(&claimed, JobCancellation::detached(JobLease::of(&claimed, "worker")))
-        .await
-        .map_err(|error| format!("{error:?}"))?;
+    job.handle(
+        &claimed,
+        JobCancellation::detached(JobLease::of(&claimed, "worker")),
+    )
+    .await
+    .map_err(|error| format!("{error:?}"))?;
     Ok(())
 }
 
@@ -57,6 +60,9 @@ async fn retention_removes_entries_only_once_the_job_clock_passes_the_horizon()
     tokio::time::advance(DAY * 400).await;
     run_slot(&job, &store, clock).await?;
     let after_horizon = log.entries(&tenant, 0, 100).await?.len();
-    assert!(after_horizon < kept, "{after_horizon} entries left of {kept}");
+    assert!(
+        after_horizon < kept,
+        "{after_horizon} entries left of {kept}"
+    );
     Ok(())
 }

@@ -41,10 +41,16 @@ mod tests {
     fn one_seed_gives_one_secret() {
         let mut first = [0_u8; 37];
         let mut second = [0_u8; 37];
-        SeededSecretRng::with_seed(3).fill_secret(&mut first).unwrap();
-        SeededSecretRng::with_seed(3).fill_secret(&mut second).unwrap();
+        SeededSecretRng::with_seed(3)
+            .fill_secret(&mut first)
+            .unwrap();
+        SeededSecretRng::with_seed(3)
+            .fill_secret(&mut second)
+            .unwrap();
         assert_eq!(first, second);
-        SeededSecretRng::with_seed(4).fill_secret(&mut second).unwrap();
+        SeededSecretRng::with_seed(4)
+            .fill_secret(&mut second)
+            .unwrap();
         assert_ne!(first, second);
     }
 }

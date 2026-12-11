@@ -46,7 +46,8 @@ impl SimClock {
 
 impl Clock for SimClock {
     fn now(&self) -> Timestamp {
-        let elapsed = SignedDuration::try_from(self.origin.elapsed()).unwrap_or(SignedDuration::MAX);
+        let elapsed =
+            SignedDuration::try_from(self.origin.elapsed()).unwrap_or(SignedDuration::MAX);
         self.epoch.checked_add(elapsed).unwrap_or(Timestamp::MAX)
     }
 
@@ -76,8 +77,14 @@ mod tests {
 
     #[test]
     fn one_seed_gives_one_epoch() {
-        assert_eq!(SimClock::from_seed(11).epoch(), SimClock::from_seed(11).epoch());
-        assert_ne!(SimClock::from_seed(11).epoch(), SimClock::from_seed(12).epoch());
+        assert_eq!(
+            SimClock::from_seed(11).epoch(),
+            SimClock::from_seed(11).epoch()
+        );
+        assert_ne!(
+            SimClock::from_seed(11).epoch(),
+            SimClock::from_seed(12).epoch()
+        );
         let seconds = SimClock::from_seed(u64::MAX).epoch().as_second();
         let year_2020 = 1_577_836_800;
         let year_2041 = 2_240_524_800;
