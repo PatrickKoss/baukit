@@ -180,6 +180,29 @@ A model of one entity can still check a trace that mixes many. When `<Name>/<Nam
 that fails first at its line in the whole trace. The model's README must say why the split is sound;
 see `JobLease/README.md`.
 
+### Model-based tests
+
+A model-based test generates a random sequence of operations, runs it against a plain reference model
+in the test and against the real store, and compares every answer and the stored state after each
+step. A mismatch shrinks to the shortest sequence that still fails, and the test prints it as
+`minimal sequence: [...]`. Rust tests build on `proptest-state-machine` (a `ReferenceStateMachine`
+whose `sequential_strategy` a `TestRunner` drives), TypeScript tests on `fc.commands` from fast-check.
+
+| Test | Real store | Traced model |
+|---|---|---|
+| `baukit-jobs/tests/postgres_state_machine.rs` | `PostgresJobStore` | JobLease |
+| `baukit-auth/src/browser_session/session_family_model.rs` | `PostgresSessionStore` | BffSessionFamily |
+| `baukit-erasure/tests/saga_model.rs` | `PostgresErasureStore` with the identity worker | ErasureSaga |
+| `baukit-sync/tests/sync_model.rs` | the pull window, page merge and tombstone purge | SyncPull |
+| `baukit-suite/tests/inbox_model.rs` | `PostgresPlatformInbox` | SuiteInbox |
+| `baukit-ratelimit/tests/state_machine.rs` | the memory and Redis stores | none |
+| `@baukit/sync-client` `src/sync-model.test.ts` | a client loop over Dexie and over memory | none |
+
+The PostgreSQL and Redis tests are `#[ignore]` and need Docker. The traced ones write NDJSON under
+`BAUKIT_TRACE_DIR` and are listed in `trace_tests`, so `model-traces` checks every generated
+sequence against the TLA+ model as well. The session family test sits inside the crate because the
+store it drives is crate-private.
+
 ### Collecting traces from several processes
 
 `baukit models trace --collect <dir>` reads every `*.ndjson` file under `<dir>`, at any depth, and
