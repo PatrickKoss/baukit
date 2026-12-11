@@ -52,7 +52,7 @@ exports as the span event `assertion.failed`. The fields go only to that event. 
 
 When `BAUKIT_ASSERT_OUTPUT` names a directory, each process appends one JSONL line per distinct
 outcome to `assertions-<pid>.jsonl` there. The gate's `assertion-coverage` step reads those files
-and fails on a `sometimes!` or `reachable!` id that never held, and on any recorded failure.
+and fails on a `sometimes!` or `reachable!` id that never held in any process.
 
 ## What it has
 
