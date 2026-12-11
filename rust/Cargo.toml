@@ -11,6 +11,7 @@ members = [
   "crates/baukit-trace",
   "crates/baukit-trace/consumer-recipe",
   "crates/baukit-events",
+  "crates/baukit-flags",
   "crates/baukit-erasure",
   "crates/baukit-runtime",
   "crates/baukit-config",

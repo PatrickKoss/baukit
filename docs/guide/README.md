@@ -52,6 +52,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-events`](../../rust/crates/baukit-events/README.md) | Versioned event envelope with stable validation codes. | [Suite and platform](suite-and-platform.md) |
 | [`baukit-integrations`](../../rust/crates/baukit-integrations/README.md) | Connector contract for cursor-paged imports, verified webhooks and connection health. | [Integrations](integrations.md) |
 | [`baukit-credential-vault`](../../rust/crates/baukit-credential-vault/README.md) | Versioned AES-256-GCM encryption behind a storage-neutral port. | [Integrations](integrations.md) |
+| [`baukit-flags`](../../rust/crates/baukit-flags/README.md) | Typed feature flags behind a port, with a static adapter and a flagd OFREP adapter. | [baukit-flags](../../rust/crates/baukit-flags/README.md) |
 | [`baukit-push`](../../rust/crates/baukit-push/README.md) | Provider-neutral push delivery with an Expo adapter, a device registry and daily delivery claims. | [Push and notifications](push-and-notifications.md) |
 | [`baukit-erasure`](../../rust/crates/baukit-erasure/README.md) | Transactional profile erasure, keyed receipts and fences, and durable identity account deletion. | [Privacy](privacy.md) |
 | [`baukit-data-subject`](../../rust/crates/baukit-data-subject/README.md) | Data-subject wire types, identifier normalization and Ed25519 DSSE receipts. | [Privacy](privacy.md) |
