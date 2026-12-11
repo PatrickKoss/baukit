@@ -20,6 +20,7 @@ request).
 | `--max-agents N` | `6` | Lane agents running at once. |
 | `--model NAME` | `opus` | Model for lane and refuter agents. |
 | `--effort LEVEL` | `low` | Reasoning effort for lane and refuter agents. |
+| `--out PATH` | `docs/plans/review-<date>.md` | Where the review doc goes. Point it outside the checkout for a report-only review. |
 
 ## Steps
 
@@ -28,6 +29,11 @@ request).
 Record `git rev-parse HEAD`. For `diff <base>`, list the files with `git diff --name-only <base>...HEAD`; lanes
 read only those files and what they call. Read the repo's `CLAUDE.md` and its gate (see `baukit-plan` step 1).
 
+Create the state dir and one subdirectory per lane before any agent starts; read-only agent types cannot create
+them. When the file list is larger than one agent reads well (a few hundred files), split each lane by top-level
+path (`cli/`, `rust/`, `templates/`, `deploy/`, `typescript/`) and give each agent one group, so no area goes
+unread. The Log names any group no agent covered.
+
 ### 2. Run the tools first
 
 Run these from the repo root and save their output in the state dir (`~/.cache/<repo>-orchestrator/review-<date>/`):
@@ -35,7 +41,8 @@ Run these from the repo root and save their output in the state dir (`~/.cache/<
 - `baukit check`. Each finding is a candidate RV entry; its evidence command is `baukit check <rule>`.
 - `baukit doctor` in a generated product (it needs `baukit.toml`). Each problem line is a candidate.
 - The repo gate, or for `diff` scope only the steps the changed paths map to. A red step is a finding of
-  severity high.
+  severity high. When the machine rules forbid the gate, or the diff maps to the full gate, record "gate not
+  run" in the Log; lanes then run only narrow tests and say which.
 
 Lanes cite this output instead of re-deriving it by hand.
 
@@ -59,8 +66,10 @@ A finding has:
 
 ### Second vendor
 
-The refuter and the `break` lane run on a different vendor than the other lanes when one is installed: on
-Codex when `codex` is on `PATH` (`codex exec` with the brief as the prompt), otherwise on Claude. Two vendors
+The refuter and the `break` lane run on a different vendor than the other lanes when one works: on Codex when
+`codex exec --skip-git-repo-check 'reply ok' </dev/null` answers, otherwise on Claude. Being on `PATH` is not
+enough: the configured model may be unavailable for the account. Pass `</dev/null` to every `codex exec`,
+or it waits for more input on stdin. Two vendors
 miss different bugs, and a refuter on the lane's own model tends to agree with it. The review doc's Log names
 the model each lane and the refuter ran on.
 
@@ -74,7 +83,7 @@ downgrades, and list refuted ones in the Log with the reason. You decide ties; r
 
 ### 5. Write the review doc
 
-Write `docs/plans/review-<YYYY-MM-DD>.md` from the plan skeleton in
+Write the doc at `--out` from the plan skeleton in
 [../baukit-plan/plan-template.md](../baukit-plan/plan-template.md):
 
 - Status line with the scope and base sha. One workstream per lane that has findings.

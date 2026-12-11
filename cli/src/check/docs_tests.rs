@@ -209,8 +209,12 @@ fn a_plan_outside_the_plans_directory_fails() -> Result<()> {
     product.write("docs/v2-plan.md", "- [ ] open\n")?;
     product.write("docs/platform.md", "# Not a plan\n")?;
     product.write(
+        "docs/weekly-plan.md",
+        "# Weekly plan\n\nThe worker writes a plan every Sunday.\n",
+    )?;
+    product.write(
         DOCS_INDEX,
-        "- [Threat](threat-model.md)\n- [v2](v2-plan.md)\n- [Platform](platform.md)\n",
+        "- [Threat](threat-model.md)\n- [v2](v2-plan.md)\n- [Platform](platform.md)\n- [Weekly](weekly-plan.md)\n",
     )?;
     assert_eq!(
         product.findings()?,

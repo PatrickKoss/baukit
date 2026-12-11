@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `baukit check docs` flags a file outside `docs/plans/` whose name contains `plan` only when it has a checklist item, so a feature guide such as a weekly plan passes.
 - The generated `deploy/gitops/base/helmrelease.yaml` exports traces to the platform's OTel Collector (`otel-collector.observability.svc.cluster.local:4317`) and allows egress to the `otel-collector` pods instead of `tempo`. The platform's Tempo now admits OTLP only from the collector, so existing products change both lines.
 - The `backing/postgres-dedicated` component adds a headless metrics Service and a ServiceMonitor for the CNPG instances and admits the platform Prometheus on port 9187, so the platform's CNPG alerts and dashboard cover a dedicated cluster. Tenants cannot create PodMonitors, hence the Service.
 - New `baukit architecture [--out FILE] [--check]` renders `docs/architecture.md` from `baukit.toml`, `data-inventory.toml`, `deploy/values.yaml`, the gitops NetworkPolicies, `backend/openapi.json` and `models/`: a context and a container view in Mermaid, data flows with their control, hosts, network policies, interfaces per OpenAPI tag and auth scheme, and the protocol models that cover each edge. A missing input renders as a stated gap. `[architecture.operator]` in `baukit.toml` names who runs the product. New products render the file, and the new `baukit check architecture` rule fails when it is missing or stale.
