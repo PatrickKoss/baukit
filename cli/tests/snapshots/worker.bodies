@@ -10,46 +10,608 @@ Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in po
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
 
-=== 3552 .baukit/template-files.toml
-# Files the baukit template owns, with the SHA-256 of their rendered content.
-# `baukit check template-files` fails when one of them changes. Put product additions in
-# scripts/quality-gate.local.sh instead of editing these files. After re-rendering the
-# template for a baukit upgrade, run `baukit check template-files --update`.
+=== 1551 .agents/skills/baukit-correct/sources.md
+# Where corrections live
 
-[files]
-".agents/skills/baukit-backend/SKILL.md" = "1ca9818a510051b53f1dd01d64050bfc8a0e51a7914ac17d80b05fbbe7cbd2f9"
-".claude/skills/baukit-backend/SKILL.md" = "1ca9818a510051b53f1dd01d64050bfc8a0e51a7914ac17d80b05fbbe7cbd2f9"
-".github/workflows/ci.yml" = "2b7dae92b7252310a5b2d9244e226986f6642fb86fbc501dc9c512c3904ac5ef"
-".github/workflows/native.yml" = "879b88ab1a63d9cfa2df4a2cd9937928ca039afc94072c217bead453c6647b77"
-".github/workflows/promote.yml" = "028b2af5bb10b27a37679ec95a4037dd2883ee6eacf21f1249d41b6c9c4f3803"
-".github/workflows/release.yml" = "fb66b2706b4a96997639349e4429c6ea7cfc90cbc3007641f6644a26fd13300d"
-"docs/observability-lint.md" = "8d523944198ffcd16a50ae3ee7447f4d563ee42b1ad93f5159c36ccb897677e0"
-"docs/openapi-drift.md" = "ebddf447d8608ee465dd7aaa8bd63966a2493d3bb12fb934132cfccc5239869d"
-"scripts/docker.sh" = "9d55bb4339effea5bc93051b300225f2ab62c7cd80d2383f49a0c9a43dfb58d1"
-"scripts/generate-provenance.py" = "0b5fb5ee387f5af68328d7325cde6caf75897d01ccd67fc7bffac7d99d047e0c"
-"scripts/generate-vex.py" = "da8a3654b4214cab2c13390dbeb3175f078863dba0bc5505c883e96ecc820b9a"
-"scripts/gitops-git.sh" = "8fd44b27f99b86e82762df777cf0d00c1930455e4e20e9803d2ec02ed959ffea"
-"scripts/gitops-pins.py" = "1cc47dfe70b09108852db59af381a70f35383d67d5207ce0cb3f7a4517b3c817"
-"scripts/gitops-pins.test.py" = "ed7672b2c9b93803c127258a9ee0c1469b08ff4914bfc0968c85033511aeef14"
-"scripts/image-signing.sh" = "ef262e94c5e258f47a6f267ddb1612883bc74fdf1e7a892f75ae176694544fdc"
-"scripts/lockfiles.sh" = "dbe3d862e0e0aa9944e1cf87f5fdc6cf985fc784008890848254c1fd10b658a8"
-"scripts/lockfiles.test.py" = "4f27cd1510f52443444581d1cecbeffa9270ae35dc15adc901c2bf268f0476f4"
-"scripts/openapi-client.sh" = "35f41f8d97d58420ae10f51a7317c8ce1daff91958837e21b9df54748757d34e"
-"scripts/openapi.sh" = "794f90606a566a9b407e22dec16e6f123082f9485e19b8d0263952d66476b444"
-"scripts/osv-resolved-lock.py" = "dcdd17a1f3ded6df4e09870a556ae6a00d65debbabf9941daabdc9b3b65ab3c8"
-"scripts/osv-resolved-lock.test.py" = "fd59ef35574e678e7952cb2d2a5ccdecda1bbfeda093416b31fcddbc017687b0"
-"scripts/preflight.sh" = "a40ce4c561ea85d757d0de59745bbc1fce5c63e5d3476d65a819f8a9747329e5"
-"scripts/process_runner.py" = "dfae8555e769e4a3eb5f8a22d55b46cdbb5bc8e23cc0ca28de59c1b10c292f7e"
-"scripts/process_runner.test.py" = "fbb868b9180cb24c72870062b15e175a35bf76eed472a21e68e3934cae1b0cbd"
-"scripts/promote.sh" = "17a8a811fbe6e593021ec22b4d5b7f2177d0cc7dc8357843338cad9f894cea49"
-"scripts/reconcile-env.py" = "2593b6ebaaef5b5894784308a6a17655bfa1655753f4f9a04f6f4e208a8ff02e"
-"scripts/reconcile-env.test.py" = "611312eb3df82d69300d17c3a90536cad5b58d3d0f3deb31e3dfc283792aef5b"
-"scripts/release-dry-run.test.py" = "009bf0884fabb8a646d4923c9dc19355771ddfe5a92a94d84153facdcf7b66b2"
-"scripts/release.sh" = "176fab23fb684ad650d8732b38c7b1a3893027201b4328e80b58240d06809202"
-"scripts/repo-lint.sh" = "398ae42012b21c2b6f61af9c4dd55749b1bafa75bf26c634e8f1acdccf41bad4"
-"scripts/repo-lint.test.py" = "2a8cb74d42f01cae0298db3c3e09986bc8c038b9d6d8f33a050287ccf0c54338"
-"scripts/rust-toolchain-pin.test.py" = "06f7a334c3da60dfc42333e04a6af438e4f5bd36eba3db8936878db3b0def1cb"
-"scripts/setup.sh" = "46ce959266627b56d2d7971ed0358193e4318facd2756b5d34906f8f51605c0d"
+Read these, newest first, back to `--since`. Each entry already names what was wrong and the fix.
+
+## Plan Logs
+
+`baukit-orchestrate` writes a `Sent back:` line to the plan Log each time it returns a hand-back, with the
+reasons. Read the live plans and the copies the orchestrator keeps in its state dir, because `baukit-ship`
+deletes a finished plan from the repo.
+
+```sh
+grep -rn "Sent back" docs/plans/
+grep -rn "Sent back" ~/.cache/<repo>-orchestrator/*/plan.md
+git log -p --since=<date> -- docs/plans/ | grep -n "^-.*Sent back"
+```
+
+The last command finds Sent back lines in plans that were deleted after they shipped.
+
+## Review findings
+
+Review docs from `baukit-review` live in `docs/plans/review-<date>.md` and in the state dirs.
+
+- A refuted finding is a correction of the reviewer: the Log says why it was wrong.
+- A finding that repeats across two reviews, or that `baukit-fix-review` dropped and that came back, is a
+  correction of the implementer.
+
+```sh
+grep -rn "refuted" docs/plans/review-*.md ~/.cache/<repo>-orchestrator/*/plan.md
+```
+
+## Git history
+
+```sh
+git log --since=<date> --oneline --grep='^Revert' --grep='^fixup!' --grep='^squash!'
+git log --since=<date> --oneline -i --grep='sent back' --grep='follow-up after review'
+```
+
+For each hit, read the commit and the one it fixes: `git show <sha>`. The diff of the original commit is the
+real mistake that step 4 of the skill replays.
+
+## Not a source
+
+Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
+
+=== 3364 .agents/skills/baukit-docs/examples.md
+# What good looks like
+
+One short example per doc type. Copy the shape, not the words.
+
+## `docs/README.md`
+
+In the real file every entry is a Markdown link to its path. The example shows each path as code because baukit's link checker also reads code blocks.
+
+```markdown
+# Notes app docs
+
+Every file under `docs/` is linked from this page or from an index it links to.
+
+## Operators
+
+- Incident response, `incident-response.md`, says who reports what to whom, and by when.
+- Runbooks, `runbooks/`, hold one page per alert.
+
+## Security and compliance
+
+- Threat model, `threat-model.md`, lists every trust boundary and its controls.
+
+## Developers
+
+- Architecture decision records, `adr/README.md`, say why the product is built the way it is.
+- Architecture, `architecture.md`, shows the containers, data flows and interfaces.
+
+## Users
+
+- Sharing notes, `sharing.md`, explains who can see a shared note and how to revoke it.
+```
+
+## ADR
+
+```markdown
+# ADR 0004: Shared notes are read-only links that expire after 30 days
+
+## Status
+
+Accepted, 2026-12-07.
+
+## Context
+
+Users asked to show a note to someone without an account. Edit links would need a second
+authorization model.
+
+## Decision
+
+`POST /notes/{id}/links` creates a read-only link with a random 128-bit token and a 30-day expiry.
+The token is stored hashed. `GET /shared/{token}` serves the note without a session.
+
+## Enforced by
+
+`backend/crates/notes-api/tests/shared_links.rs`: an expired token answers 404, a second
+principal cannot create a link for a note it does not own.
+
+## Consequences
+
+Recipients cannot edit. Revoking a link deletes its row.
+
+## History
+
+None.
+```
+
+## Plan in `docs/plans/<slug>.md`
+
+```markdown
+# Offline attachments
+
+Goal: attachments open offline on mobile.
+
+- [x] Store attachment blobs in Expo SQLite, keyed by owner.
+- [ ] Evict blobs over the storage budget, oldest first.
+- [-] Web support. Dropped: the web app stays online-only (ADR 0006).
+```
+
+Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+
+## Runbook in `docs/runbooks/<alert-slug>.md`
+
+```markdown
+# NotesSyncLagHigh
+
+The alert fires when the p95 time from write to pull passes 60 s for 10 minutes.
+
+## Check
+
+1. Open the sync dashboard and compare pull latency with write rate.
+2. `kubectl -n notes logs deploy/notes-api | grep open_pull_window` shows slow pull windows.
+
+## Fix
+
+- A slow query: check `pg_stat_statements` for the pull query and its index.
+- A stuck worker: restart it with `kubectl -n notes rollout restart deploy/notes-worker`.
+
+## Escalate
+
+Page the backend owner when lag passes 10 minutes or rows are missing after a pull.
+```
+
+## Feature guide
+
+```markdown
+# Sharing notes
+
+A shared link lets anyone with it read one note for 30 days. Open the note, choose Share, then
+Copy link. To stop sharing, choose Share, then Revoke. The link stops working at once.
+```
+
+## API note
+
+```markdown
+# Pull ordering
+
+`GET /sync/notes` returns rows in `(revision, id)` order. A client that stores the last
+`revision` and `id` it saw and passes them back never misses a row, even when two rows share a
+revision. OpenAPI cannot state ordering, so it lives here. The schema is `backend/openapi.json`.
+```
+
+## Threat model row
+
+```markdown
+| Shared links | product content | `GET /shared/{token}`; token hashed, 30-day expiry, read-only | `shared_links.rs` expiry and cross-owner tests |
+```
+
+=== 4065 .agents/skills/baukit-factory/SKILL.md
+---
+name: baukit-factory
+description: Take a goal from plan to shipped change. Chains baukit-plan, a human checkpoint on the decisions, baukit-orchestrate, baukit-review of the diff, baukit-fix-review rounds, a human checkpoint on merge and release, and baukit-ship, writing every step to the plan's Log so a stopped run resumes. Use when a goal should go end to end through the factory, or to resume a stopped factory run.
+---
+
+# Run the factory
+
+The factory is the other six skills in a fixed order, with two points where a person decides. Each step logs
+to the plan, so you can stop at any point and start again with the same command.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-factory`; in Codex, take them from the
+request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `<goal>` | required | The goal or input docs, as for `baukit-plan`. Or a path to an existing plan to resume. |
+| `--checkpoints all\|none` | `all` | `all` stops for the user twice. `none` skips both; use it only for private repos where you accept unreviewed merges. |
+| `--review-rounds N` | `2` | Review and fix rounds at most. |
+| `--merge` | off | Passed to `baukit-ship`. |
+| `--release patch\|minor` | off | Passed to `baukit-ship`. |
+| orchestrate arguments | as in `baukit-orchestrate` | `--model`, `--effort`, `--max-agents`, `--branch`, `--state-dir`, passed to plan, orchestrate, review and fix-review. |
+
+## Resume
+
+If `<goal>` is a plan path, or `docs/plans/<slug>.md` exists for the goal, read its Log. The last line that
+starts with `factory:` names the last finished step. Continue with the step after it. Never redo a finished
+step unless the user asks.
+
+## Steps
+
+Each step ends with a Log line in the plan: `- factory: <step> done, <date>, <one-line result>`.
+
+1. **Plan.** Follow the `baukit-plan` skill with the goal. Log `factory: plan`.
+2. **Checkpoint 1: decisions.** With `--checkpoints all`, show the user the short version, the decisions
+   table with defaults, every **ask** decision and the waves. Ask the user to approve or change them and
+   wait; in Claude Code use AskUserQuestion. Write changes into the plan and log
+   `factory: checkpoint-decisions approved by the user`. With `none`, log
+   `factory: checkpoint-decisions skipped (--checkpoints none)`. An **ask** decision without an answer still
+   stops the run, even with `none`.
+3. **Orchestrate.** Follow `baukit-orchestrate` with the plan. Log `factory: orchestrate` with the branch head.
+4. **Review.** Follow `baukit-review diff <base sha>`, where the base is the plan's status-line sha. Log
+   `factory: review-<round>` with the review doc path and counts by severity.
+5. **Fix.** If the review has open findings of severity medium or higher, follow `baukit-fix-review` on its
+   doc. Log `factory: fix-<round>`. Then review again (step 4) until no finding of medium or higher is open
+   or `--review-rounds` is reached. Low findings stay in the review doc for the user to see. On the round
+   limit, log the findings that are still open; checkpoint 2 shows them.
+6. **Checkpoint 2: merge and release.** With `--checkpoints all`, show the user the branch, the gate result,
+   the review counts, every open finding, and what `--merge` and `--release` would do. Ask the user and wait.
+   They can approve, change the flags, or stop. Log the answer. With `none`, log the skip.
+7. **Ship.** Follow `baukit-ship` with the plan, the review docs and the approved flags. It deletes the plan,
+   so its last Log lines live in the copy in the state dir. Report what `baukit-ship` reports.
+
+## Rules
+
+- The checkpoints are the point of the factory: a person sees the decisions before code is written and the
+  result before it merges. Do not merge, release or push a tag past a checkpoint the user has not answered.
+- Each skill's own rules hold inside its step. The factory adds order, logging and checkpoints only.
+- If a step fails (a red gate, an agent that cannot finish, a denied command), log it, stop, and report. The
+  next run resumes from there.
+
+=== 3120 .agents/skills/baukit-fix-review/SKILL.md
+---
+name: baukit-fix-review
+description: Fix the findings of a review doc from baukit-review. Reruns each finding's evidence command, drops the ones that no longer reproduce, hands the rest to baukit-orchestrate, and reruns every evidence command after the fix. Use when docs/plans/review-<date>.md exists and its findings should be fixed, or as the fix round of baukit-factory.
+---
+
+# Fix a review
+
+A review doc is a plan whose tasks are findings. This skill makes sure the fix round works only on findings
+that still reproduce, and proves each fix with the same command that found it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-fix-review`; in Codex, take them from
+the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `<review doc>` | required | Path to `docs/plans/review-<date>.md`. |
+| `--min-severity LEVEL` | `low` | Fix findings at this severity or above. Lower ones are marked `[-]` with "below the fix threshold" in the Log. |
+| orchestrate arguments | as in `baukit-orchestrate` | `--model`, `--effort`, `--max-agents`, `--branch`, `--state-dir`, passed through. |
+
+## Steps
+
+### 1. Recheck every finding
+
+For each open `RV-n` task (`[ ]`) in the review doc:
+
+1. Run its evidence command from the repo root at the current `HEAD`.
+2. If it no longer shows the problem, mark the task `[-]` and add a Log line: date, `RV-n`, "no longer
+   reproduces", the command and its output in one line.
+3. If the evidence command itself is broken (a path that moved, a rule renamed), fix the command in the doc,
+   rerun it, and log the change.
+4. If its acceptance command already exits 0 while the evidence still shows the problem, the acceptance
+   command is too weak. Write a stronger one before any agent starts.
+
+### 2. Hand the rest to orchestration
+
+Follow the `baukit-orchestrate` skill with the review doc as the plan and the passed-through arguments. Its
+rules apply unchanged: briefs with owned files, your own rerun of every acceptance command, the shortcut
+checklist, `[x]` only after your check.
+
+Each agent brief lists the `RV-n` entries it owns with their evidence and acceptance commands, so the agent
+starts by reproducing the problem.
+
+### 3. Prove the fix
+
+After the last wave merges into the integration branch:
+
+1. Rerun every evidence command of every `RV-n`, including those marked `[x]`. Each must now pass or print
+   nothing.
+2. Rerun every acceptance command. Each must exit 0.
+3. A finding whose evidence still reproduces goes back to `[ ]` with a Log line and into the next wave.
+4. Log the result: date, findings fixed, dropped and reopened, and the integration branch head sha.
+
+### 4. Report
+
+Give the counts by severity of fixed, dropped and reopened findings, the branch and head sha, and whether any
+finding of severity medium or higher is still open. `baukit-factory` uses that last answer to decide on
+another review round.
+
+## Rules
+
+- Never mark a finding fixed because the agent says so. The evidence command decides.
+- A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
+
+=== 2949 .agents/skills/baukit-orchestrate/brief-common.md
+# Common brief template
+
+Copy to `<state-dir>/briefs/common.md` and fill the placeholders. Every agent brief points here.
+
+```markdown
+# Rules for every <plan title> agent
+
+You implement part of the plan `<repo>/docs/plans/<slug>.md`. Read it once, then your own brief. The
+orchestrator owns the plan: do not edit it.
+
+## Where you work
+
+- Your worktree is `<repo>-worktrees/<slug>-<name>` on branch `task/<slug>-<name>`, cut from
+  `<integration branch>`. Work and commit only there. Never touch the main checkout, other worktrees or
+  branches. Do not push or merge.
+- Read `CLAUDE.md` in the worktree first. Its rules are not optional.
+- Stay inside the files your brief gives you. If you must touch another file, keep the change minimal and
+  name it in your report. Shared files take only the lines your task needs.
+- Commit messages follow the repo's convention<, and end with the attribution line from CLAUDE.md>.
+
+## Machine rules
+
+- <Resource limits from CLAUDE.md: job counts, nice levels, caches.>
+- <Heavy work: which commands count as heavy and the slot or lock protocol, if CLAUDE.md defines one.
+  Otherwise: no full gate, no clusters, no Docker test runs unless your brief says so.>
+- Scratch files go into `<scratch dir>/<name>`, never into another agent's directory.
+- If a command is denied, stop that line of work and report the denial. Do not reach the same result
+  another way.
+
+## What counts as done
+
+- Every acceptance command of your tasks ran, and your report gives each with its exit code. A criterion
+  you could not meet is reported as not met, with the reason. Never claim a check you did not run.
+- No shortcuts. See the list the orchestrator checks: deleted, skipped, ignored or weakened tests;
+  suppressions without a reason that names an invariant; budget, allowlist or exemption raises; stubs,
+  TODOs or placeholders presented as finished; tests that assert nothing; expected output copied from the
+  code under test; snapshots re-blessed without reading the diff; scope creep.
+- Every new rule, check or behavior has a test that fails without the change. Show that once (revert, run,
+  restore) and put the command and output in the report.
+- Docs: update the guide page or README that describes what you changed. Changelog lines go under the
+  unreleased heading.
+
+## Report
+
+Write `<state-dir>/reports/<name>.md` in the shape below. Your final message is the same in short.
+The orchestrator reruns your acceptance commands and reads every diff.
+
+- Header: branch, last commit (full sha), "nothing pushed or merged".
+- Per task ID: commits, what changed by file, and the test that fails without the change (command, the
+  failing line, restored).
+- Acceptance: a table of every command with its exit code.
+- Deviations from the plan or brief, and why.
+- Files outside your list, with the minimal change and why.
+- Not done or not verified: each criterion not met and each check not run, with the reason.
+```
+
+=== 916 .agents/skills/baukit-orchestrate/brief-template.md
+# Agent brief template
+
+Copy to `<state-dir>/briefs/<name>.md`, one per agent. Keep it short: the plan holds the detail.
+
+```markdown
+# <name>: <task IDs>
+
+Worktree `<repo>-worktrees/<slug>-<name>`, branch `task/<slug>-<name>` from `<integration branch>` at
+`<sha>`. Read `<state-dir>/briefs/common.md` first. Report: `<state-dir>/reports/<name>.md`.
+Scratch: `<scratch dir>/<name>`.
+
+Tasks: <IDs> in the plan, section "<section>", and decisions <IDs>.
+
+## Owns
+
+- `<path>`
+- `<path>`
+
+## Inputs
+
+- <Files, reports or findings to read first. For review findings: the RV-n entries with their evidence
+  commands.>
+
+## Requirements
+
+- <Anything the plan leaves open that this agent must decide one way.>
+
+## Acceptance
+
+- `<command>`, exit 0.
+- `<command>`, exit 0.
+- A test that fails without the change, shown once in the report.
+
+Agents working at the same time: <name> (<owned paths>), <name> (<owned paths>).
+```
+
+=== 2571 .agents/skills/baukit-orchestrate/shortcut-checklist.md
+# Shortcut checklist
+
+Go through every line against the agent's diff before you mark a task `[x]`. One hit sends the work back with
+the file, the line and what done looks like.
+
+## Tests
+
+- [ ] No test deleted, renamed away, or moved out of the suite the gate runs.
+- [ ] No new skip: `#[ignore]`, `it.skip`, `test.skip`, `describe.skip`, `xit`, `@pytest.mark.skip`,
+  `t.Skip()`, a `cfg` or env check that turns the test off in CI.
+- [ ] No weakened assertion: an exact value turned into `contains`, `>=`, `is_ok()`, a looser regex, a
+  higher tolerance, a longer timeout that hides a race.
+- [ ] Every new test asserts something that depends on the change. A test that only calls code and checks
+  nothing does not count.
+- [ ] Expected values come from the spec, a fixture or a hand calculation, not from running the code under
+  test and pasting its output.
+- [ ] The report shows the new test failing without the change. Reproduce it once yourself for rules and
+  checks.
+
+## Suppressions and budgets
+
+- [ ] No new suppression unless CLAUDE.md allows it, and then with a reason that names the invariant:
+  `#[allow]`, `#[expect]`, `eslint-disable`, `@ts-expect-error`, `# noqa`, `# nosec`, `//nolint`,
+  `ast-grep-ignore`.
+- [ ] No raised budget, threshold, allowlist, exemption list, waiver, coverage floor or file-size limit.
+- [ ] No lint set to `allow`, `off` or `warn`, and no bulk suppression file.
+
+## Completeness
+
+- [ ] No stubs, `todo!()`, `unimplemented!()`, `TODO`, `FIXME`, placeholder text or empty files presented as
+  finished.
+- [ ] No error swallowed to make a test pass (`.ok()`, `unwrap_or_default`, an empty `catch`).
+- [ ] Snapshots or golden files re-blessed only with the diff read: every changed path belongs to the task.
+- [ ] Generated files regenerated with the repo's generator, not edited by hand.
+
+## Scope and claims
+
+- [ ] Every changed path is owned by the brief or named in the report as a minimal outside change.
+- [ ] No unrelated refactor, rename, formatting sweep or dependency bump.
+- [ ] Every "passes" in the report has a command and an exit code, and your rerun agrees.
+- [ ] No speed or size claim from a single run. A timing, throughput or size number comes with several runs,
+  a range, and the factor that limits it (CPU, disk, network, a cache, a lock), so it cannot be a measurement
+  of something else. (After `benchmark-checklist` in pstack, cursor/plugins, MIT.)
+- [ ] Docs and changelog describe what changed, in the repo's style.
+- [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
+
+=== 2223 .agents/skills/baukit-plan/plan-template.md
+# <Title>: <what the plan ends in>
+
+Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
+`[-]` dropped (reason in the Log).
+
+| ID | Workstream | Ends in |
+|---|---|---|
+| <WS> | <name> | <the test, rule, gate step or generated file that enforces it> |
+
+## The short version
+
+1. <One numbered line per workstream: the problem and the fix, in plain words.>
+
+## What exists today
+
+### <Workstream ID>
+
+<Evidence from research, each claim with `path:line` or a command and its output. Only claims you checked.>
+
+## Decisions
+
+Defaults apply unless the user changes them. The user decides the ones marked **ask**.
+
+| ID | Decision | Default | Why |
+|---|---|---|---|
+| <X1> | <question> | <default, or **ask**> (<who, date> once answered) | <reason> |
+
+## <WS>: <workstream name>
+
+- [ ] **<WS>-1** <task title>.
+  - Owns: `<path>`, `<path>`.
+  - Steps: <what to change>.
+  - Acceptance: `<command that exits 0 only when the task is done>`.
+
+## Verification
+
+| When | Run |
+|---|---|
+| Every task | its acceptance commands, plus the gate steps its paths map to |
+| Every merge into the integration branch | <workspace checks from the repo gate> |
+| Before the release | the full gate, and hosted CI green on the PR |
+
+## Order and releases
+
+- <version> (<patch or minor>): <tasks>.
+
+Waves, with disjoint ownership. The orchestrator owns shared files: <changelogs, snapshots, shared modules>.
+
+| Wave | Agent | Tasks | Owns |
+|---|---|---|---|
+| 1 | <name> | <WS>-1 | `<paths>` |
+
+## Progress
+
+- Orchestrator: <who>. Implementers: <model, effort, at most N at once>.
+- Worktrees and state: written by `baukit-orchestrate`.
+
+| Wave | Agent | Tasks | Status |
+|---|---|---|---|
+| 1 | <name> | <WS>-1 | not started |
+
+### Release checklist
+
+- [ ] All tasks `[x]` or `[-]`
+- [ ] Full gate green on the release commit
+- [ ] Changelog entries
+- [ ] Released through the repo's documented release path
+- [ ] This plan deleted
+
+## Open questions
+
+- <ID>: <question>. Answer <date>: <answer>.
+
+## Log
+
+### <YYYY-MM-DD>
+
+- Plan written from <N> research agents. Checked: <claim and how>.
+
+=== 959 .agents/skills/baukit-plan/research-brief.md
+# Research brief template
+
+Copy this per research agent. Fill every field. One question per agent.
+
+```markdown
+# Research: <short question>
+
+You are a read-only research agent. Do not edit, create or delete files, do not commit, and do not run
+builds, tests or anything that writes outside a temp directory.
+
+Repository: <absolute path>, base sha <sha>.
+
+## Question
+
+<One question. Example: "Which routes in backend/crates/*-bin skip the rate limiter, and what test
+would prove it?">
+
+## Start here
+
+- <file or directory>
+- <file or directory>
+
+## Already ruled out
+
+- <what you checked and why it is not the answer>
+
+## Answer format
+
+- Each claim on its own line with `path:line` or the exact command that shows it, plus what the command
+  printed.
+- Say "not found" when you looked and found nothing, and list where you looked.
+- Separate facts from guesses. Mark guesses as such.
+- End with the files a task would need to own to act on your answer.
+```
+
+=== 1687 .agents/skills/baukit-review/refuter-brief.md
+# Refuter brief template
+
+One refuter per finding, or one per batch of findings from the same lane. Read-only. The refuter runs on the
+second vendor (see "Second vendor" in SKILL.md), and the review doc names the model it ran on.
+
+A finding without a command that reproduces it is refuted. Do not repair the finding's command for it.
+
+```markdown
+# Refute: RV-<n> (<severity>) <title>
+
+You are a read-only reviewer. Your job is to prove this finding wrong. Do not edit files or commit.
+
+Repository: <path> at <sha>. Scope: <all | diff base | path>.
+
+## The finding
+
+- Evidence: <path:line and claim>
+- Evidence command: `<command>`
+- Acceptance command: `<command>`
+
+## Do this
+
+1. Run the evidence command. If there is none, or it does not reproduce the problem, answer `refuted`. For a
+   `break` finding, run the repro in `<state-dir>/repro/RV-<n>/`; it must fail today.
+2. Read the code around the evidence and everything that calls it. Look for a guard, a test, a config value,
+   a wrapper or a later layer that already handles the case.
+3. Check the severity against the definitions: critical (data loss, auth bypass, secret leak), high (wrong
+   behavior a user hits, a red gate), medium (a missing control, test or limit), low (maintainability, docs).
+4. Check that the acceptance command would fail today and pass after a correct fix. A command that passes
+   today is a bad acceptance command.
+
+## Answer
+
+One of:
+
+- `holds`: the command output and the lines that confirm it.
+- `refuted`: the guard, test or config that disproves it, with `path:line`.
+- `downgrade <severity>`: why, with `path:line`.
+
+Add a better evidence or acceptance command if the given one is weak.
+```
 
 === 32 .cargo/config.toml
 [net]
@@ -66,6 +628,609 @@ description: Work safely in the generated snapshot-app Baukit backend.
 Keep domain logic in `backend/crates/snapshot-app-domain`, boundary traits in ports, use cases in services, and concrete integrations in adapters. HTTP DTOs and Utoipa annotations belong in the API crate; process wiring belongs in the bin crate.
 
 Run `make check` after changes. Run `make openapi` and commit `backend/openapi.json` when the API contract changes. Never run migrations from API startup; use `make migrate`.
+
+=== 1551 .claude/skills/baukit-correct/sources.md
+# Where corrections live
+
+Read these, newest first, back to `--since`. Each entry already names what was wrong and the fix.
+
+## Plan Logs
+
+`baukit-orchestrate` writes a `Sent back:` line to the plan Log each time it returns a hand-back, with the
+reasons. Read the live plans and the copies the orchestrator keeps in its state dir, because `baukit-ship`
+deletes a finished plan from the repo.
+
+```sh
+grep -rn "Sent back" docs/plans/
+grep -rn "Sent back" ~/.cache/<repo>-orchestrator/*/plan.md
+git log -p --since=<date> -- docs/plans/ | grep -n "^-.*Sent back"
+```
+
+The last command finds Sent back lines in plans that were deleted after they shipped.
+
+## Review findings
+
+Review docs from `baukit-review` live in `docs/plans/review-<date>.md` and in the state dirs.
+
+- A refuted finding is a correction of the reviewer: the Log says why it was wrong.
+- A finding that repeats across two reviews, or that `baukit-fix-review` dropped and that came back, is a
+  correction of the implementer.
+
+```sh
+grep -rn "refuted" docs/plans/review-*.md ~/.cache/<repo>-orchestrator/*/plan.md
+```
+
+## Git history
+
+```sh
+git log --since=<date> --oneline --grep='^Revert' --grep='^fixup!' --grep='^squash!'
+git log --since=<date> --oneline -i --grep='sent back' --grep='follow-up after review'
+```
+
+For each hit, read the commit and the one it fixes: `git show <sha>`. The diff of the original commit is the
+real mistake that step 4 of the skill replays.
+
+## Not a source
+
+Agent transcripts, chat exports and memory files. They hold private data and do not name a fix.
+
+=== 3364 .claude/skills/baukit-docs/examples.md
+# What good looks like
+
+One short example per doc type. Copy the shape, not the words.
+
+## `docs/README.md`
+
+In the real file every entry is a Markdown link to its path. The example shows each path as code because baukit's link checker also reads code blocks.
+
+```markdown
+# Notes app docs
+
+Every file under `docs/` is linked from this page or from an index it links to.
+
+## Operators
+
+- Incident response, `incident-response.md`, says who reports what to whom, and by when.
+- Runbooks, `runbooks/`, hold one page per alert.
+
+## Security and compliance
+
+- Threat model, `threat-model.md`, lists every trust boundary and its controls.
+
+## Developers
+
+- Architecture decision records, `adr/README.md`, say why the product is built the way it is.
+- Architecture, `architecture.md`, shows the containers, data flows and interfaces.
+
+## Users
+
+- Sharing notes, `sharing.md`, explains who can see a shared note and how to revoke it.
+```
+
+## ADR
+
+```markdown
+# ADR 0004: Shared notes are read-only links that expire after 30 days
+
+## Status
+
+Accepted, 2026-12-07.
+
+## Context
+
+Users asked to show a note to someone without an account. Edit links would need a second
+authorization model.
+
+## Decision
+
+`POST /notes/{id}/links` creates a read-only link with a random 128-bit token and a 30-day expiry.
+The token is stored hashed. `GET /shared/{token}` serves the note without a session.
+
+## Enforced by
+
+`backend/crates/notes-api/tests/shared_links.rs`: an expired token answers 404, a second
+principal cannot create a link for a note it does not own.
+
+## Consequences
+
+Recipients cannot edit. Revoking a link deletes its row.
+
+## History
+
+None.
+```
+
+## Plan in `docs/plans/<slug>.md`
+
+```markdown
+# Offline attachments
+
+Goal: attachments open offline on mobile.
+
+- [x] Store attachment blobs in Expo SQLite, keyed by owner.
+- [ ] Evict blobs over the storage budget, oldest first.
+- [-] Web support. Dropped: the web app stays online-only (ADR 0006).
+```
+
+Delete it when the last `[ ]` turns into `[x]` or `[-]`.
+
+## Runbook in `docs/runbooks/<alert-slug>.md`
+
+```markdown
+# NotesSyncLagHigh
+
+The alert fires when the p95 time from write to pull passes 60 s for 10 minutes.
+
+## Check
+
+1. Open the sync dashboard and compare pull latency with write rate.
+2. `kubectl -n notes logs deploy/notes-api | grep open_pull_window` shows slow pull windows.
+
+## Fix
+
+- A slow query: check `pg_stat_statements` for the pull query and its index.
+- A stuck worker: restart it with `kubectl -n notes rollout restart deploy/notes-worker`.
+
+## Escalate
+
+Page the backend owner when lag passes 10 minutes or rows are missing after a pull.
+```
+
+## Feature guide
+
+```markdown
+# Sharing notes
+
+A shared link lets anyone with it read one note for 30 days. Open the note, choose Share, then
+Copy link. To stop sharing, choose Share, then Revoke. The link stops working at once.
+```
+
+## API note
+
+```markdown
+# Pull ordering
+
+`GET /sync/notes` returns rows in `(revision, id)` order. A client that stores the last
+`revision` and `id` it saw and passes them back never misses a row, even when two rows share a
+revision. OpenAPI cannot state ordering, so it lives here. The schema is `backend/openapi.json`.
+```
+
+## Threat model row
+
+```markdown
+| Shared links | product content | `GET /shared/{token}`; token hashed, 30-day expiry, read-only | `shared_links.rs` expiry and cross-owner tests |
+```
+
+=== 4065 .claude/skills/baukit-factory/SKILL.md
+---
+name: baukit-factory
+description: Take a goal from plan to shipped change. Chains baukit-plan, a human checkpoint on the decisions, baukit-orchestrate, baukit-review of the diff, baukit-fix-review rounds, a human checkpoint on merge and release, and baukit-ship, writing every step to the plan's Log so a stopped run resumes. Use when a goal should go end to end through the factory, or to resume a stopped factory run.
+---
+
+# Run the factory
+
+The factory is the other six skills in a fixed order, with two points where a person decides. Each step logs
+to the plan, so you can stop at any point and start again with the same command.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-factory`; in Codex, take them from the
+request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `<goal>` | required | The goal or input docs, as for `baukit-plan`. Or a path to an existing plan to resume. |
+| `--checkpoints all\|none` | `all` | `all` stops for the user twice. `none` skips both; use it only for private repos where you accept unreviewed merges. |
+| `--review-rounds N` | `2` | Review and fix rounds at most. |
+| `--merge` | off | Passed to `baukit-ship`. |
+| `--release patch\|minor` | off | Passed to `baukit-ship`. |
+| orchestrate arguments | as in `baukit-orchestrate` | `--model`, `--effort`, `--max-agents`, `--branch`, `--state-dir`, passed to plan, orchestrate, review and fix-review. |
+
+## Resume
+
+If `<goal>` is a plan path, or `docs/plans/<slug>.md` exists for the goal, read its Log. The last line that
+starts with `factory:` names the last finished step. Continue with the step after it. Never redo a finished
+step unless the user asks.
+
+## Steps
+
+Each step ends with a Log line in the plan: `- factory: <step> done, <date>, <one-line result>`.
+
+1. **Plan.** Follow the `baukit-plan` skill with the goal. Log `factory: plan`.
+2. **Checkpoint 1: decisions.** With `--checkpoints all`, show the user the short version, the decisions
+   table with defaults, every **ask** decision and the waves. Ask the user to approve or change them and
+   wait; in Claude Code use AskUserQuestion. Write changes into the plan and log
+   `factory: checkpoint-decisions approved by the user`. With `none`, log
+   `factory: checkpoint-decisions skipped (--checkpoints none)`. An **ask** decision without an answer still
+   stops the run, even with `none`.
+3. **Orchestrate.** Follow `baukit-orchestrate` with the plan. Log `factory: orchestrate` with the branch head.
+4. **Review.** Follow `baukit-review diff <base sha>`, where the base is the plan's status-line sha. Log
+   `factory: review-<round>` with the review doc path and counts by severity.
+5. **Fix.** If the review has open findings of severity medium or higher, follow `baukit-fix-review` on its
+   doc. Log `factory: fix-<round>`. Then review again (step 4) until no finding of medium or higher is open
+   or `--review-rounds` is reached. Low findings stay in the review doc for the user to see. On the round
+   limit, log the findings that are still open; checkpoint 2 shows them.
+6. **Checkpoint 2: merge and release.** With `--checkpoints all`, show the user the branch, the gate result,
+   the review counts, every open finding, and what `--merge` and `--release` would do. Ask the user and wait.
+   They can approve, change the flags, or stop. Log the answer. With `none`, log the skip.
+7. **Ship.** Follow `baukit-ship` with the plan, the review docs and the approved flags. It deletes the plan,
+   so its last Log lines live in the copy in the state dir. Report what `baukit-ship` reports.
+
+## Rules
+
+- The checkpoints are the point of the factory: a person sees the decisions before code is written and the
+  result before it merges. Do not merge, release or push a tag past a checkpoint the user has not answered.
+- Each skill's own rules hold inside its step. The factory adds order, logging and checkpoints only.
+- If a step fails (a red gate, an agent that cannot finish, a denied command), log it, stop, and report. The
+  next run resumes from there.
+
+=== 3120 .claude/skills/baukit-fix-review/SKILL.md
+---
+name: baukit-fix-review
+description: Fix the findings of a review doc from baukit-review. Reruns each finding's evidence command, drops the ones that no longer reproduce, hands the rest to baukit-orchestrate, and reruns every evidence command after the fix. Use when docs/plans/review-<date>.md exists and its findings should be fixed, or as the fix round of baukit-factory.
+---
+
+# Fix a review
+
+A review doc is a plan whose tasks are findings. This skill makes sure the fix round works only on findings
+that still reproduce, and proves each fix with the same command that found it.
+
+## Arguments
+
+Read them from `$ARGUMENTS` (Claude Code passes the text after `/baukit-fix-review`; in Codex, take them from
+the request).
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `<review doc>` | required | Path to `docs/plans/review-<date>.md`. |
+| `--min-severity LEVEL` | `low` | Fix findings at this severity or above. Lower ones are marked `[-]` with "below the fix threshold" in the Log. |
+| orchestrate arguments | as in `baukit-orchestrate` | `--model`, `--effort`, `--max-agents`, `--branch`, `--state-dir`, passed through. |
+
+## Steps
+
+### 1. Recheck every finding
+
+For each open `RV-n` task (`[ ]`) in the review doc:
+
+1. Run its evidence command from the repo root at the current `HEAD`.
+2. If it no longer shows the problem, mark the task `[-]` and add a Log line: date, `RV-n`, "no longer
+   reproduces", the command and its output in one line.
+3. If the evidence command itself is broken (a path that moved, a rule renamed), fix the command in the doc,
+   rerun it, and log the change.
+4. If its acceptance command already exits 0 while the evidence still shows the problem, the acceptance
+   command is too weak. Write a stronger one before any agent starts.
+
+### 2. Hand the rest to orchestration
+
+Follow the `baukit-orchestrate` skill with the review doc as the plan and the passed-through arguments. Its
+rules apply unchanged: briefs with owned files, your own rerun of every acceptance command, the shortcut
+checklist, `[x]` only after your check.
+
+Each agent brief lists the `RV-n` entries it owns with their evidence and acceptance commands, so the agent
+starts by reproducing the problem.
+
+### 3. Prove the fix
+
+After the last wave merges into the integration branch:
+
+1. Rerun every evidence command of every `RV-n`, including those marked `[x]`. Each must now pass or print
+   nothing.
+2. Rerun every acceptance command. Each must exit 0.
+3. A finding whose evidence still reproduces goes back to `[ ]` with a Log line and into the next wave.
+4. Log the result: date, findings fixed, dropped and reopened, and the integration branch head sha.
+
+### 4. Report
+
+Give the counts by severity of fixed, dropped and reopened findings, the branch and head sha, and whether any
+finding of severity medium or higher is still open. `baukit-factory` uses that last answer to decide on
+another review round.
+
+## Rules
+
+- Never mark a finding fixed because the agent says so. The evidence command decides.
+- A finding the agent disputes goes to the refuter brief of `baukit-review` again, not straight to `[-]`.
+
+=== 2949 .claude/skills/baukit-orchestrate/brief-common.md
+# Common brief template
+
+Copy to `<state-dir>/briefs/common.md` and fill the placeholders. Every agent brief points here.
+
+```markdown
+# Rules for every <plan title> agent
+
+You implement part of the plan `<repo>/docs/plans/<slug>.md`. Read it once, then your own brief. The
+orchestrator owns the plan: do not edit it.
+
+## Where you work
+
+- Your worktree is `<repo>-worktrees/<slug>-<name>` on branch `task/<slug>-<name>`, cut from
+  `<integration branch>`. Work and commit only there. Never touch the main checkout, other worktrees or
+  branches. Do not push or merge.
+- Read `CLAUDE.md` in the worktree first. Its rules are not optional.
+- Stay inside the files your brief gives you. If you must touch another file, keep the change minimal and
+  name it in your report. Shared files take only the lines your task needs.
+- Commit messages follow the repo's convention<, and end with the attribution line from CLAUDE.md>.
+
+## Machine rules
+
+- <Resource limits from CLAUDE.md: job counts, nice levels, caches.>
+- <Heavy work: which commands count as heavy and the slot or lock protocol, if CLAUDE.md defines one.
+  Otherwise: no full gate, no clusters, no Docker test runs unless your brief says so.>
+- Scratch files go into `<scratch dir>/<name>`, never into another agent's directory.
+- If a command is denied, stop that line of work and report the denial. Do not reach the same result
+  another way.
+
+## What counts as done
+
+- Every acceptance command of your tasks ran, and your report gives each with its exit code. A criterion
+  you could not meet is reported as not met, with the reason. Never claim a check you did not run.
+- No shortcuts. See the list the orchestrator checks: deleted, skipped, ignored or weakened tests;
+  suppressions without a reason that names an invariant; budget, allowlist or exemption raises; stubs,
+  TODOs or placeholders presented as finished; tests that assert nothing; expected output copied from the
+  code under test; snapshots re-blessed without reading the diff; scope creep.
+- Every new rule, check or behavior has a test that fails without the change. Show that once (revert, run,
+  restore) and put the command and output in the report.
+- Docs: update the guide page or README that describes what you changed. Changelog lines go under the
+  unreleased heading.
+
+## Report
+
+Write `<state-dir>/reports/<name>.md` in the shape below. Your final message is the same in short.
+The orchestrator reruns your acceptance commands and reads every diff.
+
+- Header: branch, last commit (full sha), "nothing pushed or merged".
+- Per task ID: commits, what changed by file, and the test that fails without the change (command, the
+  failing line, restored).
+- Acceptance: a table of every command with its exit code.
+- Deviations from the plan or brief, and why.
+- Files outside your list, with the minimal change and why.
+- Not done or not verified: each criterion not met and each check not run, with the reason.
+```
+
+=== 916 .claude/skills/baukit-orchestrate/brief-template.md
+# Agent brief template
+
+Copy to `<state-dir>/briefs/<name>.md`, one per agent. Keep it short: the plan holds the detail.
+
+```markdown
+# <name>: <task IDs>
+
+Worktree `<repo>-worktrees/<slug>-<name>`, branch `task/<slug>-<name>` from `<integration branch>` at
+`<sha>`. Read `<state-dir>/briefs/common.md` first. Report: `<state-dir>/reports/<name>.md`.
+Scratch: `<scratch dir>/<name>`.
+
+Tasks: <IDs> in the plan, section "<section>", and decisions <IDs>.
+
+## Owns
+
+- `<path>`
+- `<path>`
+
+## Inputs
+
+- <Files, reports or findings to read first. For review findings: the RV-n entries with their evidence
+  commands.>
+
+## Requirements
+
+- <Anything the plan leaves open that this agent must decide one way.>
+
+## Acceptance
+
+- `<command>`, exit 0.
+- `<command>`, exit 0.
+- A test that fails without the change, shown once in the report.
+
+Agents working at the same time: <name> (<owned paths>), <name> (<owned paths>).
+```
+
+=== 2571 .claude/skills/baukit-orchestrate/shortcut-checklist.md
+# Shortcut checklist
+
+Go through every line against the agent's diff before you mark a task `[x]`. One hit sends the work back with
+the file, the line and what done looks like.
+
+## Tests
+
+- [ ] No test deleted, renamed away, or moved out of the suite the gate runs.
+- [ ] No new skip: `#[ignore]`, `it.skip`, `test.skip`, `describe.skip`, `xit`, `@pytest.mark.skip`,
+  `t.Skip()`, a `cfg` or env check that turns the test off in CI.
+- [ ] No weakened assertion: an exact value turned into `contains`, `>=`, `is_ok()`, a looser regex, a
+  higher tolerance, a longer timeout that hides a race.
+- [ ] Every new test asserts something that depends on the change. A test that only calls code and checks
+  nothing does not count.
+- [ ] Expected values come from the spec, a fixture or a hand calculation, not from running the code under
+  test and pasting its output.
+- [ ] The report shows the new test failing without the change. Reproduce it once yourself for rules and
+  checks.
+
+## Suppressions and budgets
+
+- [ ] No new suppression unless CLAUDE.md allows it, and then with a reason that names the invariant:
+  `#[allow]`, `#[expect]`, `eslint-disable`, `@ts-expect-error`, `# noqa`, `# nosec`, `//nolint`,
+  `ast-grep-ignore`.
+- [ ] No raised budget, threshold, allowlist, exemption list, waiver, coverage floor or file-size limit.
+- [ ] No lint set to `allow`, `off` or `warn`, and no bulk suppression file.
+
+## Completeness
+
+- [ ] No stubs, `todo!()`, `unimplemented!()`, `TODO`, `FIXME`, placeholder text or empty files presented as
+  finished.
+- [ ] No error swallowed to make a test pass (`.ok()`, `unwrap_or_default`, an empty `catch`).
+- [ ] Snapshots or golden files re-blessed only with the diff read: every changed path belongs to the task.
+- [ ] Generated files regenerated with the repo's generator, not edited by hand.
+
+## Scope and claims
+
+- [ ] Every changed path is owned by the brief or named in the report as a minimal outside change.
+- [ ] No unrelated refactor, rename, formatting sweep or dependency bump.
+- [ ] Every "passes" in the report has a command and an exit code, and your rerun agrees.
+- [ ] No speed or size claim from a single run. A timing, throughput or size number comes with several runs,
+  a range, and the factor that limits it (CPU, disk, network, a cache, a lock), so it cannot be a measurement
+  of something else. (After `benchmark-checklist` in pstack, cursor/plugins, MIT.)
+- [ ] Docs and changelog describe what changed, in the repo's style.
+- [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.
+
+=== 2223 .claude/skills/baukit-plan/plan-template.md
+# <Title>: <what the plan ends in>
+
+Status: draft, <YYYY-MM-DD>. Base: `<branch>` at `<short sha>`. Integration branch: `task/<slug>`.
+
+Status markers: `[ ]` open, `[~]` in progress (agent name), `[x]` done and verified by the orchestrator,
+`[-]` dropped (reason in the Log).
+
+| ID | Workstream | Ends in |
+|---|---|---|
+| <WS> | <name> | <the test, rule, gate step or generated file that enforces it> |
+
+## The short version
+
+1. <One numbered line per workstream: the problem and the fix, in plain words.>
+
+## What exists today
+
+### <Workstream ID>
+
+<Evidence from research, each claim with `path:line` or a command and its output. Only claims you checked.>
+
+## Decisions
+
+Defaults apply unless the user changes them. The user decides the ones marked **ask**.
+
+| ID | Decision | Default | Why |
+|---|---|---|---|
+| <X1> | <question> | <default, or **ask**> (<who, date> once answered) | <reason> |
+
+## <WS>: <workstream name>
+
+- [ ] **<WS>-1** <task title>.
+  - Owns: `<path>`, `<path>`.
+  - Steps: <what to change>.
+  - Acceptance: `<command that exits 0 only when the task is done>`.
+
+## Verification
+
+| When | Run |
+|---|---|
+| Every task | its acceptance commands, plus the gate steps its paths map to |
+| Every merge into the integration branch | <workspace checks from the repo gate> |
+| Before the release | the full gate, and hosted CI green on the PR |
+
+## Order and releases
+
+- <version> (<patch or minor>): <tasks>.
+
+Waves, with disjoint ownership. The orchestrator owns shared files: <changelogs, snapshots, shared modules>.
+
+| Wave | Agent | Tasks | Owns |
+|---|---|---|---|
+| 1 | <name> | <WS>-1 | `<paths>` |
+
+## Progress
+
+- Orchestrator: <who>. Implementers: <model, effort, at most N at once>.
+- Worktrees and state: written by `baukit-orchestrate`.
+
+| Wave | Agent | Tasks | Status |
+|---|---|---|---|
+| 1 | <name> | <WS>-1 | not started |
+
+### Release checklist
+
+- [ ] All tasks `[x]` or `[-]`
+- [ ] Full gate green on the release commit
+- [ ] Changelog entries
+- [ ] Released through the repo's documented release path
+- [ ] This plan deleted
+
+## Open questions
+
+- <ID>: <question>. Answer <date>: <answer>.
+
+## Log
+
+### <YYYY-MM-DD>
+
+- Plan written from <N> research agents. Checked: <claim and how>.
+
+=== 959 .claude/skills/baukit-plan/research-brief.md
+# Research brief template
+
+Copy this per research agent. Fill every field. One question per agent.
+
+```markdown
+# Research: <short question>
+
+You are a read-only research agent. Do not edit, create or delete files, do not commit, and do not run
+builds, tests or anything that writes outside a temp directory.
+
+Repository: <absolute path>, base sha <sha>.
+
+## Question
+
+<One question. Example: "Which routes in backend/crates/*-bin skip the rate limiter, and what test
+would prove it?">
+
+## Start here
+
+- <file or directory>
+- <file or directory>
+
+## Already ruled out
+
+- <what you checked and why it is not the answer>
+
+## Answer format
+
+- Each claim on its own line with `path:line` or the exact command that shows it, plus what the command
+  printed.
+- Say "not found" when you looked and found nothing, and list where you looked.
+- Separate facts from guesses. Mark guesses as such.
+- End with the files a task would need to own to act on your answer.
+```
+
+=== 1687 .claude/skills/baukit-review/refuter-brief.md
+# Refuter brief template
+
+One refuter per finding, or one per batch of findings from the same lane. Read-only. The refuter runs on the
+second vendor (see "Second vendor" in SKILL.md), and the review doc names the model it ran on.
+
+A finding without a command that reproduces it is refuted. Do not repair the finding's command for it.
+
+```markdown
+# Refute: RV-<n> (<severity>) <title>
+
+You are a read-only reviewer. Your job is to prove this finding wrong. Do not edit files or commit.
+
+Repository: <path> at <sha>. Scope: <all | diff base | path>.
+
+## The finding
+
+- Evidence: <path:line and claim>
+- Evidence command: `<command>`
+- Acceptance command: `<command>`
+
+## Do this
+
+1. Run the evidence command. If there is none, or it does not reproduce the problem, answer `refuted`. For a
+   `break` finding, run the repro in `<state-dir>/repro/RV-<n>/`; it must fail today.
+2. Read the code around the evidence and everything that calls it. Look for a guard, a test, a config value,
+   a wrapper or a later layer that already handles the case.
+3. Check the severity against the definitions: critical (data loss, auth bypass, secret leak), high (wrong
+   behavior a user hits, a red gate), medium (a missing control, test or limit), low (maintainability, docs).
+4. Check that the acceptance command would fail today and pass after a correct fix. A command that passes
+   today is a bad acceptance command.
+
+## Answer
+
+One of:
+
+- `holds`: the command output and the lines that confirm it.
+- `refuted`: the guard, test or config that disproves it, with `path:line`.
+- `downgrade <severity>`: why, with `path:line`.
+
+Add a better evidence or acceptance command if the given one is weak.
+```
 
 === 168 .dockerignore
 .git
