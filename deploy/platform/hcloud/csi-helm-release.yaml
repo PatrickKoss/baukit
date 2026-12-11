@@ -24,9 +24,60 @@ spec:
       retries: 3
   driftDetection:
     mode: enabled
+  # Chart 2.25.0 has no container securityContext value for the controller.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: hcloud-csi-controller
+            patch: |-
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: hcloud-csi-controller
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: hcloud-csi-driver
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          capabilities:
+                            drop: [ALL]
+                      - name: csi-attacher
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          capabilities:
+                            drop: [ALL]
+                      - name: csi-resizer
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          capabilities:
+                            drop: [ALL]
+                      - name: csi-provisioner
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          capabilities:
+                            drop: [ALL]
+                      - name: liveness-probe
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          capabilities:
+                            drop: [ALL]
   values:
     controller:
       priorityClassName: platform-critical
+      podSecurityContext:
+        enabled: true
+        fsGroup: 1001
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       image:
         hcloudCSIDriver:
           tag: "v2.25.0@sha256:feecb2cbead3cb0cc82ce7a046ddd7a1aa574319dce17edc71c5f74273fdd3b1"

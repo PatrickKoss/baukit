@@ -614,6 +614,11 @@ if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_admission_order
   status=1
 fi
 
+printf '==> prometheus scrape ports\n'
+if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_scrape_ports.py" --rendered "$rendered_dir"; then
+  status=1
+fi
+
 printf '==> helm test network policies\n'
 if ! PYTHONDONTWRITEBYTECODE=1 python3 "$platform_dir/lint/check_helm_test_netpol.py" --rendered "$rendered_dir"; then
   status=1

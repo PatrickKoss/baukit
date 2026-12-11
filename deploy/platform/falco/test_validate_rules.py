@@ -1,4 +1,5 @@
 import importlib.util
+import ipaddress
 import json
 import os
 import re
@@ -213,7 +214,15 @@ class K8sAuditReplayTest(unittest.TestCase):
         instance = f"system:serviceaccount:{tenant}:leitbild-postgres"
         expected = [
             (instance, tenant, "get", f"leitbild-postgres-{suffix}")
-            for suffix in ("ca", "server", "replication", "app", "superuser", "backup")
+            for suffix in (
+                "ca",
+                "server",
+                "replication",
+                "app",
+                "superuser",
+                "backup",
+                "finops-app",
+            )
         ]
         unexpected = [
             (instance, tenant, "get", "leitbild-config"),
@@ -221,6 +230,38 @@ class K8sAuditReplayTest(unittest.TestCase):
             (instance, "leitbild-testing", "get", "leitbild-postgres-ca"),
             (instance, tenant, "get", "leitbild-postgres-ca", "forbid"),
             (f"system:serviceaccount:{tenant}:leitbild", tenant, "get", "leitbild-postgres-app"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            events_file = Path(directory) / "audit.jsonl"
+            events_file.write_text(
+                "".join(
+                    secret_event(i, SecretRequest(*event)) + "\n"
+                    for i, event in enumerate(expected + unexpected, 1)
+                ),
+                encoding="utf-8",
+            )
+
+            result = validate(Path("--k8saudit-replay"), events_file)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        fired = [tuple(line.split("\t")[1:3]) for line in result.stdout.splitlines()]
+        self.assertEqual(fired, [event[:2] for event in unexpected])
+
+    def test_tailscale_operator_and_proxies_read_only_their_own_secrets(self) -> None:
+        operator = "system:serviceaccount:tailscale:operator"
+        proxies = "system:serviceaccount:tailscale:proxies"
+        expected = [
+            (operator, "tailscale", "get", "operator"),
+            (operator, "tailscale", "list"),
+            (operator, "tailscale", "watch"),
+            (proxies, "tailscale", "get", "ts-web-abcde-0"),
+        ]
+        unexpected = [
+            (operator, "postgres", "get", "postgres-cluster-app"),
+            (proxies, "tailscale", "get", "operator"),
+            (proxies, "tailscale", "list", "ts-web-abcde-0"),
+            (proxies, "postgres", "get", "ts-web-abcde-0"),
+            ("system:serviceaccount:tailscale:other", "tailscale", "get", "ts-web-abcde-0"),
         ]
         with tempfile.TemporaryDirectory() as directory:
             events_file = Path(directory) / "audit.jsonl"
@@ -261,6 +302,24 @@ class ImagePinTest(unittest.TestCase):
         self.assertIn("indexes: []", release)
 
 
+class OverlayRulesMountTest(unittest.TestCase):
+    def rule_sources(self, release: Path, volume: str) -> list[dict[str, object]]:
+        values = yaml.safe_load(release.read_text(encoding="utf-8"))["spec"]["values"]
+        volumes = {item["name"]: item for item in values["mounts"]["volumes"]}
+        return [source["configMap"] for source in volumes[volume]["projected"]["sources"]]
+
+    def test_each_release_mounts_an_optional_overlay_config_map(self) -> None:
+        releases = {
+            "falco-k8saudit-overlay-rules": (K8SAUDIT_RELEASE, "k8saudit-rules"),
+            "falco-overlay-rules": (FALCO_DIR / "helm-release.yaml", "baukit-rules"),
+        }
+
+        for overlay, (release, volume) in releases.items():
+            with self.subTest(overlay):
+                sources = self.rule_sources(release, volume)
+                self.assertIn({"name": overlay, "optional": True}, sources)
+
+
 def macro_condition(text: str, name: str) -> str:
     match = re.search(
         rf"^- macro: {name}\n  condition: (>\n(?:    .*\n)+|.*\n)", text, re.MULTILINE
@@ -283,6 +342,7 @@ def rule_condition(text: str, name: str) -> str:
 
 CONDITION_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|[(),]|[^\s(),"\']+')
 OPERATORS = {"=", "!=", "startswith", "in", "exists"}
+NETWORK_FIELDS = {"fd.net", "fd.snet"}
 
 
 class FalcoDefinitions(NamedTuple):
@@ -380,6 +440,8 @@ class ConditionEvaluator:
         return self.evaluate(self.definitions.macros[token]), position + 1
 
     def comparison(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        if tokens[position] in NETWORK_FIELDS:
+            return self.network_comparison(tokens, position)
         actual = self.event.get(tokens[position])
         operator = tokens[position + 1]
         if operator == "exists":
@@ -388,6 +450,20 @@ class ConditionEvaluator:
             expected, position = self.values(tokens, position + 2)
             return actual in expected, position
         return compare(actual, operator, unquote(tokens[position + 2])), position + 3
+
+    def network_comparison(self, tokens: list[str], position: int) -> tuple[bool, int]:
+        """Network fields hold the event's IP address and match a CIDR that contains it."""
+        actual = self.event.get(tokens[position])
+        operator = tokens[position + 1]
+        if operator == "in":
+            networks, position = self.values(tokens, position + 2)
+        else:
+            networks, position = {unquote(tokens[position + 2])}, position + 3
+        if actual is None:
+            return False, position
+        address = ipaddress.ip_address(actual)
+        inside = any(address in ipaddress.ip_network(network) for network in networks)
+        return (not inside if operator == "!=" else inside), position
 
     def values(self, tokens: list[str], position: int) -> tuple[set[str], int]:
         if tokens[position] != "(":
@@ -432,6 +508,13 @@ def kustomize_build(directory: Path) -> str:
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return result.stdout
+
+
+class RuleMatchingTest(unittest.TestCase):
+    def test_upstream_rules_cannot_shadow_baukit_rules(self) -> None:
+        release = (FALCO_DIR / "helm-release.yaml").read_text(encoding="utf-8")
+
+        self.assertRegex(release, r"\n    falco:\n(?:      .*\n)*?      rule_matching: all\n")
 
 
 class SharedKernelFilterTest(unittest.TestCase):
@@ -649,6 +732,65 @@ def upstream_falco_rules() -> str:
     return result.stdout
 
 
+NOISE_APPEND = {"condition": "and not baukit_known_noise", "override": {"condition": "append"}}
+
+
+def top_level_or(condition: str) -> bool:
+    depth = 0
+    for token in re.findall(r"\(|\)|\bor\b", condition):
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0:
+            return True
+    return False
+
+
+class KnownNoiseFilterTest(unittest.TestCase):
+    """The shared-kernel filter reaches every upstream rule the pinned image loads."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.upstream = [
+            item
+            for item in yaml.safe_load(upstream_falco_rules())
+            if "rule" in item and item.get("enabled", True)
+        ]
+        cls.appended = {
+            item["rule"]
+            for item in yaml.safe_load(BAUKIT_RULES.read_text(encoding="utf-8"))
+            if "rule" in item and {key: item.get(key) for key in NOISE_APPEND} == NOISE_APPEND
+        }
+
+    def test_every_enabled_upstream_rule_drops_known_noise(self) -> None:
+        missing = [item["rule"] for item in self.upstream if item["rule"] not in self.appended]
+
+        self.assertEqual(missing, [])
+
+    def test_the_append_binds_to_the_whole_upstream_condition(self) -> None:
+        # Falco appends the text without parentheses, so a top-level or would escape the filter.
+        loose = [item["rule"] for item in self.upstream if top_level_or(item["condition"])]
+
+        self.assertEqual(loose, [])
+
+    def test_known_noise_is_only_foreign_host_events_and_falco_itself(self) -> None:
+        rules = BAUKIT_RULES.read_text(encoding="utf-8")
+
+        self.assertEqual(
+            macro_condition(rules, "baukit_known_noise"),
+            "(baukit_foreign_host_event or baukit_falco_self)",
+        )
+        self.assertEqual(
+            macro_condition(rules, "baukit_foreign_host_event"),
+            "(baukit_shared_kernel and not baukit_cluster_pod)",
+        )
+        self.assertEqual(
+            macro_condition(rules, "baukit_falco_self"),
+            "(k8s.ns.name = falco and container.name = falco and fd.name = /var/log/apk.log)",
+        )
+
+
 PROTECTED_EXEC_RULE = "Baukit exec into protected platform namespace"
 POSTGRES_PROCESS = {
     "evt.type": "execve",
@@ -716,6 +858,34 @@ class ProtectedExecTest(unittest.TestCase):
 
         self.assertFalse(self.fires(event))
 
+    def test_backup_children_with_a_lost_parent_are_not_execs(self) -> None:
+        # Lab, 2026-12-11: after a Falco restart, barman-cloud-backup in the plugin sidecar and
+        # pg_controldata in postgres, both children of their container's main process.
+        events = {
+            "pg_controldata": {
+                **INSTANCE_MANAGER_CHILD,
+                "proc.name": "pg_controldata",
+                "proc.cmdline": "pg_controldata /var/lib/postgresql/data/pgdata",
+                "proc.pid": "3120",
+                "proc.vpid": "3120",
+            },
+            "barman-cloud-backup": {
+                **POSTGRES_PROCESS,
+                "container.name": "plugin-barman-cloud",
+                "container.image.repository": "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar",
+                "proc.name": "barman-cloud-ba",
+                "proc.cmdline": "barman-cloud-ba /venv/bin/barman-cloud-backup --name backup-1",
+                "proc.pid": "3188",
+                "proc.pgid": "2702",
+                "proc.vpgid": "1",
+                "proc.vpid": "3188",
+            },
+        }
+
+        for name, event in events.items():
+            with self.subTest(name):
+                self.assertFalse(self.fires(event))
+
     def test_a_child_whose_parent_falco_names_runc_is_not_an_exec(self) -> None:
         event = {**INSTANCE_MANAGER_CHILD, **PG_CTL_STOP, "proc.vpid": "88", "proc.pname": "runc"}
 
@@ -749,6 +919,118 @@ class ProtectedExecTest(unittest.TestCase):
         event = {**PROTECTED_EXEC, **PG_CTL_STOP, "proc.pgid": "2771", "proc.vpid": "57"}
 
         self.assertTrue(self.fires(event))
+
+
+TOKEN_RULE = "Baukit service account token access in app container"
+TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+WORKER_TOKEN_READ = {
+    "evt.type": "openat",
+    "container.id": "3f2a9c1d7b6e",
+    "k8s.ns.name": "bauvisite-executor",
+    "k8s.pod.label[baukit.dev/process]": "worker",
+    "proc.name": "worker",
+    "fs.path.name": TOKEN_PATH,
+}
+
+
+class ServiceAccountTokenRuleTest(unittest.TestCase):
+    definitions: FalcoDefinitions
+    condition: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        rules = BAUKIT_RULES.read_text(encoding="utf-8")
+        cls.definitions = falco_definitions(upstream_falco_rules(), rules)
+        cls.condition = next(
+            item["condition"] for item in yaml.safe_load(rules) if item.get("rule") == TOKEN_RULE
+        )
+
+    def fires(self, event: dict[str, str]) -> bool:
+        return matches(self.condition, event, self.definitions)
+
+    def test_a_token_read_without_the_label_fires(self) -> None:
+        self.assertTrue(self.fires(WORKER_TOKEN_READ))
+
+    def test_a_labelled_workload_reads_its_service_account_files(self) -> None:
+        declared = {
+            **WORKER_TOKEN_READ,
+            "k8s.pod.label[baukit.dev/service-account-token]": "mounted",
+        }
+
+        for path in (TOKEN_PATH, "/run/secrets/kubernetes.io/serviceaccount/ca.crt"):
+            with self.subTest(path):
+                self.assertFalse(self.fires({**declared, "fs.path.name": path}))
+
+    def test_the_label_covers_neither_shells_other_values_nor_other_paths(self) -> None:
+        declared = {
+            **WORKER_TOKEN_READ,
+            "k8s.pod.label[baukit.dev/service-account-token]": "mounted",
+        }
+        events = {
+            "shell": {**declared, "proc.name": "sh"},
+            "other label value": {
+                **declared,
+                "k8s.pod.label[baukit.dev/service-account-token]": "true",
+            },
+            "other path": {
+                **declared,
+                "fs.path.name": "/var/run/secrets/kubernetes.io/serviceaccount/..data/token",
+            },
+        }
+
+        for name, event in events.items():
+            with self.subTest(name):
+                self.assertTrue(self.fires(event))
+
+
+MIGRATION_RULE = "Baukit migration outbound connection"
+MIGRATE_CONNECT = {
+    "evt.type": "connect",
+    "fd.typechar": "4",
+    "container.id": "8c1d0e2f4a6b",
+    "k8s.ns.name": "redemut-production",
+    "k8s.pod.label[baukit.dev/process]": "migrate",
+    "proc.name": "migrate",
+}
+
+
+class MigrationConnectionRuleTest(unittest.TestCase):
+    definitions: FalcoDefinitions
+    condition: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        rules = BAUKIT_RULES.read_text(encoding="utf-8")
+        cls.definitions = falco_definitions(upstream_falco_rules(), rules)
+        cls.condition = next(
+            item["condition"]
+            for item in yaml.safe_load(rules)
+            if item.get("rule") == MIGRATION_RULE
+        )
+
+    def fires(self, address: str, port: str) -> bool:
+        event = {**MIGRATE_CONNECT, "fd.net": address, "fd.snet": address, "fd.rport": port}
+        return matches(self.condition, event, self.definitions)
+
+    def test_otlp_to_a_cluster_ip_is_expected(self) -> None:
+        for port in ("4317", "4318"):
+            with self.subTest(port):
+                self.assertFalse(self.fires("10.43.165.79", port))
+
+    def test_otlp_ports_outside_the_service_cidr_and_other_ports_fire(self) -> None:
+        connections = {
+            "public collector": ("203.0.113.7", "4317"),
+            "pod IP": ("10.42.0.31", "4317"),
+            "other ClusterIP port": ("10.43.165.79", "443"),
+        }
+
+        for name, (address, port) in connections.items():
+            with self.subTest(name):
+                self.assertTrue(self.fires(address, port))
+
+    def test_postgres_and_dns_stay_expected(self) -> None:
+        self.assertFalse(self.fires("10.43.20.5", "5432"))
+        self.assertFalse(self.fires("10.43.0.10", "53"))
 
 
 if __name__ == "__main__":

@@ -27,6 +27,30 @@ pub struct RetryAttempt<'a, E> {
     pub error: &'a E,
 }
 
+impl<E: Error + 'static> RetryAttempt<'_, E> {
+    /// The error and every source below it, for a log field.
+    #[must_use]
+    pub fn error_chain(&self) -> ErrorChain<'_> {
+        ErrorChain(self.error)
+    }
+}
+
+/// Displays an error followed by each of its sources, separated by `": "`.
+#[derive(Debug, Clone, Copy)]
+pub struct ErrorChain<'a>(pub &'a (dyn Error + 'static));
+
+impl fmt::Display for ErrorChain<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)?;
+        let mut source = self.0.source();
+        while let Some(error) = source {
+            write!(formatter, ": {error}")?;
+            source = error.source();
+        }
+        Ok(())
+    }
+}
+
 /// Why [`retry_within`] gave up.
 #[derive(Debug)]
 pub enum StartupError<E> {
@@ -40,6 +64,8 @@ pub enum StartupError<E> {
         budget: Duration,
         /// Number of attempts made.
         attempts: u32,
+        /// The error of the first attempt, when more than one attempt ran.
+        first: Option<E>,
         /// The error of the last attempt.
         last: E,
     },
@@ -68,12 +94,19 @@ impl<E: fmt::Display> fmt::Display for StartupError<E> {
                 dependency,
                 budget,
                 attempts,
+                first,
                 last,
-            } => write!(
-                formatter,
-                "{dependency} still unavailable after {attempts} attempts in {}s: {last}",
-                budget.as_secs()
-            ),
+            } => {
+                write!(
+                    formatter,
+                    "{dependency} still unavailable after {attempts} attempts in {}s: {last}",
+                    budget.as_secs()
+                )?;
+                match first {
+                    Some(first) => write!(formatter, " (first error: {first})"),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }
@@ -98,7 +131,7 @@ impl<E: Error + 'static> Error for StartupError<E> {
 /// # Errors
 ///
 /// [`StartupError::Permanent`] for a non-transient error and
-/// [`StartupError::BudgetExhausted`] with the last error when the budget runs out.
+/// [`StartupError::BudgetExhausted`] with the first and the last error when the budget runs out.
 pub async fn retry_within<T, E, F, Fut>(
     dependency: &'static str,
     budget: Duration,
@@ -114,6 +147,7 @@ where
     let mut jitter = SplitMixJitter::from_entropy();
     let deadline = Instant::now().checked_add(budget);
     let mut attempts = 0_u32;
+    let mut first = None;
     loop {
         attempts = attempts.saturating_add(1);
         let error = match attempt().await {
@@ -129,6 +163,7 @@ where
                 dependency,
                 budget,
                 attempts,
+                first,
                 last: error,
             });
         }
@@ -141,6 +176,9 @@ where
             delay,
             error: &error,
         });
+        if first.is_none() {
+            first = Some(error);
+        }
         tokio::time::sleep(delay).await;
     }
 }

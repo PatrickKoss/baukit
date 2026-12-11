@@ -5,9 +5,10 @@ The kube-prometheus-stack chart render must read its config from the routing Sec
 Secret, so a cluster without it never starts Alertmanager. The base must not ship the Secret. Every
 routing config (the base example and each overlay Secret) must route Watchdog first to a receiver
 with an integration, send nothing else to a receiver without one (a route that matches exactly one
-alertname used only as an inhibit rule source, such as InfoInhibitor, excepted), and carry
-the critical-over-warning and InfoInhibitor inhibit rules. A receiver URL on a cluster Service must
-name a Service that the same overlay renders, so a local route never points at a missing host.
+alertname used only as an inhibit rule source, such as InfoInhibitor, excepted), carry
+the critical-over-warning and InfoInhibitor inhibit rules, and cap every webhook with max_alerts.
+A receiver URL on a cluster Service must name a Service that the same overlay renders, so a local
+route never points at a missing host.
 Every namespace that holds a Kustomization, HelmRelease, GitRepository, OCIRepository or
 HelmRepository needs a wildcard eventSource for that kind, either in flux-system/flux-errors or in a
 same-namespace Alert there (the shape a tenant may write).
@@ -182,9 +183,26 @@ def inhibit_problems(config: dict, source: str) -> list[str]:
     return problems
 
 
+def webhook_problems(config: dict, source: str) -> list[str]:
+    problems = []
+    for receiver in config.get("receivers") or []:
+        for webhook in receiver.get("webhook_configs") or []:
+            limit = webhook.get("max_alerts")
+            if not isinstance(limit, int) or limit <= 0:
+                problems.append(
+                    f"{source}: receiver '{receiver.get('name', '')}' webhook has no positive "
+                    "max_alerts, so one large group can exceed the receiver's body limit"
+                )
+    return problems
+
+
 def config_problems(config: dict, source: str) -> list[str]:
     try:
-        return route_problems(config, source) + inhibit_problems(config, source)
+        return (
+            route_problems(config, source)
+            + inhibit_problems(config, source)
+            + webhook_problems(config, source)
+        )
     except ValueError as error:
         return [f"{source}: {error}"]
 

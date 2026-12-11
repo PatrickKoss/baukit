@@ -75,7 +75,7 @@ async fn interrupted_document_bodies_are_retryable_but_invalid_json_is_not() {
             .expect("config");
         let discovery_error = match OidcVerifier::discover(config.clone()).await {
             Ok(_) => panic!("invalid discovery response"),
-            Err(VerificationError::DiscoveryBudgetExhausted(source)) if truncated => *source,
+            Err(VerificationError::DiscoveryBudgetExhausted { last, .. }) if truncated => *last,
             Err(error) => error,
         };
         let verifier =
@@ -367,12 +367,14 @@ mod discovery_retry {
             .expect_err("issuer never comes up");
         assert!(started.elapsed() >= budget);
         assert!(
-            matches!(&error, VerificationError::DiscoveryBudgetExhausted(source) if matches!(**source, VerificationError::DiscoveryRequest(_))),
+            matches!(&error, VerificationError::DiscoveryBudgetExhausted { last, .. } if matches!(**last, VerificationError::DiscoveryRequest(_))),
             "{error:?}"
         );
         assert_eq!(
             error.to_string(),
-            "OIDC discovery did not succeed within the startup budget"
+            format!(
+                "OIDC discovery at {issuer}/.well-known/openid-configuration did not succeed within the startup budget"
+            )
         );
     }
 
@@ -419,8 +421,8 @@ mod discovery_retry {
         assert!(
             matches!(
                 &error,
-                VerificationError::DiscoveryBudgetExhausted(source)
-                    if matches!(&**source, VerificationError::DiscoveryRequest(cause)
+                VerificationError::DiscoveryBudgetExhausted { last, .. }
+                    if matches!(&**last, VerificationError::DiscoveryRequest(cause)
                         if matches!(**cause, baukit_egress::EgressError::CircuitOpen { .. }))
             ),
             "{error:?}"

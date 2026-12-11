@@ -141,6 +141,16 @@ class TallyTest(unittest.TestCase):
         self.tally.add("base-demo", report(("audit", "error")))
         self.assertEqual(len(self.tally.enforced), 1)
 
+    def test_audit_fail_fails_the_gate(self) -> None:
+        self.tally.add("base-demo", report(("audit", "fail")))
+        self.assertEqual(
+            rcl.gate_failures(self.tally, []), ["audit: base-demo: audit: Pod/demo/app: said so"]
+        )
+
+    def test_passes_leave_the_gate_green(self) -> None:
+        self.tally.add("base-demo", report(("audit", "pass"), ("deny", "skip")))
+        self.assertEqual(rcl.gate_failures(self.tally, []), [])
+
     def test_table_lists_modes_and_policies_without_results(self) -> None:
         self.tally.add("base-demo", report(("audit", "fail"), ("audit", "pass")))
         table = self.tally.table()
@@ -346,6 +356,27 @@ class KyvernoStageTest(unittest.TestCase):
         tally = self.stage(POD_WITHOUT_LIMITS, "Deny", EXCEPTION)
         self.assertEqual(self.resource_lines(tally.enforced), [])
         self.assertEqual(tally.counts["require-container-resources"]["skip"], 1)
+
+
+def hook_pod(name: str, hook: str = "test") -> dict:
+    return {
+        "kind": "Pod",
+        "metadata": {"name": name, "annotations": {"helm.sh/hook": hook}},
+    }
+
+
+class SkippedTestsTest(unittest.TestCase):
+    def test_excluded_test_hook_leaves_the_universe(self) -> None:
+        release = {"spec": {"test": {"enable": True, "filters": [{"name": "a", "exclude": True}]}}}
+        plain = {"kind": "Pod", "metadata": {"name": "a"}}
+        objects = [hook_pod("a", "test-success"), hook_pod("b"), plain]
+        kept = rcl.without_skipped_tests(objects, rcl.skipped_tests(release))
+        self.assertEqual(kept, objects[1:])
+
+    def test_disabled_tests_drop_every_test_hook_but_keep_other_hooks(self) -> None:
+        objects = [hook_pod("a"), hook_pod("job", "pre-install,pre-upgrade")]
+        kept = rcl.without_skipped_tests(objects, rcl.skipped_tests({"spec": {}}))
+        self.assertEqual(kept, objects[1:])
 
 
 class AppProfileTest(unittest.TestCase):

@@ -114,8 +114,13 @@ spec:
           emptyDir:
             sizeLimit: 64Mi
         - name: k8saudit-rules
-          configMap:
-            name: falco-k8saudit-rules
+          projected:
+            sources:
+              - configMap:
+                  name: falco-k8saudit-rules
+              - configMap:
+                  name: falco-k8saudit-overlay-rules
+                  optional: true
       volumeMounts:
         - name: k8saudit-rules
           mountPath: /etc/falco/rules.d

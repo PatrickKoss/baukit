@@ -38,7 +38,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `protect-tenant-metrics-proxy` | tenant objects named `tenant-metrics-proxy*` or labelled `app.kubernetes.io/name=tenant-metrics-proxy`, exec, attach and ephemeral containers on its pods; only platform Flux, `system:masters`, nodes and kube-system controllers | Deny |
 | `verify-baukit-images` | tenant Pods with `ghcr.io/patrickkoss/*` images: digest pin and a cosign signature from the product key | Deny |
 | `generate-tenant-defaults` | tenant Namespaces | generates, synchronized |
-| `restrict-tenant-container-max` | Namespaces: `baukit.dev/container-max-*` annotations are quantities between 500m/256Mi and 8/8Gi, and a namespace's own service accounts cannot change them | Deny |
+| `restrict-tenant-container-max` | Namespaces: the `baukit.dev/container-max-memory` annotation is a quantity between 256Mi and 8Gi, and a namespace's own service accounts cannot change it | Deny |
 | `require-emptydir-sizelimit` | tenant Pods: every `emptyDir` sets `sizeLimit` | Deny |
 | `require-ephemeral-storage` | tenant Pods: every container requests and limits `ephemeral-storage` | Deny |
 | `require-memory-limit-equals-request` | all Pods: memory limit equals the request, no CPU limit | Audit |
@@ -100,23 +100,24 @@ subresource may. A rendered manifest has no field owners, so offline the field m
 `allow-dns-egress` NetworkPolicy to CoreDNS and a `default-limits` LimitRange. It also runs for
 namespaces that existed before the policy.
 
-The LimitRange caps each container at 2 CPU and 2Gi of memory. A tenant that needs bigger
-containers, such as one running Android emulators, gets two annotations on its Namespace:
+The LimitRange caps each container at 2Gi of memory and gives a container without memory settings
+a 256Mi request and limit. It sets no CPU default and no CPU max, because LimitRanger turns either into a
+CPU limit, which `require-memory-limit-equals-request` reports. A tenant that needs bigger
+containers, such as one running Android emulators, gets an annotation on its Namespace:
 
 ```yaml
 metadata:
   annotations:
-    baukit.dev/container-max-cpu: "4"
     baukit.dev/container-max-memory: 6Gi
 ```
 
-The platform operator sets them in the platform repo, next to the tenant component. Kyverno
+The platform operator sets it in the platform repo, next to the tenant component. Kyverno
 re-renders `default-limits` when the Namespace changes, because the policy matches Namespace updates
 and keeps its output synchronized. `restrict-tenant-container-max` rejects a value that is not a
-Kubernetes quantity, a value above 8 CPU or 8Gi, and a value below the LimitRange default limit
-(500m, 256Mi), which the API server would refuse anyway. Tenants cannot raise their own limits.
+Kubernetes quantity, a value above 8Gi, and a value below the LimitRange default limit 256Mi, which
+the API server would refuse anyway. Tenants cannot raise their own limits.
 Their `flux-reconciler` service account holds `admin` through a RoleBinding, which grants nothing on
-cluster-scoped Namespaces, and the policy also denies a change of either annotation by a service
+cluster-scoped Namespaces, and the policy also denies a change of the annotation by a service
 account of that namespace.
 
 ## Pod Security Standards
@@ -149,7 +150,7 @@ or a ClusterRole by name. `../lint/budget.toml` holds their count, which may onl
 | `cnpg-tenant-roles` | Per-Cluster Roles from the CNPG operator and plugin-barman-cloud, `restrict-rbac-escalation` only | CloudNativePG 1.30.2 (`pkg/specs/roles.go`) lets each instance manager `get` and `watch` its Cluster's Secrets to reload certificates and passwords; plugin-barman-cloud 0.16.0 (`specs/role.go`) grants `get`, `watch` and `list` on the ObjectStore credentials. Both name the Secrets in `resourceNames`; the Role must be owned by the Cluster and created by that operator's service account |
 | `cnpg-barman-plugin-volume` | CNPG pods and Jobs, `require-emptydir-sizelimit` only | plugin-barman-cloud 0.16.0 adds the socket emptyDir `plugins` without a `sizeLimit` and offers no setting; every other emptyDir must still be bounded, the Cluster's through `ephemeralVolumesSizeLimit` |
 | `prometheus-operator-rbac`, `flagger-rbac`, `kyverno-migrate-rbac` | chart ClusterRoles | upstream RBAC with `*` verbs or resources; the first two also list Secrets that monitors and Canaries reference, see each reason |
-| `cert-manager-secret-rbac`, `cnpg-operator-secret-rbac`, `traefik-secret-rbac`, `tailscale-secret-rbac` | operator ClusterRoles and the `tailscale` Roles, `restrict-secret-list-rbac` only | each operator reconciles Secrets that user objects name at runtime (certificates and ACME keys, Cluster credentials and ObjectStore keys, route TLS, proxy state), so `resourceNames` cannot list them |
+| `operator-secret-rbac` (cert-manager, CNPG and barman-cloud, Traefik), `tailscale-secret-rbac` | operator ClusterRoles and the `tailscale` Roles, `restrict-secret-list-rbac` only | each operator reconciles Secrets that user objects name at runtime (certificates and ACME keys, Cluster credentials and ObjectStore keys, route TLS, proxy state), so `resourceNames` cannot list them |
 | `posthog-env-secrets` | PostHog web, events, plugins, migrate and ClickHouse, `disallow-secrets-in-env` only | `posthog/posthog` release-1.43.1 and `clickhouse-server` 22.8 read their credentials from env alone |
 | `falcosidekick-env-config` | falcosidekick Deployment, `disallow-secrets-in-env` only | chart 0.14.1 loads its output config Secret through `envFrom` with no file option; it holds no credential |
 

@@ -4,8 +4,9 @@ Runs kyverno apply with every policy the cluster gets plus the Flux convention p
 each baukit-app profile, and with `--scope all` also against each rendered base, overlay and
 chart. Each baukit-app profile also runs the bundle checks (bundle_checks.py) over its own render.
 scripts/kyverno-policies.sh runs the kyverno test suites before this. A fail fails the
-gate when its policy denies admission (Deny or Enforce) or runs only offline. A fail from an
-Audit-only policy goes into the table, as the cluster would only report it. Every error fails.
+gate whatever the policy's mode: the platform's own manifests must pass its Audit policies too,
+or the cluster's PolicyReports fail and the policy alerts fire. The table and the report mark
+which fails the cluster would deny and which it would only report. Every error fails.
 """
 
 from __future__ import annotations
@@ -85,6 +86,8 @@ SIBLING_KINDS = {
 # never errors.
 NETWORK_POLICY_API = "networking.k8s.io/v1"
 TENANT_LABEL = "baukit.dev/tenant"
+# Helm 3 still runs the Helm 2 name test-success as a test hook.
+TEST_HOOKS = frozenset({"test", "test-success"})
 ALLOWLIST = ("kyverno", "baukit-registry-allowlist")
 POLICY_KINDS = {
     "ValidatingPolicy",
@@ -319,6 +322,36 @@ def pin_release_digests(objects: list[dict]) -> list[dict]:
     return objects
 
 
+def skipped_tests(release: dict) -> tuple[bool, set[str]]:
+    """Whether helm-controller skips every test hook of a release, and the tests it excludes."""
+    test = (release.get("spec") or {}).get("test") or {}
+    excluded = {
+        str(rule.get("name", "")) for rule in test.get("filters") or [] if rule.get("exclude")
+    }
+    return not test.get("enable", False), excluded
+
+
+def is_test_hook(obj: dict) -> bool:
+    hooks = ((obj.get("metadata") or {}).get("annotations") or {}).get("helm.sh/hook", "")
+    return bool(TEST_HOOKS & {hook.strip() for hook in str(hooks).split(",")})
+
+
+def without_skipped_tests(objects: list[dict], skipped: tuple[bool, set[str]]) -> list[dict]:
+    all_skipped, excluded = skipped
+    return [
+        obj
+        for obj in objects
+        if not is_test_hook(obj) or not (all_skipped or name_of(obj) in excluded)
+    ]
+
+
+def release_tests(rendered: Path) -> dict[str, tuple[bool, set[str]]]:
+    return {
+        chart.name: skipped_tests(release)
+        for release, chart, _ in chart_contents.releases_by_render(rendered)
+    }
+
+
 def release_namespaces(rendered: Path) -> dict[str, str]:
     namespaces = {}
     for release, chart, _ in chart_contents.releases_by_render(rendered):
@@ -343,6 +376,7 @@ def collect_inputs(
     )
     cluster_kinds |= CLUSTER_SCOPED
     release_ns = release_namespaces(rendered)
+    tests = release_tests(rendered)
 
     tenant = {**tenant_labels(TENANT_COMPONENT), **APP_EXTRA_LABELS}
     universes = []
@@ -350,7 +384,9 @@ def collect_inputs(
         objects = parse_text(text)
         if name.startswith("chart-"):
             objects = with_namespace(
-                objects, release_ns.get(f"{name}.yaml", "default"), cluster_kinds
+                without_skipped_tests(objects, tests.get(f"{name}.yaml", (False, set()))),
+                release_ns.get(f"{name}.yaml", "default"),
+                cluster_kinds,
             )
         elif name.startswith("app-"):
             objects = pin_release_digests(with_namespace(objects, APP_NAMESPACE, cluster_kinds))
@@ -673,11 +709,14 @@ def main(argv: list[str] | None = None, run: Runner = run_ci_policies.run_comman
         write_report(args.report, tally)
     if args.policy_report:
         write_policy_report(args.policy_report, tally)
-    for line in tally.audited:
-        print(f"AUDIT: {line}")
-    for line in tally.enforced + problems:
+    failures = gate_failures(tally, problems)
+    for line in failures:
         print(f"ERROR: {line}", file=sys.stderr)
-    return 1 if tally.enforced or problems else 0
+    return 1 if failures else 0
+
+
+def gate_failures(tally: Tally, problems: list[str]) -> list[str]:
+    return [*tally.enforced, *(f"audit: {line}" for line in tally.audited), *problems]
 
 
 if __name__ == "__main__":
