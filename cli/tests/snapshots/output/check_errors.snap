@@ -6,7 +6,7 @@ expression: output
 exit: 2
 --- stdout
 --- stderr
-error: unknown rule `nope`; known rules: lints, file-size, suppressions, patterns, operability, agent-docs, docs, observability, template-files, fuzz-lockfile, security, security-txt, policy, compliance, data-inventory, continuity, trace-build, model-traces, proofs, runbooks
+error: unknown rule `nope`; known rules: lints, file-size, suppressions, patterns, operability, agent-docs, docs, observability, template-files, fuzz-lockfile, security, security-txt, policy, compliance, data-inventory, continuity, trace-build, model-traces, proofs, runbooks, architecture
 
 ## raised limit
 exit: 2
