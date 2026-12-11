@@ -165,3 +165,5 @@ baukit_test::assert_response_matches_openapi(
 ```
 
 `path` is the documented path template, not the request URL. Cover one success and each documented error status of the route. A failure names the operation, the status and the JSON pointer that does not match.
+
+A generated backend already does this for every route its tests send through the app: `backend/tests/support/openapi_responses.rs` has `conforming(router, document)`, a layer that checks every response to a documented operation, error envelopes included, and treats object schemas as closed, so an undeclared field fails. `tests/conformance.rs` and `tests/composed/support.rs` wrap the router with it. Send the new route's requests through those routers, or wrap your own test router with `conforming`, instead of calling the assertion by hand for each response.

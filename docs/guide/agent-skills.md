@@ -29,8 +29,9 @@ Links follow the checkout, so pulling baukit updates the skills. Copies stay at 
 installed until you run the installer again.
 
 Products from `baukit new` already hold `baukit-plan`, `baukit-orchestrate`, `baukit-review`,
-`baukit-fix-review`, `baukit-ship`, `baukit-factory`, `baukit-correct` and `baukit-docs` in both
-`.claude/skills` and `.agents/skills`. The CLI copies them byte for byte from `agent-skills/skills/`
+`baukit-fix-review`, `baukit-ship`, `baukit-factory`, `baukit-correct`, `baukit-docs`,
+`baukit-alert-triage`, `baukit-log-analysis`, `baukit-metrics-analysis`, `baukit-postmortem` and
+`baukit-simulation` in both `.claude/skills` and `.agents/skills`. The CLI copies them byte for byte from `agent-skills/skills/`, without the `evals/` cases baukit replays,
 as template-owned files, so `baukit check template-files` flags a local edit and an upgrade brings
 the new version. The installer keeps a rendered skill that matches the checkout and links the
 rest. When a rendered skill differs from the checkout, it stops without changing anything;
@@ -68,6 +69,7 @@ re-render the product as [upgrading.md](upgrading.md) describes to bring the ski
 | `baukit-metrics-analysis` | A metric needs a RED or USE breakdown, a burn rate or a comparison with last week. |
 | `baukit-postmortem` | An incident is over and needs a blameless postmortem with roles, timeline and legal clocks. |
 | `baukit-model-based-testing` | A stateful component needs random call sequences compared against a reference model. |
+| `baukit-simulation` | A service needs seeded simulations with crashes and clock jumps, or a failing seed needs a replay. |
 | `baukit-flags` | Adding a feature flag, flipping a kill switch or deleting a flag at expiry. |
 | `qa` | Auditing a running app through its UI before a release. |
 
