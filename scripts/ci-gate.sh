@@ -102,7 +102,7 @@ step_workflow_lint() {
   actionlint
   zizmor --offline --persona regular --config zizmor.yml .github/workflows
 }
-step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml .; }
+step_secret_scan() { gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts=HEAD .; }
 step_osv() {
   resolved=$(mktemp -d)
   trap 'rm -rf "$resolved"' EXIT
