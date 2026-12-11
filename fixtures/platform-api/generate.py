@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -35,6 +35,20 @@ TITLE = "Platform API v1"
 
 class ContractError(Exception):
     pass
+
+
+def load_process_runner():
+    spec = importlib.util.spec_from_file_location(
+        "process_runner", ROOT / "scripts" / "process_runner.py"
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError("cannot load scripts/process_runner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+run_process = load_process_runner().run_process
 
 
 def pin() -> dict:
@@ -112,30 +126,29 @@ def write_cut(source_file: Path, source: dict) -> None:
     digest = hashlib.sha256(raw).hexdigest()
     if digest != source["sha256"]:
         raise ContractError(
-            f"{source_file} has SHA-256 {digest}, the pin in {REGISTRY.name} is {source['sha256']}; "
-            "export the pinned commit or update commit and sha256 together"
+            f"{source_file} has SHA-256 {digest}, the pin in {REGISTRY.name} is "
+            f"{source['sha256']}; export the pinned commit or update commit and sha256 together"
         )
     document = cut(json.loads(raw), source)
     SPEC.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+TYPE_CHECKS = {
+    "object": lambda value: isinstance(value, dict),
+    "array": lambda value: isinstance(value, list),
+    "string": lambda value: isinstance(value, str),
+    "boolean": lambda value: isinstance(value, bool),
+    "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
+    "number": lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
+    "null": lambda value: value is None,
+}
+
+
 def type_matches(expected: str, value: object) -> bool:
-    match expected:
-        case "object":
-            return isinstance(value, dict)
-        case "array":
-            return isinstance(value, list)
-        case "string":
-            return isinstance(value, str)
-        case "boolean":
-            return isinstance(value, bool)
-        case "integer":
-            return isinstance(value, int) and not isinstance(value, bool)
-        case "number":
-            return isinstance(value, (int, float)) and not isinstance(value, bool)
-        case "null":
-            return value is None
-    raise ContractError(f"unsupported schema type {expected}")
+    check = TYPE_CHECKS.get(expected)
+    if check is None:
+        raise ContractError(f"unsupported schema type {expected}")
+    return check(value)
 
 
 def validate(document: dict, schema: dict, value: object, where: str) -> list[str]:
@@ -151,16 +164,7 @@ def validate(document: dict, schema: dict, value: object, where: str) -> list[st
         allowed = types if isinstance(types, list) else [types]
         if not any(type_matches(kind, value) for kind in allowed):
             return [f"{where}: expected {'/'.join(allowed)}, got {json.dumps(value)[:60]}"]
-    errors: list[str] = []
-    if "enum" in schema and value not in schema["enum"]:
-        errors.append(f"{where}: {json.dumps(value)} is not one of {schema['enum']}")
-    if isinstance(value, str) and "pattern" in schema and not re.search(schema["pattern"], value):
-        errors.append(f"{where}: {value!r} does not match {schema['pattern']}")
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        if "minimum" in schema and value < schema["minimum"]:
-            errors.append(f"{where}: {value} is below {schema['minimum']}")
-        if "maximum" in schema and value > schema["maximum"]:
-            errors.append(f"{where}: {value} is above {schema['maximum']}")
+    errors = scalar_errors(schema, value, where)
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0):
             errors.append(f"{where}: fewer than {schema['minItems']} items")
@@ -171,11 +175,25 @@ def validate(document: dict, schema: dict, value: object, where: str) -> list[st
     return errors
 
 
+def scalar_errors(schema: dict, value: object, where: str) -> list[str]:
+    errors: list[str] = []
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{where}: {json.dumps(value)} is not one of {schema['enum']}")
+    if isinstance(value, str) and "pattern" in schema and not re.search(schema["pattern"], value):
+        errors.append(f"{where}: {value!r} does not match {schema['pattern']}")
+    if not type_matches("number", value):
+        return errors
+    if "minimum" in schema and value < schema["minimum"]:
+        errors.append(f"{where}: {value} is below {schema['minimum']}")
+    if "maximum" in schema and value > schema["maximum"]:
+        errors.append(f"{where}: {value} is above {schema['maximum']}")
+    return errors
+
+
 def validate_object(document: dict, schema: dict, value: dict, where: str) -> list[str]:
     properties = schema.get("properties", {})
-    errors = [
-        f"{where}: missing required {name}" for name in schema.get("required", []) if name not in value
-    ]
+    required = schema.get("required", [])
+    errors = [f"{where}: missing required {name}" for name in required if name not in value]
     extra = schema.get("additionalProperties", True)
     for name, item in value.items():
         if name in properties:
@@ -228,8 +246,8 @@ def pin_errors(document: dict, source: dict) -> list[str]:
     ]
 
 
-def git(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+def git(*args: str):
+    return run_process(["git", *args], cwd=ROOT, capture_output=True, text=True)
 
 
 def base_cut() -> tuple[str, str] | None:
@@ -256,11 +274,10 @@ def oasdiff_breaking() -> None:
             '. "$0/deploy/lib/tools.sh" && baukit_use_tools "$0" oasdiff && '
             'oasdiff breaking "$1" "$2" --format singleline --fail-on WARN --color never'
         )
-        result = subprocess.run(
+        result = run_process(
             ["sh", "-c", script, str(ROOT), str(base_file), str(SPEC)],
             capture_output=True,
             text=True,
-            check=False,
         )
     if result.returncode == 0:
         print(f"platform-api: no breaking changes since {commit[:12]}")
