@@ -2,11 +2,11 @@
 """Fail when the allow-prometheus NetworkPolicy blocks a port that a baukit monitor scrapes.
 
 Each PodMonitor and ServiceMonitor in a rendered base (base-*.yaml from validate.sh) resolves its
-named port to the container port Prometheus connects to: through the pod templates of the base,
-the Services it selects, or the pods that the CNPG operator creates for a Cluster or Pooler. Each
-port must be on an egress rule of allow-prometheus whose peer selects the monitor's namespace. The
-baukit-app chart lets a product pick its ops port within the bounds of values.schema.json, so the
-policy must admit that whole range into tenant namespaces.
+named port to the container port Prometheus connects to: through the pod templates of every base
+in its namespace, the Services it selects, or the pods that the CNPG operator creates for a
+Cluster or Pooler. Each port must be on an egress rule of allow-prometheus whose peer selects the
+monitor's namespace. The baukit-app chart lets a product pick its ops port within the bounds of
+values.schema.json, so the policy must admit that whole range into tenant namespaces.
 """
 
 from __future__ import annotations
@@ -158,9 +158,11 @@ def service_monitor_ports(
     return found
 
 
-def monitor_scrapes(objects: list[dict], source: str) -> tuple[list[Scrape], list[str]]:
-    pods = collect_pods(objects)
-    services = [obj for obj in objects if obj.get("kind") == "Service"]
+def monitor_scrapes(
+    objects: list[dict], source: str, everything: list[dict]
+) -> tuple[list[Scrape], list[str]]:
+    pods = collect_pods(everything)
+    services = [obj for obj in everything if obj.get("kind") == "Service"]
     scrapes, errors = [], []
     for monitor in objects:
         kind = monitor.get("kind")
@@ -242,7 +244,7 @@ def check(rendered: dict[str, list[dict]], schema: dict) -> list[str]:
         return [f"no NetworkPolicy {POLICY_NAMESPACE}/{POLICY_NAME} in the rendered bases"]
     errors = []
     for source, objects in sorted(rendered.items()):
-        scrapes, unresolved = monitor_scrapes(objects, source)
+        scrapes, unresolved = monitor_scrapes(objects, source, everything)
         errors += unresolved
         for scrape in scrapes:
             ranges = admitted_ranges(policy, {NAME_LABEL: scrape.namespace})

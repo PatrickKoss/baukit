@@ -44,7 +44,7 @@ baukit-events.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-ratelimit = { workspace = true, optional = true }
 baukit-resilience = { workspace = true, optional = true }
-baukit-trace = { workspace = true, default-features = false }
+baukit-trace = { workspace = true }
 baukit-telemetry = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }

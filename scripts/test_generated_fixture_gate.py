@@ -106,7 +106,8 @@ class FixtureSubsetFlavorTests(unittest.TestCase):
     def test_the_covering_tree_is_generated_with_combined_flags_and_diffed(self):
         start = self.code.index('if [[ -n "$tests_in" ]]; then')
         block = self.code[start : self.code.index("\n    fi\n", start)]
-        self.assertIn('baukit new "$name" --backend --mobile --web --dir "$covering"', block)
+        self.assertIn('baukit new "$name" --backend --mobile --web \\\n', block)
+        self.assertIn('--port-offset "$(flavor_port_offset "$flavor")" --dir "$covering"', block)
         self.assertIn(
             'diff -r -x privacy-manifest.json -x qa "$fixture/$client" "$covering/$name/$client"',
             block,
@@ -128,6 +129,36 @@ class FixtureSubsetFlavorTests(unittest.TestCase):
 
     def test_mobile_subset_still_tests_its_own_privacy_manifest(self):
         self.assertIn("exec jest src/privacy-manifest.test.ts", self.code)
+
+
+class FixturePortOffsetTests(unittest.TestCase):
+    PORTS = (5432, 6379, 8080, 8081, 9090, 18081)
+
+    def offsets(self) -> dict[str, int]:
+        code = GATE.read_text()
+        start = code.index("FIXTURE_PORT_STRIDE=")
+        end = code.index("\n}\n", code.index("flavor_port_offset() {")) + 3
+        flavors = re.findall(r"^\s+([a-z|-]+)\) flags=", code, re.M)
+        names = [name for label in flavors for name in label.split("|")]
+        script = code[start:end] + "".join(
+            f'echo "{name} $(flavor_port_offset {name})"\n' for name in names
+        )
+        result = run_process(["bash", "-c", script], capture_output=True, text=True, check=True)
+        pairs = (line.split() for line in result.stdout.splitlines())
+        return {name: int(offset) for name, offset in pairs}
+
+    def test_every_flavor_publishes_host_ports_no_other_flavor_uses(self):
+        offsets = self.offsets()
+        self.assertIn("platform", offsets)
+        self.assertIn("platform-standalone", offsets)
+        taken: dict[int, str] = {}
+        for flavor, offset in offsets.items():
+            self.assertGreater(offset, 0, flavor)
+            for port in self.PORTS:
+                shifted = port + offset
+                self.assertNotIn(shifted, self.PORTS, flavor)
+                self.assertNotIn(shifted, taken, f"{flavor} and {taken.get(shifted)}")
+                taken[shifted] = flavor
 
 
 class FixtureBackendTestRunTests(unittest.TestCase):

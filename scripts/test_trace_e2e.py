@@ -47,10 +47,21 @@ fi
 FAKE_COREPACK = """#!/bin/sh
 echo "corepack $*" >>"$FAKE_LOG"
 """
-FAKE_DOCKER = """#!/bin/sh
+COMPOSE_CONFIG = (
+    '{"services":{"trace-api":{"environment":{"TVG__HTTP__PORT":"8180","TVG__OPS__PORT":"9190"}},'
+    '"keycloak":{"ports":[{"target":8080,"published":"8181"}]}}}'
+)
+ANSWER_CONFIG = f"""case "$*" in *" config --format json"*) echo '{COMPOSE_CONFIG}' ;; esac
+"""
+FAKE_DOCKER = (
+    """#!/bin/sh
 echo "docker $*" >>"$FAKE_LOG"
+"""
+    + ANSWER_CONFIG
+    + """
 case " $* " in *" build "*) exit 1 ;; esac
 """
+)
 
 
 TRACED = ("trace-migrate", "trace-api", "trace-worker-1", "trace-worker-2")
@@ -315,7 +326,7 @@ class TraceE2eImagesTest(unittest.TestCase):
     def test_images_builds_each_process_with_the_trace_feature(self) -> None:
         fixture = self.tools.root / "tvb"
         fixture.mkdir()
-        self.tools.replace("docker", '#!/bin/sh\necho "docker $*" >>"$FAKE_LOG"\n')
+        self.tools.replace("docker", '#!/bin/sh\necho "docker $*" >>"$FAKE_LOG"\n' + ANSWER_CONFIG)
         self.tools.replace("rsync", "#!/bin/sh\n")
         code, output = run("images", str(fixture), "repo/x", "local", env=self.tools.env())
         self.assertEqual(code, 0, output)
@@ -341,10 +352,15 @@ case " $* " in
   *) echo '{"id":"7c0a7ad8-57b7-4b0a-9d0e-0d8f9b0f2f11"}' ;;
 esac
 """
-GATE_DOCKER = """#!/bin/sh
+GATE_DOCKER = (
+    """#!/bin/sh
 echo "docker $*" >>"$FAKE_LOG"
+"""
+    + ANSWER_CONFIG
+    + """
 case "$*" in *"count(*)"*) echo 0 ;; esac
 """
+)
 GATE_BAUKIT = """#!/bin/sh
 printf '%s\\n' "$FAKE_COLLECT"
 exit "$FAKE_COLLECT_STATUS"
@@ -376,6 +392,14 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         up = next(call for call in self.tools.calls() if " up -d --wait " in call)
         self.assertTrue(up.endswith("--wait trace-api"), up)
         self.assertFalse([call for call in self.tools.calls() if "authorization" in call])
+
+    def test_requests_go_to_the_api_port_of_the_generated_product(self) -> None:
+        code, output = self.gate(TRACED[:2], "ok out/SyncPull/part-0.ndjson")
+        self.assertEqual(code, 0, output)
+        requests = [call for call in self.tools.calls() if call.startswith("curl ")]
+        self.assertTrue(requests, self.tools.calls())
+        for call in requests:
+            self.assertIn("http://localhost:8180/", call)
 
     def test_a_backend_with_workers_needs_joblease_too(self) -> None:
         code, output = self.gate(TRACED, "ok out/SyncPull/part-0.ndjson")

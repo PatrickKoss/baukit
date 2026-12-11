@@ -28,6 +28,9 @@ class McpSmokeProjectTest(unittest.TestCase):
 
                 with (
                     patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "unrelated-live-stack"}),
+                    patch.object(
+                        SMOKE, "fixture_ports", return_value=SMOKE.FixturePorts(8180, 9190, 8181)
+                    ),
                     patch.object(SMOKE, "run_process", side_effect=run) as mocked,
                 ):
                     if fail_startup:
@@ -42,6 +45,8 @@ class McpSmokeProjectTest(unittest.TestCase):
                     project = command[command.index("--project-name") + 1]
                     self.assertEqual(project, f"baukit-mcp-smoke-{os.getpid()}")
                 self.assertEqual(compose[-1][-2:], ["down", "--volumes"])
+                if not fail_startup:
+                    self.assertEqual(compose[1][-1], "8180,9190,8181")
 
 
 if __name__ == "__main__":

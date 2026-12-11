@@ -21,7 +21,7 @@ sqlx-postgres = ["dep:jiff", "dep:jiff-sqlx", "dep:sqlx", "dep:uuid"]
 trace-validation = ["sqlx-postgres", "baukit-trace/trace-validation", "dep:tokio"]
 
 [dependencies]
-baukit-trace = { workspace = true, default-features = false }
+baukit-trace = { workspace = true }
 metrics.workspace = true
 tracing.workspace = true
 jiff = { workspace = true, optional = true }

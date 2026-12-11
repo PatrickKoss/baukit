@@ -59,6 +59,26 @@ class MonitorOrderTest(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_crd_base_rendering_a_plain_monitor_fails(self):
+        rendered = self.platform / "rendered"
+        rendered.mkdir()
+        (rendered / "base-observability-stack.yaml").write_text(
+            "apiVersion: v1\nkind: Service\n---\n"
+            "apiVersion: monitoring.coreos.com/v1\nkind: PodMonitor\n"
+        )
+        found = cmo.crd_base_monitors(rendered)
+        self.assertEqual(len(found), 1)
+        self.assertIn("observability-stack renders a PodMonitor", found[0])
+
+    def test_crd_base_without_plain_monitors_passes(self):
+        rendered = self.platform / "rendered"
+        rendered.mkdir()
+        (rendered / "base-observability-stack.yaml").write_text("apiVersion: v1\nkind: Service\n")
+        (rendered / "chart-observability-stack-kube-prometheus-stack.yaml").write_text(
+            "kind: ServiceMonitor\n"
+        )
+        self.assertEqual(cmo.crd_base_monitors(rendered), [])
+
     def test_rendered_file_names_map_to_their_base(self):
         bases = {"kyverno", "kyverno-policies", "observability-stack"}
         self.assertEqual(cmo.rendered_base("chart-kyverno-policy-reporter", bases), "kyverno")
