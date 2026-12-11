@@ -102,7 +102,8 @@ class CanaryTest(unittest.TestCase):
             (service["name"], service["port"], service["targetPort"]), (API, 80, "http")
         )
         gates = {m["name"]: m for m in spec["analysis"]["metrics"]}
-        self.assertEqual(set(gates), {"error-percent", "p95-seconds"})
+        self.assertEqual(set(gates), {"error-budget-burn", "error-percent", "p95-seconds"})
+        self.assertEqual(gates["error-budget-burn"]["thresholdRange"], {"max": 14.4})
         self.assertEqual(gates["error-percent"]["thresholdRange"], {"max": 1})
         self.assertEqual(gates["p95-seconds"]["thresholdRange"], {"max": 0.5})
         for gate in gates.values():
@@ -114,7 +115,7 @@ class CanaryTest(unittest.TestCase):
 
     def test_metric_templates_query_the_canary_through_the_tenant_proxy(self) -> None:
         templates = find(render(*CANARY), "MetricTemplate")
-        self.assertEqual(len(templates), 2)
+        self.assertEqual(len(templates), 3)
         for template in templates:
             with self.subTest(template=template["metadata"]["name"]):
                 provider = template["spec"]["provider"]
@@ -132,6 +133,21 @@ class CanaryTest(unittest.TestCase):
                 self.assertIn("[{{ interval }}]", query)
         [errors] = [t for t in templates if t["metadata"]["name"].endswith("-error-percent")]
         self.assertIn('status=~"5.."', errors["spec"]["query"])
+
+    def test_burn_rate_divides_by_the_slo_availability_budget(self) -> None:
+        def burn_query(docs: list[dict]) -> str:
+            templates = find(docs, "MetricTemplate")
+            [burn] = [t for t in templates if t["metadata"]["name"].endswith("-error-budget-burn")]
+            return burn["spec"]["query"]
+
+        self.assertIn(") / (1 - 0.999)", burn_query(render(*CANARY)))
+        command = ["helm", "template", RELEASE, str(CHART), "-f", str(IMAGES)]
+        for setting in CANARY:
+            command.extend(["--set", setting])
+        result = helm_template(*command, "--set-json", "slo.availability.objective=0.9995")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stricter = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+        self.assertIn(") / (1 - 0.9995)", burn_query(stricter))
 
     def test_prometheus_address_can_point_outside_a_tenant(self) -> None:
         address = "http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090"

@@ -1,0 +1,96 @@
+{{- if and .Values.slo.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
+{{- $runbookBaseUrl := required "slo.runbookBaseUrl is required when slo.enabled is true" .Values.slo.runbookBaseUrl | trimSuffix "/" }}
+{{- $product := include "baukit-app.labelValue" .Values.product }}
+{{- $service := printf "%s-api" $product }}
+{{- $base := printf "product=%q,service=%q,environment=%q" $product $service .Values.deploymentEnvironment }}
+{{- $classes := list (dict "name" "default" "routes" "" "availability" .Values.slo.availability "latency" .Values.slo.latency) }}
+{{- range .Values.slo.routeClasses }}
+{{- $classes = append $classes (dict "name" .name "routes" .routes "availability" (.availability | default $.Values.slo.availability) "latency" (.latency | default $.Values.slo.latency)) }}
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "baukit-app.fullname" . }}-slo
+  labels:
+    {{- include "baukit-app.labels" . | nindent 4 }}
+    {{- with .Values.slo.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    {{- range $class := $classes }}
+    {{- $selector := $base }}
+    {{- if $class.routes }}
+    {{- $selector = printf "%s,route=~%q" $base $class.routes }}
+    {{- end }}
+    {{- $availabilityBudget := printf "(1 - %v)" $class.availability.objective }}
+    {{- $latencyBudget := printf "(1 - %v)" $class.latency.objective }}
+    {{- $match := printf "slo_class=%q,service=%q,environment=%q" $class.name $service $.Values.deploymentEnvironment }}
+    - name: baukit-slo-{{ $class.name }}-recording
+      interval: 30s
+      rules:
+        {{- range $window := list "5m" "30m" "1h" "6h" }}
+        - record: baukit:http_requests_5xx:slo_burn_rate{{ $window }}
+          expr: |
+            (
+              sum by (product, service, environment) (
+                rate(http_requests_total{ {{- $selector }},status=~"5.."}[{{ $window }}])
+              )
+              /
+              sum by (product, service, environment) (
+                rate(http_requests_total{ {{- $selector -}} }[{{ $window }}])
+              )
+            ) / {{ $availabilityBudget }}
+          labels:
+            slo_class: {{ $class.name | quote }}
+        - record: baukit:http_request_latency:slo_burn_rate{{ $window }}
+          expr: |
+            (
+              1 -
+              sum by (product, service, environment) (
+                rate(http_request_duration_seconds_bucket{ {{- $selector }},le={{ $class.latency.target | quote }}}[{{ $window }}])
+              )
+              /
+              sum by (product, service, environment) (
+                rate(http_request_duration_seconds_count{ {{- $selector -}} }[{{ $window }}])
+              )
+            ) / {{ $latencyBudget }}
+          labels:
+            slo_class: {{ $class.name | quote }}
+        {{- end }}
+    - name: baukit-slo-{{ $class.name }}-alerts
+      rules:
+        {{- range $tier := list (dict "kind" "Fast" "short" "5m" "long" "1h" "burn" "14.4" "for" "2m" "severity" "critical") (dict "kind" "Slow" "short" "30m" "long" "6h" "burn" "6" "for" "15m" "severity" "warning") }}
+        - alert: BaukitSloAvailabilityBurn{{ $tier.kind }}
+          expr: |
+            baukit:http_requests_5xx:slo_burn_rate{{ $tier.short }}{ {{- $match -}} } > {{ $tier.burn }}
+            and on (product, service, environment)
+            baukit:http_requests_5xx:slo_burn_rate{{ $tier.long }}{ {{- $match -}} } > {{ $tier.burn }}
+            and on (product, service, environment)
+            sum by (product, service, environment) (increase(http_requests_total{ {{- $selector -}} }[{{ $tier.long }}])) >= 100
+          for: {{ $tier.for }}
+          labels:
+            severity: {{ $tier.severity }}
+            slo_class: {{ $class.name | quote }}
+          annotations:
+            summary: {{ printf "%s %s availability budget burn" $tier.kind $class.name | quote }}
+            description: {{ printf "The %s and %s windows burn more than %sx the error budget of the %v availability objective for the %s routes of {{ $labels.service }} in {{ $labels.environment }}." $tier.short $tier.long $tier.burn $class.availability.objective $class.name | quote }}
+            runbook_url: {{ printf "%s/slo-burn" $runbookBaseUrl | quote }}
+        - alert: BaukitSloLatencyBurn{{ $tier.kind }}
+          expr: |
+            baukit:http_request_latency:slo_burn_rate{{ $tier.short }}{ {{- $match -}} } > {{ $tier.burn }}
+            and on (product, service, environment)
+            baukit:http_request_latency:slo_burn_rate{{ $tier.long }}{ {{- $match -}} } > {{ $tier.burn }}
+            and on (product, service, environment)
+            sum by (product, service, environment) (increase(http_requests_total{ {{- $selector -}} }[{{ $tier.long }}])) >= 100
+          for: {{ $tier.for }}
+          labels:
+            severity: {{ $tier.severity }}
+            slo_class: {{ $class.name | quote }}
+          annotations:
+            summary: {{ printf "%s %s latency budget burn" $tier.kind $class.name | quote }}
+            description: {{ printf "Requests over %ss burn more than %sx the budget of the %v latency objective in the %s and %s windows for the %s routes of {{ $labels.service }} in {{ $labels.environment }}." $class.latency.target $tier.burn $class.latency.objective $tier.short $tier.long $class.name | quote }}
+            runbook_url: {{ printf "%s/slo-burn" $runbookBaseUrl | quote }}
+        {{- end }}
+    {{- end }}
+{{- end }}

@@ -269,11 +269,11 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `serviceMonitor.labels` | `{}` | Extra labels used by the Prometheus Operator's monitor selector. |
 | `backing.postgres.shared.poolerName` | `""` | PgBouncer Pooler the API may reach in shared mode. Empty means `<clusterName>-pooler-rw`. |
 | `backing.postgres.shared.directUrlSecretRef.name` / `key` | `""` / `uri` | Secret holding a URL to `<clusterName>-rw`. When set, the worker, migrate and seed processes read `<PREFIX>__DATABASE__URL` from it and get no egress to the pooler; only the API keeps the pooled URL from `config.existingSecretRefs`. Transaction pooling drops the worker's `statement_timeout` and the pooler's 35 s `query_timeout` cuts longer jobs. Without it the worker's `LISTEN` for enqueue wakeups runs through the pooler, never hears a `NOTIFY`, and the worker falls back to idle polling. |
-| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its two `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
+| `canary.enabled` | `false` | Render a Flagger `Canary` for the API Deployment, its three `MetricTemplate`s and no API `HTTPRoute`, which Flagger writes. See "Progressive delivery". |
 | `canary.prometheusAddress` | `""` | Prometheus API the `MetricTemplate`s query. Empty means `http://tenant-metrics-proxy.<namespace>.svc.cluster.local:8080`, which tenant namespaces require. |
 | `canary.progressDeadlineSeconds` | `600` | Flagger's progress deadline for the canary Deployment. |
 | `canary.analysis.interval` / `threshold` / `stepWeight` / `maxWeight` | `1m` / `5` / `10` / `50` | Flagger analysis schedule; `threshold` failed checks roll back. |
-| `canary.metrics.interval` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `1` / `0.5` | `rate()` window and the gates on the canary's 5xx percentage and p95 latency. |
+| `canary.metrics.interval` / `maxBurnRate` / `maxErrorPercent` / `maxP95Seconds` | `1m` / `14.4` / `1` / `0.5` | `rate()` window and the gates on the canary's error budget burn, 5xx percentage and p95 latency. The burn rate divides the 5xx share by the budget of `slo.availability.objective`. |
 
 ### NetworkPolicy
 
@@ -290,6 +290,26 @@ Redis uses a fixed image-specific UID/GID security context (`999:1000`), drops a
 | `networkPolicy.additionalIngress` | `[]` | Raw NetworkPolicy ingress-rule list admitted to every process. |
 | `networkPolicy.additionalEgress` | `[]` | Raw NetworkPolicy egress-rule list appended after TCP/UDP DNS. |
 
+## Service level objectives
+
+`slo.enabled=true` renders a PrometheusRule with the product's own objectives for the API. It needs the PrometheusRule CRD and `slo.runbookBaseUrl`. Without it the chart renders no rule, and the generic alerts of the `baukit-observability` pack stay the only ones.
+
+`slo.availability.objective` is the share of requests that must not answer 5xx. `slo.latency.objective` is the share that must finish within `slo.latency.target` seconds. The target has to be an `le` bound of `http_request_duration_seconds` as the service exports it, such as `"0.25"`. Each entry of `slo.routeClasses` adds a class with a `name`, a `routes` regex on the `route` label and its own `availability` or `latency`; a class without one takes the defaults. The `default` class covers every route.
+
+For each class the rule records `baukit:http_requests_5xx:slo_burn_rate<window>` and `baukit:http_request_latency:slo_burn_rate<window>` over 5m, 30m, 1h and 6h with an `slo_class` label. `BaukitSloAvailabilityBurnFast` and `BaukitSloLatencyBurnFast` page when the 5m and 1h windows both burn more than 14.4 times the budget. The `Slow` alerts warn on 30m and 6h above 6 times. Every alert needs 100 requests of the class in its long window and links the `slo-burn` runbook.
+
+```yaml
+slo:
+  enabled: true
+  runbookBaseUrl: https://example.com/runbooks
+  availability: {objective: 0.999}
+  latency: {target: "0.5", objective: 0.99}
+  routeClasses:
+    - name: checkout
+      routes: "/checkout.*"
+      availability: {objective: 0.9999}
+```
+
 ## Progressive delivery
 
 The API and worker Deployments select on `baukit.dev/workload: <fullname>-<process>`, the label the
@@ -304,9 +324,10 @@ Flagger creates its own only after the primary is ready. The API answers 404 in 
 canary with the first install or in a maintenance window.
 
 The API ServiceMonitor sets `rollout="primary"` on series from pods whose workload label ends in
-`-primary` and `rollout="canary"` on the others. The two `MetricTemplate`s filter on
-`rollout="canary"`, so the gates see only the canary: the 5xx share of `http_requests_total` and the p95
-of `http_request_duration_seconds`. A gate with no data counts as a failed check, so the canary needs
+`-primary` and `rollout="canary"` on the others. The three `MetricTemplate`s filter on
+`rollout="canary"`, so the gates see only the canary: the error budget burn against
+`slo.availability.objective`, the 5xx share of `http_requests_total` and the p95
+of `http_request_duration_seconds`. Flagger checks the burn rate first, so a failing canary halts on it. A gate with no data counts as a failed check, so the canary needs
 traffic during the analysis. Set `serviceMonitor.enabled=true` with the canary. The worker is not
 promoted. With a canary or an HPA the API Deployment has no `replicas` field, so a Helm upgrade never
 scales the idle canary Deployment back up. Flagger 1.45 creates the primary with the target's

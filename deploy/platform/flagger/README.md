@@ -3,9 +3,11 @@
 This base installs Flagger 1.45.0 in `flagger-system` with the
 `gatewayapi:v1` provider, the shared kube-prometheus-stack server, and
 `baukit.dev/workload` as the only rollout selector. The Flagger chart installs
-its CRDs through Helm. Six reusable Baukit MetricTemplates live beside the
+its CRDs through Helm. Reusable Baukit MetricTemplates live beside the
 controller; products supply only `product`, `environment`, intervals, and
-threshold ranges on their Canary resources.
+threshold ranges on their Canary resources. `baukit-http-error-budget-burn` also
+takes `objective`, the availability objective such as `0.999`, and returns how many
+times faster than that objective allows the canary spends its error budget.
 
 ## Overlay contract
 
@@ -23,7 +25,7 @@ The target cluster must provide:
   clone-safe Services, ServiceMonitors, and NetworkPolicies;
 - one product-owned Canary in each environment. Outside tenant namespaces,
   reference the shared MetricTemplates in `flagger-system`; API error
-  percentage and HTTP p95 are the normal blocking metrics. A tenant Canary
+  budget burn, error percentage and HTTP p95 are the normal blocking metrics. A tenant Canary
   may not (`restrict-tenant-canaries`): those templates query Prometheus
   unscoped with tenant-supplied variables. Copy the query into a MetricTemplate
   in the tenant namespace whose address is that namespace's

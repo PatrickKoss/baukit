@@ -597,7 +597,7 @@ class ChartValuesSuiteTests(unittest.TestCase):
             rendered.count(
                 'address: "http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090"'
             ),
-            2,
+            3,
         )
         self.assertNotIn("kind: HTTPRoute", rendered)
 

@@ -1,0 +1,133 @@
+rule_files:
+  - slo.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: a 2% 5xx ratio burns the default 99.9% budget 20x and pages
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="200"}'
+        values: '0+490x90'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="500"}'
+        values: '0+10x90'
+    promql_expr_test:
+      - expr: round(baukit:http_requests_5xx:slo_burn_rate1h, 0.01)
+        eval_time: 70m
+        exp_samples:
+          - labels: '{product="fixture",service="fixture-api",environment="testing",slo_class="default"}'
+            value: 20
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: default
+              severity: critical
+            exp_annotations:
+              summary: Fast default availability budget burn
+              description: 'The 5m and 1h windows burn more than 14.4x the error budget of the 0.999 availability objective for the default routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn
+
+  - name: a 0.2% 5xx ratio on checkout pages for its 99.99% objective but not for the default one
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/checkout/pay",status="200"}'
+        values: '0+499x90'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/checkout/pay",status="500"}'
+        values: '0+1x90'
+    promql_expr_test:
+      - expr: round(baukit:http_requests_5xx:slo_burn_rate1h, 0.01)
+        eval_time: 70m
+        exp_samples:
+          - labels: '{product="fixture",service="fixture-api",environment="testing",slo_class="default"}'
+            value: 2
+          - labels: '{product="fixture",service="fixture-api",environment="testing",slo_class="checkout"}'
+            value: 20
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: checkout
+              severity: critical
+            exp_annotations:
+              summary: Fast checkout availability budget burn
+              description: 'The 5m and 1h windows burn more than 14.4x the error budget of the 0.9999 availability objective for the checkout routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn
+
+  - name: a fifth of requests over the 0.25s target burns the 99% latency budget 20x
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{product="fixture",service="fixture-api",environment="testing",route="/items",le="0.25"}'
+        values: '0+400x90'
+      - series: 'http_request_duration_seconds_count{product="fixture",service="fixture-api",environment="testing",route="/items"}'
+        values: '0+500x90'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="200"}'
+        values: '0+500x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: BaukitSloLatencyBurnFast
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: default
+              severity: critical
+            exp_annotations:
+              summary: Fast default latency budget burn
+              description: 'Requests over 0.25s burn more than 14.4x the budget of the 0.99 latency objective in the 5m and 1h windows for the default routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn
+
+  - name: a 1% 5xx ratio burns 10x and opens the slow ticket after 15m
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="200"}'
+        values: '0+495x400'
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="500"}'
+        values: '0+5x400'
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 6h
+        alertname: BaukitSloAvailabilityBurnSlow
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-api
+              environment: testing
+              slo_class: default
+              severity: warning
+            exp_annotations:
+              summary: Slow default availability budget burn
+              description: 'The 30m and 6h windows burn more than 6x the error budget of the 0.999 availability objective for the default routes of fixture-api in testing.'
+              runbook_url: RUNBOOK_BASE_URL/slo-burn
+
+  - name: an idle service under 100 requests an hour does not page
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="testing",route="/items",status="500"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts: []
+
+  - name: another environment of the same product is not this release's budget
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{product="fixture",service="fixture-api",environment="production",route="/items",status="500"}'
+        values: '0+500x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: BaukitSloAvailabilityBurnFast
+        exp_alerts: []
