@@ -305,6 +305,10 @@ struct DueReceipt {
 
 /// [`PendingReceiptStore`] held in memory with the PostgreSQL adapter's
 /// ordering. Clones share one set of tickets.
+///
+/// `tests/adapter_vs_fake.rs` holds it equal to PostgreSQL. Tickets are ordered by Rust
+/// string order here and by the database collation there, so that test compares a due
+/// batch as a set and uses ASCII tickets.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryPendingReceiptStore {
     receipts: Arc<Mutex<HashMap<PushTicketId, DueReceipt>>>,

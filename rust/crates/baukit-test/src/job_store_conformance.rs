@@ -103,11 +103,11 @@ async fn idempotency_key_returns_the_first_row(
     let first = store
         .enqueue(job(&kind, now, 3).idempotency_key("once"))
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     let second = store
         .enqueue(job(&kind, now, 3).idempotency_key("once"))
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(
         first.created && !second.created && second.job.id == first.job.id,
         SCENARIO,
@@ -140,14 +140,14 @@ async fn expired_lease_is_reclaimed_and_the_stale_attempt_loses(
     let stale = store
         .complete(&first, after_expiry)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(!stale, SCENARIO, || {
         "the expired attempt completed the job".to_owned()
     })?;
     let done = store
         .complete(&second, after_expiry)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(done, SCENARIO, || {
         format!("the owner could not complete {id}")
     })
@@ -165,7 +165,7 @@ async fn failures_retry_until_attempts_run_out(
     let disposition = store
         .record_failure(&first, true, retry_at, "boom", now)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(
         disposition == Some(FailureDisposition::Retry),
         SCENARIO,
@@ -179,7 +179,7 @@ async fn failures_retry_until_attempts_run_out(
     let disposition = store
         .record_failure(&second, true, at(now, 10), "boom", retry_at)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(
         disposition == Some(FailureDisposition::Failed),
         SCENARIO,
@@ -201,7 +201,7 @@ async fn cancellation_stops_pending_and_flags_running_jobs(
     let requested = store
         .request_cancellation(pending, now)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(requested, SCENARIO, || {
         "pending job refused cancellation".to_owned()
     })?;
@@ -210,28 +210,28 @@ async fn cancellation_stops_pending_and_flags_running_jobs(
     let flagged = store
         .request_cancellation(running_id, now)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(flagged, SCENARIO, || {
         "running job refused a cancellation request".to_owned()
     })?;
     let seen = store
         .cancellation_requested(running_id)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(seen, SCENARIO, || {
         "running job shows no cancellation request".to_owned()
     })?;
     let released = store
         .release(&lease, now, ReleaseReason::Shutdown, now)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(released.is_none(), SCENARIO, || {
         "released a job with a cancellation request".to_owned()
     })?;
     let cancelled = store
         .cancel(&lease, now)
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(cancelled, SCENARIO, || {
         "the owner could not acknowledge the cancellation".to_owned()
     })?;
@@ -252,7 +252,7 @@ async fn heartbeat_and_release_keep_the_attempt_count(
     let extended = store
         .heartbeat(&lease, LEASE, at(now, 20))
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(extended, SCENARIO, || {
         "the owner could not extend its lease".to_owned()
     })?;
@@ -263,7 +263,7 @@ async fn heartbeat_and_release_keep_the_attempt_count(
     let released = store
         .release(&lease, at(now, 40), ReleaseReason::Shutdown, at(now, 40))
         .await
-        .map_err(|error| failure(SCENARIO, error))?;
+        .map_err(|error| failure(SCENARIO, &error))?;
     ensure(
         released == Some(FailureDisposition::Retry),
         SCENARIO,
@@ -336,7 +336,7 @@ async fn enqueue(
     let outcome = store
         .enqueue(job)
         .await
-        .map_err(|error| failure(scenario, error))?;
+        .map_err(|error| failure(scenario, &error))?;
     ensure(
         outcome.created && outcome.job.status == JobStatus::Pending,
         scenario,
@@ -356,7 +356,7 @@ async fn claim(
     store
         .claim_with_key_limit(worker, &[kind], now, LEASE, max_per_key)
         .await
-        .map_err(|error| failure(scenario, error))
+        .map_err(|error| failure(scenario, &error))
 }
 
 async fn claimed(
@@ -383,7 +383,7 @@ async fn queue_depth(
     store
         .queue_depth(&[kind])
         .await
-        .map_err(|error| failure(scenario, error))
+        .map_err(|error| failure(scenario, &error))
 }
 
 fn ensure(
@@ -401,7 +401,7 @@ fn ensure(
     }
 }
 
-fn failure(scenario: &'static str, error: baukit_jobs::StoreError) -> JobStoreConformanceError {
+fn failure(scenario: &'static str, error: &baukit_jobs::StoreError) -> JobStoreConformanceError {
     JobStoreConformanceError {
         scenario,
         detail: format!("store error: {error}"),

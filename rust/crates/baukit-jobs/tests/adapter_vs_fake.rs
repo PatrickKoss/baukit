@@ -284,6 +284,68 @@ fn shown<T: std::fmt::Debug>(result: Result<T, StoreError>) -> String {
 }
 
 impl<S: JobStore + Rows> Driver<S> {
+    async fn enqueue(&mut self, command: &Command) -> String {
+        let Command::Enqueue {
+            job_type,
+            max_attempts,
+            delay,
+            idempotency_key,
+            concurrency_key,
+        } = command
+        else {
+            return String::new();
+        };
+        let id = Uuid::from_u128(self.next_id);
+        self.next_id += 1;
+        let mut job = NewJob::new(
+            JOB_TYPES[*job_type],
+            json!({ "n": self.next_id }),
+            *max_attempts,
+        )
+        .run_after(self.at(*delay));
+        job.id = id;
+        job.created_at = self.now;
+        if let Some(key) = idempotency_key {
+            job = job.idempotency_key(format!("key-{key}"));
+        }
+        if let Some(key) = concurrency_key {
+            job = job.concurrency_key(KEYS[*key]);
+        }
+        let outcome = self.store.enqueue(job).await;
+        if let Ok(outcome) = &outcome
+            && outcome.created
+        {
+            self.jobs.push(outcome.job.id);
+        }
+        shown(outcome.map(|outcome| (outcome.job.id, outcome.created)))
+    }
+
+    async fn claim(&mut self, command: &Command) -> String {
+        let Command::Claim {
+            worker,
+            types,
+            lease_secs,
+            max_per_key,
+        } = command
+        else {
+            return String::new();
+        };
+        let claimed = self
+            .store
+            .claim_with_key_limit(
+                WORKERS[*worker],
+                types.names(),
+                self.now,
+                Duration::from_secs(*lease_secs),
+                max_per_key.and_then(NonZeroU32::new),
+            )
+            .await;
+        if let Ok(Some(job)) = &claimed {
+            self.leases.push(JobLease::of(job, WORKERS[*worker]));
+        }
+        shown(claimed.map(|job| job.map(|job| RowView::of(&job))))
+    }
+
     async fn run(&mut self, command: &Command) -> String {
         let now = self.now;
         match command {
@@ -291,58 +353,8 @@ impl<S: JobStore + Rows> Driver<S> {
                 self.now = self.at(*seconds);
                 String::new()
             }
-            Command::Enqueue {
-                job_type,
-                max_attempts,
-                delay,
-                idempotency_key,
-                concurrency_key,
-            } => {
-                let id = Uuid::from_u128(self.next_id);
-                self.next_id += 1;
-                let mut job = NewJob::new(
-                    JOB_TYPES[*job_type],
-                    json!({ "n": self.next_id }),
-                    *max_attempts,
-                )
-                .run_after(self.at(*delay));
-                job.id = id;
-                job.created_at = now;
-                if let Some(key) = idempotency_key {
-                    job = job.idempotency_key(format!("key-{key}"));
-                }
-                if let Some(key) = concurrency_key {
-                    job = job.concurrency_key(KEYS[*key]);
-                }
-                let outcome = self.store.enqueue(job).await;
-                if let Ok(outcome) = &outcome
-                    && outcome.created
-                {
-                    self.jobs.push(outcome.job.id);
-                }
-                shown(outcome.map(|outcome| (outcome.job.id, outcome.created)))
-            }
-            Command::Claim {
-                worker,
-                types,
-                lease_secs,
-                max_per_key,
-            } => {
-                let claimed = self
-                    .store
-                    .claim_with_key_limit(
-                        WORKERS[*worker],
-                        types.names(),
-                        now,
-                        Duration::from_secs(*lease_secs),
-                        max_per_key.and_then(NonZeroU32::new),
-                    )
-                    .await;
-                if let Ok(Some(job)) = &claimed {
-                    self.leases.push(JobLease::of(job, WORKERS[*worker]));
-                }
-                shown(claimed.map(|job| job.map(|job| RowView::of(&job))))
-            }
+            Command::Enqueue { .. } => self.enqueue(command).await,
+            Command::Claim { .. } => self.claim(command).await,
             Command::Complete(lease) => shown(self.store.complete(&self.lease(*lease), now).await),
             Command::Fail {
                 lease,

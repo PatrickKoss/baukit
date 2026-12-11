@@ -14,6 +14,14 @@ const DEFAULT_MAX_ENTRIES: usize = 10_000;
 const PRUNE_INTERVAL: u64 = 256;
 
 /// A bounded, process-local token-bucket adapter.
+///
+/// `tests/adapter_vs_fake.rs` holds it equal to [`crate::RedisRateLimitStore`] on generated
+/// streams of checks and amount-budget calls. Two differences stay out of those streams:
+///
+/// - Buckets refill by this process's monotonic clock, while Redis refills by the server's
+///   `TIME`. The two clocks never agree to the millisecond, so `retry_after` is compared only
+///   as zero or non-zero, and quotas are slow enough that no whole token refills mid-stream.
+/// - Amounts and limits above `i64::MAX` are accepted here but rejected by Redis.
 #[derive(Clone, Debug)]
 pub struct InMemoryRateLimitStore {
     inner: std::sync::Arc<Mutex<State>>,
