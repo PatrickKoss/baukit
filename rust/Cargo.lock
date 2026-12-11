@@ -796,6 +796,7 @@ name = "baukit-sim"
 version = "0.41.1"
 dependencies = [
  "baukit-core",
+ "baukit-erasure",
  "baukit-jobs",
  "baukit-sync",
  "baukit-test",

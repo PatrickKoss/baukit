@@ -169,7 +169,6 @@ WorkerDelete(ans) ==
 
 \* The worker stalls and its lease expires: claim's sweep fails an exhausted
 \* job, otherwise the job is claimable again.
-\* trace: not observed (only a killed worker process lets the lease expire, which the driver does not do)
 LeaseExpiry ==
     /\ job = "running"
     /\ IF attempts >= MaxAttempts

@@ -100,10 +100,10 @@ at or before the fence and no IdP account. `model-traces` runs it with 12 seeds.
 
 Every line also carries `subject` in `args`. `job` is `done` once the job row is gone, which is how both completion paths leave it.
 
-Not driven, so not in any trace:
+Not driven on Postgres, so not in its traces:
 
 - `LeaseExpiry`. The runner renews its lease while the handler waits, so only a killed worker process lets
-  it expire.
+  it expire. The simulation below drives it.
 - `Claim` before `Inline`. The enqueue reserves the job for the inline timeout plus 5 s, so the worker
   claims it only after the inline attempt failed and released it. That claim can land before
   `Saga::inline` reads the job. A `running` job with one more attempt than before the answer is the claim's
@@ -119,6 +119,17 @@ commits while a parked write waits on the lock and is rejected, the inline attem
 get a 503, and the second worker attempt deletes the account. `skipped_fence_rejected_at_7.ndjson` comes from
 seed 1 with the fence INSERT in `ErasureService::erase` removed: a write that waited on the erase's lock is
 admitted after the commit, which line 7 rejects (the test's own assertion fails on the same write).
+
+## Simulation
+
+`rust/crates/baukit-sim/tests/erasure_saga.rs` runs the saga on `MemoryJobStore` with three workers that
+stall past their lease, crash and get IdP failures, and with clock jumps. It logs the same events as
+`tests/saga_trace.rs`, plus `LeaseExpiry` (args none, state `op`, `job`) when a claim finds the lease run
+out: the claim's sweep fails an exhausted job, otherwise the claim takes it again and logs its own
+`Claim` next. `model-traces` checks its first eight seeds. `traces/sim_seed47.ndjson` is seed 47: an erase
+that crashes once, logins during the second erase, a worker whose lease runs out, and a second
+worker that takes the job over and deletes the account. `sim_seed47_completed_on_retryable_rejected_at_17.ndjson`
+is the same trace with the last worker answer turned into a 503 while the operation still completes.
 
 ## Production emission
 

@@ -269,12 +269,13 @@ migrations = 30
 "rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces"]
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
-# baukit-sim's trace tests write JobLease and SyncPull traces that model-traces checks.
+# baukit-sim's trace tests write JobLease, ErasureSaga and SyncPull traces that model-traces checks.
 "rust/crates/baukit-sim/**" = ["model-traces"]
 "typescript/packages/data-contracts/**" = ["models", "model-traces"]
 "typescript/packages/trace-validation/**" = ["model-traces"]
-# rust/crates/baukit-sim/tests/job_lease.rs include_str!s its golden trace.
+# rust/crates/baukit-sim/tests/job_lease.rs and erasure_saga.rs include_str! their golden traces.
 "models/JobLease/traces/sim_seed4.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
+"models/ErasureSaga/traces/sim_seed47.ndjson" = ["models", "models-inductive", "model-traces", "cli", "fixtures", "native-android", "rust", "proof-mutants"]
 "scripts/trace_to_tla.py" = ["model-traces", "cli", "fixtures", "native-android"]
 "scripts/regenerate-vectors.py" = ["vectors"]
 # twin-diff runs Rust kernels and their TypeScript twins on the same seeded inputs. It builds the

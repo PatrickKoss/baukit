@@ -39,8 +39,8 @@ seed runs. `BAUKIT_SIM_SEEDS=<count>` runs more seeds; `make sim-long` runs 1000
 `SimTrace`. `seq` and `clock` count the lines, so the bytes depend only on the seed. With the
 `trace-validation` feature and `BAUKIT_TRACE_DIR` set, the first `trace_files` seeds and every
 failing seed write `<dir>/<model>/<test>-<seed>.ndjson`, and `models/trace-check.sh` checks them
-against the TLA+ trace spec. The `model-traces` gate step does that for this crate's JobLease
-simulation.
+against the TLA+ trace spec. The `model-traces` gate step does that for this crate's JobLease and
+ErasureSaga simulations.
 
 ## Simulations in this crate
 
@@ -48,6 +48,12 @@ simulation.
   crashes, lease expiry and cancellation requests. It traces the JobLease model's events and checks
   that no lease acts after it expired, attempts never drop and a terminal job stays terminal.
   `models/JobLease/traces/sim_seed4.ndjson` is seed 4's trace.
+- `tests/erasure_saga.rs`: one subject's erasure with its inline identity attempt, a user who
+  logs in and writes, and three identity-deletion workers on `MemoryJobStore` that fail, stall past
+  their lease and crash. The IdP's answers and the session fence go through
+  `baukit_erasure::kernel`. It checks that the operation and the job only move forward and that the
+  operation completes only after every deleter finished. `models/ErasureSaga/traces/sim_seed47.ndjson`
+  is seed 47's trace.
 - `tests/sync_pull.rs`: a sync server over `MemorySyncStore` and a pulling client talk HTTP/1.1
   through a [turmoil](https://docs.rs/turmoil) network that partitions, holds and delays messages,
   while the server writes, deletes and erases rows. The client's cursor never moves back and its
