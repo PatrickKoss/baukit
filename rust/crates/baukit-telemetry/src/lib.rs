@@ -60,6 +60,7 @@
 
 mod label;
 mod redaction;
+mod sampler;
 
 use std::{
     collections::BTreeMap,
@@ -76,11 +77,7 @@ use opentelemetry::{
     trace::{TraceContextExt, TracerProvider as _},
 };
 use opentelemetry_otlp::WithExportConfig;
-use opentelemetry_sdk::{
-    Resource,
-    propagation::TraceContextPropagator,
-    trace::{Sampler, SdkTracerProvider},
-};
+use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator, trace::SdkTracerProvider};
 use serde_json::{Map, Value, json};
 use tracing::{Event, Id, Subscriber, field::Visit};
 use tracing_subscriber::{
@@ -100,6 +97,7 @@ pub mod propagation;
 #[cfg(feature = "test-support")]
 pub mod testing;
 use redaction::{RedactingExporter, redact_json};
+pub use sampler::{OTEL_TRACES_SAMPLER_ARG_ENV, OTEL_TRACES_SAMPLER_ENV, SamplerError};
 
 pub use baukit_core::{DeploymentEnvironment, LogFormat, ProcessKind, ServiceIdentity};
 pub use exemplars::{ExemplarRecorder, ExemplarStore, OPENMETRICS_CONTENT_TYPE};
@@ -217,6 +215,9 @@ pub enum TelemetryError {
         /// The release environment the process was started in.
         environment: DeploymentEnvironment,
     },
+    /// `OTEL_TRACES_SAMPLER` or `OTEL_TRACES_SAMPLER_ARG` holds a bad value.
+    #[error(transparent)]
+    Sampler(#[from] SamplerError),
     /// The OTLP span exporter could not be constructed.
     #[error("failed to build OTLP span exporter: {0}")]
     OtlpExporter(#[source] opentelemetry_otlp::ExporterBuildError),
@@ -282,6 +283,8 @@ impl TelemetryBuilder {
     /// Sets parent-based trace sampling to a ratio clamped to `0.0..=1.0`.
     ///
     /// The default ratio is `1.0`, meaning all traces are sampled.
+    /// `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` win over this
+    /// ratio; a ratio sampler without `OTEL_TRACES_SAMPLER_ARG` takes it.
     #[must_use]
     pub fn sampling_ratio(mut self, ratio: f64) -> Self {
         self.sampling_ratio = if ratio.is_nan() {
@@ -318,6 +321,7 @@ impl TelemetryBuilder {
     ///
     /// Returns [`TelemetryError::AlreadyInitialized`] on a second call,
     /// `MissingOtlpEndpoint` for a deployed process without an endpoint,
+    /// `Sampler` for a bad `OTEL_TRACES_SAMPLER` or `OTEL_TRACES_SAMPLER_ARG`,
     /// `OtlpExporter` when the exporter cannot be built, and
     /// `TracingAlreadyInitialized` or `MetricsAlreadyInitialized` when another
     /// subscriber or recorder is installed.
@@ -340,14 +344,15 @@ impl TelemetryBuilder {
 
     fn tracer_provider(&self) -> Result<SdkTracerProvider, TelemetryError> {
         let endpoint = self.resolve_endpoint()?;
-        let root_sampler = if self.sampling_ratio == 1.0 {
-            Sampler::AlwaysOn
-        } else {
-            Sampler::TraceIdRatioBased(self.sampling_ratio)
-        };
+        let sampler = sampler::resolve_sampler(
+            env::var(OTEL_TRACES_SAMPLER_ENV).ok().as_deref(),
+            env::var(OTEL_TRACES_SAMPLER_ARG_ENV).ok().as_deref(),
+            self.sampling_ratio,
+        )?
+        .into_sampler();
         let mut provider_builder = SdkTracerProvider::builder()
             .with_resource(resource_for(&self.identity))
-            .with_sampler(Sampler::ParentBased(Box::new(root_sampler)));
+            .with_sampler(sampler);
         if let Some(endpoint) = endpoint {
             let exporter = opentelemetry_otlp::SpanExporter::builder()
                 .with_tonic()

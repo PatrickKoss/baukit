@@ -37,7 +37,10 @@ telemetry.shutdown()?;
 
 `filter` overrides `RUST_LOG`, and `otlp_endpoint` overrides
 `OTEL_EXPORTER_OTLP_ENDPOINT`. `sampling_ratio` defaults to `1.0` and is clamped
-to `0.0..=1.0`. A deployed process without an OTLP endpoint fails `init` with
+to `0.0..=1.0`. `OTEL_TRACES_SAMPLER` (`always_on`, `always_off`, `traceidratio`,
+`parentbased_always_on`, `parentbased_always_off`, `parentbased_traceidratio`) wins over it, and a
+ratio sampler reads its ratio from `OTEL_TRACES_SAMPLER_ARG`, else from `sampling_ratio`. Any other
+sampler name, or a ratio outside `0` to `1`, fails `init` with `TelemetryError::Sampler`. A deployed process without an OTLP endpoint fails `init` with
 `MissingOtlpEndpoint` unless the SDK is disabled. With an endpoint set, call
 `init` inside the Tokio runtime.
 

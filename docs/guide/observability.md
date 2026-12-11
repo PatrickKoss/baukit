@@ -41,7 +41,13 @@ Telemetry config keys, read from `<PREFIX>__TELEMETRY__<KEY>`:
 | `log_format` | `auto` | `auto` picks JSON when deployed and pretty locally; `json` or `pretty` forces one |
 | `resource.service_name`, `resource.service_version`, `resource.service_commit`, `resource.product` | none | override the identity `ServiceInfo` derives |
 
-The chart sets `OTEL_EXPORTER_OTLP_ENDPOINT` from `config.otlpEndpoint`.
+`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` override `trace_sampling_ratio` with one of
+`always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or
+`parentbased_traceidratio`. A ratio sampler without `OTEL_TRACES_SAMPLER_ARG` uses
+`trace_sampling_ratio`. A bad value stops the process at startup.
+
+The chart sets `OTEL_EXPORTER_OTLP_ENDPOINT` from `config.otlpEndpoint`, and the two sampler
+variables from `config.tracesSampler` and `config.tracesSamplerArg`.
 
 `baukit-http` records `http_requests_total`, `http_request_duration_seconds`
 and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
