@@ -595,6 +595,7 @@ name = "baukit-jobs"
 version = "0.41.1"
 dependencies = [
  "baukit-egress",
+ "baukit-jobs",
  "baukit-resilience",
  "baukit-runtime",
  "baukit-telemetry",

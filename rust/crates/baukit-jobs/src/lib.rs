@@ -72,6 +72,8 @@ pub use recurring_job::{RecurringJob, RecurringJobError};
 pub use runner::{JobCancellation, JobHandler, StoreHealth, WorkerConfig, WorkerRunner};
 #[doc(hidden)]
 pub use store::CLAIM_CANDIDATE_SQL;
+#[cfg(feature = "test-support")]
+pub use store::MemoryJobStore;
 #[cfg(feature = "trace-validation")]
 pub use store::database_trace_lines;
 pub use store::{

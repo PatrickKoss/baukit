@@ -53,6 +53,7 @@ mod data_subject;
 #[cfg(feature = "data-subject")]
 mod data_subject_conformance;
 mod dependency_readiness;
+mod differential;
 mod erasure;
 mod fault;
 #[cfg(test)]
@@ -63,6 +64,8 @@ mod identity_erasure;
 mod inbox;
 #[cfg(feature = "observability")]
 mod job_observability;
+#[cfg(feature = "job-conformance")]
+mod job_store_conformance;
 #[cfg(feature = "jobs")]
 mod job_tracing;
 mod jwt;
@@ -141,6 +144,10 @@ pub use dependency_readiness::{
     DependencyFault, DependencyReadinessCase, DependencyReadinessError,
     assert_dependency_readiness, check_dependency_readiness,
 };
+pub use differential::{
+    DifferentialConfig, DifferentialError, DifferentialRng, DifferentialSubject, DivergentStep,
+    assert_differential, check_differential,
+};
 pub use erasure::{
     CleanupKind, ErasureConformanceError, OwnedResourceCheck, ProductProfileErasureAdapter,
     check_product_profile_erasure_conformance,
@@ -161,6 +168,10 @@ pub use inbox::{
 #[cfg(feature = "observability")]
 pub use job_observability::{
     JobObservabilityError, assert_job_observability, check_job_observability,
+};
+#[cfg(feature = "job-conformance")]
+pub use job_store_conformance::{
+    JobStoreConformanceError, assert_job_store_conformance, check_job_store_conformance,
 };
 #[cfg(feature = "jobs")]
 pub use job_tracing::{JobsTracedError, assert_jobs_traced, check_jobs_traced};
