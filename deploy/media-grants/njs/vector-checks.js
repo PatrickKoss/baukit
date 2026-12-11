@@ -144,7 +144,10 @@ function checkKeyFiles(corpus, grants, fs, dir) {
     MEDIA_GRANT_KEY_ID_FILE: [dir + '/key-id', current.keyId + '\n'],
     MEDIA_GRANT_SIGNING_KEY_FILE: [dir + '/signing-key', current.secretBase64url + '\n'],
     MEDIA_GRANT_PREVIOUS_KEY_ID_FILE: [dir + '/previous-key-id', previous.keyId],
-    MEDIA_GRANT_PREVIOUS_SIGNING_KEY_FILE: [dir + '/previous-signing-key', previous.secretBase64url],
+    MEDIA_GRANT_PREVIOUS_SIGNING_KEY_FILE: [
+      dir + '/previous-signing-key',
+      previous.secretBase64url,
+    ],
   };
   const env = {};
   Object.keys(files).forEach((name) => {
