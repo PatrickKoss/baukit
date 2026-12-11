@@ -214,7 +214,15 @@ class K8sAuditReplayTest(unittest.TestCase):
         instance = f"system:serviceaccount:{tenant}:leitbild-postgres"
         expected = [
             (instance, tenant, "get", f"leitbild-postgres-{suffix}")
-            for suffix in ("ca", "server", "replication", "app", "superuser", "backup", "finops-app")
+            for suffix in (
+                "ca",
+                "server",
+                "replication",
+                "app",
+                "superuser",
+                "backup",
+                "finops-app",
+            )
         ]
         unexpected = [
             (instance, tenant, "get", "leitbild-config"),
@@ -238,7 +246,6 @@ class K8sAuditReplayTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         fired = [tuple(line.split("\t")[1:3]) for line in result.stdout.splitlines()]
         self.assertEqual(fired, [event[:2] for event in unexpected])
-
 
     def test_tailscale_operator_and_proxies_read_only_their_own_secrets(self) -> None:
         operator = "system:serviceaccount:tailscale:operator"
@@ -271,6 +278,7 @@ class K8sAuditReplayTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         fired = [tuple(line.split("\t")[1:3]) for line in result.stdout.splitlines()]
         self.assertEqual(fired, [event[:2] for event in unexpected])
+
 
 class ImagePinTest(unittest.TestCase):
     def test_release_uses_the_validated_falco_image(self) -> None:
@@ -310,6 +318,7 @@ class OverlayRulesMountTest(unittest.TestCase):
             with self.subTest(overlay):
                 sources = self.rule_sources(release, volume)
                 self.assertIn({"name": overlay, "optional": True}, sources)
+
 
 def macro_condition(text: str, name: str) -> str:
     match = re.search(
@@ -905,7 +914,6 @@ class ProtectedExecTest(unittest.TestCase):
         self.assertTrue(self.fires(event))
 
 
-
 TOKEN_RULE = "Baukit service account token access in app container"
 TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 WORKER_TOKEN_READ = {
@@ -937,14 +945,20 @@ class ServiceAccountTokenRuleTest(unittest.TestCase):
         self.assertTrue(self.fires(WORKER_TOKEN_READ))
 
     def test_a_labelled_workload_reads_its_service_account_files(self) -> None:
-        declared = {**WORKER_TOKEN_READ, "k8s.pod.label[baukit.dev/service-account-token]": "mounted"}
+        declared = {
+            **WORKER_TOKEN_READ,
+            "k8s.pod.label[baukit.dev/service-account-token]": "mounted",
+        }
 
         for path in (TOKEN_PATH, "/run/secrets/kubernetes.io/serviceaccount/ca.crt"):
             with self.subTest(path):
                 self.assertFalse(self.fires({**declared, "fs.path.name": path}))
 
     def test_the_label_covers_neither_shells_other_values_nor_other_paths(self) -> None:
-        declared = {**WORKER_TOKEN_READ, "k8s.pod.label[baukit.dev/service-account-token]": "mounted"}
+        declared = {
+            **WORKER_TOKEN_READ,
+            "k8s.pod.label[baukit.dev/service-account-token]": "mounted",
+        }
         events = {
             "shell": {**declared, "proc.name": "sh"},
             "other label value": {
@@ -1010,6 +1024,7 @@ class MigrationConnectionRuleTest(unittest.TestCase):
     def test_postgres_and_dns_stay_expected(self) -> None:
         self.assertFalse(self.fires("10.43.20.5", "5432"))
         self.assertFalse(self.fires("10.43.0.10", "53"))
+
 
 if __name__ == "__main__":
     unittest.main()
