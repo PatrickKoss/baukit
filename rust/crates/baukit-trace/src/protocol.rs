@@ -43,3 +43,20 @@ macro_rules! __protocol_event {
         }
     };
 }
+
+/// Emits one protocol event on the current span, without a sink.
+///
+/// For emitters whose `trace-validation` lines are built elsewhere: the
+/// production half of a step that `trace_event!` would otherwise split.
+/// Call it once per model step, in code that every build compiles, and keep
+/// `trace_event!` out of the same step so the event is not emitted twice.
+///
+/// ```ignore
+/// protocol_event!("JobLease", "worker", "Claim", { attempt: attempt });
+/// ```
+#[macro_export]
+macro_rules! protocol_event {
+    ($model:expr, $node:expr, $event:expr $(, { $($ok:ident : $ov:expr),* $(,)? })? $(,)?) => {
+        $crate::__protocol_event!($model, $node, $event, { $($($ok: $ov),*)? })
+    };
+}

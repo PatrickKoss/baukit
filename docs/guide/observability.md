@@ -46,8 +46,10 @@ Telemetry config keys, read from `<PREFIX>__TELEMETRY__<KEY>`:
 `parentbased_traceidratio`. A ratio sampler without `OTEL_TRACES_SAMPLER_ARG` uses
 `trace_sampling_ratio`. A bad value stops the process at startup.
 
-Protocol events from `trace_event!` (target `baukit::protocol`) go to traces as span events and
+Protocol events from `trace_event!` and `protocol_event!` (target `baukit::protocol`) go to traces as span events and
 never to the logs. They stay on under `RUST_LOG=warn`; `baukit::protocol=off` turns them off.
+The job queue, browser sessions, sync pulls, erasure sagas, suite links and membership caches emit
+them in every build, with roles as nodes and only states and counts as fields.
 
 The chart sets `OTEL_EXPORTER_OTLP_ENDPOINT` from `config.otlpEndpoint`, and the two sampler
 variables from `config.tracesSampler` and `config.tracesSamplerArg`.

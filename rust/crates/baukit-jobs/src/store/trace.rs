@@ -82,6 +82,50 @@ pub(super) enum LeaseWrite {
     Cancel,
 }
 
+/// The always-on half of every JobLease step: one `baukit::protocol` span
+/// event on the current span. Nodes are roles, never worker or job ids.
+pub(super) mod protocol {
+    use baukit_trace::protocol_event;
+
+    use super::LeaseWrite;
+
+    const MODEL: &str = "JobLease";
+    const API: &str = "api";
+    const WORKER: &str = "worker";
+
+    pub(in crate::store) fn enqueue(attempt: u32) {
+        protocol_event!(MODEL, API, "Enqueue", { attempt: attempt });
+    }
+
+    pub(in crate::store) fn claim(attempt: u32) {
+        protocol_event!(MODEL, WORKER, "Claim", { attempt: attempt });
+    }
+
+    pub(in crate::store) fn sweeps(count: usize) {
+        if count > 0 {
+            protocol_event!(MODEL, WORKER, "Sweep", { count: count });
+        }
+    }
+
+    pub(in crate::store) fn lease_write(write: LeaseWrite, owned: bool) {
+        let event = match write {
+            LeaseWrite::Complete => "Complete",
+            LeaseWrite::Cancel => "Cancel",
+        };
+        protocol_event!(MODEL, WORKER, event, { owned: owned });
+    }
+
+    pub(in crate::store) fn failure(owned: bool, retry: bool) {
+        protocol_event!(MODEL, WORKER, "Fail", { owned: owned, retry: retry });
+    }
+
+    pub(in crate::store) fn cancel_requests(count: usize) {
+        if count > 0 {
+            protocol_event!(MODEL, API, "RequestCancel", { count: count });
+        }
+    }
+}
+
 #[cfg(feature = "trace-validation")]
 mod enabled;
 #[cfg(feature = "trace-validation")]

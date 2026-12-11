@@ -22,7 +22,6 @@ fuzzing = []
 # and local e2e trace builds only, never a release build.
 trace-validation = [
     "browser-session",
-    "dep:baukit-trace",
     "baukit-trace/trace-validation",
     "baukit-trace/postgres",
     "baukit-telemetry/trace-validation",
@@ -40,7 +39,7 @@ baukit-telemetry.workspace = true
 axum.workspace = true
 base64.workspace = true
 baukit-credential-vault = { workspace = true, optional = true }
-baukit-trace = { workspace = true, optional = true }
+baukit-trace = { workspace = true, default-features = false }
 baukit-egress.workspace = true
 baukit-resilience = { workspace = true, features = ["startup"] }
 baukit-http.workspace = true
@@ -69,6 +68,7 @@ proptest = "1.12.0"
 baukit-auth = { path = ".", features = ["browser-session"] }
 baukit-config = { path = "../baukit-config" }
 baukit-core = { path = "../baukit-core" }
+baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 baukit-resilience = { path = "../baukit-resilience", features = ["test-support", "startup"] }
 baukit-ratelimit = { path = "../baukit-ratelimit", features = ["browser-session"] }
 baukit-test = { path = "../baukit-test", features = ["sqlx-postgres"] }

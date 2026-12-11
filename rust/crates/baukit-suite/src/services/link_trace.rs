@@ -85,10 +85,12 @@ impl SuiteLinkTrace {
     }
 
     pub(super) async fn started(&self, step: Step, state_hash: &[u8; 32]) {
+        protocol::step(protocol::INITIATOR, "Start");
         self.0.request(step.0, "Start", state_hash).await;
     }
 
     pub(super) async fn authorized(&self, step: Step, state_hash: &[u8; 32]) {
+        protocol::step(protocol::AUTHORIZER, "Authorize");
         self.0.request(step.0, "Authorize", state_hash).await;
     }
 
@@ -99,11 +101,13 @@ impl SuiteLinkTrace {
         state_hash: &[u8; 32],
         link: Uuid,
     ) -> Completer {
+        protocol::prepared(false);
         Completer(self.0.prepared(step.0, state_hash, link, false).await)
     }
 
     /// `complete` found the request consumed and returns `link`.
     pub(super) async fn returned(&self, step: Step, state_hash: &[u8; 32], link: Uuid) {
+        protocol::prepared(true);
         self.0.prepared(step.0, state_hash, link, true).await;
     }
 
@@ -118,10 +122,12 @@ impl SuiteLinkTrace {
 
     /// The authorizer answered an exchange that carried `link`.
     pub(super) async fn exchanged(&self, step: Step, link: Uuid, ok: bool) {
+        protocol::exchanged(ok);
         self.0.exchanged(step.0, link, ok).await;
     }
 
     pub(super) async fn persisted(&self, step: Step, completer: &Completer, link: Uuid) {
+        protocol::step(protocol::INITIATOR, "Persist");
         self.0.persisted(step.0, &completer.0, link).await;
     }
 }
@@ -146,6 +152,28 @@ pub(crate) fn observe_clock(clock: &str) {
 #[cfg(all(feature = "http", feature = "delivery"))]
 pub(crate) fn propagate(router: axum::Router) -> axum::Router {
     imp::propagate(router)
+}
+
+/// One `baukit.protocol` span event per step, in every build. Nodes are roles
+/// and fields are outcome flags, never request hashes or link ids.
+mod protocol {
+    use baukit_trace::protocol_event;
+
+    const MODEL: &str = "SuiteLink";
+    pub(super) const INITIATOR: &str = "initiator";
+    pub(super) const AUTHORIZER: &str = "authorizer";
+
+    pub(super) fn step(node: &'static str, event: &'static str) {
+        protocol_event!(MODEL, node, event);
+    }
+
+    pub(super) fn prepared(returned: bool) {
+        protocol_event!(MODEL, INITIATOR, "CompletePrepare", { returned: returned });
+    }
+
+    pub(super) fn exchanged(ok: bool) {
+        protocol_event!(MODEL, AUTHORIZER, "ExchangeAtA", { ok: ok });
+    }
 }
 
 #[cfg(not(all(feature = "trace-validation", feature = "delivery", feature = "http")))]
@@ -247,16 +275,17 @@ mod imp {
     };
 
     use baukit_trace::{
-        LamportClock, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink as _, trace_event,
+        LamportClock, SelectedTraceSink, TRACE_DIR_ENV, TraceRecord, TraceRun, TraceSink as _,
         tracestate_clock, tracestate_with_clock,
     };
     use uuid::Uuid;
 
-    use super::SuiteLinkTraceError;
+    use super::{
+        SuiteLinkTraceError,
+        protocol::{AUTHORIZER, INITIATOR},
+    };
 
     const MODEL: &str = "SuiteLink";
-    const INITIATOR: &str = "initiator";
-    const AUTHORIZER: &str = "authorizer";
     const EXCHANGE_MEMBER: &str = "baukitlink";
     const FIRST_LINK: &str = "Li";
     const OTHER_LINK: &str = "other";
@@ -452,8 +481,8 @@ mod imp {
                 AUTHORIZER
             };
             let request = request_key(state_hash);
-            trace_event!(inner.sink, seq: seq, model: MODEL, node: node, event: event,
-                args: { request: request }, state: {});
+            let record = TraceRecord::new(MODEL, node, event).arg("request", request);
+            inner.sink.emit_with_seq(record, seq).await;
         }
 
         pub(super) async fn prepared(
@@ -478,14 +507,15 @@ mod imp {
             });
             let completer = Completer { request, name };
             let (request, name) = (completer.request.as_str(), completer.name.as_str());
-            if returned {
-                trace_event!(inner.sink, seq: seq, model: MODEL, node: INITIATOR,
-                    event: "CompletePrepare", args: { request: request, c: name },
-                    state: { result: result });
+            let record = TraceRecord::new(MODEL, INITIATOR, "CompletePrepare")
+                .arg("request", request)
+                .arg("c", name);
+            let record = if returned {
+                record.state("result", result)
             } else {
-                trace_event!(inner.sink, seq: seq, model: MODEL, node: INITIATOR,
-                    event: "CompletePrepare", args: { request: request, c: name }, state: {});
-            }
+                record
+            };
+            inner.sink.emit_with_seq(record, seq).await;
             completer
         }
 
@@ -514,17 +544,23 @@ mod imp {
                 return;
             };
             let link = inner.state(|state| state.model_link(&request, link));
-            trace_event!(inner.sink, seq: seq, model: MODEL, node: AUTHORIZER,
-                event: "ExchangeAtA", args: { request: request, c: name },
-                state: { link: link, ok: ok });
+            let record = TraceRecord::new(MODEL, AUTHORIZER, "ExchangeAtA")
+                .arg("request", request)
+                .arg("c", name)
+                .state("link", link)
+                .state("ok", ok);
+            inner.sink.emit_with_seq(record, seq).await;
         }
 
         pub(super) async fn persisted(&self, seq: Seq, completer: &Completer, link: Uuid) {
             let Some(inner) = &self.0 else { return };
             let (request, name) = (completer.request.as_str(), completer.name.as_str());
             let result = inner.state(|state| state.model_link(request, link));
-            trace_event!(inner.sink, seq: seq, model: MODEL, node: INITIATOR, event: "Persist",
-                args: { request: request, c: name }, state: { result: result });
+            let record = TraceRecord::new(MODEL, INITIATOR, "Persist")
+                .arg("request", request)
+                .arg("c", name)
+                .state("result", result);
+            inner.sink.emit_with_seq(record, seq).await;
         }
     }
 
@@ -545,3 +581,7 @@ mod imp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "link_protocol_tests.rs"]
+mod protocol_tests;

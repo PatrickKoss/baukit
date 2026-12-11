@@ -42,7 +42,7 @@ use super::{
 };
 
 type TestError = Box<dyn Error + Send + Sync>;
-type TestResult = Result<(), TestError>;
+pub(super) type TestResult = Result<(), TestError>;
 
 const WEB_ORIGIN: &str = "http://localhost:5173";
 const API_ORIGIN: &str = "http://localhost:8080";
@@ -160,7 +160,7 @@ impl SessionTransaction for MemoryTransaction {
 }
 
 #[derive(Default)]
-struct FakeIdp {
+pub(super) struct FakeIdp {
     refreshes: AtomicUsize,
     revoked: StdMutex<Vec<String>>,
     refresh_delay: Option<Duration>,
@@ -254,7 +254,7 @@ impl IdentityProvider for FakeIdp {
     }
 }
 
-struct FakeClock {
+pub(super) struct FakeClock {
     now: StdMutex<Timestamp>,
 }
 
@@ -269,7 +269,7 @@ impl FakeClock {
         }
     }
 
-    fn advance(&self, delta: SignedDuration) {
+    pub(super) fn advance(&self, delta: SignedDuration) {
         if let Ok(mut now) = self.now.lock() {
             *now += delta;
         }
@@ -383,11 +383,11 @@ fn http_options(origins: &[&str]) -> Result<HttpOptions, TestError> {
     Ok(options)
 }
 
-struct Harness {
+pub(super) struct Harness {
     app: Router,
     store: Arc<MemoryStore>,
     idp: Arc<FakeIdp>,
-    clock: Arc<FakeClock>,
+    pub(super) clock: Arc<FakeClock>,
     limiter: Arc<RecordingLimiter>,
 }
 
@@ -418,7 +418,7 @@ fn harness_with(
     })
 }
 
-fn harness(idp: FakeIdp) -> Result<Harness, TestError> {
+pub(super) fn harness(idp: FakeIdp) -> Result<Harness, TestError> {
     harness_with(
         local_config()?.with_insecure_local_cookie(true),
         &[WEB_ORIGIN],
@@ -481,7 +481,7 @@ async fn send(app: &Router, request: Request<Body>) -> Result<Response, TestErro
     Ok(app.clone().oneshot(request).await?)
 }
 
-async fn signed_in(harness: &Harness) -> Result<String, TestError> {
+pub(super) async fn signed_in(harness: &Harness) -> Result<String, TestError> {
     let response = send(
         &harness.app,
         request("exchange", None, Some(&exchange_body()))?,
@@ -491,14 +491,14 @@ async fn signed_in(harness: &Harness) -> Result<String, TestError> {
     cookie_pair(&set_cookie(&response).ok_or("exchange set no cookie")?)
 }
 
-struct Refreshed {
+pub(super) struct Refreshed {
     status: StatusCode,
-    set_cookie: Option<String>,
+    pub(super) set_cookie: Option<String>,
     retry_after: Option<String>,
     body: Value,
 }
 
-async fn refreshed(harness: &Harness, cookie: &str) -> Result<Refreshed, TestError> {
+pub(super) async fn refreshed(harness: &Harness, cookie: &str) -> Result<Refreshed, TestError> {
     let response = send(&harness.app, request("refresh", Some(cookie), None)?).await?;
     let status = response.status();
     let set_cookie = set_cookie(&response);
@@ -515,7 +515,7 @@ async fn refreshed(harness: &Harness, cookie: &str) -> Result<Refreshed, TestErr
     })
 }
 
-async fn rotated_cookie(harness: &Harness, cookie: &str) -> Result<String, TestError> {
+pub(super) async fn rotated_cookie(harness: &Harness, cookie: &str) -> Result<String, TestError> {
     let refreshed = refreshed(harness, cookie).await?;
     assert_eq!(refreshed.status, StatusCode::OK);
     cookie_pair(&refreshed.set_cookie.ok_or("no rotated cookie")?)

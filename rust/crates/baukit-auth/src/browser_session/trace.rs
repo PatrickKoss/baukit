@@ -101,6 +101,7 @@ impl SessionTrace {
         &'a self,
         subject: &'a str,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send + 'a {
+        protocol::login();
         self.1.signed_in(subject)
     }
 
@@ -133,6 +134,7 @@ impl SessionTrace {
         family: Uuid,
         presented: Uuid,
     ) -> impl Future<Output = ()> + Send + 'a {
+        protocol::step(Step::GraceReplay);
         self.0.step(turn, family, presented, Step::GraceReplay)
     }
 
@@ -143,6 +145,7 @@ impl SessionTrace {
         family: Uuid,
         presented: Uuid,
     ) -> impl Future<Output = ()> + Send + 'a {
+        protocol::step(Step::IdpRotated);
         self.0.step(turn, family, presented, Step::IdpRotated)
     }
 
@@ -155,6 +158,7 @@ impl SessionTrace {
         family: Uuid,
         presented: Uuid,
     ) -> impl Future<Output = ()> + Send + 'a {
+        protocol::step(Step::RecoverHead);
         self.0.step(turn, family, presented, Step::RecoverHead)
     }
 
@@ -174,6 +178,7 @@ impl SessionTrace {
             Revoke::Replay { lapsed: false } => Step::RevokingReplay,
             Revoke::Replay { lapsed: true } => Step::LapsedReplay,
         };
+        protocol::step(step);
         self.0.step(turn, family, presented, step)
     }
 
@@ -184,6 +189,7 @@ impl SessionTrace {
         family: Uuid,
         successor: Uuid,
     ) -> impl Future<Output = ()> + Send + 'a {
+        protocol::commit_store();
         self.0.committed(turn, family, successor)
     }
 }
@@ -206,6 +212,57 @@ enum Step {
     IdpRotated,
     IdpRevoked,
     RecoverHead,
+}
+
+/// The always-on half of every BffSessionFamily step: one `baukit::protocol`
+/// span event per model step, with nodes that are roles and flags that are
+/// the step's outcome. Never a family, row, session or tab.
+mod protocol {
+    use baukit_trace::protocol_event;
+
+    use super::Step;
+
+    const MODEL: &str = "BffSessionFamily";
+    const REFRESH: &str = "refresh";
+
+    pub(super) fn step(step: Step) {
+        protocol_event!(MODEL, REFRESH, "Begin");
+        match step {
+            Step::GraceReplay => replay(true, false),
+            Step::RevokingReplay => replay(false, true),
+            Step::LapsedReplay => {
+                grace_lapse();
+                replay(false, true);
+            }
+            Step::IdpRotated => idp_refresh("IdpRefresh", false),
+            Step::IdpRevoked => idp_refresh("IdpRefresh", true),
+            Step::RecoverHead => {
+                grace_lapse();
+                idp_refresh("RecoverHead", false);
+            }
+        }
+    }
+
+    /// ErasureSaga's `Login`: a sign-in starts a session for the subject.
+    pub(super) fn login() {
+        protocol_event!("ErasureSaga", "user", "Login");
+    }
+
+    pub(super) fn commit_store() {
+        protocol_event!(MODEL, REFRESH, "CommitStore");
+    }
+
+    fn replay(access: bool, logged_out: bool) {
+        protocol_event!(MODEL, REFRESH, "Replay", { access: access, logged_out: logged_out });
+    }
+
+    fn idp_refresh(event: &str, logged_out: bool) {
+        protocol_event!(MODEL, REFRESH, event, { logged_out: logged_out });
+    }
+
+    fn grace_lapse() {
+        protocol_event!(MODEL, "clock", "GraceLapse");
+    }
 }
 
 #[cfg(not(feature = "trace-validation"))]
@@ -491,7 +548,7 @@ mod imp {
 /// One trace line per model step, shared by the service and the driver.
 #[cfg(feature = "trace-validation")]
 pub(crate) mod lines {
-    use baukit_trace::{TraceSink, trace_event};
+    use baukit_trace::{TraceRecord, TraceSink};
     use uuid::Uuid;
 
     const MODEL: &str = "BffSessionFamily";
@@ -513,9 +570,14 @@ pub(crate) mod lines {
         cookie: i64,
         nrows: i64,
     ) {
-        trace_event!(sink, model: MODEL, node: tab, event: "Begin",
-            args: { family: family.to_string(), tab: tab },
-            state: { cookie: cookie, nrows: nrows });
+        sink.emit(
+            TraceRecord::new(MODEL, tab, "Begin")
+                .arg("family", family.to_string())
+                .arg("tab", tab)
+                .state("cookie", cookie)
+                .state("nrows", nrows),
+        )
+        .await;
     }
 
     /// `Replay(tab)`: the presented row was rotated.
@@ -526,9 +588,14 @@ pub(crate) mod lines {
         access: bool,
         logged_out: bool,
     ) {
-        trace_event!(sink, model: MODEL, node: tab, event: "Replay",
-            args: { family: family.to_string(), tab: tab },
-            state: { access: access, loggedOut: logged_out });
+        sink.emit(
+            TraceRecord::new(MODEL, tab, "Replay")
+                .arg("family", family.to_string())
+                .arg("tab", tab)
+                .state("access", access)
+                .state("loggedOut", logged_out),
+        )
+        .await;
     }
 
     /// `IdpRefresh(tab)`. `idp_cur` is the IdP's live token number, known
@@ -542,14 +609,23 @@ pub(crate) mod lines {
     ) {
         match idp_cur {
             Some(idp_cur) => {
-                trace_event!(sink, model: MODEL, node: tab, event: "IdpRefresh",
-                    args: { family: family.to_string(), tab: tab },
-                    state: { idpCur: idp_cur, loggedOut: logged_out });
+                sink.emit(
+                    TraceRecord::new(MODEL, tab, "IdpRefresh")
+                        .arg("family", family.to_string())
+                        .arg("tab", tab)
+                        .state("idpCur", idp_cur)
+                        .state("loggedOut", logged_out),
+                )
+                .await;
             }
             None => {
-                trace_event!(sink, model: MODEL, node: tab, event: "IdpRefresh",
-                    args: { family: family.to_string(), tab: tab },
-                    state: { loggedOut: logged_out });
+                sink.emit(
+                    TraceRecord::new(MODEL, tab, "IdpRefresh")
+                        .arg("family", family.to_string())
+                        .arg("tab", tab)
+                        .state("loggedOut", logged_out),
+                )
+                .await;
             }
         }
     }
@@ -557,8 +633,12 @@ pub(crate) mod lines {
     /// `GraceLapse(row)`: row `row`'s grace window passed. Time passing has
     /// no tab.
     pub(crate) async fn grace_lapse<S: TraceSink + Sync>(sink: &S, family: Uuid, row: i64) {
-        trace_event!(sink, model: MODEL, node: "clock", event: "GraceLapse",
-            args: { family: family.to_string(), row: row }, state: {});
+        sink.emit(
+            TraceRecord::new(MODEL, "clock", "GraceLapse")
+                .arg("family", family.to_string())
+                .arg("row", row),
+        )
+        .await;
     }
 
     /// `RecoverHead(tab)`: the IdP refresh of an unused head. `idp_cur` as in
@@ -572,14 +652,23 @@ pub(crate) mod lines {
     ) {
         match idp_cur {
             Some(idp_cur) => {
-                trace_event!(sink, model: MODEL, node: tab, event: "RecoverHead",
-                    args: { family: family.to_string(), tab: tab },
-                    state: { idpCur: idp_cur, loggedOut: logged_out });
+                sink.emit(
+                    TraceRecord::new(MODEL, tab, "RecoverHead")
+                        .arg("family", family.to_string())
+                        .arg("tab", tab)
+                        .state("idpCur", idp_cur)
+                        .state("loggedOut", logged_out),
+                )
+                .await;
             }
             None => {
-                trace_event!(sink, model: MODEL, node: tab, event: "RecoverHead",
-                    args: { family: family.to_string(), tab: tab },
-                    state: { loggedOut: logged_out });
+                sink.emit(
+                    TraceRecord::new(MODEL, tab, "RecoverHead")
+                        .arg("family", family.to_string())
+                        .arg("tab", tab)
+                        .state("loggedOut", logged_out),
+                )
+                .await;
             }
         }
     }
@@ -594,14 +683,24 @@ pub(crate) mod lines {
     ) {
         match browser {
             Some(Browser { delivered, cookie }) => {
-                trace_event!(sink, model: MODEL, node: tab, event: "CommitStore",
-                    args: { family: family.to_string(), tab: tab },
-                    state: { cookie: cookie, delivered: delivered, nrows: nrows });
+                sink.emit(
+                    TraceRecord::new(MODEL, tab, "CommitStore")
+                        .arg("family", family.to_string())
+                        .arg("tab", tab)
+                        .state("cookie", cookie)
+                        .state("delivered", delivered)
+                        .state("nrows", nrows),
+                )
+                .await;
             }
             None => {
-                trace_event!(sink, model: MODEL, node: tab, event: "CommitStore",
-                    args: { family: family.to_string(), tab: tab },
-                    state: { nrows: nrows });
+                sink.emit(
+                    TraceRecord::new(MODEL, tab, "CommitStore")
+                        .arg("family", family.to_string())
+                        .arg("tab", tab)
+                        .state("nrows", nrows),
+                )
+                .await;
             }
         }
     }
