@@ -14,3 +14,7 @@ All notable changes to `baukit-sim` are documented here.
   `trace-validation` feature for `models/trace-check.sh`.
 - `SimClock`, re-exported from `baukit-test`.
 - Simulations of JobLease against `MemoryJobStore` and of SyncPull over HTTP on a turmoil network.
+- An ErasureSaga simulation: the erase request, its inline attempt and three identity-deletion
+  workers on `MemoryJobStore` with stalls, crashes, lease expiry and IdP failures. It checks that
+  the saga only moves forward and completes only after every deleter finished, and its traces pass
+  the ErasureSaga trace spec, which now maps `LeaseExpiry`.

@@ -2,7 +2,8 @@
 (* Trace spec for ErasureSaga, fixed design. Each line is one step of the
    erase request, the inline attempt, the identity-deletion worker, a guarded
    product request, a login or a clock tick, as the driver in
-   rust/crates/baukit-erasure/tests/saga_trace.rs observed it on Postgres.
+   rust/crates/baukit-erasure/tests/saga_trace.rs observed it on Postgres,
+   or the simulation in rust/crates/baukit-sim/tests/erasure_saga.rs ran it.
    Logged state is what the database and the fake IdP held after the step.
    Production emission (feature trace-validation) cannot see the clock or the
    IdP's account: it logs no Tick, so a tick may be silent, and it leaves out
@@ -23,6 +24,7 @@ TraceSchema ==
      Inline |-> [args |-> {"answer"}, state |-> {"op", "job", "account"}],
      Claim |-> [args |-> {}, state |-> {"attempts"}],
      WorkerDelete |-> [args |-> {"answer"}, state |-> {"op", "job", "account"}],
+     LeaseExpiry |-> [args |-> {}, state |-> {"op", "job"}],
      RequestGuarded |-> [args |-> {}, state |-> {"rows"}],
      RequestRejected |-> [args |-> {}, state |-> {}]]
 
@@ -85,6 +87,11 @@ IsWorkerDelete ==
     /\ WorkerDelete(logline.args.answer)
     /\ LoggedSaga
 
+IsLeaseExpiry ==
+    /\ IsEvent("LeaseExpiry")
+    /\ LeaseExpiry
+    /\ LoggedSaga
+
 IsRequestGuarded ==
     /\ IsEvent("RequestGuarded")
     /\ RequestGuarded
@@ -119,6 +126,7 @@ TraceNext ==
     \/ IsInline
     \/ IsClaim
     \/ IsWorkerDelete
+    \/ IsLeaseExpiry
     \/ IsRequestGuarded
     \/ IsRequestRejected
 

@@ -77,7 +77,17 @@ lines use the trace schema of `models/README.md`. With the `trace-validation` fe
 `BAUKIT_TRACE_DIR` set, the first eight seeds and every failing seed write
 `<dir>/<Model>/<test>-<seed>.ndjson`, and `models/trace-check.sh <dir>/<Model>` checks each file
 against `models/<Model>/<Model>Trace.tla`. baukit's `model-traces` gate step does that for the
-JobLease simulation, and `models/JobLease/traces/sim_seed4.ndjson` is the trace of seed 4.
+JobLease and ErasureSaga simulations. `models/JobLease/traces/sim_seed4.ndjson` is the trace of
+JobLease seed 4, and `models/ErasureSaga/traces/sim_seed47.ndjson` the trace of ErasureSaga seed 47.
+
+`crates/baukit-sim/tests/erasure_saga.rs` runs one subject's erasure: the erase request with its
+inline attempt, a user who logs in and writes, and three identity-deletion workers on
+`MemoryJobStore`. Workers stall past their lease, crash and get retryable or permanent answers
+from the IdP, and the IdP's answers and the session fence go through `baukit_erasure::kernel`.
+After every choice it checks that the operation and the job only move forward, and that the
+operation completes only once no deleter holds the job, the IdP account is gone and no row from a
+fenced session survives. The erase request and the product rows are a model kept in the test,
+because the erasure store has no in-memory fake yet.
 
 ## Simulate a network
 

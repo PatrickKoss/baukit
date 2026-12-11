@@ -25,6 +25,7 @@ baukit-trace.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [dev-dependencies]
+baukit-erasure = { path = "../baukit-erasure", default-features = false }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-sync = { path = "../baukit-sync", features = ["test-support"] }
 http-body-util = "0.1.5"
