@@ -311,6 +311,7 @@ migrations = 30
 # Scripts only the generated-fixture gates run; scripts-tests covers their tests in the fast lane.
 # The platform fixtures run it, and platform-e2e builds its traced backend with it.
 "scripts/trace-e2e.sh" = ["fixtures", "platform-e2e"]
+"scripts/fixture_ports.py" = ["fixtures", "platform-e2e"]
 "scripts/generated-fixture-gate.sh" = ["fixtures"]
 "scripts/fixture-cargo.sh" = ["fixtures"]
 "scripts/check-gitops-fixture.py" = ["fixtures"]

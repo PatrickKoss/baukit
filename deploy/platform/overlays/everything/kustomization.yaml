@@ -15,6 +15,7 @@ resources:
   - ../../kyverno
   - ../../kyverno-monitoring
   - ../../kyverno-policies
+  - ../../observability-monitors
   - ../../observability-stack
   - ../../postgres-cluster
   - ../../traefik

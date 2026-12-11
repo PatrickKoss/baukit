@@ -37,8 +37,6 @@ REFRESH_CANCEL_REQUEST_TIMEOUT=3
 REFRESH_CANCEL_STATEMENT_TIMEOUT=2
 # Longer than the request timeout, shorter than the 10 s IdP timeout.
 REFRESH_CANCEL_IDP_HOLD=6
-API_URL=http://localhost:8080
-KEYCLOAK_URL=http://localhost:8081
 # One row a page, so every pull of the sync scenario crosses page boundaries.
 SYNC_PAGE=1
 ADMIN_PROXY_PORT=8099
@@ -235,6 +233,13 @@ BAUKIT_TRACE_USER="$(id -u):$(id -g)"
 [ "$SCENARIO" = f05 ] && export BAUKIT_TRACE_WORKER_2_ID=w1
 
 compose() { docker compose -f "$FIXTURE/compose.yaml" -f "$OVERRIDE" --profile trace "$@"; }
+
+# The host ports come from the generated product, so one generated with --port-offset runs beside
+# one with the default ports.
+ports=$(python3 "$REPO/scripts/fixture_ports.py" "$FIXTURE")
+read -r API_PORT _ KEYCLOAK_PORT <<<"$ports"
+API_URL=http://localhost:$API_PORT
+KEYCLOAK_URL=http://localhost:$KEYCLOAK_PORT
 sql() { compose exec -T postgres psql -U postgres -d "$(suite_db)" -tAc "$1"; }
 
 cleanup() {

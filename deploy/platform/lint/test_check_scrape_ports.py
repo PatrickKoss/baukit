@@ -139,6 +139,15 @@ class CheckScrapePortsTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("port 9122", errors[0])
 
+    def test_monitor_resolves_a_workload_of_another_base(self) -> None:
+        deployment, monitor = redis_base(9122)
+        rendered = {
+            "base-obs.yaml": [policy_with_ports([9122]), deployment],
+            "base-monitors.yaml": [monitor],
+        }
+
+        self.assertEqual(check_scrape_ports.check(rendered, SCHEMA), [])
+
     def test_service_monitor_scrapes_the_target_port_not_the_service_port(self) -> None:
         allowed = {
             "base-obs.yaml": [policy_with_ports([9000])],

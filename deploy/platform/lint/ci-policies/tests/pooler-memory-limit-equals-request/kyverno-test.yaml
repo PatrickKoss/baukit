@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: pooler-memory-limit-equals-request
+policies:
+  - ../../policies/pooler-memory-limit-equals-request.yaml
+resources:
+  - resources.yaml
+results:
+  - isValidatingPolicy: true
+    policy: pooler-memory-limit-equals-request
+    kind: Pooler
+    resources: [init-container-declared]
+    result: pass
+  - isValidatingPolicy: true
+    policy: pooler-memory-limit-equals-request
+    kind: Pooler
+    resources: [init-container-missing, init-container-unequal]
+    result: fail

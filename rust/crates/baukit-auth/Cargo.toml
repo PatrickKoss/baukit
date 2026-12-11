@@ -39,7 +39,7 @@ baukit-telemetry.workspace = true
 axum.workspace = true
 base64.workspace = true
 baukit-credential-vault = { workspace = true, optional = true }
-baukit-trace = { workspace = true, default-features = false }
+baukit-trace = { workspace = true }
 baukit-egress.workspace = true
 baukit-resilience = { workspace = true, features = ["startup"] }
 baukit-http.workspace = true

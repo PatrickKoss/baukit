@@ -160,6 +160,12 @@ admits those workloads on a fresh cluster. `kyverno-monitoring` comes after
 both the policies and the observability stack. `lint/check_admission_order.py`
 checks this offline.
 
+`observability-stack` installs the prometheus-operator CRDs, so it ships no
+ServiceMonitor, PodMonitor or PrometheusRule of its own. Its monitors live in
+`observability-monitors`, which every overlay applies in a Kustomization that
+depends on the observability one. `lint/check_monitor_order.py` fails when
+`observability-stack` renders a monitor.
+
 For application namespaces, include
 `cluster-baseline/app-namespace-policy` as a Kustomize component, set the target
 namespace, patch its quota when needed, and supply explicit ingress/egress
@@ -323,7 +329,7 @@ live Deployments and fails `up` when a flag is missing:
 
 | Controller | Flags |
 |---|---|
-| kustomize-controller | `--no-cross-namespace-refs=true`, `--no-remote-bases=true`, `--default-service-account=default` |
+| kustomize-controller | `--no-cross-namespace-refs=true`, `--no-remote-bases=true`, `--default-service-account=default`, `--override-manager=flux` |
 | helm-controller | `--no-cross-namespace-refs=true` |
 | notification-controller | none |
 
@@ -331,6 +337,11 @@ live Deployments and fails `up` when a flag is missing:
 `<PLATFORM_GITOPS_PATH>/flux-system/kustomization.yaml` must carry the same patches inline. A remote
 component does not work there, because `--no-remote-bases` refuses it. The last patch gives the
 bootstrap Kustomization `serviceAccountName: kustomize-controller`; the verifier checks that too.
+
+`flux bootstrap` applies the upstream controllers with field manager `flux`, so server-side apply
+keeps their `limits.cpu: 1000m` after the resources patches replace the block. `--override-manager=flux`
+lets the flux-system Kustomization take over and drop those fields, and the verifier fails with
+`<controller> cpu limit <value>` while a live controller still has a CPU limit.
 
 The component's `images:` list pins each controller of Flux v2.10.2 by multi-arch index digest, and
 `flux_lockdown_images` in `flux-lockdown.sh` lists the same references. The GitOps repository's
@@ -518,8 +529,10 @@ path-style addressing. The CNPG `ObjectStore` writes under
 external object storage values. Its bundled object store stays disabled by the
 pinned chart's default.
 
-The runtime `rustfs-root` Secrets retain `username` and `password` keys in
-`postgres` and `observability`. `postgres-backup-credentials` retains
+The runtime `rustfs-root` Secrets hold `username` and `password` keys and a
+`credentials` key, an AWS shared credentials file, in `postgres` and
+`observability`. Local Loki mounts `credentials` as a file and finds it through
+`AWS_SHARED_CREDENTIALS_FILE`, so no key sits in its environment. `postgres-backup-credentials` retains
 `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`. PostHog receives the same credentials
 in `posthog-object-storage` with the chart-required `root-user` and
 `root-password` keys. Existing secret state gains RustFS credentials on the

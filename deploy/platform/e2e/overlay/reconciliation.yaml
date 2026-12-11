@@ -443,3 +443,23 @@ spec:
     kind: GitRepository
     name: baukit
 
+---
+# The monitors need the prometheus-operator CRDs that e2e-observability installs.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: e2e-observability-monitors
+  namespace: flux-system
+spec:
+  serviceAccountName: kustomize-controller
+  dependsOn:
+    - name: e2e-observability
+  interval: 10m
+  retryInterval: 30s
+  timeout: 5m
+  path: ./deploy/platform/observability-monitors
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: baukit

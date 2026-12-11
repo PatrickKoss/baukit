@@ -279,6 +279,7 @@ dependencies = [
  "baukit-openapi",
  "baukit-resilience",
  "baukit-telemetry",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -380,6 +381,7 @@ dependencies = [
  "baukit-egress",
  "baukit-http",
  "baukit-jobs",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "metrics",
@@ -482,6 +484,7 @@ dependencies = [
  "baukit-resilience",
  "baukit-runtime",
  "baukit-telemetry",
+ "baukit-trace",
  "jiff 1.0.0",
  "jiff-sqlx",
  "serde",
@@ -615,6 +618,7 @@ dependencies = [
  "baukit-events",
  "baukit-http",
  "baukit-resilience",
+ "baukit-trace",
  "jiff 1.0.0",
  "reqwest",
  "serde",
@@ -631,6 +635,7 @@ dependencies = [
 name = "baukit-sync"
 version = "0.41.1"
 dependencies = [
+ "baukit-trace",
  "metrics",
  "serde",
  "thiserror",
@@ -687,6 +692,14 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "baukit-trace"
+version = "0.41.1"
+dependencies = [
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

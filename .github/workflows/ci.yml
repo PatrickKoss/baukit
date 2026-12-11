@@ -137,6 +137,7 @@ jobs:
               - 'typescript/pnpm-workspace.yaml'
               - 'typescript/packages/*/package.json'
               - 'scripts/trace-e2e.sh'
+              - 'scripts/fixture_ports.py'
               - 'scripts/build-fixture-ts-packages.sh'
               - 'scripts/fixture-ts-packages.txt'
               - 'scripts/kyverno-policies.sh'

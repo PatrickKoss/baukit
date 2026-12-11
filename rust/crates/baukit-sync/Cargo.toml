@@ -23,7 +23,7 @@ trace-validation = ["sqlx-postgres", "baukit-trace/trace-validation", "dep:tokio
 test-support = ["sqlx-postgres"]
 
 [dependencies]
-baukit-trace = { workspace = true, default-features = false }
+baukit-trace = { workspace = true }
 metrics.workspace = true
 tracing.workspace = true
 jiff = { workspace = true, optional = true }

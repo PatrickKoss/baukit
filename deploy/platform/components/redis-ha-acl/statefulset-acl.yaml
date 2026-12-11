@@ -58,13 +58,52 @@ spec:
           env:
             - name: REDIS_USER
               value: monitor
-            - name: REDIS_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: redis-ha-acl
-                  key: monitor-password
+            - name: REDIS_PASSWORD_FILE
+              value: /exporter/passwords.json
+          volumeMounts:
+            - name: exporter-password
+              mountPath: /exporter
+              readOnly: true
+      # redis_exporter reads the monitor password from a JSON password file, which this writes from
+      # the mounted Secret, so the password stays out of the environment (disallow-secrets-in-env).
+      initContainers:
+        - name: exporter-password
+          image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /scripts/redis-ha.sh
+            - exporter-password
+          env:
+            - name: REDIS_ACL_DIR
+              value: /acl
+          resources:
+            requests:
+              cpu: 1m
+              memory: 16Mi
+            limits:
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: acl
+              mountPath: /acl
+              readOnly: true
+            - name: exporter-password
+              mountPath: /exporter
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
       volumes:
         - name: acl
           secret:
             secretName: redis-ha-acl
             defaultMode: 0440
+        - name: exporter-password
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

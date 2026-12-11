@@ -1,0 +1,25 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: delivery-controller-rbac
+  namespace: kyverno
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  annotations:
+    baukit.dev/reason: >-
+      Flagger reads whatever external metric a Canary names, so the chart grants get, list and watch on every resource of external.metrics.k8s.io; it writes nothing there. It also lists and watches Secrets to read the credentials of the metric providers and webhooks a Canary references, in that Canary's namespace (restrict-secret-list-rbac).
+      `flux install` (Flux v2.10.2, the controllers the lockdown installs) ships three cluster-scoped ClusterRoles that every flux-system reconcile re-applies, so the flux-system namespace exemption cannot cover them. crd-controller-flux-system grants every verb on every resource of the Flux API groups and get, list and watch on Secrets, which the source, helm and notification controllers need to read Git, Helm and provider credentials. flux-edit-flux-system and flux-view-flux-system grant the edit and view verbs on every Flux resource and aggregate to the admin, edit and view roles. They qualify only with the label app.kubernetes.io/part-of=flux that flux install sets.
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: restrict-wildcard-rbac
+    - kind: ValidatingPolicy
+      name: restrict-secret-list-rbac
+  matchConditions:
+    - name: cluster-role
+      expression: >-
+        object.kind == "ClusterRole" && (
+          object.metadata.name == "flagger" || (
+            object.metadata.name in
+              ["crd-controller-flux-system", "flux-edit-flux-system", "flux-view-flux-system"] &&
+            object.metadata.?labels[?"app.kubernetes.io/part-of"].orValue("") == "flux"))

@@ -47,9 +47,13 @@ platform_runtime_identity() {
     --from-literal=username=product_owner --from-literal=password="$postgres_password"
   platform_apply_secret postgres postgres-backup-credentials \
     --from-literal=ACCESS_KEY_ID="$access_key" --from-literal=ACCESS_SECRET_KEY="$secret_key"
+  local aws_credentials
+  aws_credentials=$(printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s' \
+    "$access_key" "$secret_key")
   for namespace in postgres observability; do
     platform_apply_secret "$namespace" rustfs-root \
-      --from-literal=username="$access_key" --from-literal=password="$secret_key"
+      --from-literal=username="$access_key" --from-literal=password="$secret_key" \
+      --from-literal=credentials="$aws_credentials"
   done
   platform_apply_secret observability grafana-admin \
     --from-literal=admin-user="$grafana_user" --from-literal=admin-password="$grafana_password"

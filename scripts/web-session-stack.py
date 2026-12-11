@@ -14,13 +14,13 @@ import time
 from http import HTTPStatus
 from pathlib import Path
 
+from fixture_ports import FixturePorts, fixture_ports
 from process_runner import run_process, start_process
 
 PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright:v1.63.0-noble"
 READY_TIMEOUT_SECONDS = 120
 STOP_TIMEOUT_SECONDS = 30
 WEB_PORT = 5173
-OPS_PORT = 9090
 STACK_CPUS = 2
 
 
@@ -77,11 +77,13 @@ def erasure_state(fixture: Path) -> str:
     return "completed" if deletes_identities(fixture) else "failed"
 
 
-def backend_environment(fixture: Path) -> dict[str, str]:
+def backend_environment(fixture: Path, ports: FixturePorts) -> dict[str, str]:
     prefix = env_prefix(fixture)
     environment = os.environ.copy()
     environment.update(
         {
+            f"{prefix}__HTTP__PORT": str(ports.api),
+            f"{prefix}__OPS__PORT": str(ports.ops),
             f"{prefix}__DATABASE__URL": (
                 f"postgres://app:app@postgres:5432/{fixture.name.replace('-', '_')}"
             ),
@@ -99,8 +101,8 @@ def binary_directory(fixture: Path) -> Path:
     return Path(target).resolve() / "debug"
 
 
-def run_inside(fixture: Path, binaries: Path) -> None:
-    environment = backend_environment(fixture)
+def run_inside(fixture: Path, binaries: Path, ports: FixturePorts) -> None:
+    environment = backend_environment(fixture, ports)
     web = fixture / "web"
     with tempfile.TemporaryFile(mode="w+") as output:
         started: list[subprocess.Popen] = []
@@ -119,7 +121,7 @@ def run_inside(fixture: Path, binaries: Path) -> None:
                 stderr=subprocess.STDOUT,
             )
             started.append(api)
-            wait_ready(OPS_PORT, "/readyz", api)
+            wait_ready(ports.ops, "/readyz", api)
             vite = start_process(
                 ["node", "node_modules/vite/bin/vite.js", "--port", str(WEB_PORT), "--strictPort"],
                 cwd=web,
@@ -155,7 +157,7 @@ def run_inside(fixture: Path, binaries: Path) -> None:
                 stop(process)
 
 
-def compose_override(repository: Path, fixture: Path, binaries: Path) -> str:
+def compose_override(repository: Path, fixture: Path, binaries: Path, keycloak_port: int) -> str:
     mounts = [
         f"{repository}:{repository}:ro",
         f"{fixture}:{fixture}",
@@ -173,7 +175,7 @@ def compose_override(repository: Path, fixture: Path, binaries: Path) -> str:
       stack:
         condition: service_started
     environment:
-      KC_HTTP_PORT: \"8081\"
+      KC_HTTP_PORT: \"{keycloak_port}\"
       JAVA_OPTS_KC_HEAP: \"-Xms128m -Xmx512m\"
       JAVA_OPTS_APPEND: \"-XX:ActiveProcessorCount=2\"
     cpus: 2
@@ -196,10 +198,13 @@ def compose_override(repository: Path, fixture: Path, binaries: Path) -> str:
 
 def run(fixture: Path, repository: Path) -> None:
     binaries = binary_directory(fixture)
+    ports = fixture_ports(fixture)
+    if ports.keycloak is None:
+        raise SystemExit(f"{fixture} has no Keycloak service")
     project = f"baukit-web-session-{os.getpid()}"
     with tempfile.TemporaryDirectory(prefix="baukit-web-session-") as temporary:
         override = Path(temporary) / "compose.yaml"
-        override.write_text(compose_override(repository, fixture, binaries))
+        override.write_text(compose_override(repository, fixture, binaries, ports.keycloak))
         compose = [
             "docker",
             "compose",
@@ -225,6 +230,8 @@ def run(fixture: Path, repository: Path) -> None:
                     str(fixture),
                     "--inside",
                     str(binaries),
+                    "--ports",
+                    f"{ports.api},{ports.ops},{ports.keycloak}",
                 ],
                 check=True,
             )
@@ -241,10 +248,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--inside", type=Path, metavar="BINARIES")
+    parser.add_argument("--ports", metavar="API,OPS,KEYCLOAK")
     args = parser.parse_args()
     fixture = args.fixture.resolve()
     if args.inside is not None:
-        run_inside(fixture, args.inside)
+        api, ops, keycloak = (int(port) for port in args.ports.split(","))
+        run_inside(fixture, args.inside, FixturePorts(api, ops, keycloak))
     else:
         run(fixture, Path(__file__).resolve().parents[1])
 

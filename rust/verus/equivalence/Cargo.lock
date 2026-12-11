@@ -209,6 +209,7 @@ dependencies = [
  "baukit-openapi",
  "baukit-resilience",
  "baukit-telemetry",
+ "baukit-trace",
  "jiff",
  "metrics",
  "reqwest",
@@ -329,6 +330,7 @@ dependencies = [
 name = "baukit-sync"
 version = "0.41.1"
 dependencies = [
+ "baukit-trace",
  "jiff",
  "jiff-sqlx",
  "metrics",
@@ -358,6 +360,14 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "baukit-trace"
+version = "0.41.1"
+dependencies = [
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

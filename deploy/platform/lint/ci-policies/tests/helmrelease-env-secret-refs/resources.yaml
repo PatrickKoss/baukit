@@ -1,0 +1,59 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: credentials-file
+  namespace: demo
+spec:
+  interval: "30m"
+  chartRef:
+    kind: OCIRepository
+    name: loki
+  values:
+    env:
+      - name: LOG_LEVEL
+        value: info
+    singleBinary:
+      extraEnv:
+        - name: AWS_SHARED_CREDENTIALS_FILE
+          value: /etc/loki/object-storage/credentials
+      extraVolumes:
+        - name: object-storage-credentials
+          secret:
+            secretName: rustfs-root
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: component-extra-env
+  namespace: demo
+spec:
+  interval: "30m"
+  chartRef:
+    kind: OCIRepository
+    name: loki
+  values:
+    singleBinary:
+      extraEnv:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: rustfs-root
+              key: username
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: top-level-env
+  namespace: demo
+spec:
+  interval: "30m"
+  chartRef:
+    kind: OCIRepository
+    name: traefik
+  values:
+    env:
+      - name: API_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: api
+            key: token

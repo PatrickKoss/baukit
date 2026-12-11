@@ -240,6 +240,14 @@
       "groupSlug": "platform-observability-stack"
     },
     {
+      "description": "One PR per platform base: observability-monitors",
+      "matchFileNames": [
+        "deploy/platform/observability-monitors/**"
+      ],
+      "groupName": "platform observability-monitors",
+      "groupSlug": "platform-observability-monitors"
+    },
+    {
       "description": "One PR per platform base: overlays",
       "matchFileNames": [
         "deploy/platform/overlays/**"

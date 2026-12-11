@@ -33,7 +33,7 @@ baukit-core.workspace = true
 baukit-egress = { workspace = true, optional = true }
 baukit-resilience.workspace = true
 baukit-runtime.workspace = true
-baukit-trace = { workspace = true, default-features = false }
+baukit-trace = { workspace = true }
 baukit-telemetry = { workspace = true, features = ["tokio-metrics"] }
 jiff.workspace = true
 jiff-sqlx.workspace = true
