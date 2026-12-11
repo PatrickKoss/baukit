@@ -86,3 +86,20 @@ jobs:
       - env:
           BAUKIT_FUZZ_SECONDS: 600
         run: sh scripts/quality-gate.sh --step fuzz
+
+  simulation:
+    name: Every simulation seed up to 100000
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.0"
+      - env:
+          BAUKIT_SIM_SEEDS: 100000
+        run: make sim-long
