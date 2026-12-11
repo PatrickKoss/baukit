@@ -12,6 +12,14 @@ New queries wait for a connection. Latency rises first, then acquires time out
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=pool-usage expect="> 0.9"
+sum by (instance) (db_pool_connections_in_use{service="<service>", environment="<environment>"})
+/
+clamp_min(sum by (instance) (db_pool_connections_max{service="<service>", environment="<environment>"}), 1)
+```
+
 Usage per pod:
 
 ```promql

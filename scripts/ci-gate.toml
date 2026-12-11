@@ -149,7 +149,7 @@ memory_gb = 4
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
 [quality.tiers]
-release_only = ["platform-e2e", "native-android", "expo-sqlite", "expo-notifications", "platform-images", "kani", "verus", "fuzz"]
+release_only = ["runbook-queries", "platform-e2e", "native-android", "expo-sqlite", "expo-notifications", "platform-images", "kani", "verus", "fuzz"]
 
 [quality.gate_budget_minutes]
 full = 30
@@ -307,6 +307,13 @@ migrations = 30
 "scripts/mcp-remote-smoke.py" = ["fixtures"]
 "scripts/expo-android-conformance.sh" = ["expo-sqlite", "expo-notifications"]
 "scripts/check_docs_links.py" = ["docs-links"]
+# Runbook triage blocks and the alerts they answer; matching globs add up with docs/** and deploy/**.
+"docs/runbooks/**" = ["runbook-queries"]
+"deploy/observability/alerts/**" = ["runbook-queries"]
+"deploy/observability-platform/alerts/**" = ["runbook-queries"]
+"deploy/observability-platform/loki-rules/**" = ["runbook-queries"]
+"scripts/runbook-queries.sh" = ["runbook-queries"]
+"scripts/runbook_queries.py" = ["runbook-queries"]
 # platform-validate, which every run includes, runs it too.
 "scripts/kyverno-policies.sh" = ["kyverno-policies", "platform-e2e"]
 # The CLI embeds lint/ (agent rules, Rust lint tables, ast-grep rules) into generated products.

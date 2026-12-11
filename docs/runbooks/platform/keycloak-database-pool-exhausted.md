@@ -13,6 +13,12 @@ Logins, token refreshes and admin calls queue behind the pool and time out. Trae
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=awaiting-connections expect="> 0"
+max by (namespace, pod) (agroal_awaiting_count{container="keycloak"})
+```
+
 ```bash
 kubectl -n keycloak logs statefulset/keycloak --since=15m | grep -i -E 'acquisition|timeout'
 kubectl cnpg psql postgres-cluster -n postgres -- -c \

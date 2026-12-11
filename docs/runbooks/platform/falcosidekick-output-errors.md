@@ -13,6 +13,12 @@ events. With `alertmanager` failing, Critical and Warning events reach nobody's 
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=output-errors expect="> 0"
+sum by (destination) (increase(falcosecurity_falcosidekick_outputs_total{status="error"}[<window>]))
+```
+
 ```bash
 kubectl -n falco logs deploy/falco-falcosidekick --tail=100
 kubectl -n falco get networkpolicy

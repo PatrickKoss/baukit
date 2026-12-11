@@ -14,6 +14,12 @@ A restore would lose everything written since the last archived segment.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=seconds-since-archive expect="> 900"
+max by (namespace, pod) (cnpg_pg_stat_archiver_seconds_since_last_archival)
+```
+
 ```bash
 kubectl cnpg status <cluster> -n <namespace>
 kubectl -n <namespace> exec <pod> -c postgres -- psql -c 'select * from pg_stat_archiver'

@@ -12,6 +12,12 @@ commits, charts and security fixes do not deploy.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=sources-not-ready expect="> 0"
+max by (customresource_kind, exported_namespace, name) (gotk_resource_info{customresource_kind=~"GitRepository|OCIRepository|HelmRepository", ready="False"})
+```
+
 ```bash
 flux get sources all -A --status-selector ready=false
 kubectl -n <namespace> describe <kind> <name>

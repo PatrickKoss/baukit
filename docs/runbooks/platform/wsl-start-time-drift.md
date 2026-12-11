@@ -21,6 +21,12 @@ alert through.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=alertmanager-start-changes expect="> 4"
+changes(process_start_time_seconds{job="kube-prometheus-stack-alertmanager", container="alertmanager"}[10m])
+```
+
 ```bash
 kubectl -n observability exec alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- \
   sh -c 'cut -d" " -f22 /proc/1/stat; grep btime /proc/stat; cat /proc/uptime'

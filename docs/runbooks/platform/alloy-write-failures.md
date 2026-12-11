@@ -10,6 +10,12 @@ Logs from the node that pod runs on are missing in Loki for that window.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=dropped-entries expect="> 0"
+sum by (namespace, pod) (increase(loki_write_dropped_entries_total[<window>]))
+```
+
 ```bash
 kubectl -n observability logs <pod> --since=15m | grep -i 'loki.write'
 kubectl -n observability get pods -l app.kubernetes.io/name=loki -o wide

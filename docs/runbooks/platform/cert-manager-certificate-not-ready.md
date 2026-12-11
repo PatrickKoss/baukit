@@ -12,6 +12,12 @@ an error. An existing host keeps its old certificate until it expires.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=not-ready expect="== 1"
+max by (namespace, name) (certmanager_certificate_ready_status{condition=~"False|Unknown"})
+```
+
 ```bash
 kubectl -n <namespace> describe certificate <name>
 kubectl -n <namespace> get secret <secretName> -o jsonpath='{.metadata.annotations}'

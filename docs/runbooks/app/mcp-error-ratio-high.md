@@ -12,6 +12,14 @@ MCP clients (agents and tools) fail their tool calls. The rest of the API can be
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=mcp-error-ratio expect="> 0.05"
+sum(rate(mcp_requests_total{service="<service>", environment="<environment>", status=~"5.."}[5m]))
+/
+sum(rate(mcp_requests_total{service="<service>", environment="<environment>"}[5m]))
+```
+
 Codes over time:
 
 ```promql

@@ -16,6 +16,14 @@ reaches the failure limit is disabled and only probed, first after one hour.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=delivery-failure-ratio expect="> 0.1"
+sum(rate(suite_deliveries_total{service="<service>", environment="<environment>", outcome=~"retry|rejected|unauthorized|disabled"}[15m]))
+/
+sum(rate(suite_deliveries_total{service="<service>", environment="<environment>"}[15m]))
+```
+
 Outcomes over time:
 
 ```promql

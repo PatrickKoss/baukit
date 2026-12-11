@@ -14,6 +14,12 @@ file and does not start, so a failover or node drain takes the pod out until the
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=acl-load-failures expect="> 0"
+sum by (namespace, pod) (increase(redis_commands_failed_calls_total{cmd="acl|load"}[<window>]))
+```
+
 ```bash
 kubectl -n platform-redis logs <pod> -c acl-reload --since=30m | grep 'ACL LOAD'
 kubectl -n platform-redis get secret redis-ha-acl -o jsonpath='{.metadata.annotations}'

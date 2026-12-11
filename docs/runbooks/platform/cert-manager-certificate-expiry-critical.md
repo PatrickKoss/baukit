@@ -11,6 +11,12 @@ offline over HTTPS.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=days-left expect="< 7"
+min by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400
+```
+
 ```bash
 kubectl -n <namespace> describe certificate <name>
 kubectl -n <namespace> get certificaterequests,orders,challenges -o wide

@@ -25,6 +25,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Frontend](frontend.md): tokens, accessibility, navigation, localization, analytics, PWA and CSP.
 - [Navigation](navigation.md): `@baukit/navigation`, routes, back buttons, focus and reduced motion.
 - [Observability](observability.md): metrics, dashboards, alerts and runbook URLs.
+- [Alert triage](triage.md): run a runbook's triage queries and write new ones.
 - [Deploying](deploying.md): images, release workflows, GitOps and the Helm chart.
 - [Local platform](local-platform.md): run the platform on k3d.
 - [Quality gates](quality-gates.md): standard and strict gates, lanes and budgets.

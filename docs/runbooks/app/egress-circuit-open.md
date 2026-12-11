@@ -15,6 +15,12 @@ Five minutes open means several probes failed in a row, or the destination asked
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=circuit-state expect="== 2"
+max by (destination) (egress_circuit_state{service="<service>", environment="<environment>"})
+```
+
 Transitions, to tell a flapping breaker from one that never recovers:
 
 ```promql

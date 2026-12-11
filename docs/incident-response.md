@@ -33,6 +33,25 @@ usually set a shorter clock.
    database snapshots) before you change anything you cannot reproduce.
 5. Set reminders for 20 hours, 68 hours and the final-report dates.
 
+## Technical triage
+
+When an alert started the incident, its runbook gives the first queries. Run them before you
+change anything, so the incident log holds the state you found:
+
+1. `baukit observe triage --alert ALERT` (or `--payload FILE` with the Alertmanager webhook body)
+   runs the runbook's triage blocks and appends each query, its time range and a hash of the
+   redacted result to `.observe/evidence.ndjson`. Copy that file into the incident log.
+2. Note the first time each signal crossed its threshold. Widen `--window` up to `24h` to find it.
+   That time bounds when the event happened. The clocks above still start at awareness.
+3. Scope the blast radius from the alert labels and the results: which services, environments and
+   tenants, and whether personal data left its store. The answer decides the GDPR clock.
+4. Follow the runbook's `## Fix` only after step 1. A restart or rollback can destroy the evidence
+   the reports need.
+
+The results are redacted. Do not paste raw query output, logs or traces into the incident log or
+a report; they can hold the personal data the GDPR notices describe. [Alert
+triage](guide/triage.md) explains the triage blocks.
+
 ## Report templates
 
 Each template lists what the law asks for. Fill every line; write "unknown yet" rather than

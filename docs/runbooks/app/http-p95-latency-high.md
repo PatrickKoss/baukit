@@ -13,6 +13,12 @@ errors yet.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=p95-latency expect="> 0.5"
+baukit:http_request_duration_seconds:p95_5m{service="<service>", environment="<environment>"}
+```
+
 Slowest routes:
 
 ```promql

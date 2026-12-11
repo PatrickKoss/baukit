@@ -14,6 +14,12 @@ Some users wait noticeably on a share of their requests. Nothing fails, so error
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=latency-burn-rate-3d expect="> 1"
+baukit:http_request_latency:error_budget_burn_rate3d{service="<service>", environment="<environment>"}
+```
+
 Share of requests under the target per route, lowest first:
 
 ```promql

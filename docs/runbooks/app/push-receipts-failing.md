@@ -14,6 +14,14 @@ Users miss notifications the product believes were sent. A rejected receipt is n
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=receipt-rejection-ratio expect="> 0.1"
+sum(rate(push_receipts_total{service="<service>", environment="<environment>", outcome="rejected"}[15m]))
+/
+sum(rate(push_receipts_total{service="<service>", environment="<environment>"}[15m]))
+```
+
 Receipt outcomes over time:
 
 ```promql

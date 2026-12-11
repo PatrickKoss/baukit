@@ -32,6 +32,7 @@ jobs:
       sqlite: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.sqlite }}
       notifications: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.notifications }}
       platform: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.platform }}
+      runbooks: ${{ github.event_name == 'schedule' && 'true' || steps.filter.outputs.runbooks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +92,15 @@ jobs:
               - 'typescript/packages/localization-core/**'
               - 'typescript/packages/notifications-core/**'
               - 'typescript/packages/notifications-expo/**'
+            runbooks:
+              - '.github/workflows/ci.yml'
+              - 'deploy/tools.toml'
+              - 'docs/runbooks/**'
+              - 'deploy/observability/alerts/**'
+              - 'deploy/observability-platform/alerts/**'
+              - 'deploy/observability-platform/loki-rules/**'
+              - 'scripts/runbook-queries.sh'
+              - 'scripts/runbook_queries.py'
             platform:
               - '**/Cargo.lock'
               - '**/pnpm-lock.yaml'
@@ -365,6 +375,17 @@ jobs:
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
       - run: scripts/install-deploy-tools.sh
       - run: scripts/ci-gate.sh --step kyverno-policies
+
+  runbook-queries:
+    name: Runbook queries
+    needs: native-changes
+    if: needs.native-changes.outputs.runbooks == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci-gate.sh --step runbook-queries
 
   platform-e2e:
     name: Platform e2e

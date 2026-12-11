@@ -12,6 +12,12 @@ Nothing breaks yet. If renewal keeps failing, `BaukitCertManagerCertificateExpir
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=days-left expect="< 21"
+min by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400
+```
+
 ```bash
 kubectl -n <namespace> get certificate <name> -o wide
 kubectl -n <namespace> describe certificate <name>

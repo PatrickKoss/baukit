@@ -11,6 +11,17 @@ gaps.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=storage-usage expect="> 0.9"
+(
+  prometheus_tsdb_storage_blocks_bytes
+  + prometheus_tsdb_wal_storage_size_bytes
+  + prometheus_tsdb_head_chunks_storage_size_bytes
+)
+/ (prometheus_tsdb_retention_limit_bytes > 0)
+```
+
 ```bash
 kubectl -n observability get prometheus -o jsonpath='{.items[*].spec.retentionSize}'
 kubectl -n observability get pvc

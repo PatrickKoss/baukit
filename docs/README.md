@@ -29,6 +29,7 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Frontend](guide/frontend.md)
 - [Navigation](guide/navigation.md)
 - [Observability](guide/observability.md)
+- [Alert triage](guide/triage.md)
 - [Deploying](guide/deploying.md)
 - [Local platform](guide/local-platform.md)
 - [Quality gates](guide/quality-gates.md)

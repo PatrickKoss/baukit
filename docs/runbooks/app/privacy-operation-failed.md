@@ -13,6 +13,12 @@ legal deadlines, so treat every firing as a ticket, even a single one.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=failed-privacy-jobs expect="> 0"
+sum by (job_kind) (increase(worker_job_runs_total{service="<service>", environment="<environment>", outcome="failure", job_kind=~"identity\\.account\\.delete|data-subject\\..+"}[<window>]))
+```
+
 The failed operations and their codes:
 
 ```sql
@@ -49,3 +55,8 @@ max by (destination) (egress_circuit_state{service="<service>", destination=~"ke
 - A handler bug: roll back the worker image, then rerun.
 
 Record each failed request and its outcome in the privacy log, whatever the fix.
+
+## Escalation
+
+Product team during working hours. Page the product owner when a failed request is close to its
+legal deadline, and tell the privacy owner about every request that missed it.

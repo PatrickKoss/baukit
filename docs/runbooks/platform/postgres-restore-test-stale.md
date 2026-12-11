@@ -16,6 +16,12 @@ incident could turn out unrecoverable.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=days-since-restore-test expect="> 35"
+(time() - baukit_restore_test_last_success_timestamp_seconds) / 86400
+```
+
 Age of the last proof in days:
 
 ```promql

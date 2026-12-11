@@ -11,6 +11,14 @@ Dashboards cannot tell which version runs, and release correlation breaks. Traff
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=targets-without-build-info
+(up{service="<service>", environment="<environment>"} == 1)
+unless on (instance, job)
+(build_info{service="<service>", environment="<environment>"} == 1)
+```
+
 Targets without the series:
 
 ```promql

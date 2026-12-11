@@ -12,6 +12,12 @@ retry, which adds load and can push the p95 up next.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=p99-latency expect="> 1"
+baukit:http_request_duration_seconds:p99_5m{service="<service>", environment="<environment>"}
+```
+
 Slowest routes at p99:
 
 ```promql

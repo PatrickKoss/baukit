@@ -13,6 +13,12 @@ back, and every Kustomization that `dependsOn` it waits too.
 
 ## First checks
 
+The alert's own signal first:
+
+```promql triage id=not-ready expect="> 0"
+max by (customresource_kind, exported_namespace, name) (gotk_resource_info{customresource_kind=~"Kustomization|HelmRelease", ready="False"})
+```
+
 ```bash
 flux get kustomizations -A --status-selector ready=false
 flux get helmreleases -A --status-selector ready=false
