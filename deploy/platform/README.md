@@ -518,8 +518,10 @@ path-style addressing. The CNPG `ObjectStore` writes under
 external object storage values. Its bundled object store stays disabled by the
 pinned chart's default.
 
-The runtime `rustfs-root` Secrets retain `username` and `password` keys in
-`postgres` and `observability`. `postgres-backup-credentials` retains
+The runtime `rustfs-root` Secrets hold `username` and `password` keys and a
+`credentials` key, an AWS shared credentials file, in `postgres` and
+`observability`. Local Loki mounts `credentials` as a file and finds it through
+`AWS_SHARED_CREDENTIALS_FILE`, so no key sits in its environment. `postgres-backup-credentials` retains
 `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`. PostHog receives the same credentials
 in `posthog-object-storage` with the chart-required `root-user` and
 `root-password` keys. Existing secret state gains RustFS credentials on the

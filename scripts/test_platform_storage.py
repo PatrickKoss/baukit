@@ -94,15 +94,20 @@ class RuntimeStorageCredentialsTest(unittest.TestCase):
                 platform_apply_secret() { printf '%s\\n' "$*"; }
                 apply_runtime_identity
             """,
-            ).splitlines()
+            )
+            credentials = (
+                "--from-literal=credentials=[default]\n"
+                "aws_access_key_id = storage-access\n"
+                "aws_secret_access_key = storage-secret"
+            )
             expected = [
                 "postgres postgres-backup-credentials "
                 "--from-literal=ACCESS_KEY_ID=storage-access "
                 "--from-literal=ACCESS_SECRET_KEY=storage-secret",
                 "postgres rustfs-root --from-literal=username=storage-access "
-                "--from-literal=password=storage-secret",
+                f"--from-literal=password=storage-secret {credentials}",
                 "observability rustfs-root --from-literal=username=storage-access "
-                "--from-literal=password=storage-secret",
+                f"--from-literal=password=storage-secret {credentials}",
                 "posthog posthog-object-storage --from-literal=root-user=storage-access "
                 "--from-literal=root-password=storage-secret",
             ]

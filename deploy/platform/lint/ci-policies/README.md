@@ -1,7 +1,8 @@
 # Flux convention policies
 
 Kyverno `ValidatingPolicy` objects for Flux HelmRelease, HelmRepository, OCIRepository and
-Kustomization objects. They run only offline, from `validate.sh`, and never load into a cluster.
+Kustomization objects, and for CNPG `Pooler` objects, whose Deployment only the operator
+renders. They run only offline, from `validate.sh`, and never load into a cluster.
 Cluster policies live in `../../kyverno-policies/`.
 
 | Policy | Rule |
@@ -18,6 +19,8 @@ Cluster policies live in `../../kyverno-policies/`.
 | `kustomization-prune` | `prune: true` |
 | `kustomization-wait` | `wait: true` |
 | `kustomization-dead-health-checks` | no `healthChecks` list next to `wait: true` |
+| `helmrelease-env-secret-refs` | HelmRelease `env` and `extraEnv` values, top level or one section down, use no `secretKeyRef` |
+| `pooler-memory-limit-equals-request` | a CNPG `Pooler` declares the `bootstrap-controller` init container, and every template container's memory limit equals its request |
 
 There is no exception mechanism. Fix the base.
 

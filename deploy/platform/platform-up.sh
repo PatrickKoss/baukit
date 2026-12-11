@@ -174,7 +174,7 @@ status() {
   printf '\nLocal credentials (values are not printed):\n'
   printf '  All generated values: %s (mode 0600)\n' "$secrets_file"
   printf '  Grafana:              Secret observability/grafana-admin (admin-user, admin-password)\n'
-  printf '  RustFS:               Secret postgres/rustfs-root (username, password)\n'
+  printf '  RustFS:               Secret postgres/rustfs-root (username, password, credentials)\n'
   printf '  Product database:     Secret postgres/product-db-credentials (username, password)\n'
 }
 

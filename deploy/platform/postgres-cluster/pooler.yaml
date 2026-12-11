@@ -36,6 +36,16 @@ spec:
         app.kubernetes.io/part-of: baukit-platform
     spec:
       priorityClassName: platform-critical
+      # CNPG keeps resources set here on its bootstrap-controller init container. Without them it
+      # copies the pod-level spec.resources, which leaves the memory limit unset.
+      initContainers:
+        - name: bootstrap-controller
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
       containers:
         - name: pgbouncer
           resources:
