@@ -342,9 +342,13 @@ fn adr_problems(root: &Path, markdown: &[String]) -> Result<Vec<Problem>> {
     for path in adrs {
         let text = read(root, path)?.unwrap_or_default();
         found.extend(
-            adr_text_problems(&text, index.as_deref(), walk::file_name(Path::new(path.as_str())))
-                .into_iter()
-                .map(|message| Problem::new(Kind::Adr, path, message)),
+            adr_text_problems(
+                &text,
+                index.as_deref(),
+                walk::file_name(Path::new(path.as_str())),
+            )
+            .into_iter()
+            .map(|message| Problem::new(Kind::Adr, path, message)),
         );
     }
     Ok(found)
