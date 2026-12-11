@@ -207,6 +207,19 @@ fn a_complete_release_becomes_one_signed_archive_with_a_manifest() -> Result<()>
 }
 
 #[test]
+fn the_committed_architecture_description_joins_the_controls() -> Result<()> {
+    let product = Product::new()?;
+    product.write("docs/architecture.md", "# Architecture of shop\n")?;
+    let report = collect(&product.request(), &release_assets(), &FakeSigner)?;
+    let bundle = extract(&report.archive)?;
+    assert_eq!(
+        fs::read_to_string(bundle.join("controls/architecture.md"))?,
+        "# Architecture of shop\n"
+    );
+    Ok(())
+}
+
+#[test]
 fn local_attestations_join_the_release_assets() -> Result<()> {
     let product = Product::new()?;
     product.write("attest/web.cdx.json", "{}")?;

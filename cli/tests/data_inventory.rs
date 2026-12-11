@@ -357,6 +357,26 @@ fn compliance_render_matches_the_golden_documents() -> anyhow::Result<()> {
 }
 
 #[test]
+fn c5_architecture_criteria_render_only_with_an_architecture_description() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = platform_product(parent.path())?;
+    let with = parent.path().join("with");
+    render(&root, Some(&with))?;
+    let criteria = fs::read_to_string(with.join("c5-architecture.md"))?;
+    for criterion in ["COS-03", "COS-04", "COS-06", "OIS-03"] {
+        assert!(
+            criteria.contains(&format!("| {criterion} |")),
+            "{criterion}"
+        );
+    }
+    fs::remove_file(root.join("docs/architecture.md"))?;
+    let without = parent.path().join("without");
+    render(&root, Some(&without))?;
+    assert!(!without.join("c5-architecture.md").exists());
+    Ok(())
+}
+
+#[test]
 fn a_product_control_with_a_baukit_id_is_rejected() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let root = platform_product(parent.path())?;

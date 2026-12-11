@@ -17,6 +17,17 @@ The template generated this file from the capabilities in `baukit.toml`. Each pr
 {% endif %}| Telemetry and logs | operational | TODO(owner) | TODO(owner) |
 | Product data classes | TODO(owner) | TODO(owner) | TODO(owner) |
 
+## Trust zones
+
+The zones are the subgraphs of the container view in [architecture.md](architecture.md), which `baukit architecture` renders from the same capabilities. Each trust boundary below crosses from one zone to another.
+
+| Zone | Holds |
+|---|---|
+{% if context.web or context.mobile or context.mcp %}| Clients | {% if context.web %}web app{% endif %}{% if context.web and (context.mobile or context.mcp) %}, {% endif %}{% if context.mobile %}mobile app{% endif %}{% if context.mobile and context.mcp %}, {% endif %}{% if context.mcp %}MCP client{% endif %} |
+{% endif %}{% if context.backend %}| Application: {{ context.app_name }} | API{% if context.worker %}, worker{% endif %}, migration job |
+| Data | PostgreSQL |
+{% endif %}{% if context.backend and (context.auth_enabled or context.platform) %}| External services | the egress recipients in `data-inventory.toml`{% if context.auth_enabled %} and the identity provider{% endif %}{% if context.platform %} and the suite hub{% endif %} |
+{% endif %}
 ## Trust boundaries
 
 | Boundary | Entry points | Identity |
