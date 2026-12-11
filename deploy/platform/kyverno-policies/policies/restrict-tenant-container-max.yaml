@@ -8,10 +8,9 @@ metadata:
     policies.kyverno.io/title: Restrict tenant container max overrides
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
-      The annotations baukit.dev/container-max-cpu and baukit.dev/container-max-memory raise the
-      per-container max of a tenant's default-limits LimitRange. They must be valid quantities between
-      the LimitRange default limit (500m, 256Mi) and 8 CPU, 8Gi, and a tenant's own service accounts
-      may not change them.
+      The annotation baukit.dev/container-max-memory raises the per-container memory max of a
+      tenant's default-limits LimitRange. It must be a valid quantity between the LimitRange default
+      limit (256Mi) and 8Gi, and a tenant's own service accounts may not change it.
 spec:
   validationActions:
     - Deny
@@ -27,37 +26,25 @@ spec:
   variables:
     - name: annotations
       expression: object.metadata.?annotations.orValue({})
-    - name: cpu
-      expression: variables.annotations[?"baukit.dev/container-max-cpu"].orValue("2")
     - name: memory
       expression: variables.annotations[?"baukit.dev/container-max-memory"].orValue("2Gi")
     - name: oldAnnotations
       expression: >-
         request.?operation.orValue("") == "UPDATE" ? oldObject.metadata.?annotations.orValue({}) : {}
-    - name: overrideKeys
-      expression: '["baukit.dev/container-max-cpu", "baukit.dev/container-max-memory"]'
+    - name: overrideKey
+      expression: '"baukit.dev/container-max-memory"'
     - name: overrideChanged
       expression: >-
-        variables.overrideKeys.exists(k,
-          variables.annotations[?k].orValue("") != variables.oldAnnotations[?k].orValue(""))
+        variables.annotations[?variables.overrideKey].orValue("") !=
+        variables.oldAnnotations[?variables.overrideKey].orValue("")
     - name: ownServiceAccount
       expression: >-
         request.?userInfo.?username.orValue("").startsWith("system:serviceaccount:" + object.metadata.name + ":")
   validations:
-    - expression: isQuantity(variables.cpu)
-      messageExpression: >-
-        "baukit.dev/container-max-cpu must be a Kubernetes quantity such as 4 or 3500m, not " +
-        variables.cpu + "."
     - expression: isQuantity(variables.memory)
       messageExpression: >-
         "baukit.dev/container-max-memory must be a Kubernetes quantity such as 6Gi, not " +
         variables.memory + "."
-    - expression: >-
-        !isQuantity(variables.cpu) ||
-        (quantity(variables.cpu).compareTo(quantity("500m")) >= 0 &&
-         quantity(variables.cpu).compareTo(quantity("8")) <= 0)
-      message: >-
-        baukit.dev/container-max-cpu must lie between the LimitRange default limit 500m and 8.
     - expression: >-
         !isQuantity(variables.memory) ||
         (quantity(variables.memory).compareTo(quantity("256Mi")) >= 0 &&
@@ -66,5 +53,5 @@ spec:
         baukit.dev/container-max-memory must lie between the LimitRange default limit 256Mi and 8Gi.
     - expression: "!variables.ownServiceAccount || !variables.overrideChanged"
       message: >-
-        A namespace's own service accounts may not change baukit.dev/container-max-cpu or
-        baukit.dev/container-max-memory. The platform operator sets them in the platform repo.
+        A namespace's own service accounts may not change baukit.dev/container-max-memory. The
+        platform operator sets it in the platform repo.

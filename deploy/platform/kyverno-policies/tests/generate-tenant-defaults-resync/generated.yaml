@@ -51,10 +51,8 @@ spec:
     - type: Container
       defaultRequest:
         cpu: 50m
-        memory: 64Mi
+        memory: 256Mi
       default:
-        cpu: 500m
         memory: 256Mi
       max:
-        cpu: "3"
         memory: 5Gi
