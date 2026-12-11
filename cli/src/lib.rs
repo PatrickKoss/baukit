@@ -51,8 +51,8 @@ pub use dockerfile::{
 pub use doctor::doctor;
 pub use doctor_layout::{DoctorPaths, DoctorWaiver};
 pub use generate::{
-    NewOptions, RENDERED_SKILLS, SKILL_ROOTS, generate_gitops, generate_new, generate_scaffolds,
-    plan_new,
+    NewOptions, RENDERED_SKILLS, SKILL_ROOTS, generate_flags, generate_gitops, generate_new,
+    generate_scaffolds, plan_new,
 };
 pub use manifest::{
     AnalyticsAdapter, AppManifest, AuthProvider, BaukitDependency, Capabilities, Dependencies,

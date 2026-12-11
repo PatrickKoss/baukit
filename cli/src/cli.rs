@@ -293,6 +293,12 @@ pub enum GenerateCommand {
     },
     /// Generate TypeScript declarations from the committed OpenAPI schema.
     OpenapiClient,
+    /// Render the Rust flag constants, TypeScript flag types and flagd flag file from flags.toml.
+    Flags {
+        /// Fail if a committed file differs from the render.
+        #[arg(long)]
+        check: bool,
+    },
     /// Add the deploy/gitops overlays and the release and promote workflows that are missing.
     Gitops,
     /// Add models/README.md and compliance/controls.toml when they are missing.
