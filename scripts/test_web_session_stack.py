@@ -12,22 +12,24 @@ SPEC = importlib.util.spec_from_file_location("web_session_stack", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 STACK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(STACK)
+PORTS = STACK.FixturePorts(api=8180, ops=9190, keycloak=8181)
 
 
 class WebSessionStackTest(unittest.TestCase):
     def test_override_publishes_no_host_ports_and_shares_the_keycloak_network(self) -> None:
         override = STACK.compose_override(
-            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug")
+            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug"), PORTS.keycloak
         )
         self.assertEqual(override.count("ports: !reset []"), 3)
         self.assertIn("network_mode: service:stack", override)
         self.assertIn('"/repo:/repo:ro"', override)
         self.assertIn('"/repo/fixture:/repo/fixture"', override)
         self.assertIn('"/cargo/target/debug:/cargo/target/debug:ro"', override)
+        self.assertIn('KC_HTTP_PORT: "8181"', override)
 
     def test_stack_gives_chromium_more_than_the_default_shared_memory(self) -> None:
         override = STACK.compose_override(
-            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug")
+            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug"), PORTS.keycloak
         )
         stack = override.split("  stack:\n", 1)[1]
         self.assertIn("    shm_size: 1g\n", stack)
@@ -52,13 +54,15 @@ class WebSessionStackTest(unittest.TestCase):
                 fixture.mkdir()
                 (fixture / "compose.yaml").write_text(compose)
                 with patch.dict(STACK.os.environ, {}, clear=True):
-                    environment = STACK.backend_environment(fixture)
+                    environment = STACK.backend_environment(fixture, PORTS)
                 self.assertEqual(STACK.erasure_state(fixture), state)
                 self.assertEqual(environment.get("APP__AUTH__IDENTITY_ADMIN_CLIENT_SECRET"), secret)
+                self.assertEqual(environment["APP__HTTP__PORT"], "8180")
+                self.assertEqual(environment["APP__OPS__PORT"], "9190")
 
     def test_playwright_workers_match_the_stack_cpus(self) -> None:
         override = STACK.compose_override(
-            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug")
+            Path("/repo"), Path("/repo/fixture"), Path("/cargo/target/debug"), PORTS.keycloak
         )
         self.assertIn(f"    cpus: {STACK.STACK_CPUS}\n", override.split("  stack:\n", 1)[1])
 
@@ -70,7 +74,10 @@ class WebSessionStackTest(unittest.TestCase):
                     if fail and "up" in command:
                         raise subprocess.CalledProcessError(1, command)
 
-                with patch.object(STACK, "run_process", side_effect=run) as mocked:
+                with (
+                    patch.object(STACK, "fixture_ports", return_value=PORTS),
+                    patch.object(STACK, "run_process", side_effect=run) as mocked,
+                ):
                     if fail_startup:
                         with self.assertRaises(subprocess.CalledProcessError):
                             STACK.run(Path("/repo/fixture"), Path("/repo"))
