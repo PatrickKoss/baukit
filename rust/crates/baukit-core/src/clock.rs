@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use jiff::Timestamp;
+pub use jiff::Timestamp;
 
 /// Source of the current wall time and monotonic time.
 pub trait Clock: Send + Sync + 'static {

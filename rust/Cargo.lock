@@ -733,6 +733,7 @@ dependencies = [
  "axum",
  "baukit-auth",
  "baukit-config",
+ "baukit-core",
  "baukit-http",
  "baukit-resilience",
  "baukit-telemetry",

@@ -3,6 +3,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_telemetry::MetricLabel;
 
 use crate::{AmountBudgetStore, RateLimitFailMode};
@@ -71,22 +72,6 @@ pub trait AmountBudget: Send + Sync + 'static {
         amount: u64,
         window: BudgetWindow,
     ) -> impl Future<Output = AmountBudgetDecision> + Send;
-}
-
-/// Clock used to select a fixed window.
-pub trait BudgetClock: Send + Sync + 'static {
-    /// Returns the current UTC instant.
-    fn now(&self) -> SystemTime;
-}
-
-/// Clock backed by [`SystemTime::now`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SystemBudgetClock;
-
-impl BudgetClock for SystemBudgetClock {
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
-    }
 }
 
 /// An epoch-aligned fixed-window definition.
@@ -234,27 +219,27 @@ pub enum FixedWindowBudgetOptionsError {
 
 /// Fixed-window amount budget backed by an injected store and clock.
 #[derive(Clone, Debug)]
-pub struct FixedWindowAmountBudget<S, C = SystemBudgetClock> {
+pub struct FixedWindowAmountBudget<S, C = SystemClock> {
     store: S,
     options: FixedWindowBudgetOptions,
     clock: C,
 }
 
-impl<S> FixedWindowAmountBudget<S, SystemBudgetClock>
+impl<S> FixedWindowAmountBudget<S, SystemClock>
 where
     S: AmountBudgetStore,
 {
     /// Creates a budget that uses the system clock.
     #[must_use]
     pub fn new(store: S, options: FixedWindowBudgetOptions) -> Self {
-        Self::with_clock(store, options, SystemBudgetClock)
+        Self::with_clock(store, options, SystemClock)
     }
 }
 
 impl<S, C> FixedWindowAmountBudget<S, C>
 where
     S: AmountBudgetStore,
-    C: BudgetClock,
+    C: Clock,
 {
     /// Creates a budget with an injected clock.
     #[must_use]
@@ -280,16 +265,18 @@ where
 impl<S, C> AmountBudget for FixedWindowAmountBudget<S, C>
 where
     S: AmountBudgetStore,
-    C: BudgetClock,
+    C: Clock,
 {
     async fn consume(&self, subject: &str, amount: u64) -> AmountBudgetDecision {
-        let now = self.clock.now();
-        let Some(window) = self.options.window.at(now) else {
+        let now = SystemTime::try_from(self.clock.now()).ok();
+        let Some((now, window)) =
+            now.and_then(|now| self.options.window.at(now).map(|window| (now, window)))
+        else {
             tracing::warn!(
                 namespace = self.options.namespace(),
                 "amount-budget clock is outside the supported range"
             );
-            return self.after_error(now, None);
+            return self.after_error(now.unwrap_or(SystemTime::UNIX_EPOCH), None);
         };
         match self
             .store
@@ -336,7 +323,13 @@ where
         amount: u64,
         window: BudgetWindow,
     ) -> AmountBudgetDecision {
-        let now = self.clock.now();
+        let Ok(now) = SystemTime::try_from(self.clock.now()) else {
+            tracing::warn!(
+                namespace = self.options.namespace(),
+                "amount-budget clock is outside the supported range"
+            );
+            return self.after_error(window.reset_at, Some(window));
+        };
         if window.reset_at <= now {
             record(self.options.namespace(), "released");
             return AmountBudgetDecision {
@@ -465,9 +458,13 @@ mod tests {
         }
     }
 
-    impl BudgetClock for TestClock {
-        fn now(&self) -> SystemTime {
-            *self.0.lock().expect("clock")
+    impl Clock for TestClock {
+        fn now(&self) -> baukit_core::clock::Timestamp {
+            baukit_core::clock::Timestamp::try_from(*self.0.lock().expect("clock")).expect("timestamp")
+        }
+
+        fn instant(&self) -> std::time::Instant {
+            SystemClock.instant()
         }
     }
 

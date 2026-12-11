@@ -22,6 +22,7 @@ browser-session = ["baukit-auth/browser-session"]
 axum.workspace = true
 baukit-auth.workspace = true
 baukit-config.workspace = true
+baukit-core.workspace = true
 baukit-http.workspace = true
 baukit-resilience = { workspace = true, features = ["startup"] }
 baukit-telemetry.workspace = true
