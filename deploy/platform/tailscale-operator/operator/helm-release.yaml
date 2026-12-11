@@ -44,6 +44,11 @@ spec:
           memory: 256Mi
         limits:
           memory: 256Mi
+      # tsnet keeps its state under os.UserConfigDir, which is /.config for a UID without a home
+      # directory, and the image's / belongs to root.
+      extraEnv:
+        - name: XDG_CONFIG_HOME
+          value: /tmp
       podSecurityContext:
         runAsNonRoot: true
         runAsUser: 65532

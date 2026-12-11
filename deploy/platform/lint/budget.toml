@@ -9,15 +9,15 @@
 #     require-emptydir-sizelimit; plugin 0.16.0 has no sizeLimit setting for it.
 # 18: cnpg-tenant-roles lets the CNPG operator and plugin-barman-cloud create each Cluster's Role,
 #     which reads that Cluster's Secrets by resourceNames (CNPG roles.go, plugin specs/role.go).
-# 19-22: restrict-secret-list-rbac. Each operator reconciles Secrets named by user objects at
-#     runtime, so resourceNames cannot list them: cert-manager-secret-rbac (Certificate TLS, ACME
-#     and CA keys; cainjector CA sources), cnpg-operator-secret-rbac (Cluster credentials,
-#     ObjectStore keys), traefik-secret-rbac (route TLS in every namespace), tailscale-secret-rbac
-#     (per-proxy state Secrets in the tailscale namespace).
-# 23: posthog-env-secrets. posthog/posthog release-1.43.1 and clickhouse-server 22.8 read their
+# 19-20: restrict-secret-list-rbac. Each operator reconciles Secrets named by user objects at
+#     runtime, so resourceNames cannot list them: operator-secret-rbac (cert-manager Certificate
+#     TLS, ACME and CA keys and cainjector CA sources; CNPG Cluster credentials and ObjectStore
+#     keys; Traefik route TLS in every namespace), tailscale-secret-rbac (per-proxy state Secrets
+#     in the tailscale namespace).
+# 21: posthog-env-secrets. posthog/posthog release-1.43.1 and clickhouse-server 22.8 read their
 #     credentials from env only (SECRET_KEY, POSTHOG_DB_PASSWORD, CLICKHOUSE_PASSWORD, ...).
-# 24: falcosidekick-env-config. falcosidekick chart 0.14.1 loads its config Secret via envFrom
+# 22: falcosidekick-env-config. falcosidekick chart 0.14.1 loads its config Secret via envFrom
 #     and has no file option; the Secret holds no credential.
-# 25: hcloud-csi-node. The Hetzner CSI node plugin mounts volumes on the host as a privileged
+# 23: hcloud-csi-node. The Hetzner CSI node plugin mounts volumes on the host as a privileged
 #     root container with host paths; chart 2.25.0 has no value to change that.
-policy_exceptions = 25
+policy_exceptions = 23
