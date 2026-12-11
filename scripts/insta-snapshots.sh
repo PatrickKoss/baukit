@@ -1,3 +1,4 @@
+#!/bin/sh
 # Sourced by rust-tests.sh and cli-tests.sh. insta_begin makes a missing or changed snapshot
 # fail the run instead of writing a new file, and asks insta to list every snapshot a test
 # read. insta_reject_unreferenced then fails on a .snap file no test read, without running the

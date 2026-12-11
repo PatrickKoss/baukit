@@ -29,7 +29,8 @@ case "$1 $2" in
   "nextest run")
     echo "nextest $BAUKIT_TEST_POSTGRES_SERVER_URL" >> "$FAKE_LOG"
     echo "insta update=$INSTA_UPDATE" >> "$FAKE_LOG"
-    [ -z "${FAKE_SNAPSHOT_REFERENCE:-}" ] || echo "$FAKE_SNAPSHOT_REFERENCE" >> "$INSTA_SNAPSHOT_REFERENCES_FILE"
+    references=$INSTA_SNAPSHOT_REFERENCES_FILE
+    [ -z "${FAKE_SNAPSHOT_REFERENCE:-}" ] || echo "$FAKE_SNAPSHOT_REFERENCE" >> "$references"
     mkdir -p "$FAKE_TARGET/nextest/gate"
     echo "<testsuites/>" > "$FAKE_TARGET/nextest/gate/junit.xml"
     if [ -n "${FAKE_NEXTEST_SLEEP:-}" ]; then

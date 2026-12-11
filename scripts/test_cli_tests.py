@@ -15,7 +15,8 @@ case "$1 $2" in
   "nextest --version") echo "cargo-nextest ${FAKE_NEXTEST_VERSION} (abc 2026-01-01)" ;;
   "nextest run")
     echo "nextest $*" >> "$FAKE_LOG"
-    [ -z "${FAKE_SNAPSHOT_REFERENCE:-}" ] || echo "$FAKE_SNAPSHOT_REFERENCE" >> "$INSTA_SNAPSHOT_REFERENCES_FILE"
+    references=$INSTA_SNAPSHOT_REFERENCES_FILE
+    [ -z "${FAKE_SNAPSHOT_REFERENCE:-}" ] || echo "$FAKE_SNAPSHOT_REFERENCE" >> "$references"
     mkdir -p "$FAKE_TARGET/nextest/gate"
     echo "<testsuites/>" > "$FAKE_TARGET/nextest/gate/junit.xml"
     exit "${FAKE_NEXTEST_STATUS:-0}" ;;
@@ -83,7 +84,9 @@ class CliTestsScriptTests(unittest.TestCase):
         result = self.run_script(BAUKIT_INSTA_UNREFERENCED="reject")
         self.assertEqual(result.returncode, 1)
         self.assertIn(str(stray.resolve()), result.stderr)
-        read = self.run_script(BAUKIT_INSTA_UNREFERENCED="reject", FAKE_SNAPSHOT_REFERENCE=str(stray))
+        read = self.run_script(
+            BAUKIT_INSTA_UNREFERENCED="reject", FAKE_SNAPSHOT_REFERENCE=str(stray)
+        )
         self.assertEqual(read.returncode, 0, read.stderr)
 
     def test_refuses_a_nextest_other_than_the_pin(self):
