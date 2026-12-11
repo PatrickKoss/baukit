@@ -55,8 +55,13 @@ last section of [brief-common.md](brief-common.md)):
 3. Rerun every acceptance command in the agent's worktree yourself and compare exit codes with the report.
 4. If a new rule or test claims to fail without the change, revert the change, run it, see it fail, restore.
 5. Weak work goes back: write the reasons as a numbered list (file, line, what is wrong, what done looks like)
-   and send it to the same agent. Do not fix it yourself unless it is a one-line merge conflict.
-6. Only after your own checks pass: merge the agent branch into the integration branch, mark the tasks `[x]`
+   and send it to the same agent. Do not fix it yourself unless it is a one-line merge conflict. Add a Log line
+   `Sent back: <agent>, <task>, <reasons in one line>`; `baukit-correct` reads these.
+6. When two hand-backs of a task fail the same acceptance command and the attempts share an assumption (about
+   an API, the environment, a tool's behavior), stop sending it back. Write the assumption into the Log, test it
+   directly with a command of its own, and write the brief for the third attempt from that result. (Adapted
+   from pstack, cursor/plugins, MIT.)
+7. Only after your own checks pass: merge the agent branch into the integration branch, mark the tasks `[x]`
    and add one Log line per verified hand-back: date, agent, tasks, commit sha, the commands you reran.
 
 ## Tiered verification

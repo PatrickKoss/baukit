@@ -38,5 +38,8 @@ the file, the line and what done looks like.
 - [ ] Every changed path is owned by the brief or named in the report as a minimal outside change.
 - [ ] No unrelated refactor, rename, formatting sweep or dependency bump.
 - [ ] Every "passes" in the report has a command and an exit code, and your rerun agrees.
+- [ ] No speed or size claim from a single run. A timing, throughput or size number comes with several runs,
+  a range, and the factor that limits it (CPU, disk, network, a cache, a lock), so it cannot be a measurement
+  of something else. (After `benchmark-checklist` in pstack, cursor/plugins, MIT.)
 - [ ] Docs and changelog describe what changed, in the repo's style.
 - [ ] Nothing private (internal repo names, hosts, local paths) in a public repo.

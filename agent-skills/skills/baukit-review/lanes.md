@@ -63,6 +63,28 @@ Hand-rolled code where a baukit crate or package already does the job.
   where `scripts/test_docs_inventory.py` covers the docs. Check by hand that every alert has a runbook.
 - The README and guide pages describe what the scope changed. Commands named in docs exist.
 
+## break (diff scope only)
+
+Tries to break the change instead of reading it. Adapted from the `interrogate` and `blast-radius` skills in
+pstack (cursor/plugins, MIT). Runs only for `diff <base>`; skip it for `all` and a path. It runs on the second
+vendor (see "Second vendor" in SKILL.md).
+
+1. Work in a throwaway worktree at the reviewed sha: `git worktree add <state-dir>/break-wt <sha>`. Never edit
+   the reviewed checkout.
+2. Blast radius: list every caller, consumer and config of the changed functions, types, routes, schemas and
+   flags, across workspaces and templates. A change that looks local but reaches generated products counts
+   as reaching them.
+3. Name the one fact the change is safe because of: "callers never pass an empty list", "the migration runs
+   before the new code reads the column", "this id is always owned by the caller". One sentence.
+4. Prove or refute that fact against the real code: a script or test that calls the changed code with the
+   input that would break the fact. No mocks of the code under test.
+5. Save the repro under `<state-dir>/repro/RV-<n>/` with a one-line run command. That command is the
+   finding's evidence command, and it must exit non-zero while the bug exists.
+6. If the fact holds, record the repro and its passing output in the Log as checked, not as a finding.
+
+A break finding's Owns includes turning the repro into a regression test in the repo's own suite. Remove
+the worktree when the lane ends: `git worktree remove <state-dir>/break-wt`.
+
 ## qa (optional)
 
 Run the `qa` skill against the running app and turn its report entries into findings. The evidence command
