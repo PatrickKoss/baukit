@@ -38,6 +38,12 @@ paths = [
 ]
 
 [[allowlists]]
+description = "Twin replay script: the fixed UUID idempotency key its erasure replay sends, flagged by generic-api-key"
+condition = "AND"
+commits = ["d89387defc2e0c48bdde867244d904590d4b0861"]
+paths = ['''^scripts/twin-diff/replay\.mjs$''']
+
+[[allowlists]]
 description = "flux-tenancy e2e fixture: a placeholder SOPS Secret whose age key is the empty string"
 condition = "AND"
 commits = ["036e31ddf997d2480e23b2006e5786b147ab420d"]
