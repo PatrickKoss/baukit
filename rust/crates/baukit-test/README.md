@@ -512,7 +512,9 @@ queued status, header, body, or pending responses and records only a call count.
 request headers, paths, bodies, or credentials. Pass product-authored responses to
 `CredentialProbeConformanceCases`, then use `check_credential_probe_conformance` with a closure that
 builds the product adapter against the supplied loopback origin. Baukit does not need a provider name
-or a branch for provider-specific scope and response rules.
+or a branch for provider-specific scope and response rules. Every case also requires an
+`egress.request` span, so an adapter that calls the provider with a raw `reqwest::Client` instead of
+`baukit_egress::GuardedClient` fails.
 
 ## Inbox and webhook fixtures
 
@@ -668,6 +670,15 @@ the line and field, never the value. An empty capture fails too.
 `assert_job_observability` takes the handler's `job_types()`, the exported spans and a Prometheus
 scrape. Each kind needs a `worker_job_runs_total` sample above zero and a `job {kind}` span. The
 runner registers zero-valued series at startup, so run one job of each kind first.
+
+`assert_routes_traced` is the span-only check. It takes the router, the OpenAPI document and the
+capture, sends one bodyless request per operation with `PLACEHOLDER_PATH_VALUE` in each path
+parameter, and requires an `http.request` span with that operation's `http.route`. A 401 or any other
+status passes as long as the span exists. A missing span names the operation.
+
+`assert_jobs_traced` (feature `jobs`) runs each kind in `job_types()` once on a `WorkerRunner` over an
+in-memory store and requires a `job {kind}` span with `job_kind`. A kind that fails still passes when
+the runner opened its span. Pass `(kind, payload)` pairs for kinds that need more than `{}`.
 
 `assert_dependency_readiness` takes the operations router, a `DependencyReadinessCase` naming the
 readiness check, and a `DependencyFault` such as `postgres.fault()?`. It requires `/readyz` to pass,
