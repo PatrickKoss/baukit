@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Prove with Z3 that the platform RBAC and the Kyverno RBAC policies admit no forbidden grant.
 
+S-01: tenant RBAC.
+
 Each query asks Z3 for a counterexample. unsat means none exists, so the property holds for every
 request and every Role the policies admit, not only for the test cases in kyverno-policies/tests.
 
@@ -11,7 +13,7 @@ policy pins the sha256 of its spec: an edit to the policy fails the check until 
 updated to match.
 
 Guards: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml
-Mutant: restrict-rbac-escalation.yaml: `"list", "watch", "*"` -> `"list", "watch"`
+Mutant: deploy/platform/kyverno-policies/policies/restrict-rbac-escalation.yaml: `== ""` -> `!= ""`
 """
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+mod artifacts;
 mod calls;
 mod caps;
 mod headers;
@@ -9,6 +10,7 @@ use std::{collections::BTreeSet, path::Path};
 use anyhow::Result;
 
 use self::{
+    artifacts::ArtifactParser,
     calls::CallFinder,
     headers::{HeaderParser, Proof},
     tree::Tree,
@@ -27,7 +29,9 @@ const PROVER_ADMIN: [&str; 2] = ["setup", "--version"];
 /// Every proof has a header that names production code it really runs, every Verus twin has an
 /// equivalence test, and a script or workflow runs `cargo kani` once a harness exists. A product
 /// also stays under the caps of ADR 0027, which `[proofs.caps]` in `baukit.toml` may raise with a
-/// reason. The rule reads source text and runs no prover.
+/// reason. In baukit, every TLA+ model and SMT check under `models/` and
+/// `deploy/platform/lint/policy-smt` has a header that names the files it guards. The rule reads
+/// source text and runs no prover.
 pub struct Proofs;
 
 impl Rule for Proofs {
@@ -75,6 +79,9 @@ impl Rule for Proofs {
                 format!("no script or workflow runs `{PROVER}` for the {harnesses} Kani harnesses"),
             ));
         }
+        if !is_product {
+            findings.extend(artifact_findings(context.root)?);
+        }
         if is_product {
             let fuzz_targets = tree
                 .sources
@@ -106,6 +113,16 @@ fn proof_findings(proof: &Proof, tree: &Tree, calls: &CallFinder, path: &str) ->
             Finding::error(NAME, path, format!("{}: {error}", proof.name)).at_line(proof.line)
         })
         .collect()
+}
+
+fn artifact_findings(root: &Path) -> Result<Vec<Finding>> {
+    let mut findings = Vec::new();
+    for artifact in ArtifactParser::new()?.collect(root)? {
+        for error in ArtifactParser::errors(&artifact, root)? {
+            findings.push(Finding::error(NAME, &artifact.path, error));
+        }
+    }
+    Ok(findings)
 }
 
 /// Files whose code sits in a `verus!` block.
@@ -212,6 +229,16 @@ mod tests {
                     tree.header_errors(proof)
                         .into_iter()
                         .map(|error| format!("{}: {}: {error}", proof.path, proof.name)),
+                );
+            }
+            let mut names = names;
+            for artifact in ArtifactParser::new()?.collect(root.path())? {
+                let plan_id = artifact.plan_id.as_deref().unwrap_or("-");
+                names.push(format!("{plan_id} {}", artifact.path));
+                errors.extend(
+                    ArtifactParser::errors(&artifact, root.path())?
+                        .into_iter()
+                        .map(|error| format!("{}: {error}", artifact.path)),
                 );
             }
             assert_eq!(names, case.proofs, "{}", case.name);

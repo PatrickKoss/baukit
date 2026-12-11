@@ -1,4 +1,7 @@
 ------------------------------ MODULE SuiteLink ------------------------------
+\* M-04: suite account linking for one link request.
+\* Guards: rust/crates/baukit-suite/src/services/link.rs
+\* Mutant: models/SuiteLink/SuiteLink.tla: `IN IF ok /\ delivered` -> `IN IF delivered`
 (* Suite account linking between an initiator app I and an authorizer app A
    for one link request. See README.md for the mapping to baukit-suite. *)
 EXTENDS Naturals, FiniteSets

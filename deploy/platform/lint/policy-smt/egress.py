@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Prove with Z3 that only AllowPrivate and operator endpoints reach private address space.
 
+S-02: egress address policy.
+
 fixtures/egress/generated-v1.json holds the address tables of baukit-egress, written by the
 crate itself. This script rebuilds AddressPolicy::permits over those tables as bit-vector
 formulas and asks Z3 for an address that PublicOnly, PublicHttp, AllowLoopback or a tenant
@@ -10,7 +12,7 @@ table that drops a range is sat. IPv4-mapped and NAT64 addresses are checked thr
 address they carry.
 
 Guards: rust/crates/baukit-egress/src/policy.rs
-Mutant: policy.rs: `(Ipv4Addr::new(100, 64, 0, 0), 10),` -> ``
+Mutant: rust/crates/baukit-egress/src/policy.rs: `(Ipv4Addr::new(100, 64, 0, 0), 10),` -> ``
 """
 
 from __future__ import annotations

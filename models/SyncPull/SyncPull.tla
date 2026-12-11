@@ -1,4 +1,7 @@
 ------------------------------ MODULE SyncPull ------------------------------
+\* M-01: the pull cut and cursor of one sync pass.
+\* Guards: rust/crates/baukit-sync/src/pull.rs
+\* Mutant: models/SyncPull/SyncPull.tla: `Cuts : KeyLe(k, o)` -> `Cuts : KeyLe(o, k)`
 (* Paged sync pull against concurrent writers and tombstone purge.
    See README.md for the mapping to baukit-sync. *)
 EXTENDS Integers, FiniteSets
