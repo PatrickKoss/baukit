@@ -65,7 +65,7 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-baukit-egress.workspace = true
+baukit-egress = { path = "../baukit-egress" }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true

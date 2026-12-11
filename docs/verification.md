@@ -29,6 +29,19 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 
 A proof covers only what its harness or model states. Read the bounds column before relying on one.
 
+## Protocol events in production
+
+The steps a TLA+ trace spec checks also reach production traces. `trace_event!` and
+`protocol_event!` in `baukit-trace` add a `baukit.protocol` span event in every build, with the
+attributes `protocol.model`, `protocol.node`, `protocol.event` and one `protocol.<key>` per field.
+Fields hold states and counts, never ids. The NDJSON sinks that `models/trace-check.sh` reads exist
+only with the `trace-validation` feature, which stays test-only: `baukit check trace-build` fails a
+`Dockerfile` or workflow that sets `BAUKIT_TRACE_VALIDATION`. `baukit check model-traces` fails on
+an emitted event no trace spec matches, on a spec event nothing emits, and on an action of `Next`
+with neither a mapping nor a `\* trace: not observed (reason)` comment. A production trace keeps
+the events only when the sampler keeps its span; see the
+[sampling contract](adr/0029-observability-contract.md).
+
 ## Proof headers
 
 Every `#[kani::proof]`, and every function whose doc comment has a paragraph starting with a `K-`,

@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::architecture::ARCHITECTURE_PATH;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
@@ -247,6 +248,12 @@ pub fn render(root: &Path, out: Option<&Path>) -> Result<Vec<String>> {
                 inventory::stores::play_data_safety(inventory),
             ),
         ]);
+    }
+    if root.join(ARCHITECTURE_PATH).is_file() {
+        files.push((
+            directory.join("c5-architecture.md"),
+            documents::c5_architecture(ARCHITECTURE_PATH),
+        ));
     }
     let mobile = root.join(inventory::MOBILE_APP_CONFIG).is_file();
     if inventory.is_some() || mobile {

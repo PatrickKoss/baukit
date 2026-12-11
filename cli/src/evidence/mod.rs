@@ -17,11 +17,15 @@ use sha2::{Digest, Sha256};
 
 pub use ports::{ASSET_PATTERNS, CosignSigner, GhReleaseAssets, ReleaseAssets, Signer};
 
-use crate::compliance::{documents, oscal, render_catalog};
+use crate::{
+    architecture::ARCHITECTURE_PATH,
+    compliance::{documents, oscal, render_catalog},
+};
 
 pub const MANIFEST_SCHEMA: &str = "baukit.evidence-bundle/v1";
 pub const CONTINUITY_SCHEMA: &str = "baukit.continuity-result/v1";
 pub const BUNDLE_SUFFIX: &str = ".sigstore.json";
+const ARCHITECTURE_FILE: &str = "architecture.md";
 
 /// A category of evidence the bundle must hold.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, clap::ValueEnum)]
@@ -328,10 +332,20 @@ fn control_matrix(root: &Path) -> Result<Vec<Entry>> {
         source: Source::Rendered,
         contents: text.into_bytes(),
     };
-    Ok(vec![
+    let mut entries = vec![
         rendered("control-matrix.md", documents::control_matrix(&catalog)?),
         rendered("component-definition.json", oscal::render(&catalog)?),
-    ])
+    ];
+    let architecture = root.join(ARCHITECTURE_PATH);
+    if architecture.is_file() {
+        entries.push(entry(
+            Kind::ControlMatrix,
+            Source::Local,
+            ARCHITECTURE_FILE,
+            &architecture,
+        )?);
+    }
+    Ok(entries)
 }
 
 fn missing_kinds(entries: &[Entry]) -> Vec<Kind> {
