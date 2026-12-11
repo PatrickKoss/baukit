@@ -85,6 +85,11 @@ jobs:
       - env:
           BAUKIT_MUTANTS_SHARD: ${{ matrix.shard }}
         run: scripts/ci-gate.sh --step mutants-full
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-rust-main-${{ github.run_id }}-shard-${{ matrix.shard }}
   ts-mutants-full:
     name: Every Stryker mutant
     runs-on: ubuntu-latest
@@ -102,6 +107,11 @@ jobs:
           install_args: node
       - run: corepack pnpm --dir typescript install --frozen-lockfile
       - run: scripts/ci-gate.sh --step ts-mutants-full
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('.ci-gate/mutants/timing.json') != ''
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-ts-main-${{ github.run_id }}
   cli-image-matrix:
     name: Every generated backend image stage
     runs-on: ubuntu-latest

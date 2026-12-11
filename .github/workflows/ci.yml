@@ -600,13 +600,26 @@ jobs:
         with:
           version: 2026.8.11
           cache: true
-          install_args: rust cargo:cargo-mutants cargo:cargo-nextest
-      # No nightly timing file reaches a hosted runner, so both steps list the diff and defer.
+          install_args: rust node cargo:cargo-mutants cargo:cargo-nextest
+      # The newest nightly timing per language; without one the steps defer.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-rust-main-${{ github.run_id }}
+          restore-keys: mutants-timing-rust-main-
       - env:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          scripts/ci-gate.sh --step mutants
-          scripts/ci-gate.sh --step ts-mutants
+        run: scripts/ci-gate.sh --step mutants
+      - run: rm -f .ci-gate/mutants/timing.json
+      - run: corepack pnpm --dir typescript install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-gate/mutants/timing.json
+          key: mutants-timing-ts-main-${{ github.run_id }}
+          restore-keys: mutants-timing-ts-main-
+      - env:
+          BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci-gate.sh --step ts-mutants
   models:
     name: TLA+ models
     runs-on: ubuntu-latest

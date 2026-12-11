@@ -77,7 +77,8 @@ the inputs the proof should check.
 ## Mutation testing
 
 `scripts/mutants.py` runs cargo-mutants (pinned in `mise.toml`) and Stryker (pinned in
-`typescript/package.json`). `rust/.cargo/mutants.toml` and `cli/.cargo/mutants.toml` set the test
+`typescript/tools/mutation`, a project with its own lockfile, because Stryker's Babel 8 would
+otherwise satisfy the Babel 7 peers of the React Native tooling in the workspace). `rust/.cargo/mutants.toml` and `cli/.cargo/mutants.toml` set the test
 tool to nextest and the timeout multiplier. `typescript/stryker.config.json` sets the Vitest runner
 and incremental mode; each package with a `mutate` script runs it through the turbo task `mutate`.
 
@@ -92,8 +93,10 @@ The gate steps `mutants` and `ts-mutants` run on every change in their workspace
 3. An estimate of 60 seconds or less runs those mutants. A larger estimate, or no timing file, runs
    nothing, prints `deferred to nightly` with the make target that runs the diff by hand, and passes.
 
-Hosted runners never hold a timing file, so their pull request jobs always defer. The timing file
-comes from a local `make mutants` or `make ts-mutants`.
+The nightly jobs on main save their timing file to the Actions cache, and the pull request job
+restores the newest one, so hosted runs use the last nightly's timing. Before the first nightly
+there is no cache entry and the steps defer. Locally the file comes from `make mutants` or
+`make ts-mutants`; the gate deletes only the top-level logs in `.ci-gate/`, so it survives runs.
 
 cargo-mutants runs in a copy of the repository under `<workspace>/target/mutants`, because tests read
 `fixtures/`, `models/` and `templates/` outside the Cargo workspace. Each shard has its own copy and
