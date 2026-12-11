@@ -1,6 +1,6 @@
 ---
 name: baukit-offline-sync
-description: Add, change, or review product-owned offline sync using Baukit's client primitives and conformance harness. Use for outboxes, push and pull loops, cursors, tombstones, replay, local transactions, sync status, identity partitions, or multi-client convergence.
+description: Add, change, or review product-owned offline sync using Baukit's client primitives and conformance harness. Use when working on outboxes, push and pull loops, cursors, tombstones, replay, local transactions, sync status, identity partitions, or multi-client convergence.
 ---
 
 # Build product offline sync

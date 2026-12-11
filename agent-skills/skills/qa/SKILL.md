@@ -1,6 +1,6 @@
 ---
 name: qa
-description: Audit a locally runnable application through its real user interface and write an evidence-backed QA and UX report. Use for release-readiness reviews, exploratory testing, usability audits, accessibility checks, visual inspection, or adversarial end-to-end testing. Do not use for code-review-only or unit-test-only requests.
+description: Audit a locally runnable application through its real user interface and write an evidence-backed QA and UX report. Use when asked for release-readiness reviews, exploratory testing, usability audits, accessibility checks, visual inspection, or adversarial end-to-end testing. Do not use for code-review-only or unit-test-only requests.
 ---
 
 # Audit an application as a user

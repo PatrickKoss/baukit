@@ -1,6 +1,6 @@
 ---
 name: baukit-add-endpoint
-description: Add or change an HTTP API endpoint in a Baukit-generated Rust backend while preserving its boundaries, error envelope, Utoipa schema, OpenAPI drift test, and generated TypeScript declarations. Use for new routes, request or response DTOs, service operations, or endpoint contract changes.
+description: Add or change an HTTP API endpoint in a Baukit-generated Rust backend while preserving its boundaries, error envelope, Utoipa schema, OpenAPI drift test, and generated TypeScript declarations. Use when working on new routes, request or response DTOs, service operations, or endpoint contract changes.
 ---
 
 # Add a backend endpoint
