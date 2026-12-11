@@ -11,8 +11,10 @@ import { domainLayerRules } from './domain-rules.js';
 import { baukitPlugin } from './plugin.js';
 import { base, scripts, sourceFiles, testFiles, testRelaxedRules } from './presets.js';
 import { boxShadowRules, reactAppRules, reactNativeRules } from './react-rules.js';
+import { GENERATED_DIRECTORIES } from './repository.js';
 import { specFiles, testRules } from './rules-for-tests.js';
 import { domAccessibility } from './react-web.js';
+import { tanstackRoutes } from './router-rules.js';
 
 const jsxFiles = ['**/*.tsx'];
 const e2eFiles = ['**/e2e/**'];
@@ -45,13 +47,7 @@ const WEB_TOKEN_FILES = ['src/tokens.css', 'src/styles.css'];
 const MOBILE_TOKEN_FILES = ['src/tokens.ts', 'src/theme.ts', 'src/theme/tokens.ts'];
 
 /** Build output and generated code. The audit fails on a tracked file here without `@generated`. */
-const generatedOutput = [
-  '**/dist/**',
-  '**/coverage/**',
-  '**/generated/**',
-  '**/.expo/**',
-  '**/.turbo/**',
-];
+const generatedOutput = GENERATED_DIRECTORIES.map((directory) => `**/${directory}/**`);
 
 function ignored(root) {
   const gitignore = join(root, '.gitignore');
@@ -155,12 +151,13 @@ const nativeAccessibility = {
 
 /** The rules of each kind of package, without the ignores. The audit compares against these. */
 export const kinds = {
-  webApp: ({ tokenFiles = WEB_TOKEN_FILES, ...options }) => [
+  webApp: ({ tokenFiles = WEB_TOKEN_FILES, tanstackRouteFiles, ...options }) => [
     ...shared({ ...options, globals: { ...globals.browser, ...globals.node } }),
     ...appRules(options),
     { ...productionFiles, ...reactAppRules },
     domAccessibility(jsxFiles),
     { ...reactRefresh.configs.vite, files: ['**/src/**/*.tsx'] },
+    ...tanstackRoutes(tanstackRouteFiles),
     noRawColor(tokenFiles),
     domainLayerRules,
   ],

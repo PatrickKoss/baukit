@@ -34,7 +34,7 @@ small edit can change hundreds of generated files across many flavors.
   `generation_can_render_directly_into_an_existing_repository_root`.
 - The `template-files` rule of `baukit check` fails when a template-owned file differs from its hash.
 - `cli/tests/template_migrations.rs`: `auth_template_copies_every_browser_session_migration`.
-- Gate steps `fixture-1`, `fixture-2`, `affected-fixture` and `mcp-fixture` build and test the
+- Gate steps `fixture-1`, `fixture-2`, `fixture-3` and `affected-fixture` build and test the
   generated products.
 
 ## Consequences

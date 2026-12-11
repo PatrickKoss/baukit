@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 import yaml
-from process_runner import run_process
+from helm_render import helm_template
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
 ALL_OPTIONS = CHART / "tests/all-options-values.yaml"
@@ -26,12 +26,7 @@ PROMETHEUS_PEER = {
 
 
 def render(*args: str) -> dict[str, dict]:
-    result = run_process(
-        ["helm", "template", RELEASE, str(CHART), "-f", str(ALL_OPTIONS), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = helm_template("helm", "template", RELEASE, str(CHART), "-f", str(ALL_OPTIONS), *args)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return {

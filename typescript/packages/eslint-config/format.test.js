@@ -62,6 +62,21 @@ describe('unformatted', () => {
     assert.deepEqual(await found(files), []);
   });
 
+  it('skips the directories lint ignores, such as generated/', async () => {
+    const files = {
+      'web/src/generated/sprites.json': '{"a":1,"b":[1,2]}\n',
+      'packages/content/package.json': manifest,
+      'packages/content/src/generated/map.json': '{"a":1}\n',
+      'web/dist/index.js': 'export const a = "a"\n',
+    };
+    assert.deepEqual(await found(files), []);
+  });
+
+  it('still formats a file whose name only contains generated', async () => {
+    const files = { 'web/src/generated-names.json': '{"a":1}\n' };
+    assert.deepEqual(await found(files), ['web/src/generated-names.json']);
+  });
+
   it('skips @baukit/ui-tokens output', async () => {
     const files = {
       'web/src/tokens.css':

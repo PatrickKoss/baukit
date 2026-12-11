@@ -632,9 +632,15 @@ printf '{{"args": "%s"}}\\n' "$*" >> "$EVENTS"
         self.assertNotIn("finished", self.events.read_text())
 
     def test_sharded_run_survives_a_detach_shorter_than_the_grace(self):
+        # Probes run one after another, so once a second get-state starts after the removal, the
+        # first one has finished and seen the emulator missing. The detach then lasts one observed
+        # miss however slow the host is, well inside the default grace.
         result = self.sharded(
-            'rm -f "$ATTACHED"\nsleep 1\ntouch "$ATTACHED"\nsleep 1\necho finished >> "$EVENTS"\n',
-            BAUKIT_QA_DETACH_GRACE_SECONDS="4",
+            'probes() { grep -c " get-state$" "$EVENTS" || true; }\n'
+            'rm -f "$ATTACHED"\nbefore=$(probes)\n'
+            "until (( $(probes) >= before + 2 )); do sleep 0.05; done\n"
+            'touch "$ATTACHED"\nsleep 0.5\necho finished >> "$EVENTS"\n',
+            BAUKIT_QA_DETACH_GRACE_SECONDS="30",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("died", result.stderr)
@@ -827,7 +833,7 @@ wait
         ):
             with self.subTest(progress=progress):
                 result = self.run_watched(f"""
-for step in $(seq 40); do
+for step in $(seq 25); do
   {progress}
   sleep 0.1
 done

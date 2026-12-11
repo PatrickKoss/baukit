@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/a11y-core@0.41.1
+  - @baukit/ui-tokens@0.41.1
+
 ## 0.41.0
 
 - **Breaking:** for apps that copied `route-state.ts` from the template, the error variant of `DetailRouteState` carries the caught value instead of a message. `{ status: 'error'; message: string }` becomes `{ status: 'error'; error: unknown }`. Map `error` to a fixed text where the screen showed `message`.

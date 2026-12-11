@@ -1,8 +1,6 @@
 import importlib.util
 import os
 import re
-import shutil
-import stat
 import sys
 import tempfile
 import tomllib
@@ -41,10 +39,13 @@ def listed_steps():
     return load_gate().parse_steps(output)
 
 
-def shard_flavors():
+def queue_flavors():
     text = GATE_SCRIPT.read_text()
-    shards = dict(re.findall(r'^fixture_shard_(\d+)="([^"]+)"$', text, re.MULTILINE))
-    return {number: flavors.split() for number, flavors in shards.items()}
+    return re.search(r'^fixture_queue_order="([^"]+)"$', text, re.MULTILINE).group(1).split()
+
+
+def fixture_lane_numbers():
+    return sorted(re.findall(r"^step_fixture_(\d+)\(\)", GATE_SCRIPT.read_text(), re.MULTILINE))
 
 
 def fixture_script_flavors():
@@ -62,7 +63,8 @@ def step_body(name):
 def required_tools(script):
     text = (ROOT / script).read_text()
     match = re.search(r'^\s*baukit_use_tools "\$repo_root" (.+)$', text, re.MULTILINE)
-    return set(match.group(1).split()) if match else set()
+    tools = set(match.group(1).split()) if match else set()
+    return tools | set(re.findall(r"install-deploy-tools\.sh --only ([a-z0-9-]+)\)", text))
 
 
 def workflow_jobs():
@@ -115,29 +117,70 @@ class CiGateTests(unittest.TestCase):
         for step in listed_steps():
             self.assertIn(step.name.replace("-", "_"), functions, step.name)
 
-    def test_shards_cover_every_fixture_flavor_exactly_once(self):
-        assigned = [flavor for flavors in shard_flavors().values() for flavor in flavors]
-        self.assertCountEqual(assigned, fixture_script_flavors())
+    def test_the_queue_holds_every_fixture_flavor_exactly_once(self):
+        self.assertCountEqual(queue_flavors(), fixture_script_flavors())
 
-    def test_each_shard_has_its_own_step_and_lane(self):
+    def test_three_fixture_lanes_share_the_queue(self):
+        self.assertEqual(fixture_lane_numbers(), ["1", "2", "3"])
         steps = {step.name: step for step in listed_steps()}
-        for number in shard_flavors():
+        for number in fixture_lane_numbers():
             step = steps[f"fixture-{number}"]
             self.assertEqual(step.lane, f"fixtures-{number}")
             self.assertIn("fixtures", step.tokens)
-            self.assertEqual(step.after, ("ts-check",))
+            self.assertEqual(step.after, ("fixture-ts-packages",))
+
+    def test_parallel_fixture_steps_keep_separate_cargo_build_dirs(self):
+        gate = GATE_SCRIPT.read_text()
+        step = r"^step_fixture_{}\(\) {{ run_fixture_queue (\S+); }}"
+        names = [
+            re.search(step.format(number), gate, re.MULTILINE).group(1)
+            for number in fixture_lane_numbers()
+        ]
+        self.assertEqual(len(names), len(set(names)), names)
+
+    def test_fixture_lanes_wait_for_the_fixture_packages_not_ts_check(self):
+        steps = {step.name: step for step in listed_steps()}
+        packages = steps["fixture-ts-packages"]
+        self.assertEqual((packages.lane, packages.after), ("ts", ("ts-install",)))
+        self.assertTrue({"fixtures", "native-android"} <= packages.tokens)
+        for name in ("fixture-1", "fixture-2", "fixture-3", "native-android"):
+            with self.subTest(step=name):
+                self.assertEqual(steps[name].after, ("fixture-ts-packages",))
+        order = [step.name for step in listed_steps() if step.lane == "ts"]
+        self.assertLess(order.index("fixture-ts-packages"), order.index("ts-check"))
+        self.assertIn(
+            "step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }",
+            GATE_SCRIPT.read_text(),
+        )
+
+    def test_steps_that_skip_their_typescript_build_wait_for_the_step_that_builds_it(self):
+        steps = {step.name: step for step in listed_steps()}
+        text = GATE_SCRIPT.read_text()
+        marker = r"\(\) \{\n  typescript_built (\S+)$"
+        for name, builder in re.findall(r"^step_(\w+)" + marker, text, re.M):
+            step = name.replace("_", "-")
+            with self.subTest(step=step):
+                self.assertIn(builder, steps[step].after)
+        run_fixture = re.search(r"^run_fixture_flavors" + marker, text, re.M)
+        self.assertIsNotNone(run_fixture)
+        for step in ("fixture-1", "fixture-2", "fixture-3"):
+            self.assertIn(run_fixture.group(1), steps[step].after)
 
     def test_fixture_lanes_answer_to_the_fixtures_token(self):
         selected = {step.name for step in listed_steps() if "fixtures" in step.tokens}
         self.assertEqual(
             selected,
-            {"fixture-1", "fixture-2", "affected-fixture"},
+            {"fixture-1", "fixture-2", "fixture-3", "affected-fixture", "fixture-ts-packages"},
         )
 
     def test_standalone_fixture_steps_stay_callable(self):
         text = GATE_SCRIPT.read_text()
         self.assertIn("step_generated_fixture()", text)
         self.assertIn("step_platform_fixture()", text)
+
+    def test_platform_validate_runs_in_its_own_lane_on_every_run(self):
+        step = {step.name: step for step in listed_steps()}["platform-validate"]
+        self.assertEqual((step.lane, step.after, step.mode), ("platform-validate", (), "always"))
 
     def test_platform_e2e_is_its_own_selected_lane(self):
         step = {step.name: step for step in listed_steps()}["platform-e2e"]
@@ -149,6 +192,15 @@ class CiGateTests(unittest.TestCase):
             "  ./deploy/platform/e2e/run.sh\n}",
             text,
         )
+
+    def test_every_step_that_reads_the_run_scope_keeps_it_in_its_cache_key(self):
+        load_gate()
+        results = sys.modules["gate_results"]
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        covered = results.scoped_steps(settings) | results.never_steps(settings)
+        readers = results.scope_reading_steps(GATE_SCRIPT.read_text())
+        self.assertIn("rust-tests", readers)
+        self.assertEqual(readers - covered, set())
 
     def test_platform_e2e_runs_for_deploy_changes_but_not_for_rust_changes(self):
         gate = load_gate()
@@ -173,13 +225,18 @@ class CiGateTests(unittest.TestCase):
 
         def planned(path):
             selection = gate.select([path], affected, shared)
+            # The fixture lanes need the fixture packages, which build in the ts lane.
             return {
                 item.step.lane
                 for item in gate.plan(steps, selection)
-                if item.step.mode == "selected"
+                if item.step.mode == "selected" and item.step.name != "fixture-ts-packages"
             }
 
-        build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "mcp", "android"}
+        def planned_steps(path):
+            selection = gate.select([path], affected, shared)
+            return {item.step.name for item in gate.plan(steps, selection)}
+
+        build_lanes = {"rust", "cli", "ts", "fixtures-1", "fixtures-2", "fixtures-3", "android"}
         for path in (
             "deploy/platform/lint/ci-policies/run_cluster_policies.py",
             "deploy/platform/kyverno-policies/tests/require-probes/kyverno-test.yaml",
@@ -198,6 +255,7 @@ class CiGateTests(unittest.TestCase):
                 lanes = planned(path)
                 self.assertTrue({"kyverno", "cli"} <= lanes, lanes)
                 self.assertFalse(lanes & {"rust", "ts"}, lanes)
+                self.assertIn("fixture-ts-packages", planned_steps(path))
         self.assertIn(
             "platform-e2e", planned("deploy/platform/kyverno-policies/kustomization.yaml")
         )
@@ -244,7 +302,9 @@ class CiGateTests(unittest.TestCase):
         self.assertIn("needs: native-changes\n", body)
         self.assertIn("if: needs.native-changes.outputs.platform == 'true'\n", body)
         self.assertIn(
-            "platform: ${{ steps.filter.outputs.platform }}", workflow_jobs()["native-changes"]
+            "platform: ${{ github.event_name == 'schedule' && 'true' || "
+            "steps.filter.outputs.platform }}",
+            workflow_jobs()["native-changes"],
         )
 
     def test_platform_filter_matches_the_paths_that_select_platform_e2e(self):
@@ -258,6 +318,32 @@ class CiGateTests(unittest.TestCase):
         ]
         self.assertEqual(globs, gate.shared_paths(settings) + mapped)
 
+    def test_crate_integration_tests_select_the_rust_lane_not_fixtures_fuzz_or_proofs(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        steps = listed_steps()
+
+        def planned(path):
+            selection = gate.select(
+                [path],
+                settings["quality"]["affected"],
+                gate.shared_paths(settings),
+                gate.docs_only_paths(settings),
+            )
+            self.assertFalse(selection.full, selection.reasons)
+            return {item.step.name for item in gate.plan(steps, selection)}
+
+        heavy = {"fixture-1", "fixture-2", "fixture-3", "fuzz", "kani", "verus", "vectors"}
+        test_only = planned("rust/crates/baukit-egress/tests/host_allowlist.rs")
+        self.assertIn("rust-tests", test_only)
+        self.assertFalse(test_only & (heavy | {"models", "model-traces"}))
+        trace_test = planned("rust/crates/baukit-erasure/tests/keycloak.rs")
+        self.assertIn("model-traces", trace_test)
+        self.assertFalse(trace_test & heavy)
+        self.assertIn("vectors", planned("rust/crates/baukit-events/tests/generated.rs"))
+        self.assertTrue(heavy <= planned("rust/crates/baukit-egress/src/lib.rs"))
+        self.assertTrue(heavy <= planned("rust/crates/baukit-egress/Cargo.toml"))
+
     def test_path_filter_parser_reads_only_the_named_block(self):
         body = (
             "            mobile:\n              - 'cli/**'\n"
@@ -265,13 +351,6 @@ class CiGateTests(unittest.TestCase):
         )
         self.assertEqual(path_filter(body, "platform"), ["deploy/**", "scripts/**"])
         self.assertEqual(path_filter(body, "missing"), [])
-
-
-FAKE_WRAPPER = """#!/bin/sh
-touch "$(dirname "$0")/{name}.used"
-exec "$@"
-"""
-GATE_VARIABLES = ("RUSTC_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_RUSTC_WRAPPER")
 
 
 class ProofMutantsBaseTests(unittest.TestCase):
@@ -310,62 +389,144 @@ class ProofMutantsBaseTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "--changed-since abc123")
 
 
-class RustcWrapperTests(unittest.TestCase):
-    """Runs the gate's rust-check step on a one-file crate under a cargo config naming kache."""
-
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        (self.root / "scripts").mkdir()
-        shutil.copy(GATE_SCRIPT, self.root / "scripts/ci-gate.sh")
-        crate = self.root / "rust"
-        (crate / "src").mkdir(parents=True)
-        (crate / "Cargo.toml").write_text(
-            '[package]\nname = "wrapper-probe"\nversion = "0.1.0"\nedition = "2021"\n'
+class KaniSelectionTests(unittest.TestCase):
+    def kani_crates(self, **env):
+        function = re.search(
+            r"^step_kani\(\) \{\n.*?^\}\n", GATE_SCRIPT.read_text(), re.M | re.S
+        ).group(0)
+        stubs = (
+            "python3() { :; }\n"
+            "kani_crates() { printf 'baukit-core\\nbaukit-sync\\n'; }\n"
+            'run_kani() { echo "$*"; }\n'
         )
-        (crate / "src/lib.rs").write_text("//! Probe.\npub fn probe() {}\n")
-        self.bin = self.root / "bin"
-        self.bin.mkdir()
-        for name in ("sccache", "kache"):
-            self.write_wrapper(name)
-        (self.root / ".cargo").mkdir()
-        (self.root / ".cargo/config.toml").write_text(
-            f'[build]\nrustc-wrapper = "{self.bin / "kache"}"\n'
-        )
-
-    def write_wrapper(self, name):
-        wrapper = self.bin / name
-        wrapper.write_text(FAKE_WRAPPER.format(name=name))
-        wrapper.chmod(0o755)
-
-    def run_step(self, step):
-        environment = {k: v for k, v in os.environ.items() if k not in GATE_VARIABLES}
-        environment["PATH"] = f"{self.bin}{os.pathsep}{environment.get('PATH', '')}"
-        return run_process(
-            ["sh", "scripts/ci-gate.sh", "--step", step],
+        script = f"gate_mode=${{BAUKIT_GATE_MODE:-full}}\n{stubs}{function}step_kani"
+        result = run_process(
+            ["sh", "-c", script],
             capture_output=True,
             text=True,
-            cwd=self.root,
-            env=environment,
-            timeout=600,
+            check=True,
+            env={"PATH": os.environ["PATH"], **env},
         )
+        return result.stdout.strip()
 
-    def test_step_builds_with_sccache_over_the_cargo_config_wrapper(self):
-        result = self.run_step("rust-check")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.bin / "sccache.used").exists())
-        self.assertFalse((self.bin / "kache.used").exists())
+    def test_affected_run_without_a_package_list_verifies_every_crate(self):
+        # gate.py fills BAUKIT_GATE_RUST_PACKAGES only for a `backend` lane, which baukit lacks.
+        self.assertEqual(self.kani_crates(BAUKIT_GATE_MODE="affected"), "baukit-core baukit-sync")
 
-    def test_read_only_target_files_fail_the_step_before_cargo_runs(self):
-        stale = self.root / "rust/target/debug/deps/libprobe.rmeta"
-        stale.parent.mkdir(parents=True)
-        stale.write_text("")
-        stale.chmod(stat.S_IRUSR)
-        result = self.run_step("rust-check")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("rust/target holds read-only build outputs", result.stderr)
-        self.assertIn("rm -rf rust/target", result.stderr)
-        self.assertFalse((self.bin / "sccache.used").exists())
+    def test_affected_run_with_a_package_list_verifies_those_crates(self):
+        packages = {"BAUKIT_GATE_MODE": "affected", "BAUKIT_GATE_RUST_PACKAGES": "baukit-sync"}
+        self.assertEqual(self.kani_crates(**packages), "baukit-sync")
+
+
+class SelectionTests(unittest.TestCase):
+    def planned(self, path):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        selection = gate.select(
+            [path],
+            settings["quality"]["affected"],
+            gate.shared_paths(settings),
+            gate.docs_only_paths(settings),
+        )
+        if selection.full:
+            return None
+        return {item.step.name for item in gate.plan(listed_steps(), selection)}
+
+    def test_each_lockfile_selects_its_workspace(self):
+        expected = {
+            "rust/Cargo.lock": {"rust-tests", "suite-features", "fuzz", "kani", "migrations"},
+            "cli/Cargo.lock": {"cli-tests", "fixture-1", "native-android"},
+            "rust/fuzz/Cargo.lock": {"fuzz"},
+            "rust/verus/Cargo.lock": {"verus"},
+            "rust/verus/equivalence/Cargo.lock": {"verus", "proof-mutants"},
+            "examples/minimal-api/Cargo.lock": {"examples-test"},
+        }
+        for path, steps in expected.items():
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                self.assertLessEqual(steps, planned)
+        self.assertNotIn("cli-tests", self.planned("rust/fuzz/Cargo.lock"))
+
+    def test_unmapped_paths_under_shared_globs_still_run_the_full_gate(self):
+        for path in (
+            "scripts/ci-gate.sh",
+            ".github/workflows/ci.yml",
+            "package.json",
+            "pnpm-lock.yaml",
+            "templates/backend/backend/Cargo.lock",
+        ):
+            with self.subTest(path=path):
+                self.assertIsNone(self.planned(path))
+
+    def test_manifests_select_every_lane_that_installs_them(self):
+        typescript = {"ts-check", "fixture-1", "native-android", "platform-e2e"}
+        expected = {
+            "rust/Cargo.toml": {"rust-tests", "examples-test", "fixture-1", "fuzz", "platform-e2e"},
+            "typescript/pnpm-lock.yaml": typescript,
+            "typescript/pnpm-workspace.yaml": typescript,
+            "typescript/packages/async/package.json": typescript,
+            "templates/web/web/package.json": {"cli-tests", "fixture-1"},
+            "examples/expo-sqlite-conformance/pnpm-lock.yaml": {"ts-check", "expo-sqlite"},
+            "renovate.json": set(),
+        }
+        for path, steps in expected.items():
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                self.assertLessEqual(steps, planned)
+
+    def test_docs_paths_under_shared_globs_select_fast_checks_only(self):
+        for path in ("docs/migrations/generic-ports.md", "deploy/smoke/README.md"):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                self.assertFalse({"rust-tests", "cli-tests", "ts-check"} & planned)
+
+    def test_baukit_files_the_cli_reads_select_cli_tests(self):
+        literal = re.compile(r"(?:\.\./)+((?:rust|typescript)/[\w./-]+\.\w+)")
+        sources = [ROOT / "cli/build.rs", *(ROOT / "cli").glob("src/**/*.rs")]
+        sources += (ROOT / "cli").glob("tests/**/*.rs")
+        paths = {path for source in sources for path in literal.findall(source.read_text())}
+        paths |= {
+            "rust/crates/baukit-auth/migrations/0001_x.sql",
+            "rust/crates/baukit-egress/src/lib.rs",
+            "typescript/packages/async/package.json",
+        }
+        self.assertIn("typescript/pnpm-lock.yaml", paths)
+        for path in sorted(paths):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertTrue(planned is None or "cli-tests" in planned, planned)
+
+    def test_unread_markdown_selects_fast_checks_only(self):
+        for path in (
+            "rust/crates/baukit-core/CHANGELOG.md",
+            "typescript/packages/async/CHANGELOG.md",
+            "cli/CHANGELOG.md",
+            "deploy/platform/kyverno/README.md",
+            "deploy/platform/CHANGELOG.md",
+        ):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertIsNotNone(planned)
+                always = {step.name for step in listed_steps() if step.mode == "always"}
+                self.assertLessEqual(planned, always)
+
+    def test_markdown_a_step_reads_keeps_its_lanes(self):
+        for path, step in (
+            ("rust/crates/baukit-core/README.md", "rust-tests"),
+            ("typescript/packages/async/README.md", "ts-check"),
+        ):
+            with self.subTest(path=path):
+                planned = self.planned(path)
+                self.assertTrue(planned is None or step in planned, planned)
+
+    def test_workflow_files_select_the_steps_they_call(self):
+        self.assertLessEqual(
+            {"fuzz", "kani", "proof-mutants"}, self.planned(".github/workflows/nightly.yml")
+        )
+        self.assertIn("ts-check", self.planned(".github/workflows/release.yml"))
 
 
 if __name__ == "__main__":

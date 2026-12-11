@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- CVE-2026-136270, the glibc flaw that hands an unsanitized `OUTPUT_CHARSET` to setuid programs, joins the image findings of Alloy, keycloak-config-cli, the CNPG PostgreSQL, PgBouncer and barman-cloud sidecar images, Redpanda and ZooKeeper. Debian and Ubuntu ship fixed glibc packages, but no upstream image rebuilt on them exists yet, and none of these containers runs a setuid program.
+- `curlimages/curl` leaves the image findings. Its 2026-12-09 rebuild on Alpine 3.25 has no fixable finding.
+- hcloud-csi chart and driver 2.25.0, the newest stable release, pinned by version and multi-arch index digest (`sha256:feecb2cb…`). The chart values are unchanged. The new driver image drops the libexpat findings of v2.24.3.
+- CVE-2026-115791, the Python tarfile and zipfile command line interfaces running a script that the extracted archive wrote into the current directory, joins the image findings of the hcloud CSI driver. Alpine fixed it in python3 3.14.11-r0, but v2.25.0 still ships 3.14.10-r2 and no newer driver image exists. python3 is in the image only as a dependency of xfsprogs-extra, and the driver never runs it. The entry expires with the image's existing entry on 2026-12-31.
+
+## [0.41.1] - 2026-12-08
+
+- The local alert sink, the netpol ipset check and the trace fixtures run on `python:3.15.3-alpine3.24`, rebuilt with the fixed Alpine OpenSSL and SQLite packages. BusyBox stays on the allowlist, because the rebuild still ships 1.37.0-r31.
+- CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379, SQLite flaws in FTS5 and session changesets, join the image findings of the hcloud CSI driver, the Flux kustomize-controller and k8s-sidecar. None of them loads SQLite, and no rebuilt upstream image exists yet.
+- CVE-2026-140118 and CVE-2026-140119, node-tar heap exhaustion from a deeply nested linkpath, join the image findings of `posthog/posthog:release-1.43.1`. The image bundles tar 6.1.12 and 6.1.13, and no newer PostHog release exists.
+
 ## [0.41.0] - 2026-12-07
 
 - The Kyverno reports controller gets 192Mi instead of 144Mi. Its background scan recompiles each `ValidatingPolicy` per scanned resource, and at 144Mi it was OOMKilled during the e2e smoke suite. The suites now peak at 134 MiB.

@@ -125,4 +125,29 @@ describe('reactWeb', () => {
       'jsx-a11y/label-has-associated-control',
     ]);
   });
+
+  it('lets a region take tabIndex 0 so the keyboard can scroll it', async () => {
+    const eslint = new ESLint({
+      overrideConfigFile: true,
+      overrideConfig: [
+        ...reactWeb(),
+        { ...tseslint.configs.disableTypeChecked, files: ['**/*.tsx'] },
+      ],
+    });
+    const lint = async (element) => {
+      const [result] = await eslint.lintText(`export const A = () => ${element};\n`, {
+        filePath: 'src/A.tsx',
+      });
+      return result.messages
+        .map(({ ruleId }) => ruleId)
+        .filter((id) => id === 'jsx-a11y/no-noninteractive-tabindex');
+    };
+    assert.deepEqual(await lint('<div role="region" aria-label="Board" tabIndex={0} />'), []);
+    assert.deepEqual(await lint('<div role="article" tabIndex={0} />'), [
+      'jsx-a11y/no-noninteractive-tabindex',
+    ]);
+    assert.deepEqual(await lint('<section tabIndex={0} />'), [
+      'jsx-a11y/no-noninteractive-tabindex',
+    ]);
+  });
 });

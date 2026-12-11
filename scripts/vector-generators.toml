@@ -1,32 +1,42 @@
 # Generators for the cross-language vectors in fixtures/**/generated-v1.json, run by
 # scripts/regenerate-vectors.py. Each entry names its output and the command (run from the repo
-# root) that rewrites it. Every generated-v1.json must have exactly one entry.
+# root) that rewrites it. Every generated-v1.json must have exactly one entry. The [[build]] commands
+# run first and compile the example generators in one cargo call into rust/target/vectors, so the
+# generators run those binaries and `package` names the crate whose change reruns them. A command
+# that several outputs share runs once.
 #
 # [[generator]]
 # output = "fixtures/hlc/generated-v1.json"
 # command = ["cargo", "run", "--manifest-path", "rust/Cargo.toml", "-p", "baukit-sync", "--example", "hlc_vectors"]
 schema = 1
 
+[[build]]
+command = ["cargo", "build", "--locked", "--manifest-path", "rust/Cargo.toml", "--target-dir", "rust/target/vectors", "-p", "baukit-core", "-p", "baukit-suite", "-p", "baukit-sync", "--features", "baukit-suite/platform", "--example", "differential_vectors", "--example", "gen_suite_vectors", "--example", "gen_vectors"]
+
 [[generator]]
 output = "fixtures/events/generated-v1.json"
-command = ["env", "BAUKIT_UPDATE_FIXTURES=1", "cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml", "-p", "baukit-events", "--test", "generated"]
+command = ["env", "BAUKIT_UPDATE_FIXTURES=1", "cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml", "--target-dir", "rust/target/vectors", "-p", "baukit-events", "--test", "generated"]
 
 [[generator]]
 output = "fixtures/export-csv/generated-v1.json"
-command = ["cargo", "run", "--locked", "--manifest-path", "rust/Cargo.toml", "-p", "baukit-core", "--example", "differential_vectors"]
+package = "baukit-core"
+command = ["rust/target/vectors/debug/examples/differential_vectors"]
 
 # differential_vectors writes both files; the registry wants one entry per output.
 [[generator]]
 output = "fixtures/limits/generated-v1.json"
-command = ["cargo", "run", "--locked", "--manifest-path", "rust/Cargo.toml", "-p", "baukit-core", "--example", "differential_vectors"]
+package = "baukit-core"
+command = ["rust/target/vectors/debug/examples/differential_vectors"]
 
 [[generator]]
 output = "fixtures/suite/generated-v1.json"
-command = ["cargo", "run", "--locked", "--manifest-path", "rust/Cargo.toml", "-p", "baukit-suite", "--features", "platform", "--example", "gen_suite_vectors"]
+package = "baukit-suite"
+command = ["rust/target/vectors/debug/examples/gen_suite_vectors"]
 
 [[generator]]
 output = "fixtures/sync/hlc-generated-v1.json"
-command = ["cargo", "run", "--locked", "--manifest-path", "rust/Cargo.toml", "-p", "baukit-sync", "--example", "gen_vectors"]
+package = "baukit-sync"
+command = ["rust/target/vectors/debug/examples/gen_vectors"]
 
 [[generator]]
 output = "fixtures/trace/generated-v1.json"

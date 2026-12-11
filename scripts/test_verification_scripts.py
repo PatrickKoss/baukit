@@ -418,6 +418,25 @@ class VectorRegistryTest(unittest.TestCase):
                 vectors.registry_errors([{"output": "fixtures/hlc/generated-v1.json"}], root), []
             )
 
+    def test_a_command_several_outputs_share_runs_once(self) -> None:
+        shared = ["rust/target/vectors/debug/examples/differential_vectors"]
+        entries = [
+            {"output": "a", "command": shared},
+            {"output": "b", "command": ["python3", "gen.py"]},
+            {"output": "c", "command": shared},
+        ]
+
+        self.assertEqual(vectors.distinct_commands(entries), [shared, ["python3", "gen.py"]])
+
+    def test_built_binaries_resolve_from_the_repo_root(self) -> None:
+        root = Path("/repo")
+
+        self.assertEqual(
+            vectors.resolve(["rust/target/vectors/debug/examples/gen_vectors", "--x"], root),
+            ["/repo/rust/target/vectors/debug/examples/gen_vectors", "--x"],
+        )
+        self.assertEqual(vectors.resolve(["cargo", "test"], root), ["cargo", "test"])
+
 
 if __name__ == "__main__":
     unittest.main()

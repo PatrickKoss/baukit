@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from process_runner import run_process
 
@@ -74,14 +77,48 @@ class PackedDependenciesTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Checked npm dependency specifiers in 1 packed packages", result.stdout)
 
-    def test_current_packages_pack_with_installable_dependencies(self) -> None:
-        manifests = check.typescript_manifests(check.ROOT)
-        self.assertIn("@baukit/suite-client", manifests)
-        result = run_process(
-            [sys.executable, str(Path(check.__file__))], capture_output=True, text=True, check=False
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"in {len(manifests)} packed packages", result.stdout)
+    def test_without_arguments_every_workspace_package_is_packed(self) -> None:
+        # The package-dependencies gate step runs this command on the real workspace.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for directory, dependencies in (
+                ("a", {"@baukit/pack-b": "^1.0.0"}),
+                ("b", {"@baukit/pack-a": "workspace:*"}),
+            ):
+                package = root / "typescript/packages" / directory
+                package.mkdir(parents=True)
+                (package / "package.json").write_text(
+                    json.dumps(
+                        {
+                            "name": f"@baukit/pack-{directory}",
+                            "version": "1.0.0",
+                            "dependencies": dependencies,
+                        }
+                    )
+                )
+            stdout = io.StringIO()
+            with (
+                mock.patch.object(check, "ROOT", root),
+                mock.patch.object(sys, "argv", ["check-package-dependencies.py"]),
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                contextlib.redirect_stdout(stdout),
+                self.assertRaises(SystemExit) as failed,
+            ):
+                check.main()
+            self.assertEqual(failed.exception.code, 1)
+            self.assertIn("@baukit/pack-b dependencies: @baukit/pack-a", stderr.getvalue())
+            (root / "typescript/packages/b/package.json").write_text(
+                json.dumps({"name": "@baukit/pack-b", "version": "1.0.0"})
+            )
+            with (
+                mock.patch.object(check, "ROOT", root),
+                mock.patch.object(sys, "argv", ["check-package-dependencies.py"]),
+                contextlib.redirect_stdout(stdout),
+            ):
+                check.main()
+            self.assertIn(
+                "Checked npm dependency specifiers in 2 packed packages", stdout.getvalue()
+            )
 
     def test_command_fails_for_a_workspace_dependency(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

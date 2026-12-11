@@ -128,7 +128,11 @@ mod tests {
     #[ignore = "requires a reachable Docker daemon and may pull the PostgreSQL image"]
     async fn clones_schema_and_data_and_isolates_the_copies()
     -> Result<(), Box<dyn std::error::Error>> {
-        let server = start_postgres().await?;
+        // Counts every test database on the server, so other tests must not share it.
+        let server = crate::PostgresTestOptions::new()
+            .with_own_container()
+            .start()
+            .await?;
         let databases = PostgresTestDatabases::new(server.connection_url());
         let template = databases.create().await?;
         run(

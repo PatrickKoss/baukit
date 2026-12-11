@@ -25,6 +25,14 @@ const POSTGRES_PORT: u16 = 5432;
 /// Names a running PostgreSQL server URL that [`PostgresTestOptions::start`] uses instead
 /// of starting a container.
 pub const EXTERNAL_DATABASE_URL_VAR: &str = "BAUKIT_TEST_DATABASE_URL";
+/// Names a shared PostgreSQL server URL on which [`PostgresTestOptions::start`] creates a
+/// fresh database per fixture instead of starting a container.
+///
+/// The URL must log in as a superuser. [`EXTERNAL_DATABASE_URL_VAR`] wins when both are set,
+/// and fixtures that ask for [`PostgresTestOptions::with_own_container`] or
+/// [`PostgresTestOptions::with_stable_host_port`] still start their own container. Only the
+/// `sqlx-postgres` build reads it.
+pub const SHARED_SERVER_URL_VAR: &str = "BAUKIT_TEST_POSTGRES_SERVER_URL";
 
 /// A running disposable PostgreSQL container and its connection URL.
 ///
@@ -38,6 +46,8 @@ pub struct PostgresTestContainer {
     owner_connection_url: Option<String>,
     #[cfg(feature = "sqlx-postgres")]
     databases: PostgresTestDatabases,
+    #[cfg(feature = "sqlx-postgres")]
+    shared_database: Option<PostgresTestDatabase>,
     container: Option<ContainerAsync<GenericImage>>,
     host_port: Option<u16>,
 }
@@ -83,7 +93,8 @@ impl PostgresTestContainer {
 
     /// Returns the underlying Testcontainers guard for advanced test setup.
     ///
-    /// `None` when the fixture uses the server named by [`EXTERNAL_DATABASE_URL_VAR`].
+    /// `None` when the fixture uses the server named by [`EXTERNAL_DATABASE_URL_VAR`] or
+    /// [`SHARED_SERVER_URL_VAR`].
     #[must_use]
     pub const fn container(&self) -> Option<&ContainerAsync<GenericImage>> {
         self.container.as_ref()
@@ -97,15 +108,22 @@ impl PostgresTestContainer {
     /// # Errors
     ///
     /// Returns [`FaultError::NoContainer`] when the fixture uses the server named by
-    /// [`EXTERNAL_DATABASE_URL_VAR`].
+    /// [`EXTERNAL_DATABASE_URL_VAR`] or [`SHARED_SERVER_URL_VAR`].
     pub fn fault(&self) -> Result<PostgresFault<'_>, FaultError> {
         let container = self.container.as_ref().ok_or(FaultError::NoContainer)?;
         Ok(PostgresFault::new(container, POSTGRES_PORT, self.host_port))
     }
 
     /// Splits the fixture into an owned URL and its lifetime guard.
+    ///
+    /// A database on the server named by [`SHARED_SERVER_URL_VAR`] has no guard: it stays
+    /// until that server stops.
     #[must_use]
     pub fn into_parts(self) -> (String, Option<ContainerAsync<GenericImage>>) {
+        #[cfg(feature = "sqlx-postgres")]
+        if let Some(database) = self.shared_database {
+            database.keep();
+        }
         (self.connection_url, self.container)
     }
 }
@@ -129,6 +147,7 @@ pub struct PostgresTestOptions {
     image_name: String,
     image_tag: String,
     stable_host_port: bool,
+    own_container: bool,
     #[cfg(feature = "sqlx-postgres")]
     app_role: Option<PostgresAppRole>,
     #[cfg(feature = "sqlx-postgres")]
@@ -143,6 +162,7 @@ impl Default for PostgresTestOptions {
             image_name: POSTGRES_IMAGE_NAME.to_owned(),
             image_tag: POSTGRES_IMAGE_TAG.to_owned(),
             stable_host_port: false,
+            own_container: false,
             #[cfg(feature = "sqlx-postgres")]
             app_role: None,
             #[cfg(feature = "sqlx-postgres")]
@@ -181,6 +201,17 @@ impl PostgresTestOptions {
         self
     }
 
+    /// Starts a container for this fixture even when [`SHARED_SERVER_URL_VAR`] names a shared
+    /// server.
+    ///
+    /// Use it when the test stops, pauses or networks the container, or changes server-wide
+    /// state such as roles.
+    #[must_use]
+    pub const fn with_own_container(mut self) -> Self {
+        self.own_container = true;
+        self
+    }
+
     /// Creates a login role without superuser or `BYPASSRLS` before migrations run.
     #[cfg(feature = "sqlx-postgres")]
     #[must_use]
@@ -214,7 +245,9 @@ impl PostgresTestOptions {
     /// queries, then prepares the app role and migrations.
     ///
     /// When [`EXTERNAL_DATABASE_URL_VAR`] is set, no container starts: the fixture
-    /// prepares the server at that URL, which must allow a superuser login. Otherwise
+    /// prepares the server at that URL, which must allow a superuser login. Otherwise, with
+    /// `sqlx-postgres`, [`SHARED_SERVER_URL_VAR`] makes the fixture create and prepare its
+    /// own database on that server, dropped with the fixture. Otherwise
     /// Docker is contacted only when this function is called.
     ///
     /// # Errors
@@ -224,10 +257,53 @@ impl PostgresTestOptions {
     /// when the server never accepts queries, the app role cannot be prepared, or a
     /// migration fails.
     pub async fn start(self) -> Result<PostgresTestContainer, PostgresTestError> {
-        let external = std::env::var(EXTERNAL_DATABASE_URL_VAR)
-            .ok()
-            .filter(|url| !url.is_empty());
+        let external = non_empty_var(EXTERNAL_DATABASE_URL_VAR);
+        #[cfg(feature = "sqlx-postgres")]
+        if external.is_none()
+            && self.may_share()
+            && let Some(server_url) = non_empty_var(SHARED_SERVER_URL_VAR)
+        {
+            return self.start_shared(server_url).await;
+        }
         self.start_on(external).await
+    }
+
+    #[cfg(feature = "sqlx-postgres")]
+    const fn may_share(&self) -> bool {
+        !self.own_container && !self.stable_host_port
+    }
+
+    #[cfg(feature = "sqlx-postgres")]
+    async fn start_shared(
+        self,
+        server_url: String,
+    ) -> Result<PostgresTestContainer, PostgresTestError> {
+        let databases = self.databases(server_url);
+        let database = databases.create().await?;
+        Ok(PostgresTestContainer {
+            connection_url: database.connection_url().to_owned(),
+            app_connection_url: database.app_connection_url().map(str::to_owned),
+            owner_connection_url: database.owner_connection_url().map(str::to_owned),
+            databases,
+            shared_database: Some(database),
+            container: None,
+            host_port: None,
+        })
+    }
+
+    #[cfg(feature = "sqlx-postgres")]
+    fn databases(self, admin_url: String) -> PostgresTestDatabases {
+        let mut databases = PostgresTestDatabases::new(admin_url);
+        if let Some(role) = self.app_role {
+            databases = databases.with_app_role(role);
+        }
+        if let Some(owner) = self.migration_owner {
+            databases = databases.with_migration_owner(owner);
+        }
+        if let Some(path) = self.migrations {
+            databases = databases.with_migrations(path);
+        }
+        databases
     }
 
     async fn start_on(
@@ -289,22 +365,14 @@ impl PostgresTestOptions {
     ) -> Result<PostgresTestContainer, PostgresTestError> {
         #[cfg(feature = "sqlx-postgres")]
         {
-            let mut databases = PostgresTestDatabases::new(connection_url.clone());
-            if let Some(role) = self.app_role {
-                databases = databases.with_app_role(role);
-            }
-            if let Some(owner) = self.migration_owner {
-                databases = databases.with_migration_owner(owner);
-            }
-            if let Some(path) = self.migrations {
-                databases = databases.with_migrations(path);
-            }
+            let databases = self.databases(connection_url.clone());
             let urls = databases.prepare_server_database().await?;
             Ok(PostgresTestContainer {
                 connection_url,
                 app_connection_url: urls.app,
                 owner_connection_url: urls.owner,
                 databases,
+                shared_database: None,
                 container,
                 host_port,
             })
@@ -316,6 +384,10 @@ impl PostgresTestOptions {
             host_port,
         })
     }
+}
+
+fn non_empty_var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 /// Failure while starting a PostgreSQL fixture or applying its migrations.

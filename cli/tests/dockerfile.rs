@@ -299,7 +299,6 @@ fn manifest_validation_precedes_generation_and_doctor() -> Result<()> {
 }
 
 struct DockerResources {
-    builder: Option<String>,
     images: Vec<String>,
     containers: Vec<String>,
 }
@@ -313,10 +312,6 @@ impl DockerResources {
         while let Some(image) = self.images.last() {
             docker(&["image", "rm", "-f", image])?;
             self.images.pop();
-        }
-        if let Some(builder) = &self.builder {
-            docker(&["buildx", "rm", "--force", builder])?;
-            self.builder = None;
         }
         Ok(())
     }
@@ -418,6 +413,87 @@ fn build_image(
     Ok(())
 }
 
+const SHARED_BUILDER: &str = "baukit-image-test";
+const FULL_IMAGE_MATRIX: &str = "BAUKIT_FULL_IMAGE_MATRIX";
+
+struct ImageBuild {
+    binary: &'static str,
+    variant: Option<&'static str>,
+    cache_prefix: Option<&'static str>,
+}
+
+impl ImageBuild {
+    fn stage(&self) -> String {
+        self.variant.map_or_else(
+            || self.binary.to_owned(),
+            |variant| format!("{}-{variant}", self.binary),
+        )
+    }
+
+    fn tag(&self) -> String {
+        self.cache_prefix.map_or_else(
+            || self.stage(),
+            |prefix| format!("{}-{prefix}", self.stage()),
+        )
+    }
+}
+
+/// The gate builds `worker` and `api-smoke`, which between them reach every Dockerfile path the
+/// other stages use: a base and a variant stage, direct `buildx` and `scripts/docker.sh` with its
+/// own cache prefix, runtime files from the build context and from `pre_build` outputs, base and
+/// variant runtime packages, and the nonroot user. The nightly workflow builds all twelve.
+fn image_matrix(full: bool) -> Vec<ImageBuild> {
+    if !full {
+        return vec![
+            ImageBuild {
+                binary: "worker",
+                variant: None,
+                cache_prefix: None,
+            },
+            ImageBuild {
+                binary: "api",
+                variant: Some("smoke"),
+                cache_prefix: Some("other"),
+            },
+        ];
+    }
+    let mut images = Vec::new();
+    for variant in [None, Some("smoke")] {
+        for binary in ["api", "migrate", "worker", "seed", "extra-proxy"] {
+            images.push(ImageBuild {
+                binary,
+                variant,
+                cache_prefix: None,
+            });
+        }
+        images.push(ImageBuild {
+            binary: "api",
+            variant,
+            cache_prefix: Some("other"),
+        });
+    }
+    images
+}
+
+/// Every run shares one builder so its BuildKit cache mounts survive between runs.
+fn shared_builder() -> Result<()> {
+    if docker(&["buildx", "inspect", SHARED_BUILDER]).is_ok() {
+        return Ok(());
+    }
+    let created = docker(&[
+        "buildx",
+        "create",
+        "--name",
+        SHARED_BUILDER,
+        "--driver",
+        "docker-container",
+    ]);
+    if created.is_err() {
+        docker(&["buildx", "inspect", SHARED_BUILDER])?;
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires Docker"]
 fn buildkit_checks_and_builds_every_binary_with_stage_specific_files() -> Result<()> {
@@ -446,46 +522,32 @@ fn buildkit_checks_and_builds_every_binary_with_stage_specific_files() -> Result
         .context("fixture name")?
         .to_string_lossy()
         .replace('.', "");
-    let builder = format!("baukit-image-test-{suffix}").to_lowercase();
+    let repository = format!("baukit-image-test-{suffix}").to_lowercase();
     let mut resources = DockerResources {
-        builder: None,
         images: Vec::new(),
         containers: Vec::new(),
     };
-    docker(&[
-        "buildx",
-        "create",
-        "--name",
-        &builder,
-        "--driver",
-        "docker-container",
-    ])?;
-    resources.builder = Some(builder.clone());
+    shared_builder()?;
     let result = (|| -> Result<()> {
-        check_dockerfile(&root, &builder)?;
-        for variant in [None, Some("smoke")] {
-            for binary in ["api", "migrate", "worker", "seed", "extra-proxy"] {
-                let stage = variant.map_or_else(
-                    || binary.to_owned(),
-                    |variant| format!("{binary}-{variant}"),
-                );
-                let tag = format!("{builder}:{stage}");
-                build_image(&root, &builder, &stage, &tag, None)?;
-                resources.images.push(tag.clone());
-                verify_runtime_commands(&tag, binary, variant.is_some())?;
-                let container = String::from_utf8(docker(&["create", &tag])?.stdout)?
-                    .trim()
-                    .to_owned();
-                resources.containers.push(container.clone());
-                let output = parent.path().join(stage);
-                fs::create_dir(&output)?;
-                verify_runtime_stage(&container, binary, &output)?;
-            }
-            let stage = variant.map_or_else(|| "api".to_owned(), |name| format!("api-{name}"));
-            let tag = format!("{builder}:{stage}-other");
-            build_image(&root, &builder, &stage, &tag, Some("other"))?;
+        check_dockerfile(&root, SHARED_BUILDER)?;
+        for image in image_matrix(std::env::var_os(FULL_IMAGE_MATRIX).is_some()) {
+            let tag = format!("{repository}:{}", image.tag());
+            build_image(
+                &root,
+                SHARED_BUILDER,
+                &image.stage(),
+                &tag,
+                image.cache_prefix,
+            )?;
             resources.images.push(tag.clone());
-            verify_runtime_commands(&tag, "api", variant.is_some())?;
+            verify_runtime_commands(&tag, image.binary, image.variant.is_some())?;
+            let container = String::from_utf8(docker(&["create", &tag])?.stdout)?
+                .trim()
+                .to_owned();
+            resources.containers.push(container.clone());
+            let output = parent.path().join(image.tag());
+            fs::create_dir(&output)?;
+            verify_runtime_stage(&container, image.binary, &output)?;
         }
         Ok(())
     })();

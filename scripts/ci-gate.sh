@@ -5,7 +5,7 @@ repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 
 usage() {
-  echo "usage: scripts/ci-gate.sh [--affected BASE] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
+  echo "usage: scripts/ci-gate.sh [--affected BASE | --tier full|release] [--plan] [--no-cache] | --list-steps | --step NAME" >&2
   exit 2
 }
 
@@ -30,11 +30,12 @@ shell-lint fast - always -
 metric-names fast - always -
 observability-tests fast - always -
 observability-rules fast - always -
-platform-validate fast - always -
+platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
 platform-images images - selected -
 media-grants fast - always -
 scripts-tests fast ts-install always -
+scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
 rust-tests rust rust-clippy selected -
 rust-check rust rust-tests selected -
@@ -47,18 +48,19 @@ cli-policy-tests cli cli-tests selected -
 cli-check cli cli-tests selected -
 baukit-check cli cli-check selected -
 ts-install ts - always -
+fixture-ts-packages ts ts-install selected fixtures,native-android
 ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
 ts-browser ts package-dependencies selected -
-fixture-1 fixtures-1 ts-check selected fixtures
-fixture-2 fixtures-2 ts-check selected fixtures
+fixture-1 fixtures-1 fixture-ts-packages selected fixtures
+fixture-2 fixtures-2 fixture-ts-packages selected fixtures
+fixture-3 fixtures-3 fixture-ts-packages selected fixtures
 affected-fixture fixtures-2 fixture-2 selected fixtures
-mcp-fixture mcp ts-check selected -
-native-android android ts-check selected -
-expo-sqlite android native-android selected -
-expo-notifications android expo-sqlite selected -
+native-android android fixture-ts-packages selected -
+expo-sqlite android native-android,ts-check selected -
+expo-notifications android expo-sqlite,ts-check selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
@@ -72,9 +74,10 @@ platform-e2e platform-e2e - selected -
 STEPS
 }
 
+# Marks the TypeScript packages as built when the planned step that builds them ran first.
 typescript_built() {
   case " ${BAUKIT_GATE_STEPS:-} " in
-    *" ts-check "*) export BAUKIT_TYPESCRIPT_BUILT=1 ;;
+    *" $1 "*) export BAUKIT_TYPESCRIPT_BUILT=1 ;;
   esac
 }
 
@@ -135,7 +138,7 @@ step_observability_rules() {
   deploy/observability/lint/check-rules.sh deploy/observability deploy/observability-platform
 }
 step_platform_validate() {
-  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl
+  scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,chainsaw,k3d,kubectl,tla2tools
   ./deploy/platform/validate.sh
 }
 step_kyverno_policies() {
@@ -152,11 +155,10 @@ step_platform_images() {
 }
 step_media_grants() { make media-grants-test media-grants-njs-test; }
 step_scripts_tests() {
-  scripts_tests_tools=$(mktemp -d)
-  scripts_tests_status=0
-  BAUKIT_TOOLS_DIR=$scripts_tests_tools python3 -m unittest discover -s scripts -p 'test_*.py' || scripts_tests_status=$?
-  rm -rf "$scripts_tests_tools"
-  return "$scripts_tests_status"
+  python3 scripts/unittest_runner.py --start scripts --exclude 'test_slow_*.py'
+}
+step_scripts_slow_tests() {
+  python3 scripts/unittest_runner.py --start scripts --pattern 'test_slow_*.py'
 }
 
 step_rust_clippy() {
@@ -171,11 +173,10 @@ step_rust_tests() {
     done
   fi
   [ "$#" -gt 0 ] || set -- --workspace
-  cargo test --manifest-path rust/Cargo.toml "$@" -- --include-ignored --test-threads "$workers"
+  BAUKIT_GATE_WORKERS=$workers scripts/rust-tests.sh "$@"
 }
 
 step_rust_check() {
-  cargo check --manifest-path rust/Cargo.toml --workspace --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path rust/Cargo.toml --workspace --all-features --no-deps
 }
 step_suite_features() { ./scripts/check-suite-features.sh; }
@@ -188,7 +189,7 @@ step_fuzz() {
   sh scripts/fuzz.sh all ${BAUKIT_FUZZ_SECONDS:+"$BAUKIT_FUZZ_SECONDS"}
 }
 
-# kani-full, proof-mutants-full and fuzz-nightly are not in --list-steps: the nightly workflow calls them with
+# kani-full, proof-mutants-full, fuzz-nightly and cli-image-matrix are not in --list-steps: the nightly workflow calls them with
 # --step, and the full gate would otherwise spend hours on them.
 kani_crates() {
   grep -rl --include='*.rs' 'cfg(kani)' rust/crates 2>/dev/null | cut -d/ -f3 | sort -u
@@ -239,7 +240,7 @@ step_kani() {
   python3 scripts/list-proofs.py --check
   set --
   for crate in $(kani_crates); do
-    if [ "$gate_mode" = affected ]; then
+    if [ "$gate_mode" = affected ] && [ -n "${BAUKIT_GATE_RUST_PACKAGES:-}" ]; then
       case " ${BAUKIT_GATE_RUST_PACKAGES:-} " in
         *" $crate "*) ;;
         *) continue ;;
@@ -304,26 +305,53 @@ step_models() {
 # Paired tests (crate:test, crate:test/filter, or crate:lib/filter for unit
 # tests, plus the TypeScript C-02 test) write traces under BAUKIT_TRACE_DIR/<Model>/; models/trace-check.sh checks them against models/<Model>, then checks the golden traces.
 trace_tests="baukit-jobs:postgres_state_machine baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:protocol/link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace"
+# One nextest call builds the paired test targets once into their own target dir and runs the
+# paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
+# filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
+# follow the core grant.
+trace_test_threads=8
 step_model_traces() {
   jar=$(tla2tools_jar)
   traces=$(mktemp -d)
   trap 'rm -rf "$traces"' EXIT
+  features=
+  filter=
+  set --
   for pair in $trace_tests; do
+    crate=${pair%%:*}
     target=${pair#*:}
-    case $target in
-      lib/*) set -- --lib "${target#lib/}" ;;
-      */*) set -- --test "${target%%/*}" "${target#*/}" ;;
-      *) set -- --test "$target" ;;
+    case ",$features," in
+      *",$crate/trace-validation,"*) ;;
+      *)
+        features="$features${features:+,}$crate/trace-validation"
+        set -- "$@" -p "$crate"
+        ;;
     esac
-    BAUKIT_TRACE_DIR=$traces cargo test --manifest-path rust/Cargo.toml -p "${pair%%:*}" \
-      --features trace-validation "$@" -- --include-ignored
+    case $target in
+      lib/*)
+        set -- "$@" --lib
+        selected="package($crate) & kind(lib) & test(${target#lib/})"
+        ;;
+      */*)
+        set -- "$@" --test "${target%%/*}"
+        selected="binary_id($crate::${target%%/*}) & test(${target#*/})"
+        ;;
+      *)
+        set -- "$@" --test "$target"
+        selected="binary_id($crate::$target)"
+        ;;
+    esac
+    filter="$filter${filter:+ | }($selected)"
   done
+  BAUKIT_TRACE_DIR=$traces cargo nextest run --manifest-path rust/Cargo.toml \
+    --target-dir rust/target/model-traces --features "$features" "$@" \
+    --run-ignored all --no-fail-fast --test-threads "$trace_test_threads" -E "$filter"
   # C-02 in data-contracts writes ClientAccountSwitch traces through @baukit/trace-validation.
   corepack pnpm --dir typescript install --frozen-lockfile
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts
   TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh "$traces"/*
-  TLA2TOOLS_JAR="$jar" sh models/trace-check.sh
+  TLA2TOOLS_JAR="$jar" TRACE_CHECK_JOBS=8 sh models/trace-check.sh
 }
 step_migrations() {
   python3 scripts/check-migrations.py lint
@@ -350,14 +378,16 @@ step_cli_clippy() {
   cargo clippy --manifest-path cli/Cargo.toml --all-targets -- -D warnings
 }
 step_cli_tests() {
-  cargo test --manifest-path cli/Cargo.toml -- --include-ignored --skip policy_check_ --test-threads "$workers"
+  sh scripts/cli-tests.sh -E 'not test(policy_check_)' --test-threads "$workers"
+}
+step_cli_image_matrix() {
+  BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
   scripts/install-deploy-tools.sh --only helm,kustomize,kyverno
   cargo test --manifest-path cli/Cargo.toml --test policy_check -- --include-ignored --test-threads "$workers"
 }
 step_cli_check() {
-  cargo check --manifest-path cli/Cargo.toml --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps
 }
 step_baukit_check() {
@@ -366,6 +396,7 @@ step_baukit_check() {
 }
 
 step_ts_install() { corepack pnpm --dir typescript install --frozen-lockfile; }
+step_fixture_ts_packages() { scripts/build-fixture-ts-packages.sh; }
 step_ts_check() {
   corepack pnpm --dir typescript run test:source-maps
   corepack pnpm --dir typescript exec turbo run build lint test format:check --concurrency="$workers"
@@ -388,42 +419,48 @@ step_ts_browser() {
   scripts/with-loopback-network.sh corepack pnpm --dir typescript --filter @baukit/navigation run test:browser
 }
 
-fixture_shard_1="clerk auth backend mobile-pwa-auth web"
-fixture_shard_2="workos combined platform platform-standalone mcp mobile-pwa mobile"
+# The fixture lanes take flavors from one queue per gate run, longest first, so the lanes
+# end close together however the flavor times shift.
+fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp web mobile-pwa mobile backend"
 
 run_fixture_flavors() {
-  typescript_built
+  typescript_built fixture-ts-packages
   # shellcheck disable=SC2086 # the flavor list is space-separated words, one argument each
-  ./scripts/generated-fixture-gate.sh $1
+  BAUKIT_FIXTURE_BUILD_NAME=${2:-flavors} ./scripts/generated-fixture-gate.sh $1
 }
 step_generated_fixture() { run_fixture_flavors "${BAUKIT_FIXTURE_FLAVORS:-$generated_flavors}"; }
 step_platform_fixture() { run_fixture_flavors "platform-standalone platform"; }
-step_fixture_1() { run_fixture_flavors "$fixture_shard_1"; }
-step_fixture_2() { run_fixture_flavors "$fixture_shard_2"; }
-step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
-step_mcp_fixture() {
-  typescript_built
-  ./scripts/mcp-remote-fixture.sh
+# Outside a gate run there is no run id, so the lane gets a queue of its own and runs every flavor.
+run_fixture_queue() {
+  queue_root="$repository_root/.generated-fixture/queue"
+  mkdir -p "$queue_root"
+  find "$queue_root" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} +
+  BAUKIT_FIXTURE_QUEUE="$queue_root/${BAUKIT_GATE_RUN_ID:-$1-$$}"
+  export BAUKIT_FIXTURE_QUEUE
+  run_fixture_flavors "$fixture_queue_order" "$1"
 }
+step_fixture_1() { run_fixture_queue fixture-1; }
+step_fixture_2() { run_fixture_queue fixture-2; }
+step_fixture_3() { run_fixture_queue fixture-3; }
+step_affected_fixture() { ./scripts/affected-fixture-gate.sh; }
 step_native_android() {
-  typescript_built
+  typescript_built fixture-ts-packages
   make native-android-gate
 }
 step_expo_sqlite() {
-  typescript_built
+  typescript_built ts-check
   make expo-sqlite-conformance
 }
 step_expo_notifications() {
-  typescript_built
+  typescript_built ts-check
   make expo-notifications-conformance
 }
 
 # ~/.cargo/config.toml may name another rustc wrapper (kache). Two wrappers on one target dir
-# leave read-only outputs that the next build cannot overwrite, so every step pins one.
+# leave read-only outputs that the next build cannot overwrite, so every step pins the caller's
+# RUSTC_WRAPPER, and an unset one means no wrapper.
 pin_rustc_wrapper() {
-  if [ -z "${RUSTC_WRAPPER+set}" ]; then
-    RUSTC_WRAPPER=$(command -v sccache >/dev/null 2>&1 && echo sccache || true)
-  fi
+  RUSTC_WRAPPER=${RUSTC_WRAPPER-}
   export RUSTC_WRAPPER
 }
 
@@ -433,7 +470,9 @@ step_target_dirs() {
     return
   fi
   case "$1" in
-    rust-* | suite-features | model-traces | kani | kani-full) echo rust/target ;;
+    rust-* | suite-features | kani | kani-full) echo rust/target ;;
+    model-traces) echo rust/target/model-traces ;;
+    vectors) echo rust/target/vectors ;;
     cli-* | baukit-check) echo cli/target ;;
     examples-test) echo examples/minimal-api/target ;;
     fuzz | fuzz-nightly) echo rust/fuzz/target ;;
@@ -442,7 +481,9 @@ step_target_dirs() {
   esac
 }
 
+# kache hardlinks its cache entries into the target dir read-only and replaces them itself.
 require_writable_targets() {
+  [ "$(basename "${RUSTC_WRAPPER:-none}")" = kache ] && return 0
   for target in $(step_target_dirs "$1"); do
     [ -d "$target" ] || continue
     readonly_file=$(find "$target" ! -perm -u+w -print -quit)
@@ -463,7 +504,7 @@ case "${1:-}" in
     require_writable_targets "$2"
     "step_$(printf %s "$2" | tr - _)"
     ;;
-  "" | --affected | --plan | --no-cache)
+  "" | --affected | --tier | --plan | --no-cache)
     PYTHONPATH="templates/common/scripts${PYTHONPATH:+:$PYTHONPATH}" exec python3 templates/common/__strict__/scripts/gate.py run --name "Baukit gate" \
       --script "sh scripts/ci-gate.sh" --settings scripts/ci-gate.toml \
       --log-dir "${BAUKIT_GATE_LOG_DIR:-.ci-gate}" --cargo-workspace rust/Cargo.toml "$@"

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/async@0.41.1
+  - @baukit/integrations-client@0.41.1
+  - @baukit/localization-core@0.41.1
+  - @baukit/type-guards@0.41.1
+
 ## 0.41.0
 
 - **Breaking:** `coordinator.clock` of `SuiteSession` (`OAuthClock` from `@baukit/integrations-client`) replaces `setTimeout` and `clearTimeout(handle: unknown)` with `schedule(callback, ms): () => void`. `clearTimeout: (handle) => { clearTimeout(handle as ReturnType<typeof setTimeout>); }` becomes `schedule: (task, ms) => { const handle = setTimeout(task, ms); return () => { clearTimeout(handle); }; }`, with no cast.

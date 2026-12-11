@@ -3,9 +3,11 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
-mkdir -p .generated-fixture
-fixture_parent=$(mktemp -d "$repo_root/.generated-fixture/affected-XXXXXX")
-trap 'rm -rf "$fixture_parent"' EXIT
+export BAUKIT_FIXTURE_BUILD_NAME=affected
+# shellcheck source=scripts/fixture-cargo.sh
+. scripts/fixture-cargo.sh
+fixture_parent="$repo_root/.generated-fixture/affected"
+fresh_fixture_dir "$fixture_parent"
 
 cargo build --manifest-path cli/Cargo.toml --bin baukit --target-dir cli/target
 cli/target/debug/baukit new fixture --backend --quality strict --dir "$fixture_parent" --baukit-path rust

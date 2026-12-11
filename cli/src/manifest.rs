@@ -343,6 +343,8 @@ pub struct QualityManifest {
     #[serde(default)]
     pub shared: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docs_only: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub light: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resources: BTreeMap<String, Vec<String>>,
@@ -356,6 +358,16 @@ pub struct QualityManifest {
     pub cache: gate_settings::CacheSettings,
     #[serde(default, skip_serializing_if = "is_default_admission")]
     pub admission: gate_settings::AdmissionSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_costs: BTreeMap<String, gate_settings::StepCost>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub jobserver: bool,
+    #[serde(default, skip_serializing_if = "is_default_tiers")]
+    pub tiers: gate_settings::tiers::TierSettings,
+}
+
+fn is_default_tiers(tiers: &gate_settings::tiers::TierSettings) -> bool {
+    *tiers == gate_settings::tiers::TierSettings::default()
 }
 
 fn is_default_admission(admission: &gate_settings::AdmissionSettings) -> bool {
@@ -381,6 +393,7 @@ impl Default for QualityManifest {
             gate_budget_minutes: gate_settings::GateBudgetMinutes::default(),
             affected: BTreeMap::new(),
             shared: Vec::new(),
+            docs_only: Vec::new(),
             light: Vec::new(),
             resources: BTreeMap::new(),
             shared_resources: BTreeMap::new(),
@@ -388,6 +401,9 @@ impl Default for QualityManifest {
             ci: gate_settings::CiSettings::default(),
             cache: gate_settings::CacheSettings::default(),
             admission: gate_settings::AdmissionSettings::default(),
+            step_costs: BTreeMap::new(),
+            jobserver: false,
+            tiers: gate_settings::tiers::TierSettings::default(),
         }
     }
 }

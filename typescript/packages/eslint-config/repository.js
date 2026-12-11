@@ -3,6 +3,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 export const CODE_FILE = /\.[cm]?[jt]sx?$/;
+
+/** Build output and generated code. Lint ignores them and `baukit-format` skips them. */
+export const GENERATED_DIRECTORIES = ['dist', 'coverage', 'generated', '.expo', '.turbo'];
+
+/** `file`, relative to the repository root, sits in one of the generated directories. */
+export function isGeneratedOutput(file) {
+  return file
+    .split('/')
+    .slice(0, -1)
+    .some((segment) => GENERATED_DIRECTORIES.includes(segment));
+}
 const GENERATED_MARKER = /@generated\b/;
 const MARKER_LINES = 5;
 

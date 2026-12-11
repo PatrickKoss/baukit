@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+
 ## 0.41.0
 
 - **Breaking:** for apps that copied `mobile/src/route-heading-focus.ts` from the template, `useRouteHeadingFocus` returns the effect instead of registering it. `useRouteHeadingFocus(headingRef, ready): void` becomes `useFocusEffect(useRouteHeadingFocus(headingRef, ready))`, with `useFocusEffect` from `expo-router`.

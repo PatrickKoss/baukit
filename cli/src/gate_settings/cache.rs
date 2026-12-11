@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,8 +10,12 @@ use crate::Capabilities;
 pub struct CacheSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub never: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scoped: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_age_days: Option<u16>,
+    pub probes: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_probes: BTreeMap<String, Vec<String>>,
 }
 
 /// Steps that read data a commit does not change, so a cached pass would go stale.
@@ -35,22 +39,106 @@ pub(super) fn render_cache(capabilities: &Capabilities) -> String {
     format!("[quality.cache]\nnever = [{never}]\n")
 }
 
-pub(super) fn validate_never(
+pub(super) fn validate_cache(
     cache: &CacheSettings,
     steps: &BTreeSet<String>,
     failures: &mut Vec<String>,
 ) {
-    for name in &cache.never {
-        if !steps.contains(name) {
-            failures.push(format!("quality.cache.never names unknown step `{name}`"));
+    let listed = [("never", &cache.never), ("scoped", &cache.scoped)];
+    for (key, names) in listed {
+        for name in names {
+            if !steps.contains(name) {
+                failures.push(format!("quality.cache.{key} names unknown step `{name}`"));
+            }
+        }
+    }
+    validate_probes(cache, steps, failures);
+}
+
+fn validate_probes(cache: &CacheSettings, steps: &BTreeSet<String>, failures: &mut Vec<String>) {
+    if let Some(probes) = &cache.probes {
+        for (name, command) in probes {
+            if command.trim().is_empty() {
+                failures.push(format!("quality.cache.probes.{name} is an empty command"));
+            }
+        }
+    }
+    for (step, names) in &cache.step_probes {
+        if !steps.contains(step) {
+            failures.push(format!(
+                "quality.cache.step_probes names unknown step `{step}`"
+            ));
+        }
+        for name in names {
+            let known = cache
+                .probes
+                .as_ref()
+                .map_or(DEFAULT_PROBES.contains(&name.as_str()), |probes| {
+                    probes.contains_key(name)
+                });
+            if !known {
+                failures.push(format!(
+                    "quality.cache.step_probes.{step} names unknown probe `{name}`"
+                ));
+            }
         }
     }
 }
+
+/// Probe names `scripts/gate_results.py` runs when `[quality.cache.probes]` is absent.
+const DEFAULT_PROBES: [&str; 9] = [
+    "android-sdk",
+    "cargo",
+    "corepack",
+    "docker",
+    "node",
+    "playwright-browsers",
+    "python",
+    "rustc",
+    "rustc-nightly",
+];
 
 #[cfg(test)]
 mod tests {
     use super::super::{tests::capabilities, validate};
     use crate::QualityManifest;
+
+    #[test]
+    fn cache_probe_and_scope_names_must_be_known() {
+        let caps = capabilities(false, true, false);
+        let quality: QualityManifest = toml::from_str(
+            "[cache]\nscoped = [\"nope\"]\n[cache.step_probes]\nosv = [\"rustc\", \"gcc\"]\nother = []\n",
+        )
+        .expect("quality parses");
+        let mut failures = Vec::new();
+        validate(&quality, &caps, None, &mut failures);
+        assert_eq!(
+            failures,
+            [
+                "quality.cache.scoped names unknown step `nope`",
+                "quality.cache.step_probes.osv names unknown probe `gcc`",
+                "quality.cache.step_probes names unknown step `other`",
+            ]
+        );
+    }
+
+    #[test]
+    fn configured_probes_replace_the_defaults() {
+        let caps = capabilities(false, true, false);
+        let quality: QualityManifest = toml::from_str(
+            "[cache.probes]\nnode = \"node --version\"\nblank = \" \"\n[cache.step_probes]\nosv = [\"rustc\"]\n",
+        )
+        .expect("quality parses");
+        let mut failures = Vec::new();
+        validate(&quality, &caps, None, &mut failures);
+        assert_eq!(
+            failures,
+            [
+                "quality.cache.probes.blank is an empty command",
+                "quality.cache.step_probes.osv names unknown probe `rustc`",
+            ]
+        );
+    }
 
     #[test]
     fn cache_never_names_must_be_gate_steps() {

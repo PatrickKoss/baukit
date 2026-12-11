@@ -190,7 +190,7 @@ pub use ops::{
 };
 pub use postgres::{
     EXTERNAL_DATABASE_URL_VAR, PostgresTestContainer, PostgresTestError, PostgresTestOptions,
-    start_postgres,
+    SHARED_SERVER_URL_VAR, start_postgres,
 };
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{

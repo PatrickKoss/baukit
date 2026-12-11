@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.41.1
+
+- Breaking: `SyncTransport.request` and `SyncPrebuiltRequest` resolve to `unknown` instead of a caller-named `T`. The type was not checked at runtime, and a product's request function had to cast `JSON.parse(body) as T`, which the lint rejects. Narrow the result with a guard from `@baukit/type-guards`: replace `transport.request<{ sessionId: string }>(path, options)` with `const value = await transport.request(path, options)` and a guard such as `isRecord(value) && isString(value.sessionId)`. A request function now returns the parsed body without a cast.
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/async@0.41.1
+
 ## 0.41.0
 
 - Errors that replace a caught error keep it in `cause`.

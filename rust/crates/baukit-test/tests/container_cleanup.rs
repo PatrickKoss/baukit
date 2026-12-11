@@ -7,7 +7,11 @@ async fn postgres_has_cleanup_labels() -> Result<(), Box<dyn Error>> {
     let before = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)?
         .as_secs();
-    let postgres = baukit_test::start_postgres().await?;
+    // Inspects the labels of the fixture's own container.
+    let postgres = baukit_test::PostgresTestOptions::new()
+        .with_own_container()
+        .start()
+        .await?;
     let output = Command::new("docker")
         .args([
             "inspect",
@@ -165,7 +169,11 @@ mod watchdog {
             .init();
         tokio::runtime::Runtime::new()?.block_on(async {
             eprintln!("watchdog child {}: starting postgres", std::process::id());
-            let postgres = baukit_test::start_postgres().await?;
+            // The watchdog reaps the child's own container.
+            let postgres = baukit_test::PostgresTestOptions::new()
+                .with_own_container()
+                .start()
+                .await?;
             eprintln!("watchdog child {}: postgres started", std::process::id());
             println!(
                 "container-id={}",

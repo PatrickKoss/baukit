@@ -2,6 +2,7 @@ import {
   commitCursorAfterLocalTransaction,
   parseRetryAfter,
   SyncTransport,
+  type SyncRequestInit,
   validatePullPage,
   validatePushOutcomeCoverage,
 } from '@baukit/sync-client';
@@ -12,9 +13,16 @@ class ProductApiClient {
   }
 }
 
+/** A product client that returns the parsed body without naming its type. */
+function parsedRequest(_path: string, init?: SyncRequestInit): Promise<unknown> {
+  const parsed: unknown = JSON.parse(init?.body ?? 'null');
+  return Promise.resolve(parsed);
+}
+
 const apiClient = new ProductApiClient();
 const transport = new SyncTransport({ request: apiClient.request.bind(apiClient) });
-const response: Promise<{ accepted: number }> = transport.request('/sync/push');
+const parsedTransport = new SyncTransport({ request: parsedRequest });
+const response: Promise<unknown> = transport.request('/sync/push');
 const retryAt: string = parseRetryAfter('5');
 const page = validatePullPage(1, { nextCursor: 2, hasMore: false }, (left, right) => left - right);
 const outcomes = validatePushOutcomeCoverage(
@@ -28,4 +36,4 @@ const committed: Promise<string> = commitCursorAfterLocalTransaction({
   commitCursor: () => undefined,
 });
 
-export { committed, outcomes, page, response, retryAt, transport };
+export { committed, outcomes, page, parsedTransport, response, retryAt, transport };

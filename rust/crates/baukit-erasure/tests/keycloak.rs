@@ -7,12 +7,16 @@ use baukit_erasure::{
 use baukit_test::StartContainer as _;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use std::{error::Error, path::PathBuf, process::Command};
+use std::{error::Error, path::PathBuf, process::Command, time::Duration};
 use testcontainers::{
     GenericBuildableImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
     runners::AsyncBuilder,
 };
+
+// Same bound as baukit-test's KeycloakTestContainer: a cold Keycloak start takes over the 60 s default when nextest
+// starts other containers beside it.
+const KEYCLOAK_STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 
 async fn admin(client: &Client, base: &str) -> Result<String, Box<dyn Error>> {
     let token: Value = client
@@ -35,13 +39,10 @@ async fn admin(client: &Client, base: &str) -> Result<String, Box<dyn Error>> {
         .ok_or("missing admin token")?
         .into())
 }
-async fn reconcile_generated_realm(
-    client: &Client,
-    base: &str,
-    token: &str,
-) -> Result<(), Box<dyn Error>> {
+async fn reconcile_generated_realm(client: &Client, base: &str) -> Result<(), Box<dyn Error>> {
     let directory = tempfile::tempdir()?;
     let root = generate_fixture(directory.path())?;
+    let token = &admin(client, base).await?;
     let realm: Value = serde_json::from_slice(&std::fs::read(root.join("keycloak/realm.json"))?)?;
     client
         .post(format!("{base}/admin/realms"))
@@ -241,6 +242,7 @@ async fn deletes_user_treats_404_as_success_and_requires_manage_users() -> Resul
             "--hostname-strict=false",
         ])
         .with_labels(baukit_test::container_labels())
+        .with_startup_timeout(KEYCLOAK_STARTUP_TIMEOUT)
         .start_container()
         .await?;
     let base = format!(
@@ -249,8 +251,9 @@ async fn deletes_user_treats_404_as_success_and_requires_manage_users() -> Resul
         container.get_host_port_ipv4(8080).await?
     );
     let client = baukit_test::test_http_client().no_proxy().build()?;
+    reconcile_generated_realm(&client, &base).await?;
+    // Master realm admin tokens live 60 s; the reconcile above can outlast one on a loaded host.
     let token = admin(&client, &base).await?;
-    reconcile_generated_realm(&client, &base, &token).await?;
     client.post(format!("{base}/admin/realms")).bearer_auth(&token)
         .json(&json!({"realm":"erasure", "enabled":true,
             "clients":[{"clientId":"backend", "secret":"test-secret", "publicClient":false, "serviceAccountsEnabled":true, "defaultClientScopes":["web-origins", "acr", "profile", "roles", "basic", "email", "kc-admin-api"]}, {"clientId":"unprivileged", "secret":"test-secret", "publicClient":false, "serviceAccountsEnabled":true, "defaultClientScopes":["web-origins", "acr", "profile", "roles", "basic", "email", "kc-admin-api"]}],

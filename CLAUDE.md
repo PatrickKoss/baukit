@@ -52,16 +52,42 @@ Before declaring any task done, run the same checks CI runs, locally.
 and each CI job calls one of its steps with `scripts/ci-gate.sh --step NAME`.
 `--list-steps` prints the step table, `--affected BASE` runs only the lanes that
 `scripts/ci-gate.toml` maps to changed paths, and `--plan` prints the selection
-without running it. Timings, lane logs and host pressure samples (`host.log`) land in `.ci-gate/`.
+without running it. Timings (`timings.txt`, `timings.json`), lane logs and host pressure samples
+(`host.log`) land in `.ci-gate/`; per-test reports land in `.ci-gate/tests/<step>/`.
+`python3 scripts/gate-report.py .ci-gate [OTHER_DIR...]` prints the slowest tests, the slowest
+steps and the waits. Set `BAUKIT_GATE_REQUESTED_AT` (epoch seconds) in a wrapper that waits for a
+slot or lock before the gate starts, and `timings.json` records that wait as `pre_gate_wait_s`.
+A glob in `[quality.affected]` that lies inside a shared path wins over it, so `scripts/fuzz.sh`
+selects only fuzz while an unmapped script still runs the full gate. A file matching `[quality]
+docs_only` selects only the fast lane; keep markdown that a step reads (rustdoc, prettier,
+version coherence, Helm packaging) off that list.
+The gate has two tiers. The default full tier, run before a merge, leaves out the
+`[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, native-android,
+expo-sqlite, expo-notifications, platform-images (the trivy scan), kani, verus and fuzz. It runs
+one of them only when a path changed since the merge base with `origin/main` selects it through
+`[quality.affected]`, when a change forces the full gate, or when there is no merge base. So a
+change under deploy/, the Android paths or the proof code already brings in its steps.
+`--tier release` runs every step. Run it before a tag; passes from the result cache count, so after
+a green full run on the same commit it runs only what full skipped. `--plan` prints the tier and
+each skipped step with the reason. Hosted CI runs its jobs as before on pushes and pull requests, and
+a nightly scheduled `ci.yml` run on main is the release tier: platform-e2e and the Android jobs run
+whatever changed.
+`python3 scripts/gate-selection-history.py --since DATE` replays the selection over the merges to
+main since DATE and prints how many ran the full gate and why.
 
 On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked
-files `--affected` would send to it, the same gate scripts and settings, and the same
-`BAUKIT_*` run settings, within the last 7 days. It did not run again, so host tool
-upgrades since then go unseen. `cargo-deny`, `osv`, `secret-scan`, `platform-images`,
-`migrations` and `ts-duplicates` never come from the cache (`[quality.cache] never` in
-`scripts/ci-gate.toml`). Pass `--no-cache` or set `BAUKIT_GATE_CACHE=off` to run every
-step; CI never uses the cache.
+files `--affected` would send to it, the same gate scripts and settings, the same
+`BAUKIT_*` run settings and the same host tool versions (`[quality.cache.probes]` in
+`scripts/ci-gate.toml`: rustc and cargo for the stable, MSRV and nightly toolchains,
+node, corepack, Docker, Playwright browsers, the Android SDK). A pass in an affected run
+counts for a full run on the same inputs. Steps that narrow their work in an affected run
+(`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
+not expire. `cargo-deny`, `osv`, `secret-scan`, `platform-images`, `migrations` and
+`ts-duplicates` never come from the cache (`[quality.cache] never`). The run ends with
+the number of cached steps and writes `.ci-gate/cache-stats.json`. A wrong cached pass
+is a bug in the key: fix the key. Hosted CI sets `CI`, which turns the cache off, so
+every push still gets an uncached run.
 
 `make ci` covers most of it (fmt, clippy `-D warnings`, tests, and cargo check
 for `rust/` and `cli/`, plus pnpm build/format/lint/test/check for
@@ -76,6 +102,7 @@ change:
 | MSRV (Rust 1.95) | `cargo +1.95 check --manifest-path rust/Cargo.toml --workspace --all-targets` (after using new language/std features) |
 | Observability metric names | `python3 deploy/observability/lint/check-metric-names.py` (after touching deploy/observability or metric names) |
 | Platform validation | `scripts/ci-gate.sh --step NAME` for `platform-validate`, `kyverno-policies`, `platform-images`, `observability-tests` and `observability-rules` (after touching deploy/; each step installs its pinned tools from `deploy/tools.toml` into `.tools/`) |
+| Release tier | `sh scripts/ci-gate.sh --tier release` (before a tag; adds the release-only steps a full run skipped) |
 | Platform e2e | `make platform-e2e` (after touching deploy/platform, deploy/chart or deploy/observability*; CI runs it when a changed path matches a `scripts/ci-gate.toml` shared path; needs Docker, with `BAUKIT_HEAVY_SLOT_DIR` set, leases a `docker-heavy` slot there, then takes a flock lock under `$XDG_CACHE_HOME/baukit`) |
 | Dexie real-browser conformance | `make ts-browser-test` |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
@@ -86,6 +113,14 @@ change:
 Docker is available locally — never skip Docker-gated (`#[ignore]`) tests; run
 `cargo test --manifest-path rust/Cargo.toml -- --include-ignored` when your
 change touches anything they cover.
+
+The gate's `rust-tests` step runs `scripts/rust-tests.sh`: cargo-nextest (pinned in `mise.toml`,
+installed by CI at the same version) with every ignored test, then the doctests. The script starts
+one PostgreSQL server, exports it as `BAUKIT_TEST_POSTGRES_SERVER_URL`, and removes it when the run
+ends, also on failure or interrupt. Each `baukit-test` PostgreSQL fixture then gets its own database
+on that server. A fixture that pauses, stops or networks its server, or creates roles, calls
+`with_own_container()` and says why. Without the variable, as under plain `cargo test`, every fixture
+starts its own container.
 
 On a new Linux workstation, run `make ts-browser-deps` once to install the
 Playwright browsers and their OS packages. `make ts-browser-test` installs only
@@ -116,6 +151,26 @@ backends with web clients, including signed-event PostgreSQL tests and the daily
 worker purge. Use `FIXTURE_FLAVORS="backend platform"` with the full target for a
 subset.
 
+The backend, web and mobile flavors generate the same `backend/`, `web/` and `mobile/` trees as
+combined, so they run lint, fmt, clippy, typecheck and build but leave the test suites to
+combined (mobile still runs `privacy-manifest.test.ts`, whose manifest differs). The other backend
+flavors run their tests with cargo-nextest and every ignored test, against one PostgreSQL server
+per fixture-gate run (named after `BAUKIT_FIXTURE_BUILD_NAME`), removed on exit or interrupt. The auth flavor
+adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP over HTTP with a real
+Keycloak token. `make mcp-fixture-gate` runs only that flavor.
+
+The fixture scripts regenerate each product from scratch on every run, into
+`.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.
+The generated backends of one lane share a cargo build dir under
+`.generated-fixture/target/` (`fixture-1`, `fixture-2`, `fixture-3`, `affected`,
+`flavors` for `make generated-fixture-gate`). The three fixture lanes take flavors from one
+queue per gate run, longest first, under `.generated-fixture/queue/`, so each flavor runs once in
+whichever lane is free. `--step fixture-N` on its own runs every flavor. It outlives the run so later runs reuse the
+compiled dependencies. Cargo locks a build dir for a whole build, so parallel lanes keep
+separate ones. The scripts clear a build dir when `rustc -vV` or `rust/Cargo.lock` changes. To reclaim the space, delete
+`.generated-fixture/`. In the gate, the fixture lanes start after the
+`fixture-ts-packages` step, not after `ts-check`.
+
 CI scaffolds a product with the CLI and verifies the output builds clean. If
 you changed `cli/`, `templates/`, or a public API that generated code consumes:
 
@@ -130,7 +185,7 @@ cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml"
 cargo test --manifest-path ".generated-fixture/$fixture_name/backend/Cargo.toml" -p "$fixture_name-bin" --test openapi_drift
 # web:    cd ".generated-fixture/$fixture_name/web" && corepack pnpm install && corepack pnpm build && corepack pnpm lint && corepack pnpm test && corepack pnpm run test:coverage
 # mobile: cd ".generated-fixture/$fixture_name/mobile" && corepack pnpm install && corepack pnpm run typecheck && corepack pnpm lint && corepack pnpm run test:coverage
-# MCP:    `make mcp-fixture-gate` generates this combined OIDC fixture, checks
+# MCP:    `make mcp-fixture-gate` generates this fixture with `--worker`, checks
 #         the backend, web and mobile, runs tool_drift, and calls MCP over HTTP
 #         with a real Keycloak token.
 ```

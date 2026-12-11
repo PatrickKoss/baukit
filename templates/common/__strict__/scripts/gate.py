@@ -14,17 +14,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import enum
+import functools
 import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
 import tomllib
+import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +39,8 @@ from gate_locks import (
     POOL_POLL_SECONDS,
     CorePool,
     CountedRule,
+    Lease,
+    LockWait,
     Need,
     ResourceLocks,
     ResourceRule,
@@ -55,11 +60,45 @@ from gate_results import (
     InputMap,
     Machinery,
     StepSpec,
+    cache_stats,
     cached_steps,
     open_cache,
     run_git,
+    shared_history_file,
+    write_cache_stats,
 )
 from gate_results import settings_error as cache_settings_error
+from gate_sched import (
+    JOBSERVER_JOBS_VARIABLE,
+    Priority,
+    StartOrder,
+    StepCost,
+    add_run,
+    jobserver,
+    jobserver_enabled,
+    jobserver_environment,
+    jobserver_error,
+    median_seconds,
+    merge_history,
+    parse_history,
+    ramping_memory,
+    remaining_seconds,
+    render_history,
+    step_costs,
+    step_costs_error,
+)
+from gate_timing import (
+    TEST_REPORT_DIRECTORY,
+    TEST_REPORT_VARIABLE,
+    TIMINGS_JSON,
+    RunRecord,
+    StepRecord,
+    lane_budget,
+    lane_budget_error,
+    lane_budget_verdict,
+    pre_gate_wait,
+    write_timings,
+)
 from process_runner import run_process, start_process
 
 MODES = ("always", "selected", "affected")
@@ -71,14 +110,20 @@ CORES_PER_EMULATOR = 2
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
 # android-broker.sh keeps device leases while this PID lives, so they outlast the boot step.
 DEVICE_OWNER_VARIABLE = "BAUKIT_QA_DEVICE_OWNER_PID"
+RUN_ID_VARIABLE = "BAUKIT_GATE_RUN_ID"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
 EMULATOR_WAITS = ("backend", "fuzz", "images", "kani")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
 INTERRUPTED_EXIT = 130
+PREFIXER = Path(__file__).with_name("gate_timing.py")
+# Seconds the log prefixer gets to drain after its step ended; a background child that keeps
+# the pipe open leaves it running instead.
+PREFIX_DRAIN_SECONDS = 5
 # Starting step -> (step that stops the resource itself, unlisted step that stops it otherwise).
 TEARDOWNS = {"android-boot": ("android-e2e", "android-stop")}
 FAILURE_TAIL_LINES = 40
 HOST_LOG = "host.log"
+CACHE_STATS = "cache-stats.json"
 NOT_RUN = "not run"
 INTERRUPTED = "interrupted"
 # Seconds a step's process tree gets after SIGTERM before SIGKILL, and lanes get to wind down.
@@ -87,6 +132,10 @@ INTERRUPT_GRACE_VARIABLE = "BAUKIT_GATE_INTERRUPT_GRACE_SECONDS"
 # Also how often the main thread wakes: a signal that hits a lane thread runs its handler only then.
 CANCEL_POLL_SECONDS = 0.2
 FAST_LANE = "fast"
+TIERS = ("full", "release")
+# A full tier runs a release-only step when a path changed since the merge base with this ref
+# selects it.
+TIER_BASE = "origin/main"
 FAST_LANE_FAILED = f"{NOT_RUN} (fast lane failed)"
 LIGHT_LANES = frozenset({FAST_LANE})
 STEP_FIELD_COUNT = 5
@@ -123,6 +172,9 @@ class RunContext:
     environment: dict[str, str]
     worker_caps: dict[str, int] = field(default_factory=dict)
     cached: CachedRun = field(default_factory=CachedRun)
+    costs: dict[str, StepCost] = field(default_factory=dict)
+    jobserver_jobs: int = 0
+    shared_history: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -214,20 +266,46 @@ def matches(glob: str, path: str) -> bool:
     return glob_pattern(glob).fullmatch(path) is not None
 
 
+def glob_as_path(glob: str) -> str:
+    """Spell a glob as a path whose wildcards only an equal or wider wildcard matches."""
+    return glob.replace("**", "\x02/\x02").replace("*", "\x01\x01").replace("?", "\x01")
+
+
+def narrows(specific: str, broad: str) -> bool:
+    """Whether every path `specific` matches also matches `broad`, and the two differ."""
+    return specific != broad and matches(broad, glob_as_path(specific))
+
+
 def base_token(token: str) -> str:
     return token.partition(":")[0]
 
 
-def select(changed: list[str], affected: dict[str, list[str]], shared: list[str]) -> Selection:
+def select(
+    changed: list[str],
+    affected: dict[str, list[str]],
+    shared: list[str],
+    docs_only: tuple[str, ...] = (),
+) -> Selection:
     if not changed:
         return Selection(False, ["no changed files: fast checks only"])
     tokens: set[str] = set()
     reasons = []
     for path in changed:
-        shared_glob = next((glob for glob in shared if matches(glob, path)), None)
+        docs_glob = next((glob for glob in docs_only if matches(glob, path)), None)
+        if docs_glob is not None:
+            reasons.append(f"{path} matches docs_only {docs_glob}: fast checks only")
+            continue
+        globs = [glob for glob in affected if matches(glob, path)]
+        shared_glob = next(
+            (
+                glob
+                for glob in shared
+                if matches(glob, path) and not any(narrows(own, glob) for own in globs)
+            ),
+            None,
+        )
         if shared_glob is not None:
             return Selection(True, [f"{path} matches shared path {shared_glob}: full gate"])
-        globs = [glob for glob in affected if matches(glob, path)]
         if not globs:
             return Selection(True, [f"{path} matches no quality.affected glob: full gate"])
         for glob in globs:
@@ -262,6 +340,73 @@ def plan(steps: list[Step], selection: Selection) -> list[PlannedStep]:
         if hits:
             planned.append(PlannedStep(step, f"selected by {', '.join(hits)}"))
     return planned
+
+
+def release_only_steps(settings: dict) -> frozenset[str]:
+    return frozenset(settings.get("quality", {}).get("tiers", {}).get("release_only", []))
+
+
+def tiers_error(settings: dict, steps: list[Step]) -> str | None:
+    tiers = settings.get("quality", {}).get("tiers", {})
+    unknown_keys = sorted(set(tiers) - {"release_only"})
+    if unknown_keys:
+        return f"gate: quality.tiers has unknown keys: {', '.join(unknown_keys)}"
+    modes = {step.name: step.mode for step in steps}
+    unknown = sorted(name for name in release_only_steps(settings) if name not in modes)
+    if unknown:
+        return f"gate: quality.tiers.release_only names unknown steps: {', '.join(unknown)}"
+    unselected = sorted(name for name in release_only_steps(settings) if modes[name] != "selected")
+    if unselected:
+        return (
+            "gate: quality.tiers.release_only names steps that are not of mode selected: "
+            + ", ".join(unselected)
+        )
+    return None
+
+
+def merge_base_changes(base: str) -> list[str] | None:
+    """Paths changed since the merge base with `base`, or None when there is no merge base."""
+    result = run_process(
+        ["git", "merge-base", base, "HEAD"], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        return None
+    return changed_files(result.stdout.strip())
+
+
+def tier_selection(changed: list[str] | None, settings: dict, base: str) -> Selection:
+    """Which release-only steps a full tier runs: those the changed paths select."""
+    if changed is None:
+        return Selection(True, [f"no merge base with {base}: release-only steps run"])
+    selection = select(
+        changed,
+        settings.get("quality", {}).get("affected", {}),
+        shared_paths(settings),
+        docs_only_paths(settings),
+    )
+    if not changed:
+        selection.reasons = [f"no changes since the merge base with {base}"]
+    return selection
+
+
+def apply_tier(
+    planned: list[PlannedStep], release_only: frozenset[str], selection: Selection
+) -> tuple[list[PlannedStep], list[str]]:
+    """Keep the release-only steps the selection reaches; return the rest as skip lines."""
+    wanted = {base_token(token) for token in selection.tokens}
+    kept, skipped = [], []
+    for item in planned:
+        step = item.step
+        hits = sorted(step.tokens & wanted)
+        if step.name not in release_only:
+            kept.append(item)
+        elif selection.full:
+            kept.append(PlannedStep(step, "release-only, a change forces the full gate"))
+        elif hits:
+            kept.append(PlannedStep(step, f"release-only, selected by {', '.join(hits)}"))
+        else:
+            skipped.append(f"{step.lane}/{step.name} (release-only, no changed path maps to it)")
+    return kept, skipped
 
 
 def workspace_members(
@@ -346,6 +491,15 @@ class EmulatorReserve:
     steps: frozenset[str] = EMULATOR_STEPS
 
 
+class Holds(enum.Enum):
+    """The held-back cores a waiting step leaves alone: emulator steps take the reserve held
+    for them, steps with a minimum skip each other's holds."""
+
+    ALL = "all"
+    RESERVE = "reserve"
+    NONE = "none"
+
+
 class CoreBudget:
     """One pool of cores that every heavy step draws its workers from while it runs."""
 
@@ -366,7 +520,10 @@ class CoreBudget:
         self.emulator_steps = emulators.steps
         self.reserved = 0
         self.minimums: dict[str, int] = {}
+        self.maximums: dict[str, int] = {}
         self.held_for_minimums = 0
+        self.debt = 0
+        self.order = StartOrder()
         self.condition = threading.Condition()
         self.cancelled = threading.Event()
 
@@ -385,14 +542,25 @@ class CoreBudget:
         """Set each named step's minimum cores, clamped to the budget."""
         self.minimums = {name: min(self.cores, max(1, cores)) for name, cores in minimums.items()}
 
+    def cap_cores(self, maximums: dict[str, int]) -> None:
+        """Set each named step's most worker cores; the rest stays free for other steps."""
+        self.maximums = {name: max(1, cores) for name, cores in maximums.items()}
+
+    def capped(self, name: str, cores: int) -> int:
+        return min(cores, self.maximums.get(name, cores))
+
     def hold_for_minimums(self, cores: int) -> None:
         """Hold cores back from other steps while steps with a minimum wait for it."""
         with self.condition:
             self.held_for_minimums = max(0, cores)
             self.condition.notify_all()
 
-    def held_back(self, minimum_step: bool) -> int:
-        held = self.reserved if minimum_step else self.reserved + self.held_for_minimums
+    def held_back(self, holds: Holds) -> int:
+        held = {
+            Holds.ALL: self.reserved + self.held_for_minimums,
+            Holds.RESERVE: self.reserved,
+            Holds.NONE: 0,
+        }[holds]
         return min(self.cores - 1, held)
 
     def share(self, lanes: int) -> int:
@@ -401,77 +569,129 @@ class CoreBudget:
             cores = max(1, cores // self.pool.live_gates())
         return split_workers(cores, lanes, self.memory_mb, self.worker_memory_mb)
 
-    def weighted_share(self, lanes: int, seconds: int, total_seconds: int) -> int:
+    def weighted_share(
+        self, lanes: int, seconds: int, total_seconds: int, cap: int | None = None
+    ) -> int:
         even = self.share(lanes)
         if seconds <= 0 or total_seconds <= 0:
-            return even
+            return even if cap is None else min(even, cap)
         ceiling = self.share(1)
         weighted = -(-ceiling * seconds // total_seconds)
-        return max(even, min(ceiling, weighted, max(1, self.available())))
+        share = max(even, min(ceiling, weighted, max(1, self.available())))
+        return share if cap is None else min(share, cap)
 
     def acquire(
-        self, want: int, minimum: int = 1, *, emulator: bool = False, minimum_step: bool = False
+        self,
+        want: int,
+        minimum: int = 1,
+        *,
+        debt: int = 0,
+        holds: Holds = Holds.ALL,
+        priority: Priority | None = None,
     ) -> int:
         """Steps with a configured minimum skip each other's holds, so two of them
-        never wait on cores held for the other."""
+        never wait on cores held for the other. Waiting steps take cores in priority order.
+        `debt` cores are charged once the step starts, even past zero; later steps wait
+        until releases repay them. The grant includes the debt."""
         want = min(self.cores, max(1, want))
         minimum = min(want, max(1, minimum))
-        if self.pool is not None:
-            return self.acquire_from_pool(want, minimum, emulator or minimum_step)
-        with self.condition:
+        debt = max(0, debt)
 
-            def usable() -> int:
-                return self.free if emulator else self.free - self.held_back(minimum_step)
+        def usable() -> int:
+            return self.free - self.held_back(holds)
 
-            self.condition.wait_for(lambda: usable() >= minimum or self.cancelled.is_set())
-            granted = max(0, min(want, usable()))
-            self.free -= granted
-            return granted
+        def fits() -> bool:
+            return usable() >= minimum
 
-    def acquire_from_pool(self, want: int, minimum: int, exempt: bool) -> int:
+        local = self.pool is None
+        ticket = self.order.join(priority or Priority(), fits if local else None)
+        try:
+            if not local:
+                return self.acquire_from_pool(want, minimum, holds is not Holds.ALL, ticket, debt)
+            with self.condition:
+                self.condition.wait_for(
+                    lambda: (fits() and self.order.turn(ticket)) or self.cancelled.is_set()
+                )
+                granted = max(0, min(want, usable()))
+                if granted == 0:
+                    return 0
+                self.free -= granted + debt
+                return granted + debt
+        finally:
+            self.order.leave(ticket)
+            with self.condition:
+                self.condition.notify_all()
+
+    def acquire_from_pool(
+        self, want: int, minimum: int, exempt: bool, ticket: int, debt: int = 0
+    ) -> int:
         """Leave the cores held for waiting minimums in the shared pool; the emulator
-        reserve stays local to this gate, as before."""
+        reserve stays local to this gate, as before. The pool has no negative count, so
+        this gate keeps the debt and its other steps see the pool that much smaller."""
         pool = self.pool
         if pool is None:
             return 0
-        while not exempt:
+        while not self.cancelled.is_set():
             with self.condition:
-                held = self.held_for_minimums
-                if held == 0:
-                    break
-                usable = pool.available() - min(self.cores - 1, held)
-                if usable >= minimum:
-                    want = min(want, usable)
+                held = 0 if exempt else min(self.cores - 1, self.held_for_minimums)
+                usable = pool.available() - self.debt - held
+                self.order.report(ticket, usable >= minimum)
+                if usable >= minimum and self.order.turn(ticket):
+                    if held:
+                        want = min(want, usable)
                     break
                 self.condition.wait(POOL_POLL_SECONDS)
-        return pool.acquire(want, minimum)
+        granted = pool.acquire(want, minimum)
+        if granted == 0:
+            return 0
+        with self.condition:
+            self.debt += debt
+        return granted + debt
 
     def available(self) -> int:
         if self.pool is not None:
-            return self.pool.available()
+            return self.pool.available() - self.debt
         with self.condition:
             return self.free
 
-    def release(self, cores: int) -> None:
+    def release(self, cores: int, debt: int = 0) -> None:
+        """Return a grant from `acquire`, `debt` the same as asked for."""
         if self.pool is not None:
-            self.pool.release(cores)
+            self.pool.release(cores - debt)
+            with self.condition:
+                self.debt -= debt
+                self.condition.notify_all()
             return
         with self.condition:
             self.free += cores
             self.condition.notify_all()
 
 
-def read_expected_seconds(path: Path, names: set[str] | None = None) -> dict[str, int]:
+def read_history(path: Path) -> dict[str, list[int]]:
     try:
-        lines = path.read_text().splitlines()
+        return parse_history(path.read_text())
     except (OSError, UnicodeDecodeError):
         return {}
-    expected: dict[str, int] = {}
-    for line in lines:
-        name, _, value = line.partition(" ")
-        if name and (names is None or name in names) and value.isdecimal() and int(value) > 0:
-            expected[name] = int(value)
-    return expected
+
+
+def read_histories(local: Path, shared: Path | None) -> dict[str, list[int]]:
+    return merge_history(read_history(shared) if shared else {}, read_history(local))
+
+
+def write_history(path: Path, history: dict[str, list[int]]) -> None:
+    """Replace the file whole, through a scratch file no other gate writes."""
+    scratch = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    scratch.write_text(render_history(history))
+    os.replace(scratch, path)
+
+
+def read_expected_seconds(path: Path, names: set[str] | None = None) -> dict[str, int]:
+    """Map each step to the median of its last passed times."""
+    return {
+        name: median_seconds(runs)
+        for name, runs in read_history(path).items()
+        if names is None or name in names
+    }
 
 
 def budget_report(
@@ -554,6 +774,10 @@ def shared_paths(settings: dict) -> list[str]:
     return paths
 
 
+def docs_only_paths(settings: dict) -> tuple[str, ...]:
+    return tuple(settings.get("quality", {}).get("docs_only", []))
+
+
 def light_settings(settings: dict) -> frozenset[str]:
     return frozenset(settings.get("quality", {}).get("light", []))
 
@@ -574,16 +798,35 @@ def min_cores(settings: dict) -> dict[str, int]:
     return dict(settings.get("quality", {}).get("min_cores", {}))
 
 
-def min_cores_error(settings: dict, steps: list[Step]) -> str | None:
-    configured = settings.get("quality", {}).get("min_cores", {})
+def max_cores(settings: dict) -> dict[str, int]:
+    return dict(settings.get("quality", {}).get("max_cores", {}))
+
+
+def core_table_error(settings: dict, steps: list[Step], key: str) -> str | None:
+    configured = settings.get("quality", {}).get(key, {})
     if not isinstance(configured, dict):
-        return "gate: quality.min_cores must be a table of step names to positive integers"
+        return f"gate: quality.{key} must be a table of step names to positive integers"
     names = {step.name for step in steps}
     for name, cores in configured.items():
         if name not in names:
-            return f"gate: quality.min_cores names unknown step {name}"
+            return f"gate: quality.{key} names unknown step {name}"
         if isinstance(cores, bool) or not isinstance(cores, int) or cores < 1:
-            return f"gate: quality.min_cores.{name} must be a positive integer, got {cores!r}"
+            return f"gate: quality.{key}.{name} must be a positive integer, got {cores!r}"
+    return None
+
+
+def min_cores_error(settings: dict, steps: list[Step]) -> str | None:
+    return core_table_error(settings, steps, "min_cores")
+
+
+def max_cores_error(settings: dict, steps: list[Step]) -> str | None:
+    error = core_table_error(settings, steps, "max_cores")
+    if error is not None:
+        return error
+    minimums = min_cores(settings)
+    for name, cap in max_cores(settings).items():
+        if minimums.get(name, 0) > cap:
+            return f"gate: quality.max_cores.{name} {cap} is below its min_cores {minimums[name]}"
     return None
 
 
@@ -683,6 +926,7 @@ class Runner:
         sharing: HostSharing | None = None,
     ):
         self.planned = planned
+        self.context = context
         self.result_cache = context.cached.cache
         self.cached = context.cached.passes
         running = [item for item in planned if item.step.name not in self.cached]
@@ -695,6 +939,9 @@ class Runner:
         self.counted = sharing.counted
         self.admission = sharing.admission
         self.queued: dict[str, int] = {}
+        self.records = {
+            item.step.name: StepRecord(item.step.name, item.step.lane) for item in planned
+        }
         self.asked: dict[str, float] = {}
         self.fast_done = threading.Event()
         self.fast_passed = True
@@ -722,8 +969,11 @@ class Runner:
         self.lock = threading.Lock()
         self.timings_file = context.log_directory / "timings.txt"
         self.history_file = context.log_directory / "step-seconds.txt"
-        self.history = read_expected_seconds(self.history_file)
-        self.expected = {n: v for n, v in self.history.items() if n in self.names}
+        self.history = read_histories(self.history_file, context.shared_history)
+        self.expected = {
+            name: median_seconds(runs) for name, runs in self.history.items() if name in self.names
+        }
+        self.memory_running: dict[str, tuple[int, float]] = {}
         self.pending = {item.step.name for item in running if not is_light(item.step, light)}
         self.emulators_waiting = {
             item.step.name for item in running if item.step.name in self.budget.emulator_steps
@@ -735,7 +985,12 @@ class Runner:
             if item.step.name in self.budget.minimums and not is_light(item.step, light)
         }
         self.started = time.monotonic()
+        self.started_at = time.time()
         self.update_reserve()
+
+    @functools.cached_property
+    def before(self) -> dict[str, list[str]]:
+        return predecessors([item.step for item in self.planned], self.waits)
 
     def lanes(self) -> dict[str, list[Step]]:
         lanes: dict[str, list[Step]] = {}
@@ -743,10 +998,21 @@ class Runner:
             lanes.setdefault(item.step.lane, []).append(item.step)
         return lanes
 
+    def lanes_longest_first(self) -> list[tuple[str, list[Step]]]:
+        """Lanes by their longest expected heavy step, lane order among equals."""
+
+        def longest(item: tuple[str, list[Step]]) -> int:
+            heavy = [s for s in item[1] if not is_light(s, self.light)]
+            return max((self.expected.get(s.name, 0) for s in heavy), default=0)
+
+        return sorted(self.lanes().items(), key=lambda item: -longest(item))
+
     def record(self, name: str, seconds: int, status: str) -> None:
         with self.lock:
             self.timings[name] = seconds
             self.status[name] = status
+            self.records[name].seconds = seconds
+            self.records[name].status = status
             with self.timings_file.open("a") as output:
                 output.write(f"{name} {seconds}\n")
             if status == "passed":
@@ -783,10 +1049,18 @@ class Runner:
         )
 
     def save_history(self, name: str, seconds: int) -> None:
-        self.history[name] = max(1, seconds)
-        scratch = self.history_file.with_name(self.history_file.name + ".tmp")
-        scratch.write_text("".join(f"{key} {value}\n" for key, value in self.history.items()))
-        os.replace(scratch, self.history_file)
+        earlier = self.history.get(name, [])
+        add_run(self.history, name, seconds)
+        write_history(self.history_file, self.history)
+        shared_file = self.context.shared_history
+        if shared_file is None:
+            return
+        shared = read_history(shared_file)
+        shared.setdefault(name, earlier)
+        add_run(shared, name, seconds)
+        with contextlib.suppress(OSError):
+            shared_file.parent.mkdir(parents=True, exist_ok=True)
+            write_history(shared_file, shared)
 
     def wait_done(self, name: str) -> bool:
         """Wait for a step to end; False once the gate is cancelled first."""
@@ -857,6 +1131,8 @@ class Runner:
         print(f"gate: [{lane}] {step.name} cached ({detail})", flush=True)
         with self.lock:
             self.status[step.name] = "passed"
+            self.records[step.name].cached = True
+            self.records[step.name].status = "passed"
         self.done[step.name].set()
 
     def remember_pass(self, step: Step, seconds: int, log: Path) -> None:
@@ -903,23 +1179,37 @@ class Runner:
     def step_share(self, step: Step) -> int:
         lanes = len(self.open_lanes)
         seconds = self.expected.get(step.name, 0)
+        cap = self.budget.maximums.get(step.name)
         if seconds == 0 or step.name not in self.pending:
             self.pending.discard(step.name)
-            return self.budget.share(lanes)
+            return self.budget.capped(step.name, self.budget.share(lanes))
         mean = sum(self.expected.values()) // len(self.expected)
         total = sum(self.expected.get(name, mean) for name in self.pending)
         self.pending.discard(step.name)
-        return self.budget.weighted_share(lanes, seconds, total)
+        return self.budget.weighted_share(lanes, seconds, total, cap)
+
+    def priority(self, step: Step) -> Priority:
+        seconds = remaining_seconds(step.name, self.before, self.expected)
+        return Priority(seconds, list(self.lanes()).index(step.lane))
 
     def cores_for(self, step: Step) -> tuple[int, bool]:
-        """Return the step's workers and whether they came out of the shared budget."""
+        """Return the step's cores, its cost included, and whether they came out of the
+        shared budget."""
         with self.lock:
             share = self.step_share(step)
         if is_light(step, self.light):
             return share, False
+        extra = self.context.costs.get(step.name, StepCost()).cores
+        priority = self.priority(step)
         if step.name in self.budget.emulator_steps:
             reserve = self.budget.emulator_cores
-            cores = self.budget.acquire(max(share, reserve), reserve, emulator=True)
+            cores = self.budget.acquire(
+                self.budget.capped(step.name, max(share, reserve)),
+                reserve,
+                debt=extra,
+                holds=Holds.NONE,
+                priority=priority,
+            )
             with self.lock:
                 self.emulators_waiting.discard(step.name)
                 self.emulators_running += 1
@@ -927,18 +1217,29 @@ class Runner:
             return cores, True
         minimum = self.budget.minimums.get(step.name)
         if minimum is not None:
-            return self.minimum_cores(step, share, minimum), True
-        return self.budget.acquire(share), True
+            return self.minimum_cores(step, share, minimum, extra), True
+        return self.budget.acquire(share, debt=extra, priority=priority), True
 
-    def minimum_cores(self, step: Step, share: int, minimum: int) -> int:
-        cores = self.budget.acquire(max(share, minimum), minimum, minimum_step=True)
+    def workers(self, step: Step, cores: int) -> int:
+        """The cores left for the step's own workers once its external work is charged."""
+        return max(1, cores - self.context.costs.get(step.name, StepCost()).cores)
+
+    def minimum_cores(self, step: Step, share: int, minimum: int, debt: int) -> int:
+        cores = self.budget.acquire(
+            max(share, minimum),
+            minimum,
+            debt=debt,
+            holds=Holds.RESERVE,
+            priority=self.priority(step),
+        )
         with self.lock:
             self.minimums_waiting.discard(step.name)
             self.update_reserve()
         return cores
 
     def release_cores(self, step: Step, cores: int) -> None:
-        self.budget.release(cores)
+        debt = self.context.costs.get(step.name, StepCost()).cores if cores else 0
+        self.budget.release(cores, debt)
         if step.name not in self.budget.emulator_steps:
             return
         with self.lock:
@@ -958,16 +1259,20 @@ class Runner:
             return []
         return counted_for({step.name, step.lane}, self.counted)
 
-    def admit(self, lane: str, step: Step) -> None:
+    def admit(self, lane: str, step: Step) -> float:
         if self.admission is None or is_light(step, self.light):
-            return
+            return 0
 
         def announce(reasons: list[str]) -> None:
             print(
                 f"gate: [{lane}] {step.name} waits for the host: {', '.join(reasons)}", flush=True
             )
 
-        admitted = self.admission.admit(announce)
+        with self.lock:
+            reserve = self.context.costs.get(step.name, StepCost()).memory_kib + ramping_memory(
+                self.memory_running.values(), time.monotonic()
+            )
+        admitted = self.admission.admit(announce, reserve)
         if admitted.forced:
             print(
                 f"gate: [{lane}] {step.name} starts after the {admitted.waited:.0f} s maximum "
@@ -976,10 +1281,11 @@ class Runner:
             )
         elif admitted.waited >= 1:
             print(f"gate: [{lane}] {step.name} admitted after {admitted.waited:.0f} s", flush=True)
+        return admitted.waited
 
     def run_step(self, lane: str, step: Step, log: Path) -> bool:
         self.asked[step.name] = time.monotonic()
-        self.admit(lane, step)
+        self.records[step.name].admission_wait_s = round(self.admit(lane, step))
         counted = self.step_counted(step)
         if self.leases is None or not counted:
             return self.run_locked_step(lane, step, log, [])
@@ -997,7 +1303,10 @@ class Runner:
         asked = time.monotonic()
         cores, drawn = self.cores_for(step)
         environment = held_environment(self.environment, waits)
-        worker_environment(environment, cores, self.worker_caps)
+        worker_environment(environment, self.workers(step, cores), self.worker_caps)
+        if self.context.jobserver_jobs:
+            environment[JOBSERVER_JOBS_VARIABLE] = str(self.context.jobserver_jobs)
+        self.note_grant(step, cores, waits, environment)
         emulator_grant_environment(environment, step.name in self.budget.emulator_steps, cores)
         print(
             f"gate: [{lane}] {step.name} started with {cores} "
@@ -1008,11 +1317,20 @@ class Runner:
         )
         started = time.monotonic()
         started_at = time.time()
+        self.records[step.name].started_at = round(started_at, 3)
+        memory = self.context.costs.get(step.name, StepCost()).memory_kib
+        with self.lock:
+            if memory and drawn:
+                self.memory_running[step.name] = (memory, time.monotonic())
         try:
             returncode = self.run_step_process(step, environment, log, cores)
         finally:
+            with self.lock:
+                self.memory_running.pop(step.name, None)
             if drawn:
                 self.release_cores(step, cores)
+            self.records[step.name].ended_at = round(time.time(), 3)
+        self.records[step.name].exit_code = returncode
         seconds = round(time.monotonic() - started)
         if returncode is None:
             self.record(step.name, seconds, INTERRUPTED)
@@ -1032,6 +1350,19 @@ class Runner:
         print("\n".join(f"  {line}" for line in tail), flush=True)
         return False
 
+    def note_grant(self, step: Step, cores: int, waits: list, environment: dict[str, str]) -> None:
+        record = self.records[step.name]
+        record.cores = cores
+        record.lock_waits_s = {
+            wait.resource: wait.seconds for wait in waits if isinstance(wait, LockWait)
+        }
+        record.lease_waits_s = {
+            wait.resource: wait.seconds for wait in waits if isinstance(wait, Lease)
+        }
+        reports = self.log_directory / TEST_REPORT_DIRECTORY / step.name
+        reports.mkdir(parents=True, exist_ok=True)
+        environment[TEST_REPORT_VARIABLE] = str(reports.resolve())
+
     def run_step_process(
         self, step: Step, environment: dict[str, str], log: Path, cores: int
     ) -> int | None:
@@ -1039,27 +1370,50 @@ class Runner:
         with log.open("a") as output:
             output.write(f"\n==> {step.name} ({cores} cores)\n")
             output.flush()
-            with self.lock:
-                if self.cancelled.is_set():
-                    return None
-                self.queued[step.name] = round(
-                    time.monotonic() - self.asked.get(step.name, time.monotonic())
-                )
-                process = start_process(
-                    [*self.command, step.name],
+            read_end, write_end = os.pipe()
+            try:
+                prefixer = start_process(
+                    [sys.executable, str(PREFIXER), "prefix", str(time.monotonic())],
+                    stdin=read_end,
                     stdout=output,
-                    stderr=subprocess.STDOUT,
-                    env=environment,
                 )
-                self.processes[step.name] = process
-                self.launched.add(step.name)
-            returncode = process.wait()
+            finally:
+                os.close(read_end)
+            try:
+                process = self.start_step_process(step, environment, write_end)
+            finally:
+                os.close(write_end)
+            returncode = process.wait() if process is not None else None
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                prefixer.wait(PREFIX_DRAIN_SECONDS)
+        if process is None:
+            return None
         with self.lock:
             del self.processes[step.name]
             if step.name in self.killed:
                 return None
             self.completed.add(step.name)
         return returncode
+
+    def start_step_process(
+        self, step: Step, environment: dict[str, str], output: int
+    ) -> subprocess.Popen | None:
+        with self.lock:
+            if self.cancelled.is_set():
+                return None
+            self.queued[step.name] = round(
+                time.monotonic() - self.asked.get(step.name, time.monotonic())
+            )
+            self.records[step.name].queue_s = self.queued[step.name]
+            process = start_process(
+                [*self.command, step.name],
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                env=environment,
+            )
+            self.processes[step.name] = process
+            self.launched.add(step.name)
+        return process
 
     def cancel(self, grace: float) -> None:
         """Stop starting steps, then end every running step's process tree."""
@@ -1107,7 +1461,7 @@ class Runner:
         self.timings_file.write_text("")
         threads = [
             threading.Thread(target=self.run_lane, args=(lane, steps), name=lane, daemon=True)
-            for lane, steps in self.lanes().items()
+            for lane, steps in self.lanes_longest_first()
         ]
         started: list[threading.Thread] = []
         try:
@@ -1236,11 +1590,24 @@ def cache_environment(environment: dict[str, str]) -> list[str]:
         f"CARGO_HOME {environment['CARGO_HOME']}",
         f"GRADLE_USER_HOME {environment['GRADLE_USER_HOME']}",
     ]
-    if "RUSTC_WRAPPER" not in environment and shutil.which("sccache"):
-        environment["RUSTC_WRAPPER"] = "sccache"
-    wrapper = environment.get("RUSTC_WRAPPER", "")
-    lines.append("sccache on" if Path(wrapper).name == "sccache" else "sccache off (not on PATH)")
+    lines.append(rustc_wrapper_line(environment))
     return [f"cache: {line}" for line in lines]
+
+
+WRAPPER_CACHE_DIRS = {"sccache": ("SCCACHE_DIR", "sccache"), "kache": ("KACHE_CACHE_DIR", "kache")}
+
+
+def rustc_wrapper_line(environment: dict[str, str]) -> str:
+    wrapper = environment.setdefault("RUSTC_WRAPPER", "")
+    if not wrapper:
+        return "rustc wrapper none (set RUSTC_WRAPPER to use a compiler cache)"
+    known = WRAPPER_CACHE_DIRS.get(Path(wrapper).name)
+    if known is None:
+        return f"rustc wrapper {wrapper}"
+    variable, folder = known
+    cache_home = Path(environment.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    cache_dir = environment.get(variable) or str(cache_home / folder)
+    return f"rustc wrapper {wrapper}, cache dir {cache_dir}"
 
 
 WORKER_VARIABLES = (
@@ -1350,6 +1717,8 @@ def worker_budget(
         pool,
     )
     budget.require_minimums(min_cores(settings))
+    budget.cap_cores(max_cores(settings))
+    extras.extend(cost_lines(step_costs(settings)))
     if pool is not None:
         extras.append(f"cores: {budget.cores} slots shared through {pool.directory}")
     workers = budget.share(len(lanes))
@@ -1367,6 +1736,9 @@ def worker_budget(
     if budget.minimums:
         minimums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.minimums.items()))
         extras.append(f"workers: minimum cores, held back until the step starts: {minimums}")
+    if budget.maximums:
+        maximums = ", ".join(f"{name} {cores}" for name, cores in sorted(budget.maximums.items()))
+        extras.append(f"workers: most cores a step gets, step costs on top: {maximums}")
     return budget
 
 
@@ -1421,6 +1793,12 @@ def prepare_log_directory(path: Path) -> Path:
     for stale in directory.glob("*.log"):
         stale.unlink()
     return directory
+
+
+def log_directory_for(arguments: argparse.Namespace, environment: dict[str, str]) -> Path:
+    log_directory = prepare_log_directory(Path(arguments.log_dir))
+    environment["BAUKIT_GATE_LOG_DIR"] = str(log_directory)
+    return log_directory
 
 
 def lock_lines(planned: list[PlannedStep], sharing: HostSharing) -> list[str]:
@@ -1529,7 +1907,7 @@ def result_cache(
     passes = cached_steps(cache, {item.step.name: item.step.after for item in planned})
     running = [item for item in planned if item.step.name not in passes]
     environment["BAUKIT_GATE_STEPS"] = " ".join(item.step.name for item in running)
-    return CachedRun(cache, passes), running
+    return CachedRun(cache, passes, line), running
 
 
 def mark_cached(planned: list[PlannedStep], cached: CachedRun) -> list[PlannedStep]:
@@ -1549,6 +1927,16 @@ def print_cache_notes(cached: CachedRun) -> None:
         print(f"gate: {note}")
 
 
+def report_cache_hits(planned: list[PlannedStep], cached: CachedRun, log_directory: Path) -> None:
+    print_cache_notes(cached)
+    stats = cache_stats([item.step.name for item in planned], cached)
+    write_cache_stats(log_directory / CACHE_STATS, stats)
+    print(
+        f"gate: {len(stats['cached'])} of {stats['planned']} steps came from the result cache, "
+        f"{len(stats['stored'])} passes stored; see {log_directory / CACHE_STATS}"
+    )
+
+
 def plan_or_disk_exit(
     plan_only: bool, settings: dict, planned: list[PlannedStep], environment: dict[str, str]
 ) -> int | None:
@@ -1564,10 +1952,73 @@ def plan_or_disk_exit(
 def run_environment(mode: str, base: str | None, selection: Selection) -> dict[str, str]:
     environment = dict(os.environ)
     environment.setdefault(DEVICE_OWNER_VARIABLE, str(os.getpid()))
+    environment[RUN_ID_VARIABLE] = uuid.uuid4().hex
     environment["BAUKIT_GATE_MODE"] = mode
     environment["BAUKIT_GATE_BASE"] = base or ""
     environment["BAUKIT_GATE_TOKENS"] = " ".join(sorted(selection.tokens))
     return environment
+
+
+def host_summary(sampler: HostSampler | None, started_at: float) -> str | None:
+    if sampler is None:
+        return None
+    worst = sampler.worst_since(started_at)
+    return f"worst sample {worst.describe()}" if worst else None
+
+
+def save_run_record(runner: Runner, mode: str, base: str | None, wall: int) -> None:
+    started_at = runner.started_at
+    write_timings(
+        runner.log_directory / TIMINGS_JSON,
+        RunRecord(
+            mode,
+            base,
+            [item.step.name for item in runner.planned],
+            round(started_at, 3),
+            wall,
+            pre_gate_wait(runner.environment, started_at),
+            host_summary(runner.sampler, started_at),
+            dict(runner.lane_seconds),
+        ),
+        list(runner.records.values()),
+    )
+
+
+@contextlib.contextmanager
+def shared_jobserver(
+    settings: dict, environment: dict[str, str], budget: CoreBudget, directory: Path
+) -> Iterator[int]:
+    """Yield the job count every cargo step gets, or 0 with the jobserver off."""
+    if not jobserver_enabled(settings, environment):
+        yield 0
+        return
+    jobs = budget.share(1)
+    with jobserver(jobs - 1, directory) as fifo:
+        jobserver_environment(environment, fifo, jobs - 1)
+        print(f"gate: cargo steps share a jobserver of {jobs} jobs at {fifo}", flush=True)
+        yield jobs
+
+
+def cost_lines(costs: dict[str, StepCost]) -> list[str]:
+    if not costs:
+        return []
+    listed = ", ".join(
+        f"{name} {cost.cores} cores {cost.memory_gb} GiB" for name, cost in sorted(costs.items())
+    )
+    return [f"costs: external work charged on top of workers: {listed}"]
+
+
+def tier_plan(
+    arguments: argparse.Namespace, settings: dict, steps: list[Step], selection: Selection
+) -> tuple[list[PlannedStep], list[str]]:
+    """Plan the run; a full tier without --affected leaves out unreached release-only steps."""
+    planned = plan(steps, selection)
+    release_only = release_only_steps(settings)
+    if arguments.affected or arguments.tier == "release" or not release_only:
+        return planned, []
+    reached = tier_selection(merge_base_changes(TIER_BASE), settings, TIER_BASE)
+    selection.reasons.extend(reached.reasons)
+    return apply_tier(planned, release_only, reached)
 
 
 def run_command(arguments: argparse.Namespace) -> int:
@@ -1585,8 +2036,13 @@ def run_command(arguments: argparse.Namespace) -> int:
         or waits_for_error(steps, settings)
         or worker_caps_error(settings)
         or min_cores_error(settings, steps)
+        or max_cores_error(settings, steps)
+        or step_costs_error(settings, {step.name for step in steps}, set(light))
+        or jobserver_error(settings)
         or admission_error(settings)
         or cache_settings_error(settings, [step.name for step in steps])
+        or lane_budget_error(settings)
+        or tiers_error(settings, steps)
         or capacity_error(dict(os.environ))
     )
     if name_error:
@@ -1602,16 +2058,16 @@ def run_command(arguments: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        selection = select(changed, affected, shared_paths(settings))
+        selection = select(changed, affected, shared_paths(settings), docs_only_paths(settings))
     else:
         changed = []
-        selection = Selection(True, ["full gate requested"])
+        selection = Selection(True, [f"tier {arguments.tier}"])
     if selection.full:
         mode = "full"
-    planned = plan(steps, selection)
+    planned, skipped = tier_plan(arguments, settings, steps, selection)
     environment = run_environment(mode, arguments.affected, selection)
     packages = rust_packages(arguments.cargo_workspace, mode, selection, changed, environment)
-    extras = [packages] if packages else []
+    extras = [f"skipped {line}" for line in skipped] + ([packages] if packages else [])
     cached, running = result_cache(arguments, planned, settings, environment, extras)
     budget = worker_budget(running, light, settings, environment, extras)
     extras.extend(cache_environment(environment))
@@ -1619,20 +2075,30 @@ def run_command(arguments: argparse.Namespace) -> int:
     print_plan(mode, arguments.affected, selection, mark_cached(planned, cached), extras)
     if (stop := plan_or_disk_exit(arguments.plan, settings, running, environment)) is not None:
         return stop
-    log_directory = prepare_log_directory(Path(arguments.log_dir))
-    environment["BAUKIT_GATE_LOG_DIR"] = str(log_directory)
+    log_directory = log_directory_for(arguments, environment)
     started = time.monotonic()
-    runner = Runner(
-        planned,
-        RunContext([*script, "--step"], log_directory, environment, worker_caps(settings), cached),
-        budget=budget,
-        light=light,
-        sharing=sharing,
-    )
-    failures = run_interruptible(runner)
+    with shared_jobserver(settings, environment, budget, log_directory) as jobs:
+        runner = Runner(
+            planned,
+            RunContext(
+                [*script, "--step"],
+                log_directory,
+                environment,
+                worker_caps(settings),
+                cached,
+                step_costs(settings),
+                jobs,
+                shared_history_file(environment, run_git),
+            ),
+            budget=budget,
+            light=light,
+            sharing=sharing,
+        )
+        failures = run_interruptible(runner)
+    wall = round(time.monotonic() - started)
+    save_run_record(runner, mode, arguments.affected, wall)
     if failures is None:
         return INTERRUPTED_EXIT
-    wall = round(time.monotonic() - started)
     with runner.timings_file.open("a") as output:
         output.write(f"total {wall}\n")
     report = budget_report(
@@ -1642,12 +2108,17 @@ def run_command(arguments: argparse.Namespace) -> int:
         wall,
         BudgetLimit(budget_minutes(settings, mode), mode),
     )
-    print("\n".join([*report, *queue_report(runner.queued)]))
+    over_lanes, budget_failures = lane_budget_verdict(
+        runner.lane_seconds, lane_budget(settings, mode), mode
+    )
+    print("\n".join([*report, *over_lanes, *queue_report(runner.queued)]))
     print(
-        f"gate: timings in {runner.timings_file}; lane logs in {log_directory}; "
+        f"gate: timings in {runner.timings_file} and {log_directory / TIMINGS_JSON}; "
+        f"lane logs in {log_directory}; "
         f"host samples in {log_directory / HOST_LOG}"
     )
-    print_cache_notes(cached)
+    report_cache_hits(planned, cached, log_directory)
+    failures.extend(budget_failures)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))
         return 1
@@ -1663,7 +2134,9 @@ def main(argv: list[str]) -> int:
     run.add_argument("--settings", required=True)
     run.add_argument("--log-dir", required=True)
     run.add_argument("--name", default="quality gate")
-    run.add_argument("--affected", metavar="BASE")
+    scope = run.add_mutually_exclusive_group()
+    scope.add_argument("--affected", metavar="BASE")
+    scope.add_argument("--tier", choices=TIERS, default="full")
     run.add_argument("--cargo-workspace")
     run.add_argument("--plan", action="store_true")
     run.add_argument("--no-cache", action="store_true")

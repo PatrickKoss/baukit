@@ -1230,8 +1230,8 @@ done
 
     def start_foreign_process(self) -> subprocess.Popen:
         process = subprocess.Popen([str(shutil.which("sleep")), "30"])
-        self.addCleanup(process.kill)
         self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
         return process
 
     @unittest.skipUnless(HAS_BACKEND, "services.sh hooks need a generated backend")

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 import yaml
-from process_runner import run_process
+from helm_render import helm_template
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
 ALL_OPTIONS = CHART / "tests/all-options-values.yaml"
@@ -18,7 +18,7 @@ def render(*settings: str) -> list[dict]:
     command = ["helm", "template", RELEASE, str(CHART), "-n", NAMESPACE, "-f", str(ALL_OPTIONS)]
     for setting in settings:
         command.extend(["--set", setting])
-    result = run_process(command, capture_output=True, text=True, check=False)
+    result = helm_template(*command)
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]

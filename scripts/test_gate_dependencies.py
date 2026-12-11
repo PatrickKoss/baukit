@@ -30,8 +30,8 @@ INDIRECT_BUILDERS = {
         "baukit-check",
         "fixture-1",
         "fixture-2",
+        "fixture-3",
         "affected-fixture",
-        "mcp-fixture",
         "native-android",
     },
     # `cd rust/verus/equivalence && cargo kani` in step_verus, and scripts/proof-mutants.py.
@@ -47,6 +47,17 @@ LIBRARY_ONLY_STEPS = {
     "vectors",  # Generators run examples and the one baukit-events test they name.
     "examples-test",  # Builds examples/minimal-api against the libraries only.
 }
+
+TRACE_TESTS = re.compile(r'^trace_tests="([^"]*)"', re.MULTILINE)
+
+
+def trace_test_packages(script: str) -> set[str]:
+    """Crates whose tests/ targets model-traces builds. It names each paired target with --test, or
+    --lib for a `crate:lib/filter` pair, so no other crate's tests/ files reach its build."""
+    listed = TRACE_TESTS.search(script)
+    pairs = (pair.split(":", 1) for pair in (listed.group(1).split() if listed else []))
+    return {f"rust/crates/{crate}" for crate, target in pairs if not target.startswith("lib/")}
+
 
 # Inputs that are not tracked repository files, with the reason they need no map entry.
 UNTRACKED_INCLUDES = {
@@ -166,7 +177,7 @@ def manifest_builders(script: str) -> dict[str, set[str]]:
         for manifest in MANIFEST_FLAG.findall(body):
             builders.setdefault(manifest, set()).add(step)
     generators = tomllib.loads((REPOSITORY / "scripts/vector-generators.toml").read_text())
-    for generator in generators["generator"]:
+    for generator in generators["generator"] + generators.get("build", []):
         for manifest in MANIFEST_FLAG.findall(" ".join(generator["command"])):
             builders.setdefault(manifest, set()).add("vectors")
     for manifest, steps in INDIRECT_BUILDERS.items():
@@ -187,8 +198,11 @@ def include_targets(packages: Packages, source: str) -> Iterable[str]:
         yield normalize(target)
 
 
-def generator_source(command: list[str]) -> str:
+def generator_source(generator: dict) -> str:
     """The file whose change must rerun a generator: the crate's lib.rs or the Python script."""
+    command = generator["command"]
+    if "package" in generator:
+        return f"rust/crates/{generator['package']}/src/lib.rs"
     if "-p" in command:
         return f"rust/crates/{command[command.index('-p') + 1]}/src/lib.rs"
     if command[0] == "python3":
@@ -226,6 +240,7 @@ class BuildInputTests(unittest.TestCase):
             manifest: steps & cls.specs.keys()
             for manifest, steps in manifest_builders(script).items()
         }
+        cls.trace_packages = trace_test_packages(script)
 
     def steps_seeing(self, path: str) -> set[str]:
         classes = self.results.classify([path], self.inputs)
@@ -268,7 +283,8 @@ class BuildInputTests(unittest.TestCase):
 
     def own_builders(self, package: str) -> set[str]:
         """Steps that compile the package's own test targets: those of its workspace."""
-        return self.builders.get(self.packages.workspace(package), set()) - LIBRARY_ONLY_STEPS
+        steps = self.builders.get(self.packages.workspace(package), set()) - LIBRARY_ONLY_STEPS
+        return steps if package in self.trace_packages else steps - {"model-traces"}
 
     def package_inputs(self, package: str) -> dict[str, bool]:
         """Each file the package's build reads, mapped to whether only its tests read it."""
@@ -309,7 +325,7 @@ class BuildInputTests(unittest.TestCase):
         generators = tomllib.loads((REPOSITORY / "scripts/vector-generators.toml").read_text())
         for generator in generators["generator"]:
             sources = (
-                generator_source(generator["command"]),
+                generator_source(generator),
                 "scripts/regenerate-vectors.py",
                 "scripts/vector-generators.toml",
             )
@@ -326,6 +342,9 @@ class BuildInputTests(unittest.TestCase):
         self.assertIn("examples-test", builders["rust/crates/baukit-http"])
         self.assertIn("lint/agent-rules.md", self.package_inputs("cli"))
         self.assertIn("deploy/observability/lint/check-metric-names.py", self.package_inputs("cli"))
+        self.assertIn("model-traces", self.own_builders("rust/crates/baukit-erasure"))
+        self.assertNotIn("model-traces", self.own_builders("rust/crates/baukit-audit"))
+        self.assertNotIn("model-traces", self.own_builders("rust/crates/baukit-auth"))
 
 
 if __name__ == "__main__":

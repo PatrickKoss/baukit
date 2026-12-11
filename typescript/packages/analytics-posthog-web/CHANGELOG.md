@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/analytics-core@0.41.1
+
 ## 0.41.0
 
 - A PostHog client that failed to start is started again on the next send. Before, every later send failed too.

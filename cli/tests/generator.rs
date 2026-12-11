@@ -2,7 +2,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use baukit_cli::{
@@ -407,10 +407,18 @@ fn generated_native_qa_targets_are_platform_specific_and_shell_valid() -> anyhow
             );
         }
     }
-    for root in [&mobile, &combined] {
-        let output = Command::new("python3")
-            .arg(root.join("mobile/scripts/qa/test_android.py"))
-            .output()?;
+    let runs = [&mobile, &combined]
+        .into_iter()
+        .map(|root| {
+            Command::new("python3")
+                .arg(root.join("mobile/scripts/qa/test_android.py"))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for run in runs {
+        let output = run.wait_with_output()?;
         assert!(
             output.status.success(),
             "Generated Android QA script tests failed:\n{}\n{}",
@@ -581,7 +589,7 @@ fn strict_coverage_creates_lcov_parent_with_an_external_target() -> anyhow::Resu
         .expect("coverage gate end")
         + start;
     let commands = format!(
-        "set -eu\nmanifest_value() {{ echo 70; }}\ngate_mode=full\nworkers=2\n{}\nstep_rust_tests\n",
+        "set -eu\nmanifest_value() {{ echo 70; }}\nstart_test_postgres() {{ :; }}\ngate_mode=full\nworkers=2\n{}\nstep_rust_tests\n",
         &runner[start..end]
     );
     let tools = parent.path().join("tools");

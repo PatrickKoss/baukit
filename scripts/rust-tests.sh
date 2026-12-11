@@ -1,0 +1,37 @@
+#!/bin/sh
+# Runs rust/'s tests, Docker-gated ones included, under cargo-nextest against one shared PostgreSQL
+# server, then the doctests nextest does not run. Arguments are cargo package selectors
+# (`--workspace` or `--package NAME ...`).
+#
+# The server gets the testcontainers cleanup labels, and the EXIT trap removes it on success,
+# failure and interrupt. Fixtures that stop, pause or network their database still start their
+# own container (PostgresTestOptions::with_own_container).
+set -eu
+
+repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repository_root"
+
+# The tests mostly wait on containers, so the thread count does not follow the core grant.
+test_threads=${BAUKIT_RUST_TEST_THREADS:-8}
+
+# shellcheck source=scripts/nextest-postgres.sh
+. scripts/nextest-postgres.sh
+require_pinned_nextest rust-tests
+
+trap remove_shared_postgres EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+start_shared_postgres rust-tests.sh
+
+status=0
+cargo nextest run --manifest-path rust/Cargo.toml --profile gate "$@" \
+  --run-ignored all --test-threads "$test_threads" || status=$?
+
+if [ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]; then
+  target_directory=$(cargo metadata --manifest-path rust/Cargo.toml --format-version 1 --no-deps |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+  cp "$target_directory/nextest/gate/junit.xml" "$BAUKIT_GATE_TEST_REPORT_DIR/rust-tests.xml" || status=1
+fi
+
+cargo test --manifest-path rust/Cargo.toml "$@" --doc -- --include-ignored || status=1
+exit "$status"

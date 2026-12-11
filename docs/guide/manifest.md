@@ -136,6 +136,11 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
+| `jobserver` | bool | `false` | Read by `scripts/gate.py` only. Shares one cargo jobserver FIFO across steps; `BAUKIT_GATE_JOBSERVER=on` sets it for one run. |
+| `emulator_steps` | list of step names | `[]` | Read by `scripts/gate.py` only. Steps that boot emulators, on top of `android-boot` and `android-e2e`. |
+| `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
+| `min_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Cores a step waits for before it starts. |
+| `max_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. |
 
 `baukit new` writes `android_emulator_port` from a hash of the product name into one of the 16
 blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its block.
@@ -148,6 +153,46 @@ blocks of 8 ports from 5556 to 5683. Doctor rejects a range that runs past its b
 | `affected` | integer above 0 | `5` |
 
 The gate prints a warning over budget and never fails on it.
+
+### `[quality.lane_budget_seconds]`
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `full` | integer above 0 | none |
+| `affected` | integer above 0 | none |
+| `enforce` | boolean | `false` |
+
+A lane that runs longer than the budget for the run's mode gets a warning next to the gate budget
+line. With `enforce = true` the gate also fails and lists `lane budget` among the failed lanes.
+
+### `[quality.step_costs]`
+
+One table per step, read by `scripts/gate.py` only, for work that runs outside the step's own
+workers: containers, clusters, emulators, a JVM or a solver.
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `cores` | integer, 0 or more | `0` |
+| `memory_gb` | number, 0 or more | `0` |
+
+The gate starts the step once its worker share fits and then charges `cores` as debt: the free
+count may go below zero, and later steps wait until the step ends and repays it. The grant in the `started with N cores` line
+includes the cost: a step with a 4-core share and `cores = 6` starts with 10 and gets 4 workers. An
+emulator step's share is at least `emulator_cores`, so with no cost it starts with that many. It counts `memory_gb`
+against `MemAvailable` when admitting steps during the step's first five minutes. Doctor rejects a
+step name the gate does not list, a negative value and a light step. Without the table nothing is
+charged.
+
+### `[quality.tiers]`
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `release_only` | list of step names | `[]` |
+
+Read by `scripts/gate.py`. The default full tier runs a listed step only when a path changed since
+the merge base with `origin/main` selects it through `[quality.affected]`, when a change forces the
+full gate, or when there is no merge base. `--tier release` runs it always. Doctor rejects a name the
+gate does not list, and the gate rejects a step whose mode is not `selected`.
 
 ### `[quality.affected]`
 
@@ -180,11 +225,17 @@ generated product describes when it skips a step.
 | Key | Type | Default |
 | --- | --- | --- |
 | `never` | list of step names | `[]` |
-| `max_age_days` | integer 0 to 65535 | `7` |
+| `scoped` | list of step names | `[]` |
+| `probes` | table of probe name to shell command | Python, rustc, cargo, nightly rustc, node, corepack, Docker, Playwright browsers, Android SDK |
+| `step_probes` | table of step name to list of probe names | `{}` |
 
 `never` lists steps that always run because they read data outside the tree. `baukit new` writes
-`secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend. Doctor
-rejects a name the product's gate does not list. A cached pass older than `max_age_days` runs again.
+`secret-scan` and `osv`, plus `cargo-deny` and `migrations` when the product has a backend.
+`scoped` adds steps that narrow their work in an affected run to the gate's own list, so their key
+holds the mode, base, tokens and Rust packages. `probes` replaces the default host tool probes,
+whose output goes into the key; passes do not expire. `step_probes` limits a step to the probes it
+runs. Doctor rejects a step name the product's gate does not list and a probe name `probes` does
+not define.
 
 ### `[quality.admission]`
 
@@ -207,7 +258,8 @@ measured.
 | `max_wait_seconds` | number | `600` |
 
 Doctor and the gate reject an unknown key and a negative number. After `max_wait_seconds` the step
-starts anyway.
+starts anyway. The gate's own running steps count like any other load: their real use runs
+past the cores they were granted, from Gradle daemons, emulators and cluster controllers.
 
 ## `[gate]`
 

@@ -536,12 +536,14 @@ pub fn validate(
             failures.push(format!("quality.light names unknown lane or step `{name}`"));
         }
     }
-    cache::validate_never(
+    cache::validate_cache(
         &quality.cache,
         gate.map_or(&known, |gate| &gate.steps),
         failures,
     );
     admission::validate_admission(&quality.admission, failures);
+    tiers::validate_tiers(quality, gate.map_or(&known, |gate| &gate.steps), failures);
+    step_costs::validate_step_costs(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     deploy_values::validate_deploy_glob(quality, capabilities, gate, failures);
     validate_resources("resources", &quality.resources, &lanes_and_steps, failures);
     validate_resources(
@@ -556,10 +558,13 @@ pub fn validate(
         &lanes_and_steps,
         failures,
     );
-    for glob in &quality.shared {
-        if invalid_glob(glob) {
+    for (key, globs) in [
+        ("shared", &quality.shared),
+        ("docs_only", &quality.docs_only),
+    ] {
+        for glob in globs.iter().filter(|glob| invalid_glob(glob)) {
             failures.push(format!(
-                "quality.shared glob `{glob}` must be a relative path without `..`"
+                "quality.{key} glob `{glob}` must be a relative path without `..`"
             ));
         }
     }
@@ -568,9 +573,12 @@ pub fn validate(
 mod admission;
 mod cache;
 mod deploy_values;
+mod step_costs;
+pub mod tiers;
 
 pub use admission::AdmissionSettings;
 pub use cache::CacheSettings;
+pub use step_costs::StepCost;
 
 #[cfg(test)]
 mod tests {
@@ -734,7 +742,7 @@ mod tests {
     fn invalid_settings_are_reported() {
         let caps = capabilities(true, false, false);
         let quality: QualityManifest = toml::from_str(
-            "android_emulator_port = 5557\nshared = [\"../x\"]\n[gate_budget_minutes]\nfull = 0\n[affected]\n\"/abs\" = [\"backend\"]\n\"web/**\" = [\"web\", \"playwright:@x\", \"nope\"]\n",
+            "android_emulator_port = 5557\nshared = [\"../x\"]\ndocs_only = [\"/abs.md\"]\n[gate_budget_minutes]\nfull = 0\n[affected]\n\"/abs\" = [\"backend\"]\n\"web/**\" = [\"web\", \"playwright:@x\", \"nope\"]\n",
         )
         .expect("quality parses");
         let mut failures = Vec::new();
@@ -747,6 +755,7 @@ mod tests {
         assert!(text.contains("unknown lane or step `playwright:@x`"));
         assert!(text.contains("unknown lane or step `nope`"));
         assert!(text.contains("quality.shared glob `../x`"));
+        assert!(text.contains("quality.docs_only glob `/abs.md`"));
     }
 
     #[test]

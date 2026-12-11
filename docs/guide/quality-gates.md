@@ -45,6 +45,7 @@ Useful flags:
 sh scripts/quality-gate.sh --list-steps          # name lane deps always|selected tags
 sh scripts/quality-gate.sh --plan                # print the selection, run nothing
 sh scripts/quality-gate.sh --affected origin/main
+sh scripts/quality-gate.sh --tier release        # also the steps [quality.tiers] keeps out of a full run
 sh scripts/quality-gate.sh --step rust-clippy
 ```
 
@@ -53,9 +54,11 @@ of the gate guide, `docs/quality-gate.md`, rendered from
 `templates/common/__strict__/docs/quality-gate.md`, lists every step and cache.
 
 On a clean tree the gate skips a step that already passed on the same inputs and prints
-`cached (passed at <sha>, <age>)`. Passes are kept for `[quality.cache] max_age_days`, 7 by
-default. List steps that read data from outside the repository, such as `secret-scan` and `osv`,
-under `[quality.cache] never`. The cache is off in CI, with `--no-cache` and with
+`cached (passed at <sha>, <age>)`. A pass in an affected run counts for a full run on the same
+inputs. The key holds the host tool versions from `[quality.cache.probes]`, so passes do not
+expire. List steps that read data from outside the repository, such as `secret-scan` and `osv`,
+under `[quality.cache] never`. The run prints how many steps came from the cache and writes
+`cache-stats.json` next to the lane logs. The cache is off in CI and with
 `BAUKIT_GATE_CACHE=off`. `baukit doctor` requires `scripts/gate_results.py` and its test.
 
 ## Lanes
@@ -86,6 +89,9 @@ defaults.
 
 - `[quality.affected]` maps globs to the lanes or steps `--affected` selects. `quality.shared`
   lists paths that force the full gate.
+- `[quality.tiers] release_only` lists slow steps the default full run skips unless a path changed
+  since the merge base with `origin/main` selects them. `--tier release` runs them, and `--plan`
+  prints each skipped step with the reason. Run the release tier before a tag.
 - `[quality.gate_budget_minutes]` sets the `full` and `affected` budgets. Going over prints a
   warning.
 - `[gate.worker-caps]` caps a worker variable such as `E2E_WORKERS`.
@@ -101,7 +107,9 @@ Product-only steps go in `scripts/quality-gate.local.sh`, which defines `local_s
 
 The backend coverage step runs `cargo llvm-cov nextest --run-ignored all` and fails below
 `quality.backend_coverage_lines`. It writes HTML and LCOV under `backend/target/llvm-cov/`, and CI
-uploads both. `quality.critical_paths` names Playwright specs the gate repeats
+uploads both. The step runs the tests against one PostgreSQL container that it starts and removes, and
+each `baukit-test` PostgreSQL fixture gets its own database there unless it calls
+`with_own_container()`. `quality.critical_paths` names Playwright specs the gate repeats
 `quality.webkit_repeats` times on WebKit. `quality.full_stack_e2e = true` adds
 `scripts/full-stack-e2e.sh`.
 

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import yaml
-from process_runner import run_process
+from helm_render import helm_template
 
 CHART = Path(__file__).resolve().parents[1] / "deploy/chart/baukit-app"
 IMAGES = CHART / "tests/images-values.yaml"
@@ -37,7 +37,7 @@ def render_raw(*settings: str) -> subprocess.CompletedProcess:
     ]
     for setting in settings:
         command.extend(["--set", setting])
-    return run_process(command, capture_output=True, text=True, check=False)
+    return helm_template(*command)
 
 
 def render(*settings: str) -> list[dict]:

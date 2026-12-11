@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.41.1
+
+### Patch Changes
+
+- Release the coordinated baukit 0.41.1 train.
+- Updated dependencies
+  - @baukit/purchases-core@0.41.1
+
 ## 0.41.0
 
 ### Minor Changes
