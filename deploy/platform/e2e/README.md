@@ -160,6 +160,10 @@ These cases back the reliability claims in the hardening plan (R1, R2) and the r
   starts from. The suite prints the replacement's trace file and keeps it in
   `traces/node-drain/left-out/`. `run.sh` needs `cargo`, `java`, `rsync` and tla2tools
   (`scripts/install-deploy-tools.sh --only tla2tools`) when one of the two suites is selected.
+- The trace fixture exports its spans to the OTel Collector. After the trace check, `node-drain`
+  starts the API again and runs `trace-fixture.sh otlp`: a pull with a cursor past the owner's
+  revision gets 409 `resync_required`, and `otlp_trace.py` fails unless Tempo returns that request's
+  trace, found by its `traceparent`, with the 409 span and the SyncPull `Begin` protocol event.
 - The Flagger rollback is `tests/canary`: the `echo-faulty` image fails the error gate twice and
   Flagger leaves the primary on the healthy image.
 - `tests/flags` installs the chart with `flags.enabled`, patches the flagd ConfigMap to flip

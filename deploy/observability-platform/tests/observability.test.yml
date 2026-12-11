@@ -146,3 +146,84 @@ tests:
       - eval_time: 30m
         alertname: BaukitPrometheusRuleEvaluationFailures
         exp_alerts: []
+
+  - name: refused spans fire BaukitOtelCollectorRefusedSpans
+    interval: 1m
+    input_series:
+      - series: 'otelcol_receiver_refused_spans{namespace="observability",pod="otel-collector-abc",receiver="otlp",transport="grpc"}'
+        values: '0+3x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitOtelCollectorRefusedSpans
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: observability
+              namespace: observability
+              pod: otel-collector-abc
+              receiver: otlp
+            exp_annotations:
+              summary: OTel Collector otel-collector-abc refuses spans
+              description: >-
+                Receiver otlp of observability/otel-collector-abc refused
+                30 spans in 10 minutes, for 10 minutes. The services' exporters retry, then
+                drop those spans.
+              runbook_url: RUNBOOK_BASE_URL/otel-collector-refused-spans
+  - name: a flat refused counter stays quiet
+    interval: 1m
+    input_series:
+      - series: 'otelcol_receiver_refused_spans{namespace="observability",pod="otel-collector-abc",receiver="otlp",transport="grpc"}'
+        values: '7x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitOtelCollectorRefusedSpans
+        exp_alerts: []
+
+  - name: failed sends and a full queue fire BaukitOtelCollectorDroppedSpans per reason
+    interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_send_failed_spans{namespace="observability",pod="otel-collector-abc",exporter="otlp",server_address="tempo.observability.svc.cluster.local",server_port="4317"}'
+        values: '0+2x30'
+      - series: 'otelcol_exporter_enqueue_failed_spans{namespace="observability",pod="otel-collector-abc",exporter="otlp",server_address="tempo.observability.svc.cluster.local",server_port="4317"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitOtelCollectorDroppedSpans
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: observability
+              namespace: observability
+              pod: otel-collector-abc
+              exporter: otlp
+              reason: send_failed
+            exp_annotations:
+              summary: OTel Collector otel-collector-abc drops spans bound for Tempo
+              description: >-
+                Exporter otlp of observability/otel-collector-abc dropped
+                20 spans in 10 minutes (send_failed), for 10 minutes. Those spans
+                never reach Tempo.
+              runbook_url: RUNBOOK_BASE_URL/otel-collector-dropped-spans
+          - exp_labels:
+              severity: warning
+              component: observability
+              namespace: observability
+              pod: otel-collector-abc
+              exporter: otlp
+              reason: enqueue_failed
+            exp_annotations:
+              summary: OTel Collector otel-collector-abc drops spans bound for Tempo
+              description: >-
+                Exporter otlp of observability/otel-collector-abc dropped
+                10 spans in 10 minutes (enqueue_failed), for 10 minutes. Those spans
+                never reach Tempo.
+              runbook_url: RUNBOOK_BASE_URL/otel-collector-dropped-spans
+  - name: flat drop counters stay quiet
+    interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_send_failed_spans{namespace="observability",pod="otel-collector-abc",exporter="otlp",server_address="tempo.observability.svc.cluster.local",server_port="4317"}'
+        values: '5x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BaukitOtelCollectorDroppedSpans
+        exp_alerts: []

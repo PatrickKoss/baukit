@@ -4932,7 +4932,7 @@ spec:
         - name: snapshot-app-web
           port: 80
 
-=== 2944 deploy/gitops/base/helmrelease.yaml
+=== 2962 deploy/gitops/base/helmrelease.yaml
 # Environment identity, hosts, auth and image pins come from the testing and production overlays.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -4972,7 +4972,7 @@ spec:
         mode: shared
     config:
       secretDelivery: files
-      otlpEndpoint: http://tempo.observability.svc.cluster.local:4317
+      otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4317
       overrides:
         WORKER__CONCURRENCY: "5"
         WORKER__JOB_TIMEOUT_SECONDS: "600"
@@ -4999,7 +4999,7 @@ spec:
                     kubernetes.io/metadata.name: observability
                 podSelector:
                   matchLabels:
-                    app.kubernetes.io/name: tempo
+                    app.kubernetes.io/name: otel-collector
             ports:
               - {protocol: TCP, port: 4317}
     worker:

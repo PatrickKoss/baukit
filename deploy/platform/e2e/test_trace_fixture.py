@@ -283,6 +283,37 @@ class ManifestTests(unittest.TestCase):
         ports = [port["port"] for port in docs["Service", url.hostname]["spec"]["ports"]]
         self.assertIn(url.port or HTTP_PORT, ports)
 
+    def test_the_chart_values_export_traces_to_the_collector(self):
+        values = run_script("values", "trace-x", "e2e-db")
+        self.assertEqual(values.returncode, 0, values.stderr)
+        rendered = process_runner.run_process(
+            ["helm", "template", "trace-x", str(REPO / "deploy/chart/baukit-app"), "--values", "-"],
+            input=values.stdout,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
+        collector = "http://otel-collector.observability.svc.cluster.local:4317"
+        for doc in docs:
+            if doc["kind"] == "Deployment":
+                env = {
+                    e["name"]: e.get("value")
+                    for e in doc["spec"]["template"]["spec"]["containers"][0]["env"]
+                }
+                self.assertEqual(
+                    env["OTEL_EXPORTER_OTLP_ENDPOINT"], collector, doc["metadata"]["name"]
+                )
+        peers = [
+            (peer.get("podSelector", {}).get("matchLabels"), port["port"])
+            for doc in docs
+            if doc["kind"] == "NetworkPolicy"
+            for rule in doc["spec"].get("egress", [])
+            for peer in rule.get("to", [])
+            for port in rule.get("ports", [])
+        ]
+        self.assertIn(({"app.kubernetes.io/name": "otel-collector"}, 4317), peers)
+
 
 class ScriptTests(unittest.TestCase):
     def collect_log(self, text):

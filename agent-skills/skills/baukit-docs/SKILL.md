@@ -27,23 +27,27 @@ Open plans live in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`.
 
 ## Steps
 
-1. **Inventory.** List `docs/**` and root `*.md` with line count and last commit date:
+1. **Inventory.** List `docs/**` and root `*.md` with line count and last commit date. A plain
+   `'*.md'` pathspec also matches every fixture and app README, which the check does not read:
 
    ```sh
-   for f in $(git ls-files 'docs/*.md' '*.md'); do
+   git ls-files -- ':(glob)docs/**/*.md' ':(glob)*.md' | while read -r f; do
      printf '%s\t%s\t%s\n' "$(wc -l < "$f")" "$(git log -1 --format=%cs -- "$f")" "$f"
-   done | sort -k3
+   done
    ```
 
    Put each file in one class from the lists above: keep, rewrite, or delete. Write the table into
    the PR description, not into the repository.
 
-2. **Template copies.** Render the template at the pinned version (`baukit new --dry-run` in a
-   scratch directory, or `baukit check template-files`). A template-owned file that differs goes
-   back to the render, and product changes move into the hook the template names. A recipe the
-   template no longer renders (`navigation-recipe.md`, `resource-budgets.md`, `fake-providers.md`,
-   `syncable-tables.md`, `outbound-providers.md`) is deleted, because `docs/README.md` links the
-   guide page at the pinned tag.
+2. **Template copies.** Render the template with the CLI of the pinned `template_version` from
+   `baukit.toml`: `baukit new <name>` with the product's flags in a scratch directory, then diff
+   `docs/`. A newer CLI renders newer docs, and `baukit check template-files` only prints a note
+   when the versions differ. A template-owned file that differs goes back to the render. Product
+   sections in it move to a product doc first, and that doc links the template page.
+   A recipe the template no longer renders (`navigation-recipe.md`, `resource-budgets.md`,
+   `fake-providers.md`, `syncable-tables.md`, `outbound-providers.md`) is deleted only once the
+   pinned version renders the "Baukit guide" section of `docs/README.md`. Before that, the guide
+   page does not exist at the pinned tag, so the recipe stays and the index lists it.
 
 3. **Plans, audits and trackers.** For each one:
    - File every open item as an issue (`gh issue create`), one issue per item, and link it in the PR.
@@ -51,6 +55,13 @@ Open plans live in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`.
    - Check each audit finding against the code. A fixed finding needs no issue. A finding that
      still reproduces gets an issue with the command that shows it.
    - Delete the file.
+   - Fix every link to it: `git grep -n '<file name>'`. An ADR or a doc that cites the file for
+     history links its last version as a permalink (`blob/<commit>/docs/<file>`); other docs link
+     the doc that now owns the fact, or drop the sentence.
+   - Without permission to file issues, as in a dry run, list each open item in the report instead.
+
+   A feature guide whose name contains "plan" (a weekly plan, pricing plans) is not a plan. The
+   check flags such a name only when the file has a checklist item.
 
 4. **Dedupe.** Give every fact one owner. A guide links to the ADR, the threat model, OpenAPI or
    baukit's guide instead of restating them. When two files say the same thing, keep the one the
@@ -60,8 +71,10 @@ Open plans live in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`.
    paths, and dated status logs ("2026-11-03: done X"). State what is true now. Plain Markdown,
    sentence-case headings, active voice, no em dashes.
 
-6. **ADRs.** Bring each ADR to the format in `docs/adr/README.md`: `## Status` with one value from
-   the vocabulary, `## Context`, `## Decision`, `## Enforced by`, `## Consequences`, `## History`.
+6. **ADRs.** A product rendered before the ADR index existed has no `docs/adr/README.md`. Copy it
+   from the render of step 2 and fill its index table. Bring each ADR to the format there:
+   `## Status` whose first line starts with a value from the vocabulary (`Superseded by 0008`,
+   not `Superseded by [ADR 0008]`), `## Context`, `## Decision`, `## Enforced by`, `## Consequences`, `## History`.
    `Enforced by` names the test, lint or gate step that fails when someone breaks the decision.
    "Nothing." is allowed and is a signal to add a check. Number new ADRs after the highest one and
    add a row to the index.
@@ -82,11 +95,12 @@ Open plans live in `docs/plans/<slug>.md` until every item is `[x]` or `[-]`.
    inconvenient. Run the product's markdown link check too.
 
 10. **Commit.** Commit deletions apart from rewrites, so a reviewer can read each rewrite as a
-    diff and each deletion as a list:
+    diff and each deletion as a list. Commit the rewrites first: they remove every link to the
+    files the second commit deletes, so the link check passes on both commits.
 
     ```sh
-    git commit -m "docs: delete finished plans, trackers and audits" -- <deleted files>
     git commit -m "docs: index docs, bring ADRs to the format" -- <rewritten files>
+    git commit -m "docs: delete finished plans, trackers and audits" -- <deleted files>
     ```
 
 ## Done means

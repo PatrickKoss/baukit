@@ -47,6 +47,13 @@ restate them.
   with `trace_sampling_ratio` as the root ratio, default `1.0`. An unknown
   sampler or a ratio outside 0 to 1 fails `init`. The chart sets both
   variables from `config.tracesSampler` and `config.tracesSamplerArg`.
+- The platform's OTel Collector samples at the tail, after head sampling.
+  Services export to it, never to Tempo. It keeps every trace with an error
+  span (`baukit-http` marks a request span with a 5xx response as an error), every trace longer than 1s, and every trace whose
+  `deployment.environment.name` is `local`, `testing` or `staging`. In
+  `production` it keeps 25% of the traces that hold a `baukit.protocol` span
+  event and 10% of the others, both by trace id hash, so the two sets nest.
+  Head sampling stays at 1.0 by default so the collector sees whole traces.
 - Protocol events are span events named `baukit.protocol` with target
   `baukit::protocol`. Their attributes are `protocol.model`, `protocol.node`,
   `protocol.event` and one `protocol.<key>` per field the emit site names.
@@ -105,6 +112,13 @@ restate them.
   `an_unsampled_span_exports_no_event`, and `baukit-telemetry`'s
   `protocol_events_reach_the_span_and_not_the_logs`, check the event
   attributes, the sampler and the log filter.
+- Tail sampling. `deploy/platform/observability-stack/otel-collector.yaml`
+  holds the policies. NetworkPolicy `allow-tempo` admits OTLP only from the
+  collector, and the netpol suite of `make platform-e2e` checks that a tenant
+  reaches the collector and not Tempo. The node-drain suite fails unless a
+  forced-error request's trace reaches Tempo through the collector with its
+  `baukit.protocol` event (`deploy/platform/e2e/otlp_trace.py`). Nothing
+  checks the production rates.
 
 ## Consequences
 
@@ -124,3 +138,5 @@ user identifiers and raw paths, so per-user questions go to logs or traces.
   trace coverage rules were added. Before, the sampler was a fixed parent
   based ratio and nothing checked that a route, job or outbound call opened a
   span.
+- 2026-12-11: the platform's OTel Collector added tail sampling. Before,
+  services exported straight to Tempo and only head sampling applied.
