@@ -22,6 +22,9 @@
 - In baukit, `baukit check proofs` also requires a header with an `M-` or `S-` plan id, `Guards:` and `Mutant:` on every TLA+ model and SMT policy check, the same grammar `scripts/list-proofs.py --check` applies.
 - New `baukit observe` with `alerts`, `query --template`, `runbook`, `trace` and `triage`. It sends only GET requests to Alertmanager, Prometheus, Loki and Tempo, runs the `triage` blocks of a runbook for an alert name or an Alertmanager webhook payload, redacts personal data and tokens from its output, and appends each query to an NDJSON evidence log. `--raw` works only on a terminal.
 - New `baukit check runbooks` rule. It reports alerts without a runbook, runbooks without the five sections or a `triage` block, query blocks that do not parse, and triage blocks with a missing or repeated id, a bad `expect` or a placeholder outside `<service>`, `<environment>`, `<namespace>` and `<window>`. Its findings are notes in this release. `[observability]` and its packs take `runbooks` and `runbook-rules`.
+
+## [0.42.0] - 2026-12-11
+
 - `baukit check docs` flags a file outside `docs/plans/` whose name contains `plan` only when it has a checklist item, so a feature guide such as a weekly plan passes.
 - The generated `deploy/gitops/base/helmrelease.yaml` exports traces to the platform's OTel Collector (`otel-collector.observability.svc.cluster.local:4317`) and allows egress to the `otel-collector` pods instead of `tempo`. The platform's Tempo now admits OTLP only from the collector, so existing products change both lines.
 - The `backing/postgres-dedicated` component adds a headless metrics Service and a ServiceMonitor for the CNPG instances and admits the platform Prometheus on port 9187, so the platform's CNPG alerts and dashboard cover a dedicated cluster. Tenants cannot create PodMonitors, hence the Service.

@@ -6,6 +6,8 @@ All notable changes to `baukit-resilience` are documented here.
 
 - Breaking: `Clock` and `SystemClock` are re-exports of `baukit-core`. `Clock::now()` returns a `Timestamp`; the monotonic reading is `instant()`. `JitterSource` and `SplitMixJitter` are replaced by `baukit_core::rng::{Rng, SplitMixRng}`. See `docs/migrations/clock-and-rng-ports.md`.
 
+## [0.42.0] - 2026-12-11
+
 ### Added
 
 - `startup::ErrorChain` and `RetryAttempt::error_chain` display an error with every source below it.

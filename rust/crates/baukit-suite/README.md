@@ -71,9 +71,9 @@ Use `runtime` with a product-owned `SuitePeerClient` to omit the supplied delive
 
 ```toml
 # Domain and ports crates:
-baukit-suite = { version = "0.41", default-features = false }
+baukit-suite = { version = "0.42", default-features = false }
 # Product adapter crate:
-baukit-suite = { version = "0.41", features = ["http", "jobs", "delivery"] }
+baukit-suite = { version = "0.42", features = ["http", "jobs", "delivery"] }
 ```
 
 ## Product composition

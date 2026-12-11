@@ -1399,7 +1399,7 @@ nolint = 0
 
 === 479 baukit.toml
 schema_version = 1
-template_version = "0.41.1"
+template_version = "0.42.0"
 
 [app]
 name = "snapshot-app"
@@ -1422,7 +1422,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.41.1"
+version = "0.42.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -1485,9 +1485,9 @@ done.
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.41.1/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.41.1/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.41.1/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.42.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.42.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.42.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1671 docs/adr/README.md
 # Architecture decision records
@@ -1712,7 +1712,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.41.1 --depth 1 \
+git clone --branch v0.42.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -4018,22 +4018,22 @@ add_header Referrer-Policy "no-referrer" always;
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.41.1",
-    "@baukit/analytics-core": "0.41.1",
-    "@baukit/api-runtime": "0.41.1",
-    "@baukit/data-contracts": "0.41.1",
-    "@baukit/navigation": "0.41.1",
-    "@baukit/ui-tokens": "0.41.1",
-    "@baukit/telemetry-web": "0.41.1",
-    "@baukit/type-guards": "0.41.1",
-    "@baukit/flags-core": "0.41.1",
+    "@baukit/a11y-core": "0.42.0",
+    "@baukit/analytics-core": "0.42.0",
+    "@baukit/api-runtime": "0.42.0",
+    "@baukit/data-contracts": "0.42.0",
+    "@baukit/navigation": "0.42.0",
+    "@baukit/ui-tokens": "0.42.0",
+    "@baukit/telemetry-web": "0.42.0",
+    "@baukit/type-guards": "0.42.0",
+    "@baukit/flags-core": "0.42.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.41.1",
-    "@baukit/eslint-config": "0.41.1",
+    "@baukit/csp": "0.42.0",
+    "@baukit/eslint-config": "0.42.0",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
     "@testing-library/dom": "10.4.2",

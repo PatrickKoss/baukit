@@ -5,6 +5,7 @@ metadata:
   namespace: postgres
 spec:
   instances: 1
+  smartShutdownTimeout: 0
   enableSuperUserAccess: false
   storage:
     size: 10Gi

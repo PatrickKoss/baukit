@@ -6,6 +6,8 @@ All notable changes to `baukit-integrations` are documented here.
 
 - Breaking: `OAuthStateService` gains clock and secret RNG type parameters with `with_clock` and `with_secret_rng`; states and expiry come from them. Token generation takes a `SecretRng`. See `docs/migrations/clock-and-rng-ports.md`.
 
+## [0.42.0] - 2026-12-11
+
 ## [0.41.1] - 2026-12-08
 
 ## [0.41.0] - 2026-12-07

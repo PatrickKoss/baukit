@@ -85,7 +85,10 @@ record what was achieved.
 
 With one instance, CNPG recreates a deleted or crashed primary pod on its PVC. The API reconnects
 on its own, because every connection goes to the `$cluster-rw` Service. The platform e2e suite
-`postgres-failover` deletes the primary and measures this. Wait for it:
+`postgres-failover` deletes the primary and measures this. The Cluster sets
+`smartShutdownTimeout: 0`, so the old primary skips the smart shutdown, which would refuse new
+connections until every pooled session ends, and goes straight to a fast shutdown that rolls back
+open transactions. Callers retry those; committed transactions survive. Wait for the new instance:
 
 ```sh
 kubectl -n "$ns" wait cluster.postgresql.cnpg.io/"$cluster" --for=condition=Ready --timeout=10m

@@ -63,7 +63,11 @@ async fn lease_steps(store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
         .enqueue(NewJob::new("protocol.b", json!({}), 3))
         .await?
         .job;
-    assert!(store.request_cancellation(pending.id, now).await?);
+    assert!(
+        store
+            .request_cancellation(pending.id, pending.run_after)
+            .await?
+    );
 
     let failing = store
         .enqueue(NewJob::new("protocol.c", json!({}), 2))

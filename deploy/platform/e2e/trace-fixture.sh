@@ -78,6 +78,7 @@ kind: Cluster
 metadata:
   name: $name
 spec:
+  smartShutdownTimeout: 0
   instances: 1
   enablePDB: false
   imageName: $image
